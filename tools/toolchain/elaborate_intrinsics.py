@@ -32,6 +32,7 @@ from toolchain.elaborate_types import (
     _RecordMethod,
     _Term,
     _term,
+    runtime_site,
 )
 from toolchain.package_navigation import Site
 
@@ -2927,9 +2928,8 @@ class _IntrinsicsMixin:
         pre_evaluated_recv: _Binding | None,
         call_args: list[Node],
         environment: dict[str, _Binding],
+        *, cleanup_site: Node | None = None,
     ) -> _Binding:
-        if self.inferred_effect_calls is not None:
-            self._unresolved_effect_call("interface dispatch needs an explicit effect bound on the enclosing callable", node)
         self.site = node
         if method_gen_args and len(method_gen_args) != len(mspec.generic_vars):
             raise self.fail(
@@ -2950,6 +2950,7 @@ class _IntrinsicsMixin:
             value = self.argument(method_gen_args[idx], dom, environment) if method_gen_args else self.meta(dom, environment)
             m_gen_args.append(value)
         arg_terms: list[_Term] = []
+        effect_arguments = list(call_args)
         loan_targets: dict[int, tuple[Node, _Term]] = {}
         indices: dict[int, _Term] = {}
         shared_indices: dict[int, _Term] = {}
@@ -2997,6 +2998,7 @@ class _IntrinsicsMixin:
                     if callee["kind"] == "generic_application":
                         callee = self.node(callee["value"])
                     target = self._unwrap_group(self.node(callee["value"]))
+                    effect_arguments.insert(0, {"kind": "argument", "span": target["span"], "value": target})
                     if receiver_mode in {"ref", "out", "in"}:
                         self.checked_receivers[tuple(cast("list[int]", node["span"]))] = loans._Receiver(
                             "shared" if receiver_mode == "in" else "exclusive",
@@ -3189,7 +3191,39 @@ class _IntrinsicsMixin:
             for sv, cv in zip(all_spec_vars, all_call_vals, strict=True):
                 inst_req = self.substitute(inst_req, cast("int", sv.value), cv)
             self._check_precondition_term(inst_req, environment, node)
-        res_term = _apps(fn_term, *m_gen_args, *arg_terms)
+        fn_head, fn_partial_args = self.spine(self.resolve(fn_term))
+        emitted = str(fn_head.value)
+        known = fn_head.kind == "const" and emitted in self.local_effect_invocations
+        if fn_head.kind == "const":
+            self._record_runtime_call_target(cleanup_site or node, emitted)
+        if (known and cleanup_site is not None and self._contains_borrow_or_region_type(implementing_type)
+                and (self.callable_effect_reads[emitted] or self.callable_effect_writes[emitted])):
+            known = False
+        if known:
+            self._check_call_effects(fn_head, [*fn_partial_args, *m_gen_args], effect_arguments, arg_terms, node)
+            for index in self.callable_effect_reads[emitted]:
+                self._note_runtime_access(effect_arguments[index], self.runtime_reads)
+        elif not self.in_inline_proof:
+            if self.static_forbidden is not None:
+                raise self.fail("type", "static evaluation requires a call with an empty effect footprint", node)
+            self.static_effect_sites.append(node)
+            if (self.active_effect_calls is not None or self.inferred_effect_calls is not None
+                    or self.active_forbidden_rules or self.in_effects_block):
+                self._unresolved_effect_call(
+                    f"interface dispatch to '{mspec.name}' requires a checked closed footprint for this implementation", node,
+                )
+        res_term = _apps(fn_term, *m_gen_args)
+        for index, arg in enumerate(arg_terms):
+            res_term = _app(res_term, arg)
+            if (known and index < len(effect_arguments) and mspec.param_modifiers[index] in {"in", "ref"}
+                    and index not in self.callable_effect_reads[emitted] and index not in self.callable_effect_writes[emitted]):
+                place = self._unwrap_group(self.node(effect_arguments[index]["value"]))
+                if place["kind"] == "unary":
+                    place = self._unwrap_group(self.node(place["value"]))
+                if place["kind"] == "name":
+                    if cleanup_site is None:
+                        self.unread_loan_sites.add(runtime_site(place))
+                    self.unread_loan_applications.add(res_term)
         res_type = mspec.return_type
         for sv, cv in zip(all_spec_vars, all_call_vals, strict=True):
             res_type = self.substitute(res_type, cast("int", sv.value), cv)
@@ -3201,7 +3235,6 @@ class _IntrinsicsMixin:
                     )
         for vname in out_loan_names:
             self.uninitialized_out_params.discard(vname)
-        fn_head, fn_partial_args = self.spine(self.resolve(fn_term))
         u_param_ids: tuple[int, ...] = ()
         idx_to_term: dict[int, _Term] = {}
         if fn_head.kind == "const" and isinstance(fn_head.value, str):
@@ -3211,6 +3244,8 @@ class _IntrinsicsMixin:
         for idx, (t_node, t_dom) in loan_targets.items():
             if t_node["kind"] == "name":
                 prophecy_owners.append(self.name(t_node["name"]))
+            if known and idx not in self.callable_effect_writes[emitted]:
+                continue
             if idx in idx_to_term and len(full_call_args) >= len(u_param_ids):
                 upd_term = idx_to_term[idx]
                 for pid, aval in zip(u_param_ids, full_call_args, strict=False):

@@ -507,9 +507,12 @@ yield located refusals.
   access, invoked callback parameters and callable fields. Structural
   self-calls can reuse the body's footprint when effect-bearing arguments
   keep their identity. Inference tracks transient writes and resolved call
-  identities across imports. Interface dispatch and implicit `IDispose`
-  cleanup require explicit bounds in this prototype. Release exports publish
-  authored bounds. [Package effect contracts](../language/first-release.md#package-effect-contracts)
+  identities across imports. A concrete interface call, including implicit
+  `IDispose.Dispose` on scope exit, uses the selected implementation's checked
+  footprint within the locked package. Dispatch through a generic witness or
+  an external instance without a published footprint cannot establish a
+  closed bound. Release exports publish authored bounds.
+  [Package effect contracts](../language/first-release.md#package-effect-contracts)
 - Explicit nonoverlapping interface implementations check requirements,
   guarantees and abstract proof laws. `where T : ISized` supplies a
   checked dictionary for static or receiver dispatch. Blanket and computed

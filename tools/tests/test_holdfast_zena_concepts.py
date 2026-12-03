@@ -410,6 +410,77 @@ public Unit GenericUsing<T>(owned T item) where T : IDispose {
             ensure(raised.exception.kind == expected_kind, f"{label} wrong kind: {raised.exception}")
 
 
+def _interface_effects() -> None:
+    source = b"""module DispatchEffects;
+public Nat Raw(Nat x) effects none => x;
+private Nat Logged(Nat x) effects calls(Raw) => Raw(x);
+public record Handle(Nat Id);
+public interface IRun { Nat Run(in This value); }
+public impl Handle : IRun { public Nat Run(in Handle value) => Logged(value.Id); }
+public interface IDispose { Unit Dispose(in This value); }
+public impl Handle : IDispose {
+    public Unit Dispose(in Handle value) { Logged(value.Id); return; }
+}
+private Nat Forward(in Handle value) => value.Run();
+private Nat Cleanup(Nat x) { using let value = Handle(x); return x; }
+public Nat Caller(in Handle h) effects reads(h), calls(Raw) => Forward(in h);
+public Nat Scoped(Nat x) effects calls(Raw) => Cleanup(x);
+public interface IReset { Unit Reset(ref This value); }
+public impl Handle : IReset {
+    public Unit Reset(ref Handle value) {
+        let saved = value;
+        value = Handle(0);
+        value = saved;
+        return;
+    }
+}
+private Unit Reset(ref Handle h) { h.Reset(); return; }
+public Unit Restored(ref Handle h) effects writes(h) { Reset(ref h); return; }
+"""
+    with parser.cached_build(TOOLS.parent) as compiled:
+        def check(program: bytes) -> None:
+            elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True))
+
+        check(source)
+        for before, after, message in (
+            (b"effects reads(h), calls(Raw)", b"effects reads(h)", "invokes 'Raw'"),
+            (b"Scoped(Nat x) effects calls(Raw)", b"Scoped(Nat x) effects none", "invokes 'Raw'"),
+            (b"effects reads(h), calls(Raw)", b"effects calls(Forward), reads(h), !calls(Raw)", "forbidden"),
+            (b"Scoped(Nat x) effects calls(Raw)", b"Scoped(Nat x) effects calls(Cleanup), !calls(Raw)", "forbidden"),
+            (b"return x; }", b"effects (!calls(Raw)) { return x; } }", "forbidden"),
+            (b"Restored(ref Handle h) effects writes(h)", b"Restored(ref Handle h) effects reads(h)", "mutates parameter 'h'"),
+        ):
+            with raises(HoldFastError) as rejected:
+                check(source.replace(before, after))
+            ensure(message in rejected.exception.message, f"wrong dispatch effect diagnostic: {rejected.exception}")
+        generic = b"\npublic Nat Generic<T>(in T v) where T : IRun => v.Run();"
+        check(source + generic)
+        with raises(HoldFastError) as unknown:
+            check(source + generic.replace(b"where T : IRun", b"where T : IRun effects none"))
+        ensure("checked closed footprint" in unknown.exception.message, f"opaque dispatch bound: {unknown.exception}")
+        untracked_impl = source.split(b"private Nat Forward", 1)[0].replace(
+            b"private Nat Logged(Nat x) effects calls(Raw)", b"public Nat Logged(Nat x)",
+        )
+        dev = b"public Nat Dev(in Handle h) => h.Run();"
+        check(untracked_impl + dev)
+        with raises(HoldFastError) as missing:
+            check(untracked_impl + dev.replace(b"=>", b"effects reads(h) =>"))
+        ensure("checked closed footprint" in missing.exception.message, f"unchecked impl was treated as pure: {missing.exception}")
+        client = b"""module DispatchClient;
+import DispatchEffects as API;
+public Nat Inspect(in API.Handle h) effects reads(h), calls(API.Raw) => h.Run();
+"""
+        modules = [(program, parser.parse_source(compiled, program, surface=True)) for program in (source, client)]
+        module_names = frozenset({"DispatchEffects", "DispatchClient"})
+        same_package = {name: elaborate.PackageScope("a" * 64, module_names) for name in module_names}
+        elaborate.elaborate_package(modules, scopes=same_package)
+        with raises(HoldFastError) as sealed:
+            elaborate.elaborate_package(modules, scopes={
+                **same_package, "DispatchClient": elaborate.PackageScope("b" * 64, module_names),
+            })
+        ensure("checked closed footprint" in sealed.exception.message, f"an external impl exposed its body: {sealed.exception}")
+
+
 def cases() -> list[Case]:
     batch = rocq_cache.BatchChecker()
     return [
@@ -418,5 +489,6 @@ def cases() -> list[Case]:
         Case("distinct-foreign-interface-and-mode-crossing", partial(_distinct_foreign_interface_coherence, batch=batch), lane="toolchain"),
         Case("pipeline-elaboration-and-rocq-replay", partial(_pipeline_elaboration_and_replay, batch=batch), lane="toolchain"),
         Case("using-scope-cleanup-and-rocq-replay", partial(_using_scope_and_replay, batch=batch), lane="toolchain"),
+        Case("concrete dispatch and cleanup propagate checked effects", _interface_effects, lane="toolchain"),
         Case("kernel check zena concepts with rocqchk", batch.verify_all, lane="toolchain"),
     ]

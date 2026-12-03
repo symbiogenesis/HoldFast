@@ -148,17 +148,20 @@ def _resolve_body_call_targets(
     targets: list[JsonObject] = []
     seen: set[tuple[str, str]] = set()
     for node in nodes(cast("parser.Json", decl["body"])):
-        if node.get("kind") != "call":
+        if node.get("kind") not in {"call", "using"}:
             continue
         call = cast("Node", cast("object", node))
         resolved = checked_targets.get(runtime_site(call))
         if resolved is None:
             continue
-        callee = elab._unwrap_group(cast("Node", call["callee"]))
-        if callee["kind"] == "generic_application":
-            callee = elab._unwrap_group(cast("Node", callee["value"]))
-        start, end = cast("list[int]", callee["span"])
-        visible = elab._dotted_member_path(callee) or source[start:end].decode("utf-8")
+        if call["kind"] == "using":
+            visible = "using"
+        else:
+            callee = elab._unwrap_group(cast("Node", call["callee"]))
+            if callee["kind"] == "generic_application":
+                callee = elab._unwrap_group(cast("Node", callee["value"]))
+            start, end = cast("list[int]", callee["span"])
+            visible = elab._dotted_member_path(callee) or source[start:end].decode("utf-8")
         for target in resolved:
             emitted = caller_emitted if target is None else target
             ident = emitted_identities.get(emitted)

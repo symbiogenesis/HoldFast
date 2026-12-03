@@ -2202,12 +2202,6 @@ class _StatementsMixin:
         body_env = dict(extended)
         self._consume_call_updates(body_env, binding_node)
 
-        if self.inferred_effect_calls is not None:
-            raise self.fail(
-                "type",
-                "private effect inference requires explicit effects when using 'IDispose' cleanup",
-                statement,
-            )
         iface = self.interfaces.get("IDispose")
         if iface is None or len(iface.generic_vars) != 1 or "Dispose" not in iface.methods:
             raise self.fail(
@@ -2283,7 +2277,7 @@ class _StatementsMixin:
             self.navigation = None
             try:
                 dispose_b = self._elaborate_interface_method_call(
-                    synth_call, iface, mspec, self.whnf(res_type), [], None, [synth_arg], cleanup_env
+                    synth_call, iface, mspec, self.whnf(res_type), [], None, [synth_arg], cleanup_env, cleanup_site=statement,
                 )
                 self._consume_call_updates(cleanup_env, synth_call)
             finally:

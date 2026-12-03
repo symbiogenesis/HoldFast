@@ -3875,6 +3875,16 @@ value or through a callee still requires permission.
 [Package effects](../../tools/tests/test_holdfast_package_effects.py) ·
 [Confinement and cancellation](../../tools/tests/test_holdfast_flow_effects.py)
 
+Scalar forwarding lambdas retain the checked target through a local alias.
+The release receipt records its invocation and leaves an ignored callback
+out of the runtime call graph. Concrete interface dispatch composes the
+selected implementation's footprint, including a write that restores a
+receiver. Implicit cleanup binds the concrete `IDispose.Dispose` target to
+its `using` statement. Generic and external instance checks exercise the
+boundary where a published footprint is required.
+[Callback and cleanup receipts](../../tools/tests/test_holdfast_release_effects.py) ·
+[Interface and cleanup controls](../../tools/tests/test_holdfast_zena_concepts.py)
+
 <a id="q25ex-qualify-locked-mathematical-package-effect-inference"></a>
 
 ## Q25ex · Qualify locked mathematical package effect inference

@@ -460,6 +460,18 @@ public record Counter(u32 Value) {
     client_src = """module Client;
 import Transfer.Left { Step as Chosen, Guard, Counter };
 
+public interface IDispose {
+    Unit Dispose(in This value);
+}
+public record Handle(Nat Id);
+public impl Handle : IDispose {
+    public Unit Dispose(in Handle value) => ();
+}
+private Unit Clean() {
+    using let h = Handle(0);
+    return;
+}
+
 public u32 Indirect(Fn(u32 value) -> u32 Chosen, u32 value) effects calls(Chosen)
     requires Guard()
     => Chosen(value);
@@ -512,6 +524,9 @@ private Nat Recur(Nat n) decreases n => match (n) { 0 => 0, Succ(k) => Recur(k),
         corr = cast("dict[str, object]", report["effect_correspondence"])
         client = cast("dict[str, dict[str, object]]", corr["modules"])["Client"]
         declarations = {d["name"]: d for d in cast("list[dict[str, object]]", client["declarations"])}
+        cleanup_targets = cast("list[dict[str, object]]", declarations["Clean"]["body_call_targets"])
+        ensure([(edge["authored_callee"], edge["declaration"]) for edge in cleanup_targets] == [("using", "IDispose.Dispose")],
+               f"implicit cleanup lost its checked dispatch target: {cleanup_targets}")
         ensure(declarations["Indirect"]["body_call_targets"] == [], "callback reported as an imported direct call")
         indirect_bound = declarations["Indirect"]["callback_effects"]
         ensure(indirect_bound == ["Chosen"],

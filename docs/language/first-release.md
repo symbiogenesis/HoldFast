@@ -268,7 +268,9 @@ places and composes the closed footprints of the functions and methods the
 body invokes. At each call it maps the receiver and parameters to the actual
 places. A write counts even if the helper restores the original value. A
 sibling module can use the inferred footprint of an `internal` function in
-the same locked package instance.
+the same locked package instance. Concrete interface calls and implicit
+scope-exit cleanup contribute the selected implementation's checked effects.
+An opaque implementation needs a published footprint for a closed caller.
 
 A helper that invokes its `action` parameter infers `calls(action)`.
 Forwarding that parameter to another helper that invokes it has the same

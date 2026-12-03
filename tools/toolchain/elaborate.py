@@ -236,6 +236,7 @@ class _Elaborator(
         self.methods_by_const: dict[str, _RecordMethod] = {}
         self.inferred_effect_parameters: set[int] | None = None
         self.definition_effects_closed = False
+        self.summarizing_implementation = False
         self.inferred_effect_calls: set[_Term] | None = None
         self.runtime_reads: set[str] = set()
         self.unread_loan_sites: set[RuntimeSite] = set()
@@ -1751,7 +1752,8 @@ class _Elaborator(
         raise self.fail("type", f"'{actual}' call-site argument modifier requires {article} '{required}' parameter", site)
 
     def _unresolved_effect_call(self, message: str, site: Node | None) -> None:
-        if self.inferred_effect_parameters is not None and not self.in_executable_function:
+        if (self.inferred_effect_parameters is not None and (not self.in_executable_function or self.summarizing_implementation)
+                and self.active_effect_calls is None and not self.in_effects_block):
             self.definition_effects_closed = False
         else:
             raise self.fail("unsupported", message, site)

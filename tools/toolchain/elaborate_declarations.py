@@ -2367,11 +2367,24 @@ class _DeclarationsMixin:
                 self.current_return_type = m_res_type
                 prev_executable = self.in_executable_function
                 self.in_executable_function = mkind == "function"
+                param_vars = m_vars[len(non_region_impl_m_generics):]
+                effect_calls: set[_Term] = set()
+                invocations: set[_EffectInvocation] = set()
+                self.body_effect_invocations = invocations
+                self.inferred_effect_calls = effect_calls
+                self.inferred_effect_parameters = {cast("int", var.value) for var in param_vars}
+                self.definition_effects_closed = True
+                self.summarizing_implementation = True
+                self.unread_loan_sites.clear()
+                self.unread_loan_applications.clear()
+                self.runtime_reads.clear()
+                self.runtime_writes.clear()
                 self.result_bindings.clear()
                 saved_body_f = list(self.active_facts)
                 self.active_facts.extend([*inst_req_bools, *self._fact_bool_terms((), m_env)])
                 try:
                     m_body = self.check(body_node, m_res_type, m_env)
+                    reads, writes = self._memory_footprint(m_params, ref_param_names, body_node, m_body)
                     if self.uninitialized_out_params:
                         uninit_name = min(self.uninitialized_out_params)
                         raise self.fail(
@@ -2394,6 +2407,10 @@ class _DeclarationsMixin:
                                 )
                     self._check_callable_loans(mnode)
                 finally:
+                    self.summarizing_implementation = False
+                    self.inferred_effect_calls = None
+                    self.inferred_effect_parameters = None
+                    self.body_effect_invocations = None
                     self.active_facts = saved_body_f
                     self.current_return_type = prev_ret
                     self.in_executable_function = prev_executable
@@ -2419,6 +2436,8 @@ class _DeclarationsMixin:
                 )
                 self.constants[m_emitted] = m_binding
                 self.definitions[m_emitted] = m_def
+                self.callable_source_names[m_emitted] = f"{iface_name}.{mname}"
+                self._publish_implementation_effects(m_emitted, m_params, param_vars, m_env, effect_calls, invocations, reads, writes)
                 if mkind == "function":
                     self.sealed_bodies.add(m_emitted)
                 emitted_methods[mname] = m_binding
@@ -2673,6 +2692,32 @@ class _DeclarationsMixin:
         self.impls.setdefault(iface.name, []).append(final_inst)
         if self.package_instance is not None:
             self.local_instances.append((iface.name, final_inst))
+
+    def _publish_implementation_effects(
+        self: _Elaborator, m_emitted: str, m_params: list[Node], param_vars: list[_Term], m_env: dict[str, _Binding],
+        effect_calls: set[_Term], invocations: set[_EffectInvocation], reads: set[str], writes: set[str],
+    ) -> None:
+        # An instance body can reach mutable storage through a field of an aggregate argument.
+        # Its originating caller place needs a separate capture summary.
+        parameter_types = [self.types[cast("int", var.value)] for var in param_vars]
+        captured_storage = any(
+            self._contains_borrow_or_region_type(ty) and (
+                self.spine(self.whnf(ty))[0] not in {_constant("Span"), _constant("Slots")}
+                or bool(self.runtime_writes - writes)
+            ) for ty in parameter_types
+        )
+        if self.definition_effects_closed and not captured_storage:
+            self._save_effect_invocations(m_emitted, invocations, param_vars, set())
+            self.callable_has_effects.add(m_emitted)
+            named_calls, callbacks = self._split_effect_calls(effect_calls, m_params, m_env)
+            self.callable_effect_calls[m_emitted] = named_calls
+            self.callable_callback_effects[m_emitted] = callbacks
+            names = [self.name(p["name"]) if p["name"] else None for p in m_params]
+            self.callable_effect_reads[m_emitted] = {i for i, name in enumerate(names) if name in reads}
+            self.callable_effect_writes[m_emitted] = {i for i, name in enumerate(names) if name in writes}
+        else:
+            self.untracked_effect_functions.add(m_emitted)
+            self.nonstatic_callables.add(m_emitted)
 
     def _match_impl_arguments(
         self: _Elaborator, instance: _ImplInstance, arguments: tuple[_Term, ...], environment: dict[str, _Binding],
