@@ -333,6 +333,11 @@ HoldFast adopts 2025–2026 results only where they improve proof reconstruction
 | Kernel hardening and bypass auditing (Rocq #22382 / CVE-2026-72705, patched in 9.3.0) | The proof gate enforces the minimal CIC profile and permitted prover flags. Replay checks canonical statement digests and the `rocqchk -silent -o` context summary. The audit tracks applicable kernel bugs and the locked OCaml, Zarith, and GMP runtime. [Solver ledger](../../tools/toolchain/solver_ledger.py) · [Kernel runner](../../tools/toolchain/rocq_cache.py) · [Repository gate](../../tools/toolchain/checks.py) | `rocq c` and `rocqchk` share Rocq's kernel implementation. A standalone Python checker agrees with Rocq on closed minimal-CIC fixtures. Ordinary generated packages need a compatible producer before they can use this check. Contract adequacy still requires independent review. [Independent checker](../extensions/proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker) · [Replay evidence](completion-log.md#q25ew-qualify-independent-minimal-cic-second-proof-checker) |
 | Funnel & Elastic hashing (Farach-Colton, Krapivin, Kuszmaul, FOCS 2025, disproving Yao's 1985 conjecture) | [FunnelTable](../../tools/rocq/funnel_table.v) mechanizes fixed-capacity funnel layouts in Rocq 9.3.0 (bounds, level disjointness, non-reordering slot immutability, completeness, fail-closed exhaustion, bounded probes). | Targets extreme load ($\delta < 0.05$) in zero-heap immovable storage; linear probing still wins at moderate loads via locality. |
 | Reverse-postorder iterative dominators | [Loan CFG validation](../../tools/toolchain/loans.py) computes reachability + RPO in one DFS pass and converges dominators in 1–2 passes on reducible graphs. | Preserves exact dominators and irreducible-cycle refusals; diagnostic engine stays outside target certificates. |
+| Agentic Rocq proof-engineering loops (`rocq-mcp`, `ROCQ-MCP-EVOLVE`, `ProofCoder`, `RocqStar`, `AutoRocq`) | [Q25fp](../../PLAN.md#q25fp) exposes HoldFast obligations and `rocq_cache` over Apache-2.0 `LLM4Rocq/rocq-mcp` and `rocq-skills` (`coq-lsp`/`pet`), pairing `ProofCoder`-style ([arXiv:2611.14106](https://arxiv.org/abs/2611.14106)) continuous reasoning, `ROCQ-MCP-EVOLVE` ([arXiv:2609.39544](https://arxiv.org/abs/2609.39544)) tool refinement, `RocqStar` ([arXiv:2505.22846](https://arxiv.org/abs/2505.22846)) premise retrieval, and proof golfing behind HoldFast's existing firewall; `AutoRocq` ([arXiv:2511.17330](https://arxiv.org/abs/2511.17330), FSE 2026) is GPL-3.0 architecture-only. | Zero TCB expansion: generated scripts must pass statement-digest binding, `Print Assumptions`, `rocqchk -silent -o`, banned-flag checks, and dual minimal-CIC verification. |
+| Single-copy omnisemantics & Octal TAL (Conoly et al., PLDI 2025, [arXiv:2504.15550](https://arxiv.org/abs/2504.15550); Song et al., CCS 2025) | `OwenConoly/semantics_relations` over MIT `mit-plv/bedrock2` proves functional correctness and constant-time leakage simultaneously across nondeterministic passes via omnisemantics without duplicating proofs into 2-execution self-composition; CCS 2025 Octal/SecSep partitions secret and public stack data via TAL. | Informs HoldFast's compiler-pass and TAL admission proofs (`Q25ao`, `Q25aq`, `Q25di`, `Q25ek`, `Q25eq`) over pinned CHERI/Sail semantics without importing Bedrock2's flat-memory model. |
+| Verified translation validation & declarative codegen checkers (OOPSLA 2026, PLDI 2025, OOPSLA 2025) | Combines OOPSLA 2026 spatial/temporal decomposition (Mikek, Bommineni, Zhang, Reps) over compiler pass provenance, clean-room Apache-2.0 BTL block symbolic-execution validation (inspired by non-commercial Chamois-CompCert), `bytecodealliance/wasmtime` (Apache-2.0 with LLVM Exception) `regalloc2`-style linear-time allocation checking proved in Rocq, VeriISLE OOPSLA 2025 declarative CHERI-RISC-V selection emitting Rocq certificates against Sail, and PLDI 2025 first-class verification dialects paired with POPL 2027 Pyrosome verified e-graphs inside Rocq. | Untrusted heuristic optimizers and allocators gain zero authority: every emitted pass or allocation must pass a compact Rocq-proved validator or reflective e-graph check. |
+| Permissive CHERI/Sail Rocq libraries (`Katamaran`, `Diaframe`, `Cerisier`) | `katamaran-project/katamaran` (BSD-2-Clause) provides verified $\mu$Sail/Sail symbolic execution in Rocq; `iris/diaframe` (BSD-3-Clause) provides `rocq-diaframe` bi-abduction automation; `logsem/cerisier` (PLDI 2026, BSD-3-Clause excluding `extra/`) models mixed trusted, untrusted, and attested CHERI-TrEE code natively in Iris/Rocq without `RobustDimSum`'s step-indexing clash. | Acceleration candidates for `Q25am`, `Q25an`, `Q25ap`, and extension laws, subject to locked Rocq 9.3.0 compatibility, assumption audits, and exact pinned-Sail subject binding. |
+| Hardware observational correctness & permissive refinement (`CHERIoT-Ibex`, MIT `Kami`) | [CHERIoT-Ibex observational correctness](https://arxiv.org/abs/2502.04738) (Ploix, Melham, Armstrong et al., Feb 2025) pairs Sail-to-SystemVerilog reference flows with unbounded observational equivalence and liveness; MIT `mit-plv/kami` informs modular Rocq LTS refinement while LGPL-2.1 `mit-plv/koika` is excluded from vendoring. | Clean-room Apache-2.0 rule HDL semantics and Sail-generated bisimulation skeletons still require full-scope agreement and hardware refinement proofs before retiring Sail or imported RTL. |
 
 **Evaluated 2025–2026 results not incorporated:**
 
@@ -598,19 +603,28 @@ the same source proposition under the same assumptions.
 [CoqQFBV](https://doi.org/10.1007/978-3-030-81688-9_7) ·
 [Certified LRAT checking](https://arxiv.org/abs/1612.02353)
 
-Use pinned upstream cvc5 as the first host-side search candidate and Z3 as a
-comparison. Evaluate Alethe and CPC certificates with the supported Rocq
-reconstruction path. SMTCoq and its preprocessing integrations are reuse
-candidates. Carcara and Ethos can diagnose or check intermediate traces.
-Acceptance requires a reconstructed proof of the original obligation in Rocq.
-Retain the certificate and input bindings for replay with search off. Package a
-qualified upstream binary as an optional host development tool if the trial
-justifies distribution and maintenance. Deployed admission consumes the checked
+Use pinned upstream cvc5 (BSD-3-Clause, built strictly with GPL optional dependencies
+such as CLN and GLPK disabled) as the first host-side search candidate and Z3 as a
+comparison. Use Apache-2.0 [Carcara](https://github.com/ufmg-smite/carcara) and
+BSD-3-Clause [Ethos](https://github.com/cvc5/ethos) as untrusted host-side Alethe
+and CPC proof elaborators and intermediate trace checkers, feeding a small
+clean-room Apache-2.0 reflective certificate checker inside HoldFast's Rocq prelude
+(extending `NatDifferenceProver`, `VersionedEGraph`, and `holdfast_npoly_sound`).
+[SMTCoq](https://github.com/smtcoq/smtcoq) is licensed under CeCILL-C (reciprocal)
+and is therefore excluded from tracked files, distributed host closures, and the
+eventual self-hosted HoldFast toolchain; keeping the reflective certificate checker
+in clean-room Apache-2.0 lets the same checker port directly into the self-hosted
+HoldFast proof kernel ([Q25dk](../../PLAN.md#q25dk)). Acceptance still requires a
+reconstructed proof of the original obligation in Rocq. Retain the certificate and
+input bindings for replay with search off. Package a qualified GPL-free upstream
+binary closure as an optional host development tool if the [Q25fe](../../PLAN.md#q25fe)
+trial justifies distribution and maintenance. Deployed admission consumes the checked
 evidence. The first release uses the existing proof route. The
 [self-hosting contract](../extensions/unified-source-contract.md#bootstrap-and-qualification)
 governs solver implementation in the eventual default toolchain.
 [cvc5 proofs](https://cvc5.github.io/docs/latest/proofs/proofs.html) ·
-[SMTCoq](https://github.com/smtcoq/smtcoq) ·
+[Carcara](https://github.com/ufmg-smite/carcara) ·
+[Ethos](https://github.com/cvc5/ethos) ·
 [Trial](workflow-contract.md#smt-solver-trial) ·
 [Packaging decision](../../PLAN.md#q25ff)
 
@@ -1169,11 +1183,11 @@ adoption. [Third-party terms](../../THIRD-PARTY.md)
 | --- | --- |
 | Grammar generation and comparison | [Menhir and the checked parser](../tooling/parser.md) |
 | Development-test generation and shrinking | Isolated [Hypothesis runner](../tooling/tooling-protocols.md#generated-development-tests). QCheck requires a named OCaml consumer. |
-| Proof interaction | Rocq LSP and Pytanque are candidates for provisional goal feedback. The batch gate checks accepted proofs. |
-| Domain proof automation | The selected interpretation owns primitive laws. Consider Iris/MoSeL, Diaframe, Actris, or reflective/certificate SMT tools ([SMTCoq](https://github.com/smtcoq/smtcoq), [Sniper](https://github.com/smtcoq/sniper)/Trakt) only where the component's obligations fit their rules, locked Rocq assumptions, and concrete machine subjects. |
-| Representation transfer | [CoqEAL](https://github.com/rocq-community/coqeal) and [Trocq](https://github.com/rocq-community/trocq) ([TOPLAS 2025](https://doi.org/10.1145/3737283) axiom-free parametricity transfer) are candidates after the package trial establishes a native Rocq transport baseline. Qualify the selected revision and assumption closure. [Comparison protocol](workflow-contract.md#representation-transfer-comparison) |
-| Proof-guided construction | [Lowering precedents](#closest-matches-to-the-complete-workflow) inform representation and construction algorithms. Reuse requires compatibility with the selected logic and target. |
-| Mechanized capability laws | [Capability and memory-model precedents](#capability-aware-and-parametric-verification) inform concrete instances. Check their theorem subjects against the pinned CHERI model. |
+| Proof interaction and agentic loop | Rocq LSP, `pet`/Pytanque, and Apache-2.0 `LLM4Rocq/rocq-mcp` + `rocq-skills` behind HoldFast's statement-digest, `Print Assumptions`, and `rocqchk` firewall ([Q25fp](../../PLAN.md#q25fp)); batch gate checks accepted proofs. |
+| Domain proof automation | The selected interpretation owns primitive laws. Evaluate BSD-3-Clause `iris/diaframe` (`rocq-diaframe`) and clean-room Apache-2.0 reflective Alethe/CPC checking over GPL-free BSD-3-Clause `cvc5` + Apache-2.0 `Carcara` / BSD-3-Clause `Ethos` ([Q25fe](../../PLAN.md#q25fe)). CeCILL-C `SMTCoq` is excluded from tracked/distributed closures. |
+| Representation transfer | Adopted in-tree zero-axiom `QuotientTransfer` (`Q25cg`/`Q25ep`); `CoqEAL` and `Trocq` plugin closures declined for locked Rocq 9.3.0. [Comparison protocol](workflow-contract.md#representation-transfer-comparison) |
+| Proof-guided construction and compiler validation | [Lowering precedents](#closest-matches-to-the-complete-workflow), clean-room Apache-2.0 BTL block symbolic validation, OOPSLA 2026 spatial/temporal TV slicing, `regalloc2`-style proved allocation checking, VeriISLE-style declarative Sail-checked selection (`bytecodealliance/wasmtime`, Apache-2.0 w/ LLVM Exception), reflective verified e-graphs (POPL 2027), and PLDI 2025 omnisemantics. |
+| Mechanized capability and hardware laws | [Capability precedents](#capability-aware-and-parametric-verification), BSD-2-Clause `katamaran-project/katamaran` ($\mu$Sail/CHERI), BSD-3-Clause `logsem/cerisier` (CHERI-TrEE), MIT `mit-plv/kami`, and `CHERIoT-Ibex` observational equivalence (LGPL-2.1 `Kôika` excluded). |
 
 ### Qualification and effort
 
@@ -1190,6 +1204,36 @@ toolchain before pricing reuse. Charge adapters, review and maintenance to
 the work that needs them. A port to another target can reuse abstract
 specifications and algorithms while supplying new representation and
 target-security proofs.
+
+The concrete schedule reductions wired into [PLAN.md](../../PLAN.md#checklist-items-q25-series)
+come from eight non-weakening verification-architecture levers:
+
+1. **Agentic Rocq proof-engineering loop ([Q25fp](../../PLAN.md#q25fp)):** Interactive `rocq-mcp` (`coq-lsp`/`pet`) continuous reasoning, premise retrieval, and proof golfing behind HoldFast's existing zero-axiom `rocqchk`, `Print Assumptions`, and dual minimal-CIC gates.
+2. **Early clean-room reflective SMT ([Q25fe](../../PLAN.md#q25fe)):** Pulling forward GPL-free `cvc5` + `Carcara`/`Ethos` proof search with an Apache-2.0 reflective Rocq checker (never CeCILL-C `SMTCoq`).
+3. **Permissive CHERI/Sail Rocq libraries:** `Katamaran` (BSD-2-Clause) verified Sail symbolic execution, `Diaframe` (BSD-3-Clause) bi-abduction, and `Cerisier` (BSD-3-Clause) Iris capability-machine logical relations.
+4. **Omnisemantics + Octal TAL:** PLDI 2025 single-copy omnisemantics proving functional refinement and constant-time leakage in one compiler pass, paired with CCS 2025 Octal secret/public stack separation.
+5. **Verified translation validation + declarative codegen checkers:** Clean-room BTL block symbolic-execution validation, OOPSLA 2026 spatial/temporal decomposition, `regalloc2`-style linear-time allocation checking, and VeriISLE-style declarative CHERI-RISC-V selection emitting Rocq certificates against Sail.
+6. **First-class semantic IR dialects + reflective verified e-graphs:** Local per-rule proofs inside Rocq (POPL 2027 Pyrosome pattern) replacing bespoke pass simulations and certificate serializers.
+7. **Stage-0 unoptimized direct backend bootstrap:** Retiring non-commercial CompCert early with a minimal unoptimized direct CHERI-RISC-V backend and self-hosted `minicic_checker` + reflective checker before layering validated optimizations.
+8. **Mechanical Sail-to-HoldFast generation + observational hardware equivalence:** Emitting the HoldFast machine model and per-instruction bisimulation skeletons directly from the pinned Sail AST (`Q25dl`), and pairing `CHERIoT-Ibex`-style unbounded observational equivalence with MIT `Kami` modular refinement patterns (`Q25dm`).
+
+##### License screening for acceleration candidates
+
+Under [Repository licensing](../../COPYRIGHT.md#terms-this-tree-does-not-carry), no tracked file or distributed/self-hosted toolchain closure may depend on a reciprocal or non-commercial license:
+
+| Candidate | License | Disposition |
+| --- | --- | --- |
+| `LLM4Rocq/rocq-mcp`, `rocq-skills` | Apache-2.0 | Permissive; eligible for dev/agent tooling ([Q25fp](../../PLAN.md#q25fp)) |
+| `ufmg-smite/carcara` | Apache-2.0 | Permissive; eligible host Alethe elaborator/checker ([Q25fe](../../PLAN.md#q25fe)) |
+| `bytecodealliance/wasmtime` (VeriISLE, `regalloc2`) | Apache-2.0 with LLVM Exception | Permissive; eligible design & tooling reference (`Q25dh`) |
+| `mit-plv/bedrock2`, `mit-plv/kami`, `DeepSpec/InteractionTrees` | MIT | Permissive; verify pinned notices before incorporation |
+| `katamaran-project/katamaran` | BSD-2-Clause | Permissive; eligible Sail/CHERI symbolic execution library |
+| `iris/diaframe`, `logsem/cerisier` | BSD-3-Clause (`cerisier`: check `extra/` exclusions) | Permissive; eligible Iris/CHERI automation & logical relation |
+| `cvc5/cvc5`, `cvc5/ethos` | BSD-3-Clause | Permissive **only when built without GPL optional deps (CLN/GLPK)** |
+| `smtcoq/smtcoq` | CeCILL-C (reciprocal) | Excluded; replace with clean-room Apache-2.0 reflective checker |
+| `mit-plv/koika` | LGPL-2.1 (reciprocal) | Excluded; use MIT `Kami` or clean-room Apache-2.0 rule HDL |
+| `NUS-Program-Verification/AutoRocq` | GPL-3.0 (reciprocal) | Excluded; loop design reference only |
+| Chamois-CompCert | Non-commercial (CompCert) | Excluded; clean-room Apache-2.0 BTL validator design only |
 
 The [package trial](workflow-contract.md#representation-transfer-comparison)
 measures proof transport under a representation change. The

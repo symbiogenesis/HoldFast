@@ -393,6 +393,21 @@ selected release and dependency licenses before incorporation. The [Plinth/Plutu
 is a compiler-architecture reference only. No software source is taken from its
 artifact, and the paper's publication licence supplies no software grant.
 
+Under the [acceleration licensing screening](docs/assurance/verification-strategy.md#where-time-might-be-saved),
+permissive unselected candidates evaluated for future qualification include
+`LLM4Rocq/rocq-mcp` and `rocq-skills` (Apache-2.0), `ufmg-smite/carcara`
+(Apache-2.0), `bytecodealliance/wasmtime` VeriISLE and `regalloc2` (Apache-2.0
+with LLVM Exception), `katamaran-project/katamaran` (BSD-2-Clause),
+`iris/diaframe` (BSD-3-Clause), `logsem/cerisier` (BSD-3-Clause, subject to
+`extra/` exclusions), GPL-free builds of `cvc5/cvc5` and `cvc5/ethos`
+(BSD-3-Clause without CLN/GLPK), and `mit-plv/bedrock2` and `mit-plv/kami`
+(MIT). None is yet incorporated; each requires pinned-revision qualification and
+dependency review before adoption. Reciprocal or non-commercial upstreams—including
+`smtcoq/smtcoq` (CeCILL-C), `mit-plv/koika` (LGPL-2.1),
+`NUS-Program-Verification/AutoRocq` (GPL-3.0), and Chamois-CompCert
+(CompCert non-commercial)—are excluded from incorporation and serve as clean-room
+design references only.
+
 ## Ante comparison compiler
 
 The [borrow comparison](docs/language/loan-analysis.md#nested-row-invalidation)

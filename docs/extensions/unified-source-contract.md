@@ -173,6 +173,34 @@ first-order IR pre-lowering, and [Exo 2](https://doi.org/10.1145/3669940.3707218
 whose every step must still discharge CHERI authority, leakage, and resource
 preservation in the qualified proof kernel.
 
+To eliminate per-pass simulation duplication across `Q25df`–`Q25di` without
+weakening guarantees or admitting non-commercial code, the native compiler pipeline
+combines four complementary mechanisms:
+
+- **First-class semantic IR dialects & reflective verified e-graphs:** Embed
+  operational semantics directly into IR dialect definitions (PLDI 2025 pattern)
+  and drive representation, erasure, and algebraic/peephole rewrites through a
+  single reflective verified e-graph inside Rocq (POPL 2027 Pyrosome pattern) so
+  each rewrite requires only a local soundness lemma.
+- **Clean-room BTL translation validation with spatial/temporal slicing:** Run
+  untrusted heuristic mid-end optimizers (CSE, LICM, loop rotation, scheduling)
+  and check outputs with a clean-room Apache-2.0 block symbolic-execution
+  validator (inspired by Chamois-CompCert's BTL architecture without CompCert's
+  non-commercial code), accelerated by OOPSLA 2026 spatial and temporal
+  decomposition over compiler pass provenance.
+- **Proved linear-time allocation & declarative Sail-checked selection:** Use an
+  untrusted register allocator paired with a compact proved `regalloc2`-style
+  symbolic checker verifying capability tags, bounds, spills, reloads, and
+  parallel moves, and express CHERI-RISC-V instruction selection in a
+  declarative VeriISLE-style DSL whose rule chains emit Rocq-checked certificates
+  against pinned Sail.
+- **Single-copy omnisemantics & Octal-style TAL:** Use PLDI 2025 omnisemantics
+  ([arXiv:2504.15550](https://arxiv.org/abs/2504.15550)) to prove functional
+  refinement and constant-time leakage preservation simultaneously across
+  nondeterministic passes without duplicating compiler proofs into 2-execution
+  self-composition, paired with CCS 2025 Octal-style secret/public stack
+  separation in TAL.
+
 A composed record identifies each pass, its inputs and outputs, and the checked
 theorem application that justifies it. Each pass interface preserves the facts
 later passes consume. Acceptance requires semantic preservation for every step
@@ -212,6 +240,16 @@ toolchain must itself be implemented in HoldFast. The solver searches for a
 proof and the kernel checks evidence for the original source obligation.
 External solvers can serve as references during development.
 [Certificate-producing SMT](../assurance/verification-strategy.md#certificate-producing-smt)
+
+Bootstrap uses a two-stage strategy so commercial rebuildability and CompCert
+retirement do not block on the full optimization suite: Stage 0/1 qualifies a
+minimal **unoptimized** direct CHERI-RISC-V backend using the proved
+register-allocation checker and declarative ISLE-style instruction-selection
+rules first, then layers validated optimizations on top via the translation
+validator. Similarly, the Stage-1 resident proof kernel self-hosts HoldFast's
+compact standalone minimal-CIC kernel (`minicic_spec.v` / `minicic_checker`)
+together with the clean-room Apache-2.0 reflective arithmetic/e-graph/Alethe
+certificate checker rather than porting general tactic machinery.
 
 Qualify competitive optimization separately on representative systems/compute
 clients, including held-out ones, at identical semantics, security, target and
@@ -267,6 +305,13 @@ host-runtime boundary. Differential/litmus/mutation samples establish no model
 equivalence. Resolve unavailable Sail definitions/external operations or explicitly
 review them as premises; neither side may hide missing semantics.
 
+To reduce manual transcription and per-instruction proof effort in `Q25dl`,
+mechanical generators emit both the HoldFast machine closure and skeleton
+per-instruction bisimulation lemmas directly from the pinned Sail AST. Those
+skeletons are then discharged using BSD-2-Clause `Katamaran` symbolic execution,
+the `Q25fp` agentic replay loop, and `Q25fe` reflective certificates under the
+same full-scope agreement and explicit-refusal gates.
+
 ## Hardware
 
 A separately selected hardware subset may author state, registers, concurrent
@@ -276,6 +321,13 @@ and exact synthesis input. Initial Kami/Kôika elaboration or RTL generation is
 permitted; generation alone meets neither connection. The
 [RTL boundary](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/assurance/rtl-correspondence-boundary.md) distinguishes source
 circuit theorems from synthesized artifacts.
+
+Because `mit-plv/koika` is LGPL-2.1, HoldFast vendors no Kôika source; its
+rule-based hardware semantics are authored clean-room under Apache-2.0, drawing
+modular LTS refinement patterns from MIT-licensed `mit-plv/kami`. Cycle-to-ISA
+refinement pairs `CHERIoT-Ibex`-style unbounded observational equivalence and
+liveness ([arXiv:2502.04738](https://arxiv.org/abs/2502.04738)) with
+certificate-producing SMT discharge and `Q25fp` agentic replay.
 
 Simulator/RTL may share hardware definitions, and architecture/hardware may share
 pure helpers. Processor refinement still connects cycles to architecture through

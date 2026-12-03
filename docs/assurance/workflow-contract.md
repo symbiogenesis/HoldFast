@@ -243,8 +243,8 @@ Compare C#/Dafny and Rust/Verus only on matching bounded algorithms/behaviors, l
 ### Proof search and replay under change
 
 Before editing, freeze enabled [checking tiers](verification-strategy.md#layered-proof-and-staging), inference, batch search and kernel replay limits,
-and solver settings. Apply the same limits, search-off replay and closed-assumption audits to candidate Versioned/Verified E-Graphs and
-SMTCoq/Trakt/Sniper. Exhaustion reports the proposition, source site, local facts and limit so a lemma can discharge it. Log latency, remaining goals,
+and solver settings. Apply the same limits, search-off replay and closed-assumption audits to candidate Versioned/Verified E-Graphs,
+the clean-room Apache-2.0 reflective Alethe/CPC checker, and the [Q25fp agentic proof-engineering loop](../../PLAN.md#q25fp) (`rocq-mcp` + continuous reasoning). Exhaustion reports the proposition, source site, local facts and limit so a lemma can discharge it. Log latency, remaining goals,
 proof diffs and fresh replay time. Hosted apps set their limits. The copying pilot uses [fixed thresholds](#accounting-and-decision-thresholds).
 
 For the packet and independent package trial, track per-goal discharge methods, consumed defs/instances/assumptions, replayable certificates, and exact source/target/checker bindings, exercising:
@@ -260,10 +260,13 @@ Freeze the packet validator and independently authored package obligations,
 their scoped premises and representations, and the [supported quantifier-free
 fragment](verification-strategy.md#certificate-producing-smt). Record obligations
 outside that fragment. Compare the existing local checks with a pinned upstream
-cvc5 fallback using Alethe and CPC on the same eligible goals. Use pinned Z3 as
-a search and counterexample comparison. Confirm reported counterexamples against
-the original obligations. Freeze revisions, options, limits and decision
-thresholds before running. [Trial item](../../PLAN.md#q25fe)
+GPL-free BSD-3-Clause `cvc5` fallback (built with CLN and GLPK disabled) using
+Apache-2.0 `Carcara` (Alethe) and BSD-3-Clause `Ethos` (CPC) into HoldFast's
+clean-room Apache-2.0 reflective Rocq checker on the same eligible goals.
+CeCILL-C `SMTCoq` is declined from tracked files and distributed/self-hosted
+closures. Use pinned Z3 as a search and counterexample comparison. Confirm
+reported counterexamples against the original obligations. Freeze revisions,
+options, limits and decision thresholds before running. [Trial item](../../PLAN.md#q25fe)
 
 Bind saved evidence to the exact source obligation, premises, semantic
 dependencies, encoding, certificate and checker identities. Replay with search
