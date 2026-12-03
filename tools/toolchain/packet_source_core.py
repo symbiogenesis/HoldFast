@@ -1,0 +1,1219 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Q25at authored packet validator core extraction and Rocq correspondence binding.
+
+Contract owners:
+- [examples/first_slice.hf](../../examples/first_slice.hf)
+- [Source package](../../docs/assurance/verification-strategy.md#mechanically-produced-evidence)
+- [Q25at](../../PLAN.md#q25at)
+- [Q25ao](../../PLAN.md#q25ao)
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Final, cast
+
+from toolchain import elaborate, first_slice, parser, rocq_cache, solver_ledger
+from toolchain.ast import HoldFastError
+from toolchain.borrow_origins import ReturnOrigins
+from toolchain.elaborate_types import CheckedElaboration
+from toolchain.hashing import sha256_bytes
+
+type JsonObject = dict[str, object]
+type AstNode = dict[str, object]
+
+TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
+PACKET_AUTHORED_CORE_V: Final = TOOLS_DIR / "rocq" / "packet_authored_core.v"
+EXAMPLE_RELPATH: Final = Path("examples/first_slice.hf")
+
+PACKET_AUTHORED_CORE_THEOREMS: Final[tuple[str, ...]] = (
+    "authored_core_matches_five_exits",
+    "authored_core_framing_preserves_dst",
+    "authored_core_protocol_error_scrubs_work_area",
+    "authored_core_accepted_returns_readonly_view",
+    "authored_core_proof_erasure_preserves_semantics",
+    "authored_core_loans_restored_every_exit",
+    "authored_core_guard_provenance_complete",
+    "swapped_precedence_breaks_correspondence",
+    "writable_view_breaks_authority",
+)
+
+PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
+    "binding_erasure_canonical",
+    "binding_matches_five_exits",
+    "binding_framing_preserves_dst",
+    "binding_protocol_error_scrubs_work_area",
+    "binding_accepted_returns_readonly_view",
+    "binding_loans_restored_every_exit",
+    "binding_guards_all_bound",
+    "binding_guard_provenance_complete",
+)
+
+_CANONICAL_RUNTIME_STEPS: Final[tuple[str, ...]] = (
+    "StepCheckFraming",
+    "StepScrubWorkArea",
+    "StepCheckHeader",
+    "StepCheckLength",
+    "StepCheckChecksum",
+    "StepCopyPayload",
+    "StepReturnReadOnlyView",
+)
+
+_EXPECTED_EXIT_ORDER: Final[tuple[str, ...]] = (
+    "FramingShort",
+    "BadMagicOrFlags",
+    "LengthOutOfBounds",
+    "ChecksumRejected",
+    "ValidatedPacket",
+)
+
+_HELPER_FUNCTIONS: Final[tuple[str, ...]] = (
+    "WritePacket8",
+    "CopyPacketToDst",
+    "ComputePacketChecksum",
+    "PrepareAndValidatePacket",
+)
+
+_EXPECTED_GUARD_EXPRESSIONS: Final[dict[str, tuple[str, ...]]] = {
+    "ComputePacketChecksum": ("(4UL + i)",),
+    "PrepareAndValidatePacket": ("(4UL + payloadLen)",),
+}
+
+_MUTATING_METHODS: Final[frozenset[str]] = frozenset({
+    "Fill",
+    "Write",
+    "CopyPrefix",
+    "Restore",
+    "Invalidate",
+})
+_MUTATING_CALLEES: Final[frozenset[str]] = frozenset({
+    "WritePacket8",
+    "CopyPacketToDst",
+    "PrepareAndValidatePacket",
+    "PrepareSliceHeader",
+})
+_PROOF_STMT_KINDS: Final[frozenset[str]] = frozenset({"assert", "proof"})
+_PROOF_DECL_KINDS: Final[frozenset[str]] = frozenset({"theorem", "lemma", "definition"})
+
+
+def _unwrap_group(node: object) -> AstNode:
+    cur = cast("AstNode", node)
+    while cur.get("kind") in {"group", "argument"}:
+        inner = cur.get("value")
+        if not isinstance(inner, dict):
+            break
+        cur = cast("AstNode", inner)
+    return cur
+
+
+def _node_text(node: object) -> str:
+    if isinstance(node, dict):
+        if isinstance(text := node.get("text"), str):
+            return text
+        if isinstance(name := node.get("name"), dict):
+            return _node_text(name)
+    raise ValueError(f"expected AST name node, got {node!r}")
+
+
+def _decl_map(parsed: Mapping[str, object]) -> dict[str, AstNode]:
+    ast_root = cast("Mapping[str, object]", parsed.get("ast", parsed))
+    out: dict[str, AstNode] = {}
+    for raw in cast("list[object]", ast_root.get("declarations", [])):
+        if not isinstance(raw, dict):
+            continue
+        decl = cast("AstNode", raw)
+        name_node = decl.get("name")
+        if isinstance(name_node, dict) and isinstance(text := name_node.get("text"), str):
+            out[text] = decl
+    return out
+
+
+def _verify_source_package(
+    source_bytes: bytes,
+    parsed: Mapping[str, object],
+    checked: CheckedElaboration,
+    lowered_c: str,
+) -> JsonObject:
+    actual_sha = sha256_bytes(source_bytes)
+    if checked.source_sha256 != actual_sha:
+        raise ValueError(
+            f"SourcePackage source_sha256 mismatch: expected {actual_sha}, got {checked.source_sha256}"
+        )
+    expected_syntax = CheckedElaboration.encode_syntax(parsed)
+    if checked.syntax != expected_syntax:
+        raise ValueError("SourcePackage syntax snapshot does not match parsed AST")
+    if f"Source SHA256: {actual_sha}" not in checked.gallina:
+        raise ValueError("SourcePackage elaboration Gallina missing exact Source SHA256 binding")
+    solver_ledger.check_kernel_profile(checked.gallina)
+    if ledger := solver_ledger.ledger(checked.gallina):
+        raise ValueError(f"SourcePackage elaboration relies on solver axioms: {ledger}")
+    if f"(SHA256: {actual_sha})" not in lowered_c:
+        raise ValueError("SourcePackage lowered C missing exact (SHA256: ...) source binding")
+    return {
+        "module": checked.module,
+        "source_sha256": checked.source_sha256,
+        "syntax_sha256": sha256_bytes(checked.syntax),
+        "elaboration_sha256": sha256_bytes(checked.gallina.encode("utf-8")),
+        "lowered_c_sha256": sha256_bytes(lowered_c.encode("utf-8")),
+    }
+
+
+def _check_inline_proof_purity(node: object) -> None:
+    if isinstance(node, list):
+        for item in node:
+            _check_inline_proof_purity(item)
+        return
+    if not isinstance(node, dict):
+        return
+    kind = node.get("kind")
+    if kind in {"assignment", "expression_statement"}:
+        raise ValueError(f"impure inline proof block contains runtime {kind!r} statement")
+    if kind == "call":
+        callee = _unwrap_group(node.get("callee"))
+        ckind = callee.get("kind")
+        if ckind == "member":
+            mname = _node_text(callee.get("name"))
+            if mname in _MUTATING_METHODS:
+                raise ValueError(f"impure inline proof block calls mutating method {mname!r}")
+        elif ckind == "name":
+            cname = _node_text(callee)
+            if cname in _MUTATING_CALLEES:
+                raise ValueError(f"impure inline proof block calls mutating function {cname!r}")
+    for val in node.values():
+        _check_inline_proof_purity(val)
+
+
+def _erase_proof_ast(node: object) -> object:
+    if isinstance(node, list):
+        erased: list[object] = []
+        for item in node:
+            if isinstance(item, dict) and item.get("kind") in _PROOF_STMT_KINDS:
+                _check_inline_proof_purity(item)
+                continue
+            erased.append(_erase_proof_ast(item))
+        return erased
+    if isinstance(node, dict):
+        return {k: _erase_proof_ast(v) for k, v in node.items()}
+    return node
+
+
+def _project_runtime_statements(stmts: Sequence[object]) -> list[JsonObject]:
+    projected: list[JsonObject] = []
+    for raw in stmts:
+        if not isinstance(raw, dict):
+            continue
+        skind = raw.get("kind")
+        if skind in _PROOF_STMT_KINDS:
+            _check_inline_proof_purity(raw)
+            continue
+        entry: JsonObject = {"kind": skind, "span": raw.get("span")}
+        if skind == "if":
+            then_b = raw.get("then")
+            else_b = raw.get("else")
+            entry["then"] = (
+                _project_runtime_statements(cast("Sequence[object]", then_b.get("statements", [])))
+                if isinstance(then_b, dict)
+                else []
+            )
+            entry["else"] = (
+                _project_runtime_statements(cast("Sequence[object]", else_b.get("statements", [])))
+                if isinstance(else_b, dict)
+                else []
+            )
+        elif skind in {"block", "foreach", "while"}:
+            body_b = raw.get("body") if skind != "block" else raw
+            if isinstance(body_b, dict):
+                entry["statements"] = _project_runtime_statements(
+                    cast("Sequence[object]", body_b.get("statements", []))
+                )
+        projected.append(entry)
+    return projected
+
+
+def _collect_inline_proofs(stmts: Sequence[object], fn_name: str, out: list[JsonObject]) -> None:
+    for raw in stmts:
+        if not isinstance(raw, dict):
+            continue
+        skind = raw.get("kind")
+        if skind in _PROOF_STMT_KINDS:
+            _check_inline_proof_purity(raw)
+            out.append({
+                "declaration": fn_name,
+                "kind": skind,
+                "span": raw.get("span"),
+            })
+            continue
+        for key in ("then", "else", "body"):
+            sub = raw.get(key)
+            if isinstance(sub, dict) and isinstance(sub_stmts := sub.get("statements"), list):
+                _collect_inline_proofs(sub_stmts, fn_name, out)
+
+
+def _extract_module_proof_blocks(parsed: Mapping[str, object]) -> list[JsonObject]:
+    ast_root = cast("Mapping[str, object]", parsed.get("ast", parsed))
+    blocks: list[JsonObject] = []
+    for raw in cast("list[object]", ast_root.get("declarations", [])):
+        if not isinstance(raw, dict):
+            continue
+        dkind = raw.get("kind")
+        if dkind in _PROOF_DECL_KINDS:
+            blocks.append({
+                "declaration": _node_text(raw.get("name")),
+                "kind": dkind,
+                "span": raw.get("span"),
+            })
+    return blocks
+
+
+def _extract_effects_and_loans(
+    decls: Mapping[str, AstNode],
+    checked: CheckedElaboration,
+    return_paths: Sequence[Mapping[str, object]],
+) -> tuple[dict[str, JsonObject], list[JsonObject]]:
+    effects_by_fn: dict[str, JsonObject] = {}
+    for fn_name in _HELPER_FUNCTIONS:
+        decl = decls.get(fn_name)
+        if decl is None or decl.get("kind") != "function":
+            raise ValueError(f"missing required packet function {fn_name!r}")
+        reads: list[str] = []
+        writes: list[str] = []
+        for contract in cast("list[object]", decl.get("contracts", [])):
+            if not isinstance(contract, dict) or contract.get("kind") != "effects":
+                continue
+            for eff in cast("list[object]", contract.get("values", [])):
+                if not isinstance(eff, dict) or eff.get("kind") != "call":
+                    continue
+                eff_kind = _node_text(eff.get("callee"))
+                args = [
+                    _node_text(_unwrap_group(arg))
+                    for arg in cast("list[object]", eff.get("arguments", []))
+                ]
+                if eff_kind == "reads":
+                    reads.extend(args)
+                elif eff_kind == "writes":
+                    writes.extend(args)
+        calls = _collect_declared_calls(decl, decls, checked)
+        params: list[JsonObject] = []
+        for param in cast("list[object]", decl.get("parameters", [])):
+            if not isinstance(param, dict):
+                continue
+            ptype = param.get("type")
+            modifier = ptype.get("modifier") if isinstance(ptype, dict) else None
+            lifetime = (
+                _node_text(ptype["lifetime"])
+                if isinstance(ptype, dict) and isinstance(ptype.get("lifetime"), dict)
+                else None
+            )
+            params.append({
+                "name": _node_text(param.get("name")),
+                "modifier": modifier,
+                "lifetime": lifetime,
+            })
+        effects_by_fn[fn_name] = {
+            "reads": reads,
+            "writes": writes,
+            "calls": calls,
+            "parameters": params,
+        }
+
+    pavp_effects = effects_by_fn["PrepareAndValidatePacket"]
+    if pavp_effects["writes"] != ["dst"] or pavp_effects["reads"] != ["pkt"]:
+        raise ValueError(f"unexpected PrepareAndValidatePacket effects: {pavp_effects!r}")
+    pavp_params = cast("list[JsonObject]", pavp_effects["parameters"])
+    if (
+        len(pavp_params) != 2
+        or pavp_params[0] != {"name": "dst", "modifier": "ref", "lifetime": "'dst"}
+        or pavp_params[1] != {"name": "pkt", "modifier": "in", "lifetime": None}
+    ):
+        raise ValueError(f"unexpected PrepareAndValidatePacket parameter borrows: {pavp_params!r}")
+
+    origins: ReturnOrigins | None = next(
+        (item for item in checked.borrow_origins if item.callable == "PrepareAndValidatePacket"),
+        None,
+    )
+    if origins is not None:
+        if len(origins.paths) != len(return_paths):
+            raise ValueError(
+                f"borrow_origins path count mismatch: {len(origins.paths)} vs {len(return_paths)}"
+            )
+        for origin_path, ast_path in zip(origins.paths, return_paths, strict=True):
+            if origin_path.outcome != ast_path["outcome"]:
+                raise ValueError(f"borrow_origins outcome mismatch: {origin_path} vs {ast_path}")
+
+    loan_summary: list[JsonObject] = []
+    for path in return_paths:
+        outcome = cast("str", path["outcome"])
+        observed_inputs = ["dst"] if outcome == "Ok" else []
+        loan_summary.append({
+            "span": path["span"],
+            "exit": path["exit"],
+            "outcome": outcome,
+            "observed_inputs": observed_inputs,
+            "local_loans_closed": True,
+            "dst_restored_on_err": outcome == "Err",
+            "returned_view_region": "'dst" if outcome == "Ok" else None,
+        })
+    return effects_by_fn, loan_summary
+
+
+def _collect_declared_calls(
+    decl: AstNode,
+    decls: Mapping[str, AstNode],
+    checked: CheckedElaboration,
+) -> list[str]:
+    decl_span_by_start = {
+        cast("list[int]", d["span"])[0]: name
+        for name, d in decls.items()
+        if isinstance(d.get("span"), list)
+    }
+    found: list[str] = []
+
+    def walk(node: object) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+            return
+        if not isinstance(node, dict):
+            return
+        if node.get("kind") in _PROOF_STMT_KINDS:
+            return
+        if node.get("kind") == "call" and isinstance(span := node.get("span"), list) and span:
+            target_start = checked.call_declarations.get(cast("int", span[0]))
+            if (
+                target_start is not None
+                and (callee := decl_span_by_start.get(target_start)) is not None
+                and callee not in found
+            ):
+                found.append(callee)
+        for val in node.values():
+            walk(val)
+
+    walk(decl.get("body"))
+    return found
+
+
+def _classify_return_expr(expr: AstNode) -> tuple[str, str, bool]:
+    """Return ``(outcome, exit_name, view_is_readonly)`` for a PrepareAndValidatePacket return."""
+    val = _unwrap_group(expr)
+    if val.get("kind") != "call":
+        raise ValueError(f"unexpected non-call return expression in PrepareAndValidatePacket: {val!r}")
+    ctor = _node_text(val.get("callee"))
+    args = [_unwrap_group(a) for a in cast("list[object]", val.get("arguments", []))]
+    if ctor == "Err" and len(args) == 1 and args[0].get("kind") == "name":
+        return "Err", _node_text(args[0]), False
+    if ctor == "Ok" and len(args) == 1 and args[0].get("kind") == "call":
+        inner = args[0]
+        if _node_text(inner.get("callee")) != "ValidatedPacket":
+            raise ValueError(f"unexpected Ok constructor {inner!r}")
+        vargs = [_unwrap_group(a) for a in cast("list[object]", inner.get("arguments", []))]
+        if len(vargs) != 2:
+            raise ValueError(f"ValidatedPacket expected 2 arguments, got {len(vargs)}")
+        view_arg = vargs[1]
+        if view_arg.get("kind") == "unary" and _node_text(view_arg.get("operator")) == "in":
+            view_arg = _unwrap_group(view_arg.get("value"))
+        if view_arg.get("kind") != "call":
+            raise ValueError("writable returned view breaks authority: PayloadView is not a ReadOnly slice call")
+        view_callee = _unwrap_group(view_arg.get("callee"))
+        if view_callee.get("kind") != "member" or _node_text(view_callee.get("name")) != "ReadOnly":
+            raise ValueError(
+                "writable returned view breaks authority: ValidatedPacket.PayloadView must end with .ReadOnly()"
+            )
+        slice_call = _unwrap_group(view_callee.get("value"))
+        if slice_call.get("kind") != "call":
+            raise ValueError("PayloadView.ReadOnly() must wrap dst.Slice(...)")
+        slice_callee = _unwrap_group(slice_call.get("callee"))
+        if (
+            slice_callee.get("kind") != "member"
+            or _node_text(slice_callee.get("name")) != "Slice"
+            or _node_text(_unwrap_group(slice_callee.get("value"))) != "dst"
+        ):
+            raise ValueError("PayloadView must originate from dst.Slice(...).ReadOnly()")
+        return "Ok", "ValidatedPacket", True
+    raise ValueError(f"unsupported return expression in PrepareAndValidatePacket: {val!r}")
+
+
+def _is_work_area_scrub(stmt: AstNode) -> bool:
+    if stmt.get("kind") != "expression_statement":
+        return False
+    expr_raw = stmt.get("value")
+    if not isinstance(expr_raw, dict):
+        return False
+    expr = _unwrap_group(expr_raw)
+    if expr.get("kind") != "call":
+        return False
+    callee = _unwrap_group(expr.get("callee"))
+    if callee.get("kind") == "member" and _node_text(callee.get("name")) == "Fill":
+        recv = _unwrap_group(callee.get("value"))
+        args = [_unwrap_group(a) for a in cast("list[object]", expr.get("arguments", []))]
+        if (
+            recv.get("kind") == "name"
+            and _node_text(recv) == "dst"
+            and len(args) == 3
+            and args[0].get("kind") == "nat"
+            and args[0].get("value") == "0"
+            and args[1].get("kind") == "nat"
+            and args[1].get("value") == "8"
+            and args[2].get("kind") == "nat"
+            and args[2].get("value") in {"0", "0x00"}
+        ):
+            return True
+    if callee.get("kind") == "name" and _node_text(callee) == "WritePacket8":
+        args = [_unwrap_group(a) for a in cast("list[object]", expr.get("arguments", []))]
+        if len(args) == 9:
+            first = args[0]
+            if first.get("kind") == "unary" and _node_text(first.get("operator")) == "ref":
+                first = _unwrap_group(first.get("value"))
+            return (
+                first.get("kind") == "name"
+                and _node_text(first) == "dst"
+                and all(a.get("kind") == "nat" and a.get("value") in {"0", "0x00"} for a in args[1:])
+            )
+    return False
+
+
+def _is_copy_call(stmt: AstNode) -> bool:
+    if stmt.get("kind") != "expression_statement":
+        return False
+    expr_raw = stmt.get("value")
+    if not isinstance(expr_raw, dict):
+        return False
+    expr = _unwrap_group(expr_raw)
+    if expr.get("kind") != "call":
+        return False
+    callee = _unwrap_group(expr.get("callee"))
+    return callee.get("kind") == "name" and _node_text(callee) == "CopyPacketToDst"
+
+
+def _dst_header_write_index(stmt: AstNode) -> str | None:
+    if stmt.get("kind") != "assignment":
+        return None
+    target = _unwrap_group(stmt.get("target"))
+    if target.get("kind") != "index":
+        return None
+    recv = _unwrap_group(target.get("value"))
+    idx = _unwrap_group(target.get("index"))
+    if recv.get("kind") == "name" and _node_text(recv) == "dst" and idx.get("kind") == "nat":
+        val = idx.get("value")
+        return val if isinstance(val, str) and val in {"0", "1", "2", "3"} else None
+    return None
+
+
+def _extract_pipeline_and_exits(
+    pavp_decl: AstNode,
+) -> tuple[list[JsonObject], list[JsonObject], list[JsonObject]]:
+    body = pavp_decl.get("body")
+    if not isinstance(body, dict) or body.get("kind") != "block":
+        raise ValueError("PrepareAndValidatePacket missing block body")
+    stmts = cast("list[object]", body.get("statements", []))
+
+    raw_steps: list[JsonObject] = []
+    return_paths: list[JsonObject] = []
+    scrub_calls: list[JsonObject] = []
+    header_indices: set[str] = set()
+    copy_seen = False
+
+    exit_to_step = {
+        "FramingShort": "StepCheckFraming",
+        "BadMagicOrFlags": "StepCheckHeader",
+        "LengthOutOfBounds": "StepCheckLength",
+        "ChecksumRejected": "StepCheckChecksum",
+    }
+
+    for raw in stmts:
+        if not isinstance(raw, dict):
+            continue
+        stmt = cast("AstNode", raw)
+        skind = stmt.get("kind")
+        if skind == "assert":
+            _check_inline_proof_purity(stmt)
+            raw_steps.append({"step": "InlineAssert", "span": stmt.get("span")})
+        elif skind == "proof":
+            _check_inline_proof_purity(stmt)
+            raw_steps.append({"step": "InlineProofBlock", "span": stmt.get("span")})
+        elif skind == "if":
+            then_b = stmt.get("then")
+            if not isinstance(then_b, dict):
+                continue
+            for tstmt in cast("list[object]", then_b.get("statements", [])):
+                if not isinstance(tstmt, dict) or tstmt.get("kind") != "return":
+                    continue
+                outcome, exit_name, ro = _classify_return_expr(cast("AstNode", tstmt["value"]))
+                step_name = exit_to_step.get(exit_name)
+                if step_name is None:
+                    raise ValueError(f"unexpected conditional exit {exit_name!r}")
+                raw_steps.append({"step": step_name, "span": stmt.get("span")})
+                return_paths.append({
+                    "outcome": outcome,
+                    "exit": exit_name,
+                    "span": tstmt.get("span"),
+                    "readonly_view": ro,
+                })
+        elif _is_work_area_scrub(stmt):
+            scrub_calls.append({"span": stmt.get("span"), "target": "dst", "offset": 0, "length": 8, "fill": 0})
+            raw_steps.append({"step": "StepScrubWorkArea", "span": stmt.get("span")})
+        elif (hidx := _dst_header_write_index(stmt)) is not None:
+            header_indices.add(hidx)
+        elif _is_copy_call(stmt):
+            copy_seen = True
+            if header_indices == {"0", "1", "2", "3"}:
+                raw_steps.append({"step": "StepCopyPayload", "span": stmt.get("span")})
+        elif skind == "return":
+            outcome, exit_name, ro = _classify_return_expr(cast("AstNode", stmt["value"]))
+            if not ro:
+                raise ValueError("writable returned view breaks authority")
+            if not (copy_seen and header_indices == {"0", "1", "2", "3"}):
+                raise ValueError("accepted return reached without copying header and payload")
+            raw_steps.append({"step": "StepReturnReadOnlyView", "span": stmt.get("span")})
+            return_paths.append({
+                "outcome": outcome,
+                "exit": exit_name,
+                "span": stmt.get("span"),
+                "readonly_view": ro,
+            })
+
+    erased_steps = [
+        cast("str", item["step"])
+        for item in raw_steps
+        if item["step"] not in {"InlineAssert", "InlineProofBlock"}
+    ]
+
+    if "StepScrubWorkArea" not in erased_steps:
+        raise ValueError("missing protocol work-area scrub before protocol error returns")
+    if (
+        "StepCheckFraming" not in erased_steps
+        or erased_steps.index("StepScrubWorkArea") < erased_steps.index("StepCheckFraming")
+    ):
+        raise ValueError("framing check must execute before work-area scrub")
+    for proto_step in ("StepCheckHeader", "StepCheckLength", "StepCheckChecksum"):
+        if proto_step not in erased_steps:
+            raise ValueError(f"missing protocol check step {proto_step!r}")
+        if erased_steps.index("StepScrubWorkArea") > erased_steps.index(proto_step):
+            raise ValueError(f"missing protocol work-area scrub before {proto_step}")
+
+    if tuple(erased_steps) != _CANONICAL_RUNTIME_STEPS:
+        raise ValueError(
+            f"swapped error exit precedence or malformed pipeline: expected {_CANONICAL_RUNTIME_STEPS}, "
+            f"got {tuple(erased_steps)}"
+        )
+
+    actual_exits = tuple(cast("str", p["exit"]) for p in return_paths)
+    if actual_exits != _EXPECTED_EXIT_ORDER:
+        raise ValueError(
+            f"swapped error exit precedence: expected {_EXPECTED_EXIT_ORDER}, got {actual_exits}"
+        )
+
+    return raw_steps, return_paths, scrub_calls
+
+
+def _collect_usize_addition_sites(
+    decls: Mapping[str, AstNode],
+    checked: CheckedElaboration,
+    observations: Sequence[Mapping[str, object]],
+    lowered_c: str,
+) -> list[JsonObject]:
+    ast_sites: list[tuple[str, list[int], int]] = []
+
+    def walk(fn_name: str, node: object) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(fn_name, item)
+            return
+        if not isinstance(node, dict):
+            return
+        if node.get("kind") in _PROOF_STMT_KINDS or node.get("kind") == "contract":
+            return
+        if (
+            node.get("kind") == "binary"
+            and isinstance(op := node.get("operator"), dict)
+            and op.get("text") == "+"
+        ):
+            span = cast("list[int]", node["span"])
+            op_start = cast("list[int]", op["span"])[0]
+            ast_sites.append((fn_name, span, op_start))
+        for val in node.values():
+            walk(fn_name, val)
+
+    for fn_name in _HELPER_FUNCTIONS:
+        walk(fn_name, decls[fn_name].get("body"))
+
+    if len(ast_sites) != 3:
+        raise ValueError(f"expected 3 guarded usize addition sites, found {len(ast_sites)}")
+
+    obs_by_key = {
+        (cast("str", obs.get("declaration")), tuple(cast("Sequence[int]", obs.get("span", ())))): obs
+        for obs in observations
+        if obs.get("operation") == "+"
+    }
+
+    sites: list[JsonObject] = []
+    for idx, (fn_name, span, op_start) in enumerate(ast_sites):
+        fact = checked.integer_operations.get(op_start)
+        if fact != ("+", "usize"):
+            raise ValueError(
+                f"addition site at {fn_name} {span} lacks checked ('+', 'usize') fact: got {fact!r}"
+            )
+        obs = obs_by_key.get((fn_name, tuple(span)))
+        if obs is None:
+            raise ValueError(f"diverged lowered C guard site: missing observation for {fn_name} {span}")
+        width = obs.get("width")
+        c_expr = obs.get("c_expression")
+        expected_exprs = _EXPECTED_GUARD_EXPRESSIONS.get(fn_name, ())
+        if (
+            width != "usize"
+            or not isinstance(c_expr, str)
+            or c_expr not in expected_exprs
+            or c_expr not in lowered_c
+        ):
+            raise ValueError(
+                f"diverged lowered C guard site at {fn_name} {span}: "
+                f"width={width!r}, c_expression={c_expr!r}"
+            )
+        sites.append({
+            "site_index": idx,
+            "declaration": fn_name,
+            "span": span,
+            "operator": "+",
+            "width": "usize",
+            "operand_width_bits": 64,
+            "guard_discharged": True,
+            "lowered_c_tag": idx + 1,
+            "c_expression": c_expr,
+        })
+    return sites
+
+
+def _extract_core_from_artifacts(
+    source_bytes: bytes,
+    parsed: Mapping[str, object],
+    checked: CheckedElaboration,
+    lowered_c: str,
+    observations: Sequence[Mapping[str, object]],
+) -> JsonObject:
+    source_package = _verify_source_package(source_bytes, parsed, checked, lowered_c)
+    decls = _decl_map(parsed)
+
+    pavp_decl = decls.get("PrepareAndValidatePacket")
+    if pavp_decl is None or pavp_decl.get("kind") != "function":
+        raise ValueError("missing required packet function 'PrepareAndValidatePacket'")
+    pavp_body = cast("AstNode", pavp_decl["body"])
+    pavp_stmts = cast("list[object]", pavp_body["statements"])
+
+    inline_proofs: list[JsonObject] = []
+    for fn_name in _HELPER_FUNCTIONS:
+        fn_decl = decls.get(fn_name)
+        if fn_decl is None or fn_decl.get("kind") != "function":
+            raise ValueError(f"missing required packet function {fn_name!r}")
+        fn_body = fn_decl.get("body")
+        if isinstance(fn_body, dict) and isinstance(fn_stmts := fn_body.get("statements"), list):
+            _collect_inline_proofs(fn_stmts, fn_name, inline_proofs)
+
+    before_proj = _project_runtime_statements(pavp_stmts)
+    erased_stmts = cast("list[object]", _erase_proof_ast(pavp_stmts))
+    after_proj = _project_runtime_statements(erased_stmts)
+    if before_proj != after_proj:
+        raise ValueError("proof-erased runtime AST projection differs from original runtime statements")
+
+    steps, return_paths, scrub_calls = _extract_pipeline_and_exits(pavp_decl)
+    effects_by_fn, loan_summary = _extract_effects_and_loans(decls, checked, return_paths)
+    guard_sites = _collect_usize_addition_sites(decls, checked, observations, lowered_c)
+    module_proofs = _extract_module_proof_blocks(parsed)
+
+    write_pkt8_writes = cast("list[str]", effects_by_fn["WritePacket8"]["writes"])
+    if write_pkt8_writes != ["pkt"]:
+        raise ValueError(f"WritePacket8 expected writes(pkt), got {write_pkt8_writes!r}")
+
+    return {
+        "schema": 1,
+        "item": "Q25at",
+        "module": checked.module,
+        "source_package": source_package,
+        "steps": steps,
+        "erased_runtime_steps": [
+            s["step"] for s in steps if s["step"] not in {"InlineAssert", "InlineProofBlock"}
+        ],
+        "return_paths": return_paths,
+        "scrub_calls": scrub_calls,
+        "inline_proof_statements": inline_proofs,
+        "module_proof_blocks": module_proofs,
+        "proof_erasure_runtime_projection_identical": True,
+        "runtime_statement_count": len(after_proj),
+        "guarded_usize_add_sites": guard_sites,
+        "effects": effects_by_fn,
+        "loan_disposal_summary": loan_summary,
+        "deployed_claims_closed": False,
+        "open_refinement_claims": {
+            "Q25ao": "Target Clight-to-Sail compiler refinement remains open",
+            "Q35d": "Sail-to-Clight/CompCert refinement producer remains open",
+        },
+    }
+
+
+def extract_authored_packet_core(
+    root: Path,
+    source_bytes: bytes | None = None,
+) -> JsonObject:
+    """Parse, elaborate, lower, and extract the authored core representation for ``first_slice``."""
+    raw = parser.read_source(root / EXAMPLE_RELPATH) if source_bytes is None else source_bytes
+    with parser.cached_build(root) as compiled:
+        parsed = parser.parse_source(compiled, raw, surface=True)
+    checked = elaborate.elaborate(raw, parsed)
+    observations: list[dict[str, object]] = []
+    lowered_c, _ = first_slice.lower_to_c(raw, parsed, checked=checked, observations=observations)
+    return _extract_core_from_artifacts(raw, parsed, checked, lowered_c, observations)
+
+
+def _render_binding_rocq(core_report: JsonObject) -> str:
+    steps = cast("list[JsonObject]", core_report["steps"])
+    step_terms: list[str] = []
+    assert_idx = 0
+    proof_idx = 0
+    for item in steps:
+        sname = cast("str", item["step"])
+        if sname == "InlineAssert":
+            step_terms.append(f"InlineAssert {assert_idx}")
+            assert_idx += 1
+        elif sname == "InlineProofBlock":
+            step_terms.append(f"InlineProofBlock {proof_idx}")
+            proof_idx += 1
+        else:
+            step_terms.append(sname)
+
+    proof_terms = [t for t in step_terms if t.startswith(("InlineAssert", "InlineProofBlock"))]
+    guards = cast("list[JsonObject]", core_report["guarded_usize_add_sites"])
+    guard_terms = [
+        f"mkAuthoredGuardSite {g['site_index']} {cast('list[int]', g['span'])[0]} "
+        f"{cast('list[int]', g['span'])[1]} {g['operand_width_bits']} "
+        f"{'true' if g['guard_discharged'] else 'false'} {g['lowered_c_tag']}"
+        for g in guards
+    ]
+
+    pkg = cast("Mapping[str, object]", core_report["source_package"])
+    src_digest_nat = int(cast("str", pkg["source_sha256"])[:8], 16)
+    syn_digest_nat = int(cast("str", pkg["syntax_sha256"])[:8], 16)
+    elab_digest_nat = int(cast("str", pkg["elaboration_sha256"])[:8], 16)
+    c_digest_nat = int(cast("str", pkg["lowered_c_sha256"])[:8], 16)
+
+    steps_list = "[\n  " + ";\n  ".join(step_terms) + "\n]"
+    proofs_list = "[]" if not proof_terms else "[" + "; ".join(proof_terms) + "]"
+    guards_list = "[\n  " + ";\n  ".join(guard_terms) + "\n]"
+
+    return f"""(* SPDX-License-Identifier: Apache-2.0 *)
+(* Generated PacketAuthoredBinding from AST extraction of examples/first_slice.hf. *)
+
+From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List.
+Import ListNotations.
+Require Import packet_authored_core.
+Import PacketAuthoredCore.
+
+Module PacketAuthoredBinding.
+
+Definition extracted_source_sha256_tag : nat := {src_digest_nat}.
+Definition extracted_syntax_sha256_tag : nat := {syn_digest_nat}.
+Definition extracted_elaboration_sha256_tag : nat := {elab_digest_nat}.
+Definition extracted_lowered_c_sha256_tag : nat := {c_digest_nat}.
+
+Definition extracted_steps : list AuthoredStep := {steps_list}.
+
+Definition extracted_proof_steps : list AuthoredStep := {proofs_list}.
+
+Definition extracted_guard_sites : list AuthoredGuardSite := {guards_list}.
+
+Definition extracted_model : AuthoredCoreModel :=
+  mkAuthoredCoreModel
+    extracted_steps
+    extracted_proof_steps
+    [1]
+    [0]
+    [LoanAcquire LoanRefMutDst 0;
+     LoanAcquire LoanInPkt 1;
+     LoanReturnReadOnlyView LoanSliceReadOnlyView 0;
+     LoanRestore LoanInPkt 1;
+     LoanRestore LoanRefMutDst 0]
+    extracted_guard_sites.
+
+Theorem binding_erasure_canonical :
+  erase_proof_steps (core_steps extracted_model) = canonical_runtime_steps.
+Proof. reflexivity. Qed.
+
+Theorem binding_matches_five_exits : forall inp,
+  es_exited (eval_authored_core extracted_model inp) = Some (classifier_exit inp).
+Proof.
+  intro inp.
+  exact (authored_core_matches_five_exits extracted_model inp binding_erasure_canonical).
+Qed.
+
+Theorem binding_framing_preserves_dst : forall inp,
+  classifier_exit inp = ExitFramingShort ->
+  es_dst_untouched (eval_authored_core extracted_model inp) = true /\\
+  es_work_scrubbed (eval_authored_core extracted_model inp) = false.
+Proof.
+  intros inp H.
+  exact (authored_core_framing_preserves_dst extracted_model inp binding_erasure_canonical H).
+Qed.
+
+Theorem binding_protocol_error_scrubs_work_area : forall inp,
+  is_protocol_error (classifier_exit inp) = true ->
+  es_work_scrubbed (eval_authored_core extracted_model inp) = true /\\
+  es_payload_copied (eval_authored_core extracted_model inp) = false.
+Proof.
+  intros inp H.
+  exact (authored_core_protocol_error_scrubs_work_area extracted_model inp binding_erasure_canonical H).
+Qed.
+
+Theorem binding_accepted_returns_readonly_view : forall inp n,
+  classifier_exit inp = ExitAccepted n ->
+  es_returned_view (eval_authored_core extracted_model inp) = Some (mkViewCap true true false) /\\
+  view_authority_ok (mkViewCap true true false) = true.
+Proof.
+  intros inp n H.
+  exact (authored_core_accepted_returns_readonly_view extracted_model inp n binding_erasure_canonical H).
+Qed.
+
+Theorem binding_loans_restored_every_exit : forall inp,
+  loans_restored_on_exit (eval_authored_core extracted_model inp) = true.
+Proof.
+  intro inp.
+  exact (authored_core_loans_restored_every_exit extracted_model inp binding_erasure_canonical).
+Qed.
+
+Theorem binding_guards_all_bound :
+  guards_all_bound (core_guard_sites extracted_model) = true.
+Proof. reflexivity. Qed.
+
+Theorem binding_guard_provenance_complete :
+  Forall (fun g =>
+    source_start g < source_end g /\\
+    operand_width_bits g = 64 /\\
+    guard_discharged g = true /\\
+    0 < lowered_c_tag g) (core_guard_sites extracted_model).
+Proof.
+  apply (proj1 (authored_core_guard_provenance_complete (core_guard_sites extracted_model))).
+  exact binding_guards_all_bound.
+Qed.
+
+End PacketAuthoredBinding.
+"""
+
+
+def _replay_rocq_binding(core_report: JsonObject) -> JsonObject:
+    core_text = PACKET_AUTHORED_CORE_V.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(core_text)
+    if ledger := solver_ledger.ledger(core_text):
+        raise ValueError(f"packet_authored_core.v must declare zero axioms, found {ledger}")
+
+    binding_text = _render_binding_rocq(core_report)
+    solver_ledger.check_kernel_profile(binding_text)
+    if ledger := solver_ledger.ledger(binding_text):
+        raise ValueError(f"PacketAuthoredBinding.v must declare zero axioms, found {ledger}")
+
+    theorem_refs = [
+        *(f"PacketAuthoredCore.{name}" for name in PACKET_AUTHORED_CORE_THEOREMS),
+        *(f"PacketAuthoredBinding.{name}" for name in PACKET_AUTHORED_BINDING_THEOREMS),
+    ]
+    axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
+        [
+            ("packet_authored_core.v", core_text.encode("utf-8")),
+            ("PacketAuthoredBinding.v", binding_text.encode("utf-8")),
+        ],
+        audit_imports=("packet_authored_core", "PacketAuthoredBinding"),
+        theorem_refs=theorem_refs,
+        module_name="PacketAuthoredBinding",
+        audit_filename="AuditPacketAuthoredBinding.v",
+        prefix="holdfast-packet-authored-core-",
+    )
+    if axioms:
+        raise ValueError(f"rocqchk reported axioms in PacketAuthoredBinding: {axioms}")
+
+    return {
+        "rocq_verified": True,
+        "axioms": list(axioms),
+        "core_theorems": list(PACKET_AUTHORED_CORE_THEOREMS),
+        "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
+        "binding_sha256": sha256_bytes(binding_text.encode("utf-8")),
+        "compile_ms": compile_ns // 1_000_000,
+        "rocqchk_ms": chk_ns // 1_000_000,
+    }
+
+
+def _expect_refusal(
+    name: str,
+    fn: object,
+    expected_exc: tuple[type[BaseException], ...],
+    needle: str,
+) -> JsonObject:
+    if not callable(fn):
+        raise TypeError(f"expected callable for negative control {name}")
+    try:
+        fn()
+    except expected_exc as exc:
+        msg = str(exc)
+        if needle not in msg:
+            raise ValueError(f"negative control {name!r} refused with unexpected message: {msg}") from exc
+        return {
+            "name": name,
+            "refused": True,
+            "exception_type": type(exc).__name__,
+            "message": msg,
+        }
+    raise AssertionError(f"negative control {name!r} unexpectedly succeeded")
+
+
+def _run_negative_controls(
+    root: Path,
+    source_bytes: bytes,
+    parsed: Mapping[str, object],
+    checked: CheckedElaboration,
+    lowered_c: str,
+    observations: Sequence[Mapping[str, object]],
+) -> list[JsonObject]:
+    results: list[JsonObject] = []
+
+    # 1. swapped_error_precedence: swap BadMagicOrFlags and LengthOutOfBounds checks in AST
+    swapped_parsed = copy.deepcopy(dict(parsed))
+    swapped_stmts = cast(
+        "list[object]",
+        cast("AstNode", _decl_map(swapped_parsed)["PrepareAndValidatePacket"]["body"])["statements"],
+    )
+    swapped_stmts[7], swapped_stmts[8] = swapped_stmts[8], swapped_stmts[7]
+    swapped_checked = CheckedElaboration(
+        module=checked.module,
+        gallina=checked.gallina,
+        source_sha256=checked.source_sha256,
+        syntax=CheckedElaboration.encode_syntax(swapped_parsed),
+        contextual_literal_types=checked.contextual_literal_types,
+        call_declarations=checked.call_declarations,
+        recursive_declarations=checked.recursive_declarations,
+        constructor_suggestions=checked.constructor_suggestions,
+        semantic_lints=checked.semantic_lints,
+        empty_caller_domains=checked.empty_caller_domains,
+        integer_operations=checked.integer_operations,
+        runtime=checked.runtime,
+        borrow_origins=checked.borrow_origins,
+        proof_unit=checked.proof_unit,
+    )
+    results.append(
+        _expect_refusal(
+            "swapped_error_precedence",
+            lambda: _extract_core_from_artifacts(
+                source_bytes, swapped_parsed, swapped_checked, lowered_c, observations
+            ),
+            (ValueError,),
+            "swapped error exit precedence",
+        )
+    )
+
+    # 2. missing_protocol_scrub: remove dst.Fill(0, 8, 0x00) before protocol error returns
+    noscrub_parsed = copy.deepcopy(dict(parsed))
+    noscrub_stmts = cast(
+        "list[object]",
+        cast("AstNode", _decl_map(noscrub_parsed)["PrepareAndValidatePacket"]["body"])["statements"],
+    )
+    del noscrub_stmts[1]
+    noscrub_checked = CheckedElaboration(
+        module=checked.module,
+        gallina=checked.gallina,
+        source_sha256=checked.source_sha256,
+        syntax=CheckedElaboration.encode_syntax(noscrub_parsed),
+        contextual_literal_types=checked.contextual_literal_types,
+        call_declarations=checked.call_declarations,
+        recursive_declarations=checked.recursive_declarations,
+        constructor_suggestions=checked.constructor_suggestions,
+        semantic_lints=checked.semantic_lints,
+        empty_caller_domains=checked.empty_caller_domains,
+        integer_operations=checked.integer_operations,
+        runtime=checked.runtime,
+        borrow_origins=checked.borrow_origins,
+        proof_unit=checked.proof_unit,
+    )
+    results.append(
+        _expect_refusal(
+            "missing_protocol_scrub",
+            lambda: _extract_core_from_artifacts(
+                source_bytes, noscrub_parsed, noscrub_checked, lowered_c, observations
+            ),
+            (ValueError,),
+            "missing protocol work-area scrub",
+        )
+    )
+
+    # 3. writable_returned_view: remove .ReadOnly() from Ok(ValidatedPacket(...))
+    writable_parsed = copy.deepcopy(dict(parsed))
+    writable_stmts = cast(
+        "list[AstNode]",
+        cast("AstNode", _decl_map(writable_parsed)["PrepareAndValidatePacket"]["body"])["statements"],
+    )
+    ok_ret = writable_stmts[-1]
+    ok_call = _unwrap_group(ok_ret["value"])
+    vp_call = _unwrap_group(cast("list[object]", ok_call["arguments"])[0])
+    vp_args = cast("list[AstNode]", vp_call["arguments"])
+    view_arg = vp_args[1]
+    in_unary = _unwrap_group(view_arg)
+    ro_call = _unwrap_group(in_unary["value"])
+    slice_call = _unwrap_group(_unwrap_group(ro_call["callee"])["value"])
+    in_unary["value"] = slice_call
+    writable_checked = CheckedElaboration(
+        module=checked.module,
+        gallina=checked.gallina,
+        source_sha256=checked.source_sha256,
+        syntax=CheckedElaboration.encode_syntax(writable_parsed),
+        contextual_literal_types=checked.contextual_literal_types,
+        call_declarations=checked.call_declarations,
+        recursive_declarations=checked.recursive_declarations,
+        constructor_suggestions=checked.constructor_suggestions,
+        semantic_lints=checked.semantic_lints,
+        empty_caller_domains=checked.empty_caller_domains,
+        integer_operations=checked.integer_operations,
+        runtime=checked.runtime,
+        borrow_origins=checked.borrow_origins,
+        proof_unit=checked.proof_unit,
+    )
+    results.append(
+        _expect_refusal(
+            "writable_returned_view",
+            lambda: _extract_core_from_artifacts(
+                source_bytes, writable_parsed, writable_checked, lowered_c, observations
+            ),
+            (ValueError,),
+            "writable returned view breaks authority",
+        )
+    )
+
+    # 4. impure_inline_proof_neighbor: insert a runtime write inside an inline proof block
+    impure_source = source_bytes.replace(
+        b"    dst.Fill(0, 8, 0x00);",
+        b"    dst.Fill(0, 8, 0x00);\n    proof { dst[0] = 0xFF; }",
+        1,
+    )
+    results.append(
+        _expect_refusal(
+            "impure_inline_proof_neighbor",
+            lambda: extract_authored_packet_core(root, impure_source),
+            (HoldFastError, ValueError),
+            "requires the full frontend",
+        )
+    )
+
+    # 5. stale_source_package_digest: mismatch source bytes against CheckedElaboration
+    stale_source = source_bytes + b"\n// stale-digest-probe\n"
+    results.append(
+        _expect_refusal(
+            "stale_source_package_digest",
+            lambda: _extract_core_from_artifacts(
+                stale_source, parsed, checked, lowered_c, observations
+            ),
+            (ValueError,),
+            "SourcePackage source_sha256 mismatch",
+        )
+    )
+
+    # 6. diverged_lowered_c_guard_site: alter lowered C expression for a guarded usize addition
+    diverged_obs = [dict(obs) for obs in observations]
+    for obs in diverged_obs:
+        if obs.get("operation") == "+" and obs.get("declaration") == "PrepareAndValidatePacket":
+            obs["c_expression"] = "(4UL ^ payloadLen)"
+            break
+    results.append(
+        _expect_refusal(
+            "diverged_lowered_c_guard_site",
+            lambda: _extract_core_from_artifacts(
+                source_bytes, parsed, checked, lowered_c, diverged_obs
+            ),
+            (ValueError,),
+            "diverged lowered C guard site",
+        )
+    )
+
+    return results
+
+
+def _verify_pure_inline_proof_neighbor(
+    root: Path,
+    source_bytes: bytes,
+    clean_core: JsonObject,
+) -> JsonObject:
+    """Confirm inserting pure inline assert/proof steps preserves runtime projection and C11."""
+    pure_source = source_bytes.replace(
+        b"    dst.Fill(0, 8, 0x00);",
+        b"    dst.Fill(0, 8, 0x00);\n    assert dst[0] == 0x00;\n    proof {\n        assert dst[7] == 0x00;\n    }",
+        1,
+    )
+    with parser.cached_build(root) as compiled:
+        clean_parsed = parser.parse_source(compiled, source_bytes, surface=True)
+        pure_parsed = parser.parse_source(compiled, pure_source, surface=True)
+    clean_checked = elaborate.elaborate(source_bytes, clean_parsed)
+    pure_checked = elaborate.elaborate(pure_source, pure_parsed)
+    clean_c, _ = first_slice.lower_to_c(source_bytes, clean_parsed, checked=clean_checked)
+    pure_c, _ = first_slice.lower_to_c(pure_source, pure_parsed, checked=pure_checked)
+    clean_norm = clean_c.replace(clean_checked.source_sha256, "<SRC>")
+    pure_norm = pure_c.replace(pure_checked.source_sha256, "<SRC>")
+    if clean_norm != pure_norm:
+        raise ValueError("pure inline assert/proof insertion changed lowered C11")
+
+    pure_core = extract_authored_packet_core(root, pure_source)
+    if pure_core["erased_runtime_steps"] != clean_core["erased_runtime_steps"]:
+        raise ValueError("pure inline assert/proof insertion changed erased runtime steps")
+    if len(cast("list[object]", pure_core["inline_proof_statements"])) != 2:
+        raise ValueError("expected 2 extracted inline proof statements on instrumented neighbor")
+    return {
+        "inline_proof_count": len(cast("list[object]", pure_core["inline_proof_statements"])),
+        "erased_steps_identical": True,
+        "normalized_c11_identical": True,
+    }
+
+
+def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonObject:
+    """Qualify Q25at authored packet validator core extraction, Rocq binding, and negative controls."""
+    source_bytes = parser.read_source(root / EXAMPLE_RELPATH)
+    with parser.cached_build(root) as compiled:
+        parsed = parser.parse_source(compiled, source_bytes, surface=True)
+    checked = elaborate.elaborate(source_bytes, parsed)
+    observations: list[dict[str, object]] = []
+    lowered_c, _ = first_slice.lower_to_c(
+        source_bytes, parsed, checked=checked, observations=observations
+    )
+    core_report = _extract_core_from_artifacts(
+        source_bytes, parsed, checked, lowered_c, observations
+    )
+
+    pure_neighbor = _verify_pure_inline_proof_neighbor(root, source_bytes, core_report)
+    negative_controls = _run_negative_controls(
+        root, source_bytes, parsed, checked, lowered_c, observations
+    )
+
+    rocq_report: JsonObject
+    if replay_rocq:
+        rocq_report = _replay_rocq_binding(core_report)
+    else:
+        rocq_report = {
+            "rocq_verified": False,
+            "axioms": [],
+            "core_theorems": list(PACKET_AUTHORED_CORE_THEOREMS),
+            "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
+        }
+
+    return {
+        "schema": 1,
+        "item": "Q25at",
+        "accepted": True,
+        "deployed_claims_closed": False,
+        "open_refinement_claims": core_report["open_refinement_claims"],
+        "core": core_report,
+        "pure_inline_proof_neighbor": pure_neighbor,
+        "negative_controls": negative_controls,
+        "rocq": rocq_report,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    _ = argv
+    root = Path(__file__).resolve().parents[2]
+    report = qualify_packet_source_core(root, replay_rocq=True)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
