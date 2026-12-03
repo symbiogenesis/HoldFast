@@ -226,6 +226,18 @@ Definition take_step
 (* Part 4: FIFO, Snapshot Immunity, Prefix/Suffix Framing            *)
 (* ================================================================= *)
 
+Lemma copied_prefix {A : Type} (staged dst : list A) :
+  firstn (length staged) (staged ++ skipn (length staged) dst) = staged.
+Proof. rewrite firstn_app, firstn_all, Nat.sub_diag, firstn_O, app_nil_r. reflexivity. Qed.
+
+Lemma preserved_suffix {A : Type} (staged dst : list A) :
+  skipn (length staged) (staged ++ skipn (length staged) dst) = skipn (length staged) dst.
+Proof. rewrite skipn_app, skipn_all, Nat.sub_diag, skipn_O. reflexivity. Qed.
+
+Lemma staged_length_fits {A : Type} (src : list A) (len capacity : N) :
+  len <= capacity -> (N.of_nat (length (firstn (N.to_nat len) src)) <=? capacity) = true.
+Proof. intros Hle. apply N.leb_le. rewrite length_firstn. lia. Qed.
+
 Theorem fifo_submit_take_order :
   forall r gen req1 op1 src1 ext1 len1 sig1 r1 sig_out1
          req2 op2 src2 ext2 len2 sig2 r2 sig_out2,
@@ -266,9 +278,7 @@ Proof.
   destruct ok2; try discriminate.
   inversion Ht2; subst; clear Ht2.
   simpl.
-  repeat split.
-  - rewrite Nat2N.id, firstn_app, firstn_all, Nat.sub_diag, firstn_O, app_nil_r. reflexivity.
-  - rewrite Nat2N.id, firstn_app, firstn_all, Nat.sub_diag, firstn_O, app_nil_r. reflexivity.
+  repeat split; rewrite Nat2N.id; apply copied_prefix.
 Qed.
 
 Theorem staged_snapshot_immune_to_source_mutation :
@@ -289,7 +299,7 @@ Proof.
   destruct (vw_read dst && vw_write dst && _ && _); try discriminate.
   inversion Ht; subst; clear Ht.
   split; [reflexivity |].
-  simpl. rewrite Nat2N.id, firstn_app, firstn_all, Nat.sub_diag, firstn_O, app_nil_r. reflexivity.
+  simpl. rewrite Nat2N.id. apply copied_prefix.
 Qed.
 
 Theorem take_initializes_prefix_preserves_suffix :
@@ -306,11 +316,10 @@ Proof.
   destruct (vw_read dst && vw_write dst && _ && _); try discriminate.
   inversion Ht; subst; clear Ht.
   simpl.
-  assert (Hnat : N.to_nat (N.of_nat (length (it_bytes item))) = length (it_bytes item)) by apply Nat2N.id.
+  rewrite Nat2N.id.
   repeat split.
-  - exact Hnat.
-  - rewrite Hnat, firstn_app, firstn_all, Nat.sub_diag, firstn_O, app_nil_r. reflexivity.
-  - rewrite Hnat, skipn_app, skipn_all, Nat.sub_diag, skipn_O. reflexivity.
+  - apply copied_prefix.
+  - apply preserved_suffix.
   - intro Hle. rewrite length_app, length_skipn. lia.
 Qed.
 
@@ -554,18 +563,10 @@ Proof.
   split; [reflexivity |].
   unfold take_step. simpl.
   rewrite Hdr, Hdw.
-  assert (Hlen_bound : N.of_nat (length (firstn (N.to_nat len) (vw_bytes src))) <= len).
-  { rewrite length_firstn. lia. }
-  replace (N.of_nat (length (firstn (N.to_nat len) (vw_bytes src))) <=? len) with true
-    by (symmetry; apply N.leb_le; exact Hlen_bound).
-  replace (N.of_nat (length (firstn (N.to_nat len) (vw_bytes src))) <=? vw_len dst) with true
-    by (symmetry; apply N.leb_le; lia).
+  rewrite (staged_length_fits _ _ _ (N.le_refl len)), (staged_length_fits _ _ _ Hdl).
   split; [reflexivity |].
-  assert (Hnat : N.to_nat (N.of_nat (length (firstn (N.to_nat len) (vw_bytes src)))) =
-                 length (firstn (N.to_nat len) (vw_bytes src))) by apply Nat2N.id.
-  split; [reflexivity | split; [reflexivity | split]].
-  - simpl. rewrite Hnat, firstn_app, firstn_all, Nat.sub_diag, firstn_O, app_nil_r. reflexivity.
-  - simpl. rewrite Hnat, skipn_app, skipn_all, Nat.sub_diag, skipn_O. reflexivity.
+  split; [reflexivity | split; [reflexivity |]].
+  simpl. rewrite Nat2N.id. split; [apply copied_prefix | apply preserved_suffix].
 Qed.
 
 Lemma impl_slot_ring_satisfies_contract : public_service_contract ImplSlotRing.
@@ -591,18 +592,10 @@ Proof.
   unfold slot_index. change (0 mod CAPACITY) with 0.
   unfold slot_table_update. change (0 =? 0) with true.
   rewrite Hdr, Hdw.
-  assert (Hlen_bound : N.of_nat (length (firstn (N.to_nat len) (vw_bytes src))) <= len).
-  { rewrite length_firstn. lia. }
-  replace (N.of_nat (length (firstn (N.to_nat len) (vw_bytes src))) <=? len) with true
-    by (symmetry; apply N.leb_le; exact Hlen_bound).
-  replace (N.of_nat (length (firstn (N.to_nat len) (vw_bytes src))) <=? vw_len dst) with true
-    by (symmetry; apply N.leb_le; lia).
+  rewrite (staged_length_fits _ _ _ (N.le_refl len)), (staged_length_fits _ _ _ Hdl).
   split; [reflexivity |].
-  assert (Hnat : N.to_nat (N.of_nat (length (firstn (N.to_nat len) (vw_bytes src)))) =
-                 length (firstn (N.to_nat len) (vw_bytes src))) by apply Nat2N.id.
-  split; [reflexivity | split; [reflexivity | split]].
-  - simpl. rewrite Hnat, firstn_app, firstn_all, Nat.sub_diag, firstn_O, app_nil_r. reflexivity.
-  - simpl. rewrite Hnat, skipn_app, skipn_all, Nat.sub_diag, skipn_O. reflexivity.
+  split; [reflexivity | split; [reflexivity |]].
+  simpl. rewrite Nat2N.id. split; [apply copied_prefix | apply preserved_suffix].
 Qed.
 
 Theorem opaque_caller_survives_rep_change :
@@ -708,11 +701,7 @@ Proof.
     split; [reflexivity |].
     simpl.
     rewrite Hdr, Hdw.
-    assert (Hlen_bound : N.of_nat (length (firstn (N.to_nat len) (vw_bytes src))) <= len) by (rewrite length_firstn; lia).
-    replace (N.of_nat (length (firstn (N.to_nat len) (vw_bytes src))) <=? len) with true
-      by (symmetry; apply N.leb_le; exact Hlen_bound).
-    replace (N.of_nat (length (firstn (N.to_nat len) (vw_bytes src))) <=? vw_len dst) with true
-      by (symmetry; apply N.leb_le; lia).
+    rewrite (staged_length_fits _ _ _ (N.le_refl len)), (staged_length_fits _ _ _ Hdl).
     split; [reflexivity |].
     split; [reflexivity | split; [reflexivity |]].
     change (vw_bytes {| vw_base := vw_base dst; vw_len := vw_len dst; vw_read := true; vw_write := true;
