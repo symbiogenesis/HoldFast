@@ -1472,6 +1472,7 @@ def _run_smt_trial(root: Path, args: argparse.Namespace) -> dict[str, object]:
     return smt_trial.qualify_smt_trial(
         root,
         replay_rocq=not args.no_rocq,
+        smt_bin_dir=args.smt_bin_dir,
     )
 
 
@@ -1999,6 +2000,12 @@ def main(argv: list[str] | None = None) -> int:
         help="replay a retained schema-1 SMT certificate bundle with search strictly off",
     )
     c_smt_trial.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_smt_trial.add_argument(
+        "--smt-bin-dir",
+        type=Path,
+        default=None,
+        help="directory containing pinned external SMT tools (cvc5, carcara, ethos, z3)",
+    )
     c_pkt_src = commands.add_parser(
         "check-packet-source-core",
         help="qualify Q25at authored packet validator core extraction, Rocq binding, and negative controls",

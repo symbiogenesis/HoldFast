@@ -23,20 +23,49 @@ def _host_smt_trial_frozen_obligations_and_controls() -> None:
     report = smt_trial.qualify_smt_trial(ROOT, replay_rocq=False)
     ensure(report["schema"] == 1, f"expected schema 1: {report['schema']!r}")
     ensure(report["trial"] == "Q25fe", f"unexpected trial id: {report['trial']!r}")
-    ensure(
-        report["decision"] == "pending-external-solver-pin",
-        f"unexpected decision: {report['decision']!r}",
-    )
     ensure(report["production_admission"] is False, "production_admission must be False")
+
+    solvers = cast("dict[str, dict[str, object]]", report["external_solvers"])
+    for key in ("cvc5", "carcara", "ethos", "z3"):
+        ensure(key in solvers, f"external_solvers must probe {key!r}: {solvers}")
+
+    all_pins_matched = all(
+        bool(solvers[k].get("available")) and bool(solvers[k].get("pin_matched"))
+        for k in ("cvc5", "carcara", "ethos", "z3")
+    )
+    ext_trial = cast("dict[str, object]", report["external_trial"])
+    controls = cast("dict[str, dict[str, object]]", report["negative_controls"])
+    if all_pins_matched:
+        ensure(
+            report["decision"] == "qualified-wsl-trial-defer-q25ff-packaging",
+            f"unexpected pinned decision: {report['decision']!r}",
+        )
+        gpl_audit = cast("dict[str, object]", solvers["cvc5"]["gpl_free_audit"])
+        ensure(gpl_audit["gpl_free_verified"] is True, f"cvc5 must be GPL-free: {gpl_audit}")
+        ensure(ext_trial["executed"] is True, f"expected external_trial execution: {ext_trial}")
+        ensure(ext_trial["total_obligations"] == 12, f"expected 12 external obligations: {ext_trial}")
+        ensure(ext_trial["z3_unsat_count"] == 12, f"expected 12 z3 unsat: {ext_trial}")
+        ensure(ext_trial["ethos_correct_count"] == 12, f"expected 12 ethos correct: {ext_trial}")
+        ensure(ext_trial["carcara_valid_hole_free_count"] == 10, f"expected 10 carcara hole-free: {ext_trial}")
+        ensure(ext_trial["carcara_bv_gap_count"] == 2, f"expected 2 carcara BV gaps: {ext_trial}")
+        ext_cex = cast("dict[str, object]", controls["false_neighbor_goal"]["external_counterexample"])
+        ensure(ext_cex.get("confirmed") is True, f"expected external counterexample confirmation: {ext_cex}")
+    else:
+        ensure(
+            report["decision"] == "pending-external-solver-pin",
+            f"unexpected unpinned decision: {report['decision']!r}",
+        )
+        ensure(ext_trial["executed"] is False, f"unexpected external_trial execution: {ext_trial}")
 
     blockers = cast("list[str]", report["external_blockers"])
     blocker_text = " ".join(blockers).lower()
     ensure(
         "cvc5" in blocker_text and "carcara" in blocker_text and "ethos" in blocker_text,
-        f"external_blockers must name cvc5/Carcara/Ethos pinning: {blockers}",
+        f"external_blockers must name cvc5/Carcara/Ethos: {blockers}",
     )
 
     obligations = cast("list[dict[str, object]]", report["obligations"])
+    ensure(len(obligations) == 12, f"expected 12 obligations, got {len(obligations)}")
     required_fields = {
         "obligation_id",
         "source_path",
@@ -65,23 +94,32 @@ def _host_smt_trial_frozen_obligations_and_controls() -> None:
         "copy_service.slot_meta_bounds",
         "copy_service.payload_len_bound",
         "copy_service.staged_frame_congruence",
+        "copy_service.wrapping_ring_occupancy_mask",
+        "copy_service.slot_index_mask_bound",
+        "copy_service.payload_limit_case_split",
     ):
         ensure(expected_id in by_id, f"missing frozen obligation {expected_id!r}")
 
+    baseline = cast("dict[str, object]", report["baseline_comparison"])
+    by_kind = cast("dict[str, int]", baseline["by_kind"])
+    for kind_name in ("QFLIA", "QFEUF", "QFSAT", "QFCdcl", "QFBV"):
+        ensure(by_kind.get(kind_name, 0) > 0, f"expected {kind_name} obligations in {by_kind}")
+
     oof = cast("list[dict[str, object]]", report["out_of_fragment"])
     ensure(len(oof) >= 2, f"expected out_of_fragment obligations: {oof}")
+    oof_ids = {str(entry.get("obligation_id")) for entry in oof}
+    ensure(
+        "copy_service.nonlinear_staging_stride_product" in oof_ids,
+        f"missing nonlinear stride out_of_fragment obligation: {oof}",
+    )
     for entry in oof:
         ensure(bool(entry.get("out_of_fragment_reason")), f"missing out_of_fragment_reason: {entry}")
-
-    solvers = cast("dict[str, dict[str, object]]", report["external_solvers"])
-    ensure("cvc5" in solvers and "z3" in solvers, f"external_solvers must probe cvc5 and z3: {solvers}")
 
     bb = cast("dict[str, dict[str, object]]", report["bitblast_comparison"])
     farkas_bytes = int(cast("int", bb["farkas_lia"]["certificate_bytes"]))
     rup_bytes = int(cast("int", bb["bitblast_rup"]["certificate_bytes"]))
     ensure(0 < farkas_bytes < rup_bytes, f"expected Farkas < RUP bytes: farkas={farkas_bytes}, rup={rup_bytes}")
 
-    controls = cast("dict[str, dict[str, object]]", report["negative_controls"])
     for key in (
         "false_neighbor_goal",
         "altered_bound_or_width",
@@ -139,6 +177,13 @@ def _host_smt_trial_frozen_obligations_and_controls() -> None:
             smt_trial.synthesize_farkas_cert(
                 [{"const": -4, "terms": [[0, 1]]}],
                 {"const": -4, "terms": [[0, 1]]},
+                max_steps=0,
+            )
+
+        with raises(smt_trial.SearchTimeoutError):
+            smt_trial.synthesize_bv_rup_cert(
+                8,
+                {"kind": "BVUle", "e1": {"kind": "BVVar", "id": 0}, "e2": {"kind": "BVConst", "val": 254}},
                 max_steps=0,
             )
 
