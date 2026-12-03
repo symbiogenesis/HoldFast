@@ -1,0 +1,289 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Behavioral and Rocq 9.3.0 / rocqchk tests for the Q25fp proof harness and MCP server."""
+
+import contextlib
+import io
+import json
+import tempfile
+from pathlib import Path
+from typing import cast
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import proof_harness
+from toolchain.cli import holdfast_parser
+from toolchain.hashing import sha256_bytes
+
+INDEPENDENT_CASES = True
+_ROOT = TOOLS.parent
+
+
+def _qualify_proof_harness_rocq() -> None:
+    report = proof_harness.qualify_proof_harness(_ROOT, replay_rocq=True)
+    ensure(report["accepted"] is True, f"qualification failed: {report!r}")
+    ensure(report["rocq_replayed"] is True, "expected live Rocq 9.3.0 replay")
+    ensure(report["search_disabled"] is True, "expected search_disabled=True")
+    ensure(report["attended_human_hours"] is None, f"expected attended_human_hours=None, got {report['attended_human_hours']!r}")
+    agent_sec = cast("float", report["agent_loop_seconds"])
+    machine_sec = cast("float", report["machine_wall_seconds"])
+    ensure(isinstance(agent_sec, float) and agent_sec >= 0.0, f"bad agent_loop_seconds: {agent_sec!r}")
+    ensure(isinstance(machine_sec, float) and machine_sec > 0.0, f"expected positive machine_wall_seconds: {machine_sec!r}")
+
+    fixtures = cast("dict[str, dict[str, object]]", report["fixtures"])
+    span_fix = fixtures["span_bound_add"]
+    ensure(span_fix["accepted"] is True, f"span_bound_add failed: {span_fix!r}")
+    ensure(span_fix["golfed"] is True, f"span_bound_add was not golfed: {span_fix!r}")
+    ensure(
+        cast("int", span_fix["golfed_bytes"]) < cast("int", span_fix["baseline_bytes"]),
+        f"expected golfed_bytes < baseline_bytes: {span_fix!r}",
+    )
+    ensure(span_fix["assumptions"] == [], f"expected zero Print Assumptions: {span_fix!r}")
+    ensure(span_fix["rocqchk_axioms"] == [], f"expected zero rocqchk axioms: {span_fix!r}")
+    ensure(
+        isinstance(span_fix["statement_sha256"], str) and len(span_fix["statement_sha256"]) == 64,
+        f"expected 64-hex statement digest: {span_fix!r}",
+    )
+
+    repair_fix = fixtures["add_zero_right_comm"]
+    ensure(repair_fix["initial_attempt_refused"] is True, "broken attempt must be refused")
+    ensure(repair_fix["accepted"] is True, f"repaired proof failed: {repair_fix!r}")
+    ensure(repair_fix["assumptions"] == [], f"expected zero assumptions on repaired proof: {repair_fix!r}")
+    ensure(repair_fix["rocqchk_axioms"] == [], f"expected zero rocqchk axioms on repaired proof: {repair_fix!r}")
+
+    refusals = cast("dict[str, dict[str, object]]", report["adversarial_refusals"])
+    for key in ("admitted_proof", "injected_axiom", "altered_statement", "reciprocal_dependency"):
+        entry = refusals.get(key)
+        ensure(entry is not None and entry["refused"] is True, f"missing adversarial refusal {key!r}: {refusals!r}")
+    ensure(
+        refusals["altered_statement"]["refusal_reason"] == "altered_statement",
+        f"altered_statement gave wrong refusal_reason: {refusals['altered_statement']!r}",
+    )
+    ensure(
+        refusals["admitted_proof"]["refusal_reason"] == "admitted_proof",
+        f"admitted_proof gave wrong refusal_reason: {refusals['admitted_proof']!r}",
+    )
+    ensure(
+        refusals["injected_axiom"]["refusal_reason"] == "injected_axiom",
+        f"injected_axiom gave wrong refusal_reason: {refusals['injected_axiom']!r}",
+    )
+    ensure(
+        refusals["reciprocal_dependency"]["refusal_reason"] == "reciprocal_dependency",
+        f"reciprocal_dependency gave wrong refusal_reason: {refusals['reciprocal_dependency']!r}",
+    )
+
+
+def _obligations_cache_and_premises() -> None:
+    # 1. Rocq declarations over tools/rocq/packet_span_layout.v
+    rocq_ob = proof_harness.list_obligations(_ROOT, "tools/rocq/packet_span_layout.v")
+    ensure(rocq_ob["kind"] == "rocq", f"unexpected kind: {rocq_ob!r}")
+    ensure(cast("int", rocq_ob["count"]) >= 15, f"expected >= 15 declarations in packet_span_layout.v: {rocq_ob['count']!r}")
+    ob_list = cast("list[dict[str, object]]", rocq_ob["obligations"])
+    names = {str(item["short_name"]): item for item in ob_list}
+    ensure("pre_metadata_descriptor_fields_readable" in names, "missing theorem in packet_span_layout.v")
+    target = names["pre_metadata_descriptor_fields_readable"]
+    ensure(isinstance(target["line"], int) and target["line"] > 1, f"bad line: {target!r}")
+    ensure(
+        isinstance(target["statement_sha256"], str) and len(target["statement_sha256"]) == 64,
+        f"missing statement digest: {target!r}",
+    )
+
+    # 2. HoldFast .hf obligations over examples/first_slice.hf
+    hf_ob = proof_harness.list_obligations(_ROOT, "examples/first_slice.hf")
+    ensure(hf_ob["kind"] == "holdfast", f"unexpected kind: {hf_ob!r}")
+    ensure(hf_ob["module"] == "HoldFast.FirstSlice", f"unexpected module: {hf_ob!r}")
+    ensure(hf_ob["ledger_count"] == 0, f"expected empty solver ledger in first_slice.hf: {hf_ob!r}")
+    ensure(cast("int", hf_ob["count"]) >= 20, f"expected >= 20 math exports in first_slice.hf: {hf_ob!r}")
+    hf_items = cast("list[dict[str, object]]", hf_ob["obligations"])
+    law_items = [item for item in hf_items if item["short_name"] == "LawInhabitedByteCase"]
+    ensure(len(law_items) == 1, f"expected LawInhabitedByteCase export: {law_items!r}")
+    ensure(cast("int", law_items[0]["line"]) > 10, f"expected source line > 10: {law_items[0]!r}")
+
+    # 3. Read-only rocq_cache query on live cache + synthetic isolated cache dir
+    live_cache = proof_harness.query_rocq_cache(_ROOT)
+    ensure(live_cache["read_only"] is True and live_cache["verification_bypassed"] is False, f"bad cache metadata: {live_cache!r}")
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-cache-query-") as tmp:
+        cdir = Path(tmp)
+        unit_src = b"Definition dummy : nat := 0.\n"
+        vo_bytes = b"synthetic-vo"
+        vo_sha = sha256_bytes(vo_bytes)
+        key = sha256_bytes(b"synthetic-key")
+        entry = cdir / key
+        entry.mkdir()
+        (entry / "packet_span_layout.v").write_bytes(unit_src)
+        (entry / "packet_span_layout.vo").write_bytes(vo_bytes)
+        (entry / "receipt.json").write_text(
+            json.dumps({"key": key, "vo_sha256": {"packet_span_layout.vo": vo_sha}}),
+            encoding="utf-8",
+        )
+        hit = proof_harness.query_rocq_cache(_ROOT, "packet_span_layout", cache_dir=cdir)
+        ensure(hit["available"] is True and hit["key_status"] == "hit", f"expected hit: {hit!r}")
+        ensure(hit["entry_count"] == 1 and len(cast("list[object]", hit["matching_keys"])) == 1, f"bad hit count: {hit!r}")
+        miss = proof_harness.query_rocq_cache(_ROOT, "nonexistent_unit_xyz", cache_dir=cdir)
+        ensure(miss["key_status"] == "miss", f"expected miss: {miss!r}")
+
+    # 4. Deterministic premise search across tracked tools/rocq/*.v
+    res1 = proof_harness.search_premises(_ROOT, "descriptor_entry_valid descriptor_field_readable", limit=5)
+    res2 = proof_harness.search_premises(_ROOT, "descriptor_entry_valid descriptor_field_readable", limit=5)
+    ensure(res1 == res2, "premise search must be deterministic")
+    matches = cast("list[dict[str, object]]", res1["matches"])
+    ensure(len(matches) >= 1, f"expected premise search matches: {res1!r}")
+    top_names = {str(m["short_name"]) for m in matches}
+    ensure("pre_metadata_descriptor_fields_readable" in top_names, f"expected theorem in top matches: {top_names!r}")
+
+
+def _dependency_license_boundary() -> None:
+    accepted = proof_harness.check_dependency_licenses([
+        "(* SPDX-License-Identifier: Apache-2.0 *)",
+        "From Stdlib Require Import Arith Lia.",
+        {"name": "Katamaran", "license": "BSD-2-Clause"},
+        {"name": "Diaframe", "license": "BSD-3-Clause"},
+    ])
+    ensure(len(accepted) == 4, "valid permissive declarations should pass")
+
+    for bad in (
+        "(* SPDX-License-Identifier: GPL-3.0-only *)",
+        "(* License: LGPL-2.1 *)",
+        "(* License: AGPL-3.0 *)",
+        "(* License: CeCILL-C *)",
+        "From AutoRocq Require Import Auto.",
+        "From SMTCoq Require Import SMTCoq.",
+        "Require Import Koika.Syntax.",
+        "Require Import K\u00f4ika.Syntax.",
+    ):
+        with raises(ValueError):
+            proof_harness.check_dependency_licenses([bad])
+
+
+def _mcp_stdio_roundtrip() -> None:
+    good_stmt = "forall n : nat, n + 0 = n"
+    good_src = (
+        "From Stdlib Require Import Arith Lia.\n"
+        "Module McpTestMod.\n"
+        f"Theorem mcp_add_zero : {good_stmt}.\n"
+        "Proof.\n  intros n. lia.\nQed.\n"
+        "End McpTestMod.\n"
+    )
+    admitted_src = (
+        "From Stdlib Require Import Arith Lia.\n"
+        "Module McpTestMod.\n"
+        f"Theorem mcp_add_zero : {good_stmt}.\n"
+        "Proof.\n  Admitted.\n"
+        "End McpTestMod.\n"
+    )
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+        {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "search_premises", "arguments": {"query": "disjoint_test backing_byte", "limit": 3}},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "query_rocq_cache", "arguments": {"unit_name": "packet_span_layout"}},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "verify_candidate_proof",
+                "arguments": {
+                    "module_name": "McpTestMod",
+                    "theorem_name": "mcp_add_zero",
+                    "expected_statement": good_stmt,
+                    "candidate_source": good_src,
+                },
+            },
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "verify_candidate_proof",
+                "arguments": {
+                    "module_name": "McpTestMod",
+                    "theorem_name": "mcp_add_zero",
+                    "expected_statement": good_stmt,
+                    "candidate_source": admitted_src,
+                },
+            },
+        },
+    ]
+    stdin_buf = io.StringIO("".join(json.dumps(req) + "\n" for req in requests))
+    stdout_buf = io.StringIO()
+    exit_code = proof_harness.serve_mcp_stdio(stdin_buf, stdout_buf, root=_ROOT, replay_rocq=True)
+    ensure(exit_code == 0, f"MCP stdio exited {exit_code}")
+
+    lines = [line for line in stdout_buf.getvalue().splitlines() if line.strip()]
+    ensure(len(lines) == 6, f"expected 6 JSON-RPC responses (notification has no reply), got {len(lines)}")
+    responses = [cast("dict[str, object]", json.loads(line)) for line in lines]
+    ensure([r["id"] for r in responses] == [1, 2, 3, 4, 5, 6], f"unexpected response ids: {responses!r}")
+
+    # 1: initialize
+    init_res = cast("dict[str, object]", responses[0]["result"])
+    ensure(init_res["protocolVersion"] == "2024-11-05", f"bad protocolVersion: {init_res!r}")
+
+    # 2: tools/list
+    tools_res = cast("dict[str, object]", responses[1]["result"])
+    tool_names = {t["name"] for t in cast("list[dict[str, object]]", tools_res["tools"])}
+    ensure(
+        tool_names == {
+            "list_obligations",
+            "query_rocq_cache",
+            "search_premises",
+            "verify_candidate_proof",
+            "golf_proof",
+        },
+        f"unexpected MCP tools: {tool_names!r}",
+    )
+
+    # 3: search_premises
+    prem_res = cast("dict[str, object]", responses[2]["result"])
+    ensure(prem_res["isError"] is False, f"search_premises failed: {prem_res!r}")
+    prem_body = cast("dict[str, object]", prem_res["structuredContent"])
+    ensure(cast("int", prem_body["count"]) >= 1, f"expected premise matches: {prem_body!r}")
+
+    # 4: query_rocq_cache
+    cache_res = cast("dict[str, object]", responses[3]["result"])
+    ensure(cache_res["isError"] is False, f"query_rocq_cache failed: {cache_res!r}")
+    cache_body = cast("dict[str, object]", cache_res["structuredContent"])
+    ensure(cache_body["verification_bypassed"] is False and cache_body["read_only"] is True, f"bad cache body: {cache_body!r}")
+
+    # 5: verify_candidate_proof (accepted)
+    ok_res = cast("dict[str, object]", responses[4]["result"])
+    ensure(ok_res["isError"] is False, f"valid candidate refused: {ok_res!r}")
+    ok_body = cast("dict[str, object]", ok_res["structuredContent"])
+    ensure(ok_body["accepted"] is True and ok_body["assumptions"] == [] and ok_body["rocqchk_axioms"] == [], f"bad verify body: {ok_body!r}")
+
+    # 6: verify_candidate_proof (Admitted refused)
+    bad_res = cast("dict[str, object]", responses[5]["result"])
+    ensure(bad_res["isError"] is True, f"Admitted candidate must set isError=True: {bad_res!r}")
+    bad_body = cast("dict[str, object]", bad_res["structuredContent"])
+    ensure(bad_body["accepted"] is False and bad_body["refusal_reason"] == "admitted_proof", f"unexpected refusal: {bad_body!r}")
+
+
+def _cli_qualify_smoke() -> None:
+    stdout_buf = io.StringIO()
+    with contextlib.redirect_stdout(stdout_buf):
+        rc = holdfast_parser.main(["proof-harness", "--qualify"])
+    ensure(rc == 0, f"holdfast-parser proof-harness --qualify exited {rc}")
+    payload = cast("dict[str, object]", json.loads(stdout_buf.getvalue()))
+    ensure(payload["accepted"] is True, f"CLI qualify failed: {payload!r}")
+    ensure(payload["attended_human_hours"] is None, f"missing attended_human_hours=None: {payload!r}")
+    ensure(cast("float", payload["machine_wall_seconds"]) > 0.0, f"expected positive machine_wall_seconds: {payload!r}")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("dependency-license-boundary", _dependency_license_boundary, lane="any"),
+        Case("qualify-proof-harness-rocq", _qualify_proof_harness_rocq, lane="toolchain"),
+        Case("obligations-cache-and-premises", _obligations_cache_and_premises, lane="toolchain"),
+        Case("mcp-stdio-roundtrip", _mcp_stdio_roundtrip, lane="toolchain"),
+        Case("cli-proof-harness-qualify-smoke", _cli_qualify_smoke, lane="toolchain"),
+    ]
