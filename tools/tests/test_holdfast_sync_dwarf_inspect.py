@@ -527,6 +527,12 @@ def _lowering_inspection_queries_and_refusals() -> None:
         )
 
 
+def _invoke_lowering_cli(*arguments: str) -> tuple[int, dict[str, object]]:
+    with redirect_stdout(StringIO()) as stdout:
+        status = holdfast_parser.main([*arguments])
+    return status, cast("dict[str, object]", json.loads(stdout.getvalue()))
+
+
 def _retained_lowering_inspection_cli() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
@@ -539,11 +545,7 @@ def _retained_lowering_inspection_cli() -> None:
         c_source = directory / "keep.c"
         snapshot = directory / "keep.json"
 
-        def invoke(*arguments: str) -> tuple[int, dict[str, object]]:
-            with redirect_stdout(StringIO()) as stdout:
-                status = holdfast_parser.main([*arguments])
-            return status, cast("dict[str, object]", json.loads(stdout.getvalue()))
-
+        invoke = _invoke_lowering_cli
         status, _ = invoke("lower-sync", str(source), "--output", str(c_source))
         ensure(status == 0 and c_source.is_file(), "lower-sync did not publish exact C bytes")
         status, exported = invoke("inspect-lowering", str(source), "--output", str(snapshot))
@@ -638,6 +640,92 @@ def _retained_lowering_inspection_cli() -> None:
             ensure(status == 1 and result["code"] == "malformed-json", f"duplicate keys accepted: {result}")
 
 
+def _retained_lowering_call_queries() -> None:
+    invoke = _invoke_lowering_cli
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        fixtures = (
+            (ROOT / first_slice.EXAMPLE, "resolved-calls", "PrepareAndValidatePacket", "CopyPacketToDst"),
+            (
+                TOOLS / "tests" / "fixtures" / "compound-receiver-view.hf",
+                "two-phase-calls", "ReadBeforeActivation", "hf_method_Buffer__SetBoth",
+            ),
+        )
+        for source, operation, caller, callee in fixtures:
+            c_source = directory / f"{source.stem}.c"
+            snapshot = directory / f"{source.stem}.json"
+            status, _ = invoke("lower-sync", str(source), "--output", str(c_source))
+            ensure(status == 0, f"lowering failed for {source}")
+            status, exported = invoke("inspect-lowering", str(source), "--output", str(snapshot))
+            ensure(status == 0, f"inspection export failed for {source}")
+            binding = cast("dict[str, object]", exported["binding"])
+            request = {"schema": 2, "snapshot": binding["snapshot_sha256"], "operation": operation, "caller": caller}
+            arguments = ("inspect-lowering", str(source), "--snapshot", str(snapshot), "--c-source", str(c_source))
+            refused_compiler = AssertionError("offline call inspection invoked a compiler stage")
+            with (
+                patch.object(parser, "cached_build", side_effect=refused_compiler),
+                patch.object(elaborate, "elaborate", side_effect=refused_compiler),
+                patch.object(sync_lowering, "lower_module", side_effect=refused_compiler),
+            ):
+                status, result = invoke(*arguments, "--query-json", json.dumps({**request, "callee": callee}))
+                items = cast("list[dict[str, object]]", result["items"])
+                ensure(status == 0 and len(items) == 1 and result["complete"] is True, f"call not found: {result}")
+                call = items[0]
+                c_start = cast("int", call["c_start_line"])
+                c_end = cast("int", call["c_end_line"])
+                c_region = "\n".join(c_source.read_text(encoding="utf-8").splitlines()[c_start - 1:c_end])
+                ensure(f"{callee}(" in c_region, f"wrong C call range: {c_region}")
+
+                if operation == "resolved-calls":
+                    start, end = cast("list[int]", call["callee_span"])
+                    ensure(
+                        call["source_text"] == "CopyPacketToDst(ref dst, in pkt, payloadLen)"
+                        and source.read_bytes()[start:end].startswith(b"private Unit CopyPacketToDst("),
+                        f"wrong resolved runtime call: {call}",
+                    )
+                    row_key, changes = "resolved_calls", {"callee_span": [0, 1]}
+                else:
+                    ensure(
+                        call["source_text"] == "buf.SetBoth(buf.Total())"
+                        and call["receiver_expr"] == "buf"
+                        and call["method"] == "SetBoth"
+                        and call["mode"] == "ref"
+                        and call["field_path"] == ["Left", "Right"]
+                        and c_region.index("_hf_recv_0 = buf;") < c_region.index("hf_method_Buffer__Total(")
+                        < c_region.index("hf_method_Buffer__SetBoth("),
+                        f"wrong receiver or evaluation order: {call}, {c_region}",
+                    )
+                    status, result = invoke(*arguments, "--query-json", json.dumps({**request, "limit": 1}))
+                    ensure(
+                        status == 0 and result["status"] == "partial" and result["total"] == 2,
+                        f"nested receiver call truncation not reported: {result}",
+                    )
+                    row_key, changes = "two_phase_calls", {"caller": "UnrelatedCaller", "callee": "UnrelatedMethod"}
+
+                status, result = invoke(*arguments, "--query-json", json.dumps({**request, "callee": 3}))
+                ensure(status == 1 and result["code"] == "malformed-request", f"invalid call filter accepted: {result}")
+                status, result = invoke(*arguments, "--query-json", json.dumps({**request, "snapshot": "0" * 64}))
+                ensure(status == 1 and result["code"] == "stale-snapshot", f"foreign snapshot accepted: {result}")
+
+                for field, replacement in changes.items():
+                    tampered = copy.deepcopy(exported)
+                    receipt = cast("dict[str, object]", tampered["receipt"])
+                    rows = cast("list[dict[str, object]]", receipt[row_key])
+                    row = next(row for row in rows if row["caller"] == caller and row["callee"] == callee)
+                    row[field] = replacement
+                    if row_key == "resolved_calls":
+                        cast("dict[str, object]", tampered["lowering"])[row_key] = rows
+                    tampered_binding = cast("dict[str, object]", tampered["binding"])
+                    del tampered_binding["snapshot_sha256"]
+                    tampered_binding["snapshot_sha256"] = json_digest(tampered)
+                    snapshot.write_bytes(canonical_bytes(tampered))
+                    status, result = invoke(*arguments)
+                    ensure(
+                        status == 1 and result["code"] == "malformed-snapshot",
+                        f"inconsistent call {field} accepted: {result}",
+                    )
+
+
 def cases() -> list[Case]:
     return [
         Case(
@@ -656,4 +744,5 @@ def cases() -> list[Case]:
             lane="toolchain",
         ),
         Case("lowering-inspection-retained-cli", _retained_lowering_inspection_cli, lane="toolchain"),
+        Case("lowering-inspection-retained-calls", _retained_lowering_call_queries, lane="toolchain"),
     ]

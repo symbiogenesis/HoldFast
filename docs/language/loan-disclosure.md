@@ -168,10 +168,18 @@ A separate C11 caller receives opaque handles and a tag. Each close copies a
 staged counter value to its destination. Closing a parent early commits a stale
 value even though all backing storage stays live. The computed schedules
 restore the expected owner values on all three single-ring routes. A wrong
-producer tag loses one nested write. For three independent four-handle rings,
-the caller restores all twelve owner values on all 64 private tuples with four
-public schedules. The fixture uses a C `unsigned` for the tag and checks final
-values. The bit counts above measure alphabet capacity. [Native replay](../../tools/tests/test_holdfast_loan_disclosure_native.py)
+producer tag loses one nested write.
+
+For three independent four-handle rings, the C11 provider selects the joint
+cut from the same private choices that wired the twelve handles. A second
+build packs the two local cuts for each ring into one public tag. The
+separately compiled callers restore all twelve owner values on all 64 private
+tuples. The joint caller uses four schedules and the local caller uses eight.
+Both use the same one-byte tag field. On Linux ARM64 the descriptor is 104
+bytes, with the tag at offset 96. The dispatch tables of byte indices occupy
+48 and 96 bytes respectively. Omitting the final private choice in the joint
+encoder causes sixteen observed losses when linked against the original
+joint caller. [Native replay](../../tools/tests/test_holdfast_loan_disclosure_native.py)
 
 Use `python3 tools/run.py test --only loan_disclosure --require-toolchain` in
 Linux or WSL to run the oracle, native mutation controls and Rocq audits.
@@ -206,7 +214,7 @@ The proof assumes an exact family of feasible routes, monotone close
 operations and a caller with no additional way to inspect the topology.
 A library-owned destructor, readiness queries, route-dependent close results,
 or shared backing between batch components changes the contract. The native
-experiment supplies the route graphs explicitly. Inferring them from HoldFast
-source, checking separate package evolution and measuring the representation
-on an independently authored client remain open in the
+fixture constructs the ring routes from counter wiring. Inferring routes
+from HoldFast source, checking separate package evolution and measuring the
+representation on an independently authored client remain open in the
 [package trial](../../PLAN.md#q25fg).
