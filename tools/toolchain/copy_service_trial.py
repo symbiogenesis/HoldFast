@@ -124,9 +124,7 @@ def _render_vos_copy_service_header(
 
     suffix_fault_stmt = ""
     if mutate_fault == "corrupted_untouched_suffix":
-        suffix_fault_stmt = (
-            "    if (out_len < io_cap) { ring->backing[VOS_COPY_IO_BASE + out_len] ^= 0xFFU; }\n"
-        )
+        suffix_fault_stmt = "    if (out_len < io_cap) { destination[out_len] ^= 0xFFU; }\n"
 
     refusal_fault_stmt = ""
     if mutate_fault == "mutated_refusal_output":
@@ -189,19 +187,20 @@ typedef struct vos_copy_ring {{
     size_t extent,
     size_t length,
     uint32_t *signal) {{
-    size_t copy_len;
     size_t i;
     struct holdfast_span_byte src_span;
     if (ring == NULL || !ring->initialized || signal == NULL) return 0;
     if (source == NULL && extent > 0u) return 0;
-    copy_len = extent <= VOS_COPY_IO_BYTES ? extent : VOS_COPY_IO_BYTES;
-    for (i = 0u; i < copy_len; ++i) {{
+    if (length > VOS_COPY_MAX_PAYLOAD || !CanSubmit(
+        ring->backing, &ring->hdr, &ring->meta, generation, request_id, op,
+        (unsigned long)extent, (unsigned long)length)) return 0;
+    for (i = 0u; i < length; ++i) {{
         ring->backing[VOS_COPY_IO_BASE + i] = source[i];
     }}
     src_span = (struct holdfast_span_byte){{
         (unsigned long)VOS_COPY_IO_BASE,
         (unsigned long)VOS_COPY_IO_BASE,
-        (unsigned long)copy_len,
+        (unsigned long)length,
         1, 1, 0
     }};
     return Submit(
@@ -233,9 +232,6 @@ typedef struct vos_copy_ring {{
     if (ring == NULL || !ring->initialized || length == NULL || request_id == NULL) return 0;
     if (destination == NULL && capacity > 0u) return 0;
     io_cap = capacity <= VOS_COPY_IO_BYTES ? capacity : VOS_COPY_IO_BYTES;
-    for (i = 0u; i < io_cap; ++i) {{
-        ring->backing[VOS_COPY_IO_BASE + i] = destination[i];
-    }}
     dst_span = (struct holdfast_span_byte){{
         (unsigned long)VOS_COPY_IO_BASE,
         (unsigned long)VOS_COPY_IO_BASE,
@@ -254,7 +250,7 @@ typedef struct vos_copy_ring {{
     if (!ok) {{
 {refusal_fault_stmt}        return 0;
     }}
-{prefix_fault_stmt}{suffix_fault_stmt}    for (i = 0u; i < io_cap; ++i) {{
+{prefix_fault_stmt}{suffix_fault_stmt}    for (i = 0u; i < out_len; ++i) {{
         destination[i] = ring->backing[VOS_COPY_IO_BASE + i];
     }}
     *length = (size_t)out_len;

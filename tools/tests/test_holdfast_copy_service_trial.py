@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import subprocess
+import tempfile
+from pathlib import Path
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure
@@ -20,6 +23,56 @@ from toolchain.hashing import sha256_bytes
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
+_ADAPTER_FOOTPRINT = """\
+#include <assert.h>
+#include <string.h>
+#include "vos_copy_service.h"
+
+static vos_copy_ring ring;
+static uint8_t *const scratch = ring.backing + VOS_COPY_IO_BASE;
+static const uint8_t sentinel = 0xCCu;
+
+static void check_scratch_suffix(size_t start)
+{
+    for (size_t i = start; i < VOS_COPY_IO_BYTES; ++i) {
+        assert(scratch[i] == sentinel);
+    }
+}
+
+int main(void)
+{
+    const uint8_t source[] = {1, 2, 3, 4};
+    const uint8_t untouched[] = {5, 6, 7, 8};
+    uint8_t destination[] = {5, 6, 7, 8};
+    uint32_t signal = 17u, request = 19u;
+    size_t length = 23u;
+    assert(vos_copy_init_generation(&ring, 1u) == 1);
+    memset(scratch, sentinel, VOS_COPY_IO_BYTES);
+
+    assert(vos_copy_take(&ring, destination, sizeof(destination), &length, &request) == 0);
+    assert(vos_copy_submit(&ring, 2u, 7u, 0u, source, sizeof(source), 3u, &signal) == 0);
+    assert(vos_copy_submit(&ring, 1u, 7u, 0u, source, 2u, 3u, &signal) == 0);
+    assert(vos_copy_submit(&ring, 1u, 7u, 2u, source, sizeof(source), 3u, &signal) == 0);
+    check_scratch_suffix(0);
+
+    assert(vos_copy_submit(&ring, 1u, 7u, 0u, source, sizeof(source), 3u, &signal) == 1);
+    assert(memcmp(scratch, source, 3u) == 0);
+    check_scratch_suffix(3u);
+    memset(scratch, sentinel, VOS_COPY_IO_BYTES);
+
+    assert(vos_copy_submit(&ring, 1u, 7u, 0u, source, sizeof(source), 3u, &signal) == 0);
+    assert(vos_copy_take(&ring, destination, 2u, &length, &request) == 0);
+    assert(length == 23u && request == 19u);
+    assert(memcmp(destination, untouched, sizeof(destination)) == 0);
+    check_scratch_suffix(0);
+
+    assert(vos_copy_take(&ring, destination, sizeof(destination), &length, &request) == 1);
+    assert(length == 3u && request == 7u);
+    assert(memcmp(destination, source, length) == 0 && destination[length] == untouched[length]);
+    check_scratch_suffix(length);
+    return 0;
+}
+"""
 
 
 def _host_assets_and_profiles() -> None:
@@ -114,6 +167,22 @@ def _frozen_c_client_and_fault_controls() -> None:
             f_opts["-O0"]["returncode"] == expected_exit and f_opts["-O2"]["returncode"] == expected_exit,
             f"fault {fault_name!r} expected exit {expected_exit}, got {f_opts}",
         )
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-copy-footprint-") as temporary:
+        directory = Path(temporary)
+        adapter = copy_service_trial._render_vos_copy_service_header(lowered.c_source)
+        (directory / "vos_copy_service.h").write_text(adapter, encoding="utf-8")
+        (directory / "footprint.c").write_text(_ADAPTER_FOOTPRINT, encoding="utf-8")
+        for opt in ("-O0", "-O2"):
+            subprocess.run(
+                ["cc", "-std=c11", opt, "-Wall", "-Wextra", "-Werror", "footprint.c", "-o", "footprint"],
+                cwd=directory, capture_output=True, text=True, check=True, timeout=60,
+            )
+            result = subprocess.run(
+                [str(directory / "footprint")],
+                cwd=directory, capture_output=True, text=True, check=False, timeout=60,
+            )
+            ensure(result.returncode == 0, f"adapter footprint failed at {opt}: {result.stderr}")
 
 
 def _package_evolution_and_developer_value() -> None:
@@ -214,7 +283,7 @@ def cases() -> list[Case]:
             lane="toolchain",
         ),
         Case(
-            "Q25bb frozen q25bb-copy-client.c -O0/-O2 pass and 4 caught fault controls",
+            "Q25bb frozen q25bb-copy-client.c -O0/-O2 pass, 4 fault controls, and bounded adapter footprint",
             _frozen_c_client_and_fault_controls,
             lane="toolchain",
         ),

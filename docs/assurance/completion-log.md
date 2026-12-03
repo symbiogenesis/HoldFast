@@ -2683,6 +2683,14 @@ transitive premise injection attribution. External VerifiedOS `Q35*`, `Q39`,
 [Copy-service trial controls](../../tools/tests/test_holdfast_copy_service_trial.py) ·
 [VerifiedOS readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
 
+The serialized HoldFast trial adapter checks `CanSubmit` before reading the
+caller buffer. It stages exactly the accepted length and copies exactly the
+returned length to the caller after `Take`. The footprint control checks
+unchanged scratch storage on refusal and preserved suffixes after success.
+The revised adapter requires fresh target observations before comparison.
+[Adapter controls](../../tools/tests/test_holdfast_copy_service_trial.py) ·
+[Frozen observations](workflow-contract.md#s-held-out-staging-client)
+
 <a id="q25ch-publish-qualified-compiler-inspection-services"></a>
 
 #### Q25ch · Publish qualified compiler inspection services
