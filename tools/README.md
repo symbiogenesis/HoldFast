@@ -198,7 +198,10 @@ manifest includes the `Contracted` claim inventory and locks for the bundled
 mathematical packages. Each report identifies its `source-verified` endpoint,
 assumptions and declaration bindings. Run
 `holdfast-parser qualify-release-closure --verify DIR` at the producer revision to
-check the bundle and cold-replay the inventories from the bundled sources.
+check the artifact and conformance inventories and cold-replay the package
+claims from the bundled sources. Verification also reruns the three packet
+walkthrough cases and the three edited-program refusals against the bundled
+validator and C driver.
 Diagnostic bundles built with `--no-rocq` carry locks and empty claim records.
 Verify those bundles with `--no-rocq`.
 [Claim inventory contract](../docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) ·
@@ -315,11 +318,13 @@ python tools/run.py holdfast-parser qualify-retained-native-caller
 ```
 
 Run with the pinned Rocq environment, a C11 compiler, and GNU `objdump` in
-Linux or WSL. The trial compiles the frozen copy-service caller once, replays
-the source proofs for two private layouts, and checks the direct calls and
-behavior in both host-native images. The report binds the caller and provider
-objects, ABI, images and destinations. Controls check an incompatible ABI, a
-redirected call, and a receipt for the other image.
+Linux or WSL. The trial compiles the frozen copy-service caller once, locks
+both provider layouts and cold-replays their standalone Gallina. It checks
+the direct calls and behavior in both host-native images and rechecks the
+source locks after execution. The report binds all caller inputs, provider
+locks, Gallina, lowered C, the compiled provider C, objects, images and call
+destinations. Controls refuse an incompatible ABI, a redirected call, a
+receipt for the other image and reordered source under the original lock.
 [Artifact acceptance](../docs/assurance/workflow-contract.md#reusing-a-compiled-caller)
 
 ## Pages build

@@ -106,6 +106,10 @@ carry no completed hours.
 | Q25fi | I | 8 | 4–12 | n/a | n/a |
 | Q25fj | I | 8 | 4–12 | n/a | n/a |
 | Q25fk | X | 12 | 8–16 | n/a | n/a |
+| Q25fl | I | 10 | 6–14 | n/a | n/a |
+| Q25fm | I | 12 | 8–16 | n/a | n/a |
+| Q25fn | I | 8 | 4–12 | n/a | n/a |
+| Q25fo | I | 8 | 4–12 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -6411,3 +6415,59 @@ The 14 focused WSL cases pass.
 [Native experiment](../language/loan-disclosure.md) ·
 [Native controls](../../tools/tests/test_holdfast_loan_disclosure_native.py) ·
 [Checked package trial](../../PLAN.md#q25fg)
+
+<a id="q25fl-verify-the-offline-release-artifact-inventory-and-packet-walkthrough"></a>
+
+## Q25fl · Verify the offline release artifact inventory and packet walkthrough
+
+The verifier derives required files and conformance fixtures from the producer
+checkout. It reruns three packet traces and three edited-program refusals from
+the bundled validator and C driver. Controls rehash the manifest after removing
+a library proof from the inventory or changing an output digest. Both refuse.
+The fresh C build resolves generated code within its own build directory.
+[Offline release command](../../tools/README.md#offline-release-closure) ·
+[Release controls](../../tools/tests/test_holdfast_release_maintenance.py) ·
+[Release acceptance](../../PLAN.md#q25bc)
+
+<a id="q25fm-bind-the-retained-native-caller-to-locked-provider-layouts"></a>
+
+## Q25fm · Bind the retained native caller to locked provider layouts
+
+The host-native trial locks each private provider layout and checks the lock
+before and after replay. Both layouts pass cold Rocq replay without assumptions
+and execution with the same compiled caller. On WSL AArch64, each image retains
+24 checked direct ABI calls. The receipt binds all four caller and ABI inputs
+and both provider locks, proof terms, C sources, objects and images. Applying
+the original lock to the reordered source refuses, alongside the incompatible
+ABI, redirected call and swapped-image controls.
+[Native caller trial](../../tools/README.md#retained-native-caller-trial) ·
+[Caller controls](../../tools/tests/test_holdfast_copy_service_trial.py) ·
+[Remaining package comparison](../../PLAN.md#q25eg)
+
+<a id="q25fn-replay-checked-multiplication-of-widened-slot-indices"></a>
+
+## Q25fn · Replay checked multiplication of widened slot indices
+
+Rocq checks source-bound multiplication equations for widened unsigned
+operands with a constant factor in either order. The fixture exercises the
+largest safe factor for a `u32` widened to `usize` and refuses the next
+factor. All seven widened metadata and staging products in the authored
+service pass scoped Rocq replay, assumption audit and `rocqchk`. The full
+arithmetic replay reaches the guarded sum at `metaOff + 4usize`.
+[Arithmetic replay](../tooling/elaboration-prototype.md#commands-and-acceptance) ·
+[Replay fixtures](../../tools/toolchain/elaboration_check.py) ·
+[Remaining release effects](../../PLAN.md#q25em)
+
+<a id="q25fo-qualify-offline-inspection-of-emitted-c-signatures"></a>
+
+## Q25fo · Qualify offline inspection of emitted C signatures
+
+The retained C11/Clight reader locates a matching prototype and definition for
+each authored runtime declaration. The packet fixture checks the authored
+span and both C lines while compiler stages are unavailable to the reader.
+An independent C11 type check confirms the packet signature's backing and
+composite result parameters. The reader refuses a stale C input and a rebound
+snapshot whose prototype disagrees with the definition.
+[Inspection contract](../tooling/tooling-protocols.md#retained-lowering-snapshots) ·
+[Inspection controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py) ·
+[Remaining inspection](../../PLAN.md#q25ch)
