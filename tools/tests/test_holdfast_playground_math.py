@@ -562,6 +562,27 @@ const unparsedSnippet = [
   "Read<TValue, capacity>(4)",
 ].join("\n");
 const renderedUnparsed = mod.highlightHoldFastCodeHtml(unparsedSnippet);
+const effectSource = "module Effect; public Nat F() ~> none => 1;";
+const effectHtml = mod.highlightHoldFastCodeHtml("Map<Fn() -> Nat ~> Read, Unit>");
+if (!effectHtml.includes('<span class="tok-operator">~&gt;</span>') ||
+    !effectHtml.endsWith('<span class="tok-angle">&gt;</span>')) {
+  throw new Error("Effect arrow split the surrounding generic argument list");
+}
+for (const marker of ["~>", "effects"]) {
+  const source = effectSource.replace("~> none", marker + " reads(a), !RawIO | Log");
+  const preview = await mod.browserApi("/api/evaluate", { source, expression: "F()", valueType: "Nat" });
+  const missing = await mod.browserApi("/api/compile", { source: effectSource.replace("~> none", marker) });
+  if (!preview.ok || preview.value !== "1" || missing.ok) {
+    throw new Error("Effect contract parsing lost its body or accepted an empty bound");
+  }
+}
+const typedEffects = await mod.browserApi("/api/compile", {
+  source: "module Effect; public Nat Apply(Fn() -> Nat ~> Read f) => 1;",
+});
+if (typedEffects.ok || typedEffects.error.kind !== "unsupported" ||
+    !typedEffects.error.message.includes("native compiler")) {
+  throw new Error("Browser preview lost the native boundary for callable effects");
+}
 for (const expectedClass of [
   "tok-comment",
   "tok-type",

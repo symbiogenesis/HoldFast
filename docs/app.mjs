@@ -3050,6 +3050,7 @@ export const HOLDFAST_GRAMMAR = Object.freeze({
     "..",
     "=>",
     "->",
+    "~>",
     "|>",
     "==",
     "!=",
@@ -3533,6 +3534,11 @@ class MathParser {
       }
       if (this.match("symbol", "->") || (this.match("symbol", "-") && this.match("symbol", ">"))) {
         const result = this.parseType(depth + 1);
+        if (this.current.text === "~>" || this.current.text === "effects") {
+          const marker = this.current.site;
+          throw new HoldFastError("unsupported", marker.line, marker.column,
+            "callable effect rows require the native compiler");
+        }
         return { kind: "fn_type", fnKind, params, result, site };
       }
       return { kind: "fn_type", fnKind, params, result: { kind: "named_type", name: "Unit", args: [], site }, site };
@@ -3730,10 +3736,9 @@ class MathParser {
     const ensures = [];
     let decreases = null;
     while (
-      this.current.kind === "word" &&
-      ["where", "requires", "ensures", "restores", "decreases", "effects"].includes(
-        this.current.text
-      )
+      (this.current.kind === "symbol" && this.current.text === "~>") ||
+      (this.current.kind === "word" &&
+        ["where", "requires", "ensures", "restores", "decreases", "effects"].includes(this.current.text))
     ) {
       const kw = this.advance();
       if (kw.text === "where") {
@@ -3741,15 +3746,11 @@ class MathParser {
         this.expect("symbol", ":");
         throw new HoldFastError("unsupported", kw.site.line, kw.site.column,
           "interface constraints require the native compiler");
-      } else if (kw.text === "effects") {
-        while (
-          this.current.kind !== "eof" &&
-          !["where", "requires", "ensures", "restores", "decreases", "proof", "{", "=>", ";"].includes(
-            this.current.text
-          )
-        ) {
-          this.advance();
-        }
+      } else if (kw.text === "effects" || kw.text === "~>") {
+        do {
+          this.parseImplication();
+          while (this.match("symbol", "|")) this.parseImplication();
+        } while (this.match("symbol", ","));
       } else if (kw.text === "requires") {
         requires.push({ expr: this.parseExpression(), site: kw.site });
       } else if (kw.text === "ensures" || kw.text === "restores") {
@@ -5083,11 +5084,11 @@ export function projectGrammarSemanticTokens(sourceText) {
 }
 
 const HOLDFAST_GENERIC_ANGLE_SOURCE =
-  "<(?=[A-Za-z_0-9'?(](?:->|-(?!>)|[^<>=\\r\\n;{}&|-]|<[^<>=\\r\\n;{}&|]*>)*>)";
-const HOLDFAST_CALL_SUFFIX_SOURCE = `\\s*(?:${HOLDFAST_GENERIC_ANGLE_SOURCE}(?:->|-(?!>)|[^<>=\\r\\n;{}&|-]|<[^<>=\\r\\n;{}&|]*>)*>\\s*\\(|\\()`;
+  "<(?=[A-Za-z_0-9'?(](?:[-~]>|[-~](?!>)|[^<>=\\r\\n;{}&|~-]|<[^<>=\\r\\n;{}&|]*>)*>)";
+const HOLDFAST_CALL_SUFFIX_SOURCE = `\\s*(?:${HOLDFAST_GENERIC_ANGLE_SOURCE}(?:[-~]>|[-~](?!>)|[^<>=\\r\\n;{}&|~-]|<[^<>=\\r\\n;{}&|]*>)*>\\s*\\(|\\()`;
 const HOLDFAST_NUM_SUFFIX_SOURCE = "(?:u8|u16|u32|u64|usize|byte|i8|i16|i32|i64)?\\b";
 const HOLDFAST_OPERATOR_SOURCE =
-  "<==>|==>|\\.\\.|=>|->|\\|>|==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|\\/=|%=|[+*\\/%!=<>~^&|?$-]";
+  "<==>|==>|\\.\\.|=>|->|~>|\\|>|==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|\\/=|%=|[+*\\/%!=<>~^&|?$-]";
 
 export const HOLDFAST_LEXICAL_PATTERNS = Object.freeze({
   regionParam: /'[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/,
@@ -5235,7 +5236,7 @@ export function buildHoldFastMonarchLanguage() {
         [/\/\/.*$/, "comment"],
         [/\/\*/, "comment", "@blockComment"],
         [HOLDFAST_LEXICAL_PATTERNS.genericOpen, { token: "delimiter.angle", next: "@genericArgs" }],
-        [/->/, "operator"],
+        [/[-~]>/, "operator"],
         [/>/, { token: "delimiter.angle", next: "@pop" }],
         [/[;{}]/, { token: "@rematch", next: "@popall" }],
         [HOLDFAST_LEXICAL_PATTERNS.regionParam, "typeParameter"],
