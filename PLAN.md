@@ -241,7 +241,7 @@ reason for withdrawal in its entry.
 
 <a id="q25at"></a>
 
-- [ ] **Q25at · Qualify checked synchronous frontend correspondence** · 72 h, range 44–100 · I
+- [ ] **Q25at · Qualify checked synchronous frontend correspondence** · 64 h, range 40–88 · I
   - **Owner** `core-frontend`
   - **Start** Use the [core-law interfaces](#q25as) and existing checked parser and elaborator, including mathematical elaboration, owned loans and effects.
   - **Check** Implement and independently qualify correspondence between the exact `SourcePackage`, its interpreted core and frontend erasure. Check resolution, reconstruction and arithmetic, loan, capture and effect derivations. For every partial word operation in the qualified subset, bind the guard proof to its source span, checked operand representation and emitted primitive. Report unknown facts and exhausted analysis budgets. Publish the checked validator subset as soon as it passes. For release qualification, compare inferred and explicit clients at the same interpretation and artifact endpoint, covering literal boundaries, ambiguous instances and unstable indices. [Contextual inference](docs/language/first-release.md#contextual-inference).
@@ -272,6 +272,7 @@ reason for withdrawal in its entry.
   - The authored core derives the length decision from the packet byte widened to `usize` and checks the payload limit and both span extents. Rocq establishes agreement with the bounded classifier and read and payload bounds. The projection refuses checksum evaluation before the length guard. [Packet length evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The authored core derives the magic and flag decisions from packet bytes and the checked source comparisons. Rocq proves that their offsets are in bounds after framing, given the represented packet extent. The readiness handoff binds the projected sites and refuses changed or omitted header evidence. [Packet header evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The authored core projects the framing guard's destination and packet length limits and the disjointness call. Rocq relates that decision to the reference framing test and proves that admitted spans have disjoint backing bytes under the arena representation premises. The handoff binds the three source sites. [Packet framing evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - The authored core binds the destination fill's offset, extent and byte. Rocq checks the zeroed work area and unchanged destination suffix on protocol refusal. [Packet scrub evidence](docs/assurance/completion-log.md#q25gm-qualify-the-authored-packet-work-area-scrub)
 
 <a id="q25cd"></a>
 
@@ -404,7 +405,7 @@ applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.m
 
 <a id="q25eg"></a>
 
-- [ ] **Q25eg · Compare locked package guarantees and transitive assumptions** · 64 h, range 36–92 · I
+- [ ] **Q25eg · Compare locked package guarantees and transitive assumptions** · 58 h, range 32–84 · I
   - **Owner** `package-evidence`
   - **Start** Use the locked interfaces and checked evidence of the two release clients and the [authored contract comparison](docs/assurance/completion-log.md#q25ec-compare-authored-public-contracts-and-effect-clauses).
   - **Check** Review public types, caller domains, outcomes, permissions, resource limits, progress and leakage to the extent each interface promises them. Show old and new assumption owners and dependency paths, including an unchanged signature with changed trust. Replay a frozen client against both releases and report the strongest compatibility verdict justified at the claimed endpoint. [Workflow contract](docs/assurance/workflow-contract.md#reviewing-a-public-contract-change)
@@ -413,6 +414,7 @@ applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.m
   - Source comparisons bind the common frozen caller bytes and expose incomplete kernel replay in their verdict. [Frozen caller evidence](docs/assurance/completion-log.md#q25fx-qualify-frozen-caller-identity-and-replay-verdicts-in-locked-package-comparisons)
   - A checked witness must call the exact declaration whose precondition changed. A replay for an unrelated API leaves that change uncovered. [Caller-domain evidence](docs/assurance/completion-log.md#q25gg-qualify-declaration-bound-package-domain-witnesses)
   - The locked comparison checks an expected-rejection witness against both versions. Admission on either side exposes an expectation mismatch. [Negative witness evidence](docs/assurance/completion-log.md#q25gi-qualify-negative-caller-domain-witness-expectations-in-locked-package-comparisons)
+  - A frozen caller can reuse a locked module when its bytes match that module. The comparison refuses a caller that would replace committed module bytes in either build. [Locked caller evidence](docs/assurance/completion-log.md#q25gk-qualify-frozen-caller-replay-against-locked-module-bytes)
   - The [retained caller trial](docs/tooling/elaboration-prototype.md#retained-caller-proof-trial) cold-replays one saved caller proof with two separately locked providers. The source-level report binds the unchanged contract, caller unit and each provider. Exact native realization remains part of the artifact comparison.
   - The host-native trial binds both provider source locks and reuses the same frozen copy-service caller object across both private layouts. Once the [exact-artifact endpoint](#q25aq) is available, hold both the caller proof and object fixed across two purecap provider links. Check the public ABI and resolved destinations, and admit each image independently. [Host-native evidence](docs/assurance/completion-log.md#q25fm-bind-the-retained-native-caller-to-locked-provider-layouts) · [Compiled caller acceptance](docs/assurance/workflow-contract.md#reusing-a-compiled-caller)
 
@@ -707,7 +709,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - **Owner:** `holdfast-compiler-services`. **Start:** Qualified frontend/diagnostic producers; backend for lowering views. **Check:** Meet the [inspection contract](docs/tooling/tooling-protocols.md#compiler-inspection-api) with versioned schemas, bounded snapshots/queries, origins, source reconstruction and stale-handle/input refusal in an independent consumer. Shared identities and producer semantics are charged once here and at their existing producers.
   - The pure producer supplies schema-7 source, token, trivia and syntax-tree snapshots bound to the interpreter identity. It records lexical scopes, memberships and structured identifier and expression types for bounded queries. [Partial evidence](docs/assurance/completion-log.md#q25ch-publish-qualified-compiler-inspection-services) retains wider views and their producer prerequisites.
   - The standalone reader consumes the existing pure producer. Wider views require their own qualified producers.
-  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 38 h, range 24–52 · I
+  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 32 h, range 20–44 · I
     - Retain qualified wider-language/import/generated/proof/lowering producers and all Q25ch acceptance duties beyond the independently consumed pure snapshots.
     - `holdfast-parser inspect-math` exports bounded mathematical snapshots with locked multi-module resolution and `open-goals` obligation views. Its offline reader finds a generated proof's source operation and declaration from the exact standalone or locked-module Gallina output. [Generated-origin evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - The offline mathematical reader rechecks workspace and lock identities against the retained package snapshot. Stale imports, mismatched locks, unrelated source paths and foreign handles refuse. [Locked query evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
@@ -720,6 +722,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
     - The offline C-line query finds the enclosing authored function even on lines without a statement source map. [Function lookup evidence](docs/assurance/completion-log.md#q25fr-qualify-offline-lookup-of-authored-functions-from-emitted-c-lines)
     - The offline reader checks each operation receipt against the authored span, declaration and C range of its mapped statement. [Operation origin evidence](docs/assurance/completion-log.md#q25gd-qualify-operation-receipt-origins-in-retained-lowering-inspection)
     - Snapshot verification and every offline query check each mapped runtime statement against its owning C function body. [Function ownership evidence](docs/assurance/completion-log.md#q25gh-qualify-c-function-ownership-for-retained-lowering-origins)
+    - Resolved and receiver calls require a matching call symbol in emitted code. A comment or literal containing the symbol cannot supply that evidence. [Call evidence](docs/assurance/completion-log.md#q25gl-qualify-emitted-c-call-tokens-in-retained-lowering-inspection)
 
 <a id="q25ci"></a>
 

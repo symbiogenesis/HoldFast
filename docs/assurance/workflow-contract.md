@@ -58,11 +58,12 @@ changes. Independent review checks for weaker behavior even when compatibility c
 
 The locked package comparison accepts frozen caller bytes through
 `--client-source` or a module selected by `--client-module` whose exact bytes
-agree in both locks. A `--client-rocq-check` needs either form of caller input.
-The replay record identifies the common source and optional check by digest. A source-verified
-compatibility verdict requires successful Rocq and `rocqchk` replay of the
-selected caller or caller-domain witnesses. An authored comparison without
-such a replay reports `review-incomplete` when it finds no invalid input,
+agree in both locks. If the source names a locked module in either build, its
+bytes must match that module. A `--client-rocq-check` needs either form of caller
+input. The replay record identifies the common source and optional check by
+digest. A source-verified compatibility verdict requires successful Rocq and
+`rocqchk` replay of the selected caller or caller-domain witnesses. An authored
+comparison without such a replay reports `review-incomplete` when it finds no invalid input,
 breaking change or trust-policy violation. The verdict covers the obligations
 exercised by the replay. [Package comparison command](../../tools/README.md#commands)
 

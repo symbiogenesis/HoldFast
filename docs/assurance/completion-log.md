@@ -132,6 +132,9 @@ carry no completed hours.
 | Q25gh | I | 6 | 4–8 | n/a | n/a |
 | Q25gi | I | 6 | 4–8 | n/a | n/a |
 | Q25gj | I | 8 | 4–12 | n/a | n/a |
+| Q25gk | I | 6 | 4–8 | n/a | n/a |
+| Q25gl | I | 6 | 4–8 | n/a | n/a |
+| Q25gm | I | 8 | 4–12 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -7368,3 +7371,50 @@ All eight focused WSL cases passed, including C11 execution at `-O0` and `-O2`.
 Release representation laws and target acceptance remain under Q25aw.
 [Text contract](../language/first-release.md#bytes-and-text) ·
 [Interpolation control](../../tools/tests/test_holdfast_sync_lowering.py#_text_builder_interpolation_rollback)
+
+<a id="q25gk-qualify-frozen-caller-replay-against-locked-module-bytes"></a>
+
+## Q25gk · Qualify frozen caller replay against locked module bytes
+
+Landed on 2026-12-04. This part of Q25eg carries 6 h (4–8), actual n/a.
+Q25eg retains 58 h (32–84).
+
+The locked comparison reuses exact locked caller bytes and supports frozen
+external callers with a distinct module name. It refuses an external caller
+whose module name would replace different bytes in either build. All nine
+focused WSL cases passed, including a candidate-only mismatch and a collision
+with a locked dependency.
+[Package comparison contract](workflow-contract.md#reviewing-a-public-contract-change) ·
+[Package evidence controls](../../tools/tests/test_holdfast_package_evidence.py)
+
+<a id="q25gl-qualify-emitted-c-call-tokens-in-retained-lowering-inspection"></a>
+
+## Q25gl · Qualify emitted C call tokens in retained lowering inspection
+
+Landed on 2026-12-04. This part of Q25dt carries 6 h (4–8), actual n/a.
+Q25dt retains 32 h (20–44).
+
+The offline reader checks emitted callee symbols as code tokens for direct
+statement calls and receiver calls. Occurrences confined to comments or
+literals cannot satisfy the call check, including comments joined by C line
+splicing. All ten focused WSL cases passed, including the genuine direct and
+receiver calls and the altered C inputs with refreshed digests.
+[Inspection contract](../tooling/tooling-protocols.md#retained-lowering-snapshots) ·
+[Offline controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+
+<a id="q25gm-qualify-the-authored-packet-work-area-scrub"></a>
+
+## Q25gm · Qualify the authored packet work-area scrub
+
+Landed on 2026-12-04. This part of Q25at carries 8 h (4–12), actual n/a.
+Q25at retains 64 h (40–88).
+
+The source-core projection binds the destination fill's offset, extent and
+byte. Rocq checks that a protocol refusal has enough destination capacity,
+sets the eight work-area bytes to zero and preserves the suffix in the
+authored core model. Parsed controls vary the fill offset, extent, value
+and receiver or substitute an unqualified helper call. All four focused
+WSL cases passed. Rocq and `rocqchk` replayed 24 core theorems and 19
+generated-binding theorems with zero axioms.
+[Packet qualification](../language/first-release.md#qualification-and-receipt-binding) ·
+[Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)

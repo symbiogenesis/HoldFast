@@ -691,6 +691,10 @@ and compares the decision against the reference framing test. Successful
 framing gives disjoint backing bytes when both span descriptors represent
 their ranges in the same arena. The deployed caller must establish those
 representation premises. [Foreign entry](#foreign-entry)
+The scrub projection binds the direct destination fill after the framing
+guard, including its zero offset, eight-byte extent, and zero fill value.
+The authored core's Rocq replay checks that protocol refusals zero the work
+area and preserve the destination suffix in the model.
 The authored core reads the magic and flags from packet offsets zero and
 three and compares them with the checked source literals. Rocq checks that
 both header reads are in bounds after framing succeeds and that either
