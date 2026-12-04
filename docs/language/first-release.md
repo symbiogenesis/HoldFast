@@ -329,6 +329,12 @@ different lock, or a changed correspondence refuses. Use `--no-rocq` to generate
 or recheck a development receipt that records the skipped replay. Bundle
 publication requires Rocq replay.
 
+With no package arguments, `check-release-effects` runs the qualification
+cases. It checks every public runtime effect bound in the full copy service
+and the footprint inferred for a helper that forwards a call to the service
+from a separate locked package.
+[Copy-service effect evidence](../assurance/completion-log.md#q25ey-bind-mandatory-release-effects-to-checked-frontend-evidence)
+
 ### Public API evolution
 
 Adding a case to a public closed union can break downstream exhaustive matches;

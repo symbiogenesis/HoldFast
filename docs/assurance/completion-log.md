@@ -112,6 +112,7 @@ carry no completed hours.
 | Q25fo | I | 8 | 4–12 | n/a | n/a |
 | Q25fp | I | 48 | 32–64 | n/a | n/a |
 | Q25fe | X | 96 | 48–144 | n/a | n/a |
+| Q25ey | I | 16 | 10–22 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -3910,9 +3911,10 @@ on its Python import path.
 ## Q25em · Qualify closed effect inference within release packages
 
 The [locked mathematical package trial](#q25ex-qualify-locked-mathematical-package-effect-inference)
-qualifies source-level effects. The release package checker enforces explicit
-export bounds. Checked frontend correspondence for the independent release
-client remains open.
+checks private inference, export bounds and opaque callers across a provider
+upgrade. The [copy-service trial](#q25ey-bind-mandatory-release-effects-to-checked-frontend-evidence)
+binds those effects to the checked frontend for the independent release client.
+The package, flow and interface-dispatch suites pass all 20 WSL cases.
 
 On 2026-12-01, `tools/rocq/release_effects.v` (`ReleaseEffects`, 8 zero-axiom
 theorems under Rocq 9.3.0 and `rocqchk`) and `tools/toolchain/release_effects.py`
@@ -3936,7 +3938,6 @@ correspondence and refuses a stale lock digest or a changed receipt with a
 recomputed correspondence digest. The widened client now replays against
 the provider that writes and restores the input. The focused WSL suite passes
 eight cases and the built-in qualifier replays eight zero-axiom Rocq theorems.
-Checked correspondence for the independent release client remains pending.
 [Release effect controls](../../tools/tests/test_holdfast_release_effects.py)
 
 Release effect receipts take body call targets from checked elaboration.
@@ -3988,6 +3989,26 @@ its `using` statement. Generic and external instance checks exercise the
 boundary where a published footprint is required.
 [Callback and cleanup receipts](../../tools/tests/test_holdfast_release_effects.py) ·
 [Interface and cleanup controls](../../tools/tests/test_holdfast_zena_concepts.py)
+
+<a id="q25ey-bind-mandatory-release-effects-to-checked-frontend-evidence"></a>
+
+## Q25ey · Bind mandatory release effects to checked frontend evidence
+
+The release effect qualifier locks the full copy-service source with an
+importing package and checks the read and write bounds of all 13 public
+runtime functions. The importing caller uses the published contract of
+`Take` with the service implementation opaque. The receipt binds the lock,
+source, parsed syntax and replayed Gallina. Editing a locked input during
+replay refuses both a new receipt and verification of a saved receipt.
+[Copy service](../../examples/copy_service.hf) ·
+[Effect qualification](../../tools/toolchain/release_effects.py) ·
+[Release effect controls](../../tools/tests/test_holdfast_release_effects.py)
+
+The offline release builder and verifier enforce the export bound for every
+bundled package. Removing an exported function's `effects none` fails both
+checks, including verification with a fresh lock and matching artifact
+digests. All six release-maintenance cases pass in WSL.
+[Offline release controls](../../tools/tests/test_holdfast_release_maintenance.py)
 
 <a id="q25ex-qualify-locked-mathematical-package-effect-inference"></a>
 
@@ -6547,7 +6568,7 @@ diagnostic. The authored copy-service replay passes the metadata-stride
 addition and reaches the widened slot-index multiplication.
 [Arithmetic contract](../tooling/elaboration-prototype.md) ·
 [Replay cases](../../tools/toolchain/elaboration_check.py) ·
-[Pending release effects](../../PLAN.md#q25em)
+[Release effect evidence](#q25ey-bind-mandatory-release-effects-to-checked-frontend-evidence)
 
 <a id="q25fk-qualify-native-cleanup-tag-dispatch-at-a-fixed-descriptor-abi"></a>
 
@@ -6604,7 +6625,7 @@ service pass scoped Rocq replay, assumption audit and `rocqchk`. The full
 arithmetic replay reaches the guarded sum at `metaOff + 4usize`.
 [Arithmetic replay](../tooling/elaboration-prototype.md#commands-and-acceptance) ·
 [Replay fixtures](../../tools/toolchain/elaboration_check.py) ·
-[Remaining release effects](../../PLAN.md#q25em)
+[Release effect evidence](#q25ey-bind-mandatory-release-effects-to-checked-frontend-evidence)
 
 <a id="q25fo-qualify-offline-inspection-of-emitted-c-signatures"></a>
 

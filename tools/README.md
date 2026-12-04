@@ -235,7 +235,9 @@ wrapper directory `lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld` on PATH,
 Run `holdfast-parser qualify-release-closure --output DIR` to compare two cold
 builds, exercise the packet walkthrough, and publish the offline bundle. The
 manifest includes the `Contracted` claim inventory and locks for the bundled
-mathematical packages. Each report identifies its `source-verified` endpoint,
+mathematical packages. Both the build and the offline verifier check that
+every exported runtime function and method has an explicit effect bound.
+Each report identifies its `source-verified` endpoint,
 assumptions and declaration bindings. Run
 `holdfast-parser qualify-release-closure --verify DIR` at the producer revision to
 check the artifact and conformance inventories and cold-replay the package

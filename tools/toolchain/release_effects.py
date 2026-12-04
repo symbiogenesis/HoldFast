@@ -4,7 +4,7 @@
 Contract owners:
 - [Package effect contracts](../../docs/language/first-release.md#package-effect-contracts)
 - [Public API evolution](../../docs/language/first-release.md#public-api-evolution)
-- [Q25em](../../PLAN.md#q25em)
+- [Package effect evidence](../../docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages)
 """
 
 from __future__ import annotations
