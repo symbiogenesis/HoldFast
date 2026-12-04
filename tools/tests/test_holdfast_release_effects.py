@@ -663,6 +663,20 @@ def _qualify_release_effects_end_to_end() -> None:
     ensure("pending_external_producers" in report, "missing pending_external_producers")
     refusals = cast("dict[str, object]", report["refusals"])
     ensure("stale release effect receipt" in str(refusals["stale_receipt"]), f"unexpected refusals: {refusals}")
+    copy = cast("dict[str, object]", report["copy_service"])
+    frontend = cast("dict[str, object]", copy["source_package"])
+    ensure(frontend["source_sha256"] == sha256_bytes((ROOT / "examples/copy_service.hf").read_bytes()),
+           "effect evidence must bind the independently selected, full service")
+    exports = cast("dict[str, dict[str, object]]", copy["export_footprints"])
+    ensure(len(exports) == 13 and exports["Take"]["reads"] == ["staging"], "incomplete copy-service export inventory")
+    ensure(cast("int", copy["resolved_call_count"]) > 0, "missing checked C-mapped copy-service calls")
+    witness = cast("dict[str, object]", copy["call_witness"])
+    ensure(witness["rocq_replayed"] is True and witness["theorems"] == [
+        "Forward_effect_correspondence", "Receive_effect_correspondence",
+    ], "both effect substitutions must replay through Rocq")
+    neighbors = cast("dict[str, str]", copy["refusals"])
+    ensure("explicit effects clause" in neighbors["omitted"] and "mutates parameter 'buffer'" in neighbors["narrowed"],
+           "neighboring package failed outside its intended export or write boundary")
 
 
 def cases() -> list[Case]:
