@@ -276,6 +276,7 @@ reason for withdrawal in its entry.
   - The authored core projects the framing guard's destination and packet length limits and the disjointness call. Rocq relates that decision to the reference framing test and proves that admitted spans have disjoint backing bytes under the arena representation premises. The handoff binds the three source sites. [Packet framing evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The authored core binds the destination fill's offset, extent and byte. Rocq checks the zeroed work area and unchanged destination suffix on protocol refusal. [Packet scrub evidence](docs/assurance/completion-log.md#q25gm-qualify-the-authored-packet-work-area-scrub)
   - The authored core projects the four header writes and exact payload copy from eight source sites. Rocq checks the accepted destination against the reference bytes, including padding and the unchanged suffix, and proves the extent bounds. [Packet copy evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - The authored core binds the successful return's slice and read-only conversion. Rocq checks that the view covers the copied payload from the destination at offset four, reads exactly the copied bytes, and exposes no bytes beyond its extent. Every rejected path returns no view. [Packet returned-view evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
 
 <a id="q25cd"></a>
 

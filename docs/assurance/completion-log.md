@@ -3469,6 +3469,21 @@ is the default qualification profile, with no broader `--full` verdict.
 
 #### Q25at · Qualify checked synchronous frontend correspondence
 
+The authored packet return projects the source spans for the destination slice
+and its read-only conversion. The generated Rocq binding checks offset four,
+the checked payload length as the extent, and read-only destination authority.
+Each in-bounds view read yields the corresponding copied packet byte, and
+indices outside the extent yield no byte. All four error paths return no view.
+The kernel checks empty, partial, full and checksum-rejection cases. The
+focused source replay checks 29 core and 23 binding theorems with zero axioms
+and 47 source refusals, including a packet-origin view. Handoff verification
+reconstructs the returned-view evidence and refuses altered metadata even
+with a recomputed manifest digest. Deployed capability authority still needs
+the installed-image proof.
+[Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py) ·
+[Deployed authority](compiler-route-contract.md#evidence-for-each-deployed-claim)
+
 The bounded authored packet model executes the projected header and payload
 copy. On acceptance, the Rocq binding proves both span extent bounds and
 agreement with the reference destination bytes, including the copied header
