@@ -6958,7 +6958,7 @@ def _transient_write_effects() -> None:
                         _assign_stmt(_variable("x"), "=", _variable("saved")), _return_stmt())
     direct = _Fixture("TransientWrite")
     direct.function("Touch", _type("Unit"), (("x", ref_word),), body, block=True, contracts=(reads,))
-    _refuses(direct, "type", "not declared in effects writes(...)")
+    _refuses(direct, "type", "not declared in ~> writes(...)")
     read_only = _Fixture("CalleeRead")
     read_only.function("Read", word, (("x", ref_word),), _variable("x"), contracts=(reads,))
     read_only.function("Forward", word, (("x", ref_word),), _block_stmts(
@@ -6974,7 +6974,7 @@ def _transient_write_effects() -> None:
         if allowed:
             elaborate(*f.response())
         else:
-            _refuses(f, "type", "not declared in effects writes(...)")
+            _refuses(f, "type", "not declared in ~> writes(...)")
 
 
 def _private_helper_effect_inference() -> None:
@@ -7342,7 +7342,7 @@ def _consuming_ownership_general_loans_and_closed_effects() -> None:
         block=True,
         contracts=(_effects_clause(_variable("none")),),
     )
-    _refuses(missing_read_effect, "type", "not declared in effects reads(...) or writes(...)")
+    _refuses(missing_read_effect, "type", "not declared in ~> reads(...) or writes(...)")
 
     missing_write_effect = _Fixture("EffectsMissingWrite")
     missing_write_effect.function(
@@ -7353,7 +7353,7 @@ def _consuming_ownership_general_loans_and_closed_effects() -> None:
         block=True,
         contracts=(_effects_clause(_variable("none")),),
     )
-    _refuses(missing_write_effect, "type", "not declared in effects writes(...)")
+    _refuses(missing_write_effect, "type", "not declared in ~> writes(...)")
 
     missing_call_effect = _Fixture("EffectsMissingCall")
     missing_call_effect.function(
@@ -7371,7 +7371,7 @@ def _consuming_ownership_general_loans_and_closed_effects() -> None:
         block=True,
         contracts=(_effects_clause(_variable("none")),),
     )
-    _refuses(missing_call_effect, "type", "not declared in effects calls(...)")
+    _refuses(missing_call_effect, "type", "not declared in ~> calls(...)")
 
     callback = _function_type((("n", _NAT),), _NAT)
     calls_apply = _call("calls", _variable("Apply"))

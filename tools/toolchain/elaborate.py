@@ -2065,7 +2065,7 @@ class _Elaborator(
                 target = self.substitute(target, cast("int", temporary.value), actual)
             if target not in bound:
                 raise self.fail(
-                    "type", f"recursive call requires '{self._effect_call_name(target)}' not declared in effects calls(...)", site,
+                    "type", f"recursive call requires '{self._effect_call_name(target)}' not declared in ~> calls(...)", site,
                 )
             self._check_forbidden_call(target, (), (), site)
 
@@ -2112,7 +2112,7 @@ class _Elaborator(
                     collecting.add(head)
                 name = self.parameter_names[ident]
                 if bound is not None and head not in bound:
-                    raise self.fail("type", f"callable invokes parameter '{name}' not declared in effects calls(...)", site)
+                    raise self.fail("type", f"callable invokes parameter '{name}' not declared in ~> calls(...)", site)
             elif head != self.current_rec_var or collecting is not None:
                 self._unresolved_effect_call("unresolved indirect call needs explicit effects on the callable value", site)
             return
@@ -2126,7 +2126,7 @@ class _Elaborator(
             return
         named_in_bound = bound is not None and head in bound
         if bound is not None and callee in self.untracked_effect_functions and not named_in_bound:
-            raise self.fail("type", f"callable invokes function '{name}' not declared in effects calls(...)", site)
+            raise self.fail("type", f"callable invokes function '{name}' not declared in ~> calls(...)", site)
         required = {head} if named_in_bound else set(self.callable_effect_calls.get(callee, ()))
         if any(effect.kind == "app" for effect in required):
             # Instantiate a callable field on the same receiver or parameter as the runtime call.
@@ -2176,7 +2176,7 @@ class _Elaborator(
             collecting.update(required)
         if bound is not None and (missing := required - bound):
             target = min(self.effect_call_path(effect) for effect in missing)
-            raise self.fail("type", f"callable transitively invokes '{target}' via '{name}' not declared in effects calls(...)", site)
+            raise self.fail("type", f"callable transitively invokes '{target}' via '{name}' not declared in ~> calls(...)", site)
 
     def _has_static_effects(self, callee: str) -> bool:
         return (callee in self.nonstatic_callables or bool(self.callable_effect_calls.get(callee))

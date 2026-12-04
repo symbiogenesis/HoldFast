@@ -416,7 +416,7 @@ public Unit BadWriteEffect(ref Span<byte> dst, in Span<byte> pkt)
 }
 """,
         "type",
-        "callable mutates parameter 'dst' not declared in effects writes(...)",
+        "callable mutates parameter 'dst' not declared in ~> writes(...)",
     ),
     NegativeControl.marked(
         "wrong-expected-byte",
