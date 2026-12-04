@@ -365,6 +365,26 @@ Fixpoint utf8_check_loop (bs : list N) (remaining low high : N) {struct bs} : bo
 Definition valid_utf8 (bs : list N) : bool :=
   utf8_check_loop bs 0 0 0.
 
+Lemma utf8_check_loop_app_at_boundary : forall prefix suffix remaining low high,
+  utf8_check_loop prefix remaining low high = true ->
+  utf8_check_loop (prefix ++ suffix) remaining low high =
+    valid_utf8 suffix.
+Proof.
+  induction prefix as [| b prefix IH]; intros suffix remaining low high Hprefix.
+  - cbn [app utf8_check_loop] in *.
+    apply N.eqb_eq in Hprefix. subst remaining.
+    destruct suffix; reflexivity.
+  - destruct remaining; cbn [app utf8_check_loop] in *.
+    + destruct (b <? 128); [now apply IH |].
+      destruct (b <? 194); [discriminate |].
+      destruct (b <? 224); [now apply IH |].
+      destruct (b <? 240); [now apply IH |].
+      destruct (b <=? 244); [now apply IH | discriminate].
+    + destruct (low <=? b), (b <=? high); cbn in Hprefix |- *;
+        try discriminate.
+      now apply IH.
+Qed.
+
 Theorem utf8_boundary_controls :
   valid_utf8 [] = true /\
   valid_utf8 [0] = true /\
@@ -404,7 +424,7 @@ Definition tb_valid (tb : TextBuilderState) : Prop :=
 Definition tb_write (tb : TextBuilderState) (chunk : list N)
   : ArithResult TextBuilderState CapacityError :=
   let next_len := tb_len tb + N.of_nat (length chunk) in
-  if next_len <=? tb_cap tb
+  if (next_len <=? tb_cap tb) && valid_utf8 chunk
   then ResOk (mkTB (tb_cap tb) next_len (tb_bytes tb ++ chunk))
   else ResErr ErrCapacityExhausted.
 
@@ -429,7 +449,10 @@ Proof.
   unfold tb_write.
   assert (Hleb : (tb_len tb + N.of_nat (length chunk) <=? tb_cap tb) = true).
   { apply N.leb_le. lia. }
-  rewrite Hleb.
+  assert (Hchunk : valid_utf8 chunk = true).
+  { rewrite <- (utf8_check_loop_app_at_boundary (tb_bytes tb) chunk 0 0 0 Hutf8).
+    exact Hchunk_utf8. }
+  rewrite Hleb, Hchunk.
   eexists.
   split; [reflexivity |].
   split; [reflexivity |].
@@ -450,6 +473,14 @@ Proof.
   assert (Hleb : (tb_len tb + N.of_nat (length chunk) <=? tb_cap tb) = false).
   { apply N.leb_gt. exact Hover. }
   rewrite Hleb. reflexivity.
+Qed.
+
+Theorem tb_write_rejects_malformed_chunk : forall tb chunk,
+  valid_utf8 chunk = false ->
+  tb_write tb chunk = ResErr ErrCapacityExhausted.
+Proof.
+  intros tb chunk Hmalformed.
+  unfold tb_write. rewrite Hmalformed, andb_false_r. reflexivity.
 Qed.
 
 Definition ascii_digit (d : N) : N := 48 + d.

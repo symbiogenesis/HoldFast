@@ -39,6 +39,7 @@ RUNTIME_PRIMITIVE_THEOREMS: Final[tuple[str, ...]] = (
     "utf8_boundary_controls",
     "tb_write_exact_fit",
     "tb_write_exhaustion_preserves_state",
+    "tb_write_rejects_malformed_chunk",
     "format_u8_dec_valid_utf8_and_bounded",
     "format_u8_dec_exact",
     "word_count_full_buffer_hit_and_failed_insert_frame",
@@ -692,6 +693,11 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
         if target not in preamble:
             raise LookupError("failed to inject tb_no_rollback fault")
         preamble = preamble.replace(target, replacement, 1)
+    elif mutate_fault == "tb_skip_utf8_validation":
+        target = " || !holdfast_utf8_valid(src, len)"
+        if target not in preamble:
+            raise LookupError("failed to inject tb_skip_utf8_validation fault")
+        preamble = preamble.replace(target, "", 1)
     elif mutate_fault == "format_wrong_digit":
         target = "holdfast_tb_write_u8(\n    struct holdfast_text_builder *tb, unsigned char val) {"
         if target not in preamble:
@@ -713,7 +719,7 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
         do_char_utf8 = False
         fmt_widths = ("u8",)
         do_tb_wc = False
-    elif mutate_fault == "tb_no_rollback":
+    elif mutate_fault in {"tb_no_rollback", "tb_skip_utf8_validation"}:
         selected_widths = ()
         do_char_utf8 = False
         fmt_widths = ()
@@ -963,6 +969,29 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
             "               tb.bytes[0], tb.bytes[1], tb.bytes[2], tb.bytes[3]);",
             "    }",
             "    {",
+            "        struct holdfast_text_builder tb = holdfast_tb_init(9UL);",
+            "        const unsigned char prefix[] = {0U, 0xC2U, 0x80U};",
+            "        const unsigned char malformed[][4] = {",
+            "            {0x61U, 0xC0U, 0x80U, 0x62U},",
+            "            {0x61U, 0xEDU, 0xA0U, 0x80U},",
+            "            {0x61U, 0xF0U, 0x90U, 0x80U},",
+            "        };",
+            "        const unsigned char suffix[] = {0xEFU, 0xBFU, 0xBFU, 0xE0U, 0xA0U, 0x80U};",
+            "        struct holdfast_result_usize_cap r = holdfast_tb_write_bytes(&tb, prefix, sizeof prefix);",
+            '        printf("tb.utf8.prefix %d %d %lu %lu\\n", r.is_ok, r.err, r.ok, tb.written);',
+            "        struct holdfast_text_builder before = tb;",
+            "        for (unsigned int i = 0U; i < sizeof malformed / sizeof malformed[0]; ++i) {",
+            "            r = holdfast_tb_write_bytes(&tb, malformed[i], sizeof malformed[i]);",
+            "            int unchanged = tb.capacity == before.capacity && tb.written == before.written &&",
+            "                            tb.fits == before.fits && !memcmp(tb.bytes, before.bytes, sizeof tb.bytes);",
+            '            printf("tb.utf8.reject %u %d %d %lu %d\\n", i, r.is_ok, r.err, r.ok, unchanged);',
+            "        }",
+            "        r = holdfast_tb_write_bytes(&tb, suffix, sizeof suffix);",
+            '        printf("tb.utf8.suffix %d %d %lu %lu", r.is_ok, r.err, r.ok, tb.written);',
+            '        for (unsigned int i = 0U; i < 9U; ++i) printf(" %02x", (unsigned int)tb.bytes[i]);',
+            '        printf("\\n");',
+            "    }",
+            "    {",
             "        struct holdfast_text_builder fmt_tb = holdfast_tb_init(16UL);",
             "        struct holdfast_result_usize_cap f1 = holdfast_tb_write_u8(&fmt_tb, 255U);",
             "        struct holdfast_result_usize_cap f2 = holdfast_tb_write_i32(&fmt_tb, -42);",
@@ -1001,11 +1030,16 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
         call_order.append("check_tb_wc")
         expected_lines.extend([
             "tb.fit 1 0 4 1 4 abcd",
+            "tb.utf8.prefix 1 0 3 3",
+            "tb.utf8.reject 0 0 1 0 1",
+            "tb.utf8.reject 1 0 1 0 1",
+            "tb.utf8.reject 2 0 1 0 1",
+            "tb.utf8.suffix 1 0 6 9 00 c2 80 ef bf bf e0 a0 80",
             "fmt 1 10 255-42true",
             "wc.scratch 0 0 0 2 2 ab 2 1",
             "wc.full_hit 0 0 1 3 red 2 0",
         ])
-        case_count += 4
+        case_count += 9
 
     driver_lines.append("int main(void) {")
     driver_lines.extend(f"    {fn}();" for fn in call_order)
@@ -1093,13 +1127,17 @@ def qualify_primitives(root: Path, *, verify_rocq: bool = True) -> dict[str, obj
         rocq_verified = True
 
     c_oracle = _run_c11_oracle_and_wordcount()
-    fault_names = ("min_div_minus_one", "shift_bound_guard", "tb_no_rollback", "format_wrong_digit")
+    fault_names = (
+        "min_div_minus_one", "shift_bound_guard", "tb_no_rollback", "tb_skip_utf8_validation", "format_wrong_digit",
+    )
 
     def run_fault_control(fault_name: str) -> str:
         try:
             _run_c11_oracle_and_wordcount(mutate_fault=fault_name)
         except (ValueError, RuntimeError) as exc:
             if fault_name == "format_wrong_digit" and not str(exc).endswith("got 'fmt.u8 42 fit 1 2 3 1 [41]'"):
+                raise
+            if fault_name == "tb_skip_utf8_validation" and not str(exc).endswith("got 'tb.utf8.reject 0 1 0 4 0'"):
                 raise
             return f"caught: {exc}"
         raise AssertionError(f"fault control {fault_name!r} unexpectedly passed the primitives oracle")

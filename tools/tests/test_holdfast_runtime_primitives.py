@@ -77,7 +77,9 @@ def _qualify_primitives_and_faults() -> None:
     fault_controls = report["fault_controls"]
     ensure(
         isinstance(fault_controls, dict)
-        and set(fault_controls) == {"min_div_minus_one", "shift_bound_guard", "tb_no_rollback", "format_wrong_digit"},
+        and set(fault_controls) == {
+            "min_div_minus_one", "shift_bound_guard", "tb_no_rollback", "tb_skip_utf8_validation", "format_wrong_digit",
+        },
         f"missing fault controls: {fault_controls!r}",
     )
 
