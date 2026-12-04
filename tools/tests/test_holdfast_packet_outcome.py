@@ -101,7 +101,7 @@ def _framing_backing_layout() -> None:
     ensure(not assumptions, f"packet span layout has unexpected kernel assumptions: {assumptions}")
 
 
-def _classifier_precedence() -> None:
+def _classifier_correspondence() -> None:
     root = TOOLS.parent
     gallina = first_slice.packet_gallina(root)
     unit = "packet_source_correspondence.v"
@@ -114,6 +114,11 @@ def _classifier_precedence() -> None:
     theorem = swapped.index("Theorem validator_exit_matches_classifier")
     start = swapped.count("\n", 0, theorem) + 1
     end = swapped.count("\n", 0, swapped.index("Qed.", theorem)) + 1
+    payload_read = "read_byte pkt (4 + i)"
+    ensure(consumer.count(payload_read) == 1, "independent classifier checksum read moved")
+    shifted = consumer.replace(payload_read, "read_byte pkt (5 + i)")
+    checksum_proof = shifted.index("Proof. reflexivity. Qed.", shifted.index("Lemma checksum_helper_matches_prefix"))
+    checksum_line = shifted.count("\n", 0, checksum_proof) + 1
     compiler = [*proofenv.rocq_command(), "-q", "-R", ".", "HoldFastFirstSlice"]
     with tempfile.TemporaryDirectory() as temporary:
         directory = Path(temporary)
@@ -126,6 +131,11 @@ def _classifier_precedence() -> None:
                and "Unable to unify" in result.stderr and "LengthOutOfBounds" in result.stderr
                and "BadMagicOrFlags" in result.stderr,
                f"swapped error precedence missed the classifier correspondence theorem: {result.stderr[-1800:]}")
+        result = rocq_cache.compile_cached_unit(directory, "Shifted.v", shifted.encode("utf-8"), compiler=compiler)
+        location = re.search(r'File "(?:\./)?Shifted\.v", line (\d+)', result.stderr)
+        ensure(result.returncode > 0 and location is not None and int(location[1]) == checksum_line
+               and "Unable to unify" in result.stderr and "ComputePacketChecksum" in result.stderr,
+               f"shifted payload read missed the checksum correspondence lemma: {result.stderr[-1800:]}")
 
 
 def cases() -> list[Case]:
@@ -133,5 +143,5 @@ def cases() -> list[Case]:
                  _opaque_error_precedence, lane="toolchain"),
             Case("packet descriptor field safety and framing agree with the foreign entry layout",
                  _framing_backing_layout, lane="toolchain"),
-            Case("packet validator correspondence refuses swapped classifier error precedence",
-                 _classifier_precedence, lane="toolchain")]
+            Case("packet validator correspondence refuses swapped error precedence and shifted checksum reads",
+                 _classifier_correspondence, lane="toolchain")]

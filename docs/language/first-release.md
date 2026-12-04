@@ -693,9 +693,14 @@ payload arguments or add a helper write while preserving the return.
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with
 `pkt[4 + i]` and the accumulator return. The report records the authored
-byte spans for these operations. The binding checks the classifier with an
-abstract checksum verdict.
-[Packet source checker](../../tools/toolchain/packet_source_core.py)
+byte spans for these operations. The authored core computes the checksum from
+the length byte and the selected payload prefix, then compares it with the
+declared checksum byte. Its Rocq replay checks the prefix and the packet
+extent required for each read. The independent classifier also proves that
+the elaborated checksum helper returns its bounded XOR fold. Moving the
+classifier's first payload read one byte forward fails that proof.
+[Packet source checker](../../tools/toolchain/packet_source_core.py) ·
+[Classifier correspondence](../../tools/rocq/packet_source_correspondence.v)
 
 `python tools/run.py holdfast-parser first-slice-bindings <receipt.json>`
 checks a schema-2 receipt against the checkout and its tools. It regenerates
