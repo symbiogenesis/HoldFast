@@ -192,6 +192,191 @@ def _provenance_tracking_and_refusals() -> None:
             f"ephemeral temp executable or git -C temp was marked uncacheable: {temp_exe_holder.provenance!r}",
         )
 
+        with test_cache.record_module_provenance(repo) as temp_py_ok:
+            with tempfile.TemporaryDirectory(prefix="holdfast-temp-py-") as py_tmp:
+                temp_script = Path(py_tmp) / "helper.py"
+                temp_script.write_text("import sys\nassert sys.argv[1] == 'ok'\n", encoding="utf-8")
+                subprocess.run([sys.executable, str(temp_script), "ok"], cwd=py_tmp, check=True)
+        ensure(
+            temp_py_ok.provenance is not None and not temp_py_ok.provenance.uncacheable_reasons,
+            f"temp python script was marked uncacheable: {temp_py_ok.provenance!r}",
+        )
+
+        with test_cache.record_module_provenance(repo) as temp_py_repo_cwd:
+            with tempfile.TemporaryDirectory(prefix="holdfast-temp-py-") as py_tmp:
+                temp_script = Path(py_tmp) / "helper.py"
+                temp_script.write_text("pass\n", encoding="utf-8")
+                subprocess.run([sys.executable, str(temp_script)], cwd=repo, check=True)
+        ensure(
+            temp_py_repo_cwd.provenance is not None
+            and "child-python-in-repo" in temp_py_repo_cwd.provenance.uncacheable_reasons,
+            f"temp python script with repo cwd was not refused: {temp_py_repo_cwd.provenance!r}",
+        )
+
+        with test_cache.record_module_provenance(repo) as temp_py_repo_arg:
+            with tempfile.TemporaryDirectory(prefix="holdfast-temp-py-") as py_tmp:
+                temp_script = Path(py_tmp) / "helper.py"
+                temp_script.write_text("pass\n", encoding="utf-8")
+                subprocess.run([sys.executable, str(temp_script), str(data_file)], cwd=py_tmp, check=True)
+        ensure(
+            temp_py_repo_arg.provenance is not None
+            and "child-python-reads-repo" in temp_py_repo_arg.provenance.uncacheable_reasons,
+            f"temp python script reading repo path was not refused: {temp_py_repo_arg.provenance!r}",
+        )
+
+
+def _subprocess_classifier_and_rocq_sources() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-cls-") as tmp:
+        tmp_dir = Path(tmp).resolve()
+        repo = tmp_dir / "repo"
+        tools_dir = tmp_dir / "tools-bin"
+        ext_work = tmp_dir / "work"
+        repo.mkdir()
+        tools_dir.mkdir()
+        ext_work.mkdir()
+        (repo / "tools" / "rocq").mkdir(parents=True)
+        (repo / "tools" / "opam").mkdir(parents=True)
+        (repo / "tools" / "rocq" / "sample.v").write_text("Definition x := 0.\n", encoding="utf-8", newline="\n")
+        (repo / "tools" / "opam" / "rocq.lock").write_text("lock\n", encoding="utf-8", newline="\n")
+        _init_fixture_repo(repo, {
+            ".gitignore": "/out/\n",
+            "tools/run.py": "# run\n",
+            "tools/pyproject.toml": "[project]\nname='hf'\n",
+            "tools/uv.lock": "version = 1\n",
+            "tools/tests/__init__.py": "",
+            "tools/tests/harness.py": "# harness\n",
+            "tools/toolchain/__init__.py": "",
+            "tools/tests/test_rocq_user.py": "# uses rocq sources\n",
+            "tools/opam/rocq.lock": "lock\n",
+            "tools/rocq/sample.v": "Definition x := 0.\n",
+        })
+
+        def classify(
+            exe_path: Path,
+            argv: tuple[str, ...],
+            cwd_path: Path,
+        ) -> tuple[set[str], set[str], dict[str, bool], set[str]]:
+            runtime_imports: set[str] = set()
+            repo_files: set[str] = set()
+            repo_dirs: set[str] = set()
+            tool_executables: set[str] = set()
+            uncacheable: set[str] = set()
+            flags: dict[str, bool] = {
+                "uses_rocq_lib": False,
+                "uses_rocq_sources": False,
+                "uses_parser_sources": False,
+                "uses_docs_web": False,
+                "uses_editor_assets": False,
+                "uses_rustc": False,
+                "uses_git_index": False,
+                "uses_repo_git_head": False,
+            }
+            test_cache._classify_subprocess(
+                str(exe_path),
+                argv,
+                str(cwd_path),
+                repo_root=repo,
+                start_cwd=repo,
+                ignored_prefixes=(),
+                temp_prefixes=(),
+                runtime_imports=runtime_imports,
+                repo_files=repo_files,
+                repo_dirs=repo_dirs,
+                tool_executables=tool_executables,
+                uncacheable=uncacheable,
+                flags=flags,
+            )
+            return runtime_imports, tool_executables, flags, uncacheable
+
+        for tool_name, flag_key in (
+            ("ocamlc.opt", "uses_parser_sources"),
+            ("oxlint-aarch64-pc-windows-msvc", None),
+        ):
+            tool_bin = tools_dir / tool_name
+            tool_bin.write_text("", encoding="utf-8")
+            _, tools_seen, flags, reasons = classify(tool_bin, (str(tool_bin), "--version"), ext_work)
+            ensure(not reasons and str(tool_bin) in tools_seen, f"{tool_name} rejected: {reasons!r}")
+            if flag_key is not None:
+                ensure(flags[flag_key], f"{tool_name} did not set {flag_key}")
+
+        rocqchk_bin = tools_dir / "rocqchk"
+        rocqchk_bin.write_text("", encoding="utf-8")
+        _, _, rocq_flags, rocq_reasons = classify(rocqchk_bin, (str(rocqchk_bin), "--print-version"), repo)
+        ensure(not rocq_reasons and rocq_flags["uses_rocq_lib"], f"rocqchk --print-version failed: {rocq_reasons!r}")
+
+        py_exe = Path(sys.executable).resolve()
+        tools_str = str(repo / "tools")
+        lsp_script = (
+            f"import sys; sys.path.insert(0, {tools_str!r}); "
+            "from toolchain.lsp_worker import serve_batch; raise SystemExit(serve_batch())"
+        )
+        lsp_imports, _, _, lsp_reasons = classify(py_exe, (str(py_exe), "-I", "-c", lsp_script), repo)
+        ensure(
+            not lsp_reasons and {"toolchain.lsp_worker", "toolchain.authoring_preview"} <= lsp_imports,
+            f"lsp_worker script classification failed: imports={lsp_imports!r} reasons={lsp_reasons!r}",
+        )
+
+        pg_script = (
+            f"import sys; sys.path.insert(0, {tools_str!r}); from pathlib import Path; "
+            "from toolchain.playground_worker import serve_batch; "
+            "raise SystemExit(serve_batch(mathematical_parser=Path('/tmp/p'), parser_sha256='abc'))"
+        )
+        pg_imports, _, pg_flags, pg_reasons = classify(py_exe, (str(py_exe), "-I", "-c", pg_script), repo)
+        ensure(
+            not pg_reasons
+            and "toolchain.playground_worker" in pg_imports
+            and pg_flags["uses_parser_sources"]
+            and pg_flags["uses_rocq_lib"]
+            and pg_flags["uses_rocq_sources"],
+            f"playground_worker script classification failed: imports={pg_imports!r} flags={pg_flags!r} reasons={pg_reasons!r}",
+        )
+
+        for bad_script in (
+            "import os; print(1)",
+            f"{pg_script[:-2]}; os.system('echo oops'))",
+        ):
+            _, _, _, bad_reasons = classify(py_exe, (str(py_exe), "-I", "-c", bad_script), repo)
+            ensure("child-python-in-repo" in bad_reasons, f"unsafe -I -c script was not rejected: {bad_script!r}")
+
+        # uses_rocq_sources invalidates cached entries when a tracked tools/rocq/*.v file changes.
+        cache_dir = tmp_dir / "verdict-cache"
+        saved_cwd = Path.cwd()
+        try:
+            os.chdir(repo)
+            ctx = test_cache.capture_context(repo, _LANES, slow=False, require_toolchain=False)
+            if ctx is None:
+                raise AssertionError("failed to capture rocq-sources fixture context")
+            rocq_prov = test_cache.ModuleProvenance(
+                runtime_imports=frozenset(),
+                repo_files=frozenset(),
+                repo_dirs=frozenset(),
+                external_files=frozenset(),
+                tool_executables=frozenset(),
+                uses_rocq_lib=False,
+                uses_parser_sources=False,
+                uses_parser_checked=False,
+                uses_docs_web=False,
+                uses_editor_assets=False,
+                uses_rustc=False,
+                uses_git_index=False,
+                uses_repo_git_head=False,
+                uncacheable_reasons=(),
+                uses_rocq_sources=True,
+            )
+            test_cache.store_many(cache_dir, ctx, {"test_rocq_user": (1, 0, 0, 0.5, rocq_prov)})
+            ensure(
+                "test_rocq_user" in test_cache.lookup_many(cache_dir, ctx, ["test_rocq_user"]),
+                "rocq_sources entry failed initial cache lookup",
+            )
+            v_file = repo / "tools" / "rocq" / "sample.v"
+            v_file.write_text("Definition x := 1.\n", encoding="utf-8", newline="\n")
+            ensure(
+                "test_rocq_user" not in test_cache.lookup_many(cache_dir, ctx, ["test_rocq_user"]),
+                "editing tools/rocq/*.v did not invalidate uses_rocq_sources entry",
+            )
+        finally:
+            os.chdir(saved_cwd)
+
 
 def _invalidation_across_all_dependency_surfaces() -> None:
     files = {
@@ -437,4 +622,6 @@ def cases() -> list[Case]:
              _invalidation_across_all_dependency_surfaces),
         Case("test runner reuses cached module verdicts, bypasses on --no-cache, and skips failing saves",
              _runner_cache_lifecycle),
+        Case("subprocess classifier handles native, rocq, temp-script, and worker patterns soundly",
+             _subprocess_classifier_and_rocq_sources),
     ]

@@ -76,6 +76,7 @@ _PROBE_TOOLS: tuple[str, ...] = (
 )
 _Q39_CCOMP_CANDIDATE = "/root/build/lane-q39-replan-20261203/qual-v2-1/qualified/compiler/ccomp"
 _ROCQ_TOOLS = frozenset({"rocq", "rocqc", "coqc", "rocqchk", "coqchk", "coqtop", "rocqtop"})
+_ROCQ_INFO_FLAGS = frozenset({"--print-version", "--version", "-v", "--config", "--where"})
 _PARSER_TOOLS = frozenset({
     "holdfast-parser",
     "holdfast_parser",
@@ -83,14 +84,22 @@ _PARSER_TOOLS = frozenset({
     "holdfast_checked_parser",
     "ocamlrun",
     "ocamlc",
+    "ocamlc.opt",
     "ocamlopt",
+    "ocamlopt.opt",
     "ocamllex",
+    "ocamllex.opt",
+    "ocamldep",
+    "ocamldep.opt",
+    "ocamlobjinfo",
+    "ocamlobjinfo.opt",
     "dune",
     "menhir",
 })
 _C_TOOLS = frozenset({"cc", "gcc", "clang", "ccomp", "as", "ld", "objdump", "readelf"})
 _SMT_TOOLS = frozenset({"cvc5", "z3", "carcara", "ethos"})
 _LINTER_TOOLS = frozenset({"ty", "ruff", "rumdl", "oxlint"})
+_PYTHON_SINGLE_FLAGS = frozenset({"-B", "-I", "-E", "-s", "-S", "-O", "-OO", "-u", "-q", "-P", "-v"})
 _GIT_READONLY_SUBCOMMANDS = frozenset({
     "log",
     "rev-parse",
@@ -138,6 +147,7 @@ class ModuleProvenance:
     uses_git_index: bool
     uses_repo_git_head: bool
     uncacheable_reasons: tuple[str, ...]
+    uses_rocq_sources: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +207,7 @@ def merge_provenance(parts: Sequence[ModuleProvenance]) -> ModuleProvenance:
     tool_executables: set[str] = set()
     uncacheable: set[str] = set()
     uses_rocq_lib = False
+    uses_rocq_sources = False
     uses_parser_sources = False
     uses_parser_checked = False
     uses_docs_web = False
@@ -212,6 +223,7 @@ def merge_provenance(parts: Sequence[ModuleProvenance]) -> ModuleProvenance:
         tool_executables.update(part.tool_executables)
         uncacheable.update(part.uncacheable_reasons)
         uses_rocq_lib = uses_rocq_lib or part.uses_rocq_lib
+        uses_rocq_sources = uses_rocq_sources or part.uses_rocq_sources
         uses_parser_sources = uses_parser_sources or part.uses_parser_sources
         uses_parser_checked = uses_parser_checked or part.uses_parser_checked
         uses_docs_web = uses_docs_web or part.uses_docs_web
@@ -234,6 +246,7 @@ def merge_provenance(parts: Sequence[ModuleProvenance]) -> ModuleProvenance:
         uses_git_index=uses_git_index,
         uses_repo_git_head=uses_repo_git_head,
         uncacheable_reasons=tuple(sorted(uncacheable)),
+        uses_rocq_sources=uses_rocq_sources,
     )
 
 
@@ -783,6 +796,30 @@ def _parse_git_invocation(argv: Sequence[str], cwd: Path) -> tuple[list[Path], s
     return targets, None, ()
 
 
+def _is_ignored_in_repo_path(rel_posix: str, resolved: Path, digest_cache: Path | None) -> bool:
+    if _is_pycache_path(rel_posix):
+        return True
+    if digest_cache is not None and (resolved == digest_cache or resolved.is_relative_to(digest_cache.parent)):
+        return True
+    return rel_posix.startswith((
+        "out/venv-",
+        "out/file-digest-cache/",
+        "out/test-baselines/",
+        "out/test-verdict-cache/",
+        "out/rumdl-win32/",
+    ))
+
+
+def _first_python_script_arg(args: Sequence[str]) -> str | None:
+    for tok in args:
+        if tok in _PYTHON_SINGLE_FLAGS:
+            continue
+        if tok in {"-m", "-"} or tok.startswith("-"):
+            return None
+        return tok
+    return None
+
+
 def _classify_subprocess(
     exe: str | None,
     argv_raw: tuple[str, ...] | str | None,
@@ -792,6 +829,7 @@ def _classify_subprocess(
     start_cwd: Path,
     ignored_prefixes: tuple[Path, ...],
     temp_prefixes: tuple[Path, ...],
+    runtime_imports: set[str],
     repo_files: set[str],
     repo_dirs: set[str],
     tool_executables: set[str],
@@ -859,6 +897,8 @@ def _classify_subprocess(
     if base in _ROCQ_TOOLS:
         tool_executables.add(str(exe_path))
         flags["uses_rocq_lib"] = True
+        if argv[1:] and all(tok in _ROCQ_INFO_FLAGS for tok in argv[1:]):
+            return
         for check_path in [cwd, *(_resolve_candidate(a, cwd) for a in argv[1:] if not a.startswith("-"))]:
             if check_path is None or not in_repo(check_path):
                 continue
@@ -949,7 +989,7 @@ def _classify_subprocess(
                     uncacheable.add(f"rust-dir:{cand.relative_to(repo_root).as_posix()}")
         return
 
-    if base in _LINTER_TOOLS:
+    if base in _LINTER_TOOLS or base.startswith("oxlint-"):
         tool_executables.add(str(exe_path))
         if in_repo(cwd):
             uncacheable.add(f"linter-in-repo:{base}")
@@ -967,15 +1007,51 @@ def _classify_subprocess(
 
     current_py = _tool_basename(Path(sys.executable))
     if base in {"python", "python3", current_py} or base.startswith("python3."):
-        if in_repo(cwd) or "-c" not in argv[1:]:
+        resolved_py = Path(sys.executable).resolve()
+        if exe_path == resolved_py and len(argv) == 4 and argv[1] == "-I" and argv[2] == "-c":
+            tools_str = str(repo_root / "tools")
+            lsp_script = (
+                f"import sys; sys.path.insert(0, {tools_str!r}); "
+                "from toolchain.lsp_worker import serve_batch; raise SystemExit(serve_batch())"
+            )
+            if argv[3] == lsp_script:
+                runtime_imports.update(("toolchain.lsp_worker", "toolchain.authoring_preview"))
+                return
+            pg_prefix = (
+                f"import sys; sys.path.insert(0, {tools_str!r}); from pathlib import Path; "
+                "from toolchain.playground_worker import serve_batch; "
+                "raise SystemExit(serve_batch(mathematical_parser=Path("
+            )
+            if (
+                argv[3].startswith(pg_prefix)
+                and argv[3].endswith("))")
+                and "\n" not in argv[3]
+                and ";" not in argv[3][len(pg_prefix) :]
+            ):
+                runtime_imports.add("toolchain.playground_worker")
+                flags["uses_parser_sources"] = True
+                flags["uses_rocq_lib"] = True
+                flags["uses_rocq_sources"] = True
+                return
+        if in_repo(cwd):
             uncacheable.add("child-python-in-repo")
             return
+        if "-c" not in argv[1:]:
+            script_tok = _first_python_script_arg(argv[1:])
+            script_path = _resolve_candidate(script_tok, cwd) if script_tok is not None else None
+            if script_path is None or not _is_under_any(script_path, temp_prefixes):
+                uncacheable.add("child-python-in-repo")
+                return
+        digest_cache = hashing.persistent_cache_path()
+        digest_resolved = digest_cache.resolve() if digest_cache is not None else None
         for tok in argv[1:]:
             cand = _resolve_candidate(tok, cwd)
-            if cand is not None and in_repo(cand) and not _is_under_any(cand, ignored_prefixes):
-                uncacheable.add("child-python-reads-repo")
-                return
-        if exe_path != Path(sys.executable).resolve():
+            if cand is not None and in_repo(cand):
+                rel = cand.relative_to(repo_root).as_posix()
+                if not _is_ignored_in_repo_path(rel, cand, digest_resolved):
+                    uncacheable.add("child-python-reads-repo")
+                    return
+        if exe_path != resolved_py:
             tool_executables.add(str(exe_path))
         return
 
@@ -1018,6 +1094,7 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
         git_head_ref = [False]
         flags: dict[str, bool] = {
             "uses_rocq_lib": False,
+            "uses_rocq_sources": False,
             "uses_parser_sources": False,
             "uses_docs_web": False,
             "uses_editor_assets": False,
@@ -1092,6 +1169,7 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
                 start_cwd=start_cwd,
                 ignored_prefixes=ignored_prefixes,
                 temp_prefixes=temp_prefixes,
+                runtime_imports=runtime_imports,
                 repo_files=repo_files,
                 repo_dirs=repo_dirs,
                 tool_executables=tool_executables,
@@ -1121,6 +1199,7 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
             uses_git_index=flags["uses_git_index"],
             uses_repo_git_head=flags["uses_repo_git_head"],
             uncacheable_reasons=tuple(sorted(uncacheable)),
+            uses_rocq_sources=flags["uses_rocq_sources"],
         )
 
 
@@ -1455,6 +1534,11 @@ def _expand_flag_repo_files(ctx: ContextSnapshot, prov: ModuleProvenance) -> set
                 extra.add(rel)
     if prov.uses_parser_checked:
         extra.add("tools/opam/rocq.lock")
+    if prov.uses_rocq_sources:
+        extra.add("tools/opam/rocq.lock")
+        for rel in ctx.tracked_files:
+            if rel.startswith("tools/rocq/") and rel.endswith(".v"):
+                extra.add(rel)
     if prov.uses_docs_web:
         for rel in ctx.tracked_files:
             if rel.startswith("docs/") and Path(rel).suffix in _DOCS_WEB_SUFFIXES:
@@ -1511,6 +1595,7 @@ def store_many(
             uses_git_index=prov.uses_git_index,
             uses_repo_git_head=prov.uses_repo_git_head,
             uncacheable_reasons=prov.uncacheable_reasons,
+            uses_rocq_sources=prov.uses_rocq_sources,
         )
         rf = set(prov.repo_files) | _expand_flag_repo_files(ctx, adjusted_prov)
         expanded_repo_files[name] = rf
