@@ -12,11 +12,13 @@ from __future__ import annotations
 import json
 import re
 import tempfile
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
 from toolchain import (
+    frontend_correspondence,
     packages,
     parser,
     rocq_cache,
@@ -591,12 +593,12 @@ def _write_package(
     name: str,
     revision: str,
     deps: Mapping[str, str],
-    modules: Mapping[str, tuple[str, str]],
+    modules: Mapping[str, tuple[str, str | bytes]],
 ) -> Path:
     directory = workspace / name / revision
     directory.mkdir(parents=True, exist_ok=True)
     for rel, source in modules.values():
-        (directory / rel).write_text(source, encoding="utf-8")
+        (directory / rel).write_bytes(source.encode("utf-8") if isinstance(source, str) else source)
     (directory / "target.cfg").write_bytes(b"release-effects-target")
     manifest_lines = [
         f'name = "{name}"',
@@ -611,6 +613,186 @@ def _write_package(
     ]
     (directory / packages.MANIFEST).write_text("\n".join(manifest_lines) + "\n", encoding="utf-8")
     return directory
+
+
+def _copy_call_witness(
+    checked: Mapping[str, CheckedElaboration], take: JsonObject, client_decls: Mapping[str, JsonObject],
+    correspondence_sha256: str, *, replay_rocq: bool,
+) -> JsonObject:
+    """Substitute the checked arguments into each opaque callee footprint and replay both inclusions."""
+    records = {"Take": take, **client_decls}
+    syntax: dict[str, JsonObject] = {}
+    for name, record in records.items():
+        identity = cast("JsonObject", record["canonical_identity"])
+        module = checked[str(identity["module"])]
+        matches = [d for d in json.loads(module.syntax)["ast"]["declarations"]
+                   if d["kind"] == "function" and d["name"]["text"] == name and d["span"] == record["source_span"]]
+        if len(matches) != 1 or module.source_sha256 != record["source_sha256"]:
+            raise ValueError(f"copy-service effect declaration {name} has no matching checked source")
+        syntax[name] = matches[0]
+    lines = [
+        "From Stdlib Require Import Lists.List.",
+        "Require Import release_effects.",
+        "Import ListNotations ReleaseEffects.",
+        f"(* Locked effect correspondence SHA256: {correspondence_sha256} *)",
+        "Definition rename (args : list nat) (f : Footprint) : Footprint :=",
+        "  mkFootprint (map (fun i => nth i args (length args)) (fp_reads f))",
+        "    (map (fun i => nth i args (length args)) (fp_writes f)) (fp_calls f).",
+    ]
+    for name, record in records.items():
+        params = _param_names(syntax[name])
+        reads, writes = (
+            "; ".join(str(params.index(p)) for p in cast("list[str]", record[field]))
+            for field in ("reads", "writes")
+        )
+        lines.append(f"Definition {name}_fp := mkFootprint [{reads}] [{writes}] [].")
+    theorems = []
+    for caller, callee in (("Forward", "Take"), ("Receive", "Forward")):
+        params = _param_names(syntax[caller])
+        calls = [n for n in nodes(cast("parser.Json", syntax[caller]["body"])) if n["kind"] == "call"]
+        if len(calls) != 1:
+            raise ValueError(f"{caller} must directly forward one runtime call")
+        actuals = []
+        for arg in cast("list[JsonObject]", calls[0]["arguments"]):
+            value = cast("JsonObject", arg["value"])
+            if value["kind"] == "unary" and cast("JsonObject", value["operator"])["text"] in {"in", "ref"}:
+                value = cast("JsonObject", value["value"])
+            if arg["label"] is not None or value["kind"] != "name":
+                raise ValueError(f"{caller} must forward positional arguments from named parameters")
+            actuals.append(params.index(str(cast("JsonObject", value["name"])["text"])))
+        if len(actuals) != len(_param_names(syntax[callee])):
+            raise ValueError(f"{caller} argument count differs from {callee}")
+        remapped = f"rename [{'; '.join(map(str, actuals))}] {callee}_fp"
+        theorem = f"{caller}_effect_correspondence"
+        lines.extend((
+            f"Lemma {theorem} : fp_subset ({remapped}) {caller}_fp /\\ fp_subset {caller}_fp ({remapped}).",
+            "Proof. unfold fp_subset; simpl; tauto. Qed.",
+        ))
+        theorems.append(theorem)
+    unit = ("\n".join(lines) + "\n").encode("utf-8")
+    if replay_rocq:
+        axioms, _, _ = rocq_cache.verify_gallina_units(
+            [("release_effects.v", RELEASE_EFFECTS_V.read_bytes()), ("CopyClientEffects.v", unit)],
+            audit_imports=("CopyClientEffects",), theorem_refs=theorems, module_name="CopyClientEffects",
+            audit_filename="AuditCopyClient.v", prefix="holdfast-copy-client-effects-",
+        )
+        if axioms:
+            raise ValueError(f"copy-client effect substitution relies on axioms: {axioms}")
+    return {"proof_sha256": sha256_bytes(unit), "theorems": theorems, "rocq_replayed": replay_rocq}
+
+
+def _qualify_copy_service_client(root: Path, workspace: Path, *, replay_rocq: bool) -> JsonObject:
+    """Check the independent service's export bounds and an opaque caller of its Take operation."""
+    source = parser.read_source(root / "examples" / "copy_service.hf")
+    service_module = "Examples.CopyService"
+    _write_package(workspace, "copy-service", "v1", {}, {service_module: ("service.hf", source)})
+    client_source = """module CopyClient;
+import Examples.CopyService as Service;
+
+private bool Forward(ref Span<byte> buffer, in Span<byte> data, ref Service.RingHeader header,
+    ref Span<byte> slots, ref u32 id, usize capacity, ref usize length)
+    => Service.Take(ref header, ref slots, in data, ref buffer, capacity, ref length, ref id);
+
+public bool Receive(ref Service.RingHeader header, ref Span<byte> slots, in Span<byte> data,
+    ref Span<byte> buffer, usize capacity, ref usize length, ref u32 id)
+    effects reads(data), writes(header, slots, buffer, length, id)
+    => Forward(ref buffer, in data, ref header, ref slots, ref id, capacity, ref length);
+"""
+    client = _write_package(workspace, "copy-client", "v1", {"copy-service": "v1"},
+                            {"CopyClient": ("client.hf", client_source)})
+    lock = workspace / "lock.json"
+    packages.lock_package(root, workspace, "copy-client", "v1", lock)
+    receipt = check_locked_release_effects(root, workspace, lock, replay_rocq=replay_rocq)
+    correspondence = cast("JsonObject", receipt["effect_correspondence"])
+    modules = cast("dict[str, JsonObject]", correspondence["modules"])
+    provider = modules[service_module]
+    consumer = modules["CopyClient"]
+    exports = {str(d["name"]): d for d in cast("list[JsonObject]", provider["declarations"])
+               if d["visibility"] == "public"}
+    expected = {
+        "RingOccupancy": ([], []), "ViewValid": ([], []), "SlotIndex": ([], []),
+        "PayloadLimit": ([], []), "CanTransitionSlot": ([], []), "StepSlotTransition": ([], []),
+        "InitGeneration": ([], ["ring"]),
+        "HasLiveRequestId": (["meta", "ring"], []), "CanSubmit": (["meta", "ring"], []),
+        "Submit": (["src"], ["meta", "ring", "signal", "staging"]),
+        "CanTake": (["meta", "ring"], []), "CopyStagedPrefix": (["staging"], ["dst"]),
+        "Take": (["staging"], ["dst", "meta", "outLength", "outRequestId", "ring"]),
+    }
+    if {name: (d["reads"], d["writes"]) for name, d in exports.items()} != expected:
+        raise ValueError("copy-service exports differ from the independent effect inventory")
+    if any(d["effect_mode"] != "explicit" or d["calls"] or d["callback_effects"] for d in exports.values()):
+        raise ValueError("copy-service export has an implicit bound or an unexpected call effect")
+    client_decls = {str(d["name"]): d for d in cast("list[JsonObject]", consumer["declarations"])}
+    forwarded_calls = (("Forward", "inferred", exports["Take"]), ("Receive", "explicit", client_decls["Forward"]))
+    for name, mode, target in forwarded_calls:
+        decl = client_decls[name]
+        reads = ["buffer", "data", "header", "id", "length", "slots"] if mode == "inferred" else ["data"]
+        targets = [edge["emitted"] for edge in cast("list[JsonObject]", decl["body_call_targets"])]
+        if (decl["effect_mode"] != mode or decl["reads"] != reads
+                or decl["writes"] != ["buffer", "header", "id", "length", "slots"] or decl["calls"]
+                or decl["callback_effects"] or targets != [target["emitted"]]):
+            raise ValueError(f"copy-service client footprint or resolved call in {name} differs")
+
+    _, _, checked = packages.checked_modules(root, workspace, lock)
+    with parser.cached_build(root) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    frontend = frontend_correspondence._verify_source_package(source, parsed, checked[service_module])
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked[service_module])
+    ast = cast("dict[str, object]", parsed["ast"])
+    verified = frontend_correspondence._verify_lowered_module_receipt(source, ast, checked[service_module], lowered)
+    for key in ("source_sha256", "syntax_sha256", "gallina_sha256"):
+        if frontend[key] != provider[key]:
+            raise ValueError(f"copy-service release receipt differs from the checked frontend {key}")
+    for key in ("lowered_c_sha256", "source_map_sha256", "resolved_calls"):
+        if verified[key] != provider.get(key):
+            raise ValueError(f"copy-service release receipt differs from the checked lowering {key}")
+    declarations = {str(d["name"]): d for d in cast("list[JsonObject]", provider["declarations"])}
+    calls = cast("list[JsonObject]", verified["resolved_calls"])
+    expected_calls = {
+        ("Submit", "WriteSlotStateBytes"): 2, ("Submit", "WriteU32"): 3,
+        ("Take", "CopyStagedPrefix"): 1, ("Take", "WriteSlotStateBytes"): 1, ("Take", "WriteU32"): 3,
+    }
+    if Counter((str(c["caller"]), str(c["callee"])) for c in calls) != expected_calls:
+        raise ValueError("copy-service checked statement calls differ from the independent inventory")
+    for call in calls:
+        caller = declarations[str(call["caller"])]
+        edges = cast("list[JsonObject]", caller["body_call_targets"])
+        if str(call["callee"]) not in {target["declaration"] for target in edges}:
+            raise ValueError(f"lowered copy-service call {call['caller']} to {call['callee']} has no checked effect edge")
+    if f"Opaque {exports['Take']['emitted']}." not in checked["CopyClient"].gallina:
+        raise ValueError("copy-service client replay exposes Take's implementation")
+    witness = _copy_call_witness(checked, exports["Take"], client_decls, str(receipt["correspondence_sha256"]),
+                                 replay_rocq=replay_rocq)
+
+    refusals: dict[str, str] = {}
+    bound = "effects reads(data), writes(header, slots, buffer, length, id)"
+    for name, replacement, error in (
+        ("omitted", "", "requires an explicit effects clause on public callable 'Receive'"),
+        ("narrowed", bound.replace(", buffer", ""), "mutates parameter 'buffer'"),
+    ):
+        (client / "client.hf").write_text(client_source.replace(bound, replacement), encoding="utf-8")
+        packages.lock_package(root, workspace, "copy-client", "v1", lock)
+        try:
+            check_locked_release_effects(root, workspace, lock, replay_rocq=False, lower_modules=False)
+        except HoldFastError as exc:
+            if error not in exc.message:
+                raise ValueError(f"unexpected {name} copy-client refusal: {exc}") from exc
+            refusals[name] = exc.message
+        else:
+            raise ValueError(f"copy-client {name} effect bound unexpectedly passed")
+    return {
+        "lock_sha256": receipt["lock_sha256"],
+        "correspondence_sha256": receipt["correspondence_sha256"],
+        "source_package": frontend,
+        "lowered_c_sha256": verified["lowered_c_sha256"],
+        "source_map_sha256": verified["source_map_sha256"],
+        "resolved_call_count": len(cast("list[JsonObject]", verified["resolved_calls"])),
+        "export_footprints": {name: {"reads": d["reads"], "writes": d["writes"]} for name, d in exports.items()},
+        "client_declarations": client_decls,
+        "call_witness": witness,
+        "rocq_replayed": receipt["rocq_replayed"],
+        "refusals": refusals,
+    }
 
 
 def _replay_opaque_client(
@@ -1036,16 +1218,19 @@ int main(void) {
         if c_exec["stdout"] != "ok=1 inp=42 dst=42\n":
             raise AssertionError(f"unexpected standalone lowered C output: {c_exec['stdout']!r}")
 
+        copy_service = _qualify_copy_service_client(root, workspace / "independent", replay_rocq=replay_rocq)
+
     return {
         "schema": 1,
         "item": "Q25ey",
-        "accepted": True,
+        "accepted": replay_rocq,
         "rocq_verified": replay_rocq,
         "rocq": rocq_report,
         "direct_correspondence_sha256": initial_report["correspondence_sha256"],
         "refactored_correspondence_sha256": refactored_report["correspondence_sha256"],
         "widened_updated_correspondence_sha256": widened_updated_report["correspondence_sha256"],
         "alias_correspondence_sha256": alias_report["correspondence_sha256"],
+        "copy_service": copy_service,
         "standalone_sync_correspondence": {
             "correspondence_sha256": sync_report["correspondence_sha256"],
             "lowering_scope": sync_mod["lowering_scope"],

@@ -663,6 +663,28 @@ def _qualify_release_effects_end_to_end() -> None:
     ensure("pending_external_producers" in report, "missing pending_external_producers")
     refusals = cast("dict[str, object]", report["refusals"])
     ensure("stale release effect receipt" in str(refusals["stale_receipt"]), f"unexpected refusals: {refusals}")
+    copy = cast("dict[str, object]", report["copy_service"])
+    frontend = cast("dict[str, object]", copy["source_package"])
+    ensure(frontend["source_sha256"] == sha256_bytes((ROOT / "examples/copy_service.hf").read_bytes()),
+           "effect evidence must bind the independently selected, full service")
+    exports = cast("dict[str, dict[str, object]]", copy["export_footprints"])
+    ensure(len(exports) == 13 and exports["Take"]["reads"] == ["staging"], "incomplete copy-service export inventory")
+    ensure(cast("int", copy["resolved_call_count"]) > 0, "missing checked C-mapped copy-service calls")
+    witness = cast("dict[str, object]", copy["call_witness"])
+    ensure(witness["rocq_replayed"] is True and witness["theorems"] == [
+        "Forward_effect_correspondence", "Receive_effect_correspondence",
+    ], "both effect substitutions must replay through Rocq")
+    neighbors = cast("dict[str, str]", copy["refusals"])
+    ensure("explicit effects clause" in neighbors["omitted"] and "mutates parameter 'buffer'" in neighbors["narrowed"],
+           "neighboring package failed outside its intended export or write boundary")
+    development = release_effects.qualify_release_effects(ROOT, replay_rocq=False)
+    dev_copy = cast("dict[str, object]", development["copy_service"])
+    dev_witness = cast("dict[str, object]", dev_copy["call_witness"])
+    ensure(development["accepted"] is False and development["rocq_verified"] is False
+           and dev_witness["rocq_replayed"] is False, "development-only evidence qualified release effects")
+    ensure(dev_copy["source_package"] == frontend and dev_copy["export_footprints"] == exports
+           and dev_copy["refusals"] == neighbors and dev_witness["theorems"] == witness["theorems"],
+           "skipped replay lost development evidence")
 
 
 def cases() -> list[Case]:

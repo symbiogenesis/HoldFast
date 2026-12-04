@@ -450,10 +450,11 @@ def _check_two_phase_and_release_effects_cli_end_to_end() -> None:
         )
 
     code_re, out_re, err_re = _invoke(["check-release-effects", "--no-rocq"])
-    ensure(code_re == 0 and not err_re, f"check-release-effects --no-rocq failed ({code_re}): {err_re}")
+    ensure(code_re == 1 and not err_re, f"skipped release effect replay received verdict {code_re}: {err_re}")
     re_payload = json.loads(out_re)
-    ensure(re_payload.get("schema") == 1 and re_payload.get("item") == "Q25ey" and re_payload.get("accepted") is True,
+    ensure(re_payload.get("schema") == 1 and re_payload.get("item") == "Q25ey" and re_payload.get("accepted") is False,
            f"unexpected check-release-effects payload: {re_payload!r}")
+    ensure(re_payload["copy_service"]["call_witness"]["rocq_replayed"] is False, "skipped witness claimed replay")
     sync_corr = cast("dict[str, object]", re_payload["standalone_sync_correspondence"])
     ensure(sync_corr.get("lowering_scope") == "standalone-sync-c11", f"unexpected sync correspondence: {sync_corr!r}")
 
