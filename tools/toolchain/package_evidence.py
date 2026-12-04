@@ -628,15 +628,18 @@ def _has_witness_call(
     ast = cast("contract_diff.Node", tree["ast"])
     probe = _public_declarations_in_ast(ast)["WitnessAdmission"]
     body = cast("contract_diff.Node", probe["body"])
-    for statement in cast("list[contract_diff.Node]", body["statements"]):
+    for statement in cast("list[Json]", body["statements"]):
+        if not isinstance(statement, dict):
+            continue
         call = statement.get("value")
         if not isinstance(call, dict) or call.get("kind") != "call":
             continue
-        callee = cast("dict[str, object]", call["callee"])
-        while callee.get("kind") in {"group", "generic_application"}:
-            callee = cast("dict[str, object]", callee["value"])
-        if isinstance(name := callee.get("name"), dict) and Site.at(probe_mod, name) in target_uses:
-            return True
+        callee = call.get("callee")
+        while isinstance(callee, dict) and callee.get("kind") in {"group", "generic_application"}:
+            callee = callee.get("value")
+        if isinstance(callee, dict) and isinstance(name := callee.get("name"), dict):
+            if Site.at(probe_mod, name) in target_uses:
+                return True
     return False
 
 
