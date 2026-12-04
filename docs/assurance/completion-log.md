@@ -1741,7 +1741,14 @@ qualify the 10-case adversarial protected-entry guard matrix across assembled
 RV64 CHERI ELFs and Sail execution, `.symtab`/`.strtab` raw-entry exclusion
 (`__holdfast_packet_checked_entry` `STB_GLOBAL`, `__holdfast_packet_raw_entry`
 `STB_LOCAL`), and the `.globl` raw-entry `raw_entry_exported` refusal control.
-Deployed installation and external `Q35*`/`Q39`/`Q25am`–`Q25aq` remain open.
+`localize_component_exports` strips `.globl`/`.global` component directives
+before linking behind `__holdfast_packet_checked_entry`, so
+`audit-packet-entry --ccomp` passes on VerifiedOS Q39 qualified `qual-v2-1`
+`ccomp` (`72f7895dafb721732fbc31c8cd48fd0ac9d900dadc4f704405a5bd5d133cce7a`,
+`ccomp_used: true`, `rocq_verified: true`, `axioms: []`, `sail_executed: true`,
+all 10 cases passing, and `0x022180d7` cold-branch refusal at `0x800002dc`
+with matching passing Sail trace). Deployed installation and external
+`Q35*`/`Q39`/`Q25am`–`Q25aq` remain open.
 [Entry audit controls](../../tools/tests/test_holdfast_packet_entry_audit.py)
 
 <a id="q25aq-close-tal-and-exact-artifact-admission-for-the-release-closure"></a>
@@ -2254,6 +2261,28 @@ live check.
 [Receipt contract](compiler-route-contract.md#evidence-for-each-deployed-claim) ·
 [Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
 
+On 2026-12-03, `first_slice.default_verifiedos_ccomp()` (`QUALIFIED_Q39_CCOMP`)
+and the HoldFast readiness tools and test suites were updated to default to
+VerifiedOS Q39 qualified `qual-v2-1` `ccomp`
+(`72f7895dafb721732fbc31c8cd48fd0ac9d900dadc4f704405a5bd5d133cce7a`), and
+[verifiedos_handoff.py](../../tools/toolchain/verifiedos_handoff.py) expanded
+`PRODUCER_SPECS` from 27 to all 39 landed HoldFast readiness producers (adding
+`Q25ap`, `Q25bf`, `Q25bh`, `Q25bp`, `Q25bs`, `Q25bx`, `Q25dd`, `Q25ek`,
+`Q25eq`, `Q25fe`, `Q25fg`, `Q25fp`, and `packet_source_core.py` under `Q25at`),
+running `Q25au` serially outside the producer thread pool so module-level
+`elaborate` patches cannot race sibling checks. Q39-backed WSL replays of
+`first-slice` (`84` exports, `0` solver-trusted axioms, `19` negative controls,
+`7` perturbed Sail controls, Clight `4cae69e9...`, assembly `842bbe6e...`, Sail
+trace `a70f8b7d0d258060`), `packet-protected-entry` (`short`, `overlap`,
+`truncated`), and `verifiedos-handoff --live --ccomp` + `--verify` (`39`
+producers, `738` source paths, `38/38` live checks accepted alongside
+intentionally pending `Q25ba`) pass while `deployed_claims`,
+`production_admission: false`, `artifact_accepted: false`,
+`full_machine_refinement_closed: false`, and external `Q35*`/`Q39`/`M7.1`/
+`Q25am`–`Q25aq` blockers remain open.
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py) ·
+[Readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
 #### Q25ba · Accept the synchronous component at the exact-artifact endpoint
@@ -2728,7 +2757,10 @@ records `ccomp_sha256` and `footprint_assembly_sha256` (`8,670` CompCert 3.17
 assembly lines) alongside `revised_adapter_target_replay`, verifies all four
 success/refusal footprint invariants and five fault controls across `-O0`/`-O2`
 and freestanding CompCert 3.17, and keeps external `Q35*`, `Q39`, `M7.1`, and
-[Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq) open.
+[Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq) open. A Q39-backed
+WSL replay against `qual-v2-1` `ccomp` (`72f7895dafb...`) passes across the
+frozen client (`19,844` lines, `9c0d87e6...`), revised adapter, footprint
+oracle (`8,670` lines, `6bd227c0...`), and all fault controls.
 [Adapter controls](../../tools/tests/test_holdfast_copy_service_trial.py) ·
 [Frozen observations](workflow-contract.md#s-held-out-staging-client)
 
