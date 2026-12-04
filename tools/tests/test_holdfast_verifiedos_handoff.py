@@ -892,6 +892,12 @@ def _frontend_coverage_binding() -> None:
             "deployed_claims_closed": False,
             "core": {
                 "source_package": {"source_sha256": example_sources[examples[0]]},
+                "framing_program": {"destination_minimum": 8, "packet_minimum": 4},
+                "framing_sites": [
+                    {"operation": "destination extent", "span": [1, 2]},
+                    {"operation": "packet extent", "span": [3, 4]},
+                    {"operation": "disjoint call", "span": [5, 6]},
+                ],
                 "header_program": {"magic_offset": 0, "magic_byte": 86, "flags_offset": 3, "flags_byte": 1},
                 "header_sites": [{"operation": "flags comparison", "span": [1, 2]}],
                 "length_program": {"byte_offset": 1, "payload_limit": 4, "packet_offset": 4, "destination_offset": 4},
@@ -943,6 +949,8 @@ def _frontend_coverage_binding() -> None:
             bound = cast("dict[str, object]", replay_verdict["packet_source_core"])
             audit = cast("dict[str, object]", bound["rocq"])
             core = cast("dict[str, object]", bound["core"])
+            framing = cast("dict[str, int]", core["framing_program"])
+            framing_sites = cast("list[object]", core["framing_sites"])
             header = cast("dict[str, int]", core["header_program"])
             length = cast("dict[str, int]", core["length_program"])
             ensure(audit == {"rocq_verified": True, "axioms": [], "binding_sha256": "a" * 64}, str(audit))
@@ -950,6 +958,8 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "deployed_claims_closed": 0},
                 {**bound, "negative_controls": []},
                 {**bound, "core": {**core, "checksum_sites": []}},
+                {**bound, "core": {**core, "framing_program": {**framing, "destination_minimum": 7}}},
+                {**bound, "core": {**core, "framing_sites": framing_sites[:-1]}},
                 {**bound, "core": {**core, "header_program": {**header, "flags_byte": 0}}},
                 {**bound, "core": {**core, "length_program": {**length, "packet_offset": 3}}},
                 {**bound, "core": {**core, "length_sites": []}},

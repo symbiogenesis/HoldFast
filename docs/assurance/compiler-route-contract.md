@@ -81,9 +81,12 @@ producer statuses and any recorded target tool identities. Run `--live` at
 manifest creation to exercise local producers and recheck the source closure.
 Q25as records the modeled packet exits, loan and phase refusals, and the
 proof-erasure check. Q25at records the supported frontend verdict and the
-authored validator's bounded source-core projection, including the byte-derived
-header, length and checksum decisions. The two entries identify whether their Rocq
-checks ran. Whole-frontend correspondence through parsing and erasure remains due.
+authored validator's bounded source-core projection. It records the two framing
+extent comparisons and the disjointness call, then the byte-derived header,
+length and checksum decisions. The framing proof uses the abstract represented
+spans and relates successful framing to disjoint backing bytes. The two entries
+identify whether their Rocq checks ran. Whole-frontend correspondence through
+parsing and erasure remains due.
 Q25ba's live producer entry records its inventory of prerequisites and pending
 claims. Attach a separate compiler-backed first-slice replay with
 `--packet-receipt` to bind the exact receipt and the CompCert, Sail and profile
