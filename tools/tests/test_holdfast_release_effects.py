@@ -133,6 +133,42 @@ def _omitted_export_bound_refused() -> None:
         )
 
 
+def _runtime_interface_export_bounds() -> None:
+    interface = "module Ops.API;\npublic interface IMeasure { Nat Value(in This self); }\n"
+    provider = """module Ops.Provider;
+import Ops.API as Contracts;
+public record Handle(Nat Id);
+private interface ILocal { Nat Read(in This self); }
+private impl Handle : ILocal { public Nat Read(in Handle self) => self.Id; }
+public Nat Observe(in Handle h) effects reads(h) => h.Read();
+public impl Handle : Contracts.IMeasure {
+    public definition Nat Value(in Handle self) => self.Id;
+}
+"""
+    with TemporaryDirectory(prefix="holdfast-release-impl-") as tmp:
+        workspace = Path(tmp)
+        release_effects._write_package(workspace, "api", "v1", {}, {"Ops.API": ("api.hf", interface)})
+        package = release_effects._write_package(
+            workspace, "provider", "v1", {"api": "v1"}, {"Ops.Provider": ("provider.hf", provider)},
+        )
+        lock = workspace / "provider.lock"
+        packages.lock_package(ROOT, workspace, "provider", "v1", lock)
+        report = release_effects.check_locked_release_effects(ROOT, workspace, lock, lower_modules=False)
+        ensure(report["rocq_replayed"] is True, "private-interface runtime implementation and math export failed replay")
+        for impl_visibility, member_visibility in (("public", "public"), ("private", "private")):
+            runtime = provider.replace("public impl Handle : Contracts", f"{impl_visibility} impl Handle : Contracts")
+            runtime = runtime.replace("public definition Nat Value", f"{member_visibility} Nat Value")
+            (package / "provider.hf").write_bytes(runtime.encode("utf-8"))
+            packages.lock_package(ROOT, workspace, "provider", "v1", lock)
+            with raises(HoldFastError) as missing:
+                release_effects.check_locked_release_effects(ROOT, workspace, lock, lower_modules=False, replay_rocq=False)
+            error = missing.exception
+            member_line = next(i for i, line in enumerate(runtime.splitlines(), 1) if " Nat Value(" in line)
+            ensure(error.kind == "unsupported" and error.line == member_line
+                   and "'Ops.API.IMeasure.Value' has no publishable explicit effect bound" in error.message,
+                   f"missing interface export bound was not located at its implementation: {error}")
+
+
 def _helper_refactor_and_stale_lock() -> None:
     direct = """module Transfer.API;
 public bool Copy(ref u32 input, ref u32 destination)
@@ -460,7 +496,7 @@ public record Counter(u32 Value) {
     client_src = """module Client;
 import Transfer.Left { Step as Chosen, Guard, Counter };
 
-public interface IDispose {
+private interface IDispose {
     Unit Dispose(in This value);
 }
 public record Handle(Nat Id);
@@ -670,6 +706,8 @@ def cases() -> list[Case]:
         Case("release_effects.v satisfies minimal CIC profile and theorem inventory", _host_rocq_profile_check),
         Case("Rocq ReleaseEffects proofs under minimal CIC and rocqchk", _rocq_release_effects_proofs, lane="toolchain"),
         Case("release bundle binds replayed inputs and survives refused export bounds", _omitted_export_bound_refused, lane="toolchain"),
+        Case("release bounds cover runtime implementations of exported interfaces", _runtime_interface_export_bounds,
+             lane="toolchain"),
         Case("locked helper refactor preserves opaque client and invalidates stale lock", _helper_refactor_and_stale_lock, lane="toolchain"),
         Case("write-and-restore on reads-only and widened export bound refuse", _write_restore_and_widened_bound, lane="toolchain"),
         Case("alias disambiguation, internal boundary, and unclosed helper refusals", _alias_disambiguation_and_closed_boundaries, lane="toolchain"),
