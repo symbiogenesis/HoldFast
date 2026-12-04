@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
@@ -510,6 +511,16 @@ int main(void) {
     )
     ensure(exec_report["stdout"] == expected, f"first_slice parity mismatch:\n{exec_report['stdout']!r}")
     compcert_sail = exec_report["compcert_sail"]
+    if first_slice.default_verifiedos_ccomp() is not None:
+        ensure(
+            isinstance(compcert_sail, dict)
+            and compcert_sail["available"] is True
+            and compcert_sail["exit_code"] == 0,
+            f"expected compcert_sail.available=True with default ccomp, got {compcert_sail!r}",
+        )
+        with patch.object(first_slice, "DEFAULT_CCOMP_CANDIDATES", ()):
+            no_ccomp_report = sync_lowering.verify_lowered_c(lowered, driver_c)
+        compcert_sail = no_ccomp_report["compcert_sail"]
     ensure(
         isinstance(compcert_sail, dict) and compcert_sail["available"] is False,
         "expected compcert_sail.available=False without ccomp",
