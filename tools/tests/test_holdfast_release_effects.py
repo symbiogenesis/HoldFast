@@ -677,6 +677,14 @@ def _qualify_release_effects_end_to_end() -> None:
     neighbors = cast("dict[str, str]", copy["refusals"])
     ensure("explicit effects clause" in neighbors["omitted"] and "mutates parameter 'buffer'" in neighbors["narrowed"],
            "neighboring package failed outside its intended export or write boundary")
+    development = release_effects.qualify_release_effects(ROOT, replay_rocq=False)
+    dev_copy = cast("dict[str, object]", development["copy_service"])
+    dev_witness = cast("dict[str, object]", dev_copy["call_witness"])
+    ensure(development["accepted"] is False and development["rocq_verified"] is False
+           and dev_witness["rocq_replayed"] is False, "development-only evidence qualified release effects")
+    ensure(dev_copy["source_package"] == frontend and dev_copy["export_footprints"] == exports
+           and dev_copy["refusals"] == neighbors and dev_witness["theorems"] == witness["theorems"],
+           "skipped replay lost development evidence")
 
 
 def cases() -> list[Case]:

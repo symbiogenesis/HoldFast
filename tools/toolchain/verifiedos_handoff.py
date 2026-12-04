@@ -1445,6 +1445,8 @@ def _verify_local_producers(
                 _verify_packet_core_coverage(live_check, replay_rocq=replay_rocq)
             if item == "Q25at" and live_check["accepted"] is True:
                 _verify_frontend_coverage(live_check, source_closure, replay_rocq=replay_rocq)
+            if item == "Q25em" and live_check["accepted"] and not replay_rocq:
+                raise ValueError("release effect qualification requires Rocq replay")
             if item == "Q25ba":
                 if live_check["accepted"] is not False:
                     raise ValueError("handoff manifest Q25ba live_check asserts pending packet acceptance")

@@ -997,7 +997,6 @@ def _live_checks_handoff() -> None:
             "Q25dd",
             "Q25dt",
             "Q25ek",
-            "Q25em",
             "Q25ep",
             "Q25eq",
             "Q25fd",
@@ -1010,6 +1009,16 @@ def _live_checks_handoff() -> None:
                 live is not None and live.get("ran") is True and live.get("accepted") is True,
                 f"expected live_check accepted=True for {item}, got {live!r}",
             )
+        effects_live = cast("dict[str, object]", producers["Q25em"]["live_check"])
+        ensure(effects_live["ran"] is True and effects_live["accepted"] is False, str(effects_live))
+        effects_live["accepted"] = True
+        _write_manifest(out_path, _resign(manifest))
+        _expect_refusal(
+            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path),
+            "release effect qualification requires Rocq replay",
+        )
+        effects_live["accepted"] = False
+        _write_manifest(out_path, _resign(manifest))
         core_live = cast("dict[str, object]", producers["Q25as"]["live_check"])
         frontend_live = cast("dict[str, object]", producers["Q25at"]["live_check"])
         ensure(core_live["check"] == "packet-core-model" and core_live["rocq_verified"] is False, str(core_live))

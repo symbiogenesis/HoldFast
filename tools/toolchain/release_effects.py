@@ -1223,7 +1223,7 @@ int main(void) {
     return {
         "schema": 1,
         "item": "Q25ey",
-        "accepted": True,
+        "accepted": replay_rocq,
         "rocq_verified": replay_rocq,
         "rocq": rocq_report,
         "direct_correspondence_sha256": initial_report["correspondence_sha256"],
