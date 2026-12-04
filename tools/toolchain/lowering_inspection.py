@@ -55,6 +55,7 @@ SUPPORTED_OPERATIONS: Final[frozenset[str]] = frozenset({
 _C_FUNCTION_HEADER: Final = re.compile(
     r"(?P<signature>static inline [^()]+ (?P<name>\w+)\([^()]*\))(?P<suffix>;| \{)"
 )
+_INLINE_PROOF_KEYWORD: Final = re.compile(rb"(assert|proof)\b")
 
 
 def _snapshot_digest(snapshot: Mapping[str, object], binding: Mapping[str, object]) -> str:
@@ -296,6 +297,13 @@ def _verify_snapshot_binding(
         return None, _refuse(
             "malformed-snapshot", "lowering locations disagree with bound inputs", operation=operation, binding=binding,
         )
+    if not _valid_inline_erasure(source_map, receipt, source):
+        return None, _refuse(
+            "malformed-snapshot",
+            "inline erased proof sites disagree with the source map or authored keywords",
+            operation=operation,
+            binding=binding,
+        )
     if not _valid_calls(source_map, receipt, c_lines):
         return None, _refuse(
             "malformed-snapshot", "lowered calls disagree with source-map or C sites", operation=operation, binding=binding,
@@ -345,6 +353,33 @@ def _valid_locations(
             if key in {"operation_receipts", "resolved_calls", "two_phase_calls"} and not valid_c_range(site):
                 return False
     return True
+
+
+def _valid_inline_erasure(
+    source_map: Sequence[Mapping[str, object]], receipt: Mapping[str, object], source: bytes,
+) -> bool:
+    mapped: set[tuple[object, int, int]] = set()
+    for entry in source_map:
+        if entry["rule_family"] == "erased_proof":
+            start, end = cast("list[int]", entry["source_span"])
+            key = (entry["declaration"], start, end)
+            if key in mapped:
+                return False
+            mapped.add(key)
+
+    for site in cast("list[dict[str, object]]", receipt["erased_proof_sites"]):
+        kind = cast("str", site["kind"])
+        if kind in {"theorem", "lemma", "definition"}:
+            continue
+
+        start, end = cast("list[int]", site["span"])
+        key = (site["declaration"], start, end)
+        keyword = _INLINE_PROOF_KEYWORD.match(source, start, end)
+        if key not in mapped or keyword is None or keyword.end() == end or keyword[0].decode("ascii") != kind:
+            return False
+        mapped.remove(key)
+
+    return not mapped
 
 
 def _valid_calls(

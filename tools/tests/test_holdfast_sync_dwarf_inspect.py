@@ -641,6 +641,81 @@ def _retained_lowering_inspection_cli() -> None:
             ensure(status == 1 and result["code"] == "malformed-json", f"duplicate keys accepted: {result}")
 
 
+def _retained_inline_erasure() -> None:
+    authored = MULTI_FEATURE_PROOF_SOURCE
+    assertion = b"assert exact_sum == a + b;"
+    start = authored.index(assertion)
+    span = [start, start + len(assertion)]
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        source = directory / "proofs.hf"
+        c_source = directory / "proofs.c"
+        snapshot_path = directory / "proofs.json"
+        source.write_bytes(authored)
+        status, _ = _invoke_lowering_cli("lower-sync", str(source), "--output", str(c_source))
+        ensure(status == 0, "lower-sync refused the proof fixture")
+        status, exported = _invoke_lowering_cli("inspect-lowering", str(source), "--output", str(snapshot_path))
+        ensure(status == 0, "inspect-lowering refused the proof fixture")
+        args = ("inspect-lowering", str(source), "--snapshot", str(snapshot_path), "--c-source", str(c_source))
+
+        def query(operation: str, **selectors: object) -> tuple[int, dict[str, object]]:
+            return _invoke_lowering_cli(*args, "--query-json", json.dumps({"operation": operation, **selectors}))
+
+        refused_compiler = AssertionError("retained erasure query invoked a compiler stage")
+        with (
+            patch.object(parser, "cached_build", side_effect=refused_compiler),
+            patch.object(elaborate, "elaborate", side_effect=refused_compiler),
+            patch.object(sync_lowering, "lower_module", side_effect=refused_compiler),
+        ):
+            for operation, selectors in (
+                ("erased-proofs", {"declaration": "CheckedCombine", "kind": "assert"}),
+                ("source-to-c", {"source_offset": start}),
+            ):
+                status, result = query(operation, **selectors)
+                items = cast("list[dict[str, object]]", result["items"])
+                ensure(
+                    status == 0 and len(items) == 1 and items[0]["source_span"] == span
+                    and items[0]["declaration"] == "CheckedCombine"
+                    and (items[0]["c_start_line"], items[0]["c_end_line"]) == (0, 0),
+                    f"incorrect erased assertion for {operation}: {result}",
+                )
+            status, result = query("erased-proofs", declaration="LawZeroRight", kind="theorem")
+            ensure(status == 0 and result["total"] == 1, f"standalone theorem did not survive: {result}")
+
+            for change in ("missing-receipt", "missing-map", "wrong-owner", "wrong-kind", "duplicate"):
+                rebound = copy.deepcopy(exported)
+                binding = cast("dict[str, object]", rebound["binding"])
+                receipt = cast("dict[str, object]", rebound["receipt"])
+                proof_sites = cast("list[dict[str, object]]", receipt["erased_proof_sites"])
+                proof = next(site for site in proof_sites if site["span"] == span)
+                source_map = cast("list[dict[str, object]]", rebound["source_map"])
+                origin = next(entry for entry in source_map if entry["source_span"] == span)
+                match change:
+                    case "missing-receipt":
+                        proof_sites.remove(proof)
+                    case "missing-map":
+                        source_map.remove(origin)
+                    case "wrong-owner":
+                        proof["declaration"] = "NarrowAndSum"
+                    case "wrong-kind":
+                        proof["kind"] = "proof"
+                    case "duplicate":
+                        proof_sites.append(proof)
+                        source_map.append(origin)
+                cast("dict[str, object]", rebound["lowering"])["erased_proof_sites"] = proof_sites
+                for section in (rebound, binding, receipt):
+                    section["source_map_sha256"] = json_digest(source_map)
+                del binding["snapshot_sha256"]
+                binding["snapshot_sha256"] = json_digest(rebound)
+                snapshot_path.write_bytes(canonical_bytes(rebound))
+                status, result = query("erased-proofs", snapshot=binding["snapshot_sha256"])
+                ensure(
+                    status == 1 and result["code"] == "malformed-snapshot"
+                    and "erased proof" in cast("str", result["message"]),
+                    f"rehashed {change} snapshot did not reach the erasure check: {result.get('code')}",
+                )
+
+
 def _retained_source_offset_query() -> None:
     statement = b"let exact_sum = a + b;"
     assertion = b"assert exact_sum == a + b;"
@@ -1044,6 +1119,7 @@ def cases() -> list[Case]:
             lane="toolchain",
         ),
         Case("lowering-inspection-retained-cli", _retained_lowering_inspection_cli, lane="toolchain"),
+        Case("lowering-inspection-retained-inline-erasure", _retained_inline_erasure, lane="toolchain"),
         Case("lowering-inspection-retained-source-offset", _retained_source_offset_query, lane="toolchain"),
         Case("lowering-inspection-retained-calls", _retained_lowering_call_queries, lane="toolchain"),
         Case("lowering-inspection-retained-c-signatures", _retained_c_signatures, lane="toolchain"),
