@@ -544,25 +544,23 @@ def _elaborate_client_against_closure(
                 return None, parsed_name, f"client module '{parsed_name}' does not match '{client_module}'"
             target_mod = parsed_name
 
-            if target_mod in closure.sources and closure.sources[target_mod] == client_source:
+            locked_source = closure.sources.get(target_mod)
+            if locked_source is not None:
+                if locked_source != client_source:
+                    return None, target_mod, f"frozen client module '{target_mod}' has different source bytes from the lock"
                 return outputs[target_mod], target_mod, None
 
-            modules: list[tuple[bytes, object]] = []
+            modules: list[tuple[bytes, object]] = [
+                (mod_src, parser.parse_source(compiled, mod_src, surface=True))
+                for mod_src in closure.sources.values()
+            ]
+            modules.append((client_source, client_parsed))
             scopes = dict(closure.scopes)
-            replaced = False
-            for mod_name, mod_src in closure.sources.items():
-                if mod_name == target_mod:
-                    modules.append((client_source, client_parsed))
-                    replaced = True
-                else:
-                    modules.append((mod_src, parser.parse_source(compiled, mod_src, surface=True)))
-            if not replaced:
-                modules.append((client_source, client_parsed))
-                scopes[target_mod] = PackageScope(
-                    sha256_bytes(b"frozen-client-probe"),
-                    frozenset({target_mod, *closure.sources.keys()}),
-                    "math-2",
-                )
+            scopes[target_mod] = PackageScope(
+                sha256_bytes(b"frozen-client-probe"),
+                frozenset({target_mod, *closure.sources.keys()}),
+                "math-2",
+            )
             rebuilt = elaborate.elaborate_package(
                 modules,
                 scopes=scopes,
@@ -1165,7 +1163,11 @@ def compare_locked_packages(
             if c_checked is None:
                 c_client_replayed = False
                 c_client_err = c_elab_err
-                breaking_reasons.append(f"frozen client elaboration failed on candidate: {c_elab_err}")
+                locked_candidate_source = c_closure.sources.get(c_mod) if c_mod is not None else None
+                if locked_candidate_source is not None and locked_candidate_source != client_source:
+                    refusal_reasons.append(f"candidate frozen client does not match the lock: {c_elab_err}")
+                else:
+                    breaking_reasons.append(f"frozen client elaboration failed on candidate: {c_elab_err}")
             else:
                 c_opaque = sorted(_OPAQUE_RE.findall(c_checked.gallina))
                 if batch is not None:
