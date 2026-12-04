@@ -2298,6 +2298,28 @@ intentionally pending `Q25ba`) pass while `deployed_claims`,
 [Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py) ·
 [Readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
 
+On 2026-12-04 the local receipt check at HoldFast `f64137a` matched all
+752 committed source blobs in the handoff, all 26 packet, three Q35 and two
+standalone package manifest members, and all 22 previous and current HoldFast
+consumer blob pairs in the Q35 record. The independent VerifiedOS readiness
+verifier passed cross-bundle checks for the compiler, simulator and model
+configuration and recovered all six pending deployed claims. The retained
+packet replay matches `3ad4cb8` on 14 ELFs, 34 call observations and three
+protected-entry outcomes. It binds 84 first-slice proof exports, six classifier
+theorems and 19 layout and guard theorems with zero assumptions. All 25 handoff
+controls with recomputed manifest digests refuse. The standalone packet package
+has 3,248 RX bytes, exports only `holdfast_packet_checked_entry` and passes
+the scalar instruction and guard checks at three placements. The private Q35
+handoff retains 1,079 closed declarations and the 31 named canonical-term
+floating-point axioms admitted under R-06-011 and R-05-164. Hosted Q35o, Q35q,
+Q35n, Q39 and Q43 verdicts, Q35p and Q35b qualification on production support,
+M7.1 installed sentry, caller derivation and exact-image admission, and the
+HoldFast deployed proof obligations remain open.
+[VerifiedOS readiness verifier](https://github.com/symbiogenesis/VerifiedOS/blob/1118513eb489aa68ac3338191c6891f257fc6438/tools/vos/holdfast_readiness.py) ·
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/implementation/retained-evidence/holdfast-q25ba-f64137a-20261204/manifest.json) ·
+[Standalone packet package](https://github.com/symbiogenesis/VerifiedOS/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/implementation/retained-evidence/holdfast-packet-package-f64137a-20261204/manifest.json) ·
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/implementation/retained-evidence/holdfast-q35-f64137a-20261204/manifest.json)
+
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
 #### Q25ba · Accept the synchronous component at the exact-artifact endpoint
@@ -2737,6 +2759,18 @@ trial still needs the qualified compiler, authenticated installed baseline,
 qualified per-case cycles, installed per-class storage peaks and exact-image
 admission.
 [VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/7570acae3a832c38c26fc7a433f765f5107b0af2/docs/implementation/retained-evidence/holdfast-q25bb-pin-c078c2c-20261202/manifest.json) ·
+[Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
+
+At `f64137a` the local receipt check matched all 16 copy-service manifest
+members, six pinned HoldFast caller and tool inputs, and the toolchain tree.
+The retained replay reproduces nine `498127d6` preparation outputs, 16
+development ELFs and normalized traces, five native-to-target exits, and
+5,436 service RX bytes and eight public ABI offsets at both fixed placements.
+The revised adapter footprint check catches all five fault controls. The
+authenticated installed baseline and capability wiring, qualified producer
+and per-case cycles, installed per-class storage peaks and exact-image admission
+remain due before adaptation.
+[VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/implementation/retained-evidence/holdfast-q25bb-pin-f64137a-20261204/manifest.json) ·
 [Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
 
 The frozen native baseline at `498127d6` also replays locally with the bound
