@@ -456,9 +456,11 @@ On Windows mounts such as `/mnt/c`, WSL puts Python environments and bytecode,
 parser caches and compiled Rocq support on persistent native storage. Set guest
 `VOS_BUILD_ROOT` to override `/root/build`.
 
-The primary checkout uses `venv-linux` under that root. Linked worktrees with
-matching tool manifests and locks share an environment under `venvs/`. Host
-probes for the checked parser inspect the guest runtime cache directly.
+Primary and linked cross-OS checkouts with matching tool manifests and locks
+share a lock-keyed environment under `venvs/`, synced offline-first from a
+native staging copy of `pyproject.toml` and `uv.lock` (falling back to online
+sync only when a locked wheel is not yet cached). Host probes for the checked
+parser inspect the guest runtime cache directly.
 [Tool manifest](pyproject.toml) · [Lockfile](uv.lock) · [Checked parser](../docs/tooling/parser.md#executable-migration-preparation)
 
 ## Native tooling

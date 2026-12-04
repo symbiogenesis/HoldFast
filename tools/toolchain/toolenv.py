@@ -120,9 +120,8 @@ def pycache_prefix(root: Path, platform_name: str) -> Path | None:
 
 def environment_dir(root: Path, platform_name: str) -> Path:
     if platform_name == "linux" and env.filesystem(root.resolve()) in env.CROSS_OS_FILESYSTEMS:
-        lane = env.lane_of(root)
         base = env.build_root().resolve()
-        target = base / "venv-linux" if not lane else base / "venvs" / _lock_digest(root)[:16]
+        target = base / "venvs" / _lock_digest(root)[:16]
         return _require_persistent_native(root, target, "Python environment")
     return root / "out" / f"venv-{platform_name}"
 
@@ -163,6 +162,22 @@ def _environment_is_current(target: Path, token: str) -> bool:
         return False
 
 
+@contextlib.contextmanager
+def _sync_project_dir(root: Path, target: Path) -> Generator[Path]:
+    """Stage ``pyproject.toml`` and ``uv.lock`` onto native storage for cross-OS Linux syncs."""
+    if sys.platform != "win32" and env.filesystem(root.resolve()) in env.CROSS_OS_FILESYSTEMS:
+        stage = target.parent / f".{target.name}.project.{os.getpid()}"
+        stage.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copyfile(root / PROJECT, stage / "pyproject.toml")
+            shutil.copyfile(root / LOCK, stage / "uv.lock")
+            yield stage
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+        return
+    yield (root / PROJECT).parent
+
+
 def _sync_environment(root: Path, target: Path, token: str, child_env: dict[str, str]) -> int:
     uv = shutil.which("uv")
     if uv is None:
@@ -172,13 +187,22 @@ def _sync_environment(root: Path, target: Path, token: str, child_env: dict[str,
     with _sync_lock(target):
         if _environment_is_current(target, token):
             return 0
-        sync = subprocess.run(
-            [uv, "sync", "--project", str((root / PROJECT).parent), "--locked", "--exact",
-             "--no-python-downloads"],
-            env=child_env, check=False,
-        )
-        if sync.returncode != 0:
-            return sync.returncode
+        with _sync_project_dir(root, target) as project_dir:
+            base_cmd = [
+                uv, "sync", "--project", str(project_dir), "--locked", "--exact",
+                "--no-python-downloads", "--python", sys.executable,
+            ]
+            offline = subprocess.run(
+                [*base_cmd, "--offline"],
+                cwd=project_dir,
+                env=child_env,
+                capture_output=True,
+                check=False,
+            )
+            if offline.returncode != 0:
+                sync = subprocess.run(base_cmd, cwd=project_dir, env=child_env, check=False)
+                if sync.returncode != 0:
+                    return sync.returncode
         stamp = target / ".holdfast-env-token"
         pending = target / f".holdfast-env-token.{os.getpid()}"
         pending.write_text(token + "\n", encoding="utf-8", newline="\n")
