@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Behavioral tests for locked HoldFast package evidence and compatibility verdicts."""
 
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
@@ -410,6 +411,7 @@ public bool CheckPacket(in Span<byte> pkt, ref Span<byte> dst)
     dst[0] = 0u8;
     return true;
 }}
+public definition bool Flag(bool code) => code;
 """,
                 encoding="utf-8",
             )
@@ -458,6 +460,35 @@ public bool CheckPacket(in Span<byte> pkt, ref Span<byte> dst)
         dom_tight = _as_dict(tightened["domain_checks"], "domain_checks")
         ensure(dom_tight["dropped_witnesses"] == ["short-3-byte-packet"],
                f"3-byte short witness was not reported as dropped: {dom_tight}")
+
+        widened = package_evidence.compare_locked_packages(
+            ROOT, tight_dir, t_lock, base_dir, b_lock,
+            domain_witnesses=[replace(witnesses[1], module="")],
+        )
+        ensure(widened["verdict"] == "compatible-source-verified",
+               f"the legal witness for the resolved declaration failed: {widened}")
+        domain = _as_dict(widened["domain_checks"], "domain_checks")
+        evidence = _as_dict(_as_list(domain["witnesses"], "witnesses")[0], "witness")
+        ensure(evidence["baseline_module"] == evidence["candidate_module"] == "Validator", str(evidence))
+
+        unrelated = package_evidence.DomainWitness("valid-flag", "Validator", "Flag", "true")
+        uncovered = package_evidence.compare_locked_packages(
+            ROOT, tight_dir, t_lock, base_dir, b_lock, domain_witnesses=[unrelated],
+        )
+        ensure(uncovered["verdict"] == "breaking-contract-change" and uncovered["kernel_replayed"] is True,
+               f"an unrelated successful proof concealed the changed precondition: {uncovered}")
+        ensure(uncovered["breaking_reasons"] == [
+            "precondition changed on Validator.CheckPacket without domain witnesses confirming compatibility",
+        ], str(uncovered))
+
+        mislabeled = replace(unrelated, declaration="CheckPacket", call_args_hf="let _r = Validator.Flag(true);")
+        invalid = package_evidence.compare_locked_packages(
+            ROOT, tight_dir, t_lock, base_dir, b_lock, domain_witnesses=[mislabeled],
+        )
+        ensure(invalid["verdict"] == "refused-stale-or-invalid" and invalid["kernel_replayed"] is False,
+               f"a witness with a mislabeled target was accepted: {invalid}")
+        ensure(any("probe does not directly call 'Validator.CheckPacket'" in str(reason)
+                   for reason in _as_list(invalid["refusal_reasons"], "refusal_reasons")), str(invalid))
 
         vacuous = package_evidence.compare_locked_packages(
             ROOT, base_dir, b_lock, vac_dir, v_lock, domain_witnesses=witnesses,

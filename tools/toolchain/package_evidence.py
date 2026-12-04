@@ -24,6 +24,7 @@ from toolchain import (
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import CheckedElaboration, PackageScope
 from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.package_navigation import Navigation, Site
 from toolchain.parser import Json
 from toolchain.surface_syntax import strip_spans
 
@@ -512,6 +513,7 @@ def _elaborate_client_against_closure(
     *,
     client_source: bytes | None,
     client_module: str | None,
+    navigation: Navigation | None = None,
 ) -> tuple[CheckedElaboration | None, str | None, str | None]:
     """Elaborate a frozen client module against a locked closure with sealed provider bodies."""
     if client_source is None:
@@ -557,6 +559,7 @@ def _elaborate_client_against_closure(
                 scopes=scopes,
                 require_word_proofs=True,
                 output_limit=packages.MAX_GENERATED_BYTES,
+                navigation=navigation,
             )
             return rebuilt[target_mod], target_mod, None
     except (ValueError, TypeError, HoldFastError, OSError) as err:
@@ -565,16 +568,12 @@ def _elaborate_client_against_closure(
 
 def _resolve_witness_target_module(
     witness: DomainWitness,
-    closure: packages.Closure,
     outputs: dict[str, CheckedElaboration],
 ) -> tuple[str | None, str | None]:
-    if witness.module:
-        if witness.module not in closure.sources:
-            return None, f"witness '{witness.name}' targets missing module '{witness.module}'"
-        return witness.module, None
-
     matches: list[str] = []
     for mod_name, checked in outputs.items():
+        if witness.module and mod_name != witness.module:
+            continue
         tree = cast("contract_diff.Node", json.loads(checked.syntax))
         pub_decls = _public_declarations_in_ast(cast("contract_diff.Node", tree["ast"]))
         if witness.declaration in pub_decls:
@@ -582,7 +581,8 @@ def _resolve_witness_target_module(
     if len(matches) == 1:
         return matches[0], None
     if not matches:
-        return None, f"witness '{witness.name}' declaration '{witness.declaration}' not found as public export"
+        target = f"{witness.module}.{witness.declaration}" if witness.module else witness.declaration
+        return None, f"witness '{witness.name}' declaration '{target}' not found as public export"
     return None, f"witness '{witness.name}' declaration '{witness.declaration}' is ambiguous across {matches}"
 
 
@@ -616,6 +616,30 @@ def _build_witness_probe_source(witness: DomainWitness, target_mod: str, probe_m
     return text.encode("utf-8")
 
 
+def _has_witness_call(
+    checked: CheckedElaboration, navigation: Navigation, probe_mod: str, target_mod: str, declaration: str,
+) -> bool:
+    target_uses = {
+        use for use, target in navigation.references
+        if use.module == probe_mod and target.module == target_mod
+        and navigation.declarations[target].name == declaration
+    }
+    tree = cast("contract_diff.Node", json.loads(checked.syntax))
+    ast = cast("contract_diff.Node", tree["ast"])
+    probe = _public_declarations_in_ast(ast)["WitnessAdmission"]
+    body = cast("contract_diff.Node", probe["body"])
+    for statement in cast("list[contract_diff.Node]", body["statements"]):
+        call = statement.get("value")
+        if not isinstance(call, dict) or call.get("kind") != "call":
+            continue
+        callee = cast("dict[str, object]", call["callee"])
+        while callee.get("kind") in {"group", "generic_application"}:
+            callee = cast("dict[str, object]", callee["value"])
+        if isinstance(name := callee.get("name"), dict) and Site.at(probe_mod, name) in target_uses:
+            return True
+    return False
+
+
 def _evaluate_witness(
     root: Path,
     closure: packages.Closure,
@@ -625,21 +649,25 @@ def _evaluate_witness(
     index: int,
     batch: rocq_cache.BatchChecker | None,
     batch_allowed_axioms: list[str],
-) -> tuple[bool, str | None]:
-    target_mod, target_err = _resolve_witness_target_module(witness, closure, outputs)
+) -> tuple[bool, str | None, str | None]:
+    target_mod, target_err = _resolve_witness_target_module(witness, outputs)
     if target_mod is None:
-        return False, target_err
+        return False, target_err, None
     probe_mod = f"HoldFastWitnessProbe{index}"
     probe_src = _build_witness_probe_source(witness, target_mod, probe_mod)
+    navigation = Navigation()
     checked, _, err = _elaborate_client_against_closure(
         root,
         closure,
         outputs,
         client_source=probe_src,
         client_module=probe_mod,
+        navigation=navigation,
     )
     if checked is None:
-        return False, err
+        return False, err, target_mod
+    if not _has_witness_call(checked, navigation, probe_mod, target_mod, witness.declaration):
+        return False, f"probe does not directly call '{target_mod}.{witness.declaration}'", target_mod
     if batch is not None:
         replayed, _, replay_err = _replay_gallina_in_rocq(
             checked.gallina,
@@ -648,8 +676,8 @@ def _evaluate_witness(
             batch_allowed_axioms=batch_allowed_axioms,
         )
         if not replayed:
-            return False, replay_err
-    return True, None
+            return False, replay_err, target_mod
+    return True, None, target_mod
 
 
 def _detect_vacuous_domains(
@@ -1075,6 +1103,7 @@ def compare_locked_packages(
     )
     batch_allowed_axioms: list[str] = []
     witness_results: list[Object] = []
+    witnessed_requires: set[str] = set()
     dropped_witnesses: list[str] = []
     vacuous_findings: list[Object] = []
     kernel_replayed = False
@@ -1141,7 +1170,7 @@ def compare_locked_packages(
             )
 
         for idx, witness in enumerate(domain_witnesses):
-            b_ok, b_w_err = _evaluate_witness(
+            b_ok, b_w_err, b_target = _evaluate_witness(
                 root,
                 b_closure,
                 b_outputs,
@@ -1150,7 +1179,7 @@ def compare_locked_packages(
                 batch=batch,
                 batch_allowed_axioms=batch_allowed_axioms,
             )
-            c_ok, c_w_err = _evaluate_witness(
+            c_ok, c_w_err, c_target = _evaluate_witness(
                 root,
                 c_closure,
                 c_outputs,
@@ -1175,10 +1204,14 @@ def compare_locked_packages(
                 breaking_reasons.append(
                     f"negative witness '{witness.name}' was unexpectedly admitted by candidate"
                 )
+            if b_ok and c_ok and witness.expected_admitted and b_target == c_target:
+                witnessed_requires.add(f"{b_target}.{witness.declaration}")
             witness_results.append({
                 "name": witness.name,
                 "module": witness.module,
                 "declaration": witness.declaration,
+                "baseline_module": b_target,
+                "candidate_module": c_target,
                 "expected_admitted": witness.expected_admitted,
                 "baseline_admitted": b_ok,
                 "candidate_admitted": c_ok,
@@ -1197,10 +1230,10 @@ def compare_locked_packages(
         if batch is not None:
             batch.close()
 
-    # Flag changed requires when compatibility witnesses and client checks leave it unreviewed.
-    if diff_summary["requires_changes"] and not domain_witnesses and not vacuous_domain:
+    unwitnessed_requires = sorted(set(cast("list[str]", diff_summary["requires_changes"])) - witnessed_requires)
+    if unwitnessed_requires and not vacuous_domain:
         breaking_reasons.append(
-            "precondition changed on " + ", ".join(cast("list[str]", diff_summary["requires_changes"]))
+            "precondition changed on " + ", ".join(unwitnessed_requires)
             + " without domain witnesses confirming compatibility"
         )
     if diff_summary["ensures_changes"] and not client_requested:

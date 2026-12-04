@@ -66,6 +66,11 @@ such a replay reports `review-incomplete` when it finds no invalid input,
 breaking change or trust-policy violation. The verdict covers the obligations
 exercised by the replay. [Package comparison command](../../tools/README.md#commands)
 
+Each changed precondition needs an admitted caller-domain witness for its
+declaration on both sides of the comparison. The witness makes a direct call
+to the resolved public declaration, and the comparison records its module on
+each side.
+
 Exercise both kinds of change across two clients.
 
 - Keep the valid short-packet input and test two changes to the validator's
