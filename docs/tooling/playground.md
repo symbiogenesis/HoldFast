@@ -37,13 +37,15 @@ The console reduces an expression at compile time using the current editor
 contents. Save those contents with the source download in **Tools** before
 closing the page or replacing your work with a different example.
 
-## Language guides and discovery
+<a id="language-guides-and-discovery"></a>
 
-The playground links to guides for [borrow checking](../borrow-checking/index.md),
-[graded types](../graded-types/index.md), [dependent types](../dependent-types/index.md),
-and [formal verification](../formal-verification/index.md). They pair HoldFast
-source with native checks or browser exercises. `?example=<id>#playground`
-selects a catalog example and falls back to the default for unknown IDs.
+## Documentation and discovery
+
+The [Playground documentation directory](../index.html#specifications) and
+[full documentation index](../README.md) group guides and reference documents by
+subject. The guides pair HoldFast source with native checks or browser
+exercises. `?example=<id>#playground` selects a catalog example and falls back
+to the default for unknown IDs.
 
 Pages publishes tracked Markdown under `docs/` and the plan as standalone
 HTML with shared styles and source links. It preserves explicit anchors,
@@ -53,8 +55,8 @@ rewrites relative links to published routes and renders without JavaScript.
 The site builds an `index.md` copy alongside each generated HTML article.
 Both formats resolve links to the same published routes, and the HTML advertises
 its Markdown copy with `rel="alternate"`. Every HTML page points to the curated
-`llms.txt` index with `rel="describedby"`. The index groups entry points by
-language rules, guides, tooling, and project status.
+`llms.txt` index with `rel="describedby"`. The index uses the same subject
+headings and links to Markdown versions of the documents.
 [Agent index](https://symbiogenesis.github.io/HoldFast/llms.txt) ·
 [llms.txt proposal](https://llmstxt.org/)
 
