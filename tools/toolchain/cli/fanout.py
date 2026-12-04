@@ -195,8 +195,9 @@ def initialize(root: Path, args: argparse.Namespace, *, allow_dirty: bool = Fals
         if worker.resolve() == root:
             raise ValueError("integration checkout cannot be its own worker")
         _clean(worker)
+    records = worktree.registered(root) if paths else []
     lanes = [
-        asdict(fanout_retire.snapshot(root, worker, owned=owned))
+        asdict(fanout_retire.snapshot(root, worker, owned=owned, _records=records))
         for owned, selected in ((True, args.worktree), (False, args.host_worktree))
         for worker in selected
     ]
@@ -366,22 +367,26 @@ def finish(root: Path, state: Batch, path: Path, args: argparse.Namespace) -> bo
     if not retiring:
         integrate(root, state, path)
     validated = state.get("validated_revision")
-    if retiring and not args.path and not args.message and validated == _git(root, "rev-parse", "HEAD"):
+    head = _git(root, "rev-parse", "HEAD")
+    if retiring and not args.path and not args.message and validated == head:
         _clean(root)
+        revision = head
     else:
         _prepare(root, args.path, args.message)
-    revision = _git(root, "rev-parse", "HEAD")
+        revision = _git(root, "rev-parse", "HEAD")
     state["changed_paths"] = _changed_paths(root, state["base"], revision)
     if validated != revision:
         _validate(root, state)
         _settled(root, state, revision)
         state["validated_revision"] = revision
-    _settled(root, state, revision)
+    else:
+        _settled(root, state, revision)
     state["revision"] = revision
     state["status"] = "retiring"
     _save(path, state)
-    for raw in state["lanes"]:
-        _settled(root, state, revision)
+    for index, raw in enumerate(state["lanes"]):
+        if index > 0:
+            _settled(root, state, revision)
         lane = fanout_retire.validate_record(raw)
         if lane.path not in state["retired"]:
             state["retired"][lane.path] = fanout_retire.retire(
@@ -391,7 +396,8 @@ def finish(root: Path, state: Batch, path: Path, args: argparse.Namespace) -> bo
                 path.parent / "retained",
             )
             _save(path, state)
-    _settled(root, state, revision)
+    if state["lanes"]:
+        _settled(root, state, revision)
     state["status"] = "complete"
     _save(path, state)
     return True
