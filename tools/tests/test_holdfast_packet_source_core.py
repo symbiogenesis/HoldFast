@@ -5,12 +5,12 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     HoldFastError,
-    elaborate,
     first_slice,
     packet_source_core,
     parser,
@@ -160,7 +160,10 @@ def _extract_authored_core_case() -> None:
     ensure(effects["WritePacket8"]["writes"] == ["pkt"], f"unexpected WritePacket8 effects: {effects['WritePacket8']!r}")
 
     loans = cast("list[dict[str, object]]", report["loan_disposal_summary"])
-    ensure(len(loans) == 5, f"expected 5 exit loan entries, got {len(loans)}")
+    ensure(
+        [(loan["span"], loan["outcome"]) for loan in loans] == [(exit_["span"], exit_["outcome"]) for exit_ in exits],
+        f"loan observations differ from source exits: {loans!r}",
+    )
     ensure(all(entry["local_loans_closed"] is True for entry in loans), f"unclosed loans: {loans!r}")
     ensure(
         all(entry["observed_inputs"] == [] for entry in loans if entry["outcome"] == "Err"),
@@ -189,6 +192,13 @@ def _qualify_packet_source_core_case() -> None:
     ensure(
         rocq.get("binding_theorems") == list(packet_source_core.PACKET_AUTHORED_BINDING_THEOREMS),
         f"unexpected binding theorem list: {rocq.get('binding_theorems')!r}",
+    )
+    generated = cast("dict[str, object]", packet_source_core.qualify_packet_source_core(ROOT, replay_rocq=False)["rocq"])
+    binding_digest = rocq["binding_sha256"]
+    ensure(isinstance(binding_digest, str) and len(binding_digest) == 64, f"invalid binding digest: {binding_digest!r}")
+    ensure(
+        generated["rocq_verified"] is False and generated["binding_sha256"] == binding_digest,
+        f"binding digest or replay status differs in generation mode: {generated!r}",
     )
 
     pure_neighbor = cast("dict[str, object]", report["pure_inline_proof_neighbor"])
@@ -243,27 +253,12 @@ def _negative_controls_direct_case() -> None:
     raw = parser.read_source(ROOT / packet_source_core.EXAMPLE_RELPATH)
     with parser.cached_build(ROOT) as compiled:
         parsed = parser.parse_source(compiled, raw, surface=True)
-    checked = elaborate.elaborate(raw, parsed)
+    checked = first_slice._elaborate_packet(raw, parsed)
     observations: list[dict[str, object]] = []
     lowered_c, _ = first_slice.lower_to_c(raw, parsed, checked=checked, observations=observations)
 
     def with_syntax(mutated_parsed: Mapping[str, object]) -> CheckedElaboration:
-        return CheckedElaboration(
-            module=checked.module,
-            gallina=checked.gallina,
-            source_sha256=checked.source_sha256,
-            syntax=CheckedElaboration.encode_syntax(mutated_parsed),
-            contextual_literal_types=checked.contextual_literal_types,
-            call_declarations=checked.call_declarations,
-            recursive_declarations=checked.recursive_declarations,
-            constructor_suggestions=checked.constructor_suggestions,
-            semantic_lints=checked.semantic_lints,
-            empty_caller_domains=checked.empty_caller_domains,
-            integer_operations=checked.integer_operations,
-            runtime=checked.runtime,
-            borrow_origins=checked.borrow_origins,
-            proof_unit=checked.proof_unit,
-        )
+        return replace(checked, syntax=CheckedElaboration.encode_syntax(mutated_parsed))
 
     # 1. swapped_error_precedence
     swapped = copy.deepcopy(dict(parsed))
@@ -327,11 +322,26 @@ def _negative_controls_direct_case() -> None:
         packet_source_core._extract_core_from_artifacts(raw, parsed, checked, lowered_c, div_obs)
     ensure("diverged lowered C guard site" in str(exc6.exception), f"unexpected message: {exc6.exception}")
 
+    origins = next(item for item in checked.borrow_origins if item.callable == "PrepareAndValidatePacket")
+    *errors, success = origins.paths
+    start, end = success.span
+    variants = (
+        ("missing return observations", ()),
+        ("changed return span", (replace(origins, paths=(*errors, replace(success, span=(start + 1, end)))),)),
+        ("changed return outcome", (replace(origins, paths=(*errors, replace(success, outcome="Err"))),)),
+        ("changed return root", (replace(origins, paths=(*errors, replace(success, observed_inputs=("pkt",)))),)),
+    )
+    for name, changed_origins in variants:
+        candidate = replace(checked, borrow_origins=changed_origins)
+        with raises(ValueError, msg=f"{name} must be refused") as exc:
+            packet_source_core._extract_core_from_artifacts(raw, parsed, candidate, lowered_c, observations)
+        ensure("differ from the checked return origins" in str(exc.exception), f"unexpected {name} message: {exc.exception}")
+
 
 def cases() -> list[Case]:
     return [
         Case("Q25at PacketAuthoredCore Rocq proofs (0 axioms under rocqchk)", _rocq_core_proofs_case, lane="toolchain"),
         Case("Q25at extract_authored_packet_core on examples/first_slice.hf", _extract_authored_core_case, lane="toolchain"),
         Case("Q25at qualify_packet_source_core end-to-end with PacketAuthoredBinding", _qualify_packet_source_core_case, lane="toolchain"),
-        Case("Q25at packet source core 6 negative refusal controls", _negative_controls_direct_case, lane="toolchain"),
+        Case("Q25at packet source core negative refusal controls", _negative_controls_direct_case, lane="toolchain"),
     ]
