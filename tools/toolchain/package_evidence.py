@@ -685,8 +685,7 @@ def _evaluate_witness(
     )
     if probe.parsed is None:
         return None, err, target_mod
-    tree = cast("contract_diff.Node", probe.parsed)
-    sites = _witness_call_sites(tree, probe.navigation, probe_mod, target_mod, witness.declaration)
+    sites = _witness_call_sites(probe.parsed, probe.navigation, probe_mod, target_mod, witness.declaration)
     if checked is None:
         rejected = (
             probe.error is not None
@@ -1229,19 +1228,19 @@ def compare_locked_packages(
                 refusal_reasons.append(
                     f"expected legal baseline witness '{witness.name}' was rejected: {b_w_err}"
                 )
-            elif not witness.expected_admitted and b_ok is False and c_ok:
+            elif not witness.expected_admitted and b_ok is False and c_ok is True:
                 risk_flags.add("negative-witness-admitted")
                 breaking_reasons.append(
                     f"negative witness '{witness.name}' was unexpectedly admitted by candidate"
                 )
-            if not witness.expected_admitted and b_ok:
+            if not witness.expected_admitted and b_ok is True:
                 refusal_reasons.append(
                     f"negative witness '{witness.name}' was unexpectedly admitted by baseline"
                 )
             for side, admitted, error in (("baseline", b_ok, b_w_err), ("candidate", c_ok, c_w_err)):
                 if admitted is None:
                     refusal_reasons.append(f"{side} witness '{witness.name}' could not be evaluated: {error}")
-            if b_ok and c_ok and witness.expected_admitted and b_target == c_target:
+            if b_ok is True and c_ok is True and witness.expected_admitted and b_target == c_target:
                 witnessed_requires.add(f"{b_target}.{witness.declaration}")
             witness_results.append({
                 "name": witness.name,

@@ -269,7 +269,7 @@ int main(void) {
 
 
 def _text_builder_interpolation_rollback() -> None:
-    source = b'''module TextRollback;
+    source = b"""module TextRollback;
 
 public TextBuilder<9> Start()
 {
@@ -282,11 +282,11 @@ public Unit Append(ref TextBuilder<9> tb, bool value)
     tb.Write($"B{value}\\0\\u{E9}");
     return ();
 }
-'''
+"""
     parsed, checked = _parse_and_elaborate(source)
     lowered = sync_lowering.lower_module(source, parsed, checked=checked)
 
-    driver_c = r'''
+    driver_c = r"""
 #include <stdio.h>
 #include <string.h>
 int main(void) {
@@ -307,7 +307,7 @@ int main(void) {
            memcmp(overflow.bytes, before.bytes, sizeof overflow.bytes) == 0);
     return 0;
 }
-'''
+"""
     result = sync_lowering.verify_lowered_c(lowered, driver_c)
     expected = "initial 1 1 1\nexact 1 9 1\noverflow 0 1 1 1\n"
     ensure(result["stdout"] == expected, f"TextBuilder mismatch: {result['stdout']!r}")
