@@ -57,7 +57,8 @@ class SitePaths:
             route = _document_route(source)
             if route is not None:
                 self.page_routes[source] = route
-                destinations = (route + "index.html", route + "index.md")
+                # The root already has a hand-authored HTML homepage.
+                destinations = (route + "index.html", route + "index.md") if route else ("index.md",)
             elif source.startswith("docs/") and source not in {"docs/sitemap.xml", COMMON_STYLESHEET}:
                 output = source.removeprefix("docs/")
                 self.asset_paths[source] = output

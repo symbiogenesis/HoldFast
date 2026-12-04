@@ -149,7 +149,7 @@ def _pages() -> dict[str, _Page]:
 def _expected_routes() -> set[str]:
     routes = {"", "documentation/", "plan/"}
     for name in read_index(_ROOT).indexed:
-        if not name.startswith("docs/") or not name.endswith(".md") or name == "docs/README.md":
+        if not name.startswith("docs/") or not name.endswith(".md") or name in {"docs/README.md", "docs/index.md"}:
             continue
         path = PurePosixPath(name).relative_to("docs")
         if path.name in {"README.md", "index.md"}:
@@ -314,13 +314,14 @@ def _agent_discovery() -> None:
            and any(token.type == "blockquote_open" for token in index_tokens),
            "llms.txt must have a title, summary, and sections")
     index_links = _markdown_links(index_tokens)
-    ensure({_SITE + path for path in ("documentation/index.md", "language/reference/index.md", "plan/index.md")}
-           <= index_links, "llms.txt must link directly to Markdown for documentation, language rules, and project status")
+    index_paths = ("index.md", "documentation/index.md", "language/reference/index.md", "plan/index.md")
+    ensure({_SITE + path for path in index_paths} <= index_links,
+           "llms.txt must link directly to Markdown for the Playground, documentation, language rules, and project status")
     _check_links(index_url, index_links)
 
-    expected = {route + "index.md" for route in _expected_routes() if route}
+    expected = {route + "index.md" for route in _expected_routes()}
     ensure({path for path in files if path.endswith(".md")} == expected,
-           "every Markdown-backed article must have exactly one published Markdown file")
+           "every page must have exactly one published Markdown file")
     for route, page in pages.items():
         url = _SITE + route
         ensure([urljoin(url, link) for link in page.described_by] == [index_url],
@@ -328,7 +329,6 @@ def _agent_discovery() -> None:
         page_links = {urljoin(url, reference) for reference in page.links}
         if not route:
             ensure(index_url in page_links, "the Playground must link to llms.txt")
-            continue
         path = route + "index.md"
         markdown_url = _SITE + path
         ensure([urljoin(url, link) for link in page.markdown_alternates] == [markdown_url]
@@ -337,6 +337,13 @@ def _agent_discovery() -> None:
         ensure(asset.content_type == "text/markdown; charset=utf-8", f"{path}: wrong Markdown content type")
         tokens = parser.parse(asset.body.decode("utf-8"))
         _check_links(markdown_url, _markdown_links(tokens))
+
+    home = parser.parse(files["index.md"].body.decode("utf-8"))
+    home_links = {urljoin(_SITE + "index.md", link) for link in _markdown_links(home)}
+    ensure(_SITE + "?example=squares#playground" in home_links,
+           "the Playground overview must link to its runnable example")
+    ensure(any(token.type == "fence" and token.info == "hf" and "public const Nat Square(" in token.content
+               for token in home), "the Playground overview must include the HoldFast example source")
 
     guide_path = "borrow-checking/index.md"
     authored = parser.parse((_ROOT / "docs" / guide_path).read_text(encoding="utf-8"))

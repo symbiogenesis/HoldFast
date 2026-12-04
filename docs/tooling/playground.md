@@ -52,11 +52,14 @@ HTML with shared styles and source links. It preserves explicit anchors,
 rewrites relative links to published routes and renders without JavaScript.
 [Workflow](../../.github/workflows/pages.yml) · [Plan](../../PLAN.md) · [Documentation index](../README.md)
 
-The site builds an `index.md` copy alongside each generated HTML article.
-Both formats resolve links to the same published routes, and the HTML advertises
-its Markdown copy with `rel="alternate"`. Every HTML page points to the curated
-`llms.txt` index with `rel="describedby"`. The index uses the same subject
-headings and links to Markdown versions of the documents.
+The site publishes a [Markdown overview](https://symbiogenesis.github.io/HoldFast/index.md)
+for the homepage and an `index.md` copy alongside each generated HTML article.
+The overview includes a complete runnable example and explains what Browser,
+Local compiler, and Rocq replay each check. Both formats resolve links to the
+published routes. Each HTML page links to its Markdown companion and advertises
+it with `rel="alternate"`. Each page also points to the curated `llms.txt` index
+with `rel="describedby"`. The index links directly to the Playground overview
+and Markdown documentation.
 [Agent index](https://symbiogenesis.github.io/HoldFast/llms.txt) ·
 [llms.txt proposal](https://llmstxt.org/)
 
@@ -248,7 +251,8 @@ operation runs.
 
 The [published page controls](../../tools/tests/test_holdfast_playground_search.py)
 check routes, canonical URLs, the sitemap, internal links and fragments,
-code rendering, and Markdown discovery and link resolution.
+code rendering, and Markdown discovery and link resolution for the homepage
+and documentation.
 The [HTTP controls](../../tools/tests/test_holdfast_playground.py) exercise
 authentication, session isolation, real editor requests, bounded failures
 and stale-result handling. The
