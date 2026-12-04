@@ -51,6 +51,7 @@ PACKET_AUTHORED_CORE_THEOREMS: Final[tuple[str, ...]] = (
     "authored_core_framing_preserves_dst",
     "authored_core_protocol_error_scrubs_work_area",
     "authored_core_protocol_error_scrub_extent",
+    "authored_core_accepted_destination_matches_reference",
     "authored_core_accepted_returns_readonly_view",
     "authored_core_proof_erasure_preserves_semantics",
     "authored_core_loans_restored_every_exit",
@@ -71,6 +72,7 @@ PACKET_AUTHORED_CORE_THEOREMS: Final[tuple[str, ...]] = (
     "authored_checksum_reads_payload_prefix",
     "authored_checksum_reads_present_bytes",
     "authored_checksum_case_controls",
+    "authored_copy_case_controls",
 )
 
 PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
@@ -79,6 +81,7 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
     "binding_framing_preserves_dst",
     "binding_protocol_error_scrubs_work_area",
     "binding_protocol_error_scrub_extent",
+    "binding_accepted_destination_matches_reference",
     "binding_accepted_returns_readonly_view",
     "binding_loans_restored_every_exit",
     "binding_guards_all_bound",
@@ -93,6 +96,7 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
     "binding_length_guards_payload_extents",
     "binding_checksum_matches_reference",
     "binding_checksum_reads_present_bytes",
+    "binding_copy_sites_present",
 )
 
 _CANONICAL_RUNTIME_STEPS: Final[tuple[str, ...]] = (
@@ -550,7 +554,7 @@ def _extract_work_area_scrub(stmt: AstNode) -> JsonObject | None:
     return {"span": stmt["span"], "target": "dst", "offset": offset, "length": length, "fill": fill}
 
 
-def _check_payload_copy_helper(decl: AstNode) -> list[JsonObject]:
+def _check_payload_copy_helper(decl: AstNode) -> tuple[list[JsonObject], dict[str, int]]:
     body = cast("AstNode", decl["body"])
     statements = [
         stmt for stmt in cast("list[AstNode]", body["statements"])
@@ -571,7 +575,12 @@ def _check_payload_copy_helper(decl: AstNode) -> list[JsonObject]:
         if _expression_shape(value) != shape:
             raise ValueError(f"CopyPacketToDst {operation} differs from the classifier")
         sites.append({"operation": operation, "span": value["span"]})
-    return sites
+    destination_args = cast("list[object]", _unwrap_group(dst["value"])["arguments"])
+    packet_args = cast("list[object]", _unwrap_group(pkt["value"])["arguments"])
+    return sites, {
+        "destination_offset": cast("int", _expression_shape(destination_args[0])),
+        "packet_offset": cast("int", _expression_shape(packet_args[0])),
+    }
 
 
 def _check_checksum_helper(decl: AstNode) -> tuple[list[JsonObject], dict[str, int]]:
@@ -687,7 +696,9 @@ def _extract_length_check(
     }
 
 
-def _extract_pipeline_and_exits(pavp_decl: AstNode, *, runtime: RuntimeTyping | None = None) -> PacketPipeline:
+def _extract_pipeline_and_exits(
+    pavp_decl: AstNode, *, runtime: RuntimeTyping | None = None,
+) -> tuple[PacketPipeline, list[list[int]]]:
     body = pavp_decl.get("body")
     if not isinstance(body, dict) or body.get("kind") != "block":
         raise ValueError("PrepareAndValidatePacket missing block body")
@@ -697,7 +708,7 @@ def _extract_pipeline_and_exits(pavp_decl: AstNode, *, runtime: RuntimeTyping | 
     return_paths: list[JsonObject] = []
     scrub_calls: list[JsonObject] = []
     copy_sites: list[JsonObject] = []
-    header_write_count = 0
+    header_writes: list[list[int]] = []
     predicate_inputs: dict[str, AstNode] = {}
     framing_sites: list[JsonObject] = []
     framing_program: dict[str, int] = {}
@@ -795,19 +806,25 @@ def _extract_pipeline_and_exits(pavp_decl: AstNode, *, runtime: RuntimeTyping | 
             scrub_calls.append(scrub)
             raw_steps.append({"step": "StepScrubWorkArea", "span": stmt.get("span")})
         elif skind == "assignment":
+            header_write_count = len(header_writes)
+            target = _expression_shape(stmt["target"])
+            value = _expression_shape(stmt["value"])
             if (
                 not return_paths or return_paths[-1]["exit"] != "ChecksumRejected"
                 or header_write_count >= len(_EXPECTED_HEADER_VALUES) or copy_seen
                 or _node_text(stmt["operator"]) != "="
-                or _expression_shape(stmt["target"]) != ("index", "dst", header_write_count)
-                or _expression_shape(stmt["value"]) != _EXPECTED_HEADER_VALUES[header_write_count]
+                or target != ("index", "dst", header_write_count)
+                or value != _EXPECTED_HEADER_VALUES[header_write_count]
+                or value not in predicate_inputs
             ):
                 raise ValueError("packet header write differs from the ordered success-path copy")
-            copy_sites.append({"operation": "header write", "index": header_write_count, "span": stmt["span"]})
-            header_write_count += 1
+            destination_index = cast("int", _expression_shape(_unwrap_group(stmt["target"])["index"]))
+            source_index = cast("int", _expression_shape(predicate_inputs[cast("str", value)]["index"]))
+            header_writes.append([destination_index, source_index])
+            copy_sites.append({"operation": "header write", "index": destination_index, "span": stmt["span"]})
         elif skind == "expression_statement":
             if (
-                copy_seen or header_write_count != len(_EXPECTED_HEADER_VALUES)
+                copy_seen or len(header_writes) != len(_EXPECTED_HEADER_VALUES)
                 or _expression_shape(stmt["value"]) != _EXPECTED_COPY_CALL
             ):
                 raise ValueError("packet payload copy call differs from the success-path copy")
@@ -875,7 +892,7 @@ def _extract_pipeline_and_exits(pavp_decl: AstNode, *, runtime: RuntimeTyping | 
         "header_program": header_program,
         "length_sites": length_sites,
         "length_program": length_program,
-    }
+    }, header_writes
 
 
 def _collect_usize_addition_sites(
@@ -986,8 +1003,9 @@ def _extract_core_from_artifacts(
     if before_proj != after_proj:
         raise ValueError("proof-erased runtime AST projection differs from original runtime statements")
 
-    pipeline = _extract_pipeline_and_exits(pavp_decl, runtime=checked.runtime)
-    pipeline["copy_sites"].extend(_check_payload_copy_helper(decls["CopyPacketToDst"]))
+    pipeline, header_writes = _extract_pipeline_and_exits(pavp_decl, runtime=checked.runtime)
+    helper_sites, copy_offsets = _check_payload_copy_helper(decls["CopyPacketToDst"])
+    pipeline["copy_sites"].extend(helper_sites)
     checksum_sites, checksum_program = _check_checksum_helper(decls["ComputePacketChecksum"])
     effects_by_fn, loan_summary = _extract_effects_and_loans(decls, checked, pipeline["return_paths"])
     guard_sites = _collect_usize_addition_sites(decls, checked, observations, lowered_c)
@@ -1003,6 +1021,7 @@ def _extract_core_from_artifacts(
         "module": checked.module,
         "source_package": source_package,
         **pipeline,
+        "copy_program": {"header_writes": header_writes, **copy_offsets},
         "erased_runtime_steps": [
             s["step"] for s in pipeline["steps"] if s["step"] not in {"InlineAssert", "InlineProofBlock"}
         ],
@@ -1060,6 +1079,8 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
             step_terms.append("StepCheckLength extracted_length")
         elif sname == "StepCheckChecksum":
             step_terms.append("StepCheckChecksum extracted_checksum")
+        elif sname == "StepCopyPayload":
+            step_terms.append("StepCopyPayload extracted_copy")
         else:
             step_terms.append(sname)
 
@@ -1085,6 +1106,9 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
     header = cast("dict[str, int]", core_report["header_program"])
     length = cast("dict[str, int]", core_report["length_program"])
     checksum = cast("dict[str, int]", core_report["checksum_program"])
+    copy_program = cast("JsonObject", core_report["copy_program"])
+    header_writes = cast("list[list[int]]", copy_program["header_writes"])
+    copy_spans = [cast("list[int]", site["span"]) for site in cast("list[JsonObject]", core_report["copy_sites"])]
 
     steps_list = "[\n  " + ";\n  ".join(step_terms) + "\n]"
     proofs_list = "[]" if not proof_terms else "[" + "; ".join(proof_terms) + "]"
@@ -1123,6 +1147,13 @@ Definition extracted_length : AuthoredLength :=
 
 Definition extracted_checksum : AuthoredChecksum :=
   mkAuthoredChecksum {checksum['seed']} {checksum['start']} {checksum['limit']} {checksum['payload_offset']}.
+
+Definition extracted_copy : AuthoredCopy :=
+  mkAuthoredCopy [{'; '.join(f'({dst}, {pkt})' for dst, pkt in header_writes)}]
+    {copy_program['destination_offset']} {copy_program['packet_offset']}.
+
+Definition extracted_copy_sites : list (nat * nat) :=
+  [{'; '.join(f'({start}, {end})' for start, end in copy_spans)}].
 
 Definition extracted_steps : list AuthoredStep := {steps_list}.
 
@@ -1180,6 +1211,18 @@ Theorem binding_protocol_error_scrub_extent : forall inp before,
 Proof.
   intros inp before rejected.
   exact (authored_core_protocol_error_scrub_extent extracted_model inp before binding_erasure_canonical rejected).
+Qed.
+
+Theorem binding_accepted_destination_matches_reference : forall inp n before,
+  classifier_exit inp = ExitAccepted n ->
+  8 <= pi_dst_len inp /\\ n <= 4 /\\
+  4 + n <= pi_pkt_len inp /\\ 4 + n <= pi_dst_len inp /\\
+  forall i, destination_byte_after_execution (eval_authored_core extracted_model inp) inp before i =
+    reference_accepted_destination_byte inp n before i.
+Proof.
+  intros inp n before accepted.
+  exact (authored_core_accepted_destination_matches_reference extracted_model inp n before
+    binding_erasure_canonical accepted).
 Qed.
 
 Theorem binding_accepted_returns_readonly_view : forall inp n,
@@ -1271,6 +1314,11 @@ Theorem binding_checksum_reads_present_bytes : forall inp offset,
   In offset (checksum_read_offsets extracted_checksum (pi_raw_len inp)) ->
   offset < length (pi_packet_bytes inp).
 Proof. exact authored_checksum_reads_present_bytes. Qed.
+
+Theorem binding_copy_sites_present :
+  length extracted_copy_sites = 8 /\\
+  Forall (fun site => fst site < snd site) extracted_copy_sites.
+Proof. split; [reflexivity | repeat constructor]. Qed.
 
 End PacketAuthoredBinding.
 """
@@ -1560,6 +1608,7 @@ def _run_negative_controls(
     helper_controls = (
         ("changed_destination_slice", b"dst.Slice(4, payloadLen)", b"dst.Slice(3, payloadLen)", "destination slice"),
         ("changed_packet_slice", b"pkt.Slice(4, payloadLen)", b"pkt.Slice(4, 0)", "packet slice"),
+        ("changed_packet_slice_offset", b"pkt.Slice(4, payloadLen)", b"pkt.Slice(3, payloadLen)", "packet slice"),
         ("changed_copy_extent", b"CopyPrefix(pktPayload, payloadLen)", b"CopyPrefix(pktPayload, 0)", "payload copy"),
         ("extra_helper_write", b"payloadView.CopyPrefix(pktPayload, payloadLen);",
          b"payloadView.CopyPrefix(pktPayload, payloadLen); dst[0] = 0;", "copy the payload exactly once"),
