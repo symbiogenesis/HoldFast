@@ -231,10 +231,10 @@ public Nat Allowed(Fn(Nat n) -> Nat cb, Nat x) effects calls(cb) => Forward(cb, 
 lemma Value() ensures Named(2) == 3 proof { assert Named(2) == 3; }
 """),
         ("scalar-callback-variance", """module ScalarCallback;
-Nat Apply(Fn(Nat x) -> Nat effects(none) with { requires x <= 5; ensures result == x; } f)
-    effects none => f(5);
-Nat Identity(Nat x) requires x <= 10 ensures result == x effects none => x;
-Nat Use() effects none => Apply(Identity);
+Nat Apply(Fn(Nat x) -> Nat ~> none with { requires x <= 5; ensures result == x; } f)
+    ~> none => f(5);
+private Nat Identity(Nat x) requires x <= 10 ensures result == x => x;
+Nat Use() ~> none => Apply(Identity);
 lemma Value() ensures Use() == 5 proof { assert Use() == 5; }
 """),
         ("dependent-type-family", """module FamilyReplay;
@@ -1885,6 +1885,12 @@ lemma First() ensures At(Table, FZero<0>()) == 5 proof { assert At(Table, FZero<
             Fixture("static-effectful-function-choice", (static_effects +
                     "const Vec<Nat,1> Bad = VCons((if (true) Base else Dynamic)(), VNil<Nat>());").encode(),
                     "type", refusal_contains="empty effect footprint"),
+            Fixture("effect-arrow-callback-footprint", b"""module CallbackFootprint;
+Nat Apply(Fn(Nat x) -> Nat ~> none f) ~> none => f(5);
+Nat Identity(Nat x) ~> none => x;
+Nat Forward(Nat x) ~> calls(Identity) => Identity(x);
+Nat Wrong() ~> none => Apply(Forward);
+""", "type", refusal_contains="checked ~> none bound"),
             Fixture("static-effectful-public-helper", (static_effects +
                     "public Nat Wrapper() => Dynamic(); const Vec<Nat,1> Bad = VCons(Wrapper(), VNil<Nat>());").encode(),
                     "type", refusal_contains="empty effect footprint"),
