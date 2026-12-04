@@ -192,32 +192,38 @@ def _provenance_tracking_and_refusals() -> None:
             f"ephemeral temp executable or git -C temp was marked uncacheable: {temp_exe_holder.provenance!r}",
         )
 
-        with test_cache.record_module_provenance(repo) as temp_py_ok:
-            with tempfile.TemporaryDirectory(prefix="holdfast-temp-py-") as py_tmp:
-                temp_script = Path(py_tmp) / "helper.py"
-                temp_script.write_text("import sys\nassert sys.argv[1] == 'ok'\n", encoding="utf-8")
-                subprocess.run([sys.executable, str(temp_script), "ok"], cwd=py_tmp, check=True)
+        with (
+            test_cache.record_module_provenance(repo) as temp_py_ok,
+            tempfile.TemporaryDirectory(prefix="holdfast-temp-py-") as py_tmp,
+        ):
+            temp_script = Path(py_tmp) / "helper.py"
+            temp_script.write_text("import sys\nassert sys.argv[1] == 'ok'\n", encoding="utf-8")
+            subprocess.run([sys.executable, str(temp_script), "ok"], cwd=py_tmp, check=True)
         ensure(
             temp_py_ok.provenance is not None and not temp_py_ok.provenance.uncacheable_reasons,
             f"temp python script was marked uncacheable: {temp_py_ok.provenance!r}",
         )
 
-        with test_cache.record_module_provenance(repo) as temp_py_repo_cwd:
-            with tempfile.TemporaryDirectory(prefix="holdfast-temp-py-") as py_tmp:
-                temp_script = Path(py_tmp) / "helper.py"
-                temp_script.write_text("pass\n", encoding="utf-8")
-                subprocess.run([sys.executable, str(temp_script)], cwd=repo, check=True)
+        with (
+            test_cache.record_module_provenance(repo) as temp_py_repo_cwd,
+            tempfile.TemporaryDirectory(prefix="holdfast-temp-py-") as py_tmp,
+        ):
+            temp_script = Path(py_tmp) / "helper.py"
+            temp_script.write_text("pass\n", encoding="utf-8")
+            subprocess.run([sys.executable, str(temp_script)], cwd=repo, check=True)
         ensure(
             temp_py_repo_cwd.provenance is not None
             and "child-python-in-repo" in temp_py_repo_cwd.provenance.uncacheable_reasons,
             f"temp python script with repo cwd was not refused: {temp_py_repo_cwd.provenance!r}",
         )
 
-        with test_cache.record_module_provenance(repo) as temp_py_repo_arg:
-            with tempfile.TemporaryDirectory(prefix="holdfast-temp-py-") as py_tmp:
-                temp_script = Path(py_tmp) / "helper.py"
-                temp_script.write_text("pass\n", encoding="utf-8")
-                subprocess.run([sys.executable, str(temp_script), str(data_file)], cwd=py_tmp, check=True)
+        with (
+            test_cache.record_module_provenance(repo) as temp_py_repo_arg,
+            tempfile.TemporaryDirectory(prefix="holdfast-temp-py-") as py_tmp,
+        ):
+            temp_script = Path(py_tmp) / "helper.py"
+            temp_script.write_text("pass\n", encoding="utf-8")
+            subprocess.run([sys.executable, str(temp_script), str(data_file)], cwd=py_tmp, check=True)
         ensure(
             temp_py_repo_arg.provenance is not None
             and "child-python-reads-repo" in temp_py_repo_arg.provenance.uncacheable_reasons,
@@ -277,7 +283,6 @@ def _subprocess_classifier_and_rocq_sources() -> None:
                 str(cwd_path),
                 repo_root=repo,
                 start_cwd=repo,
-                ignored_prefixes=(),
                 temp_prefixes=(),
                 runtime_imports=runtime_imports,
                 repo_files=repo_files,
