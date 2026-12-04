@@ -17,9 +17,9 @@ from functools import partial
 from pathlib import Path
 from typing import Final, cast
 
-from toolchain import elaborate, first_slice, parser, rocq_cache, solver_ledger
+from toolchain import first_slice, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
-from toolchain.borrow_origins import ReturnOrigins
+from toolchain.borrow_origins import ResultOutcome, ReturnPath
 from toolchain.elaborate_types import CheckedElaboration, _parse_numeric_magnitude
 from toolchain.hashing import sha256_bytes
 
@@ -393,28 +393,21 @@ def _extract_effects_and_loans(
     ):
         raise ValueError(f"unexpected PrepareAndValidatePacket parameter borrows: {pavp_params!r}")
 
-    origins: ReturnOrigins | None = next(
-        (item for item in checked.borrow_origins if item.callable == "PrepareAndValidatePacket"),
-        None,
-    )
-    if origins is not None:
-        if len(origins.paths) != len(return_paths):
-            raise ValueError(
-                f"borrow_origins path count mismatch: {len(origins.paths)} vs {len(return_paths)}"
-            )
-        for origin_path, ast_path in zip(origins.paths, return_paths, strict=True):
-            if origin_path.outcome != ast_path["outcome"]:
-                raise ValueError(f"borrow_origins outcome mismatch: {origin_path} vs {ast_path}")
+    projected_returns: list[ReturnPath] = []
+    for path in return_paths:
+        start, end = cast("list[int]", path["span"])
+        outcome = cast("ResultOutcome", path["outcome"])
+        projected_returns.append(ReturnPath((start, end), outcome, ("dst",) if outcome == "Ok" else ()))
+    checked_returns = first_slice._check_packet_return_paths(checked, projected_returns)
 
     loan_summary: list[JsonObject] = []
-    for path in return_paths:
-        outcome = cast("str", path["outcome"])
-        observed_inputs = ["dst"] if outcome == "Ok" else []
+    for path, checked_return in zip(return_paths, checked_returns, strict=True):
+        outcome = checked_return.outcome
         loan_summary.append({
-            "span": path["span"],
+            "span": list(checked_return.span),
             "exit": path["exit"],
             "outcome": outcome,
-            "observed_inputs": observed_inputs,
+            "observed_inputs": list(checked_return.observed_inputs),
             "local_loans_closed": True,
             "dst_restored_on_err": outcome == "Err",
             "returned_view_region": "'dst" if outcome == "Ok" else None,
@@ -942,7 +935,7 @@ def extract_authored_packet_core(
     raw = parser.read_source(root / EXAMPLE_RELPATH) if source_bytes is None else source_bytes
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, raw, surface=True)
-    checked = elaborate.elaborate(raw, parsed)
+    checked = first_slice._elaborate_packet(raw, parsed)
     observations: list[dict[str, object]] = []
     lowered_c, _ = first_slice.lower_to_c(raw, parsed, checked=checked, observations=observations)
     return _extract_core_from_artifacts(raw, parsed, checked, lowered_c, observations)
@@ -1098,13 +1091,12 @@ End PacketAuthoredBinding.
 """
 
 
-def _replay_rocq_binding(core_report: JsonObject) -> JsonObject:
+def _replay_rocq_binding(binding_text: str) -> JsonObject:
     core_text = PACKET_AUTHORED_CORE_V.read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(core_text)
     if ledger := solver_ledger.ledger(core_text):
         raise ValueError(f"packet_authored_core.v must declare zero axioms, found {ledger}")
 
-    binding_text = _render_binding_rocq(core_report)
     solver_ledger.check_kernel_profile(binding_text)
     if ledger := solver_ledger.ledger(binding_text):
         raise ValueError(f"PacketAuthoredBinding.v must declare zero axioms, found {ledger}")
@@ -1132,7 +1124,6 @@ def _replay_rocq_binding(core_report: JsonObject) -> JsonObject:
         "axioms": list(axioms),
         "core_theorems": list(PACKET_AUTHORED_CORE_THEOREMS),
         "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
-        "binding_sha256": sha256_bytes(binding_text.encode("utf-8")),
         "compile_ms": compile_ns // 1_000_000,
         "rocqchk_ms": chk_ns // 1_000_000,
     }
@@ -1394,8 +1385,8 @@ def _verify_pure_inline_proof_neighbor(
     with parser.cached_build(root) as compiled:
         clean_parsed = parser.parse_source(compiled, source_bytes, surface=True)
         pure_parsed = parser.parse_source(compiled, pure_source, surface=True)
-    clean_checked = elaborate.elaborate(source_bytes, clean_parsed)
-    pure_checked = elaborate.elaborate(pure_source, pure_parsed)
+    clean_checked = first_slice._elaborate_packet(source_bytes, clean_parsed)
+    pure_checked = first_slice._elaborate_packet(pure_source, pure_parsed)
     clean_c, _ = first_slice.lower_to_c(source_bytes, clean_parsed, checked=clean_checked)
     pure_c, _ = first_slice.lower_to_c(pure_source, pure_parsed, checked=pure_checked)
     clean_norm = clean_c.replace(clean_checked.source_sha256, "<SRC>")
@@ -1416,11 +1407,14 @@ def _verify_pure_inline_proof_neighbor(
 
 
 def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonObject:
-    """Qualify Q25at authored packet validator core extraction, Rocq binding, and negative controls."""
+    """Qualify the authored core and identify the generated binding by its digest.
+
+    ``rocq_verified`` records whether Rocq checked that binding.
+    """
     source_bytes = parser.read_source(root / EXAMPLE_RELPATH)
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source_bytes, surface=True)
-    checked = elaborate.elaborate(source_bytes, parsed)
+    checked = first_slice._elaborate_packet(source_bytes, parsed)
     observations: list[dict[str, object]] = []
     lowered_c, _ = first_slice.lower_to_c(
         source_bytes, parsed, checked=checked, observations=observations
@@ -1434,9 +1428,10 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
         root, source_bytes, parsed, checked, lowered_c, observations
     )
 
+    binding_text = _render_binding_rocq(core_report)
     rocq_report: JsonObject
     if replay_rocq:
-        rocq_report = _replay_rocq_binding(core_report)
+        rocq_report = _replay_rocq_binding(binding_text)
     else:
         rocq_report = {
             "rocq_verified": False,
@@ -1454,7 +1449,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
         "core": core_report,
         "pure_inline_proof_neighbor": pure_neighbor,
         "negative_controls": negative_controls,
-        "rocq": rocq_report,
+        "rocq": {**rocq_report, "binding_sha256": sha256_bytes(binding_text.encode("utf-8"))},
     }
 
 
