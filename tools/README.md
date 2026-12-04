@@ -12,6 +12,8 @@ or a command for its options.
 | `python tools/run.py validate --candidate` | host / guest | Validate a committed integration candidate and retain its [landing evidence](#validation-profiles) |
 | `python tools/run.py validate --full` | host + guest | Run the complete local development qualification profile with native prerequisites required |
 | `python tools/run.py validate --static` | host / guest | Run the portable static gate used in CI |
+| `python tools/run.py worktree` | host / guest | Provision, list, and verify isolated Git worktrees under `.worktrees/` ([fan-out contract](fanout.md#provisioning-worktrees)) |
+| `python tools/run.py fanout` | host / guest | Integrate worker lanes onto local `main`, repair, run `validate --candidate`, and safely retire lanes ([fan-out contract](fanout.md#fan-out-usage)) |
 | `python tools/run.py gate` | host / guest | Run `check`, `markdown`, and `typecheck` in one verdict |
 | `python tools/run.py gate --portable` | host / guest | Run the static gate with the checks that can run without the native HoldFast parser |
 | `python tools/run.py check` | host / guest | Check [licensing](../COPYRIGHT.md#file-markings), encoding and whitespace, source-comment links, pure source and Markdown examples, JavaScript and editor assets, and plan-summary arithmetic |
@@ -398,6 +400,10 @@ The primary checkout retains the logs and a passing `candidate.json` naming
 the commit, profile, platform, commands and elapsed times under
 `out/validation/`. Fast-forward local `main` to the printed commit after all
 required environments pass. A new integration commit receives its own run.
+When using the [fan-out workflow](fanout.md), `python tools/run.py fanout complete`
+and `fanout finish` integrate worker lanes directly onto local `main`, run
+`check --fix` and `validate --candidate` on the settled commit, and retire
+batch-owned worktrees and branches only after validation succeeds.
 [Worktree and promotion rules](../AGENTS.md#git-workflow-and-worktrees)
 
 `validate --full` checks the [native prerequisites](#native-tooling) first. It adds slow tests,

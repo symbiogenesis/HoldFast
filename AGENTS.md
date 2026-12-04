@@ -51,11 +51,11 @@ Link local files, sections and declarations with
 
 ## Git workflow and worktrees
 
-- Edit in dedicated worktrees (`git worktree add .worktrees/<branch> -b <branch>`).
-- Commit each logical change separately. Review with `git status --short` and `git diff -- <path>`. Stage by path with `git add -- <path>`. Never use `git add -A`.
-- Give each landing one integration worktree. A single worker's worktree can serve this purpose. For parallel changes, merge the worker commits into the integration worktree, resolve interactions, and include current local `main` before qualification.
-- After validation, fast-forward local `main` to the exact commit printed by the candidate run using `git merge --ff-only <commit>`. If the histories diverge, integrate the new `main` and validate the resulting candidate. Remove the finished worktrees with `git worktree remove .worktrees/<branch>` and delete merged branches with `git branch -d <branch>`.
-- Validate locally. Remote `main` pushes and hosted CI dispatch require explicit user direction.
+- Provision and verify dedicated worktrees with `python tools/run.py worktree create <lane> --base HEAD` (or `worktree verify` for host-managed checkouts) under `.worktrees/`. [Fan-out contract](tools/fanout.md#provisioning-worktrees)
+- Commit each logical change separately inside the worker lane. Review with `git status --short` and `git diff -- <path>`. Stage by path with `git add -- <path>`. Never use `git add -A`.
+- Keep local `main` clean during worker authoring and integrate through `python tools/run.py fanout complete <batch> --worktree <path> ...` (using `--host-worktree` for host-managed checkouts). If conflicts or findings stop `complete`, resolve them on `main` and resume with `python tools/run.py fanout finish <batch>`. [Fan-out usage](tools/fanout.md#fan-out-usage)
+- For manual integration in a dedicated integration worktree, merge worker commits with current local `main`, run `python tools/run.py validate --candidate` in each required environment, fast-forward local `main` to the exact printed commit with `git merge --ff-only <commit>`, and remove finished worktrees and branches (`git worktree remove .worktrees/<branch>` and `git branch -d <branch>`).
+- Validate locally. Remote `main` pushes and hosted CI dispatch require explicit user direction; `fanout` never pushes or triggers hosted CI.
 
 ## Tool execution and validation
 
@@ -67,9 +67,9 @@ Use `--help` for commands and options. Read the [tool guide](tools/README.md) be
 
 For a landing:
 
-1. In each worker worktree, reproduce the change through its normal entry point and check the affected success and refusal cases. Commit each logical change and identify the native or independent qualifications its guarantees require.
-2. On the clean combined commit, run `python tools/run.py validate --candidate` once in each required environment. This runs the full default gate (`check`, `markdown`, `typecheck`) and behavioral suite. Add the applicable profile and claim-specific commands as described in the [validation profiles](tools/README.md#validation-profiles). Keep the candidate free of edits during qualification.
-3. Promote that commit as above. A fast-forward preserves the validated commit and its logs. Validate an independently shippable intermediate commit as its own candidate.
+1. In each worker worktree provisioned via `worktree create`, reproduce the change through its normal entry point and run narrow focused checks (`test --only ...`, `prepare`) for the affected success and refusal cases. Commit each logical change separately by path and leave whole-repo `check --fix` and full candidate validation to integration.
+2. From clean `main`, run `python tools/run.py fanout complete <batch> --worktree <path> ...` (passing `--full`, `--guest`, `--qualify`, `--jobs`, or `--defer` as required) to merge lanes, run `check --fix`, validate the exact settled commit via `validate --candidate`, and retire batch-owned worktrees and branches. Resume with `fanout finish <batch>` after resolving any conflicts or findings. (Manual `validate --candidate` in an integration worktree followed by `git merge --ff-only <commit>` remains available when needed.)
+3. Keep remote `main` pushes and hosted CI dispatch under explicit user direction. Validate an independently shippable intermediate commit as its own candidate.
 
 See [validation profiles](tools/README.md#validation-profiles) for broader
 local `--full` qualification and CI's `--static` profile.

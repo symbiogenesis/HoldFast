@@ -1,0 +1,124 @@
+# Fan-out completion contract
+
+`python tools/run.py worktree` provisions isolated worker checkouts under
+`.worktrees/`. `python tools/run.py fanout` integrates worker lanes onto local
+`main`, repairs derived plan summaries, validates via `validate --candidate`,
+and retires eligible lanes.
+
+## Publication and completion invariant
+
+The integrator resolves conflicts, repairs derived summaries, and completes
+local validation before retirement. The user owns remote `main` pushes and
+hosted CI dispatch. `fanout` completes locally without network access, remote
+pushes, or hosted CI calls. [Git workflow](../AGENTS.md#git-workflow-and-worktrees)
+
+## Provisioning worktrees
+
+From any checkout of the repository, provision one or more fresh worker lanes
+at an explicit committed base revision:
+
+```console
+python tools/run.py worktree create lane-a lane-b --base HEAD --json
+```
+
+Use `python3` on Linux or in WSL. Each lane gets `.worktrees/<lane>` on branch
+`work/<lane>` (override with `--branch` for a single lane), relative `.git`
+pointers across Windows and WSL, and its isolated guest build root under
+`lane-<lane>`.
+
+- `worktree list [--json]` reports the primary checkout, `.worktrees` root, and
+  all registered worktrees with their `lane` and `lane_root`.
+- `worktree verify PATH --base REV [--branch NAME] [--exact] [--json]` verifies
+  an existing registered worktree, its ancestor `.gitignore` isolation, and its
+  ancestry.
+- `--repo PATH` targets an explicit repository checkout instead of discovering
+  the current repository root.
+
+## Fan-out usage
+
+After workers commit their handoffs and stop using their lanes, start from a
+clean `main` checkout and run:
+
+```console
+python tools/run.py fanout complete batch-name --worktree <absolute-worker-path>
+```
+
+Use `complete` for the standard one-shot pass (`init`, `integrate`, `check --fix`,
+`validate --candidate`, and `retire`). If conflicts, findings, or uncommitted
+changes stop `complete`, resolve them on `main` and resume with `finish`.
+Stepped subcommands remain available when integrating incrementally:
+
+```console
+python tools/run.py fanout init batch-name --worktree <absolute-worker-path>
+python tools/run.py fanout integrate batch-name
+python tools/run.py fanout finish batch-name
+python tools/run.py fanout status batch-name
+```
+
+Repeat `--worktree` for each batch-owned lane. Use `--host-worktree` to merge a
+lane whose checkout and branch the host retains. Omit both for an
+integrator-only batch.
+
+- `--full` runs `validate --candidate --full` (which includes the WSL guest
+  suite on Windows).
+- `--guest` on Windows also runs default `validate --candidate` inside WSL after
+  host candidate validation (cannot be combined with `--full`).
+- `--qualify COMMAND` appends a quoted `tools/run.py` command to
+  `validate --candidate` (repeatable).
+- `--jobs N` overrides behavioral-test worker concurrency passed to
+  `validate --candidate`.
+- `--defer TEXT` records acceptance checks tracked outside the local batch.
+
+`integrate` uses `--no-ff` merges. Each merge subject names the lane and, when
+available, its latest unmerged non-merge commit subject. Resolve conflicts on
+`main` and complete the merge before resuming with `finish`.
+
+`finish` integrates remaining handoffs, runs `check --fix` (skipping redundant
+repair and validation when resuming an unchanged `"retiring"` batch without
+`--path`), and requires a clean tree. It then runs `validate --candidate` with
+the batch's recorded profile, `--guest`, `--jobs`, and `--qualify` arguments. A
+finding, failure, timeout, or checkout change stops retirement and preserves all
+worker worktrees and branches.
+
+To commit integrator edits through `finish` (or an integrator-only `complete`),
+start with an empty staging area and pass a checkout-relative `--path <file>`
+for each file together with `--message <message>`. `complete` refuses `--path`
+together with worker lanes so clean merges precede explicit integrator commits.
+The command prints status, diffs, new UTF-8 contents, and new binary sizes and
+SHA-256 digests, stages the named files for `check --fix`, and commits only
+those paths after repair.
+
+`status` reads `out/fanout/<batch>/state.json`, which records the local `main`
+checkout, base, validation options, lane ownership, settled revision,
+`validated_revision`, `changed_paths`, retirement receipts, and batch status. A
+completed batch at the same revision returns without rerunning validation or
+retirement; initialize a new batch for another revision.
+
+## Required behavior
+
+- Require local `main` for initialization and completion. Refuse changed
+  handoffs and dirty workers. Stop on conflicts and leave Git's merge state for
+  the integrator.
+- Never retire lanes before `validate --candidate` passes on the exact settled
+  revision.
+- Retire only explicitly batch-owned, clean, and integrated worktrees under the
+  primary checkout's `.worktrees/`. Verify resolved containment, branch
+  identity, and ancestry before non-forced removal of each checkout and branch.
+  Preserve host-managed checkouts and work with unexpected branch changes.
+- Move ignored checkout outputs into `out/fanout/<batch>/retained/` via
+  same-filesystem renames. Retain native guest outputs under
+  `<VOS_BUILD_ROOT>/fanout-retained/<batch>/<lane>/lane` only while holding
+  non-blocking `flock` locks on the lane directory and all `*.lock` files within
+  it, re-checking the lock selection before moving.
+- Record durable atomic receipts (`retirement.json` and `state.json`) so
+  interrupted validation-to-retirement or mid-retention runs resume safely
+  without duplicating work or losing outputs.
+
+## Acceptance
+
+Use real temporary Git repositories (`tools/tests/test_worktree.py`,
+`tools/tests/test_fanout_retire.py`, and `tools/tests/test_fanout.py`) to test
+provisioning, isolation, `.gitignore` enforcement, Windows-reserved-name
+refusals, one-shot `complete`, conflict preservation and resume, explicit
+`--path` staging, validation failure blocking retirement, unchanged `"retiring"`
+resume, and native guest lock-checked output retention.
