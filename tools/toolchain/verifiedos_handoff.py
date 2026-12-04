@@ -26,6 +26,8 @@ from toolchain import (
     frontend_correspondence,
     packet_bundle,
     packet_protected,
+    rocq_cache,
+    solver_ledger,
 )
 from toolchain.atomic import atomic_path, write_report
 from toolchain.corpus import committed_source_closure as _compute_source_closure
@@ -56,6 +58,18 @@ _FRONTEND_NEGATIVE_CONTROLS: Final = (
 )
 
 type ToolIdentities = dict[str, dict[str, str] | None]
+
+_RELATIONAL_IFC_THEOREMS: Final[tuple[str, ...]] = (
+    "sec_to_graded_le",
+    "sec_to_graded_join",
+    "expr_noninterference",
+    "ct_noninterference_and_leakage",
+    "typed_noninterference",
+    "ct_leakage_equiv",
+    "product_soundness",
+    "declassify_delimited_noninterference",
+    "secret_branch_breaks_ct",
+)
 
 Q25BA_DEPLOYED_CLAIMS: Final[tuple[str, ...]] = (
     "entry_descriptor_validity",
@@ -111,6 +125,13 @@ class ProducerSpec:
 
 PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
     ProducerSpec(
+        item="Q25ap",
+        module_path="tools/toolchain/packet_entry_audit.py",
+        import_name="toolchain.packet_entry_audit",
+        cli_command="python3 tools/run.py holdfast-parser audit-packet-entry",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
         item="Q25as",
         module_path="tools/toolchain/core_soundness.py",
         import_name="toolchain.core_soundness",
@@ -123,7 +144,10 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         import_name="toolchain.frontend_correspondence",
         cli_command="python3 tools/run.py holdfast-parser check-frontend-correspondence",
         default_status="local-partial-pending-external",
-        optional_sibling_paths=("tools/toolchain/elaborate.py",),
+        optional_sibling_paths=(
+            "tools/toolchain/elaborate.py",
+            "tools/toolchain/packet_source_core.py",
+        ),
     ),
     ProducerSpec(
         item="Q25au",
@@ -197,10 +221,24 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         optional_sibling_paths=("tools/toolchain/graded_lowering_erasure.py",),
     ),
     ProducerSpec(
+        item="Q25bf",
+        module_path="tools/toolchain/handler_laws.py",
+        import_name="toolchain.handler_laws",
+        cli_command="python3 tools/run.py holdfast-parser check-handlers",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
         item="Q25bg",
         module_path="tools/toolchain/extension_clients.py",
         import_name="toolchain.extension_clients",
         cli_command="python3 tools/run.py holdfast-parser check-extension-clients",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25bh",
+        module_path="tools/toolchain/mutation_laws.py",
+        import_name="toolchain.mutation_laws",
+        cli_command="python3 tools/run.py holdfast-parser check-cells",
         default_status="local-qualified-pending-external",
     ),
     ProducerSpec(
@@ -222,6 +260,27 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         module_path="tools/toolchain/extension_clients.py",
         import_name="toolchain.extension_clients",
         cli_command="python3 tools/run.py holdfast-parser check-extension-clients",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25bp",
+        module_path="tools/toolchain/assurance_presets.py",
+        import_name="toolchain.assurance_presets",
+        cli_command="python3 tools/run.py holdfast-parser check-assurance",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25bs",
+        module_path="tools/toolchain/arena_systems_trial.py",
+        import_name="toolchain.arena_systems_trial",
+        cli_command="python3 tools/run.py holdfast-parser check-arena-trial",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25bx",
+        module_path="tools/toolchain/bounded_pool.py",
+        import_name="toolchain.bounded_pool",
+        cli_command="python3 tools/run.py holdfast-parser check-pool",
         default_status="local-qualified-pending-external",
     ),
     ProducerSpec(
@@ -272,6 +331,13 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         default_status="closed",
     ),
     ProducerSpec(
+        item="Q25dd",
+        module_path="tools/toolchain/native_stage0_ir.py",
+        import_name="toolchain.native_stage0_ir",
+        cli_command="python3 tools/run.py holdfast-parser check-native-ir",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
         item="Q25dt",
         module_path="tools/toolchain/lowering_inspection.py",
         import_name="toolchain.lowering_inspection",
@@ -283,6 +349,13 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         module_path="tools/toolchain/package_evidence.py",
         import_name="toolchain.package_evidence",
         cli_command="python3 tools/run.py holdfast-parser compare-package-evidence",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25ek",
+        module_path="tools/toolchain/secret_tag_trial.py",
+        import_name="toolchain.secret_tag_trial",
+        cli_command="python3 tools/run.py holdfast-parser check-secret-tag",
         default_status="local-qualified-pending-external",
     ),
     ProducerSpec(
@@ -300,12 +373,40 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         default_status="closed",
     ),
     ProducerSpec(
+        item="Q25eq",
+        module_path="tools/toolchain/relational_ifc.py",
+        import_name="toolchain.relational_ifc",
+        cli_command="python3 tools/run.py holdfast-parser check-ifc",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
         item="Q25fd",
         module_path="tools/toolchain/elaboration_conversion_trial.py",
         import_name="toolchain.elaboration_conversion_trial",
         cli_command="python3 tools/run.py holdfast-parser check-graded-core",
         default_status="closed",
         optional_sibling_paths=("tools/toolchain/graded_core_closure.py",),
+    ),
+    ProducerSpec(
+        item="Q25fe",
+        module_path="tools/toolchain/smt_trial.py",
+        import_name="toolchain.smt_trial",
+        cli_command="python3 tools/run.py holdfast-parser smt-trial --qualify",
+        default_status="closed",
+    ),
+    ProducerSpec(
+        item="Q25fg",
+        module_path="tools/toolchain/opaque_loan_trial.py",
+        import_name="toolchain.opaque_loan_trial",
+        cli_command="python3 tools/run.py holdfast-parser check-opaque-loans",
+        default_status="local-qualified-pending-external",
+    ),
+    ProducerSpec(
+        item="Q25fp",
+        module_path="tools/toolchain/proof_harness.py",
+        import_name="toolchain.proof_harness",
+        cli_command="python3 tools/run.py holdfast-parser proof-harness --qualify",
+        default_status="closed",
     ),
 )
 
@@ -716,6 +817,153 @@ def _run_producer_live_check(
             _call_attr(module, "check_quotient_surface", root, _SAMPLE_QUOTIENT_SURFACE_HF, replay_rocq=replay_rocq),
         )
         return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
+    if spec.item == "Q25ap":
+        res = cast("dict[str, object]", _call_attr(
+            module, "audit_packet_entry", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq,
+        ))
+        raw_excl = cast("dict[str, object]", res.get("raw_entry_exclusion", {}))
+        cold = cast("dict[str, object]", res.get("cold_branch_control", {}))
+        axioms = cast("list[object]", res.get("axioms", ()))
+        accepted = bool(
+            res.get("production_admission") is False
+            and raw_excl.get("raw_binding") == "STB_LOCAL"
+            and cold.get("scanner_refused") is True
+            and (not replay_rocq or (res.get("rocq_verified") is True and axioms == []))
+        )
+        return {
+            "ran": True,
+            "accepted": accepted,
+            "ccomp_used": bool(res.get("ccomp_used")),
+            "rocq_verified": bool(res.get("rocq_verified")),
+            "sail_executed": bool(res.get("sail_executed")),
+            "siblings": sibling_results,
+        }
+    if spec.item == "Q25bf":
+        from toolchain import handler_laws
+
+        verdicts = handler_laws.HandlerAsyncChecker().run_qualification_suite()
+        accepted = bool(verdicts) and all(v.accepted for v in verdicts)
+        return {
+            "ran": True,
+            "accepted": accepted,
+            "case_count": len(verdicts),
+            "siblings": sibling_results,
+        }
+    if spec.item == "Q25bh":
+        from toolchain import mutation_laws
+
+        rep = mutation_laws.MutationCellChecker().run_qualification_suite()
+        return {
+            "ran": True,
+            "accepted": bool(rep.all_passed),
+            "case_count": len(rep.entries),
+            "siblings": sibling_results,
+        }
+    if spec.item == "Q25bp":
+        from toolchain import assurance_presets
+
+        parsed_presets = [assurance_presets.parse_policy({"preset": p}).preset for p in ("safe", "contracted", "complete")]
+        refused_unknown = False
+        try:
+            assurance_presets.parse_policy({"preset": "unknown"})
+        except ValueError:
+            refused_unknown = True
+        return {
+            "ran": True,
+            "accepted": parsed_presets == ["safe", "contracted", "complete"] and refused_unknown,
+            "presets": parsed_presets,
+            "siblings": sibling_results,
+        }
+    if spec.item == "Q25bs":
+        res = cast("dict[str, object]", _call_attr(
+            module, "qualify_arena_trial", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq,
+        ))
+        return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
+    if spec.item == "Q25bx":
+        from toolchain import bounded_pool
+
+        checker = bounded_pool.BoundedPoolChecker()
+        specs = checker.builtin_qualification_specs()
+        verdicts = checker.qualify_builtin(verify_rocq=replay_rocq)
+        accepted = len(verdicts) == len(specs) and all(
+            v.accepted == s.expected_accepted
+            and v.refusal_reason == s.expected_refusal
+            and (s.expected_owned_bytes is None or v.owned_bytes == s.expected_owned_bytes)
+            and (not replay_rocq or v.rocq_verified)
+            for s, v in zip(specs, verdicts, strict=True)
+        )
+        return {
+            "ran": True,
+            "accepted": accepted,
+            "case_count": len(verdicts),
+            "rocq_replayed": replay_rocq,
+            "siblings": sibling_results,
+        }
+    if spec.item == "Q25dd":
+        res = cast("dict[str, object]", _call_attr(module, "qualify_native_stage0_ir", root, replay_rocq=replay_rocq))
+        return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
+    if spec.item == "Q25ek":
+        res = cast("dict[str, object]", _call_attr(
+            module, "qualify_secret_tag", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq,
+        ))
+        return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
+    if spec.item == "Q25eq":
+        from toolchain import relational_ifc
+
+        ifc_checker = relational_ifc.IfcChecker()
+        contract = relational_ifc.RelationalContract(
+            name="HandoffIfcCheck",
+            var_labels={"pub": "Public", "sec": "Secret"},
+            require_constant_time=True,
+            allowed_policies=frozenset({"AuditTag"}),
+        )
+        ct_stmt = relational_ifc.IfcStmt(
+            "assign",
+            target="sec",
+            expr=relational_ifc.IfcExpr(
+                "mask_select",
+                args=(
+                    relational_ifc.IfcExpr("var", "sec"),
+                    relational_ifc.IfcExpr("var", "pub"),
+                    relational_ifc.IfcExpr("const", value=0),
+                ),
+            ),
+        )
+        ct_verdict = ifc_checker.check(contract, ct_stmt)
+        branch_stmt = relational_ifc.IfcStmt(
+            "if",
+            expr=relational_ifc.IfcExpr("var", "sec"),
+            then_branch=relational_ifc.IfcStmt("assign", target="sec", expr=relational_ifc.IfcExpr("const", value=1)),
+            else_branch=relational_ifc.IfcStmt("assign", target="sec", expr=relational_ifc.IfcExpr("const", value=2)),
+        )
+        branch_verdict = ifc_checker.check(contract, branch_stmt)
+        rocq_dir = root / "tools" / "rocq"
+        ifc_source = (rocq_dir / "relational_ifc.v").read_bytes()
+        solver_ledger.check_kernel_profile(ifc_source.decode("utf-8"))
+        zero_declared = not solver_ledger.ledger(ifc_source.decode("utf-8"))
+        rocq_ok = True
+        if replay_rocq:
+            reported_axioms, _, _ = rocq_cache.verify_gallina_units(
+                [
+                    ("graded_pure.v", (rocq_dir / "graded_pure.v").read_bytes()),
+                    ("graded_domains.v", (rocq_dir / "graded_domains.v").read_bytes()),
+                    ("relational_ifc.v", ifc_source),
+                ],
+                audit_imports=("relational_ifc",),
+                theorem_refs=[f"RelationalIFC.{name}" for name in _RELATIONAL_IFC_THEOREMS],
+                module_name="RelationalIFC",
+                audit_filename="AuditIFCHandoff.v",
+                prefix="holdfast-ifc-handoff-",
+            )
+            rocq_ok = reported_axioms == []
+        accepted = bool(
+            ct_verdict.accepted
+            and ct_verdict.constant_time
+            and not branch_verdict.accepted
+            and zero_declared
+            and rocq_ok
+        )
+        return {"ran": True, "accepted": accepted, "rocq_replayed": replay_rocq, "siblings": sibling_results}
     if spec.item == "Q25fd":
         rows = cast("list[object]", _call_attr(module, "trials", 4))
         closure_sibling = sibling_results.get("tools/toolchain/graded_core_closure.py")
@@ -728,6 +976,29 @@ def _run_producer_live_check(
             "trial_count": len(rows),
             "siblings": sibling_results,
         }
+    if spec.item == "Q25fe":
+        res = cast("dict[str, object]", _call_attr(module, "qualify_smt_trial", root, replay_rocq=replay_rocq))
+        rocq_replay = cast("dict[str, object]", res.get("rocq_replay", {}))
+        accepted = bool(
+            res.get("trial") == "Q25fe"
+            and res.get("production_admission") is False
+            and (not replay_rocq or rocq_replay.get("zero_axioms") is True)
+        )
+        return {"ran": True, "accepted": accepted, "rocq_replayed": replay_rocq, "siblings": sibling_results}
+    if spec.item == "Q25fg":
+        res = cast("dict[str, object]", _call_attr(module, "qualify_opaque_loan_trial", root, replay_rocq=replay_rocq))
+        rocq_replay = cast("dict[str, object]", res.get("rocq_replay", {}))
+        accepted = bool(
+            res.get("trial") == "Q25fg"
+            and res.get("production_admission") is False
+            and bool(res.get("decision"))
+            and rocq_replay.get("zero_axioms") is True
+            and (not replay_rocq or rocq_replay.get("replayed") is True)
+        )
+        return {"ran": True, "accepted": accepted, "rocq_replayed": replay_rocq, "siblings": sibling_results}
+    if spec.item == "Q25fp":
+        res = cast("dict[str, object]", _call_attr(module, "qualify_proof_harness", root, replay_rocq=replay_rocq))
+        return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
 
     for attr in ("qualify", "run_spec"):
         fn = getattr(module, attr, None)

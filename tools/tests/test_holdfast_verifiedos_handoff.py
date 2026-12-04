@@ -36,6 +36,7 @@ INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
 
 EXPECTED_HOLDFAST_ITEMS: tuple[str, ...] = (
+    "Q25ap",
     "Q25as",
     "Q25at",
     "Q25au",
@@ -48,21 +49,32 @@ EXPECTED_HOLDFAST_ITEMS: tuple[str, ...] = (
     "Q25bc",
     "Q25bd",
     "Q25be",
+    "Q25bf",
     "Q25bg",
+    "Q25bh",
     "Q25bi",
     "Q25bj",
     "Q25bl",
+    "Q25bp",
+    "Q25bs",
+    "Q25bx",
     "Q25cd",
     "Q25cf",
     "Q25cg",
     "Q25cq",
     "Q25cx",
     "Q25cy",
+    "Q25dd",
     "Q25dt",
     "Q25eg",
+    "Q25ek",
     "Q25em",
     "Q25ep",
+    "Q25eq",
     "Q25fd",
+    "Q25fe",
+    "Q25fg",
+    "Q25fp",
 )
 
 EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
@@ -80,6 +92,8 @@ EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
     "tools/uv.lock",
     "docs/assurance/compiler-route-contract.md",
     "tools/rocq/packet_span_layout.v",
+    "tools/rocq/packet_entry_exclusion.v",
+    "tools/rocq/packet_authored_core.v",
     "tools/rocq/copy_service_laws.v",
     "tools/rocq/runtime_primitives.v",
     "tools/rocq/runtime_ownership.v",
@@ -93,6 +107,11 @@ EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
     "tools/rocq/quotient_transfer.v",
     "tools/rocq/proof_transfer_trial.v",
     "tools/rocq/extension_clients.v",
+    "tools/rocq/secret_tag_verify.v",
+    "tools/rocq/arena_systems_trial.v",
+    "tools/rocq/opaque_loan_trial.v",
+    "tools/rocq/native_stage0_ir.v",
+    "tools/rocq/smt_reflect.v",
 )
 
 
@@ -952,6 +971,7 @@ def _live_checks_handoff() -> None:
         )
         producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
         for item in (
+            "Q25ap",
             "Q25as",
             "Q25at",
             "Q25au",
@@ -960,19 +980,30 @@ def _live_checks_handoff() -> None:
             "Q25ay",
             "Q25az",
             "Q25bb",
+            "Q25bf",
             "Q25bg",
+            "Q25bh",
             "Q25bi",
             "Q25bj",
             "Q25bl",
+            "Q25bp",
+            "Q25bs",
+            "Q25bx",
             "Q25cd",
             "Q25cg",
             "Q25cq",
             "Q25cx",
             "Q25cy",
+            "Q25dd",
             "Q25dt",
+            "Q25ek",
             "Q25em",
             "Q25ep",
+            "Q25eq",
             "Q25fd",
+            "Q25fe",
+            "Q25fg",
+            "Q25fp",
         ):
             live = cast("dict[str, object] | None", producers[item]["live_check"])
             ensure(
