@@ -252,7 +252,7 @@ receipt payload in schema 2.
 | Operation | Selector and result |
 | --- | --- |
 | `c-line-origin` | Select a one-based `c_line` and return the authored span, generated line and associated operation receipts. |
-| `source-to-c` | Filter by one-based `line`, `declaration`, or both to find C ranges and erased source sites. |
+| `source-to-c` | Filter by one-based `line`, `declaration`, zero-based UTF-8 `source_offset`, or their intersection to find C ranges and erased source sites. |
 | `erased-proofs` | List erased sites, optionally filtering by `declaration` and `kind`. |
 | `operation-receipts` | List operation receipts, optionally filtering by `declaration`, `c_symbol` or `rocq_theorem`. |
 | `resolved-calls` | List resolved statement calls to functions in the module, optionally filtering by `caller` and `callee`. |
@@ -273,6 +273,12 @@ The exported facts describe the C11/Clight lowering stage and carry the pending
 external producer identities for deployed evidence.
 [Schema](../../tools/toolchain/lowering_inspection.schema.json) ·
 [Controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+
+With `source_offset`, `source-to-c` returns the sites whose authored spans
+contain that byte position. This distinguishes statements and proofs on the
+same line. The end of each span is excluded. Unmapped positions and end of
+file give an empty result. Offsets inside a UTF-8 character or CRLF pair,
+and offsets outside the source, refuse.
 
 Call queries include the authored expression and the generated C line range.
 Resolved statement calls include the callee's authored declaration span.
