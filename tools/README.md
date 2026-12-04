@@ -266,7 +266,8 @@ Keep the source-core JSON from the second command with the packet replay. The
 VerifiedOS pin replay runs this producer and retains its projection sites,
 refusal controls and Rocq verdict as `packet-source-core.json`. Its audited
 checksum binding covers the guarded XOR calculation over the selected payload
-bytes and the comparison with the declared checksum.
+bytes and the comparison with the declared checksum. The live handoff also
+retains this audit under `local_producers.Q25at.live_check.packet_source_core`.
 
 Use the retained `holdfast-first-slice/qualification.json` under the guest
 build directory for this checkout. Keep its associated output directory and
@@ -317,8 +318,12 @@ refusals and checks the recorded Rocq unit names for the selected mode.
 For accepted frontend qualification, verification requires the committed
 example digests, contextual literal comparisons, guarded operators, proof
 erasure verdict and refusal cases. It also checks the exact Rocq theorem list
-for replay and an empty list when Rocq was skipped. Replay a retained handoff
-with the verifier at its producer revision.
+for replay and an empty list when Rocq was skipped. The verifier regenerates
+the authored packet projection, erasure and refusal controls, and the generated
+Rocq binding digest from the pinned validator. It returns the matched audit as
+`packet_source_core` and checks that its reported kernel verdict agrees with
+the producer replay mode. Run `--live` for kernel replay, or verify a retained
+handoff using the verifier at its producer revision.
 Q25ba reports the packet inventory. Verification checks its carrier-law count
 and missing deployed claims against the checkout. The separate
 `first-slice --ccomp` run supplies the compiler-backed receipt.

@@ -26,6 +26,7 @@ from toolchain import (
     frontend_correspondence,
     hashing,
     packet_protected,
+    packet_source_core,
     verifiedos_handoff,
 )
 from toolchain import compiler_diff as cd
@@ -853,12 +854,15 @@ def _frontend_coverage_binding() -> None:
         root = Path(temporary).resolve()
         output = root / "handoff.json"
         frontend = "tools/toolchain/frontend_correspondence.py"
+        source_core = "tools/toolchain/packet_source_core.py"
+        source_core_proof = "tools/rocq/packet_authored_core.v"
         examples = ("examples/first_slice.hf", "examples/copy_service.hf", "examples/word_count.hf")
-        for relative in (frontend, *examples):
+        sources = (frontend, source_core, source_core_proof, *examples)
+        for relative in sources:
             source = root / relative
             source.parent.mkdir(parents=True, exist_ok=True)
             source.write_bytes((ROOT / relative).read_bytes())
-        _pin_sources(root, "sha1", frontend, *examples)
+        _pin_sources(root, "sha1", *sources)
         example_sources = {path: file_sha256(root / path) for path in examples}
         pairs = ["width_boundaries_and_range", "first_slice_contextual_literals"]
         operators = ["%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-"]
@@ -883,10 +887,37 @@ def _frontend_coverage_binding() -> None:
             "partial_word_fixture": {"covered_operators": operators, "proof_erasure_byte_identical": True},
             "negative_controls": [{"name": name} for name in controls],
         }
-        with patch.object(frontend_correspondence, "qualify_frontend_correspondence", return_value=report):
+        core_report: dict[str, object] = {
+            "accepted": True,
+            "deployed_claims_closed": False,
+            "core": {
+                "source_package": {"source_sha256": example_sources[examples[0]]},
+                "checksum_sites": [{"role": "payload_read"}],
+            },
+            "negative_controls": [{"name": "checksum_payload_offset", "refused": True}],
+        }
+
+        def qualify_core(path: Path, *, replay_rocq: bool) -> dict[str, object]:
+            ensure(path == root, f"packet source core used the wrong checkout: {path}")
+            return {
+                **core_report,
+                "rocq": {
+                    "rocq_verified": replay_rocq,
+                    "axioms": [],
+                    "binding_sha256": "a" * 64,
+                    **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
+                },
+            }
+
+        with (
+            patch.object(frontend_correspondence, "qualify_frontend_correspondence", return_value=report),
+            patch.object(packet_source_core, "qualify_packet_source_core", side_effect=qualify_core) as qualify,
+        ):
             manifest = verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True, replay_rocq=False)
             report["rocq_verified"] = True
             replay_manifest = verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True, replay_rocq=True)
+        ensure([call.kwargs for call in qualify.call_args_list] == [{"replay_rocq": False}, {"replay_rocq": True}],
+               str(qualify.call_args_list))
         producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
         replay_producers = cast("dict[str, dict[str, object]]", replay_manifest["local_producers"])
         baseline = cast("dict[str, object]", producers["Q25at"]["live_check"])
@@ -898,9 +929,31 @@ def _frontend_coverage_binding() -> None:
             _write_manifest(output, _resign(candidate))
             return verifiedos_handoff.verify_verifiedos_handoff(root, output)
 
-        with patch.object(frontend_correspondence, "qualify_frontend_correspondence", side_effect=AssertionError):
+        with (
+            patch.object(frontend_correspondence, "qualify_frontend_correspondence", side_effect=AssertionError),
+            patch.object(packet_source_core, "qualify_packet_source_core", side_effect=qualify_core) as qualify,
+        ):
             ensure(verify(manifest, baseline)["status"] == "matched", "frontend coverage was refused")
-            ensure(verify(replay_manifest, replayed)["status"] == "matched", "replayed frontend coverage was refused")
+            replay_verdict = verify(replay_manifest, replayed)
+            ensure(replay_verdict["status"] == "matched", "replayed frontend coverage was refused")
+            bound = cast("dict[str, object]", replay_verdict["packet_source_core"])
+            audit = cast("dict[str, object]", bound["rocq"])
+            ensure(audit == {"rocq_verified": True, "axioms": [], "binding_sha256": "a" * 64}, str(audit))
+            for forged in (
+                {**bound, "deployed_claims_closed": 0},
+                {**bound, "negative_controls": []},
+                {**bound, "core": {**cast("dict[str, object]", bound["core"]), "checksum_sites": []}},
+                {**bound, "rocq": {**audit, "binding_sha256": "b" * 64}},
+                {**bound, "rocq": {**audit, "rocq_verified": False}},
+            ):
+                _expect_refusal(
+                    partial(verify, replay_manifest, {**replayed, "packet_source_core": forged}),
+                    "Q25at packet source-core coverage differs from replay",
+                )
+            omitted_source_core = {key: value for key, value in replayed.items() if key != "packet_source_core"}
+            _expect_refusal(partial(verify, replay_manifest, omitted_source_core), "omits packet source-core coverage")
+            ensure(all(call.kwargs == {"replay_rocq": False} for call in qualify.call_args_list),
+                   "handoff verification attempted a fresh kernel replay")
             for field, changed in (
                 ("example_sources", {**example_sources, examples[0]: "0" * 64}),
                 ("equivalence_pairs", pairs[1:]),
@@ -1036,6 +1089,8 @@ def _live_checks_handoff() -> None:
         )
         verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path)
         ensure(verified["status"] == "matched", f"live-check manifest verification failed: {verified!r}")
+        ensure(verified["packet_source_core"] == frontend_live["packet_source_core"],
+               "live handoff verification omitted the packet source-core evidence")
 
         for item, live in (("Q25as", core_live), ("Q25at", frontend_live)):
             live["rocq_verified"] = True
