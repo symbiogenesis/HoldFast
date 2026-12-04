@@ -53,7 +53,7 @@
     },
     {
       "name": "effect-arrow",
-      "source": "module Effects; public Nat Inspect(Fn() -> Nat ~> (Read, Write) callback) ~> reads(callback), !RawIO => 0;",
+      "source": "module Effects; public Nat Inspect(Fn() -> Nat ~> (Read, Write) callback) ~> reads(callback), !RawIO => 0;\n",
       "scopes": [
         {"text": "~>", "scope": "keyword.operator.holdfast", "tree_scope": "operator"}
       ]
