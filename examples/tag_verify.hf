@@ -3,7 +3,7 @@
 module Examples.TagVerify;
 
 public bool VerifyTag(in Span<byte> expected, in Span<byte> submitted)
-    effects reads(expected, submitted)
+    ~> reads(expected, submitted)
     requires expected.CanRead && submitted.CanRead && expected.Length == submitted.Length
 {
     var byte diff = 0u8;
@@ -20,7 +20,7 @@ public bool VerifyTag(in Span<byte> expected, in Span<byte> submitted)
 }
 
 public Unit ZeroizeTag(ref Span<byte> scratch)
-    effects writes(scratch)
+    ~> writes(scratch)
     requires scratch.CanRead && scratch.CanWrite
     ensures scratch.Base == old(scratch.Base)
     ensures scratch.Length == old(scratch.Length)

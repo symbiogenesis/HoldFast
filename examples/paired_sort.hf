@@ -2,7 +2,6 @@
 module PairedSort;
 
 private Unit SwapPairs(ref Span<byte> keys, ref Span<byte> payloads)
-    effects writes(keys, payloads)
     requires keys.CanRead && keys.CanWrite && payloads.CanRead && payloads.CanWrite
     requires keys.Disjoint(payloads)
     requires 1usize < keys.Length && 1usize < payloads.Length
@@ -23,7 +22,6 @@ private Unit SwapPairs(ref Span<byte> keys, ref Span<byte> payloads)
 }
 
 private Unit CompareAdjacent(ref Span<byte> keys, ref Span<byte> payloads, usize start)
-    effects writes(keys, payloads)
     requires keys.CanRead && keys.CanWrite && payloads.CanRead && payloads.CanWrite
     requires keys.Disjoint(payloads)
     requires start <= 1usize
@@ -40,7 +38,7 @@ private Unit CompareAdjacent(ref Span<byte> keys, ref Span<byte> payloads, usize
 }
 
 public bool Sort(ref Span<byte> keys, ref Span<byte> payloads)
-    effects writes(keys, payloads)
+    ~> writes(keys, payloads)
     requires keys.CanRead && keys.CanWrite && payloads.CanRead && payloads.CanWrite
     requires keys.Disjoint(payloads)
     ensures result == (old(keys.Length) == old(payloads.Length) && old(keys.Length) <= 3usize)

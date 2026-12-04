@@ -45,7 +45,7 @@ public Unit WritePacket8(
     byte b5,
     byte b6,
     byte b7)
-    effects writes(pkt)
+    ~> writes(pkt)
     requires pkt.CanRead && pkt.CanWrite && pkt.Length >= 8
     ensures pkt[0] == b0 && pkt[1] == b1 && pkt[2] == b2 && pkt[3] == b3
     ensures pkt[4] == b4 && pkt[5] == b5 && pkt[6] == b6 && pkt[7] == b7
@@ -201,7 +201,7 @@ public theorem LawDisjointCopyAndFrame(ref Span<byte> dst, in Span<byte> src, us
     }
 
 public Span<byte> PrepareSliceHeader(ref Span<byte> dst)
-    effects writes(dst)
+    ~> writes(dst)
     requires dst.CanRead
     requires dst.CanWrite
     requires dst.Length >= 8
@@ -322,7 +322,7 @@ private u8 ComputePacketChecksum(in Span<byte> pkt, u8 rawLen, usize payloadLen)
 public Result<ValidatedPacket<'dst>, ValidationError> PrepareAndValidatePacket<region 'dst>(
     ref<'dst> Span<byte> dst,
     in Span<byte> pkt)
-    effects writes(dst), reads(pkt)
+    ~> writes(dst), reads(pkt)
     requires dst.CanRead
     requires dst.CanWrite
     requires pkt.CanRead
