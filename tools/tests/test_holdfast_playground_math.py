@@ -1235,6 +1235,17 @@ await elementsById.get("check-authoring").dispatchEvent("click");
 if (!elementsById.get("binding-preview").textContent.includes("module Playground;")) {
   throw new Error("Style check did not produce a preview of the current source");
 }
+await tabButtons.find((tab) => tab.dataset.tab === "authoring").dispatchEvent("click");
+mockModel.setValue(mod.EXAMPLES.squares.source + "\n");
+if (elementsById.get("authoring-panel").hidden || !elementsById.get("check-authoring").disabled ||
+    !elementsById.get("problem-count").hidden) {
+  throw new Error("Editing source must keep Authoring open, clear diagnostics, and pause style actions");
+}
+await elementsById.get("compile-button").dispatchEvent("click");
+if (elementsById.get("check-authoring").disabled) {
+  throw new Error("Style actions must recover after rechecking supported source");
+}
+mockModel.setValue(mod.EXAMPLES.squares.source);
 await expectConsoleValue(indexedSquare, "49");
 
 const form = elementsById.get("evaluate-form");
@@ -1266,6 +1277,10 @@ await elementsById.get("compile-button").dispatchEvent("click");
 if (refusal.ok || markers.length !== 1 || !markers[0].message.includes(refusal.error.message)) {
   throw new Error(`Expected the full compiler diagnostic after editor synchronization: ${JSON.stringify(markers)}`);
 }
+if (elementsById.get("problems-panel").hidden || !elementsById.get("gallina-panel").hidden ||
+    !elementsById.get("download-output").disabled) {
+  throw new Error("A compiler refusal must show Problems and keep Gallina downloads unavailable");
+}
 
 let discardEdits = false;
 let discardPrompts = 0;
@@ -1284,6 +1299,9 @@ if (discardPrompts !== 2 || picker.value !== "squares" || mockModel.getValue() !
 discardEdits = true;
 elementsById.get("examples").value = "vectors";
 await elementsById.get("examples").dispatchEvent("change");
+if (elementsById.get("console-panel").hidden || elementsById.get("expression").value !== "Second()") {
+  throw new Error("Loading an example must show its Console exercise");
+}
 await expectConsoleValue("Second()", "20");
 
 elementsById.get("examples").value = "squares";

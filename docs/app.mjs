@@ -11,7 +11,7 @@ const MAX_NAT_VALUE = 10n ** 256n - 1n;
 
 export const EXAMPLES = {
   squares: {
-    summary: "Pure functions, compile-time constants, and expression bodies—try Square(7) in the Console.",
+    summary: "Start with Square(7) in the Console. Change 7 to try another natural number.",
     expression: "Square(7)",
     valueType: "Nat",
     suggestions: [
@@ -349,7 +349,7 @@ public lemma SelectedValue()
 `,
   },
   dependent: {
-    summary: "Dependent function signatures and machine-checked lemma proof blocks.",
+    summary: "A dependent function preserves vector length. Check the lemma with the local compiler and replay it in Rocq.",
     label: "Dependent functions & length proofs",
     expression: "PreservedValue()",
     valueType: "Nat",
@@ -386,8 +386,8 @@ public lemma SameValue()
         assert PreservedValue() == 42;
     }
 
-// Change length: 1 to length: 2 above to see a length mismatch.
-// Change 42 to 41 in SameValue to see a false assertion refused.
+// In Local compiler mode, change length: 1 to length: 2 to see a length mismatch.
+// Restore length: 1, then change the assertion in SameValue to compare against 41.
 `,
   },
   formatting: {
@@ -6976,7 +6976,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   }
 
   if ($("workspace-mode")) {
-    $("workspace-mode").textContent = token ? "LOCAL WORKSPACE" : "IN-BROWSER";
+    $("workspace-mode").textContent = token ? "Local compiler" : "Browser";
   }
   $("source-fallback").value = state.text;
   $("examples").value = initialName;
@@ -6999,10 +6999,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
 
   function updateEditorServiceControls() {
     const available = state.connected && state.editorServices === true;
-    const checking = state.editorServices === null;
-    $("diagnostic-source").textContent = checking ? "CHECKING" : "COMPILER";
-    $("service-notice").hidden = checking || available;
-    $("feature-notes").hidden = !available;
+    $("service-notice").hidden = !(state.connected && state.editorServices === false);
+    $("feature-notes").hidden = !available || !state.editor;
     $("format-button").disabled = !available;
     $("check-authoring").disabled = !available;
     if ($("quick-check-style")) {
@@ -7012,36 +7010,17 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("inspect-symbol").disabled = !available;
     $("show-hints").disabled = !available || !state.editor;
     $("show-semantics").disabled = !state.editor;
-    for (const name of ["inspect", "authoring"]) {
-      const tab = document.querySelector(`[data-tab="${name}"]`);
-      if (tab) {
-        tab.disabled = !available;
-        tab.title = available
-          ? ""
-          : checking
-            ? "Checking whether this service supports the current source."
-            : "Available for pure Nat and bool source.";
-      }
-    }
-    if (!available && (!$("inspect-panel").hidden || !$("authoring-panel").hidden)) {
-      selectTab("problems");
-    }
     state.editor?.updateOptions({
       inlayHints: { enabled: available && $("show-hints").checked ? "on" : "off" },
       "semanticHighlighting.enabled": Boolean(state.editor && $("show-semantics").checked),
     });
-    if (!state.editor && $("editor-notice").textContent.startsWith("Plain-text mode:")) {
-      $("editor-notice").textContent = available
-        ? "Plain-text mode: Monaco failed to load. Compile, evaluate, format, and inspect in this workspace."
-        : "Plain-text mode: Monaco failed to load. Compile and evaluate in this workspace.";
-    }
   }
 
   function invalidateServices() {
     tickets.invalidate("analysis");
     state.editorServices = null;
-    clearAuthoring("Checking whether authoring services support the current source.");
-    clearInspection("Checking whether symbol inspection supports the current source.");
+    clearAuthoring("Checking whether style tools support the current source…");
+    clearInspection("Checking whether symbol inspection supports the current source…");
     updateEditorServiceControls();
   }
 
@@ -7051,7 +7030,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("copy-output").disabled = true;
     $("download-output").disabled = true;
     $("compile-button").disabled = false;
-    $("gallina-output").textContent = "// Compile the current source to inspect its translation.";
+    $("gallina-output").textContent = "";
     $("compile-summary").textContent = message;
   }
 
@@ -7119,9 +7098,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     );
   }
 
-  function clearDiagnostics(message = "Checking the current buffer\u2026") {
-    $("problem-count").textContent = "0";
-    $("problem-count").classList.remove("has-problems");
+  function clearDiagnostics(message = "Checking the current source…", label = "Checking") {
+    $("problem-count").hidden = true;
+    $("diagnostic-source").textContent = label;
     $("diagnostics").replaceChildren(element("p", "muted-message", message));
     if (state.model && monaco) {
       monaco.editor.setModelMarkers(state.model, "holdfast", []);
@@ -7129,8 +7108,13 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   }
 
   function publishDiagnostics(diagnostics, result = null) {
+    const preview = result?.sourceStatus === "evaluation-preview";
+    const warningCount = diagnostics.filter((diagnostic) => diagnostic.severity === 2).length;
+    const errorCount = diagnostics.length - warningCount;
+    $("diagnostic-source").textContent = preview ? "Browser preview" : token ? "Local compiler" : "Browser compiler";
     $("problem-count").textContent = String(diagnostics.length);
-    $("problem-count").classList.toggle("has-problems", diagnostics.length > 0);
+    $("problem-count").hidden = diagnostics.length === 0;
+    $("problem-count").classList.toggle("has-errors", errorCount > 0);
     if (state.model && monaco) {
       monaco.editor.setModelMarkers(
         state.model,
@@ -7151,35 +7135,34 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       const clean = element(
         "div",
         "diagnostic-clean",
-        result?.sourceStatus === "evaluation-preview" ? "Browser evaluation preview." : "No error reported for the current source."
+        preview ? "Browser evaluation preview" : "Source check passed"
       );
       clean.append(
         element(
           "small",
           "",
-          result?.sourceStatus === "evaluation-preview"
+          preview
             ? (result.uncheckedClaims.length
               ? `Unchecked proof obligations for ${result.uncheckedClaims.map((claim) => claim.name).join(", ")}.`
-              : "The browser preview checks sample values.")
-            : "Use Rocq kernel replay to check emitted proofs."
+              : "Try a sample expression in the Console.")
+            : "Compile to view the generated Gallina."
         )
       );
       $("diagnostics").replaceChildren(clean);
-      activity(result?.sourceStatus === "evaluation-preview" ? "Browser evaluation preview ready" : "Current buffer checked");
+      activity(preview ? "Browser evaluation preview ready" : "Source check passed");
       return;
     }
     $("diagnostics").replaceChildren(
       ...diagnostics.map((diagnostic) => {
         const item = element("button", "diagnostic-item");
         item.type = "button";
-        const code = diagnostic.code
-          ? ` \u00b7 ${diagnostic.severity === 2 ? "warning" : "error"} ${diagnostic.code}`
-          : "";
+        const severity = diagnostic.severity === 2 ? "Warning" : "Error";
+        const code = diagnostic.code ? ` ${diagnostic.code}` : "";
         item.append(
           element(
             "span",
             "diagnostic-site",
-            `playground.hf \u00b7 ${diagnostic.range.start.line + 1}:${diagnostic.range.start.character + 1}${code}`
+            `${severity}${code} · Line ${diagnostic.range.start.line + 1}, column ${diagnostic.range.start.character + 1}`
           )
         );
         item.append(element("span", "diagnostic-message", diagnostic.message));
@@ -7193,9 +7176,10 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         return item;
       })
     );
-    activity(
-      `${diagnostics.length} problem${diagnostics.length === 1 ? "" : "s"} in current buffer`
-    );
+    const counts = [];
+    if (errorCount) counts.push(`${errorCount} error${errorCount === 1 ? "" : "s"}`);
+    if (warningCount) counts.push(`${warningCount} warning${warningCount === 1 ? "" : "s"}`);
+    activity(counts.join(", "));
   }
 
   function removedBranchFacts(goal, error, captured) {
@@ -7320,14 +7304,13 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     state.connected = false;
     state.checkedAssertions = null;
     invalidateServices();
-    clearCompilation("Connection unavailable. Compile again for current output.");
-    clearEvaluation("Connection unavailable. Evaluate again for a current result.");
-    status(error.message || "Language services disconnected.", true);
-    clearDiagnostics(
-      "Language services are disconnected. Compile and expression evaluation remain available."
-    );
-    clearAuthoring("Connection unavailable. Check style again when the service is ready.");
-    clearInspection("Language services are disconnected. Reconnect to inspect symbols.");
+    const message = error.message || "The playground connection closed. Select Reconnect to retry.";
+    clearCompilation(message);
+    clearEvaluation(message);
+    status(message, true);
+    clearDiagnostics(message, "Unavailable");
+    clearAuthoring(message);
+    clearInspection(message);
   }
 
   async function fetchCompilerGeneration() {
@@ -7343,7 +7326,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       try {
         const reportedGeneration = await fetchCompilerGeneration();
         if (connectionGeneration !== state.connectionGeneration) return;
-        if (reportedGeneration !== state.compilerGeneration) throw new Error("Compiler dependencies changed.");
+        if (reportedGeneration !== state.compilerGeneration) {
+          throw new Error("Compiler dependencies changed. Restart the local playground.");
+        }
         watchCompilerGeneration(connectionGeneration);
       } catch (error) {
         markDisconnected(error, connectionGeneration);
@@ -7361,8 +7346,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     if (connectionGeneration > 1) {
       invalidateServices();
       clearCompilation("Connection changed. Compile again for current output.");
-      clearEvaluation("Connection changed. Evaluate again for a current result.");
-      clearDiagnostics("Checking the current buffer\u2026");
+      clearEvaluation("Connection changed. Run the expression again for a current result.");
+      clearDiagnostics();
       clearAuthoring("Connection changed. Check style again for the current buffer.");
       clearInspection("Connecting to the language server\u2026");
     }
@@ -7488,9 +7473,19 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     if (typeof result.editorServices !== "boolean") {
       throw new Error("The compiler returned incomplete editor-service availability.");
     }
+    const previousServices = state.editorServices;
     state.editorServices = state.connected ? result.editorServices : null;
     updateEditorServiceControls();
     compilerDiagnostics(result, captured);
+    if (state.editorServices === false) {
+      clearAuthoring("Style checks and binding previews are available for pure Nat and bool modules.");
+      clearInspection("Symbol inspection is available for pure Nat and bool modules.");
+    } else if (state.editorServices === true && previousServices !== true) {
+      clearAuthoring("Choose Check style to see findings for the current source.");
+      if ($("inspect-panel").hidden) {
+        clearInspection("Open Inspect to load the current outline.");
+      }
+    }
     if (state.editorServices === true) {
       try {
         await enqueueLspOperation(() => synchronizeDocument(captured));
@@ -7525,18 +7520,20 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       } catch (error) {
         if (!tickets.isCurrent("analysis", ticket, captured)) return;
         invalidateServices();
-        clearDiagnostics(`Source check unavailable: ${error.message}`);
-        activity("Source check unavailable; compile or reconnect to retry");
+        const message = `Source check unavailable. ${error.message}`;
+        clearDiagnostics(message, "Unavailable");
+        clearAuthoring(message);
+        clearInspection(message);
+        activity("Source check unavailable. Select Compile to retry.");
       }
     }, delay);
   }
 
-  function clearEvaluation(message = "Evaluate an expression against the current source.") {
+  function clearEvaluation(message = "Select Run or choose a suggestion to evaluate an expression.") {
     tickets.invalidate("evaluate");
     $("evaluate-button").disabled = false;
     const emptyBox = element("div", "empty-console");
     emptyBox.append(
-      element("p", "empty-title", "No expression evaluated yet"),
       element("p", "muted-message", message)
     );
     $("console-result").replaceChildren(emptyBox);
@@ -7548,17 +7545,13 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("edited-source").hidden = text === EXAMPLES[state.exampleName].source;
     state.version++;
     invalidateServices();
-    clearCompilation("Output cleared because the source changed.");
+    clearCompilation("Source changed. Compile again to generate Gallina for this source.");
     clearEvaluation();
-    clearAuthoring("Source changed. Check style again for a current preview.");
-    clearInspection("Source changed. Refresh the outline to inspect this buffer.");
     if (state.undoSource && state.undoSource.after !== text) {
       state.undoSource = null;
       $("undo-buffer").disabled = true;
     }
-    clearDiagnostics(
-      state.connected ? "Checking the current buffer\u2026" : "Language services are not connected."
-    );
+    if (state.connected) clearDiagnostics();
     activity("Source changed");
     scheduleCheck();
   }
@@ -7926,6 +7919,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     clearEvaluation();
     if (state.text !== example.source) setSource(example.source);
     $("edited-source").hidden = true;
+    selectTab("console");
     state.editor?.setPosition({ lineNumber: 1, column: 1 });
     activity("Example loaded");
     if (scrollIntoView) {
@@ -8143,6 +8137,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   }
 
   async function loadEditor() {
+    $("editor-notice").hidden = false;
     try {
       monaco = await loadMonaco();
       registerLanguage();
@@ -8210,14 +8205,13 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       $("source-fallback").hidden = false;
       $("source-fallback").value = state.text;
       $("editor-notice").textContent =
-        "Plain-text mode: Monaco failed to load. Compile, evaluate, format, and inspect in this workspace.";
+        "Plain-text mode: the code editor could not load. You can still edit source and use the compiler.";
       $("editor-notice").hidden = false;
       updateEditorServiceControls();
     }
   }
 
   function selectTab(name) {
-    if (state.editorServices !== true && ["inspect", "authoring"].includes(name)) return;
     document.querySelectorAll("[data-tab]").forEach((button) => {
       const selected = button.dataset.tab === name;
       button.classList.toggle("active", selected);
@@ -8225,13 +8219,6 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       button.tabIndex = selected ? 0 : -1;
       $(`${button.dataset.tab}-panel`).hidden = !selected;
     });
-    const drawer = $("advanced-tabs-drawer");
-    const toggle = $("advanced-tabs-toggle");
-    if (drawer && toggle) {
-      const isAdvanced = ["inspect", "authoring"].includes(name);
-      drawer.classList.toggle("is-open", isAdvanced);
-      toggle.setAttribute("aria-expanded", String(isAdvanced));
-    }
     if (name === "inspect" && !state.outlineSnapshot) refreshOutline();
   }
 
@@ -8268,32 +8255,33 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       await acceptAnalysis(result, captured, analysisTicket);
       if (!stillCurrent()) return;
       if (!result.ok) {
-        $("compile-summary").textContent = "Compilation refused; no generated output.";
-        $("gallina-output").textContent = errorText(result.error);
-        activity("Compiler refused the source");
+        $("compile-summary").textContent = "Check Problems for the errors that prevented compilation.";
+        if (!$("gallina-panel").hidden) {
+          const moveFocus = document.activeElement?.closest?.("#gallina-panel, #gallina-tab");
+          selectTab("problems");
+          if (moveFocus) $("problems-tab").focus();
+        }
         return;
       }
       if (result.sourceStatus === "evaluation-preview") {
-        $("compile-summary").textContent = `${result.module} \u00b7 browser evaluation preview \u00b7 SHA-256 ${hash.slice(0, 12)}`;
-        const claims = result.uncheckedClaims.map((claim) => claim.name).join(", ");
-        $("gallina-output").textContent = [
-          claims && `Unchecked proof obligations for ${claims}.`,
-          "Run the local mathematical elaborator to obtain Gallina for this module.",
-        ].filter(Boolean).join("\n");
+        const guidance = "Browser preview only. Use the local compiler to generate Gallina.";
+        $("compile-summary").textContent = result.uncheckedClaims.length
+          ? `${guidance} See Problems for unchecked proof obligations.`
+          : guidance;
         activity("Browser evaluation preview ready");
         return;
       }
       state.gallina = result.gallina;
       $("gallina-output").textContent = result.gallina;
       $("compile-summary").textContent =
-        `${result.module} \u00b7 Gallina for kernel replay \u00b7 SHA-256 ${hash.slice(0, 12)}`;
+        `${result.module} · Ready for Rocq replay`;
       $("copy-output").disabled = false;
       $("download-output").disabled = false;
       activity("Gallina output ready");
     } catch (error) {
       if (!stillCurrent()) return;
       if (tickets.isCurrent("analysis", analysisTicket)) invalidateServices();
-      $("compile-summary").textContent = "Compilation unavailable; no generated output.";
+      $("compile-summary").textContent = "Compilation unavailable";
       $("gallina-output").textContent = error.message;
       activity("Compilation unavailable");
     } finally {
@@ -8306,6 +8294,11 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     const captured = captureSnapshot();
     const expression = $("expression").value;
     const valueType = $("value-type").value;
+    if (!expression.trim()) {
+      clearEvaluation("Enter an expression to evaluate.");
+      $("expression").focus();
+      return;
+    }
     const ticket = tickets.next("evaluate");
     const stillCurrent = () =>
       tickets.isCurrent("evaluate", ticket, captured) &&
@@ -8333,13 +8326,6 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       card.append(element("p", "result-expression", `\u203a ${expression}`));
       card.append(element("p", "result-value", result.ok ? result.value : errorText(result.error)));
       if (result.ok) card.append(element("div", "result-type", `: ${result.valueType}`));
-      card.append(
-        element(
-          "div",
-          "result-identity",
-          `Source SHA-256 ${hash.slice(0, 12)} \u00b7 compile-time evaluation; no kernel verdict`
-        )
-      );
       $("console-result").replaceChildren(card);
       activity(result.ok ? "Compile-time value ready" : "Compiler refused the expression");
     } catch (error) {
@@ -8405,10 +8391,10 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     sourceSelectionChanged();
   });
   $("expression").addEventListener("input", () =>
-    clearEvaluation("Expression changed. Evaluate again for a current result.")
+    clearEvaluation("Expression changed. Select Run to update the result.")
   );
   $("value-type").addEventListener("change", () =>
-    clearEvaluation("Result type changed. Evaluate again for a current result.")
+    clearEvaluation("Result type changed. Select Run to update the result.")
   );
   $("evaluate-form").addEventListener("submit", evaluate);
   $("compile-button").addEventListener("click", compile);
@@ -8481,14 +8467,6 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       activity("Clipboard unavailable; select the output to copy it");
     }
   });
-  if ($("advanced-tabs-toggle") && $("advanced-tabs-drawer")) {
-    $("advanced-tabs-toggle").addEventListener("click", () => {
-      const drawer = $("advanced-tabs-drawer");
-      const open = !drawer.classList.contains("is-open");
-      drawer.classList.toggle("is-open", open);
-      $("advanced-tabs-toggle").setAttribute("aria-expanded", String(open));
-    });
-  }
   document.querySelectorAll("[data-load-example]").forEach((button) => {
     button.addEventListener("click", () => {
       const key = button.getAttribute("data-load-example");
@@ -8506,16 +8484,21 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       }
     });
   });
-  document.addEventListener("click", (event) => {
-    const menu = $("source-advanced-menu");
-    if (menu && menu.open && !menu.contains(event.target)) {
+  for (const menu of [$("nav-more"), $("source-advanced-menu")]) {
+    if (!menu) continue;
+    document.addEventListener("click", (event) => {
+      if (menu.open && (!menu.contains(event.target) || event.target.closest?.("a"))) menu.open = false;
+    });
+    menu.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || !menu.open) return;
       menu.open = false;
-    }
-  });
-  document.querySelectorAll("[data-tab]").forEach((button) => {
+      menu.querySelector("summary").focus();
+    });
+  }
+  const tabs = [...document.querySelectorAll("[data-tab]")];
+  tabs.forEach((button) => {
     button.addEventListener("click", () => selectTab(button.dataset.tab));
     button.addEventListener("keydown", (event) => {
-      const tabs = [...document.querySelectorAll("[data-tab]")].filter((tab) => !tab.disabled);
       const index = tabs.indexOf(button);
       let next;
       if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
