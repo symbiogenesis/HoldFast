@@ -31,8 +31,8 @@ def _rocq_core_proofs_case() -> None:
         "packet_authored_core.v must declare zero axioms",
     )
     ensure(
-        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 16,
-        f"expected 16 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
+        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 20,
+        f"expected 20 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
     )
     axioms, _, _ = rocq_cache.verify_gallina_units(
         [("packet_authored_core.v", rocq_text.encode("utf-8"))],
@@ -101,6 +101,27 @@ def _extract_authored_core_case() -> None:
     ensure(
         header_program == {"magic_offset": 0, "magic_byte": 0x56, "flags_offset": 3, "flags_byte": 0x01},
         f"unexpected header program: {header_program!r}",
+    )
+
+    length_sites = cast("list[dict[str, object]]", report["length_sites"])
+    length_source = []
+    for site in length_sites:
+        start, end = cast("list[int]", site["span"])
+        length_source.append((site["operation"], source[start:end].decode("utf-8")))
+    ensure(
+        length_source == [
+            ("length byte read", "pkt[1]"),
+            ("length widening", "usize.From(rawLen)"),
+            ("payload limit", "payloadLen > 4"),
+            ("packet extent", "4 + payloadLen > pkt.Length"),
+            ("destination extent", "4 + payloadLen > dst.Length"),
+        ],
+        f"unexpected length spans: {length_source!r}",
+    )
+    length_program = report["length_program"]
+    ensure(
+        length_program == {"byte_offset": 1, "payload_limit": 4, "packet_offset": 4, "destination_offset": 4},
+        f"unexpected length program: {length_program!r}",
     )
 
     scrubs = cast("list[dict[str, object]]", report["scrub_calls"])
@@ -244,6 +265,10 @@ def _qualify_packet_source_core_case() -> None:
         "changed_flags_read_offset",
         "header_read_before_framing",
         "changed_length_predicate",
+        "changed_length_packet_offset",
+        "changed_length_destination_offset",
+        "changed_length_widening",
+        "checksum_before_length_guard",
         "changed_checksum_predicate",
         "changed_payload_input",
         "changed_slice_offset",
