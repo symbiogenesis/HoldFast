@@ -7421,7 +7421,7 @@ def _consuming_ownership_general_loans_and_closed_effects() -> None:
         scalar.function("Candidate", _NAT, (("x", _NAT),), x, contracts=tuple(promises))
         scalar.function("Run", _NAT, (), _call("Apply", _variable("Candidate")), contracts=(none,))
         if failure:
-            fragment = {"pre": "precondition", "post": "postcondition", "effects": "effects(none)", "invocation": "precondition"}
+            fragment = {"pre": "precondition", "post": "postcondition", "effects": "~> none", "invocation": "precondition"}
             _refuses(scalar, "type", fragment[failure])
         else:
             elaborate(*scalar.response())

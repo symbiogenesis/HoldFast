@@ -2757,7 +2757,7 @@ class _Elaborator(
             raise self.fail("unsupported", "contracted Fn requires one named scalar value parameter and a scalar result", node)
         if (len(effects) != 1 or effects[0]["kind"] != "type"
                 or self.name(effects[0]["name"]) != "none" or effects[0]["arguments"]):
-            raise self.fail("unsupported", "contracted Fn parameters require an explicit effects(none) bound", node)
+            raise self.fail("unsupported", "contracted Fn parameters require an explicit ~> none bound", node)
         name = self.name(parameters[0]["name"])
         if name == "result":
             raise self.fail("name", "contracted Fn reserves 'result' for its postcondition", parameters[0])
@@ -2804,7 +2804,7 @@ class _Elaborator(
                 fact = self.substitute(p, ids[0], x)
                 given_post.append(fact if result_id is None else self.substitute(fact, result_id, y))
         else:
-            raise self.fail("type", "callback must have a checked effects(none) bound", site)
+            raise self.fail("type", "callback must have a checked ~> none bound", site)
         old_facts = self.active_facts
         self.active_facts = [*old_facts, *(self.substitute(p, wanted.argument, x) for p in wanted.requires)]
         try:

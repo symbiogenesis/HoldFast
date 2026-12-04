@@ -163,9 +163,7 @@ let annotation lexbuf parenthesized =
         | ')' when parens > 0 -> angles depth (parens - 1) brackets (index + 1)
         | '[' -> angles depth parens (brackets + 1) (index + 1)
         | ']' when brackets > 0 -> angles depth parens (brackets - 1) (index + 1)
-        | '-' when index + 1 < length && at (index + 1) = '>' ->
-            angles depth parens brackets (index + 2)
-        | '=' when index + 1 < length && at (index + 1) = '>' ->
+        | ('-' | '=' | '~') when index + 1 < length && at (index + 1) = '>' ->
             angles depth parens brackets (index + 2)
         | '<' when parens = 0 && brackets = 0 -> angles (depth + 1) parens brackets (index + 1)
         | '>' when parens = 0 && brackets = 0 ->
@@ -601,6 +599,7 @@ rule token state = parse
   | "::<" {
       refuse "syntax" lexbuf "generic applications use F<T>. Group the application as (F<T>) where needed." }
   | "==>" { IMPLIES } | "<==>" { IFF } | "=>" { FATARROW } | "->" { ARROW }
+  | "~>" { if not state.surface then refuse "syntax" lexbuf "effect bounds are outside the pure prototype"; EFFECT_ARROW }
   | "==" { EQ } | "<=" { LE } | ">=" { GE } | "!=" { NE }
   | "&&" { AND } | "||" { OR } | "!" { NOT }
   | "|>" { if not state.surface then refuse "syntax" lexbuf "unexpected character"; PIPE }

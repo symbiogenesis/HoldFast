@@ -705,6 +705,17 @@ public Unit RequiresType()
     requires (type (Fn() -> bool effects(Read)))
     effects writes(Storage);
 """, ("generic_parameter", "group_type", "function_type", "constructor", "type_expression", "effects")),
+    Fixture("effect-arrow-bounds", """module EffectArrows;
+alias Empty = Fn() -> Nat ~> none;
+alias Multiple = Fn() -> Nat ~> (Read, Write);
+alias Product = Fn() -> Nat effects((Read, Write));
+alias Nested = Pair<Fn() -> Nat ~> Read, Write>;
+public Unit Copy<T>(in T src, ref T dst) requires Ready<T>
+    ~> reads(src), writes(dst), !RawIO
+{
+    let Pair<Fn() -> Nat ~> Read, Write> callbacks = source;
+}
+""", ("function_type", "tuple_type", "generic_application", "effects", "call", "unary", "let")),
     Fixture("typed-callable-values-and-scoped-loans", """// café: a callable value reuses its annotation's exact resource roles.
 module CallableValues;
 universe u;
@@ -1841,6 +1852,11 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("impl-ungrouped-callable", b"module M; impl Fn() -> Nat effects(Read) : ICallable requires Reusable(Read) {}", "syntax"),
     ("callable-incomplete-telescope", b"module M; alias F = Fn<region>() -> Nat;", "syntax"),
     ("callable-incomplete-law-block", b"module M; alias F = Fn() -> Nat with { requires Ready() };", "syntax"),
+    ("effect-arrow-empty-declaration", b"module M; Unit F() ~> ;", "syntax"),
+    ("effect-arrow-split", b"module M; Unit F() ~ > none;", "syntax"),
+    ("effect-arrow-empty-callable", b"module M; alias F = Fn() -> Nat ~> ();", "syntax"),
+    ("effect-arrow-ungrouped-comma", b"module M; alias F = Fn() -> Nat ~> Read, Write;", "syntax"),
+    ("effect-arrow-expression", b"module M; Nat F() => 1 ~> none;", "syntax"),
     ("callable-law-without-delimiter", b"module M; alias F = Fn() -> Nat with requires Ready();", "syntax"),
     ("incomplete-callable-binder", b"module M; alias F = Fn(Nat n,, ) -> Nat;", "syntax"),
     ("incomplete-callable-grade", b"module M; alias F = Fn(Nat n @) -> Nat;", "syntax"),
@@ -3435,6 +3451,28 @@ def _callable_kind_effect_roles(source: bytes, result: dict[str, Json]) -> None:
     grouped_type = _object(expression.get("type"), "precondition's grouped callable")
     if _texts(_object(grouped_type.get("type"), "precondition signature").get("effects")) != ["Read"]:
         raise ValueError("surface precondition lost the injected callable's own effects")
+
+
+def _effect_arrow_roles(source: bytes, result: dict[str, Json]) -> None:
+    tree = result.get("ast")
+    for alias, expected in (("Empty", ["none"]), ("Multiple", ["Read", "Write"]), ("Product", ["Read", "Write"])):
+        signature = _object(_named(tree, "alias", alias).get("type"), "effectful callable")
+        effects = _sequence(signature.get("effects"), "callable effects")
+        if _texts(effects) != expected:
+            raise ValueError(f"surface lost callable effects on {alias}")
+        kinds = [_object(value, "effect operand").get("kind") for value in effects]
+        if kinds != (["tuple_type"] if alias == "Product" else ["type"] * len(expected)):
+            raise ValueError("surface confused an effect list with a single tuple operand")
+    for annotation in (_named(tree, "alias", "Nested"), _named(tree, "let", "callbacks")):
+        callback, outer = _type_head(annotation.get("type"), "Pair", 2)
+        if _texts(_object(callback, "callback").get("effects")) != ["Read"]:
+            raise ValueError("surface callable consumed the enclosing type argument")
+        _type_head(outer, "Write", 0)
+    clauses = _contract_roles(_named(tree, "function", "Copy"), ["requires", "effects"])
+    _exact_span(source, clauses[0], b"requires Ready<T>")
+    _exact_span(source, clauses[1], b"~> reads(src), writes(dst), !RawIO")
+    if _texts(clauses[1].get("values")) != ["reads", "src", "writes", "dst", "!", "RawIO"]:
+        raise ValueError("surface lost an effect bound or prohibition")
 
 
 def _typed_callable_roles(source: bytes, result: dict[str, Json]) -> None:
@@ -5141,6 +5179,7 @@ _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
     "kinded-telescopes-and-associated-families": "_kinded_family_roles",
     "type-valued-dependent-matches": "_type_expression_roles",
     "callable-kinds-and-contract-effect-ownership": "_callable_kind_effect_roles",
+    "effect-arrow-bounds": "_effect_arrow_roles",
     "typed-callable-values-and-scoped-loans": "_typed_callable_roles",
     "typed-callable-expression-composition": "_typed_callable_composition_roles",
     "typed-resource-errors-remain-syntax": "_typed_resource_error_roles",
