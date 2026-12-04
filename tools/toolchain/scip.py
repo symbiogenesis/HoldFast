@@ -1,18 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """Publish and recheck a bounded SCIP projection of a locked mathematical build."""
 
-import json
 import re
 from bisect import bisect_right
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import cast
 
 from toolchain import packages, parser
 from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import file_sha256
 from toolchain.package_navigation import Navigation, Site
+from toolchain.package_navigation import (
+    has_complete_reference_coverage as _has_complete_reference_coverage,
+)
 
 SCHEMA = "b38021b65ef90cbbf6af9c829ff75192859ad9b5da05439ef154bea4ceb2bf03"
 MAX_INDEX_BYTES = 32 * 1024 * 1024
@@ -70,33 +71,6 @@ class _Document:
         for symbol in sorted(self.symbols):
             data.extend(_field(3, self.symbols[symbol]))
         return bytes(data)
-
-
-def _has_complete_reference_coverage(module: str, output: CheckedElaboration, nav: Navigation) -> bool:
-    """Total authored name-use coverage only for the explicit scalar definition fragment."""
-    # Inspect syntax for coverage only. All symbol identities come from the elaborator.
-    def supported(value: object) -> bool:
-        if isinstance(value, list):
-            return all(supported(child) for child in value)
-        if not isinstance(value, dict):
-            return True
-        node = cast("dict[str, object]", value)
-        kind = node.get("kind")
-        if kind is None:
-            return True
-        if kind not in {"surface_file", "definition", "parameter", "type", "call", "argument", "name",
-                        "expression_body", "nat", "bool", "group", "binary", "unary"}:
-            return False
-        if kind == "type" and cast("dict[str, object]", node["name"])["text"] not in {"Nat", "bool"}:
-            return False
-        if kind == "argument" and node.get("label") is not None:
-            return False
-        if kind == "name" and Site.at(module, cast("dict[str, object]", node["name"])) not in referenced:
-            return False
-        return all(supported(child) for child in node.values())
-
-    referenced = {use for use, _ in nav.references if use.module == module}
-    return supported(json.loads(output.syntax)["ast"])
 
 
 def _documents(closure: packages.Closure, outputs: dict[str, CheckedElaboration],

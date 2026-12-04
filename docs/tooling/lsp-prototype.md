@@ -257,37 +257,51 @@ identities, both wire transcripts and both editor observations.
 [Proof-hover qualifier](../../tools/toolchain/lsp_proof_clients.py) ·
 [Pinned clients](../../THIRD-PARTY.md#independent-editor-clients)
 
-## Locked mathematical package definitions
+<a id="locked-mathematical-package-definitions"></a>
+
+## Locked mathematical package navigation
 
 Run `python3 tools/run.py holdfast-lsp --package-definition WORKSPACE LOCK`
-in the native guest to resolve `textDocument/definition` in one configured
-mathematical package closure. The server uses the ordinary locked builder's
-navigation facts. It maps a resolved use to the declaration's file URI and
-half-open UTF-16 range. Imported aliases and local declarations keep their
-compiler identities even when their names agree.
+in the native guest for `textDocument/definition` and `textDocument/references`
+in one configured mathematical package closure. The server uses the ordinary
+locked builder's navigation facts and returns file URIs with half-open UTF-16
+ranges. Imported aliases and local declarations keep their compiler identities
+even when their names agree.
 [Locked package build](elaboration-prototype.md#locked-mathematical-packages)
+
+References check complete authored value-name coverage in every module of the
+closure. This covers scalar expression-bodied definitions over `Nat` and `bool`,
+positional calls and member uses through explicitly aliased imports. The query
+accepts a declaration or resolved use, and `includeDeclaration` controls whether
+the result includes the declaration. Results are sorted by module name and source
+span. Incomplete coverage and results exceeding 256 locations return
+`RequestFailed`. Positions without an authored value binding in the covered
+fragment return an empty list. Module aliases and type names are outside the
+value-reference scope. Wider syntax can still supply definition locations.
+[LSP contract](tooling-protocols.md#language-server-protocol)
 
 The worker has 15 seconds to check the lock, parser and package contents for
 each lookup. Every open member of the closure must match its locked bytes.
 A changed overlay, out-of-sync dependency, stale lock, failed build or worker
 timeout returns `RequestFailed`. An out-of-sync requested document returns
 `ContentModified`. Restore the overlay or save the changes and refresh the
-lock to resume navigation. Files outside the configured workspace and
-unresolved locations in a current closure return null. Stdio checks exercise
-dependencies, Unicode coordinates and line endings, retargeted aliases, and
-recovery after refreshing the lock.
+lock to resume navigation. Definition queries outside the configured closure
+and unresolved definition locations in a current closure return null. Reference
+queries outside the closure use the pure prototype. Stdio checks exercise
+dependencies, Unicode coordinates and line endings, same-named definitions,
+incomplete reference coverage and recovery after refreshing the lock.
 [Workspace controls](../../tools/tests/test_holdfast_lsp_workspace.py)
 
 Run `python tools/run.py holdfast-lsp --qualify-package-definition --output FILE`
 on Ubuntu 26.04 ARM64 or from its Windows host. Pinned Neovim and Emacs Eglot
-independently convert editor cursor positions and request the imported definition.
-Both receive the same UTF-16 declaration range, see the refusal after an unsaved
-edit and recover after restoring the source. The report binds the observations
-to both client identities, the advertised UTF-16 definition capability and
-each request and reply in its wire transcript. It checks that both locked
-files retain their original bytes. Controls refuse changed position encoding,
-an early overlay close, reused request IDs and a dirty reply containing a location.
-[Definition qualifier](../../tools/toolchain/lsp_workspace_clients.py)
+independently convert editor cursor positions and request the imported definition
+and its references. Both receive the same UTF-16 ranges, see refusals after an
+unsaved edit and recover after restoring the source. The report binds the observations
+to both client identities, the advertised capabilities and each request and reply
+in its wire transcript. It checks that both locked files retain their original
+bytes. Controls refuse changed position encoding, an early overlay close, reused
+request IDs, an incorrect declaration toggle and incomplete or dirty reply data.
+[Workspace qualifier](../../tools/toolchain/lsp_workspace_clients.py)
 
 ## Acceptance and remaining qualification
 
