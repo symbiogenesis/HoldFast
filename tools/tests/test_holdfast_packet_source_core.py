@@ -105,6 +105,23 @@ def _extract_authored_core_case() -> None:
         f"unexpected header and payload copy spans: {copy_source!r}",
     )
 
+    checksum_sites = cast("list[dict[str, object]]", report["checksum_sites"])
+    checksum_source = []
+    for site in checksum_sites:
+        start, end = cast("list[int]", site["span"])
+        checksum_source.append((site["operation"], source[start:end].decode("utf-8")))
+    ensure(
+        checksum_source == [
+            ("seed", "0x5A ^ rawLen"),
+            ("loop range", "0..4usize"),
+            ("payload guard", "i < payloadLen"),
+            ("payload read", "pkt[4 + i]"),
+            ("accumulator update", "acc = acc ^ pkt[4 + i];"),
+            ("return value", "acc"),
+        ],
+        f"unexpected checksum spans: {checksum_source!r}",
+    )
+
     ensure(
         report.get("proof_erasure_runtime_projection_identical") is True,
         "proof-erased runtime AST projection must match original",
@@ -201,6 +218,14 @@ def _qualify_packet_source_core_case() -> None:
         "changed_packet_slice",
         "changed_copy_extent",
         "extra_helper_write",
+        "changed_checksum_seed",
+        "changed_checksum_range_start",
+        "changed_checksum_range_end",
+        "changed_checksum_payload_guard",
+        "changed_checksum_accumulation",
+        "changed_checksum_read_offset",
+        "changed_checksum_return",
+        "extra_checksum_read",
     }
     ensure(
         {cast("str", c["name"]) for c in neg} == expected_controls

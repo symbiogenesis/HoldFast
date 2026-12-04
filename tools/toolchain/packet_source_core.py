@@ -561,6 +561,69 @@ def _check_payload_copy_helper(decl: AstNode) -> list[JsonObject]:
     return sites
 
 
+def _check_checksum_helper(decl: AstNode) -> list[JsonObject]:
+    # Match the fold in the [independent packet classifier](../rocq/packet_source_correspondence.v).
+    body = cast("AstNode", _erase_proof_ast(decl["body"]))
+    statements = cast("list[AstNode]", body["statements"])
+    if [stmt["kind"] for stmt in statements] != ["var", "foreach", "return"]:
+        raise ValueError("ComputePacketChecksum must seed, accumulate, and return the checksum")
+    initial, loop, result = statements
+
+    seed = _unwrap_group(initial["value"])
+    accumulator_type = cast("AstNode", initial.get("type") or {})
+    if (
+        _node_text(initial["name"]) != "acc"
+        or accumulator_type.get("kind") != "type"
+        or _node_text(accumulator_type["name"]) != "u8"
+        or _expression_shape(seed) != ("^", 0x5A, "rawLen")
+    ):
+        raise ValueError("ComputePacketChecksum seed must initialize a u8 with 0x5A ^ rawLen")
+
+    loop_range = cast("AstNode", loop["range"])
+    if (
+        _node_text(loop["name"]) != "i"
+        or _expression_shape(loop_range["start"]) != 0
+        or _expression_shape(loop_range["end"]) != 4
+        or _unwrap_group(loop_range["end"]).get("suffix") != "usize"
+    ):
+        raise ValueError("ComputePacketChecksum loop range must be 0..4usize")
+
+    loop_body = cast("AstNode", loop["body"])
+    loop_steps = cast("list[AstNode]", loop_body["statements"])
+    if [stmt["kind"] for stmt in loop_steps] != ["if"]:
+        raise ValueError("ComputePacketChecksum loop must contain only the guarded accumulator update")
+    branch = loop_steps[0]
+    guard = _unwrap_group(branch["condition"])
+    if branch.get("else") is not None or _expression_shape(guard) != ("<", "i", "payloadLen"):
+        raise ValueError("ComputePacketChecksum payload guard must be i < payloadLen with no else branch")
+
+    then = cast("AstNode", branch["then"])
+    updates = cast("list[AstNode]", then["statements"])
+    if [stmt["kind"] for stmt in updates] != ["assignment"]:
+        raise ValueError("ComputePacketChecksum must update the accumulator exactly once per selected byte")
+    update = updates[0]
+    rhs = _unwrap_group(update["value"])
+    if (
+        _node_text(update["operator"]) != "="
+        or _expression_shape(update["target"]) != "acc"
+        or _expression_shape(rhs) != ("^", "acc", ("index", "pkt", ("+", 4, "i")))
+    ):
+        raise ValueError("ComputePacketChecksum accumulator update must XOR acc with pkt[4 + i]")
+
+    returned = _unwrap_group(result["value"])
+    if _expression_shape(returned) != "acc":
+        raise ValueError("ComputePacketChecksum must return the checksum accumulator")
+
+    return [
+        {"operation": "seed", "span": seed["span"]},
+        {"operation": "loop range", "span": loop_range["span"]},
+        {"operation": "payload guard", "span": guard["span"]},
+        {"operation": "payload read", "span": _unwrap_group(rhs["right"])["span"]},
+        {"operation": "accumulator update", "span": update["span"]},
+        {"operation": "return value", "span": returned["span"]},
+    ]
+
+
 def _extract_pipeline_and_exits(
     pavp_decl: AstNode,
 ) -> tuple[list[JsonObject], list[JsonObject], list[JsonObject], list[JsonObject]]:
@@ -818,6 +881,7 @@ def _extract_core_from_artifacts(
 
     steps, return_paths, scrub_calls, copy_sites = _extract_pipeline_and_exits(pavp_decl)
     copy_sites.extend(_check_payload_copy_helper(decls["CopyPacketToDst"]))
+    checksum_sites = _check_checksum_helper(decls["ComputePacketChecksum"])
     effects_by_fn, loan_summary = _extract_effects_and_loans(decls, checked, return_paths)
     guard_sites = _collect_usize_addition_sites(decls, checked, observations, lowered_c)
     module_proofs = _extract_module_proof_blocks(parsed)
@@ -838,6 +902,7 @@ def _extract_core_from_artifacts(
         "return_paths": return_paths,
         "scrub_calls": scrub_calls,
         "copy_sites": copy_sites,
+        "checksum_sites": checksum_sites,
         "inline_proof_statements": inline_proofs,
         "module_proof_blocks": module_proofs,
         "proof_erasure_runtime_projection_identical": True,
@@ -1250,11 +1315,23 @@ def _run_negative_controls(
         ("extra_helper_write", b"payloadView.CopyPrefix(pktPayload, payloadLen);",
          b"payloadView.CopyPrefix(pktPayload, payloadLen); dst[0] = 0;", "copy the payload exactly once"),
     )
+    checksum_controls = (
+        ("changed_checksum_seed", b"0x5A ^ rawLen", b"0x5B ^ rawLen", "seed must initialize"),
+        ("changed_checksum_range_start", b"0..4usize", b"1..4usize", "loop range"),
+        ("changed_checksum_range_end", b"0..4usize", b"0..3usize", "loop range"),
+        ("changed_checksum_payload_guard", b"i < payloadLen", b"i <= payloadLen", "payload guard"),
+        ("changed_checksum_accumulation", b"acc ^ pkt[4 + i]", b"acc | pkt[4 + i]", "accumulator update"),
+        ("changed_checksum_read_offset", b"pkt[4 + i]", b"pkt[3 + i]", "accumulator update"),
+        ("changed_checksum_return", b"return acc;", b"return rawLen;", "return the checksum accumulator"),
+        ("extra_checksum_read", b"acc = acc ^ pkt[4 + i];",
+         b"acc = acc ^ pkt[4 + i]; acc = acc ^ pkt[4 + i];", "exactly once per selected byte"),
+    )
     declarations = _decl_map(parsed)
     with parser.cached_build(root) as compiled:
         for declaration, check, probes in (
             ("PrepareAndValidatePacket", _extract_pipeline_and_exits, controls),
             ("CopyPacketToDst", _check_payload_copy_helper, helper_controls),
+            ("ComputePacketChecksum", _check_checksum_helper, checksum_controls),
         ):
             start, end = cast("list[int]", declarations[declaration]["span"])
             original = source_bytes[start:end]
