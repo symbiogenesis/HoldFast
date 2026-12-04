@@ -5,22 +5,34 @@ import atexit
 import ctypes
 import errno
 import hashlib
+import json
 import os
 import stat
 import sys
+import tempfile
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, cast
 
 RACILY_CLEAN_NS = 2_000_000_000
 TEST_WORKERS_ENV = "HOLDFAST_TEST_WORKERS"
+DIGEST_CACHE_ENV = "HOLDFAST_DIGEST_CACHE"
 _MAX_CACHE_ENTRIES = 65536
+_PERSISTENT_FORMAT = "holdfast-digest-cache-v1"
+_MAX_PERSISTENT_ENTRIES = 16_384
+_MAX_PERSISTENT_BYTES = 16 * 1024 * 1024
+type _FileKey = tuple[str, int, int, int, int, int]
+type _GitKey = tuple[str, str, int, int, int, int, int]
 _CACHE_LOCK = threading.Lock()
-_FILE_DIGEST_CACHE: dict[tuple[str, int, int, int, int, int], str] = {}
-_GIT_SHA256_CACHE: dict[tuple[str, str, int, int, int, int, int], tuple[str, str]] = {}
+_FILE_DIGEST_CACHE: dict[_FileKey, str] = {}
+_GIT_SHA256_CACHE: dict[_GitKey, tuple[str, str]] = {}
+_NEW_FILE_ENTRIES: dict[_FileKey, str] = {}
+_NEW_GIT_ENTRIES: dict[_GitKey, tuple[str, str]] = {}
+_PERSISTENT_STATE: dict[str, object] = {"loaded": False, "env": None}
+_READ_OBSERVER_SLOT: list[Callable[[Path], None] | None] = [None]
 _EXECUTOR_LOCK = threading.Lock()
 _HASH_EXECUTOR: list[ThreadPoolExecutor] = []
 
@@ -187,17 +199,211 @@ def is_racily_clean(info: os.stat_result, now_ns: int) -> bool:
     return stat.S_ISREG(info.st_mode) and now_ns - latest >= RACILY_CLEAN_NS
 
 
-def _cache_key(path: Path, info: os.stat_result) -> tuple[str, int, int, int, int, int]:
+def set_read_observer(observer: Callable[[Path], None] | None) -> Callable[[Path], None] | None:
+    """Install a process-local callback notified before file digest reads and return the previous one."""
+    previous = _READ_OBSERVER_SLOT[0]
+    _READ_OBSERVER_SLOT[0] = observer
+    return previous
+
+
+def notify_path_read(path: Path) -> None:
+    """Notify the active read observer, if any, that ``path`` was consulted."""
+    observer = _READ_OBSERVER_SLOT[0]
+    if observer is not None:
+        observer(path)
+
+
+def _disabled_env_value(raw: str) -> bool:
+    stripped = raw.strip()
+    return not stripped or stripped.lower() in {"0", "off", "false", "no"}
+
+
+def persistent_cache_path(primary_root: Path | None = None) -> Path | None:
+    """Return the persistent racily-clean digest cache file path, or ``None`` if disabled."""
+    env_value = os.environ.get(DIGEST_CACHE_ENV)
+    if env_value is not None:
+        return None if _disabled_env_value(env_value) else Path(env_value.strip())
+    if sys.platform == "linux":
+        from toolchain import proofenv
+
+        base = proofenv.build_root() / "file-digest-cache"
+        kind = proofenv.filesystem(base)
+        if kind and kind not in proofenv.CROSS_OS_FILESYSTEMS | proofenv.VOLATILE_FILESYSTEMS:
+            return base / "digests-v1.json"
+    if primary_root is not None:
+        return primary_root / "out" / "file-digest-cache" / "digests-v1.json"
+    repo_root = Path(__file__).resolve().parents[2]
+    if (repo_root / "tools").is_dir():
+        return repo_root / "out" / "file-digest-cache" / "digests-v1.json"
+    return None
+
+
+def _parse_file_key(raw: object) -> _FileKey | None:
+    if not isinstance(raw, list) or len(raw) != 6:
+        return None
+    path_raw, dev, ino, size, mtime_ns, ctime_ns = raw
+    if not isinstance(path_raw, str):
+        return None
+    if not all(type(item) is int for item in (dev, ino, size, mtime_ns, ctime_ns)):
+        return None
+    return (path_raw, cast("int", dev), cast("int", ino), cast("int", size), cast("int", mtime_ns), cast("int", ctime_ns))
+
+
+def _parse_git_key(raw: object) -> _GitKey | None:
+    if not isinstance(raw, list) or len(raw) != 7:
+        return None
+    algo, path_raw, dev, ino, size, mtime_ns, ctime_ns = raw
+    if not isinstance(algo, str) or not isinstance(path_raw, str):
+        return None
+    if not all(type(item) is int for item in (dev, ino, size, mtime_ns, ctime_ns)):
+        return None
+    return (
+        algo,
+        path_raw,
+        cast("int", dev),
+        cast("int", ino),
+        cast("int", size),
+        cast("int", mtime_ns),
+        cast("int", ctime_ns),
+    )
+
+
+def _read_persistent_tables(path: Path) -> tuple[dict[_FileKey, str], dict[_GitKey, tuple[str, str]]]:
+    files: dict[_FileKey, str] = {}
+    git_entries: dict[_GitKey, tuple[str, str]] = {}
+    if not path.is_file():
+        return files, git_entries
+    try:
+        with path.open("rb") as stream:
+            raw_bytes = read_bounded(stream, _MAX_PERSISTENT_BYTES)
+        if len(raw_bytes) > _MAX_PERSISTENT_BYTES:
+            return files, git_entries
+        payload: object = json.loads(raw_bytes.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+        return files, git_entries
+    if not isinstance(payload, dict) or payload.get("format") != _PERSISTENT_FORMAT:
+        return files, git_entries
+    raw_files = payload.get("files")
+    if isinstance(raw_files, list):
+        for entry in raw_files:
+            if not isinstance(entry, list) or len(entry) != 2:
+                continue
+            fkey = _parse_file_key(entry[0])
+            digest = entry[1]
+            if fkey is not None and isinstance(digest, str):
+                files[fkey] = digest
+    raw_git = payload.get("git")
+    if isinstance(raw_git, list):
+        for entry in raw_git:
+            if not isinstance(entry, list) or len(entry) != 2:
+                continue
+            gkey = _parse_git_key(entry[0])
+            val = entry[1]
+            if (
+                gkey is not None
+                and isinstance(val, list)
+                and len(val) == 2
+                and isinstance(val[0], str)
+                and isinstance(val[1], str)
+            ):
+                git_entries[gkey] = (val[0], val[1])
+    return files, git_entries
+
+
+def _ensure_persistent_loaded_locked() -> None:
+    env_value = os.environ.get(DIGEST_CACHE_ENV)
+    if _PERSISTENT_STATE["loaded"] and env_value == _PERSISTENT_STATE["env"]:
+        return
+    _PERSISTENT_STATE["env"] = env_value
+    _PERSISTENT_STATE["loaded"] = True
+    target = persistent_cache_path()
+    if target is None or not target.is_file():
+        return
+    disk_files, disk_git = _read_persistent_tables(target)
+    for fkey, digest in disk_files.items():
+        if len(_FILE_DIGEST_CACHE) >= _MAX_CACHE_ENTRIES:
+            break
+        _FILE_DIGEST_CACHE.setdefault(fkey, digest)
+    for gkey, pair in disk_git.items():
+        if len(_GIT_SHA256_CACHE) >= _MAX_CACHE_ENTRIES:
+            break
+        _GIT_SHA256_CACHE.setdefault(gkey, pair)
+
+
+def flush_persistent_cache() -> None:
+    """Persist newly recorded racily-clean file digests to native storage."""
+    with _CACHE_LOCK:
+        if not _NEW_FILE_ENTRIES and not _NEW_GIT_ENTRIES:
+            return
+        target = persistent_cache_path()
+        new_files = dict(_NEW_FILE_ENTRIES)
+        new_git = dict(_NEW_GIT_ENTRIES)
+        _NEW_FILE_ENTRIES.clear()
+        _NEW_GIT_ENTRIES.clear()
+    if target is None:
+        return
+    try:
+        from filelock import FileLock, Timeout
+    except ImportError:
+        return
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(target.with_suffix(".lock"), timeout=1.0):
+            disk_files, disk_git = _read_persistent_tables(target)
+            for fkey, digest in new_files.items():
+                disk_files.pop(fkey, None)
+                disk_files[fkey] = digest
+            for gkey, pair in new_git.items():
+                disk_git.pop(gkey, None)
+                disk_git[gkey] = pair
+            if len(disk_files) > _MAX_PERSISTENT_ENTRIES:
+                kept_f = list(disk_files.items())[-_MAX_PERSISTENT_ENTRIES:]
+                disk_files = dict(kept_f)
+            if len(disk_git) > _MAX_PERSISTENT_ENTRIES:
+                kept_g = list(disk_git.items())[-_MAX_PERSISTENT_ENTRIES:]
+                disk_git = dict(kept_g)
+            serialized = json.dumps(
+                {
+                    "format": _PERSISTENT_FORMAT,
+                    "files": [[list(k), v] for k, v in disk_files.items()],
+                    "git": [[list(k), [v[0], v[1]]] for k, v in disk_git.items()],
+                },
+                separators=(",", ":"),
+            ).encode("utf-8")
+            if len(serialized) > _MAX_PERSISTENT_BYTES:
+                return
+            with tempfile.NamedTemporaryFile(
+                dir=target.parent,
+                prefix=f".{target.name}.",
+                delete=False,
+            ) as pending:
+                tmp_path = Path(pending.name)
+                pending.write(serialized)
+            try:
+                tmp_path.replace(target)
+            except BaseException:
+                tmp_path.unlink(missing_ok=True)
+                raise
+    except (OSError, Timeout, ValueError):
+        return
+
+
+atexit.register(flush_persistent_cache)
+
+
+def _cache_key(path: Path, info: os.stat_result) -> _FileKey:
     return (str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 def cached_file_digest(path: Path) -> tuple[str, int] | None:
     """Return ``(digest, size)`` if ``path`` is a racily-clean cache hit, else ``None``."""
+    notify_path_read(path)
     info = path.stat()
     if not is_racily_clean(info, time.time_ns()):
         return None
     key = _cache_key(path, info)
     with _CACHE_LOCK:
+        _ensure_persistent_loaded_locked()
         digest = _FILE_DIGEST_CACHE.get(key)
     return None if digest is None else (digest, info.st_size)
 
@@ -208,16 +414,22 @@ def store_file_digest(path: Path, info: os.stat_result, digest: str) -> None:
         return
     key = _cache_key(path, info)
     with _CACHE_LOCK:
+        _ensure_persistent_loaded_locked()
         if len(_FILE_DIGEST_CACHE) >= _MAX_CACHE_ENTRIES:
             _FILE_DIGEST_CACHE.clear()
         _FILE_DIGEST_CACHE[key] = digest
+        if len(_NEW_FILE_ENTRIES) >= _MAX_PERSISTENT_ENTRIES:
+            _NEW_FILE_ENTRIES.clear()
+        _NEW_FILE_ENTRIES[key] = digest
 
 
 def file_sha256(path: Path) -> str:
+    notify_path_read(path)
     before = path.stat()
     if is_racily_clean(before, time.time_ns()):
         key = _cache_key(path, before)
         with _CACHE_LOCK:
+            _ensure_persistent_loaded_locked()
             cached = _FILE_DIGEST_CACHE.get(key)
         if cached is not None:
             return cached
@@ -232,12 +444,14 @@ def file_sha256(path: Path) -> str:
 
 def file_git_and_sha256(path: Path, git_algorithm: str) -> tuple[str, str]:
     """Compute ``(git_object_digest, sha256_digest)`` for a non-symlink regular file."""
+    notify_path_read(path)
     before = os.lstat(path)
     if not stat.S_ISREG(before.st_mode):
         raise OSError(errno.EINVAL, "not a regular file", str(path))
     if is_racily_clean(before, time.time_ns()):
         gkey = (git_algorithm, *_cache_key(path, before))
         with _CACHE_LOCK:
+            _ensure_persistent_loaded_locked()
             cached = _GIT_SHA256_CACHE.get(gkey)
         if cached is not None:
             return cached
@@ -271,9 +485,13 @@ def file_git_and_sha256(path: Path, git_algorithm: str) -> tuple[str, str]:
     ):
         gkey = (git_algorithm, *_cache_key(path, after))
         with _CACHE_LOCK:
+            _ensure_persistent_loaded_locked()
             if len(_GIT_SHA256_CACHE) >= _MAX_CACHE_ENTRIES:
                 _GIT_SHA256_CACHE.clear()
             _GIT_SHA256_CACHE[gkey] = (git_digest, source_digest)
+            if len(_NEW_GIT_ENTRIES) >= _MAX_PERSISTENT_ENTRIES:
+                _NEW_GIT_ENTRIES.clear()
+            _NEW_GIT_ENTRIES[gkey] = (git_digest, source_digest)
         store_file_digest(path, after, source_digest)
     return git_digest, source_digest
 
