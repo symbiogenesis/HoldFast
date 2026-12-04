@@ -1223,20 +1223,25 @@ def _verify_deployed_claims_and_flags(manifest: Mapping[str, object]) -> None:
     if not isinstance(deployed, Mapping):
         raise TypeError("handoff manifest deployed_claims ledger must be an object")
 
-    missing_or_substituted: list[str] = []
     expected_deployed = _expected_deployed_claims()
+    unexpected = sorted(deployed.keys() - expected_deployed.keys())
+    missing_or_substituted: list[str] = []
 
     for client, claim_keys in (("Q25ba", Q25BA_DEPLOYED_CLAIMS), ("Q25bb", Q25BB_DEPLOYED_CLAIMS)):
         entry = deployed.get(client)
         if not isinstance(entry, Mapping):
             missing_or_substituted.extend(f"{client}.{key}" for key in claim_keys)
             continue
+        expected_entry = expected_deployed[client]
+        unexpected.extend(f"{client}.{key}" for key in sorted(entry.keys() - expected_entry.keys()))
         missing_or_substituted.extend(
             f"{client}.{key}" for key in claim_keys if entry.get(key) is not False
         )
-        if entry.get("descriptions") != expected_deployed[client]["descriptions"]:
+        if entry.get("descriptions") != expected_entry["descriptions"]:
             missing_or_substituted.append(f"{client}.descriptions")
 
+    if unexpected:
+        raise ValueError("handoff manifest has unexpected deployed claims: " + ", ".join(unexpected))
     if missing_or_substituted:
         raise ValueError(
             "handoff manifest substitutes or alters unqualified deployed claims: "
