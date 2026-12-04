@@ -32,9 +32,7 @@ from toolchain.hashing import sha256_bytes
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 ROCQ_DIR: Final = TOOLS_DIR / "rocq"
 GRADED_LOWERING_ERASURE_V: Final = ROCQ_DIR / "graded_lowering_erasure.v"
-VERIFIEDOS_CCOMP_PATH: Final = Path(
-    "/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp"
-)
+VERIFIEDOS_CCOMP_PATH: Final = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 ROCQ_DEPENDENCIES: Final[tuple[str, ...]] = (
     "graded_pure",

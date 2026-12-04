@@ -16,6 +16,7 @@ from toolchain import (
     copy_service_trial,
     diagnostic_session,
     extension_clients,
+    first_slice,
     frontend_correspondence,
     graded_core_closure,
     graded_lowering_erasure,
@@ -35,7 +36,7 @@ from toolchain.cli import holdfast_parser as cli
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
-VERIFIEDOS_CCOMP = Path("/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp")
+VERIFIEDOS_CCOMP = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 
 def _invoke(arguments: list[str]) -> tuple[int, str, str]:

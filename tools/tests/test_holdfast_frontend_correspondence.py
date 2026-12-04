@@ -4,13 +4,13 @@
 from __future__ import annotations
 
 import copy
-from pathlib import Path
 from typing import Final, cast
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     HoldFastError,
     elaborate,
+    first_slice,
     frontend_correspondence,
     parser,
     rocq_cache,
@@ -21,7 +21,7 @@ from toolchain.elaborate_types import CheckedElaboration
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
-CCOMP_PATH: Final = Path("/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp")
+CCOMP_PATH: Final = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 
 def _rocq_proofs_case() -> None:

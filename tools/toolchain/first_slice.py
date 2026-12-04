@@ -167,7 +167,10 @@ _VIEW_PERTURBATIONS: Final = {
 _VIEW_CONTROL_SITE: Final = re.compile(r"^( *)\x00\n", re.MULTILINE)
 _HARNESS_CHECKS: Final = 20
 
+QUALIFIED_Q39_CCOMP: Final = Path("/root/build/lane-q39-replan-20261203/qual-v2-1/qualified/compiler/ccomp")
 DEFAULT_CCOMP_CANDIDATES: Final[tuple[str, ...]] = (
+    "/root/build/lane-q39-replan-20261203/qual-v2-1/qualified/compiler/ccomp",
+    "/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp",
     "/root/build/lane-scalar-effects-20260926/kernel-protected-final/plain/ccomp",
     "/root/build/compiler-unblock-integration-20260921/compiler/ccomp",
 )
@@ -2639,6 +2642,11 @@ def _verify_retained_scalar_cold_branch(row: object, directory: Path, artifacts:
     if _verify_retained_simulator_process(row.get("process"), elf, simulator, profile, artifacts,
                                           _linked_text(mutant)) != passing:
         raise ValueError("purecap error-branch control changed the passing Sail trace")
+
+
+def default_verifiedos_ccomp() -> Path | None:
+    """Return the first installed VerifiedOS typed CompCert binary from `DEFAULT_CCOMP_CANDIDATES`."""
+    return _resolve_ccomp(None)
 
 
 def _resolve_ccomp(ccomp_path: Path | None) -> Path | None:

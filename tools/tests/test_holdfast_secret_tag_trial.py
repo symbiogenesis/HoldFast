@@ -10,6 +10,7 @@ from typing import cast
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     elaborate,
+    first_slice,
     gallina_module_name,
     parser,
     rocq_cache,
@@ -20,7 +21,7 @@ from toolchain import (
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
-VERIFIEDOS_CCOMP = Path("/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp")
+VERIFIEDOS_CCOMP = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 
 def _host_assets_profiles_and_ifc_policy() -> None:

@@ -43,9 +43,7 @@ MAX_NODES = 4096
 MAX_DEPTH = 64
 
 META_HYGIENE_V: Final[Path] = Path(__file__).resolve().parents[1] / "rocq" / "meta_hygiene.v"
-VERIFIEDOS_CCOMP_PATH: Final[Path] = Path(
-    "/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp"
-)
+VERIFIEDOS_CCOMP_PATH: Final[Path] = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 META_HYGIENE_THEOREMS: Final[tuple[str, ...]] = (
     "type_id_eqb_refl",
     "type_id_eqb_eq",

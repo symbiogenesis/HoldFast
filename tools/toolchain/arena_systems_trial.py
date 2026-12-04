@@ -30,9 +30,7 @@ from toolchain.hashing import sha256_bytes
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 ROCQ_DIR: Final = TOOLS_DIR / "rocq"
 ARENA_SYSTEMS_TRIAL_V: Final = ROCQ_DIR / "arena_systems_trial.v"
-VERIFIEDOS_CCOMP_PATH: Final = Path(
-    "/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp"
-)
+VERIFIEDOS_CCOMP_PATH: Final = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 ARENA_SYSTEMS_THEOREMS: Final[tuple[str, ...]] = (
     "alloc_aligned_disjoint_and_bounded",

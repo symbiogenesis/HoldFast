@@ -55,9 +55,7 @@ PENDING_EXTERNAL_PRODUCERS: Final[dict[str, str]] = {
     "Q25aq": "independently checked TAL and exact-image admission receipt (VerifiedOS Q35/Q39)",
 }
 
-_FALLBACK_VERIFIEDOS_CCOMP: Final = Path(
-    "/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp"
-)
+_FALLBACK_VERIFIEDOS_CCOMP: Final = first_slice.QUALIFIED_Q39_CCOMP
 _EXTRA_HELPERS_END: Final = "#endif /* HOLDFAST_SYNC_EXTRA_HELPERS_H */"
 _FORBIDDEN_CT_LOOP_TOKEN_RE: Final = re.compile(r"\b(?:return|break|goto|if)\b")
 
@@ -66,16 +64,7 @@ _EXIT_INCOMPLETE_ZEROIZE_CAUGHT: Final = 42
 
 
 def _resolve_ccomp(ccomp_path: Path | None) -> Path | None:
-    if ccomp_path is not None:
-        if not ccomp_path.is_file():
-            raise ValueError(f"--ccomp requires the VerifiedOS typed compiler executable at {ccomp_path}")
-        return ccomp_path.resolve()
-    candidates = (*first_slice.DEFAULT_CCOMP_CANDIDATES, str(_FALLBACK_VERIFIEDOS_CCOMP))
-    for candidate in candidates:
-        path = Path(candidate)
-        if path.is_file():
-            return path.resolve()
-    return None
+    return first_slice._resolve_ccomp(ccomp_path)
 
 
 def _compile_rocq_laws(

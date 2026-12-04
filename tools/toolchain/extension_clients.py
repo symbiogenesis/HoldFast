@@ -41,9 +41,7 @@ ROCQ_DIR: Final = TOOLS_DIR / "rocq"
 EXTENSION_CLIENTS_V: Final = ROCQ_DIR / "extension_clients.v"
 HANDLER_ASYNC_LAWS_V: Final = ROCQ_DIR / "handler_async_laws.v"
 MUTATION_CELL_LAWS_V: Final = ROCQ_DIR / "mutation_cell_laws.v"
-VERIFIEDOS_CCOMP_PATH: Final = Path(
-    "/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp"
-)
+VERIFIEDOS_CCOMP_PATH: Final = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 EXTENSION_CLIENT_THEOREMS: Final[tuple[str, ...]] = (
     "combined_handler_embedding_sound",

@@ -28,9 +28,7 @@ from toolchain import (
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 LENDING_LOOP_LOWERING_V: Final = TOOLS_DIR / "rocq" / "lending_loop_lowering.v"
-VERIFIEDOS_CCOMP_DEFAULT: Final = Path(
-    "/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp",
-)
+VERIFIEDOS_CCOMP_DEFAULT: Final = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 LENDING_LOOP_LOWERING_THEOREMS: Final[tuple[str, ...]] = (
     "lending_filter_hit_exit_preserves_writeback_frame_and_restores",

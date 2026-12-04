@@ -217,8 +217,8 @@ def _end_to_end_audit_with_rocq_and_sail_case() -> None:
 
 
 def _ccomp_backed_audit_case() -> None:
-    ccomp = Path("/root/build/lane-q39-replan-20261203/qual-v2-1/qualified/compiler/ccomp")
-    if not ccomp.is_file():
+    ccomp = first_slice.default_verifiedos_ccomp()
+    if ccomp is None:
         return
     report = packet_entry_audit.audit_packet_entry(ROOT, ccomp_path=ccomp, replay_rocq=False)
     ensure(report["ccomp_used"] is True, f"expected ccomp_used=True, got {report['ccomp_used']!r}")

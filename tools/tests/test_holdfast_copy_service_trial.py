@@ -12,6 +12,7 @@ from tests.harness import TOOLS, Case, ensure
 from toolchain import (
     copy_service_trial,
     elaborate,
+    first_slice,
     gallina_module_name,
     parser,
     retained_native_caller,
@@ -23,7 +24,7 @@ from toolchain.hashing import file_sha256, sha256_bytes
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
-VERIFIEDOS_CCOMP = Path("/root/build/lane-hf-q25ba-85b9462-20261127/ccomp-readonly/compiler/ccomp")
+VERIFIEDOS_CCOMP = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 _ADAPTER_FOOTPRINT = """\
 #include <assert.h>
 #include <string.h>
