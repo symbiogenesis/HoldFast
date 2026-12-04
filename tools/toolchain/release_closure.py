@@ -438,6 +438,7 @@ def _publish_package_claims(
             raise ValueError(f"release package lock follows a filesystem alias: {rel}")
         lock_path.parent.mkdir(parents=True, exist_ok=True)
         packages.lock_package(root, workspace, name, revision, lock_path)
+        release_effects.check_locked_release_effects(root, workspace, lock_path, lower_modules=False, replay_rocq=False)
         locks.append(rel)
         publication = None
         if replay_rocq:
@@ -590,6 +591,7 @@ def _verify_package_claims(
         if missing := sorted(input_paths - artifact_sha256.keys()):
             raise ValueError(f"release package {name}@{revision} missing input digests: {missing}")
 
+        release_effects.check_locked_release_effects(root, workspace, lock_path, lower_modules=False, replay_rocq=False)
         publication = claims[f"{name}@{revision}"]
         if replay_rocq:
             if publication is None:
