@@ -139,7 +139,7 @@ def _qualification_transcript() -> None:
             (from_client, _definition(4, client, 2, column)),
             (from_server, {"id": 4, "result": opened}),
         ]
-        observation = {"fresh": opened, "dirty": -32803, "restored": opened, "source": trial.DISK}
+        observation: dict[str, object] = {"fresh": opened, "dirty": -32803, "restored": opened, "source": trial.DISK}
 
         def verify(records: list[tuple[str, dict[str, object]]]) -> None:
             wire = [{"index": index, "direction": direction, "message": {"jsonrpc": "2.0", **message}}
