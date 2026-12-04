@@ -300,7 +300,7 @@ def _runtime_executable_identity() -> None:
                 ensure(trace._runtime_identity(Path(directory)) == expected, "guest runtime identity differs")
                 ensure(launch.call_args.kwargs["cwd"] == Path(directory), "guest identity uses another checkout")
                 command = launch.call_args.args[0]
-                ensure(command[6:8] == ["python3", "-c"] and "toolenv.bootstrap" in command[8],
+                ensure(command[6:9] == ["python3", "-B", "-c"] and "toolenv.bootstrap" in command[9],
                        "guest identity bypassed the checkout's locked WSL environment")
             bad_runtime = copy.deepcopy(native)
             cast("trace.Object", bad_runtime["python"])["runtime_sha256"] = "invalid"

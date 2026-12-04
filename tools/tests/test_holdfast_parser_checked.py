@@ -383,7 +383,7 @@ def _win32_fast_probe_and_fallback() -> None:
     ])
     ensure(len(calls_miss) == 2 and "OPAMROOT=/root/.opam" in calls_miss[1],
            "win32 cache miss did not fall back to full guest build probe")
-    ensure(calls_miss[1][6:8] == ["python3", "-c"] and "toolenv.bootstrap" in calls_miss[1][8],
+    ensure(calls_miss[1][6:9] == ["python3", "-B", "-c"] and "toolenv.bootstrap" in calls_miss[1][9],
            "win32 build probe bypassed the checkout's locked WSL environment")
     ensure(cmd_miss == cmd_hit, "win32 fallback produced a different batch command")
 
