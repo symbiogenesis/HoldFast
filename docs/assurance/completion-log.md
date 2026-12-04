@@ -138,6 +138,10 @@ carry no completed hours.
 | Q25gn | I | 6 | 4–8 | n/a | n/a |
 | Q25go | I | 6 | 4–8 | n/a | n/a |
 | Q25gp | I | 8 | 4–12 | n/a | n/a |
+| Q25gq | I | 6 | 4–8 | n/a | n/a |
+| Q25gr | I | 8 | 4–12 | n/a | n/a |
+| Q25gs | I | 6 | 4–8 | n/a | n/a |
+| Q25gt | I | 6 | 4–8 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -7597,3 +7601,68 @@ and changed locked inputs. Neovim and Emacs Eglot check both declaration
 modes, refusal after an unsaved change and recovery after it is reverted.
 [Editor contract](../tooling/lsp-prototype.md#locked-mathematical-package-definitions) ·
 [Workspace controls](../../tools/tests/test_holdfast_lsp_workspace.py)
+
+<a id="q25gq-qualify-distinct-emitted-call-sites-in-retained-lowering-inspection"></a>
+
+## Q25gq · Qualify distinct emitted call sites in retained lowering inspection
+
+Landed on 2026-12-04. This part of Q25dt carries 6 h (4–8), actual n/a.
+Q25dt retains 26 h (16–36).
+
+The offline reader checks the recorded statement and receiver calls against
+distinct callee tokens in their emitted C ranges. Eleven focused WSL cases
+passed. A positive fixture contains two direct calls and two nested calls to
+the same receiver method. Controls refresh the digests after duplicating a
+statement call or replacing the outer receiver call while retaining the inner
+one. Both refuse. Target-image inspection remains under Q25dt.
+[Inspection contract](../tooling/tooling-protocols.md#retained-lowering-snapshots) ·
+[Offline controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+
+<a id="q25gr-qualify-locked-mathematical-workspace-symbols-in-two-editors"></a>
+
+## Q25gr · Qualify locked mathematical workspace symbols in two editors
+
+Landed on 2026-12-04. This part of Q25dv carries 8 h (4–12), actual n/a.
+Q25dv retains 60 h (36–84).
+
+Workspace symbol queries return checked top-level declarations from the
+locked mathematical closure. Module identities distinguish same-named declarations.
+All three focused WSL cases and the pinned Neovim and Emacs Eglot trials
+passed, including refusal after an unsaved change and recovery after revert.
+The wider workspace and language duties remain under Q25dv.
+[Editor contract](../tooling/lsp-prototype.md#locked-mathematical-package-definitions) ·
+[Workspace controls](../../tools/tests/test_holdfast_lsp_workspace.py)
+
+<a id="q25gs-qualify-declaration-bound-postcondition-replay-in-locked-package-comparisons"></a>
+
+## Q25gs · Qualify declaration-bound postcondition replay in locked package comparisons
+
+Landed on 2026-12-04. This part of Q25eg carries 6 h (4–8), actual n/a.
+Q25eg retains 46 h (24–68).
+
+The comparison ties each changed prior postcondition to its generated
+proof symbol and the resolved opaque declaration. Coverage comes from
+authored caller obligations replayed by Rocq and `rocqchk`. The report
+identifies clauses left uncovered, including when the caller invokes the
+changed declaration without using its guarantee. All nine focused WSL cases passed,
+including an equivalent restatement, a weakened contract and a locked
+caller. Exact-image comparison remains under Q25eg.
+[Package comparison contract](workflow-contract.md#reviewing-a-public-contract-change) ·
+[Package evidence controls](../../tools/tests/test_holdfast_package_evidence.py)
+
+<a id="q25gt-qualify-checked-name-resolution-in-lowered-text-interpolation"></a>
+
+## Q25gt · Qualify checked name resolution in lowered text interpolation
+
+Landed on 2026-12-04. This part of Q25aw carries 6 h (4–8), actual n/a.
+Q25aw retains 44 h (32–56).
+
+The lowerer uses the checked source site when it emits a named UTF-8 string
+constant in an interpolation hole. A local Boolean of the same name uses
+Boolean formatting. The independent C11 driver checks the raw string's
+embedded quotes, backslash, normalized newline and UTF-8 bytes, then checks
+the exact fit and capacity refusal. All ten focused WSL cases passed,
+including C11 execution at `-O0` and `-O2`. Release representation and
+target qualification remain under Q25aw.
+[Text contract](../language/first-release.md#bytes-and-text) ·
+[Interpolation controls](../../tools/tests/test_holdfast_sync_lowering.py)
