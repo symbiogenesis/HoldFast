@@ -670,6 +670,11 @@ classifier. It reports each condition's byte span and checks that the success
 return uses `payloadLen` for the copied count and the read-only destination
 slice at offset four. The controls change each predicate or the payload length
 binding, count, offset or extent while preserving the result constructors.
+The success-path copy projection reports the byte spans of the four ordered
+header assignments and the borrowed payload helper call. It checks both
+payload slices at offset four and a single copy of the checked length. The
+controls change a header value or operator, duplicate an assignment, vary the
+payload arguments or add a helper write while preserving the return.
 [Packet source checker](../../tools/toolchain/packet_source_core.py)
 
 `python tools/run.py holdfast-parser first-slice-bindings <receipt.json>`

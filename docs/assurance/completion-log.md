@@ -116,6 +116,10 @@ carry no completed hours.
 | Q25fr | I | 8 | 4–12 | n/a | n/a |
 | Q25fs | I | 10 | 6–14 | n/a | n/a |
 | Q25ft | I | 12 | 8–16 | n/a | n/a |
+| Q25fu | I | 8 | 4–12 | n/a | n/a |
+| Q25fv | I | 8 | 4–12 | n/a | n/a |
+| Q25fw | I | 6 | 4–8 | n/a | n/a |
+| Q25fx | I | 8 | 4–12 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -6827,6 +6831,80 @@ zero axioms. Full synchronous source correspondence and deployed evidence
 remain with their owners.
 [First-slice qualification](../language/first-release.md#qualification-and-receipt-binding) ·
 [Packet projection controls](../../tools/tests/test_holdfast_packet_source_core.py)
+
+<a id="q25fu-qualify-packet-header-and-payload-copy-projection"></a>
+
+## Q25fu · Qualify packet header and payload copy projection
+
+Landed on 2026-12-04. This independently qualified part of Q25at carries
+8 h (4–12), actual n/a. Q25at retains 80 h (48–112).
+
+The packet source producer checks four ordered header assignments after
+checksum acceptance and checks the borrowed payload copy call. It verifies
+that the helper slices both spans at offset four and copies the checked
+payload length exactly once. The report binds each of the eight sites to
+authored byte spans. Eight new parsed-source controls change a write value,
+operator, count, copy argument, slice or helper body while keeping the
+return. All four focused WSL cases pass, including all 22 intended refusals
+and Rocq and `rocqchk` replay of nine core and eight binding theorems with zero
+axioms. Whole-frontend correspondence remains open.
+[Packet qualification](../language/first-release.md#qualification-and-receipt-binding) ·
+[Projection controls](../../tools/tests/test_holdfast_packet_source_core.py)
+
+<a id="q25fv-qualify-byte-precise-offline-source-to-c-inspection"></a>
+
+## Q25fv · Qualify byte-precise offline source-to-C inspection
+
+Landed on 2026-12-04. This independently qualified part of Q25dt carries
+8 h (4–12), actual n/a. Q25dt retains 56 h (36–76).
+
+The offline CLI resolves exact authored byte offsets in a retained C11/Clight
+snapshot. It distinguishes a runtime assignment from an erased assertion on
+the same line and intersects offset, line and declaration filters. The
+independent CLI replay disables the parser, elaborator and lowerer. Controls
+reject stale source and C inputs, foreign handles, split UTF-8 and CRLF
+positions, and a rehashed map with a split span. All eight focused WSL cases
+pass. Exact target-image and wider producer views remain open.
+[Inspection contract](../tooling/tooling-protocols.md#retained-lowering-snapshots) ·
+[Offline controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+
+<a id="q25fw-qualify-exact-addonce-allowance-consumption-in-the-local-counter"></a>
+
+## Q25fw · Qualify exact AddOnce allowance consumption in the local counter
+
+Landed on 2026-12-04. This independently qualified part of Q25bi carries
+6 h (4–8), actual n/a. Q25bi retains 26 h (14–38).
+
+The C11 scalar counter checks the allowance's exact cell, generation, request
+and amount before commit or precommit cancellation. The controls refuse
+wrong, spent or absent allowances and compare the cell and supplied token
+bytes before and after refusal. Valid allowances still settle and permit
+backing reuse. The two new controls fail against the preceding implementation.
+All seven focused WSL cases and the live producer pass. The producer checks
+five C11 controls at `-O0` and `-O2`, replays Rocq with zero axioms and
+compiles the fixture to assembly with retained CompCert. Qualification of the
+selected frontend, runtime and CHERI/Ztso representation remains open.
+[Mutation contract](../extensions/interior-mutability.md#local-qualification-evidence-q25bi-and-q25bl) ·
+[Counter controls](../../tools/tests/test_holdfast_extension_clients.py)
+
+<a id="q25fx-qualify-frozen-caller-identity-and-replay-verdicts-in-locked-package-comparisons"></a>
+
+## Q25fx · Qualify frozen caller identity and replay verdicts in locked package comparisons
+
+Landed on 2026-12-04. This independently qualified part of Q25eg carries
+8 h (4–12), actual n/a. Q25eg retains 76 h (44–108).
+
+The locked-package comparator records one frozen caller source digest for
+both releases. It refuses changed locked caller bytes and a named Rocq check
+without a caller. If required kernel replay is skipped or absent, the
+comparison reports an incomplete review. The source controls also exercise
+an unchanged caller and a failing frozen theorem. All nine focused WSL
+cases pass. The copy-service and maintenance diagnostic runs report an
+incomplete review for their preserving cases and still detect the breaking
+controls. Both release clients and their exact purecap admission and replay
+evidence remain open.
+[Package comparison contract](workflow-contract.md#reviewing-a-public-contract-change) ·
+[Package comparison controls](../../tools/tests/test_holdfast_package_evidence.py)
 
 <a id="q25bn-qualify-diagnostics-for-the-added-extension-rules"></a>
 

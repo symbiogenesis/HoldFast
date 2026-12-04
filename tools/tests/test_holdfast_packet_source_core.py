@@ -86,6 +86,25 @@ def _extract_authored_core_case() -> None:
     scrubs = cast("list[dict[str, object]]", report["scrub_calls"])
     ensure(len(scrubs) == 1 and scrubs[0]["target"] == "dst", f"unexpected scrub calls: {scrubs!r}")
 
+    copy_sites = cast("list[dict[str, object]]", report["copy_sites"])
+    copy_source = [
+        source[start:end].decode("utf-8")
+        for start, end in (cast("list[int]", site["span"]) for site in copy_sites)
+    ]
+    ensure(
+        copy_source == [
+            "dst[0] = magic;",
+            "dst[1] = rawLen;",
+            "dst[2] = expectedChecksum;",
+            "dst[3] = flags;",
+            "CopyPacketToDst(ref dst, in pkt, payloadLen);",
+            "dst.Slice(4, payloadLen)",
+            "pkt.Slice(4, payloadLen)",
+            "payloadView.CopyPrefix(pktPayload, payloadLen)",
+        ],
+        f"unexpected header and payload copy spans: {copy_source!r}",
+    )
+
     ensure(
         report.get("proof_erasure_runtime_projection_identical") is True,
         "proof-erased runtime AST projection must match original",
@@ -174,6 +193,14 @@ def _qualify_packet_source_core_case() -> None:
         "changed_slice_offset",
         "changed_slice_length",
         "changed_copied_count",
+        "changed_header_write",
+        "changed_header_operator",
+        "duplicate_header_write",
+        "changed_copy_argument",
+        "changed_destination_slice",
+        "changed_packet_slice",
+        "changed_copy_extent",
+        "extra_helper_write",
     }
     ensure(
         {cast("str", c["name"]) for c in neg} == expected_controls
