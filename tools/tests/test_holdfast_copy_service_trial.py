@@ -90,8 +90,22 @@ def _host_assets_and_profiles() -> None:
 
     metrics = copy_service_trial._count_source_metrics(hf_path.read_text(encoding="utf-8"))
     ensure(metrics["source_lines"] > 0 and metrics["annotation_count"] > 0, f"unexpected metrics: {metrics}")
+    pending = copy_service_trial.PENDING_EXTERNAL_PRODUCERS
     for key in ("Q35*", "Q39", "M7.1", "Q25am", "Q25an", "Q25ao", "Q25ap", "Q25aq"):
-        ensure(key in copy_service_trial.PENDING_EXTERNAL_PRODUCERS, f"missing pending producer {key}")
+        ensure(key in pending, f"missing pending producer {key}")
+    ensure(
+        "Q39-i qualified the locked purecap compiler" in pending["Q39"]
+        and "Q39-ii still requires passing Host CI and cold Guest CI" in pending["Q39"],
+        "copy-service trial omitted the qualified compiler or its remaining hosted verdict",
+    )
+    ensure(
+        "M7.1d-i qualified the standalone copy-service product" in pending["M7.1"]
+        and "authenticated installed image and capability wiring" in pending["M7.1"]
+        and "qualified per-case cycles" in pending["M7.1"]
+        and "installed per-class storage peaks" in pending["M7.1"]
+        and "independent exact-image admission" in pending["M7.1"],
+        "copy-service trial omitted the standalone product or its remaining installed evidence",
+    )
 
 
 def _copy_service_hf_elaborate_lower_and_rocqchk() -> None:

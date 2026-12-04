@@ -529,11 +529,17 @@ def _clight_lowering_and_purecap_assembly() -> None:
     for key in ("Q35b / Q35o / Q35p", "Q35n / Q35q", "Q35c / Q35m / Q35k / Q35l", "Q2b", "Q35d / M1.2g / Q35j"):
         ensure(key in blocking, f"missing blocking dependency {key} in foundation inventory")
     machine = blocking["Q35b / Q35o / Q35p"]
-    ensure("private tag-outcome support" in machine and "F-480" in machine,
-           "foundation inventory omitted the candidate replay's assumption boundary")
+    ensure(
+        "F-480 is closed under R-06-011 and R-05-164" in machine
+        and "31 named floating-point axioms solely for the emitted canonical Sail term and proofs loading it" in machine,
+        "foundation inventory omitted the scoped assumption admission",
+    )
     ensure("sequential emulator isolation check passed for its frozen inputs" in machine
-           and "Q35p semantic binding qualification" in machine,
-           "foundation inventory omitted the completed isolation check or remaining binding qualification")
+           and "private tag-outcome support" in machine
+           and "Q35o hosted immutable emitter qualification" in machine
+           and "Q35p semantic binding qualification" in machine
+           and "Q35b whole-term replay and exact assumption closure on qualified support remain open" in machine,
+           "foundation inventory omitted the completed replay or remaining machine qualification")
     pending = cast("list[str]", inv["unrun_or_pending_checks"])
     ensure(any("rv64d.v" in check and "qualified production support" in check for check in pending),
            "foundation inventory omitted the canonical machine replay on qualified support")

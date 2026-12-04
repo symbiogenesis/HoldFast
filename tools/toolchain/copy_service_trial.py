@@ -63,8 +63,15 @@ COPY_SERVICE_THEOREMS: Final[tuple[str, ...]] = (
 
 PENDING_EXTERNAL_PRODUCERS: Final[dict[str, str]] = {
     "Q35*": "VerifiedOS qualified Sail emitter, production support, bindings, and kernel-closed replay",
-    "Q39": "VerifiedOS qualified purecap compiler producer",
-    "M7.1": "VerifiedOS authenticated installed copy-service image, capability wiring, and target envelopes",
+    "Q39": (
+        "VerifiedOS Q39-i qualified the locked purecap compiler builds and consumer replays. "
+        "Q39-ii still requires passing Host CI and cold Guest CI for the settled compiler and consumers."
+    ),
+    "M7.1": (
+        "VerifiedOS M7.1d-i qualified the standalone copy-service product. The trial still requires the "
+        "authenticated installed image and capability wiring (M7.1a-ii / M7.1d-ii), qualified per-case cycles, "
+        "installed per-class storage peaks, and independent exact-image admission (M7.1c)."
+    ),
     "Q25am": "machine-logic operational/resource interpretation and adequacy on qualified canonical Sail",
     "Q25an": "concrete CHERI-RISC-V byte, frame, initialization, and scoped-resource laws over canonical Sail",
     "Q25ao": "retained source-to-target Clight/CompCert refinement through CHERI-CompCert to canonical Sail",
