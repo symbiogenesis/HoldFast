@@ -214,7 +214,7 @@ def _published_pages() -> None:
 
     ensure(len(titles) == len(descriptions) == len(pages), "search titles and descriptions must be unique")
     links = {urljoin(_SITE, link) for link in pages[""].links}
-    for route in ("documentation/", "language/reference/", "tooling/elaboration-prototype/", "plan/"):
+    for route in ("documentation/", "language/reference/", "effect-system/", "tooling/elaboration-prototype/", "plan/"):
         ensure(_SITE + route in links, f"the Playground has no crawlable link to {route}")
     for path, (topic, example) in _TOPICS.items():
         url = _SITE + path

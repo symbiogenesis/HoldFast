@@ -12,6 +12,7 @@
 | --- | --- |
 | [Language reference](language/reference.md) | Language syntax, semantics, and tool support |
 | [Surface grammar](language/surface-grammar.md) | Concrete grammar, precedence, and layout |
+| [Effect system](effect-system/index.md) | Read, write, and call bounds, inference, and confinement |
 | [Hosted application profile](language/application-profile.md) | Hosted application semantics, host bindings, cancellation, and durable recovery |
 | [Systems profile](language/systems-profile.md) | Device ownership, low-level target guarantees, artifact costs, and secret processing |
 | [Language landscape](language/language-landscape.md) | Related designs for handlers, async lifecycles, ownership modes, unions, and spans |

@@ -40,6 +40,7 @@ _MONACO_HINTS = (
     b'<link rel="modulepreload" href="./monaco/editor.js" fetchpriority="low">\n    '
 )
 _GUIDES = {
+    "effect-system/": "Effect system",
     "borrow-checking/": "Borrow checking",
     "graded-types/": "Graded types",
     "dependent-types/": "Dependent types",
@@ -132,6 +133,7 @@ defines the supported release boundary. The project plan tracks implementation a
 
 - [Language reference]({markdown_url('docs/language/reference.md')}): Syntax, semantics, and tool coverage.
 - [Surface grammar]({markdown_url('docs/language/surface-grammar.md')}): Lexical rules, grammar, and formatting.
+- [Effect system]({markdown_url('docs/effect-system/index.md')}): Read, write, and call bounds, inference, and confinement.
 
 ## Ownership and resource use
 
