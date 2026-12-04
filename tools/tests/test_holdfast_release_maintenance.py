@@ -17,8 +17,9 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import maintenance_rehearsal, release_closure
-from toolchain.hashing import sha256_bytes
+from toolchain import maintenance_rehearsal, packages, parser, release_closure
+from toolchain.ast import HoldFastError
+from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 
 INDEPENDENT_CASES = True
@@ -229,6 +230,50 @@ def _release_closure_verifier_refusals() -> None:
             release_closure.verify_release_closure(ROOT, overclaim)
 
 
+def _release_package_effect_bounds() -> None:
+    with TemporaryDirectory(prefix="holdfast-release-package-effects-") as directory:
+        producer = Path(directory) / "producer"
+        bundle = Path(directory) / "bundle"
+        inputs = {path for paths in release_closure._collect_closure_paths(ROOT).values() for path in paths}
+        inputs.update(parser.INPUT_PATHS)
+        inputs.update(f"tools/{name}" for name in packages.PRODUCER_INPUTS)
+        for rel in inputs:
+            dest = producer / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / rel, dest)
+
+        module = "examples/packages/scale/v1/Calibration.hf"
+        source = producer / module
+        exported = b"\npublic u32 Sample(u32 value) effects none => value;\n"
+        source.write_bytes(source.read_bytes() + exported)
+        release_closure.build_release_closure(producer, bundle, replay_rocq=False)
+        verified = release_closure.verify_release_closure(producer, bundle, replay_rocq=False)
+        ensure(verified["package_claim_replay"] is False, "diagnostic build claimed proof replay")
+
+        unbounded = source.read_bytes().replace(exported, exported.replace(b" effects none", b""))
+        source.write_bytes(unbounded)
+        with raises(HoldFastError) as missing:
+            release_closure.build_release_closure(producer, Path(directory) / "refused", replay_rocq=False)
+        message = "requires an explicit effects clause on public callable 'Sample'"
+        ensure(message in missing.exception.message, str(missing.exception))
+
+        # Rebind every changed input so verification reaches the export itself.
+        artifacts = bundle / "artifacts"
+        (artifacts / module).write_bytes(unbounded)
+        lock_rel = release_closure._package_lock_path("scale", "v1")
+        packages.lock_package(producer, artifacts / release_closure.PACKAGE_WORKSPACE, "scale", "v1", artifacts / lock_rel)
+        manifest_path = bundle / "manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        for rel in (module, lock_rel):
+            manifest["artifact_sha256"][rel] = file_sha256(artifacts / rel)
+        del manifest["closure_sha256"]
+        manifest["closure_sha256"] = sha256_bytes(canonical_bytes(manifest))
+        manifest_path.write_bytes(canonical_bytes(manifest))
+        with raises(HoldFastError) as rechecked:
+            release_closure.verify_release_closure(producer, bundle, replay_rocq=False)
+        ensure(message in rechecked.exception.message, str(rechecked.exception))
+
+
 def _maintenance_cycle_rehearsal() -> None:
     report = maintenance_rehearsal.rehearse_maintenance_cycle(ROOT, replay_rocq=True)
     ensure(report["item"] == "Q25bd" and report["accepted"] is True, f"unexpected rehearsal report: {report}")
@@ -315,5 +360,7 @@ def cases() -> list[Case]:
         Case("release closure destination replay failure and retry", _publication_rollback),
         Case("release-closure-qualification", _release_closure_qualification, lane="toolchain"),
         Case("release-closure-verifier-refusals", _release_closure_verifier_refusals, lane="toolchain"),
+        Case("offline release checks runtime export bounds on build and verification", _release_package_effect_bounds,
+             lane="toolchain"),
         Case("maintenance-cycle-rehearsal", _maintenance_cycle_rehearsal, lane="toolchain"),
     ]

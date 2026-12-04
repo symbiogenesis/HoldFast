@@ -363,6 +363,12 @@ def check_locked_release_effects(
     lock_sha256 = sha256_bytes(raw_lock)
     owners = _module_owners(closure)
     emitted_identities = _resolve_emitted_identities(closure, owners, inspection.contexts)
+    exported_interfaces = {
+        context.interfaces[symbol].name
+        for context in inspection.contexts.values()
+        for symbol in context.public_symbols
+        if symbol in context.interfaces
+    }
 
     modules_table: dict[str, JsonObject] = {}
     cross_module_call_targets: list[JsonObject] = []
@@ -390,7 +396,20 @@ def check_locked_release_effects(
 
         for decl in decls:
             dkind = str(decl.get("kind", ""))
-            if dkind == "function":
+            if dkind == "impl":
+                interface = elab.interfaces[elab.name(elab.node(decl["interface"])["name"])]
+                if interface.name in exported_interfaces:
+                    # Clients select instance members through the exported interface, including imported aliases.
+                    for member in elab.nodes(decl["declarations"]):
+                        if member["kind"] == "function":
+                            name = elab.name(member["name"])
+                            raise elab.fail(
+                                "unsupported",
+                                f"module '{mod_name}': runtime implementation of public interface method "
+                                f"'{interface.name}.{name}' has no publishable explicit effect bound",
+                                member,
+                            )
+            elif dkind == "function":
                 name_node = cast("dict[str, object]", decl["name"])
                 decl_name = cast("str", name_node["text"])
                 span = [int(x) for x in cast("Sequence[int]", decl["span"])]
