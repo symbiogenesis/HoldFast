@@ -48,6 +48,7 @@ SUPPORTED_OPERATIONS: Final[frozenset[str]] = frozenset({
     "resolved-calls",
     "two-phase-calls",
     "c-signatures",
+    "c-function-at",
     "lowering-receipt",
 })
 
@@ -441,6 +442,42 @@ def _c_signature_items(
     return items
 
 
+def _c_function_at(
+    functions: Sequence[Mapping[str, object]], source_map: Sequence[Mapping[str, object]],
+    c_lines: Sequence[str], c_line: int,
+) -> list[dict[str, object]]:
+    bounds: dict[str, tuple[int, int]] = {}
+    items: list[dict[str, object]] = []
+    for function in functions:
+        name = cast("str", function["declaration"])
+        start = cast("int", function["c_definition_line"])
+        end = start + 1
+        while end <= len(c_lines) and (not c_lines[end - 1] or c_lines[end - 1].startswith("    ")):
+            end += 1
+        if end > len(c_lines) or c_lines[end - 1] != "}":
+            raise ValueError(f"C definition does not have a closing line for {name}")
+        bounds[name] = start, end
+        prototype = c_line == function["c_prototype_line"]
+        if prototype or start <= c_line <= end:
+            items.append({
+                **function,
+                "c_definition_end_line": end,
+                "c_line": c_line,
+                "c_text": c_lines[c_line - 1],
+                "c_site": "prototype" if prototype else "definition",
+            })
+
+    for entry in source_map:
+        name = cast("str", entry["declaration"])
+        extent = bounds.get(name)
+        c_start = cast("int", entry["c_start_line"])
+        if extent is not None and c_start != 0:
+            c_end = cast("int", entry["c_end_line"])
+            if not extent[0] < c_start <= c_end < extent[1]:
+                raise ValueError(f"C source-map site is outside the definition of {name}")
+    return items
+
+
 def read_snapshot_query(
     publication: bytes, source: bytes, c_source: bytes, request: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
@@ -498,7 +535,7 @@ def query_lowering_snapshot(
         return refuse("query-limit", f"query limit must be an integer in 1..{MAX_QUERY_RESULTS}", operation=operation)
 
     allowed_keys = {"schema", "snapshot", "view", "operation", "limit"}
-    if operation == "c-line-origin":
+    if operation in {"c-line-origin", "c-function-at"}:
         allowed_keys.add("c_line")
     elif operation == "source-to-c":
         allowed_keys |= {"line", "declaration"}
@@ -720,15 +757,22 @@ def query_lowering_snapshot(
                 start, end = cast("list[int]", call["span"])
                 items.append({**call, "source_text": source[start:end].decode("utf-8")})
 
-    elif operation == "c-signatures":
+    elif operation in {"c-signatures", "c-function-at"}:
         declaration = request.get("declaration")
         if "declaration" in request and (not isinstance(declaration, str) or not declaration):
             return refuse("malformed-request", "declaration must be a non-empty string", operation=operation)
+        c_line = request.get("c_line")
+        if operation == "c-function-at" and (type(c_line) is not int or not 1 <= c_line <= len(c_lines)):
+            return refuse("invalid-c-line", f"c_line must be an integer in 1..{len(c_lines)}", operation=operation)
         try:
             signature_items = _c_signature_items(exec_sigs, source_map, c_lines)
+            items = (
+                _c_function_at(signature_items, source_map, c_lines, cast("int", c_line))
+                if operation == "c-function-at"
+                else [item for item in signature_items if declaration is None or item["declaration"] == declaration]
+            )
         except ValueError as error:
             return refuse("malformed-snapshot", str(error), operation=operation)
-        items = [item for item in signature_items if declaration is None or item["declaration"] == declaration]
 
     elif operation == "lowering-receipt":
         pending = cast("dict[str, str]", receipt["pending_external_producers"])
