@@ -815,6 +815,119 @@ def _retained_c_signatures() -> None:
         subprocess.run(["cc", "-std=c11", "-Werror", "-fsyntax-only", str(caller)], check=True, timeout=30)
 
 
+def _retained_c_function_at() -> None:
+    authored = b"""module FunctionLookup;
+
+public u32 Select(bool clear, u32 value)
+{
+    if (clear) { return 0u32; }
+    return value;
+}
+
+public u32 Increment(u32 value) => value.WrappingAdd(1u32);
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        source = directory / "lookup.hf"
+        c_path = directory / "lookup.c"
+        snapshot_path = directory / "lookup.json"
+        source.write_bytes(authored)
+        status, _ = _invoke_lowering_cli("lower-sync", str(source), "--output", str(c_path))
+        ensure(status == 0, "function lookup fixture failed to lower")
+        status, exported = _invoke_lowering_cli("inspect-lowering", str(source), "--output", str(snapshot_path))
+        ensure(status == 0, "function lookup fixture failed to export")
+        c_bytes = c_path.read_bytes()
+        c_lines = c_bytes.decode("utf-8").splitlines()
+        prototype = next(number for number, line in enumerate(c_lines, 1) if " Select(" in line and line.endswith(";"))
+        definition = next(number for number, line in enumerate(c_lines, 1) if " Select(" in line and line.endswith("{"))
+        nested_close = c_lines.index("    }", definition) + 1
+        closing = c_lines.index("}", nested_close) + 1
+        following = next(number for number, line in enumerate(c_lines, 1) if " Increment(" in line and line.endswith("{"))
+        binding = cast("dict[str, object]", exported["binding"])
+        arguments = ("inspect-lowering", str(source), "--snapshot", str(snapshot_path), "--c-source", str(c_path))
+        request = {"schema": 2, "snapshot": binding["snapshot_sha256"], "operation": "c-function-at"}
+
+        def query(**fields: object) -> tuple[int, dict[str, object]]:
+            return _invoke_lowering_cli(*arguments, "--query-json", json.dumps({**request, **fields}))
+
+        compiler_call = AssertionError("offline C function lookup invoked a compiler stage")
+        with (
+            patch.object(parser, "cached_build", side_effect=compiler_call),
+            patch.object(elaborate, "elaborate", side_effect=compiler_call),
+            patch.object(sync_lowering, "lower_module", side_effect=compiler_call),
+        ):
+            for c_line, site in ((prototype, "prototype"), (definition, "definition"), (nested_close, "definition"),
+                                 (closing, "definition")):
+                status, result = query(c_line=c_line)
+                matches = cast("list[dict[str, object]]", result["items"])
+                ensure(status == 0 and result["complete"] is True and len(matches) == 1, str(result))
+                match = matches[0]
+                start, end = cast("list[int]", match["source_span"])
+                ensure(
+                    match["declaration"] == "Select" and match["c_site"] == site
+                    and match["c_prototype_line"] == prototype and match["c_definition_line"] == definition
+                    and match["c_definition_end_line"] == closing and match["c_text"] == c_lines[c_line - 1]
+                    and authored[start:end] == b"public u32 Select(bool clear, u32 value)\n"
+                    b"{\n    if (clear) { return 0u32; }\n    return value;\n}",
+                    f"incorrect function context for line {c_line}: {match}",
+                )
+
+            status, result = query(c_line=closing, operation="c-line-origin")
+            ensure(status == 0 and result["items"] == [], f"closing line unexpectedly had a statement: {result}")
+            for c_line in (1, closing + 1):
+                status, result = query(c_line=c_line)
+                ensure(status == 0 and result["items"] == [], f"nonfunction line {c_line} was assigned: {result}")
+            status, result = query(c_line=following)
+            matches = cast("list[dict[str, object]]", result["items"])
+            ensure(status == 0 and len(matches) == 1 and matches[0]["declaration"] == "Increment", str(result))
+
+            for bad_line in (None, True, 0, len(c_lines) + 1):
+                status, result = query(c_line=bad_line)
+                ensure(status == 1 and result["code"] == "invalid-c-line", str(result))
+            status, result = query(c_line=closing, snapshot="0" * 64)
+            ensure(status == 1 and result["code"] == "stale-snapshot", str(result))
+            source.write_bytes(authored + b"\n")
+            status, result = query(c_line=closing)
+            ensure(status == 1 and result["code"] == "stale-input", str(result))
+            source.write_bytes(authored)
+
+            changed_lines = c_lines.copy()
+            changed_lines[closing - 1] = "    }"
+            changed_c = ("\n".join(changed_lines) + "\n").encode("utf-8")
+            c_path.write_bytes(changed_c)
+            status, result = query(c_line=closing)
+            ensure(status == 1 and result["code"] == "stale-input", str(result))
+            rebound = copy.deepcopy(exported)
+            rebound_binding = cast("dict[str, object]", rebound["binding"])
+            for section in (rebound, rebound_binding, cast("dict[str, object]", rebound["receipt"])):
+                section["lowered_c_sha256"] = sha256_bytes(changed_c)
+            del rebound_binding["snapshot_sha256"]
+            rebound_binding["snapshot_sha256"] = json_digest(rebound)
+            snapshot_path.write_bytes(canonical_bytes(rebound))
+            status, result = query(c_line=closing, snapshot=rebound_binding["snapshot_sha256"])
+            ensure(
+                status == 1 and result["code"] == "malformed-snapshot"
+                and "closing line" in cast("str", result["message"]), str(result),
+            )
+
+            c_path.write_bytes(c_bytes)
+            rebound = copy.deepcopy(exported)
+            rebound_binding = cast("dict[str, object]", rebound["binding"])
+            source_map = cast("list[dict[str, object]]", rebound["source_map"])
+            row = next(row for row in source_map if row["declaration"] == "Select" and row["rule_family"] == "branch")
+            row.update(c_start_line=following + 1, c_end_line=following + 1)
+            for section in (rebound, rebound_binding, cast("dict[str, object]", rebound["receipt"])):
+                section["source_map_sha256"] = json_digest(source_map)
+            del rebound_binding["snapshot_sha256"]
+            rebound_binding["snapshot_sha256"] = json_digest(rebound)
+            snapshot_path.write_bytes(canonical_bytes(rebound))
+            status, result = query(c_line=closing, snapshot=rebound_binding["snapshot_sha256"])
+            ensure(
+                status == 1 and result["code"] == "malformed-snapshot"
+                and "outside the definition" in cast("str", result["message"]), str(result),
+            )
+
+
 def cases() -> list[Case]:
     return [
         Case(
@@ -835,4 +948,5 @@ def cases() -> list[Case]:
         Case("lowering-inspection-retained-cli", _retained_lowering_inspection_cli, lane="toolchain"),
         Case("lowering-inspection-retained-calls", _retained_lowering_call_queries, lane="toolchain"),
         Case("lowering-inspection-retained-c-signatures", _retained_c_signatures, lane="toolchain"),
+        Case("lowering-inspection-retained-c-function-at", _retained_c_function_at, lane="toolchain"),
     ]

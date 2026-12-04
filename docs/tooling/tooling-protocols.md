@@ -258,6 +258,7 @@ receipt payload in schema 2.
 | `resolved-calls` | List resolved statement calls to functions in the module, optionally filtering by `caller` and `callee`. |
 | `two-phase-calls` | List recorded receiver calls, optionally filtering by `caller` and `callee`. |
 | `c-signatures` | List authored runtime function signatures with the emitted C declaration and definition header, optionally filtering by `declaration`. |
+| `c-function-at` | Select a one-based `c_line` to find the authored runtime declaration whose prototype or definition contains that line. |
 | `lowering-receipt` | Summarize the lowering stage, input digests, view counts and pending external producers. |
 
 Authored spans use half-open UTF-8 byte offsets. Authored positions use
@@ -289,6 +290,14 @@ backing and composite-result parameters when the lowerer emits them. The
 reader requires a unique matching pair in the bound C and checks that the
 declaration span encloses its authored runtime map sites. Generated helpers
 and proof-only declarations are outside this view.
+
+`c-function-at` returns the same declaration and signature fields plus
+`c_definition_end_line`, the selected `c_line`, its exact `c_text` and `c_site`
+(`prototype` or `definition`). The definition range includes the header and
+closing brace and covers lines without a statement map, such as local storage
+declarations. Lines outside the authored definitions and prototypes give an
+empty result. The reader checks the lowerer's unindented closing brace and
+requires each mapped runtime site for that declaration to lie inside its C body.
 
 ## Syntax grammars and highlighting
 
