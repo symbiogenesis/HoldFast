@@ -26,6 +26,7 @@ from toolchain import (
     frontend_correspondence,
     packet_bundle,
     packet_protected,
+    packet_source_core,
     rocq_cache,
     solver_ledger,
 )
@@ -33,7 +34,7 @@ from toolchain.atomic import atomic_path, write_report
 from toolchain.corpus import committed_source_closure as _compute_source_closure
 from toolchain.corpus import git_revision as _git_revision
 from toolchain.hashing import file_sha256, file_sha256_many, inner_worker_budget, read_bounded
-from toolchain.jsonutil import json_digest, unique_object
+from toolchain.jsonutil import canonical_bytes, json_digest, unique_object
 
 SCHEMA_VERSION: Final = 1
 SCOPE: Final = "holdfast-verifiedos-handoff-v1"
@@ -42,6 +43,8 @@ MAX_MANIFEST_BYTES: Final = 16 * 1024 * 1024
 _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
 _TARGET_TOOLS: Final = ("ccomp", "simulator", "profile")
 _FRONTEND_EXAMPLES: Final = (first_slice.EXAMPLE, "examples/copy_service.hf", "examples/word_count.hf")
+_PACKET_SOURCE_CORE: Final = "tools/toolchain/packet_source_core.py"
+_PACKET_SOURCE_CORE_PROOF: Final = "tools/rocq/packet_authored_core.v"
 _FRONTEND_EQUIVALENCE_PAIRS: Final = ("width_boundaries_and_range", "first_slice_contextual_literals")
 _FRONTEND_PARTIAL_WORD_OPERATORS: Final = ("%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-")
 _FRONTEND_NEGATIVE_CONTROLS: Final = (
@@ -146,7 +149,7 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         default_status="local-partial-pending-external",
         optional_sibling_paths=(
             "tools/toolchain/elaborate.py",
-            "tools/toolchain/packet_source_core.py",
+            _PACKET_SOURCE_CORE,
         ),
     ),
     ProducerSpec(
@@ -621,6 +624,14 @@ def _frontend_live_coverage(root: Path, report: Mapping[str, object]) -> dict[st
     }
 
 
+def _packet_source_core_coverage(report: Mapping[str, object]) -> dict[str, object]:
+    rocq = cast("dict[str, object]", report["rocq"])
+    return {
+        **report,
+        "rocq": {key: value for key, value in rocq.items() if key not in {"compile_ms", "rocqchk_ms"}},
+    }
+
+
 def _packet_foundation_live_check() -> dict[str, object]:
     inventory = first_slice.build_foundation_inventory()
     return {
@@ -649,12 +660,17 @@ def _run_producer_live_check(
         res = cast("dict[str, object]", _call_attr(
             module, "qualify_frontend_correspondence", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq,
         ))
+        coverage = _frontend_live_coverage(root, res) if res["accepted"] is True else {}
+        if res["accepted"] is True and (root / _PACKET_SOURCE_CORE).is_file():
+            coverage["packet_source_core"] = _packet_source_core_coverage(
+                packet_source_core.qualify_packet_source_core(root, replay_rocq=replay_rocq)
+            )
         return {
             "ran": True,
             "check": "frontend-qualification",
             "accepted": res["accepted"],
             "rocq_verified": res["rocq_verified"],
-            **(_frontend_live_coverage(root, res) if res["accepted"] is True else {}),
+            **coverage,
         }
     if spec.item == "Q25av":
         res = cast("dict[str, object]", _call_attr(module, "run_spec", {"mode": "trial", "verify_rocq": replay_rocq}))
@@ -1372,6 +1388,30 @@ def _verify_frontend_coverage(
             raise ValueError(f"handoff manifest Q25at live_check {field} differs from frontend coverage")
 
 
+def _verify_packet_source_core(
+    root: Path, live_check: Mapping[str, object], source_closure: Mapping[str, str], *, replay_rocq: bool,
+) -> None:
+    if _PACKET_SOURCE_CORE not in source_closure or live_check["accepted"] is not True:
+        if "packet_source_core" in live_check:
+            raise ValueError("handoff manifest Q25at has unexpected packet source-core coverage")
+        return
+    recorded = live_check.get("packet_source_core")
+    if not isinstance(recorded, Mapping):
+        raise ValueError("handoff manifest Q25at omits packet source-core coverage")
+    if _PACKET_SOURCE_CORE_PROOF not in source_closure:
+        raise ValueError("handoff manifest Q25at packet source-core proof is unpinned")
+
+    expected = _packet_source_core_coverage(packet_source_core.qualify_packet_source_core(root, replay_rocq=False))
+    core = cast("dict[str, object]", expected["core"])
+    package = cast("dict[str, object]", core["source_package"])
+    if package["source_sha256"] != source_closure.get(first_slice.EXAMPLE):
+        raise ValueError("handoff manifest Q25at packet source-core source digest differs from the pinned validator")
+    rocq = cast("dict[str, object]", expected["rocq"])
+    rocq["rocq_verified"] = replay_rocq
+    if canonical_bytes(recorded) != canonical_bytes(expected):
+        raise ValueError("handoff manifest Q25at packet source-core coverage differs from replay")
+
+
 def _verify_local_producers(
     root: Path, manifest: Mapping[str, object], source_closure: Mapping[str, str],
 ) -> dict[str, dict[str, object]]:
@@ -1445,6 +1485,8 @@ def _verify_local_producers(
                 _verify_packet_core_coverage(live_check, replay_rocq=replay_rocq)
             if item == "Q25at" and live_check["accepted"] is True:
                 _verify_frontend_coverage(live_check, source_closure, replay_rocq=replay_rocq)
+            if item == "Q25at":
+                _verify_packet_source_core(root, live_check, source_closure, replay_rocq=replay_rocq)
             if item == "Q25em" and live_check["accepted"] and not replay_rocq:
                 raise ValueError("release effect qualification requires Rocq replay")
             if item == "Q25ba":
@@ -1555,6 +1597,8 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path, *, ccomp_path: Pa
             if protected_entry is not None:
                 packet_protected.export_bundle(protected_entry, pending / "protected")
             (pending / "handoff.json").write_bytes(raw)
+    frontend_live = producers["Q25at"]["live_check"]
+    source_core = frontend_live.get("packet_source_core") if isinstance(frontend_live, Mapping) else None
     return {
         "schema": SCHEMA_VERSION,
         "scope": SCOPE,
@@ -1566,6 +1610,7 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path, *, ccomp_path: Pa
         "local_producer_count": len(producers),
         "verifiedos_tools": tools,
         "packet_replay": None if packet_replay is None else packet_replay.manifest_entry,
+        **({"packet_source_core": source_core} if source_core is not None else {}),
         **({"protected_entry": protected_entry.identity, "protected_entry_scope": protected_entry.scope}
            if protected_entry is not None else {}),
         "deployed_claims": {
