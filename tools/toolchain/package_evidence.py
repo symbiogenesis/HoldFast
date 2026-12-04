@@ -704,6 +704,8 @@ def _refusal_report(
         "verdict": "refused-stale-or-invalid",
         "refusal_reasons": refusal_reasons,
         "breaking_reasons": [],
+        "incomplete_reasons": [],
+        "kernel_replayed": False,
         "trust_violations": [],
         "risk_flags": ["stale-or-invalid-input"],
         "baseline_error": baseline_error,
@@ -740,6 +742,8 @@ def _refusal_report(
         "client_replay": {
             "requested": False,
             "client_module": None,
+            "client_source_sha256": None,
+            "client_rocq_check_sha256": None,
             "baseline_client_replayed": None,
             "candidate_client_replayed": None,
             "baseline_client_error": None,
@@ -1038,8 +1042,22 @@ def compare_locked_packages(
             for err in (*b_ledger_errs, *c_ledger_errs)
         )
 
-    # Frozen opaque-client replay & witness replay (batched into one rocqchk invocation).
-    client_requested = client_source is not None or client_module is not None
+    client_requested = client_source is not None or client_module is not None or client_rocq_check is not None
+    if client_requested and client_source is None:
+        if client_module is None:
+            refusal_reasons.append("frozen Rocq check requires a client source or locked client module")
+        else:
+            baseline_client = b_closure.sources.get(client_module)
+            candidate_client = c_closure.sources.get(client_module)
+            if baseline_client is None or candidate_client is None:
+                refusal_reasons.append(f"frozen client module '{client_module}' must be present in both locks")
+            elif baseline_client != candidate_client:
+                refusal_reasons.append(f"frozen client module '{client_module}' has different source bytes in the two locks")
+            else:
+                client_source = baseline_client
+    client_source_sha256 = sha256_bytes(client_source) if client_source is not None else None
+
+    # Frozen opaque-client replay and witness replay share a rocqchk batch.
     b_client_replayed: bool | None = None
     c_client_replayed: bool | None = None
     b_client_err: str | None = None
@@ -1052,15 +1070,16 @@ def compare_locked_packages(
 
     batch = (
         rocq_cache.BatchChecker(prefix="holdfast-pkg-evidence-")
-        if replay_rocq and (client_requested or domain_witnesses)
+        if replay_rocq and (client_source is not None or domain_witnesses)
         else None
     )
     batch_allowed_axioms: list[str] = []
     witness_results: list[Object] = []
     dropped_witnesses: list[str] = []
     vacuous_findings: list[Object] = []
+    kernel_replayed = False
     try:
-        if client_requested:
+        if client_source is not None:
             b_checked, b_mod, b_elab_err = _elaborate_client_against_closure(
                 root, b_closure, b_outputs, client_source=client_source, client_module=client_module,
             )
@@ -1171,6 +1190,7 @@ def compare_locked_packages(
         if batch is not None and batch.units:
             try:
                 batch.verify_all(allowed_axioms=batch_allowed_axioms)
+                kernel_replayed = True
             except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as err:
                 refusal_reasons.append(f"rocqchk verification failed: {err}")
     finally:
@@ -1189,12 +1209,22 @@ def compare_locked_packages(
             + " without frozen opaque client replay"
         )
 
+    incomplete_reasons: list[str] = []
+    if not replay_rocq:
+        incomplete_reasons.append("Rocq replay was disabled")
+    elif not client_requested and not domain_witnesses:
+        incomplete_reasons.append("source verification requires a frozen caller or caller-domain witnesses")
+    elif not kernel_replayed:
+        incomplete_reasons.append("no unit completed Rocq and rocqchk replay")
+
     if refusal_reasons:
         verdict = "refused-stale-or-invalid"
     elif breaking_reasons:
         verdict = "breaking-contract-change"
     elif trust_violations or added_kernel_ax:
         verdict = "trust-policy-violation"
+    elif incomplete_reasons:
+        verdict = "review-incomplete"
     else:
         verdict = "compatible-source-verified"
 
@@ -1204,6 +1234,8 @@ def compare_locked_packages(
         "verdict": verdict,
         "refusal_reasons": refusal_reasons,
         "breaking_reasons": breaking_reasons,
+        "incomplete_reasons": incomplete_reasons,
+        "kernel_replayed": kernel_replayed,
         "trust_violations": trust_violations,
         "risk_flags": sorted(risk_flags),
         "baseline_lock_sha256": packages._sha(b_raw),
@@ -1221,6 +1253,10 @@ def compare_locked_packages(
         "client_replay": {
             "requested": client_requested,
             "client_module": resolved_client_mod,
+            "client_source_sha256": client_source_sha256,
+            "client_rocq_check_sha256": (
+                sha256_bytes(client_rocq_check.encode("utf-8")) if client_rocq_check is not None else None
+            ),
             "baseline_client_replayed": b_client_replayed,
             "candidate_client_replayed": c_client_replayed,
             "baseline_client_error": b_client_err,
@@ -1268,6 +1304,10 @@ def format_human(report: Mapping[str, object]) -> str:
     if breaking:
         lines.append("Breaking changes:")
         lines.extend(f"  - {item}" for item in breaking)
+    incomplete = cast("list[str]", report.get("incomplete_reasons", []))
+    if incomplete:
+        lines.append("Pending evidence:")
+        lines.extend(f"  - {item}" for item in incomplete)
 
     trust = cast("list[Mapping[str, object]]", report.get("trust_violations", []))
     if trust:

@@ -446,7 +446,8 @@ public bool Validate(u32 x)
             replay_rocq=replay_rocq,
         )
         compat_seconds = round(time.monotonic() - t_compat_start, 4)
-        if compat_report.get("verdict") != "compatible-source-verified":
+        expected_compatible_verdict = "compatible-source-verified" if replay_rocq else "review-incomplete"
+        if compat_report.get("verdict") != expected_compatible_verdict:
             raise ValueError(f"compatible maintenance bump failed: {compat_report}")
 
         # 2. Breaking contract upgrade (weakened postcondition triggers failed search/replay)
@@ -467,7 +468,10 @@ public bool Validate(u32 x)
             replay_rocq=replay_rocq,
         )
         break_seconds = round(time.monotonic() - t_break_start, 4)
-        if break_report.get("verdict") != "breaking-contract-change":
+        expected_breaking_verdicts = {"breaking-contract-change"}
+        if not replay_rocq:
+            expected_breaking_verdicts.add("review-incomplete")
+        if break_report.get("verdict") not in expected_breaking_verdicts:
             raise ValueError(f"breaking maintenance bump was not refused: {break_report}")
         break_human = package_evidence.format_human(break_report)
         break_replay = _as_object(break_report["client_replay"], "break_report.client_replay")
@@ -475,7 +479,7 @@ public bool Validate(u32 x)
             (not replay_rocq or break_replay.get("candidate_client_replayed") is False)
             and bool(_as_list(break_report["breaking_reasons"], "breaking_reasons"))
         )
-        if not failed_search_detected:
+        if replay_rocq and not failed_search_detected:
             raise ValueError(f"breaking upgrade failed to detect broken proof/contract: {break_report}")
 
         # 3. Trust-expanding upgrade behind unchanged signature
@@ -536,7 +540,7 @@ public bool Validate(u32 x)
             client_rocq_check=rocq_check,
             replay_rocq=replay_rocq,
         )
-        if rollback_compare.get("verdict") != "compatible-source-verified":
+        if rollback_compare.get("verdict") != expected_compatible_verdict:
             raise ValueError(f"rolled-back closure failed package evidence verification: {rollback_compare}")
 
     package_summary: JsonObject = {

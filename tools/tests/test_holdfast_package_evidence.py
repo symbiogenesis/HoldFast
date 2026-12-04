@@ -15,6 +15,7 @@ from toolchain import (
     rocq_cache,
     theorem_matching,
 )
+from toolchain.hashing import sha256_bytes
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -118,8 +119,13 @@ Print Assumptions client_copied.
             client_module="FrozenClient",
             client_rocq_check=rocq_check,
         )
-        ensure(report["verdict"] == "compatible-source-verified", f"expected compatible verdict, got {report}")
+        ensure(report["verdict"] == "compatible-source-verified" and report["kernel_replayed"] is True,
+               f"expected compatible kernel verdict, got {report}")
         replay = _as_dict(report["client_replay"], "client_replay")
+        ensure(replay["client_source_sha256"] == sha256_bytes(frozen_client),
+               f"comparison did not bind the exact frozen caller: {replay}")
+        ensure(replay["client_rocq_check_sha256"] == sha256_bytes(rocq_check.encode()),
+               f"comparison did not bind the optional Rocq check: {replay}")
         ensure(replay["baseline_client_replayed"] is True and replay["candidate_client_replayed"] is True,
                f"frozen opaque client failed replay: {replay}")
         ensure(replay["baseline_kernel_assumptions"] == [] and replay["candidate_kernel_assumptions"] == [],
@@ -129,6 +135,83 @@ Print Assumptions client_copied.
                f"provider definition was not kept Opaque: {opaque_defs}")
         ledger = _as_dict(report["assumption_ledger"], "assumption_ledger")
         ensure(ledger["added_assumptions"] == [], f"unexpected added assumptions: {ledger}")
+
+        wrong_check = "Example wrong_client_fact : true = false := eq_refl."
+        failed_replay = package_evidence.compare_locked_packages(
+            ROOT, base_dir, b_lock, cand_dir, c_lock, client_source=frozen_client,
+            client_module="FrozenClient", client_rocq_check=wrong_check,
+        )
+        failed_client = _as_dict(failed_replay["client_replay"], "failed client replay")
+        ensure(failed_replay["verdict"] == "refused-stale-or-invalid"
+               and failed_client["baseline_client_replayed"] is False,
+               f"incorrect client proof did not fail kernel replay: {failed_replay}")
+        diagnostic = package_evidence.compare_locked_packages(
+            ROOT, base_dir, b_lock, cand_dir, c_lock, client_source=frozen_client,
+            client_module="FrozenClient", client_rocq_check=wrong_check, replay_rocq=False,
+        )
+        ensure(diagnostic["verdict"] == "review-incomplete" and diagnostic["kernel_replayed"] is False,
+               f"skipped replay gave a proof verdict: {diagnostic}")
+        skipped = _as_dict(diagnostic["client_replay"], "skipped client replay")
+        ensure(skipped["client_source_sha256"] == replay["client_source_sha256"]
+               and skipped["baseline_client_replayed"] is None and skipped["candidate_client_replayed"] is None,
+               f"skipped replay did not retain the exact pending caller: {skipped}")
+        ensure("Rocq replay was disabled" in package_evidence.format_human(diagnostic),
+               "human summary omitted the pending kernel replay")
+
+
+def _locked_client_identity() -> None:
+    with TemporaryDirectory() as tmp:
+        baseline = Path(tmp) / "baseline"
+        candidate = Path(tmp) / "candidate"
+        for workspace, body in ((baseline, "P.Validate()"), (candidate, "false")):
+            provider = _write(workspace, "provider", "v1", {}, "Provider")
+            (provider / "module.hf").write_text(
+                "module Provider;\npublic bool Validate() effects none => true;\n", encoding="utf-8",
+            )
+            client_path = _write(workspace, "client", "v1", {"provider": "v1"}, "Client") / "module.hf"
+            client_path.write_text(
+                f"module Client;\nimport Provider as P;\npublic bool Observe() effects none => {body};\n",
+                encoding="utf-8",
+            )
+            _format_and_lock(workspace, "client", "v1", workspace / "lock.json", [client_path])
+        before_lock = baseline / "lock.json"
+        after_lock = candidate / "lock.json"
+
+        no_client = package_evidence.compare_locked_packages(ROOT, baseline, before_lock, candidate, after_lock)
+        ensure(no_client["verdict"] == "review-incomplete", f"unreplayed review gave a proof verdict: {no_client}")
+        diff = _as_dict(no_client["contract_diff"], "contract_diff")
+        ensure(diff["public_contract_changed"] is False, f"caller edit unexpectedly changed the signature: {diff}")
+
+        changed = package_evidence.compare_locked_packages(
+            ROOT, baseline, before_lock, candidate, after_lock, client_module="Client",
+        )
+        ensure(changed["verdict"] == "refused-stale-or-invalid" and "different source bytes" in str(changed["refusal_reasons"]),
+               f"changed locked caller passed as frozen: {changed}")
+        replay = _as_dict(changed["client_replay"], "changed caller replay")
+        ensure(replay["requested"] is True and replay["client_source_sha256"] is None
+               and replay["baseline_client_replayed"] is None and replay["candidate_client_replayed"] is None,
+               f"changed caller was recorded as replayable: {replay}")
+
+        absent = package_evidence.compare_locked_packages(
+            ROOT, baseline, before_lock, candidate, after_lock, client_module="Other",
+        )
+        ensure(absent["verdict"] == "refused-stale-or-invalid" and "present in both locks" in str(absent["refusal_reasons"]),
+               f"absent locked caller did not refuse: {absent}")
+        orphan_proof = package_evidence.compare_locked_packages(
+            ROOT, baseline, before_lock, candidate, after_lock, client_rocq_check="Check missing.",
+        )
+        ensure(orphan_proof["verdict"] == "refused-stale-or-invalid"
+               and "requires a client source or locked client module" in str(orphan_proof["refusal_reasons"]),
+               f"orphan Rocq check did not refuse: {orphan_proof}")
+
+        restored = package_evidence.compare_locked_packages(
+            ROOT, baseline, before_lock, baseline, before_lock, client_module="Client",
+        )
+        replay = _as_dict(restored["client_replay"], "unchanged locked caller replay")
+        ensure(restored["verdict"] == "compatible-source-verified"
+               and replay["client_source_sha256"] == sha256_bytes((baseline / "client/v1/module.hf").read_bytes())
+               and replay["baseline_client_replayed"] is True and replay["candidate_client_replayed"] is True,
+               f"exact locked caller did not replay: {restored}")
 
 
 def _transitive_assumption_policy_violation_and_recovery() -> None:
@@ -526,6 +609,8 @@ def cases() -> list[Case]:
     return [
         Case("private refactor preserves public contract and replays opaque client",
              _private_refactor_compatible, lane="toolchain"),
+        Case("locked package comparison requires one exact frozen caller and records pending replay",
+             _locked_client_identity, lane="toolchain"),
         Case("unchanged signature transitive assumption fails trust policy then recovers",
              _transitive_assumption_policy_violation_and_recovery, lane="toolchain"),
         Case("weakened public ensures breaks frozen opaque client proof",
