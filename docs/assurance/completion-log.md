@@ -2843,6 +2843,21 @@ adaptation.
 [VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-q25bb-pin-fed50ab-20261204/manifest.json) ·
 [Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
 
+At `6b58087`, all 16 copy-service manifest members match their pinned digests.
+The replay reproduces the nine frozen `498127d6` preparation outputs, passes
+strict C17 syntax checks and matches `fed50ab` on 16 ELFs and normalized Sail
+traces and five native-to-target exits. Both fixed placements retain 5,436
+service RX bytes and eight public ABI offsets. The replay checks 12
+copy-service laws and 111 package claims with zero assumptions. The same
+AArch64 caller object runs against both provider layouts. Independently
+regenerated locks match the receipts, the original lock refuses the reordered
+provider, and the CompCert 3.17 footprint replay catches all five controls.
+The qualified producer, authenticated installed baseline and wiring, qualified
+per-case cycles, installed per-class storage peaks and exact-image admission
+remain due before adaptation.
+[VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/fdec3157410774b2ccdcf43a4da6e185041a2484/docs/implementation/retained-evidence/holdfast-q25bb-pin-6b58087-20261204/manifest.json) ·
+[Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
+
 The frozen native baseline at `498127d6` also replays locally with the bound
 prepared header and GCC 15.2. The target ABI declarations pass strict C17
 syntax checking. The caller accepts the baseline and refuses the four changed
