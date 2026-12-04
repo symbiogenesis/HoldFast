@@ -98,6 +98,11 @@ _EXPECTED_PREDICATE_INPUTS: Final[dict[str, PacketExpression]] = {
     "actualChecksum": ("call", "ComputePacketChecksum", ("in", "pkt"), "rawLen", "payloadLen"),
 }
 
+_EXPECTED_HEADER_VALUES: Final[tuple[str, ...]] = ("magic", "rawLen", "expectedChecksum", "flags")
+_EXPECTED_COPY_CALL: Final[PacketExpression] = (
+    "call", "CopyPacketToDst", ("ref", "dst"), ("in", "pkt"), "payloadLen",
+)
+
 _HELPER_FUNCTIONS: Final[tuple[str, ...]] = (
     "WritePacket8",
     "CopyPacketToDst",
@@ -532,36 +537,33 @@ def _is_work_area_scrub(stmt: AstNode) -> bool:
     return False
 
 
-def _is_copy_call(stmt: AstNode) -> bool:
-    if stmt.get("kind") != "expression_statement":
-        return False
-    expr_raw = stmt.get("value")
-    if not isinstance(expr_raw, dict):
-        return False
-    expr = _unwrap_group(expr_raw)
-    if expr.get("kind") != "call":
-        return False
-    callee = _unwrap_group(expr.get("callee"))
-    return callee.get("kind") == "name" and _node_text(callee) == "CopyPacketToDst"
-
-
-def _dst_header_write_index(stmt: AstNode) -> str | None:
-    if stmt.get("kind") != "assignment":
-        return None
-    target = _unwrap_group(stmt.get("target"))
-    if target.get("kind") != "index":
-        return None
-    recv = _unwrap_group(target.get("value"))
-    idx = _unwrap_group(target.get("index"))
-    if recv.get("kind") == "name" and _node_text(recv) == "dst" and idx.get("kind") == "nat":
-        val = idx.get("value")
-        return val if isinstance(val, str) and val in {"0", "1", "2", "3"} else None
-    return None
+def _check_payload_copy_helper(decl: AstNode) -> list[JsonObject]:
+    body = cast("AstNode", decl["body"])
+    statements = [
+        stmt for stmt in cast("list[AstNode]", body["statements"])
+        if stmt["kind"] not in _PROOF_STMT_KINDS
+    ]
+    if [stmt["kind"] for stmt in statements] != ["var", "let", "expression_statement"]:
+        raise ValueError("CopyPacketToDst must slice both operands and copy the payload exactly once")
+    dst, pkt, _ = statements
+    dst_view, pkt_view = _node_text(dst["name"]), _node_text(pkt["name"])
+    expected: tuple[tuple[str, PacketExpression], ...] = (
+        ("destination slice", ("call", ("member", "dst", "Slice"), 4, "payloadLen")),
+        ("packet slice", ("call", ("member", "pkt", "Slice"), 4, "payloadLen")),
+        ("payload copy", ("call", ("member", dst_view, "CopyPrefix"), pkt_view, "payloadLen")),
+    )
+    sites: list[JsonObject] = []
+    for stmt, (operation, shape) in zip(statements, expected, strict=True):
+        value = _unwrap_group(stmt["value"])
+        if _expression_shape(value) != shape:
+            raise ValueError(f"CopyPacketToDst {operation} differs from the classifier")
+        sites.append({"operation": operation, "span": value["span"]})
+    return sites
 
 
 def _extract_pipeline_and_exits(
     pavp_decl: AstNode,
-) -> tuple[list[JsonObject], list[JsonObject], list[JsonObject]]:
+) -> tuple[list[JsonObject], list[JsonObject], list[JsonObject], list[JsonObject]]:
     body = pavp_decl.get("body")
     if not isinstance(body, dict) or body.get("kind") != "block":
         raise ValueError("PrepareAndValidatePacket missing block body")
@@ -570,7 +572,8 @@ def _extract_pipeline_and_exits(
     raw_steps: list[JsonObject] = []
     return_paths: list[JsonObject] = []
     scrub_calls: list[JsonObject] = []
-    header_indices: set[str] = set()
+    copy_sites: list[JsonObject] = []
+    header_write_count = 0
     predicate_inputs: set[str] = set()
     copy_seen = False
 
@@ -601,47 +604,62 @@ def _extract_pipeline_and_exits(
                 ):
                     raise ValueError(f"packet predicate input {name} differs from the classifier")
                 predicate_inputs.add(name)
+            else:
+                raise ValueError(f"unexpected packet runtime binding {name}")
         elif skind == "if":
             then_b = stmt.get("then")
             if not isinstance(then_b, dict):
-                continue
-            for tstmt in cast("list[object]", then_b.get("statements", [])):
-                if not isinstance(tstmt, dict) or tstmt.get("kind") != "return":
-                    continue
-                outcome, exit_name, ro = _classify_return_expr(cast("AstNode", tstmt["value"]))
-                step_name = exit_to_step.get(exit_name)
-                if step_name is None:
-                    raise ValueError(f"unexpected conditional exit {exit_name!r}")
-                if stmt.get("else") is not None or any(
-                    isinstance(other, dict) and other is not tstmt and other.get("kind") not in _PROOF_STMT_KINDS
-                    for other in cast("list[object]", then_b["statements"])
-                ):
-                    raise ValueError(f"packet predicate for {exit_name} must guard a single runtime return")
-                condition = _unwrap_group(stmt["condition"])
-                if _expression_shape(condition) != _EXPECTED_EXIT_PREDICATES[exit_name]:
-                    raise ValueError(f"packet predicate for {exit_name} differs from the classifier")
-                raw_steps.append({"step": step_name, "span": stmt.get("span")})
-                return_paths.append({
-                    "outcome": outcome,
-                    "exit": exit_name,
-                    "span": tstmt.get("span"),
-                    "readonly_view": ro,
-                    "predicate_span": condition.get("span"),
-                })
+                raise ValueError("packet conditional must guard a runtime return")
+            branch_runtime = [
+                item for item in cast("list[AstNode]", then_b.get("statements", []))
+                if item["kind"] not in _PROOF_STMT_KINDS
+            ]
+            if stmt.get("else") is not None or [item["kind"] for item in branch_runtime] != ["return"]:
+                raise ValueError("packet conditional must guard a single runtime return")
+            branch_return = branch_runtime[0]
+            outcome, exit_name, ro = _classify_return_expr(cast("AstNode", branch_return["value"]))
+            step_name = exit_to_step.get(exit_name)
+            if step_name is None:
+                raise ValueError(f"unexpected conditional exit {exit_name!r}")
+            condition = _unwrap_group(stmt["condition"])
+            if _expression_shape(condition) != _EXPECTED_EXIT_PREDICATES[exit_name]:
+                raise ValueError(f"packet predicate for {exit_name} differs from the classifier")
+            raw_steps.append({"step": step_name, "span": stmt.get("span")})
+            return_paths.append({
+                "outcome": outcome,
+                "exit": exit_name,
+                "span": branch_return.get("span"),
+                "readonly_view": ro,
+                "predicate_span": condition.get("span"),
+            })
         elif _is_work_area_scrub(stmt):
             scrub_calls.append({"span": stmt.get("span"), "target": "dst", "offset": 0, "length": 8, "fill": 0})
             raw_steps.append({"step": "StepScrubWorkArea", "span": stmt.get("span")})
-        elif (hidx := _dst_header_write_index(stmt)) is not None:
-            header_indices.add(hidx)
-        elif _is_copy_call(stmt):
+        elif skind == "assignment":
+            if (
+                not return_paths or return_paths[-1]["exit"] != "ChecksumRejected"
+                or header_write_count >= len(_EXPECTED_HEADER_VALUES) or copy_seen
+                or _node_text(stmt["operator"]) != "="
+                or _expression_shape(stmt["target"]) != ("index", "dst", header_write_count)
+                or _expression_shape(stmt["value"]) != _EXPECTED_HEADER_VALUES[header_write_count]
+            ):
+                raise ValueError("packet header write differs from the ordered success-path copy")
+            copy_sites.append({"operation": "header write", "index": header_write_count, "span": stmt["span"]})
+            header_write_count += 1
+        elif skind == "expression_statement":
+            if (
+                copy_seen or header_write_count != len(_EXPECTED_HEADER_VALUES)
+                or _expression_shape(stmt["value"]) != _EXPECTED_COPY_CALL
+            ):
+                raise ValueError("packet payload copy call differs from the success-path copy")
             copy_seen = True
-            if header_indices == {"0", "1", "2", "3"}:
-                raw_steps.append({"step": "StepCopyPayload", "span": stmt.get("span")})
+            copy_sites.append({"operation": "payload helper call", "span": stmt["span"]})
+            raw_steps.append({"step": "StepCopyPayload", "span": stmt.get("span")})
         elif skind == "return":
             outcome, exit_name, ro = _classify_return_expr(cast("AstNode", stmt["value"]))
             if not ro:
                 raise ValueError("writable returned view breaks authority")
-            if not (copy_seen and header_indices == {"0", "1", "2", "3"}):
+            if not copy_seen:
                 raise ValueError("accepted return reached without copying header and payload")
             raw_steps.append({"step": "StepReturnReadOnlyView", "span": stmt.get("span")})
             return_paths.append({
@@ -650,6 +668,8 @@ def _extract_pipeline_and_exits(
                 "span": stmt.get("span"),
                 "readonly_view": ro,
             })
+        else:
+            raise ValueError(f"unexpected packet runtime statement {skind!r}")
 
     erased_steps = [
         cast("str", item["step"])
@@ -685,7 +705,7 @@ def _extract_pipeline_and_exits(
             f"swapped error exit precedence: expected {_EXPECTED_EXIT_ORDER}, got {actual_exits}"
         )
 
-    return raw_steps, return_paths, scrub_calls
+    return raw_steps, return_paths, scrub_calls, copy_sites
 
 
 def _collect_usize_addition_sites(
@@ -796,7 +816,8 @@ def _extract_core_from_artifacts(
     if before_proj != after_proj:
         raise ValueError("proof-erased runtime AST projection differs from original runtime statements")
 
-    steps, return_paths, scrub_calls = _extract_pipeline_and_exits(pavp_decl)
+    steps, return_paths, scrub_calls, copy_sites = _extract_pipeline_and_exits(pavp_decl)
+    copy_sites.extend(_check_payload_copy_helper(decls["CopyPacketToDst"]))
     effects_by_fn, loan_summary = _extract_effects_and_loans(decls, checked, return_paths)
     guard_sites = _collect_usize_addition_sites(decls, checked, observations, lowered_c)
     module_proofs = _extract_module_proof_blocks(parsed)
@@ -816,6 +837,7 @@ def _extract_core_from_artifacts(
         ],
         "return_paths": return_paths,
         "scrub_calls": scrub_calls,
+        "copy_sites": copy_sites,
         "inline_proof_statements": inline_proofs,
         "module_proof_blocks": module_proofs,
         "proof_erasure_runtime_projection_identical": True,
@@ -1215,20 +1237,35 @@ def _run_negative_controls(
         ("changed_slice_offset", b"in dst.Slice(4, payloadLen)", b"in dst.Slice(3, payloadLen)", "PayloadView extent"),
         ("changed_slice_length", b"in dst.Slice(4, payloadLen)", b"in dst.Slice(4, 0)", "PayloadView extent"),
         ("changed_copied_count", b"Ok(ValidatedPacket(payloadLen,", b"Ok(ValidatedPacket(0,", "copied count"),
+        ("changed_header_write", b"dst[1] = rawLen;", b"dst[1] = magic;", "packet header write"),
+        ("changed_header_operator", b"dst[1] = rawLen;", b"dst[1] += rawLen;", "packet header write"),
+        ("duplicate_header_write", b"dst[1] = rawLen;", b"dst[1] = rawLen; dst[1] = rawLen;", "packet header write"),
+        ("changed_copy_argument", b"CopyPacketToDst(ref dst, in pkt, payloadLen);",
+         b"CopyPacketToDst(ref dst, in pkt, 0);", "packet payload copy call"),
     )
-    declaration = _decl_map(parsed)["PrepareAndValidatePacket"]
-    start, end = cast("list[int]", declaration["span"])
+    helper_controls = (
+        ("changed_destination_slice", b"dst.Slice(4, payloadLen)", b"dst.Slice(3, payloadLen)", "destination slice"),
+        ("changed_packet_slice", b"pkt.Slice(4, payloadLen)", b"pkt.Slice(4, 0)", "packet slice"),
+        ("changed_copy_extent", b"CopyPrefix(pktPayload, payloadLen)", b"CopyPrefix(pktPayload, 0)", "payload copy"),
+        ("extra_helper_write", b"payloadView.CopyPrefix(pktPayload, payloadLen);",
+         b"payloadView.CopyPrefix(pktPayload, payloadLen); dst[0] = 0;", "copy the payload exactly once"),
+    )
+    declarations = _decl_map(parsed)
     with parser.cached_build(root) as compiled:
-        for name, expected, changed, diagnostic in controls:
+        for declaration, check, probes in (
+            ("PrepareAndValidatePacket", _extract_pipeline_and_exits, controls),
+            ("CopyPacketToDst", _check_payload_copy_helper, helper_controls),
+        ):
+            start, end = cast("list[int]", declarations[declaration]["span"])
             original = source_bytes[start:end]
-            if original.count(expected) != 1:
-                raise ValueError(f"negative control {name!r} needs one editable expression")
-            changed_source = source_bytes[:start] + original.replace(expected, changed, 1) + source_bytes[end:]
-            candidate = parser.parse_source(compiled, changed_source, surface=True)
-            validator = _decl_map(candidate)["PrepareAndValidatePacket"]
-            results.append(_expect_refusal(
-                name, partial(_extract_pipeline_and_exits, validator), (ValueError,), diagnostic,
-            ))
+            for name, expected, changed, diagnostic in probes:
+                if original.count(expected) != 1:
+                    raise ValueError(f"negative control {name!r} needs one editable expression")
+                changed_source = source_bytes[:start] + original.replace(expected, changed, 1) + source_bytes[end:]
+                candidate = parser.parse_source(compiled, changed_source, surface=True)
+                results.append(_expect_refusal(
+                    name, partial(check, _decl_map(candidate)[declaration]), (ValueError,), diagnostic,
+                ))
 
     return results
 
