@@ -28,6 +28,10 @@ class Command:
 COMMANDS: tuple[Command, ...] = (
     Command("validate", "toolchain.cli.validate",
             "run logged local checks and tests; --static and --full select explicit coverage"),
+    Command("worktree", "toolchain.cli.worktree",
+            "provision, list, and verify isolated Git worktrees under .worktrees/"),
+    Command("fanout", "toolchain.cli.fanout",
+            "integrate worktree lanes onto local main, validate, and safely retire them"),
     Command("gate", "toolchain.cli.gate",
             "run check, markdown, and typecheck in one static verdict"),
     Command("check", "toolchain.cli.check",
