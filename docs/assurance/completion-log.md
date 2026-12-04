@@ -2325,7 +2325,7 @@ HoldFast deployed proof obligations remain open.
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/implementation/retained-evidence/holdfast-q35-f64137a-20261204/manifest.json)
 
 On 2026-12-04 the independent readiness verifier at VerifiedOS `2bc15bf`
-passed for the active HoldFast pin `fed50ab`. The local digest check matched
+passed for HoldFast development pin `fed50ab`. The local digest check matched
 all 752 committed HoldFast source blobs in the handoff and all 26 packet,
 three Q35 and two standalone package manifest members. The three active
 replays agree on the compiler, simulator and model configuration. The packet
@@ -2351,6 +2351,28 @@ M7.1 installed sentry, caller derivation and exact-image admission, and all
 six deployed claims across Q25ba and Q25bb remain open.
 [Standalone packet package](https://github.com/symbiogenesis/VerifiedOS/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-packet-package-fed50ab-20261204/manifest.json) ·
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-q35-fed50ab-20261204/manifest.json)
+
+On 2026-12-04 VerifiedOS independently checked HoldFast development pin
+`6b58087`. The handoff binds 752 committed source paths and 39 producer entries.
+The packet replay matches `fed50ab` on 14 development ELFs, 34 call observations
+and three protected-entry outcomes. The authored source-core audit records the
+two header byte reads and their comparisons, 34 refusals, and 16 core and
+12 binding theorems checked with zero axioms. All 25 handoff controls with
+recomputed manifest digests refuse. The retained checks record 229 passing
+packet-pilot cases, six release-closure cases and 36 VerifiedOS HoldFast cases.
+Portable receipt verification reports `proof_replayed: false`.
+[VerifiedOS readiness verifier](https://github.com/symbiogenesis/VerifiedOS/blob/fdec3157410774b2ccdcf43a4da6e185041a2484/tools/vos/holdfast_readiness.py) ·
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/fdec3157410774b2ccdcf43a4da6e185041a2484/docs/implementation/retained-evidence/holdfast-q25ba-6b58087-20261204/manifest.json)
+
+The standalone packet package retains 3,248 RX bytes and checks the scalar
+profile and protected entry at three placements. The Q35 handoff retains
+the emitter and emulator identities, the audit of 1,079 closed declarations
+and the 31 named floating-point axioms. Hosted Q35o, Q35q, Q35n, Q39 and Q43
+verdicts, Q35p and Q35b production machine evidence, M7.1 installed sentry,
+caller derivation and exact-image admission, and the three deployed packet
+claims remain open.
+[Standalone packet package](https://github.com/symbiogenesis/VerifiedOS/blob/fdec3157410774b2ccdcf43a4da6e185041a2484/docs/implementation/retained-evidence/holdfast-packet-package-6b58087-20261204/manifest.json) ·
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/fdec3157410774b2ccdcf43a4da6e185041a2484/docs/implementation/retained-evidence/holdfast-q35-6b58087-20261204/manifest.json)
 
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
