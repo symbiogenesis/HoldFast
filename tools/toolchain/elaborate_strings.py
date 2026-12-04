@@ -19,6 +19,7 @@ from toolchain.elaborate_types import (
     _constant,
     _Term,
     _term,
+    runtime_site,
 )
 
 if TYPE_CHECKING:
@@ -326,6 +327,10 @@ class _StringsMixin:
                     model = _apps(_constant("Vec_Model"), _NAT, type_args[1], hole_binding.term)
                     if not self._prove_bool_precondition(_app(_constant("ValidUtf8"), model), environment):
                         raise self.fail("type", "formatting a byte vector requires valid UTF-8 bytes", hole_ast)
+                    value_node = self._unwrap_group(hole_ast)
+                    if (self.in_executable_function and not self.in_inline_proof
+                            and value_node["kind"] == "name" and self.name(value_node["name"]) not in environment):
+                        self.runtime_text_constant_sites.add(runtime_site(value_node))
                     length = self.whnf(type_args[1])
                     count_bytes(cast("int", length.value) if length.kind == "nat" else 0)
                     chunk_terms.append(model)

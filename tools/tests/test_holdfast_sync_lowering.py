@@ -369,6 +369,47 @@ int main(void) {
     ensure(result["stdout"] == expected, f"interpolation evaluation mismatch: {result['stdout']!r}")
 
 
+def _text_builder_interpolation_shadowing() -> None:
+    source = r'''module TextShadowing;
+
+public const Vec<Nat, 11> Label = """"
+    A"""\raw
+    é
+    """";
+
+public TextBuilder<15> Format(bool flag)
+{
+    var TextBuilder<15> tb = TextBuilder.Empty();
+    tb.Write($"{Label}");
+    let bool Label = flag;
+    tb.Write($"{Label}");
+    return tb;
+}
+'''.replace("\n", "\r\n").encode("utf-8")
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    driver_c = r'''
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    struct holdfast_text_builder exact;
+    struct holdfast_text_builder short_result;
+    const unsigned char prefix[] = {'A', '"', '"', '"', '\\', 'r', 'a', 'w', '\n', 0xc3U, 0xa9U};
+    Format(&exact, 1);
+    printf("exact %d %lu %d %d\n", exact.fits, exact.written,
+           memcmp(exact.bytes, prefix, sizeof prefix) == 0,
+           memcmp(exact.bytes + sizeof prefix, "true", 4U) == 0);
+    Format(&short_result, 0);
+    printf("overflow %d %lu %d\n", short_result.fits, short_result.written,
+           memcmp(short_result.bytes, prefix, sizeof prefix) == 0);
+    return 0;
+}
+'''
+    result = sync_lowering.verify_lowered_c(lowered, driver_c)
+    expected = "exact 1 15 1 1\noverflow 0 11 1\n"
+    ensure(result["stdout"] == expected, f"interpolation binding mismatch: {result['stdout']!r}")
+
+
 def _wordcount_client_case() -> None:
     source = b"""module WordCountClient;
 
@@ -790,6 +831,7 @@ def cases() -> list[Case]:
         Case("Q25az proof erasure byte-identity and erased_proof source_map", _proof_erasure_byte_identity_case, lane="toolchain"),
         Case("lowered text interpolation preserves the backing on exhaustion", _text_builder_interpolation_rollback, lane="toolchain"),
         Case("lowered text interpolation evaluates holes on capacity refusal", _text_builder_interpolation_hole_effects, lane="toolchain"),
+        Case("lowered interpolation preserves checked bindings around shadowing", _text_builder_interpolation_shadowing, lane="toolchain"),
         Case("Q25az represented WordCount TextBuilder<3> client", _wordcount_client_case, lane="toolchain"),
         Case("Q25az represented Slots<u32, 4> relocation client", _slots_relocation_client_case, lane="toolchain"),
         Case("Q25az examples/first_slice.hf parity and lower_to_c preservation", _first_slice_parity_case, lane="toolchain"),

@@ -186,6 +186,7 @@ class _Elaborator(
         self.integer_operations: dict[int, tuple[str, str]] = {}
         self.runtime_signatures: dict[int, RuntimeSignature] = {}
         self.runtime_value_types: dict[RuntimeSite, str | None] = {}
+        self.runtime_text_constant_sites: set[RuntimeSite] = set()
         self.serial = 0 if builtins is None else builtins.serial
         self.binder_stride = 1
         self.work = MAX_WORK
@@ -3764,7 +3765,8 @@ def _elaborate_module(
                                   empty_caller_domains=frozenset(elaborator.empty_caller_domains),
                                   integer_operations=MappingProxyType(elaborator.integer_operations.copy()),
                                   runtime=RuntimeTyping(MappingProxyType(elaborator.runtime_signatures.copy()),
-                                                        MappingProxyType(elaborator.runtime_value_types.copy())),
+                                                        MappingProxyType(elaborator.runtime_value_types.copy()),
+                                                        frozenset(elaborator.runtime_text_constant_sites)),
                                   borrow_origins=tuple(elaborator.borrow_origin_observations or ()),
                                   proof_unit=proof_unit), elaborator
     except RecursionError as error:
