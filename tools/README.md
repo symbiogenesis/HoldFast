@@ -264,7 +264,9 @@ python3 tools/run.py holdfast-parser check-packet-source-core
 
 Keep the source-core JSON from the second command with the packet replay. The
 VerifiedOS pin replay runs this producer and retains its projection sites,
-refusal controls and Rocq verdict as `packet-source-core.json`.
+refusal controls and Rocq verdict as `packet-source-core.json`. Its audited
+checksum binding covers the guarded XOR calculation over the selected payload
+bytes and the comparison with the declared checksum.
 
 Use the retained `holdfast-first-slice/qualification.json` under the guest
 build directory for this checkout. Keep its associated output directory and

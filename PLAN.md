@@ -262,6 +262,7 @@ reason for withdrawal in its entry.
   - The bounded source projection validates the four packet classifier guards and the successful returned view before replaying the generated binding. [Packet projection evidence](docs/assurance/completion-log.md#q25ft-qualify-packet-classifier-guard-and-returned-view-projection)
   - The success-path projection checks the ordered header assignments and the payload helper's call, slice bounds and copy extent. [Packet copy projection](docs/assurance/completion-log.md#q25fu-qualify-packet-header-and-payload-copy-projection)
   - The checksum projection checks the authored seed, loop range, strict payload guard, byte read, XOR update and accumulator return. [Packet checksum projection](docs/assurance/completion-log.md#q25gc-qualify-packet-checksum-helper-projection)
+  - The authored core derives the checksum decision from the packet bytes. Rocq checks the payload extent and relates the elaborated checksum helper to the independent classifier's fold. Whole-frontend and deployed correspondence remain open. [Packet checksum evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
 
 <a id="q25cd"></a>
 

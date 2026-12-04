@@ -3445,6 +3445,19 @@ Rocq 9.3.0 + `rocqchk` with zero axioms. Target Clight-to-Sail refinement
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
 [Fixed-width inline arithmetic controls](../../tools/tests/test_holdfast_fixed_width_inline_arith.py)
 
+The generated packet binding uses the checked checksum seed, loop bounds and
+payload offset. The core computes the checksum from the input bytes and proves
+that the selected reads are exactly the declared payload prefix and are in
+bounds given its packet extent. Concrete cases cover acceptance, rejection
+after a checksum or payload change, and acceptance after an unused suffix
+changes. Rocq and `rocqchk` check 13 core and 10 binding theorems with zero
+axioms, and the source checker refuses all 30 controls. The independent Rocq
+classifier proves that the elaborated helper returns its XOR fold. Moving the
+first payload read past its expected offset fails that proof. Whole-frontend
+correspondence and deployed evidence remain open.
+[Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
+[Classifier controls](../../tools/tests/test_holdfast_packet_outcome.py)
+
 <a id="q25dv-complete-the-wider-semantic-editor-and-client-qualification"></a>
 
 #### Q25dv · Complete the wider semantic editor and client qualification
