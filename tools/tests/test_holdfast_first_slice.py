@@ -922,7 +922,8 @@ def _packet_entry_abi() -> None:
                "equivalent type syntax changed the packet ABI")
 
         for before, after, diagnostic in (
-            (b"in Span<byte> pkt)\n    effects", b"in<'dst> Span<byte> pkt)\n    effects", "ref destination and an in packet"),
+            (b"ref<'dst> Span<byte> dst,\n    in Span<byte> pkt)", b"ref<'dst> Span<byte> dst,\n    in<'dst> Span<byte> pkt)",
+             "ref destination and an in packet"),
             (b"Span<byte> PayloadView", b"Span<byte> Payload", "shared PayloadView"),
             (b"    FramingShort;\n    BadMagicOrFlags;", b"    BadMagicOrFlags;\n    FramingShort;", "declared ABI order"),
         ):
@@ -939,11 +940,11 @@ def _packet_frontend_correspondence() -> None:
     root = TOOLS.parent
     provenance, _, _ = holdfast_first_slice._reconstruct_lowering(root, compiler_available=False)
     ensure(
-        provenance["gallina_sha256"] == "a1bac50c9ce06b0463600f8d66a130d388cf325ce89ca699a88cffc741be5984",
+        provenance["gallina_sha256"] == "2f66806949bf37b6ebcce2c95108fbca3643606ee1349f2841e8435d071bf55f",
         f"unexpected FirstSlice.v SHA-256: {provenance['gallina_sha256']}",
     )
     ensure(
-        provenance["lowered_c_sha256"] == "154f8734efb41ce8f3489bb680bfd4e010e1dd68c163716cb24829f83e65542f",
+        provenance["lowered_c_sha256"] == "a5fbcd76f0438ba7051022bc52ee400bf2d2b29dab12535e388a1237c5c7d1d9",
         f"unexpected first_slice.c SHA-256: {provenance['lowered_c_sha256']}",
     )
     signatures = cast("list[dict[str, object]]", provenance["executable_signatures"])
