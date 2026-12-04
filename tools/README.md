@@ -268,8 +268,10 @@ refusal controls and Rocq verdict as `packet-source-core.json`. The audit
 records both framing extent comparisons and the disjointness call. It covers
 the packet bytes and source literals that determine the magic and flag checks,
 the widened payload length and both extent comparisons, and the guarded XOR
-calculation and comparison with the declared checksum. The live
-handoff also retains this audit under
+calculation and comparison with the declared checksum. It also records the
+destination scrub, ordered header writes and bounded payload copy. The byte
+proofs cover the work area on refusal and the copied bytes, padding and suffix
+on success. The live handoff retains this audit under
 `local_producers.Q25at.live_check.packet_source_core`.
 
 Use the retained `holdfast-first-slice/qualification.json` under the guest
@@ -327,6 +329,9 @@ Rocq binding digest from the pinned validator. It returns the matched audit as
 `packet_source_core` and checks that its reported kernel verdict agrees with
 the producer replay mode. Run `--live` for kernel replay, or verify a retained
 handoff using the verifier at its producer revision.
+The deployed-claims ledger requires the declared Q25ba and Q25bb keys with
+Boolean `false` values and their pinned descriptions. Unexpected client and
+claim keys fail verification even if the manifest digest matches.
 Q25ba reports the packet inventory. Verification checks its carrier-law count
 and missing deployed claims against the checkout. The separate
 `first-slice --ccomp` run supplies the compiler-backed receipt.

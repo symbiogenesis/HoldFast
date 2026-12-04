@@ -910,6 +910,12 @@ def _frontend_coverage_binding() -> None:
             "deployed_claims_closed": False,
             "core": {
                 "source_package": {"source_sha256": example_sources[examples[0]]},
+                "scrub_calls": [{"span": [7, 8], "target": "dst", "offset": 0, "length": 8, "fill": 0}],
+                "copy_program": {
+                    "header_writes": [[0, 0], [1, 1], [2, 2], [3, 3]],
+                    "destination_offset": 4, "packet_offset": 4,
+                },
+                "copy_sites": [{"operation": "payload helper call", "span": [9, 10]}],
                 "framing_program": {"destination_minimum": 8, "packet_minimum": 4},
                 "framing_sites": [
                     {"operation": "destination extent", "span": [1, 2]},
@@ -933,6 +939,9 @@ def _frontend_coverage_binding() -> None:
                     "rocq_verified": replay_rocq,
                     "axioms": [],
                     "binding_sha256": "a" * 64,
+                    "binding_theorems": [
+                        "binding_protocol_error_scrub_extent", "binding_accepted_destination_matches_reference",
+                    ],
                     **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
                 },
             }
@@ -966,22 +975,40 @@ def _frontend_coverage_binding() -> None:
             ensure(replay_verdict["status"] == "matched", "replayed frontend coverage was refused")
             bound = cast("dict[str, object]", replay_verdict["packet_source_core"])
             audit = cast("dict[str, object]", bound["rocq"])
+            binding_theorems = cast("list[str]", audit["binding_theorems"])
             core = cast("dict[str, object]", bound["core"])
+            scrub, = cast("list[dict[str, object]]", core["scrub_calls"])
+            copy_program = cast("dict[str, object]", core["copy_program"])
             framing = cast("dict[str, int]", core["framing_program"])
             framing_sites = cast("list[object]", core["framing_sites"])
             header = cast("dict[str, int]", core["header_program"])
             length = cast("dict[str, int]", core["length_program"])
-            ensure(audit == {"rocq_verified": True, "axioms": [], "binding_sha256": "a" * 64}, str(audit))
+            ensure(audit == {
+                "rocq_verified": True, "axioms": [], "binding_sha256": "a" * 64,
+                "binding_theorems": [
+                    "binding_protocol_error_scrub_extent", "binding_accepted_destination_matches_reference",
+                ],
+            }, str(audit))
             for forged in (
                 {**bound, "deployed_claims_closed": 0},
                 {**bound, "negative_controls": []},
                 {**bound, "core": {**core, "checksum_sites": []}},
                 {**bound, "core": {**core, "framing_program": {**framing, "destination_minimum": 7}}},
                 {**bound, "core": {**core, "framing_sites": framing_sites[:-1]}},
+                {**bound, "core": {**core, "scrub_calls": []}},
+                *(
+                    {**bound, "core": {**core, "scrub_calls": [{**scrub, field: value}]}}
+                    for field, value in (("span", [7, 9]), ("target", "pkt"), ("offset", 1), ("length", 7), ("fill", 1))
+                ),
+                {**bound, "core": {**core, "copy_sites": []}},
+                {**bound, "core": {**core, "copy_program": {**copy_program, "packet_offset": 3}}},
+                {**bound, "core": {key: value for key, value in core.items() if key != "copy_program"}},
                 {**bound, "core": {**core, "header_program": {**header, "flags_byte": 0}}},
                 {**bound, "core": {**core, "length_program": {**length, "packet_offset": 3}}},
                 {**bound, "core": {**core, "length_sites": []}},
                 {**bound, "core": {key: value for key, value in core.items() if key != "header_sites"}},
+                {**bound, "rocq": {**audit, "binding_theorems": binding_theorems[1:]}},
+                {**bound, "rocq": {**audit, "binding_theorems": binding_theorems[:-1]}},
                 {**bound, "rocq": {**audit, "binding_sha256": "b" * 64}},
                 {**bound, "rocq": {**audit, "rocq_verified": False}},
             ):
