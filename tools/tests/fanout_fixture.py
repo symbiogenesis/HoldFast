@@ -37,6 +37,37 @@ def _raw_git(root: Path, *args: str) -> None:
         raise RuntimeError(f"git {' '.join(args)} exited {done.returncode}: {done.stderr.strip()}")
 
 
+def _capture_tree(root: Path, *, check_portable: bool = False) -> Skeleton:
+    """Capture directories and file payloads/modes relative to ``root``."""
+    directories: list[str] = []
+    written: list[tuple[str, bytes, int]] = []
+    root_native = str(root).encode("utf-8") if check_portable else b""
+    root_posix = root.as_posix().encode("utf-8") if check_portable else b""
+    for dirpath, _dirnames, filenames in root.walk():
+        if dirpath != root:
+            directories.append(dirpath.relative_to(root).as_posix())
+        for name in filenames:
+            path = dirpath / name
+            rel = path.relative_to(root).as_posix()
+            data = path.read_bytes()
+            if check_portable and (root_native in data or (root_posix != root_native and root_posix in data)):
+                raise RuntimeError(f"fixture tree captured absolute root path in {rel}")
+            written.append((rel, data, stat.S_IMODE(path.stat().st_mode)))
+    return tuple(sorted(directories)), tuple(sorted(written))
+
+
+def _materialize_tree(root: Path, skeleton: Skeleton) -> None:
+    """Write a captured ``Skeleton`` into ``root``."""
+    directories, written = skeleton
+    root.mkdir(parents=True, exist_ok=True)
+    for rel in directories:
+        (root / rel).mkdir(parents=True, exist_ok=True)
+    for rel, data, mode in written:
+        target = root / rel
+        target.write_bytes(data)
+        target.chmod(mode)
+
+
 @cache
 def git_skeleton() -> Skeleton:
     """Capture a fresh `git init` directory template once per worker process."""
@@ -45,21 +76,7 @@ def git_skeleton() -> Skeleton:
         _raw_git(admin.parent, "init", "-q")
         if not (admin / "HEAD").is_file():
             raise RuntimeError(f"git init wrote no repository at {admin}")
-        directories: list[str] = []
-        written: list[tuple[str, bytes, int]] = []
-        for dirpath, _dirnames, filenames in admin.walk():
-            if dirpath != admin:
-                directories.append(dirpath.relative_to(admin).as_posix())
-            for name in filenames:
-                path = dirpath / name
-                written.append(
-                    (
-                        path.relative_to(admin).as_posix(),
-                        path.read_bytes(),
-                        stat.S_IMODE(path.stat().st_mode),
-                    )
-                )
-    return tuple(sorted(directories)), tuple(sorted(written))
+        return _capture_tree(admin)
 
 
 @contextmanager
@@ -74,14 +91,7 @@ def sandbox_tree(files: dict[str, str]) -> Generator[Path]:
         if any(Path(rel).parts[:1] == (".git",) for rel in files):
             _raw_git(root, "init", "-q")
         else:
-            directories, written = git_skeleton()
-            admin = root / ".git"
-            admin.mkdir()
-            for rel in directories:
-                (admin / rel).mkdir(parents=True, exist_ok=True)
-            for rel, data, mode in written:
-                (admin / rel).write_bytes(data)
-                (admin / rel).chmod(mode)
+            _materialize_tree(root / ".git", git_skeleton())
         _raw_git(root, "add", "-A")
         yield root
 
@@ -104,17 +114,84 @@ def commit(root: Path, name: str) -> str:
     return git(root, "rev-parse", "HEAD")
 
 
+@cache
+def committed_repo_skeleton(
+    files: tuple[tuple[str, str], ...],
+    *,
+    message: str = "fixture",
+    branch: str | None = None,
+    configured: bool = False,
+    with_worker: bool = False,
+) -> tuple[Skeleton, str]:
+    """Capture a committed Git repository (and optional relative worker worktree) once per worker."""
+    with tempfile.TemporaryDirectory(prefix="holdfast-test-committed-") as td:
+        root = Path(td).resolve()
+        for rel, text in files:
+            path = root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="")
+        _materialize_tree(root / ".git", git_skeleton())
+        _raw_git(root, "add", "-A")
+        if configured:
+            git(root, "config", "user.name", "Fanout test")
+            git(root, "config", "user.email", "fanout@example.invalid")
+            git(root, "config", "commit.gpgsign", "false")
+            base = commit(root, message)
+        else:
+            git(
+                root,
+                "-c",
+                "user.name=Worktree test",
+                "-c",
+                "user.email=worktree@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                message,
+            )
+            base = git(root, "rev-parse", "HEAD")
+        if branch is not None:
+            git(root, "branch", "-M", branch)
+        if with_worker:
+            worktree.create(root, "worker", base)
+        return _capture_tree(root, check_portable=True), base
+
+
+@contextmanager
+def committed_sandbox(
+    files: dict[str, str],
+    *,
+    message: str = "fixture",
+    branch: str | None = None,
+    configured: bool = False,
+    with_worker: bool = False,
+) -> Generator[tuple[Path, str]]:
+    """Materialize a cached committed Git repository (and optional worker lane) in a fresh tempdir."""
+    skeleton, base = committed_repo_skeleton(
+        tuple(sorted(files.items())),
+        message=message,
+        branch=branch,
+        configured=configured,
+        with_worker=with_worker,
+    )
+    with tempfile.TemporaryDirectory(prefix="holdfast-test-") as td:
+        root = Path(td).resolve()
+        _materialize_tree(root, skeleton)
+        yield root, base
+
+
 @contextmanager
 def fixture() -> Generator[tuple[Path, Path]]:
-    with sandbox_tree(FILES) as root:
-        git(root, "config", "user.name", "Fanout test")
-        git(root, "config", "user.email", "fanout@example.invalid")
-        git(root, "config", "commit.gpgsign", "false")
-        base = commit(root, "base")
-        git(root, "branch", "-M", "main")
-        record = worktree.create(root, "worker", base)
-        lane = Path(str(record["path"]))
-        yield root, lane
+    with committed_sandbox(
+        FILES,
+        message="base",
+        branch="main",
+        configured=True,
+        with_worker=True,
+    ) as (root, _base):
+        yield root, root / ".worktrees" / "worker"
 
 
 def init(

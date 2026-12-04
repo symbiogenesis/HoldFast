@@ -32,7 +32,7 @@ from toolchain import (
 from toolchain.atomic import atomic_path, write_report
 from toolchain.corpus import committed_source_closure as _compute_source_closure
 from toolchain.corpus import git_revision as _git_revision
-from toolchain.hashing import file_sha256, inner_worker_budget, read_bounded
+from toolchain.hashing import file_sha256, file_sha256_many, inner_worker_budget, read_bounded
 from toolchain.jsonutil import json_digest, unique_object
 
 SCHEMA_VERSION: Final = 1
@@ -1029,6 +1029,20 @@ def _local_producer_status(spec: ProducerSpec, present: bool) -> str:
     return spec.default_status
 
 
+def _producer_file_digests(root: Path) -> dict[Path, str]:
+    """Hash all present producer module and optional sibling files in one parallel batch."""
+    to_hash: list[Path] = []
+    for spec in PRODUCER_SPECS:
+        module_file = root / spec.module_path
+        if module_file.is_file():
+            to_hash.append(module_file)
+        for rel in spec.optional_sibling_paths:
+            sibling = root / rel
+            if sibling.is_file():
+                to_hash.append(sibling)
+    return file_sha256_many(to_hash)
+
+
 def _collect_local_producers(
     root: Path,
     *,
@@ -1036,15 +1050,17 @@ def _collect_local_producers(
     run_live_checks: bool,
     replay_rocq: bool,
 ) -> dict[str, dict[str, object]]:
+    digests = _producer_file_digests(root)
+
     metadata: list[tuple[ProducerSpec, bool, str | None, dict[str, str]]] = []
     for spec in PRODUCER_SPECS:
         module_file = root / spec.module_path
-        present = module_file.is_file()
-        module_sha256 = file_sha256(module_file) if present else None
+        present = module_file in digests
+        module_sha256 = digests.get(module_file)
         sibling_hashes = {
-            rel: file_sha256(root / rel)
+            rel: digests[root / rel]
             for rel in spec.optional_sibling_paths
-            if (root / rel).is_file()
+            if (root / rel) in digests
         }
         metadata.append((spec, present, module_sha256, sibling_hashes))
 
@@ -1374,6 +1390,8 @@ def _verify_local_producers(
             f"handoff manifest local_producers item mismatch (missing={missing}, extra={extra})"
         )
 
+    digests = _producer_file_digests(root)
+
     for item, spec in _PRODUCER_SPEC_BY_ITEM.items():
         entry = raw_producers.get(item)
         if not isinstance(entry, Mapping):
@@ -1386,21 +1404,21 @@ def _verify_local_producers(
             raise ValueError(f"handoff manifest producer identity for {item} changed")
         present = entry.get("present")
         module_file = root / spec.module_path
-        expected_present = module_file.is_file()
+        expected_present = module_file in digests
         if type(present) is not bool or present is not expected_present:
             raise ValueError(f"handoff manifest producer presence for {item} changed")
         recorded_sha = entry.get("module_sha256")
         if expected_present:
-            if not isinstance(recorded_sha, str) or file_sha256(module_file) != recorded_sha:
+            if not isinstance(recorded_sha, str) or digests[module_file] != recorded_sha:
                 raise ValueError(f"handoff manifest producer SHA-256 for {item} ({spec.module_path}) is stale")
         elif recorded_sha is not None:
             raise ValueError(f"handoff manifest absent producer {item} carries a module_sha256")
 
         sibling_hashes = entry.get("optional_sibling_modules")
         expected_siblings = {
-            rel: file_sha256(root / rel)
+            rel: digests[root / rel]
             for rel in spec.optional_sibling_paths
-            if (root / rel).is_file()
+            if (root / rel) in digests
         }
         if not isinstance(sibling_hashes, Mapping) or dict(sibling_hashes) != expected_siblings:
             raise ValueError(f"handoff manifest optional sibling modules for {item} changed")

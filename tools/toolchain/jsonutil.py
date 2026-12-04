@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Shared JSON encoding and decoder checks for the toolchain."""
 
-import hashlib
 import json
 import math
 import re
 from collections.abc import Callable
+
+from toolchain.hashing import sha256_bytes
 
 _NESTING_RE = re.compile(
     rb'(?:[^"\[\]{}]++|"[^"\\]*+(?:\\.[^"\\]*+)*+")*+'
@@ -20,7 +21,7 @@ def canonical_bytes(value: object) -> bytes:
 
 
 def json_digest(value: object) -> str:
-    return hashlib.sha256(canonical_bytes(value)).hexdigest()
+    return sha256_bytes(canonical_bytes(value))
 
 
 def unique_object[T](pairs: list[tuple[str, T]], *,

@@ -530,7 +530,8 @@ def installed_library_hashes(roots: set[Path], label: str) -> dict[str, str]:
                 raise ValueError(f"{label} has a directory alias")
             if path.is_file():
                 paths.append(path)
-    return {str(path): file_sha256(path) for path in paths}
+    digests = file_sha256_many(paths)
+    return {str(path): digests[path] for path in paths}
 
 
 def _scan_python_sources(directory: Path) -> list[Path]:

@@ -49,7 +49,7 @@ def plan(platform: str, jobs: int, *, full: bool = False, static: bool = False,
     if platform not in {"win32", "linux"} or jobs < 1 or (full and static):
         raise ValueError("validation requires Windows/Linux, positive jobs and one profile")
     local = (sys.executable, "tools/run.py")
-    guest = ("wsl", "-u", "root", "-e", "python3", "tools/run.py") if platform == "win32" else local
+    guest = ("wsl", "-u", "root", "-e", "python3", "-B", "tools/run.py") if platform == "win32" else local
     if static:
         return (Step("gate", (*local, "gate", "--portable"), 900),)
     if not full:
@@ -59,7 +59,7 @@ def plan(platform: str, jobs: int, *, full: bool = False, static: bool = False,
     probe = ("import sys; sys.path.insert(0, 'tools'); "
              "from toolchain.cli.validate import require_toolchains; "
              "raise SystemExit(require_toolchains())")
-    preflight = (("wsl", "-u", "root", "-e", "python3", "-c", probe)
+    preflight = (("wsl", "-u", "root", "-e", "python3", "-B", "-c", probe)
                  if platform == "win32" else (sys.executable, "-c", probe))
     tests = (*local, "test", "--slow", "--no-cache", "--jobs", str(jobs))
     if platform == "linux":

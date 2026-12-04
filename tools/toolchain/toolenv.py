@@ -199,7 +199,7 @@ def wsl_python_command(probe: str, *args: str) -> list[str]:
     entry = (setup + "from pathlib import Path; from toolchain import toolenv; "
              "raise SystemExit(toolenv.bootstrap(Path.cwd(), sys.argv[2:], probe=sys.argv[1]))")
     return ["wsl", "-u", "root", "-e", "/usr/bin/env", "OPAMROOT=/root/.opam",
-            "python3", "-c", entry, setup + probe, *args]
+            "python3", "-B", "-c", entry, setup + probe, *args]
 
 
 def bootstrap(root: Path, argv: list[str], *, probe: str | None = None) -> int | None:

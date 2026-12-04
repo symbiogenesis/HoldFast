@@ -30,7 +30,8 @@ from toolchain.commands import BY_NAME, COMMANDS, Command
 
 type Main = Callable[[list[str]], int]
 
-GUEST = ("wsl", "-u", "root", "-e", "python3", "tools/run.py")
+# `-B` keeps the outer pre-bootstrap WSL interpreter from writing `.pyc` files back across `/mnt/`.
+GUEST = ("wsl", "-u", "root", "-e", "python3", "-B", "tools/run.py")
 
 
 def _utf8_output() -> None:

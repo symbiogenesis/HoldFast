@@ -2,7 +2,6 @@
 """Retire explicitly handed-off lanes, retaining outputs before non-forced removal."""
 
 import contextlib
-import hashlib
 import json
 import os
 import re
@@ -13,7 +12,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 from typing import Never, cast
 
-from toolchain import atomic, proofenv
+from toolchain import atomic, hashing, proofenv
 from toolchain.cli import worktree
 
 
@@ -85,13 +84,32 @@ def _git(root: Path, *args: str, allowed: tuple[int, ...] = (0,)) -> bytes:
         raise RetirementError(str(exc)) from exc
 
 
-def _plain(path: Path) -> None:
+def _registered(root: Path) -> list[worktree.Worktree]:
+    try:
+        return worktree.registered(root)
+    except worktree.WorktreeError as exc:
+        raise RetirementError(str(exc)) from exc
+
+
+def _plain(path: Path, safe_dirs: set[Path] | None = None) -> None:
     """Check each existing component without traversing a link or a mounted child."""
     if not path.is_absolute() or path.resolve() != path:
         raise RetirementError(f"path redirects or is not absolute: {path}")
-    for part in (path, *path.parents):
+    if path.is_symlink() or path.is_junction():
+        raise RetirementError(f"path contains a link or junction: {path}")
+    if safe_dirs is None:
+        for part in path.parents:
+            if part.is_symlink() or part.is_junction():
+                raise RetirementError(f"path contains a link or junction: {part}")
+        return
+    unverified: list[Path] = []
+    for part in path.parents:
+        if part in safe_dirs:
+            break
         if part.is_symlink() or part.is_junction():
             raise RetirementError(f"path contains a link or junction: {part}")
+        unverified.append(part)
+    safe_dirs.update(unverified)
 
 
 def _lexists(path: Path) -> bool:
@@ -166,19 +184,31 @@ def _tree_safe(path: Path, *, checkout: bool = False) -> list[Path]:
     return found
 
 
-def snapshot(root: Path, path: Path, owned: bool = True) -> LaneRecord:
+def snapshot(
+    root: Path,
+    path: Path,
+    owned: bool = True,
+    *,
+    _records: list[worktree.Worktree] | None = None,
+) -> LaneRecord:
     """Freeze Git's identity for one explicitly selected, available worker checkout."""
     _plain(path)
     try:
-        owner = worktree.primary(root)
-        records = worktree.registered(root)
+        records = worktree.registered(root) if _records is None else _records
+        owner = worktree._primary_from_records(records)
         record = next((item for item in records[1:] if Path(item.path) == path), None)
         if record is None or not bool(record.lane) or not bool(record.lane_root):
             raise RetirementError(f"not a dedicated registered checkout: {path}")
-        worktree.verify(root, path, record.head, branch=record.branch, exact=True)
+        _, admin = worktree._verify_details(
+            root,
+            path,
+            record.head,
+            branch=record.branch,
+            exact=True,
+            _records=records,
+        )
         if owned:
             _contained(owner, path)
-        admin = os.fsdecode(_git(path, "rev-parse", "--absolute-git-dir")).strip()
         return LaneRecord(
             str(path),
             record.head,
@@ -187,7 +217,7 @@ def snapshot(root: Path, path: Path, owned: bool = True) -> LaneRecord:
             record.lane,
             record.lane_root,
             str(owner),
-            str(Path(admin).resolve()),
+            str(admin.resolve()),
         )
     except worktree.WorktreeError as exc:
         raise RetirementError(str(exc)) from exc
@@ -207,20 +237,27 @@ def _archive(root: Path, record: LaneRecord, archive_root: Path) -> tuple[Path, 
     path = Path(record.path)
     if archive_root.is_relative_to(path):
         raise RetirementError("retention destination is inside the retiring worktree")
-    digest = hashlib.sha256(json.dumps(asdict(record), sort_keys=True).encode()).hexdigest()[:16]
+    digest = hashing.sha256_bytes(json.dumps(asdict(record), sort_keys=True).encode())[:16]
     destination = archive_root / f"{record.lane}-{digest}"
     _plain(destination)
     # Include the integration identity: equal batch labels in separate checkouts do
     # not share a native archive. Only the native helper examines native outputs.
-    batch = hashlib.sha256(str(archive_root).encode()).hexdigest()[:20]
+    batch = hashing.sha256_bytes(str(archive_root).encode())[:20]
     return destination, batch
 
 
-def _check_identity(root: Path, record: LaneRecord, revision: str) -> bool:
+def _check_identity(
+    root: Path,
+    record: LaneRecord,
+    revision: str,
+    *,
+    records: list[worktree.Worktree] | None = None,
+) -> bool:
     """Return whether the original checkout remains; never repair changed identity."""
     try:
-        records = worktree.registered(root)
-        if str(worktree.primary(root)) != record.primary:
+        if records is None:
+            records = worktree.registered(root)
+        if str(worktree._primary_from_records(records)) != record.primary:
             raise RetirementError("record belongs to another primary checkout")
         path = Path(record.path)
         _contained(Path(record.primary), path)
@@ -242,7 +279,7 @@ def _check_identity(root: Path, record: LaneRecord, revision: str) -> bool:
             record.lane_root,
         ):
             raise RetirementError("worker HEAD, branch or output lane changed after handoff")
-        verified = snapshot(root, path, owned=True)
+        verified = snapshot(root, path, owned=True, _records=records)
         if verified != record:
             raise RetirementError("worker administrative identity changed after handoff")
         for item in records:
@@ -256,7 +293,14 @@ def _check_identity(root: Path, record: LaneRecord, revision: str) -> bool:
     return True
 
 
-def _branch_safe(root: Path, record: LaneRecord, revision: str, *, removing: bool) -> bool:
+def _branch_safe(
+    root: Path,
+    record: LaneRecord,
+    revision: str,
+    *,
+    removing: bool,
+    records: list[worktree.Worktree] | None = None,
+) -> bool:
     if record.branch is None:
         return False
     ref = f"refs/heads/{record.branch}"
@@ -267,8 +311,9 @@ def _branch_safe(root: Path, record: LaneRecord, revision: str, *, removing: boo
         return False
     if current != record.head:
         raise RetirementError("worker branch changed after handoff")
-    _git(root, "merge-base", "--is-ancestor", current, revision)
-    for item in worktree.registered(root):
+    if current != revision:
+        _git(root, "merge-base", "--is-ancestor", current, revision)
+    for item in records if records is not None else _registered(root):
         if item.branch == record.branch and (not removing or item.path != record.path):
             raise RetirementError(f"worker branch is checked out at {item.path}")
     return True
@@ -300,12 +345,13 @@ def _retain_host(path: Path, destination: Path, retaining: Callable[[str], None]
             raise RetirementError("Git returned an escaping ignored output")
         entries.append(relative)
     moved: set[Path] = set()
+    safe_dirs: set[Path] = set()
     for relative in sorted(entries, key=lambda entry: entry.parts):
         if not moved.isdisjoint(relative.parents):
             continue
         source, target = path / relative, destination / "checkout" / relative
-        _plain(source.parent)
-        _plain(target)
+        _plain(source.parent, safe_dirs)
+        _plain(target, safe_dirs)
         if source.is_dir():
             _tree_safe(source)
         if target.exists() or target.is_symlink():
@@ -465,8 +511,9 @@ def retire(root: Path, record: LaneRecord, revision: str, archive_root: Path) ->
         if not isinstance(loaded, dict) or loaded.get("record") != asdict(record):
             raise RetirementError("retirement receipt belongs to another handoff")
         receipt = cast("dict[str, object]", loaded)
-    present = _check_identity(root, record, revision)
-    branch_exists = _branch_safe(root, record, revision, removing=present)
+    records = _registered(root)
+    present = _check_identity(root, record, revision, records=records)
+    branch_exists = _branch_safe(root, record, revision, removing=present, records=records)
     if not present and (
         not previous or receipt.get("phase") not in {"removing", "removed", "complete"}
     ):
@@ -495,8 +542,9 @@ def retire(root: Path, record: LaneRecord, revision: str, archive_root: Path) ->
 
         _retain_host(Path(record.path), destination, retaining)
         receipt["retained"] = [target for target in retained if _lexists(Path(target))]
-        _check_identity(root, record, revision)
-        _branch_safe(root, record, revision, removing=True)
+        fresh = _registered(root)
+        _check_identity(root, record, revision, records=fresh)
+        _branch_safe(root, record, revision, removing=True, records=fresh)
         receipt["phase"] = "removing"
         _write(receipt_path, receipt)
         _git(root, "worktree", "remove", "--", record.path)
