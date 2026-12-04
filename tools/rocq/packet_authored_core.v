@@ -62,13 +62,22 @@ Record AuthoredChecksum : Type := mkAuthoredChecksum {
 
 Definition canonical_checksum : AuthoredChecksum := mkAuthoredChecksum 90 0 4 4.
 
+Record AuthoredCopy : Type := mkAuthoredCopy {
+  copy_header_writes : list (nat * nat);
+  copy_destination_offset : nat;
+  copy_packet_offset : nat;
+}.
+
+Definition canonical_copy : AuthoredCopy :=
+  mkAuthoredCopy [(0, 0); (1, 1); (2, 2); (3, 3)] 4 4.
+
 Inductive AuthoredStep : Type :=
 | StepCheckFraming (program : AuthoredFraming)
 | StepScrubWorkArea (program : AuthoredScrub)
 | StepCheckHeader (program : AuthoredHeader)
 | StepCheckLength (program : AuthoredLength)
 | StepCheckChecksum (program : AuthoredChecksum)
-| StepCopyPayload
+| StepCopyPayload (program : AuthoredCopy)
 | StepReturnReadOnlyView
 | InlineAssert (assert_id : nat)
 | InlineProofBlock (proof_id : nat).
@@ -126,8 +135,7 @@ Record ExecState : Type := mkExecState {
   es_exited : option AuthoredExit;
   es_dst_untouched : bool;
   es_work_scrub : option AuthoredScrub;
-  es_header_written : bool;
-  es_payload_copied : bool;
+  es_copy : option AuthoredCopy;
   es_returned_view : option ViewCap;
   es_dst_loan_active : bool;
   es_pkt_loan_active : bool;
@@ -137,6 +145,9 @@ Record ExecState : Type := mkExecState {
 Definition es_work_scrubbed (st : ExecState) : bool :=
   match es_work_scrub st with Some _ => true | None => false end.
 
+Definition es_payload_copied (st : ExecState) : bool :=
+  match es_copy st with Some _ => true | None => false end.
+
 Definition destination_byte_after_scrub (st : ExecState) (before : nat -> nat) (i : nat) : nat :=
   match es_work_scrub st with
   | None => before i
@@ -145,6 +156,27 @@ Definition destination_byte_after_scrub (st : ExecState) (before : nat -> nat) (
       then scrub_value program
       else before i
   end.
+
+Definition destination_byte_after_execution (st : ExecState) (inp : PacketInput)
+    (before : nat -> nat) (i : nat) : nat :=
+  let scrubbed := destination_byte_after_scrub st before i in
+  match es_copy st with
+  | None => scrubbed
+  | Some program =>
+      let start := copy_destination_offset program in
+      if (start <=? i) && (i <? start + pi_raw_len inp) then
+        packet_byte inp (copy_packet_offset program + (i - start))
+      else
+        match find (fun write => fst write =? i) (copy_header_writes program) with
+        | Some (_, offset) => packet_byte inp offset
+        | None => scrubbed
+        end
+  end.
+
+Definition reference_accepted_destination_byte (inp : PacketInput) (n : nat)
+    (before : nat -> nat) (i : nat) : nat :=
+  if i <? 4 + n then packet_byte inp i
+  else if i <? 8 then 0 else before i.
 
 Definition evaluate_framing (program : AuthoredFraming) (inp : PacketInput) : bool :=
   negb (((pi_dst_len inp <? framing_destination_minimum program)
@@ -369,7 +401,7 @@ Definition canonical_runtime_steps : list AuthoredStep := [
   StepCheckHeader canonical_header;
   StepCheckLength canonical_length;
   StepCheckChecksum canonical_checksum;
-  StepCopyPayload;
+  StepCopyPayload canonical_copy;
   StepReturnReadOnlyView
 ].
 
@@ -379,7 +411,7 @@ Definition swapped_header_length_steps : list AuthoredStep := [
   StepCheckLength canonical_length;
   StepCheckHeader canonical_header;
   StepCheckChecksum canonical_checksum;
-  StepCopyPayload;
+  StepCopyPayload canonical_copy;
   StepReturnReadOnlyView
 ].
 
@@ -387,8 +419,7 @@ Definition init_exec_state : ExecState := {|
   es_exited := None;
   es_dst_untouched := true;
   es_work_scrub := None;
-  es_header_written := false;
-  es_payload_copied := false;
+  es_copy := None;
   es_returned_view := None;
   es_dst_loan_active := true;
   es_pkt_loan_active := true;
@@ -405,8 +436,7 @@ Definition eval_step (inp : PacketInput) (st : ExecState) (step : AuthoredStep) 
             {| es_exited := Some ExitFramingShort;
                es_dst_untouched := es_dst_untouched st;
                es_work_scrub := es_work_scrub st;
-               es_header_written := es_header_written st;
-               es_payload_copied := es_payload_copied st;
+               es_copy := es_copy st;
                es_returned_view := None;
                es_dst_loan_active := false;
                es_pkt_loan_active := false;
@@ -416,8 +446,7 @@ Definition eval_step (inp : PacketInput) (st : ExecState) (step : AuthoredStep) 
           {| es_exited := None;
              es_dst_untouched := false;
              es_work_scrub := Some program;
-             es_header_written := false;
-             es_payload_copied := false;
+             es_copy := None;
              es_returned_view := None;
              es_dst_loan_active := es_dst_loan_active st;
              es_pkt_loan_active := es_pkt_loan_active st;
@@ -427,8 +456,7 @@ Definition eval_step (inp : PacketInput) (st : ExecState) (step : AuthoredStep) 
             {| es_exited := Some ExitBadMagicOrFlags;
                es_dst_untouched := es_dst_untouched st;
                es_work_scrub := es_work_scrub st;
-               es_header_written := es_header_written st;
-               es_payload_copied := es_payload_copied st;
+               es_copy := es_copy st;
                es_returned_view := None;
                es_dst_loan_active := false;
                es_pkt_loan_active := false;
@@ -439,8 +467,7 @@ Definition eval_step (inp : PacketInput) (st : ExecState) (step : AuthoredStep) 
             {| es_exited := Some ExitLengthOutOfBounds;
                es_dst_untouched := es_dst_untouched st;
                es_work_scrub := es_work_scrub st;
-               es_header_written := es_header_written st;
-               es_payload_copied := es_payload_copied st;
+               es_copy := es_copy st;
                es_returned_view := None;
                es_dst_loan_active := false;
                es_pkt_loan_active := false;
@@ -451,19 +478,17 @@ Definition eval_step (inp : PacketInput) (st : ExecState) (step : AuthoredStep) 
             {| es_exited := Some ExitChecksumRejected;
                es_dst_untouched := es_dst_untouched st;
                es_work_scrub := es_work_scrub st;
-               es_header_written := es_header_written st;
-               es_payload_copied := es_payload_copied st;
+               es_copy := es_copy st;
                es_returned_view := None;
                es_dst_loan_active := false;
                es_pkt_loan_active := false;
                es_view_borrowed_from_dst := false |}
           else st
-      | StepCopyPayload =>
+      | StepCopyPayload program =>
           {| es_exited := None;
              es_dst_untouched := false;
              es_work_scrub := es_work_scrub st;
-             es_header_written := true;
-             es_payload_copied := true;
+             es_copy := Some program;
              es_returned_view := None;
              es_dst_loan_active := es_dst_loan_active st;
              es_pkt_loan_active := es_pkt_loan_active st;
@@ -472,8 +497,7 @@ Definition eval_step (inp : PacketInput) (st : ExecState) (step : AuthoredStep) 
           {| es_exited := Some (ExitAccepted (pi_raw_len inp));
              es_dst_untouched := es_dst_untouched st;
              es_work_scrub := es_work_scrub st;
-             es_header_written := es_header_written st;
-             es_payload_copied := es_payload_copied st;
+             es_copy := es_copy st;
              es_returned_view := Some (mkViewCap true true false);
              es_dst_loan_active := false;
              es_pkt_loan_active := false;
@@ -538,15 +562,15 @@ Qed.
 Lemma eval_canonical_cases : forall inp,
   eval_steps inp init_exec_state canonical_runtime_steps =
   if negb (framing_ok inp) then
-    mkExecState (Some ExitFramingShort) true None false false None false false false
+    mkExecState (Some ExitFramingShort) true None None None false false false
   else if negb (header_ok inp) then
-    mkExecState (Some ExitBadMagicOrFlags) false (Some canonical_scrub) false false None false false false
+    mkExecState (Some ExitBadMagicOrFlags) false (Some canonical_scrub) None None false false false
   else if negb (length_ok inp) then
-    mkExecState (Some ExitLengthOutOfBounds) false (Some canonical_scrub) false false None false false false
+    mkExecState (Some ExitLengthOutOfBounds) false (Some canonical_scrub) None None false false false
   else if negb (checksum_ok inp) then
-    mkExecState (Some ExitChecksumRejected) false (Some canonical_scrub) false false None false false false
+    mkExecState (Some ExitChecksumRejected) false (Some canonical_scrub) None None false false false
   else
-    mkExecState (Some (ExitAccepted (pi_raw_len inp))) false (Some canonical_scrub) true true
+    mkExecState (Some (ExitAccepted (pi_raw_len inp))) false (Some canonical_scrub) (Some canonical_copy)
       (Some (mkViewCap true true false)) false false true.
 Proof.
   intro inp.
@@ -628,6 +652,38 @@ Proof.
   - intro i.
     destruct (header_ok inp), (length_ok inp), (checksum_ok inp);
       try discriminate rejected; reflexivity.
+Qed.
+
+Theorem authored_core_accepted_destination_matches_reference : forall m inp n before,
+  erase_proof_steps (core_steps m) = canonical_runtime_steps ->
+  classifier_exit inp = ExitAccepted n ->
+  8 <= pi_dst_len inp /\ n <= 4 /\
+  4 + n <= pi_pkt_len inp /\ 4 + n <= pi_dst_len inp /\
+  forall i, destination_byte_after_execution (eval_authored_core m inp) inp before i =
+    reference_accepted_destination_byte inp n before i.
+Proof.
+  intros m inp n before canonical accepted.
+  rewrite <- authored_core_proof_erasure_preserves_semantics, canonical, eval_canonical_cases.
+  unfold classifier_exit in accepted.
+  destruct (framing_ok inp) eqn:framed; [| discriminate].
+  destruct (header_ok inp); [| discriminate].
+  destruct (length_ok inp) eqn:bounded; [| discriminate].
+  destruct (checksum_ok inp); [| discriminate].
+  inversion accepted; subst n.
+  unfold framing_ok in framed.
+  apply andb_true_iff in framed as [extents _].
+  apply andb_true_iff in extents as [destination _].
+  apply Nat.leb_le in destination.
+  rewrite <- authored_length_matches_reference in bounded.
+  apply authored_length_guards_payload_extents in bounded as [limit [packet work]].
+  cbn [canonical_length length_payload_limit length_packet_offset length_destination_offset] in limit, packet, work.
+  repeat split; try assumption.
+  intros [| [| [| [| i]]]]; [reflexivity | reflexivity | reflexivity | reflexivity | ].
+  change ((if 4 + i <? 4 + pi_raw_len inp then packet_byte inp (4 + (4 + i - 4))
+    else if 4 + i <? 8 then 0 else before (4 + i)) =
+    reference_accepted_destination_byte inp (pi_raw_len inp) before (4 + i)).
+  replace (4 + i - 4) with i by lia.
+  reflexivity.
 Qed.
 
 Theorem authored_core_accepted_returns_readonly_view : forall m inp n,
@@ -761,6 +817,18 @@ Theorem authored_length_case_controls :
   es_exited (eval_steps over_limit init_exec_state canonical_runtime_steps) = Some ExitLengthOutOfBounds /\
   es_exited (eval_steps short_packet init_exec_state canonical_runtime_steps) = Some ExitLengthOutOfBounds /\
   evaluate_length canonical_length short_dst = false.
+Proof. repeat split; reflexivity. Qed.
+
+Theorem authored_copy_case_controls :
+  let observe := fun inp =>
+    let state := eval_steps inp init_exec_state canonical_runtime_steps in
+    (es_exited state, map (destination_byte_after_execution state inp (Nat.add 200)) (seq 0 9)) in
+  observe (disjoint_packet_case 9 4 [86; 0; 90; 1]) =
+    (Some (ExitAccepted 0), [86; 0; 90; 1; 0; 0; 0; 0; 208]) /\
+  observe (disjoint_packet_case 9 6 [86; 2; 107; 1; 120; 75]) =
+    (Some (ExitAccepted 2), [86; 2; 107; 1; 120; 75; 0; 0; 208]) /\
+  observe (disjoint_packet_case 9 8 [86; 4; 78; 1; 11; 22; 33; 44]) =
+    (Some (ExitAccepted 4), [86; 4; 78; 1; 11; 22; 33; 44; 208]).
 Proof. repeat split; reflexivity. Qed.
 
 End PacketAuthoredCore.

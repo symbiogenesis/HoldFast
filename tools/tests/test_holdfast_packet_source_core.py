@@ -31,8 +31,8 @@ def _rocq_core_proofs_case() -> None:
         "packet_authored_core.v must declare zero axioms",
     )
     ensure(
-        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 24,
-        f"expected 24 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
+        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 26,
+        f"expected 26 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
     )
     axioms, _, _ = rocq_cache.verify_gallina_units(
         [
@@ -173,6 +173,13 @@ def _extract_authored_core_case() -> None:
             "payloadView.CopyPrefix(pktPayload, payloadLen)",
         ],
         f"unexpected header and payload copy spans: {copy_source!r}",
+    )
+    copy_program = report["copy_program"]
+    ensure(
+        copy_program == {
+            "header_writes": [[0, 0], [1, 1], [2, 2], [3, 3]], "destination_offset": 4, "packet_offset": 4,
+        },
+        f"unexpected copy program: {copy_program!r}",
     )
 
     checksum_sites = cast("list[dict[str, object]]", report["checksum_sites"])
@@ -316,6 +323,7 @@ def _qualify_packet_source_core_case() -> None:
         "changed_copy_argument",
         "changed_destination_slice",
         "changed_packet_slice",
+        "changed_packet_slice_offset",
         "changed_copy_extent",
         "extra_helper_write",
         "changed_checksum_seed",
