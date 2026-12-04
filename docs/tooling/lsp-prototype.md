@@ -283,7 +283,10 @@ on Ubuntu 26.04 ARM64 or from its Windows host. Pinned Neovim and Emacs Eglot
 independently convert editor cursor positions and request the imported definition.
 Both receive the same UTF-16 declaration range, see the refusal after an unsaved
 edit and recover after restoring the source. The report binds the observations
-to both client identities and wire transcripts.
+to both client identities, the advertised UTF-16 definition capability and
+each request and reply in its wire transcript. It checks that both locked
+files retain their original bytes. Controls refuse changed position encoding,
+an early overlay close, reused request IDs and a dirty reply containing a location.
 [Definition qualifier](../../tools/toolchain/lsp_workspace_clients.py)
 
 ## Acceptance and remaining qualification

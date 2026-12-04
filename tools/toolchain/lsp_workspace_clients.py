@@ -87,34 +87,52 @@ def _setup(workspace: Path) -> tuple[Path, tuple[str, ...]]:
 
 def verify_session(wire: dict[str, object], observation: dict[str, object], uri: str) -> None:
     require, obj = clients._require, clients._object
-    provider = Path.from_uri(uri).parents[2] / "provider" / "v1" / "editor.hf"
+    client = Path.from_uri(uri)
+    provider = client.parents[2] / "provider" / "v1" / "editor.hf"
     start = _column(PROVIDER, 1)
     location = {"uri": provider.as_uri(), "range": {"start": {"line": 1, "character": start},
                                                   "end": {"line": 1, "character": start + len("Count")}}}
-    require(wire.get("exit_code") == 0 and provider.read_bytes() == PROVIDER.encode("utf-8"),
-            "unclean session or modified provider")
+    require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0, "unclean editor exit")
+    require(client.read_bytes() == DISK.encode("utf-8") and provider.read_bytes() == PROVIDER.encode("utf-8"),
+            "workspace definition changed locked source bytes")
     require(observation == {"fresh": location, "dirty": -32803, "restored": location, "source": DISK},
             f"workspace definition observations differ from the fixture: {observation}")
     expected_sources = (DISK, DIRTY, DISK)
     source, version = "", -1
     completed = 0
+    initialized = False
     pending: int | str | None = None
-    for raw in clients._array(wire.get("frames")):
+    request_ids: set[int | str] = set()
+    for index, raw in enumerate(clients._array(wire.get("frames"))):
         frame = obj(raw)
         message = obj(frame.get("message"))
+        require(frame.get("index") == index and message.get("jsonrpc") == "2.0", "invalid definition wire frame")
         method, identity = message.get("method"), message.get("id")
-        if frame["direction"] == "server_to_client":
+        direction = frame.get("direction")
+        if direction == "server_to_client":
             require(method != "workspace/applyEdit", "definition unexpectedly requested an edit")
-            if pending is not None and identity == pending:
-                if completed == 1:
-                    require(obj(message.get("error")).get("code") == -32803, "dirty overlay retained a definition")
+            if type(identity) in (int, str) and pending == identity:
+                require(method is None, "definition request id was answered with a method")
+                if not initialized:
+                    caps = obj(obj(message.get("result")).get("capabilities"))
+                    require("error" not in message and caps.get("positionEncoding") == "utf-16"
+                            and caps.get("definitionProvider") is True, "server did not advertise UTF-16 definitions")
+                    initialized = True
                 else:
-                    require(message.get("result") == location, "definition location differs on the wire")
+                    if completed == 1:
+                        require("result" not in message and obj(message.get("error")).get("code") == -32803,
+                                "dirty overlay retained a definition")
+                    else:
+                        require("error" not in message and message.get("result") == location,
+                                "definition location differs on the wire")
+                    completed += 1
                 pending = None
-                completed += 1
             continue
+        require(direction == "client_to_server", "invalid definition wire direction")
         params = obj(message.get("params") or {})
         require(method != "textDocument/didSave", "client saved its definition overlay")
+        if method == "textDocument/didClose":
+            require(pending is None and completed == len(expected_sources), "client closed the definition overlay early")
         if method in ("textDocument/didOpen", "textDocument/didChange"):
             document = obj(params.get("textDocument"))
             next_version = document.get("version")
@@ -122,20 +140,26 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 raise ValueError("unrelated or stale definition overlay")
             version = next_version
             if method == "textDocument/didOpen":
-                require(source == "" and document.get("text") == DISK, "unexpected opening source")
+                require(initialized and source == "" and document.get("text") == DISK, "unexpected opening source")
                 source = DISK
             else:
+                require(source != "", "client changed an unopened definition overlay")
                 for change in clients._array(params.get("contentChanges")):
                     source = clients._wire_source_edit(source, obj(change))
-        if method == METHOD:
+        if method in ("initialize", METHOD):
             if not isinstance(identity, (int, str)) or isinstance(identity, bool):
                 raise ValueError("invalid definition request id")
-            require(pending is None and completed < len(expected_sources) and source == expected_sources[completed],
-                    "definition used an unexpected overlay")
-            require(params == {"textDocument": {"uri": uri},
-                               "position": {"line": 2, "character": _column(DISK, 2)}},
-                    "client sent the wrong UTF-16 position")
+            require(pending is None and identity not in request_ids, "concurrent or reused definition request id")
+            if method == METHOD:
+                require(initialized and completed < len(expected_sources) and source == expected_sources[completed],
+                        "definition used an unexpected overlay")
+                require(params == {"textDocument": {"uri": uri},
+                                   "position": {"line": 2, "character": _column(DISK, 2)}},
+                        "client sent the wrong UTF-16 position")
+            else:
+                require(not initialized, "client initialized definition session twice")
             pending = identity
+            request_ids.add(identity)
     require(completed == len(expected_sources) and pending is None and source == DISK,
             "incomplete workspace definition sequence")
 
