@@ -355,6 +355,27 @@ Proof.
   - apply Forall_remove_nth. exact Hfor.
 Qed.
 
+Theorem unavailable_device_refuses_submission :
+  forall st offset size align,
+    arena_submit_device st offset size align false = SubmitFailed st.
+Proof.
+  intros st offset size align.
+  unfold arena_submit_device.
+  destruct (device_grant_live st); reflexivity.
+Qed.
+
+Theorem refused_submission_preserves_state :
+  forall st offset size align ready st',
+    arena_submit_device st offset size align ready = SubmitFailed st' -> st' = st.
+Proof.
+  intros st offset size align ready st' Hsubmit.
+  unfold arena_submit_device in Hsubmit.
+  destruct (device_grant_live st), ready,
+    (Nat.eqb size 0 || Nat.eqb align 0),
+    (Nat.eqb ((base st + offset) mod align) 0),
+    (offset + size <=? capacity st); cbn in Hsubmit; congruence.
+Qed.
+
 Theorem reset_refused_while_grant_live :
   forall st,
     device_grant_live st = true ->

@@ -25,6 +25,8 @@ def _static_rocq_profile_and_theorem_list_case() -> None:
         "alloc_aligned_disjoint_and_bounded",
         "exhaustion_preserves_state",
         "end_alloc_retains_backing",
+        "unavailable_device_refuses_submission",
+        "refused_submission_preserves_state",
         "reset_refused_while_grant_live",
         "reset_requires_quiescence_and_release_gate",
         "late_completion_preserves_reissued_grant",
@@ -113,6 +115,11 @@ def _c11_oracle_and_fault_controls_case() -> None:
         "peak_live=4 peak_back=9 budget=16" in str(c11["stdout"]),
         f"missing canonical peaks in C11 stdout: {c11['stdout']!r}",
     )
+    ensure(
+        "sub_fail=6 sub_misaligned=2 sub_out_of_bounds=2 gen1=1 cancel=1 sub_busy=3 "
+        "reset_ref=3 comp1=0 reset_unquiesced=4" in str(c11["stdout"]),
+        f"missing submission and quiescence refusals in C11 stdout: {c11['stdout']!r}",
+    )
 
     faults = cast("list[dict[str, object]]", c11["fault_controls"])
     expected_faults = [
@@ -120,13 +127,14 @@ def _c11_oracle_and_fault_controls_case() -> None:
         "reset_with_live_grant",
         "late_completion_releases_new_grant",
         "ended_alloc_shrinks_backing",
+        "refused_submission_mutates_backing",
     ]
     ensure([str(f["name"]) for f in faults] == expected_faults, f"unexpected fault list: {faults!r}")
     ensure(all(f.get("caught") is True for f in faults), f"uncaught fault control: {faults!r}")
     exit_codes = [int(cast("int", f["exit_code"])) for f in faults]
     ensure(
-        all(code != 0 for code in exit_codes) and len(set(exit_codes)) == 4,
-        f"fault controls must exit with 4 distinct nonzero codes: {faults!r}",
+        exit_codes == [11, 12, 13, 14, 15],
+        f"fault controls must reach their specific nonzero exits: {faults!r}",
     )
 
     compcert = cast("dict[str, object]", c11["compcert_sail"])
@@ -162,7 +170,7 @@ def cases() -> list[Case]:
             lane="any",
         ),
         Case(
-            "Q25bs Rocq ArenaSystemsTrial 8 zero-axiom proofs and rocqchk",
+            "Q25bs Rocq ArenaSystemsTrial 10 zero-axiom proofs and rocqchk",
             _rocq_arena_proofs_case,
             lane="toolchain",
         ),
@@ -172,7 +180,7 @@ def cases() -> list[Case]:
             lane="toolchain",
         ),
         Case(
-            "Q25bs freestanding C11 -O0/-O2, CompCert 3.17, and 4 fault controls",
+            "Q25bs freestanding C11 -O0/-O2, CompCert 3.17, and 5 fault controls",
             _c11_oracle_and_fault_controls_case,
             lane="toolchain",
         ),

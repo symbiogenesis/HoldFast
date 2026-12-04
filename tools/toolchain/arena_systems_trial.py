@@ -36,6 +36,8 @@ ARENA_SYSTEMS_THEOREMS: Final[tuple[str, ...]] = (
     "alloc_aligned_disjoint_and_bounded",
     "exhaustion_preserves_state",
     "end_alloc_retains_backing",
+    "unavailable_device_refuses_submission",
+    "refused_submission_preserves_state",
     "reset_refused_while_grant_live",
     "reset_requires_quiescence_and_release_gate",
     "late_completion_preserves_reissued_grant",
@@ -48,7 +50,8 @@ _ARENA_EXPECTED_STDOUT: Final[str] = (
     "off2=8 cur2=9 live2=4 back2=9 "
     "exh=1 cur_exh=9 "
     "end1_live=1 cur_end1=9 back_end1=9 peak_live=4 peak_back=9 budget=16 "
-    "sub_fail=6 gen1=1 cancel=1 reset_ref=3 comp1=0 gate=1 gen2=2 late=7 grant2_live=1\n"
+    "sub_fail=6 sub_misaligned=2 sub_out_of_bounds=2 gen1=1 cancel=1 sub_busy=3 "
+    "reset_ref=3 comp1=0 reset_unquiesced=4 gate=1 gen2=2 late=7 grant2_live=1\n"
 )
 
 _ARENA_ORACLE_C: Final[str] = """\
@@ -66,6 +69,7 @@ _ARENA_ORACLE_C: Final[str] = """\
 #define HF_FAULT_RESET_WITH_LIVE_GRANT 12
 #define HF_FAULT_LATE_COMPLETION_RELEASES_NEW_GRANT 13
 #define HF_FAULT_ENDED_ALLOC_SHRINKS_BACKING 14
+#define HF_FAULT_REFUSED_SUBMISSION_MUTATES_BACKING 15
 
 typedef struct {
     unsigned int offset;
@@ -111,10 +115,14 @@ typedef struct {
     unsigned int peak_back;
     unsigned int budget;
     int sub_fail_rc;
+    int sub_misaligned_rc;
+    int sub_out_of_bounds_rc;
     unsigned int gen1;
     int cancelled;
+    int sub_busy_rc;
     int reset_ref_rc;
     int comp1_grant_live;
+    int reset_unquiesced_rc;
     int gate_passed;
     unsigned int gen2;
     int late_rc;
@@ -225,17 +233,45 @@ static unsigned int hf_arena_live_count(const hf_arena_t *a) {
     return n;
 }
 
+static int hf_arena_state_equal(const hf_arena_t *actual, const hf_arena_t *before) {
+    unsigned int i;
+    if (actual->capacity != before->capacity || actual->cursor != before->cursor ||
+        actual->live_bytes != before->live_bytes || actual->peak_live_bytes != before->peak_live_bytes ||
+        actual->peak_backing_bytes != before->peak_backing_bytes ||
+        actual->admitted_budget != before->admitted_budget || actual->slot_count != before->slot_count ||
+        actual->generation != before->generation || actual->device_grant_live != before->device_grant_live ||
+        actual->cancelled != before->cancelled || actual->release_gate_passed != before->release_gate_passed) {
+        return 0;
+    }
+    for (i = 0U; i < 4U; i++) {
+        const hf_alloc_view_t *slot = &actual->slots[i];
+        const hf_alloc_view_t *saved = &before->slots[i];
+        if (slot->offset != saved->offset || slot->size != saved->size ||
+            slot->align != saved->align || slot->live != saved->live) {
+            return 0;
+        }
+    }
+    for (i = 0U; i < 16U; i++) {
+        if (actual->backing.bytes[i] != before->backing.bytes[i]) return 0;
+    }
+    return 1;
+}
+
 static int hf_arena_submit_device(
     hf_arena_t *a,
     unsigned int req_offset,
     unsigned int req_size,
     unsigned int req_align,
-    int driver_ready
+    int driver_ready,
+    int fault_mode
 ) {
     if (a->device_grant_live) {
         return HF_ARENA_ERR_GRANT_LIVE;
     }
     if (!driver_ready) {
+        if (fault_mode == HF_FAULT_REFUSED_SUBMISSION_MUTATES_BACKING) {
+            a->backing.bytes[1] = 0U;
+        }
         return HF_ARENA_ERR_SUBMIT_FAILED;
     }
     if (req_size == 0U || req_align == 0U || (req_offset % req_align) != 0U) {
@@ -314,6 +350,7 @@ static int hf_arena_try_reset(hf_arena_t *a, int fault_mode) {
 
 int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
     hf_arena_t a;
+    hf_arena_t before;
     unsigned int s1 = 0U, s2 = 0U, s_bad = 0U;
     unsigned int off1 = 0U, off2 = 0U, off_bad = 999U;
     int rc;
@@ -381,16 +418,26 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
     obs->peak_back = a.peak_backing_bytes;
     obs->budget = a.admitted_budget;
 
-    /* 5. submit_device_fail preserves state */
-    rc = hf_arena_submit_device(&a, 0U, 16U, 8U, 0);
-    if (rc != HF_ARENA_ERR_SUBMIT_FAILED || a.device_grant_live != 0 ||
-        a.generation != 0U || a.cursor != 9U || a.backing.bytes[8] != 0xB4U) {
+    before = a;
+    rc = hf_arena_submit_device(&a, 0U, 8U, 8U, 0, fault_mode);
+    if (rc != HF_ARENA_ERR_SUBMIT_FAILED) {
         return 97;
+    }
+    if (!hf_arena_state_equal(&a, &before)) {
+        return HF_FAULT_REFUSED_SUBMISSION_MUTATES_BACKING;
     }
     obs->sub_fail_rc = rc;
 
+    rc = hf_arena_submit_device(&a, 1U, 8U, 8U, 1, HF_FAULT_NONE);
+    if (rc != HF_ARENA_ERR_INVALID || !hf_arena_state_equal(&a, &before)) return 107;
+    obs->sub_misaligned_rc = rc;
+
+    rc = hf_arena_submit_device(&a, 16U, 8U, 8U, 1, HF_FAULT_NONE);
+    if (rc != HF_ARENA_ERR_INVALID || !hf_arena_state_equal(&a, &before)) return 108;
+    obs->sub_out_of_bounds_rc = rc;
+
     /* 6. submit_device_ok (gen 1) -> cancel -> try_reset refused */
-    rc = hf_arena_submit_device(&a, 0U, 16U, 8U, 1);
+    rc = hf_arena_submit_device(&a, 0U, 8U, 8U, 1, HF_FAULT_NONE);
     if (rc != HF_ARENA_OK || a.generation != 1U || !a.device_grant_live) {
         return 98;
     }
@@ -402,8 +449,13 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
     }
     obs->cancelled = a.cancelled;
 
+    before = a;
+    rc = hf_arena_submit_device(&a, 0U, 8U, 8U, 1, HF_FAULT_NONE);
+    if (rc != HF_ARENA_ERR_GRANT_LIVE || !hf_arena_state_equal(&a, &before)) return 109;
+    obs->sub_busy_rc = rc;
+
     rc = hf_arena_try_reset(&a, fault_mode);
-    if (rc != HF_ARENA_ERR_GRANT_LIVE || a.cursor != 9U || !a.device_grant_live) {
+    if (rc != HF_ARENA_ERR_GRANT_LIVE || !hf_arena_state_equal(&a, &before)) {
         return HF_FAULT_RESET_WITH_LIVE_GRANT;
     }
     obs->reset_ref_rc = rc;
@@ -414,6 +466,11 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
         return 100;
     }
     obs->comp1_grant_live = a.device_grant_live;
+
+    before = a;
+    rc = hf_arena_try_reset(&a, HF_FAULT_NONE);
+    if (rc != HF_ARENA_ERR_NOT_QUIESCENT || !hf_arena_state_equal(&a, &before)) return 110;
+    obs->reset_unquiesced_rc = rc;
 
     rc = hf_arena_end_alloc(&a, s2, HF_FAULT_NONE);
     if (rc != HF_ARENA_OK || a.live_bytes != 0U) {
@@ -434,7 +491,7 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
         return 104;
     }
 
-    rc = hf_arena_submit_device(&a, 0U, 16U, 8U, 1);
+    rc = hf_arena_submit_device(&a, 0U, 8U, 8U, 1, HF_FAULT_NONE);
     if (rc != HF_ARENA_OK || a.generation != 2U || !a.device_grant_live) {
         return 105;
     }
@@ -465,13 +522,15 @@ int main(void) {
         "off2=%u cur2=%u live2=%u back2=%u "
         "exh=%d cur_exh=%u "
         "end1_live=%u cur_end1=%u back_end1=%u peak_live=%u peak_back=%u budget=%u "
-        "sub_fail=%d gen1=%u cancel=%d reset_ref=%d comp1=%d gate=%d gen2=%u late=%d grant2_live=%d\\n",
+        "sub_fail=%d sub_misaligned=%d sub_out_of_bounds=%d gen1=%u cancel=%d sub_busy=%d "
+        "reset_ref=%d comp1=%d reset_unquiesced=%d gate=%d gen2=%u late=%d grant2_live=%d\\n",
         obs.off1, obs.cur1, obs.live1, obs.back1,
         obs.off2, obs.cur2, obs.live2, obs.back2,
         obs.exh_rc, obs.cur_exh,
         obs.end1_live, obs.cur_end1, obs.back_end1, obs.peak_live, obs.peak_back, obs.budget,
-        obs.sub_fail_rc, obs.gen1, obs.cancelled, obs.reset_ref_rc,
-        obs.comp1_grant_live, obs.gate_passed, obs.gen2, obs.late_rc, obs.grant2_live
+        obs.sub_fail_rc, obs.sub_misaligned_rc, obs.sub_out_of_bounds_rc, obs.gen1, obs.cancelled, obs.sub_busy_rc,
+        obs.reset_ref_rc, obs.comp1_grant_live, obs.reset_unquiesced_rc, obs.gate_passed,
+        obs.gen2, obs.late_rc, obs.grant2_live
     );
     return 0;
 }
@@ -487,9 +546,12 @@ int main(void) {
     if (obs.exh_rc != HF_ARENA_EXHAUSTED || obs.cur_exh != 9U) return 203;
     if (obs.end1_live != 1U || obs.cur_end1 != 9U || obs.back_end1 != 9U) return 204;
     if (obs.peak_live != 4U || obs.peak_back != 9U || obs.budget != 16U) return 205;
-    if (obs.sub_fail_rc != HF_ARENA_ERR_SUBMIT_FAILED || obs.gen1 != 1U) return 206;
-    if (obs.cancelled != 1 || obs.reset_ref_rc != HF_ARENA_ERR_GRANT_LIVE) return 207;
-    if (obs.comp1_grant_live != 0 || obs.gate_passed != 1) return 208;
+    if (obs.sub_fail_rc != HF_ARENA_ERR_SUBMIT_FAILED || obs.sub_misaligned_rc != HF_ARENA_ERR_INVALID ||
+        obs.sub_out_of_bounds_rc != HF_ARENA_ERR_INVALID || obs.gen1 != 1U) return 206;
+    if (obs.cancelled != 1 || obs.sub_busy_rc != HF_ARENA_ERR_GRANT_LIVE ||
+        obs.reset_ref_rc != HF_ARENA_ERR_GRANT_LIVE) return 207;
+    if (obs.comp1_grant_live != 0 || obs.reset_unquiesced_rc != HF_ARENA_ERR_NOT_QUIESCENT ||
+        obs.gate_passed != 1) return 208;
     if (obs.gen2 != 2U || obs.late_rc != HF_ARENA_ERR_STALE_GEN || obs.grant2_live != 1) return 209;
     return 0;
 }
@@ -500,6 +562,7 @@ _ARENA_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
     ("reset_with_live_grant", "HF_FAULT_RESET_WITH_LIVE_GRANT", 12),
     ("late_completion_releases_new_grant", "HF_FAULT_LATE_COMPLETION_RELEASES_NEW_GRANT", 13),
     ("ended_alloc_shrinks_backing", "HF_FAULT_ENDED_ALLOC_SHRINKS_BACKING", 14),
+    ("refused_submission_mutates_backing", "HF_FAULT_REFUSED_SUBMISSION_MUTATES_BACKING", 15),
 )
 
 
