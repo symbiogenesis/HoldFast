@@ -33,6 +33,8 @@ class PacketPipeline(TypedDict):
     return_paths: list[JsonObject]
     scrub_calls: list[JsonObject]
     copy_sites: list[JsonObject]
+    framing_sites: list[JsonObject]
+    framing_program: dict[str, int]
     header_sites: list[JsonObject]
     header_program: dict[str, int]
     length_sites: list[JsonObject]
@@ -41,6 +43,7 @@ class PacketPipeline(TypedDict):
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 PACKET_AUTHORED_CORE_V: Final = TOOLS_DIR / "rocq" / "packet_authored_core.v"
+PACKET_SPAN_LAYOUT_V: Final = TOOLS_DIR / "rocq" / "packet_span_layout.v"
 EXAMPLE_RELPATH: Final = Path("examples/first_slice.hf")
 
 PACKET_AUTHORED_CORE_THEOREMS: Final[tuple[str, ...]] = (
@@ -53,6 +56,9 @@ PACKET_AUTHORED_CORE_THEOREMS: Final[tuple[str, ...]] = (
     "authored_core_guard_provenance_complete",
     "swapped_precedence_breaks_correspondence",
     "writable_view_breaks_authority",
+    "authored_framing_matches_reference",
+    "authored_framing_accepts_disjoint_backing",
+    "authored_framing_case_controls",
     "authored_header_matches_reference",
     "authored_header_reads_present_bytes",
     "authored_header_case_controls",
@@ -75,6 +81,9 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
     "binding_loans_restored_every_exit",
     "binding_guards_all_bound",
     "binding_guard_provenance_complete",
+    "binding_framing_sites_present",
+    "binding_framing_matches_reference",
+    "binding_framing_accepts_disjoint_backing",
     "binding_header_matches_reference",
     "binding_header_reads_present_bytes",
     "binding_length_matches_reference",
@@ -656,6 +665,21 @@ def _check_checksum_helper(decl: AstNode) -> tuple[list[JsonObject], dict[str, i
     return sites, program
 
 
+def _extract_framing_check(condition: AstNode) -> tuple[list[JsonObject], dict[str, int]]:
+    extents = _unwrap_group(condition["left"])
+    destination = _unwrap_group(extents["left"])
+    packet = _unwrap_group(extents["right"])
+    disjoint = _unwrap_group(_unwrap_group(condition["right"])["value"])
+    return [
+        {"operation": "destination extent", "span": destination["span"]},
+        {"operation": "packet extent", "span": packet["span"]},
+        {"operation": "disjoint call", "span": disjoint["span"]},
+    ], {
+        "destination_minimum": cast("int", _expression_shape(destination["right"])),
+        "packet_minimum": cast("int", _expression_shape(packet["right"])),
+    }
+
+
 def _extract_length_check(
     condition: AstNode, predicate_inputs: Mapping[str, AstNode],
 ) -> tuple[list[JsonObject], dict[str, int]]:
@@ -694,6 +718,8 @@ def _extract_pipeline_and_exits(pavp_decl: AstNode, *, runtime: RuntimeTyping | 
     copy_sites: list[JsonObject] = []
     header_write_count = 0
     predicate_inputs: dict[str, AstNode] = {}
+    framing_sites: list[JsonObject] = []
+    framing_program: dict[str, int] = {}
     header_sites: list[JsonObject] = []
     header_program: dict[str, int] = {}
     length_sites: list[JsonObject] = []
@@ -758,7 +784,9 @@ def _extract_pipeline_and_exits(pavp_decl: AstNode, *, runtime: RuntimeTyping | 
             condition = _unwrap_group(stmt["condition"])
             if _expression_shape(condition) != _EXPECTED_EXIT_PREDICATES[exit_name]:
                 raise ValueError(f"packet predicate for {exit_name} differs from the classifier")
-            if exit_name == "BadMagicOrFlags":
+            if exit_name == "FramingShort":
+                framing_sites, framing_program = _extract_framing_check(condition)
+            elif exit_name == "BadMagicOrFlags":
                 for name, arm in (("magic", "left"), ("flags", "right")):
                     if name not in predicate_inputs:
                         raise ValueError(f"packet header check must follow the read of {name}")
@@ -860,6 +888,8 @@ def _extract_pipeline_and_exits(pavp_decl: AstNode, *, runtime: RuntimeTyping | 
         "return_paths": return_paths,
         "scrub_calls": scrub_calls,
         "copy_sites": copy_sites,
+        "framing_sites": framing_sites,
+        "framing_program": framing_program,
         "header_sites": header_sites,
         "header_program": header_program,
         "length_sites": length_sites,
@@ -1039,6 +1069,8 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
         elif sname == "InlineProofBlock":
             step_terms.append(f"InlineProofBlock {proof_idx}")
             proof_idx += 1
+        elif sname == "StepCheckFraming":
+            step_terms.append("StepCheckFraming extracted_framing")
         elif sname == "StepCheckHeader":
             step_terms.append("StepCheckHeader extracted_header")
         elif sname == "StepCheckLength":
@@ -1062,6 +1094,10 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
     syn_digest_nat = int(cast("str", pkg["syntax_sha256"])[:8], 16)
     elab_digest_nat = int(cast("str", pkg["elaboration_sha256"])[:8], 16)
     c_digest_nat = int(cast("str", pkg["lowered_c_sha256"])[:8], 16)
+    framing = cast("dict[str, int]", core_report["framing_program"])
+    framing_spans = [
+        cast("list[int]", site["span"]) for site in cast("list[JsonObject]", core_report["framing_sites"])
+    ]
     header = cast("dict[str, int]", core_report["header_program"])
     length = cast("dict[str, int]", core_report["length_program"])
     checksum = cast("dict[str, int]", core_report["checksum_program"])
@@ -1073,10 +1109,11 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
     return f"""(* SPDX-License-Identifier: Apache-2.0 *)
 (* Generated PacketAuthoredBinding from AST extraction of examples/first_slice.hf. *)
 
-From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List.
+From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List NArith.NArith.
 Import ListNotations.
 Require Import packet_authored_core.
 Import PacketAuthoredCore.
+Open Scope nat_scope.
 
 Module PacketAuthoredBinding.
 
@@ -1084,6 +1121,12 @@ Definition extracted_source_sha256_tag : nat := {src_digest_nat}.
 Definition extracted_syntax_sha256_tag : nat := {syn_digest_nat}.
 Definition extracted_elaboration_sha256_tag : nat := {elab_digest_nat}.
 Definition extracted_lowered_c_sha256_tag : nat := {c_digest_nat}.
+
+Definition extracted_framing : AuthoredFraming :=
+  mkAuthoredFraming {framing['destination_minimum']} {framing['packet_minimum']}.
+
+Definition extracted_framing_sites : list (nat * nat) :=
+  [{"; ".join(f"({start}, {end})" for start, end in framing_spans)}].
 
 Definition extracted_header : AuthoredHeader :=
   mkAuthoredHeader {header['magic_offset']} {header['magic_byte']} {header['flags_offset']} {header['flags_byte']}.
@@ -1173,6 +1216,25 @@ Proof.
   exact binding_guards_all_bound.
 Qed.
 
+Theorem binding_framing_sites_present :
+  length extracted_framing_sites = 3 /\\
+  Forall (fun site => fst site < snd site) extracted_framing_sites.
+Proof. split; [reflexivity | repeat constructor]. Qed.
+
+Theorem binding_framing_matches_reference : forall inp,
+  evaluate_framing extracted_framing inp = framing_ok inp.
+Proof. exact authored_framing_matches_reference. Qed.
+
+Theorem binding_framing_accepts_disjoint_backing : forall arena arena_length inp,
+  Layout.represents arena_length (pi_destination inp) ->
+  Layout.represents arena_length (pi_packet inp) ->
+  evaluate_framing extracted_framing inp = true ->
+  (N.of_nat (framing_destination_minimum extracted_framing) <= Layout.length (pi_destination inp))%N /\\
+  (N.of_nat (framing_packet_minimum extracted_framing) <= Layout.length (pi_packet inp))%N /\\
+  forall address, Layout.backing_byte arena (pi_destination inp) address ->
+    ~ Layout.backing_byte arena (pi_packet inp) address.
+Proof. exact authored_framing_accepts_disjoint_backing. Qed.
+
 Theorem binding_header_matches_reference : forall inp,
   evaluate_header extracted_header inp = header_ok inp.
 Proof. exact authored_header_matches_reference. Qed.
@@ -1218,6 +1280,10 @@ End PacketAuthoredBinding.
 
 
 def _replay_rocq_binding(binding_text: str) -> JsonObject:
+    layout_text = PACKET_SPAN_LAYOUT_V.read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(layout_text)
+    if ledger := solver_ledger.ledger(layout_text):
+        raise ValueError(f"packet_span_layout.v must declare zero axioms, found {ledger}")
     core_text = PACKET_AUTHORED_CORE_V.read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(core_text)
     if ledger := solver_ledger.ledger(core_text):
@@ -1233,6 +1299,7 @@ def _replay_rocq_binding(binding_text: str) -> JsonObject:
     ]
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
         [
+            ("packet_span_layout.v", layout_text.encode("utf-8")),
             ("packet_authored_core.v", core_text.encode("utf-8")),
             ("PacketAuthoredBinding.v", binding_text.encode("utf-8")),
         ],
@@ -1456,6 +1523,10 @@ def _run_negative_controls(
     checksum_call = b"    let actualChecksum = ComputePacketChecksum(in pkt, rawLen, payloadLen);\n"
     controls = (
         ("changed_framing_predicate", b"if (dst.Length < 8 ||", b"if (dst.Length < 9 ||", "packet predicate for FramingShort"),
+        ("changed_framing_packet_extent", b"pkt.Length < 4 || !dst.Disjoint(pkt)", b"pkt.Length < 5 || !dst.Disjoint(pkt)",
+         "packet predicate for FramingShort"),
+        ("changed_framing_disjoint_call", b"|| !dst.Disjoint(pkt))", b"|| !dst.Disjoint(dst))",
+         "packet predicate for FramingShort"),
         ("changed_header_predicate", b"if (magic != 0x56 ||", b"if (magic != 0x57 ||", "packet predicate for BadMagicOrFlags"),
         ("changed_flags_predicate", b"flags != 0x01)", b"flags != 0x02)", "packet predicate for BadMagicOrFlags"),
         ("changed_magic_read_offset", b"let magic = pkt[0];", b"let magic = pkt[1];", "packet predicate input magic"),

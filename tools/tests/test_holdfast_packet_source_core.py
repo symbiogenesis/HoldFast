@@ -31,11 +31,14 @@ def _rocq_core_proofs_case() -> None:
         "packet_authored_core.v must declare zero axioms",
     )
     ensure(
-        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 20,
-        f"expected 20 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
+        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 23,
+        f"expected 23 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
     )
     axioms, _, _ = rocq_cache.verify_gallina_units(
-        [("packet_authored_core.v", rocq_text.encode("utf-8"))],
+        [
+            ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
+            ("packet_authored_core.v", rocq_text.encode("utf-8")),
+        ],
         audit_imports=("packet_authored_core",),
         theorem_refs=[
             f"PacketAuthoredCore.{name}"
@@ -81,6 +84,25 @@ def _extract_authored_core_case() -> None:
             "actualChecksum != expectedChecksum",
         ],
         f"unexpected packet predicate spans: {predicates!r}",
+    )
+
+    framing_sites = cast("list[dict[str, object]]", report["framing_sites"])
+    framing_source = []
+    for site in framing_sites:
+        start, end = cast("list[int]", site["span"])
+        framing_source.append((site["operation"], source[start:end].decode("utf-8")))
+    ensure(
+        framing_source == [
+            ("destination extent", "dst.Length < 8"),
+            ("packet extent", "pkt.Length < 4"),
+            ("disjoint call", "dst.Disjoint(pkt)"),
+        ],
+        f"unexpected framing spans: {framing_source!r}",
+    )
+    framing_program = report["framing_program"]
+    ensure(
+        framing_program == {"destination_minimum": 8, "packet_minimum": 4},
+        f"unexpected framing program: {framing_program!r}",
     )
 
     header_sites = cast("list[dict[str, object]]", report["header_sites"])
@@ -259,6 +281,8 @@ def _qualify_packet_source_core_case() -> None:
         "stale_source_package_digest",
         "diverged_lowered_c_guard_site",
         "changed_framing_predicate",
+        "changed_framing_packet_extent",
+        "changed_framing_disjoint_call",
         "changed_header_predicate",
         "changed_flags_predicate",
         "changed_magic_read_offset",

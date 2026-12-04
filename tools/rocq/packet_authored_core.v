@@ -1,7 +1,9 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List Lia.
+From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List NArith.NArith Lia.
+Require Import packet_span_layout.
 Import ListNotations.
+Open Scope nat_scope.
 
 (* Extracted authored packet validator core representation for
    [examples/first_slice.hf](../../examples/first_slice.hf) under
@@ -9,12 +11,21 @@ Import ListNotations.
    ([Q25ao](../../PLAN.md#q25ao)) explicitly open. *)
 Module PacketAuthoredCore.
 
+Module Layout := PacketSpanLayout.
+
 Inductive AuthoredExit : Type :=
 | ExitFramingShort
 | ExitBadMagicOrFlags
 | ExitLengthOutOfBounds
 | ExitChecksumRejected
 | ExitAccepted (copied : nat).
+
+Record AuthoredFraming : Type := mkAuthoredFraming {
+  framing_destination_minimum : nat;
+  framing_packet_minimum : nat;
+}.
+
+Definition canonical_framing : AuthoredFraming := mkAuthoredFraming 8 4.
 
 Record AuthoredHeader : Type := mkAuthoredHeader {
   header_magic_offset : nat;
@@ -44,7 +55,7 @@ Record AuthoredChecksum : Type := mkAuthoredChecksum {
 Definition canonical_checksum : AuthoredChecksum := mkAuthoredChecksum 90 0 4 4.
 
 Inductive AuthoredStep : Type :=
-| StepCheckFraming
+| StepCheckFraming (program : AuthoredFraming)
 | StepScrubWorkArea
 | StepCheckHeader (program : AuthoredHeader)
 | StepCheckLength (program : AuthoredLength)
@@ -83,11 +94,13 @@ Record AuthoredCoreModel : Type := mkAuthoredCoreModel {
 }.
 
 Record PacketInput : Type := mkPacketInput {
-  pi_dst_len : nat;
-  pi_pkt_len : nat;
-  pi_disjoint : bool;
+  pi_destination : Layout.Span;
+  pi_packet : Layout.Span;
   pi_packet_bytes : list nat;
 }.
+
+Definition pi_dst_len (inp : PacketInput) : nat := N.to_nat (Layout.length (pi_destination inp)).
+Definition pi_pkt_len (inp : PacketInput) : nat := N.to_nat (Layout.length (pi_packet inp)).
 
 Definition packet_byte (inp : PacketInput) (offset : nat) : nat :=
   nth offset (pi_packet_bytes inp) 0.
@@ -113,8 +126,54 @@ Record ExecState : Type := mkExecState {
   es_view_borrowed_from_dst : bool;
 }.
 
+Definition evaluate_framing (program : AuthoredFraming) (inp : PacketInput) : bool :=
+  negb (((pi_dst_len inp <? framing_destination_minimum program)
+    || (pi_pkt_len inp <? framing_packet_minimum program))
+    || negb (Layout.disjoint_test (pi_destination inp) (pi_packet inp))).
+
 Definition framing_ok (inp : PacketInput) : bool :=
-  (8 <=? pi_dst_len inp) && (4 <=? pi_pkt_len inp) && pi_disjoint inp.
+  (8 <=? pi_dst_len inp) && (4 <=? pi_pkt_len inp)
+  && Layout.disjoint_test (pi_destination inp) (pi_packet inp).
+
+Theorem authored_framing_matches_reference : forall inp,
+  evaluate_framing canonical_framing inp = framing_ok inp.
+Proof.
+  intro inp.
+  unfold evaluate_framing, framing_ok.
+  cbn [canonical_framing framing_destination_minimum framing_packet_minimum].
+  assert (bound : forall len minimum, (len <? minimum) = negb (minimum <=? len)).
+  { intros len minimum. destruct (minimum <=? len) eqn:order; cbn [negb].
+    - apply Nat.leb_le in order. now apply Nat.ltb_ge.
+    - apply Nat.leb_gt in order. now apply Nat.ltb_lt. }
+  rewrite !bound.
+  destruct (8 <=? pi_dst_len inp), (4 <=? pi_pkt_len inp),
+    (Layout.disjoint_test (pi_destination inp) (pi_packet inp)); reflexivity.
+Qed.
+
+Theorem authored_framing_accepts_disjoint_backing : forall arena arena_length inp,
+  Layout.represents arena_length (pi_destination inp) ->
+  Layout.represents arena_length (pi_packet inp) ->
+  evaluate_framing canonical_framing inp = true ->
+  (8 <= Layout.length (pi_destination inp))%N /\
+  (4 <= Layout.length (pi_packet inp))%N /\
+  forall address, Layout.backing_byte arena (pi_destination inp) address ->
+    ~ Layout.backing_byte arena (pi_packet inp) address.
+Proof.
+  intros arena arena_length inp destination_representation packet_representation accepted.
+  rewrite authored_framing_matches_reference in accepted.
+  eapply Layout.framing_accepts_disjoint_backing; [exact destination_representation | exact packet_representation |].
+  assert (length_comparison : forall minimum size,
+    (N.to_nat minimum <=? N.to_nat size) = (minimum <=? size)%N).
+  { intros minimum size. apply eq_true_iff_eq.
+    rewrite Nat.leb_le, N.leb_le, <- Nat.compare_le_iff, <- N2Nat.inj_compare, N.compare_le_iff.
+    reflexivity. }
+  unfold framing_ok, pi_dst_len, pi_pkt_len in accepted.
+  change ((N.to_nat 8%N <=? N.to_nat (Layout.length (pi_destination inp)))
+    && (N.to_nat 4%N <=? N.to_nat (Layout.length (pi_packet inp)))
+    && Layout.disjoint_test (pi_destination inp) (pi_packet inp) = true) in accepted.
+  rewrite !length_comparison in accepted.
+  exact accepted.
+Qed.
 
 Definition evaluate_header (program : AuthoredHeader) (inp : PacketInput) : bool :=
   (packet_byte inp (header_magic_offset program) =? header_magic_byte program)
@@ -285,7 +344,7 @@ Fixpoint erase_proof_steps (steps : list AuthoredStep) : list AuthoredStep :=
   end.
 
 Definition canonical_runtime_steps : list AuthoredStep := [
-  StepCheckFraming;
+  StepCheckFraming canonical_framing;
   StepScrubWorkArea;
   StepCheckHeader canonical_header;
   StepCheckLength canonical_length;
@@ -295,7 +354,7 @@ Definition canonical_runtime_steps : list AuthoredStep := [
 ].
 
 Definition swapped_header_length_steps : list AuthoredStep := [
-  StepCheckFraming;
+  StepCheckFraming canonical_framing;
   StepScrubWorkArea;
   StepCheckLength canonical_length;
   StepCheckHeader canonical_header;
@@ -321,8 +380,8 @@ Definition eval_step (inp : PacketInput) (st : ExecState) (step : AuthoredStep) 
   | Some _ => st
   | None =>
       match step with
-      | StepCheckFraming =>
-          if negb (framing_ok inp) then
+      | StepCheckFraming program =>
+          if negb (evaluate_framing program inp) then
             {| es_exited := Some ExitFramingShort;
                es_dst_untouched := es_dst_untouched st;
                es_work_scrubbed := es_work_scrubbed st;
@@ -473,6 +532,7 @@ Proof.
   intro inp.
   unfold canonical_runtime_steps.
   cbn [eval_steps eval_step init_exec_state es_exited].
+  rewrite authored_framing_matches_reference.
   destruct (framing_ok inp); cbn [eval_step init_exec_state negb es_exited]; [| reflexivity].
   rewrite authored_header_matches_reference.
   destruct (header_ok inp); cbn [eval_step negb es_exited]; [| reflexivity].
@@ -593,7 +653,7 @@ Theorem swapped_precedence_breaks_correspondence :
     es_exited (eval_steps inp init_exec_state swapped_header_length_steps) <>
     Some (classifier_exit inp).
 Proof.
-  exists (mkPacketInput 8 8 true [0; 5; 0; 1; 0; 0; 0; 0]).
+  exists (mkPacketInput (Layout.span 0 0 8)%N (Layout.span 8 8 8)%N [0; 5; 0; 1; 0; 0; 0; 0]).
   simpl. discriminate.
 Qed.
 
@@ -613,11 +673,27 @@ Proof.
     discriminate.
 Qed.
 
+Definition disjoint_packet_case (destination_length packet_length : nat) (bytes : list nat) : PacketInput :=
+  mkPacketInput (Layout.span 0%N 0%N (N.of_nat destination_length))
+    (Layout.span 16%N 16%N (N.of_nat packet_length)) bytes.
+
+Theorem authored_framing_case_controls :
+  let bytes := [86; 0; 90; 1] in
+  let adjacent := mkPacketInput (Layout.span 0 0 8)%N (Layout.span 8 8 4)%N bytes in
+  let short_destination := disjoint_packet_case 7 4 bytes in
+  let short_packet := disjoint_packet_case 8 3 [86; 0; 90] in
+  let overlapping := mkPacketInput (Layout.span 0 0 8)%N (Layout.span 7 7 4)%N bytes in
+  es_exited (eval_steps adjacent init_exec_state canonical_runtime_steps) = Some (ExitAccepted 0) /\
+  es_exited (eval_steps short_destination init_exec_state canonical_runtime_steps) = Some ExitFramingShort /\
+  es_exited (eval_steps short_packet init_exec_state canonical_runtime_steps) = Some ExitFramingShort /\
+  es_exited (eval_steps overlapping init_exec_state canonical_runtime_steps) = Some ExitFramingShort.
+Proof. repeat split; reflexivity. Qed.
+
 Theorem authored_header_case_controls :
-  let matching := mkPacketInput 8 4 true [86; 0; 90; 1] in
-  let changed_magic := mkPacketInput 8 4 true [87; 0; 90; 1] in
-  let changed_flags := mkPacketInput 8 4 true [86; 0; 90; 0] in
-  let short := mkPacketInput 8 3 true [86; 0; 90] in
+  let matching := disjoint_packet_case 8 4 [86; 0; 90; 1] in
+  let changed_magic := disjoint_packet_case 8 4 [87; 0; 90; 1] in
+  let changed_flags := disjoint_packet_case 8 4 [86; 0; 90; 0] in
+  let short := disjoint_packet_case 8 3 [86; 0; 90] in
   es_exited (eval_steps matching init_exec_state canonical_runtime_steps) = Some (ExitAccepted 0) /\
   es_exited (eval_steps changed_magic init_exec_state canonical_runtime_steps) = Some ExitBadMagicOrFlags /\
   es_exited (eval_steps changed_flags init_exec_state canonical_runtime_steps) = Some ExitBadMagicOrFlags /\
@@ -625,10 +701,10 @@ Theorem authored_header_case_controls :
 Proof. repeat split; reflexivity. Qed.
 
 Theorem authored_checksum_case_controls :
-  let matching := mkPacketInput 8 8 true [86; 2; 107; 1; 120; 75; 91; 5] in
-  let changed_checksum := mkPacketInput 8 8 true [86; 2; 106; 1; 120; 75; 91; 5] in
-  let changed_payload := mkPacketInput 8 8 true [86; 2; 107; 1; 120; 74; 91; 5] in
-  let changed_suffix := mkPacketInput 8 8 true [86; 2; 107; 1; 120; 75; 0; 255] in
+  let matching := disjoint_packet_case 8 8 [86; 2; 107; 1; 120; 75; 91; 5] in
+  let changed_checksum := disjoint_packet_case 8 8 [86; 2; 106; 1; 120; 75; 91; 5] in
+  let changed_payload := disjoint_packet_case 8 8 [86; 2; 107; 1; 120; 74; 91; 5] in
+  let changed_suffix := disjoint_packet_case 8 8 [86; 2; 107; 1; 120; 75; 0; 255] in
   es_exited (eval_steps matching init_exec_state canonical_runtime_steps) = Some (ExitAccepted 2) /\
   es_exited (eval_steps changed_checksum init_exec_state canonical_runtime_steps) = Some ExitChecksumRejected /\
   es_exited (eval_steps changed_payload init_exec_state canonical_runtime_steps) = Some ExitChecksumRejected /\
@@ -636,10 +712,10 @@ Theorem authored_checksum_case_controls :
 Proof. repeat split; reflexivity. Qed.
 
 Theorem authored_length_case_controls :
-  let maximum := mkPacketInput 8 8 true [86; 4; 94; 1; 0; 0; 0; 0] in
-  let over_limit := mkPacketInput 9 9 true [86; 5; 95; 1; 0; 0; 0; 0; 0] in
-  let short_packet := mkPacketInput 8 7 true [86; 4; 94; 1; 0; 0; 0] in
-  let short_dst := mkPacketInput 7 8 true [86; 4; 94; 1; 0; 0; 0; 0] in
+  let maximum := disjoint_packet_case 8 8 [86; 4; 94; 1; 0; 0; 0; 0] in
+  let over_limit := disjoint_packet_case 9 9 [86; 5; 95; 1; 0; 0; 0; 0; 0] in
+  let short_packet := disjoint_packet_case 8 7 [86; 4; 94; 1; 0; 0; 0] in
+  let short_dst := disjoint_packet_case 7 8 [86; 4; 94; 1; 0; 0; 0; 0] in
   es_exited (eval_steps maximum init_exec_state canonical_runtime_steps) = Some (ExitAccepted 4) /\
   es_exited (eval_steps over_limit init_exec_state canonical_runtime_steps) = Some ExitLengthOutOfBounds /\
   es_exited (eval_steps short_packet init_exec_state canonical_runtime_steps) = Some ExitLengthOutOfBounds /\
