@@ -19,7 +19,11 @@ def _profiles() -> None:
     for platform in ("win32", "linux"):
         ordinary = validate.plan(platform, 3)
         ensure([step.name for step in ordinary] == ["gate", "tests"], "default profile omitted required checks")
-        ensure(ordinary[1].command[-2:] == ("--jobs", "3"), "worker override was dropped")
+        ensure(ordinary[1].command[-2:] == ("--jobs", "3") and "--no-cache" not in ordinary[1].command,
+               "worker override was dropped or caching disabled by default")
+        uncached = validate.plan(platform, 3, no_cache=True)
+        ensure("--no-cache" in uncached[1].command and uncached[1].command[-2:] == ("--jobs", "3"),
+               "no_cache flag was not forwarded to default test step")
         static = validate.plan(platform, 4, static=True)
         ensure(len(static) == 1 and static[0].command == (sys.executable, "tools/run.py", "gate", "--portable"),
                "static validation must run the portable static gate on both platforms")
@@ -27,7 +31,8 @@ def _profiles() -> None:
         ensure(full[0].name == "native-prerequisites", "full profile does work before checking toolchains")
         tests = [step for step in full if "test" in step.name and "generated" not in step.name]
         ensure(len(tests) == (2 if platform == "win32" else 1), "full profile repeated or omitted a platform suite")
-        ensure(all("--slow" in step.command for step in tests), "full profile skipped slow cases")
+        ensure(all("--slow" in step.command and "--no-cache" in step.command for step in tests),
+               "full profile skipped slow cases or allowed cached test verdicts")
         ensure("--require-toolchain" in tests[-1].command, "native full tests can silently skip toolchain cases")
         ensure([step.command[-1] for step in full[-3:]] == ["support", "syntax-campaigns", "elaborate-qualify"],
                "full profile omitted fresh qualification or duplicated parser/migration qualification")
@@ -115,10 +120,12 @@ def _cli_selection_and_errors() -> None:
                "CLI lost the full profile or job override")
     with patch.object(validate.corpus, "find_root", return_value=Path("fixture")), \
             patch.object(validate, "run", return_value=0) as run:
-        ensure(validate.main(["--candidate", "--qualify", 'holdfast-parser first-slice --ccomp "/a path/ccomp"',
+        ensure(validate.main(["--candidate", "--no-cache",
+                              "--qualify", 'holdfast-parser first-slice --ccomp "/a path/ccomp"',
                               "--qualify", "holdfast generated-tests"]) == 0, "candidate qualification failed")
         steps = run.call_args.args[1]
         ensure(run.call_args.kwargs["candidate"] and [s.name for s in steps[:2]] == ["gate", "tests"]
+               and "--no-cache" in steps[1].command
                and steps[2].command[-4:] == ("holdfast-parser", "first-slice", "--ccomp", "/a path/ccomp")
                and steps[3].command[-2:] == ("holdfast", "generated-tests"), "candidate dropped a requested check")
     for command in ("", "unknown", "validate --full", '"unclosed'):

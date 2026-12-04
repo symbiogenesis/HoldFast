@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from toolchain import corpus, env, proofenv
+from toolchain import corpus, env, hashing, proofenv
 from toolchain.atomic import publish_report
 from toolchain.commands import BY_NAME
 
@@ -43,7 +43,8 @@ def require_toolchains() -> int:
     return 0
 
 
-def plan(platform: str, jobs: int, *, full: bool = False, static: bool = False) -> tuple[Step, ...]:
+def plan(platform: str, jobs: int, *, full: bool = False, static: bool = False,
+         no_cache: bool = False) -> tuple[Step, ...]:
     """Select complete command invocations without duplicating native qualification."""
     if platform not in {"win32", "linux"} or jobs < 1 or (full and static):
         raise ValueError("validation requires Windows/Linux, positive jobs and one profile")
@@ -52,14 +53,15 @@ def plan(platform: str, jobs: int, *, full: bool = False, static: bool = False) 
     if static:
         return (Step("gate", (*local, "gate", "--portable"), 900),)
     if not full:
+        test_cmd = (*local, "test", "--no-cache", "--jobs", str(jobs)) if no_cache else (*local, "test", "--jobs", str(jobs))
         return (Step("gate", (*local, "gate"), 900),
-                Step("tests", (*local, "test", "--jobs", str(jobs)), 1800))
+                Step("tests", test_cmd, 1800))
     probe = ("import sys; sys.path.insert(0, 'tools'); "
              "from toolchain.cli.validate import require_toolchains; "
              "raise SystemExit(require_toolchains())")
     preflight = (("wsl", "-u", "root", "-e", "python3", "-c", probe)
                  if platform == "win32" else (sys.executable, "-c", probe))
-    tests = (*local, "test", "--slow", "--jobs", str(jobs))
+    tests = (*local, "test", "--slow", "--no-cache", "--jobs", str(jobs))
     if platform == "linux":
         tests = (*tests, "--require-toolchain")
     steps = [Step("native-prerequisites", preflight, 90),
@@ -68,7 +70,7 @@ def plan(platform: str, jobs: int, *, full: bool = False, static: bool = False) 
              Step("isolated-generated-tests", (*local, "holdfast", "generated-tests"), 240)]
     if platform == "win32":
         steps.append(Step("guest-tests-with-slow-cases", (
-            *guest, "test", "--slow", "--require-toolchain", "--jobs", str(jobs)), 1800))
+            *guest, "test", "--slow", "--no-cache", "--require-toolchain", "--jobs", str(jobs)), 1800))
     steps.extend((Step("fresh-checked-parser-support", (*guest, "holdfast-parser", "support"), 3600),
                   Step("syntax-campaigns-and-migration", (*guest, "holdfast-parser", "syntax-campaigns"), 1800),
                   Step("elaboration-kernel-replay", (*guest, "holdfast-parser", "elaborate-qualify"), 1800)))
@@ -116,6 +118,18 @@ def run(root: Path, steps: tuple[Step, ...], profile: str, *, candidate: bool = 
             raise ValueError("could not locate the primary checkout for the candidate logs")
     logs = log_root / "out" / "validation"
     logs.mkdir(parents=True, exist_ok=True)
+    digest_cache = (
+        hashing.persistent_cache_path(log_root)
+        if hashing.DIGEST_CACHE_ENV not in os.environ
+        else None
+    )
+    step_env = (
+        {**os.environ, hashing.DIGEST_CACHE_ENV: str(digest_cache)}
+        if digest_cache is not None
+        else None
+    )
+    if candidate:
+        hashing.flush_persistent_cache()
     prefix = f"{revision[:12]}-{sys.platform}-{profile}" if revision is not None else profile
     directory = Path(tempfile.mkdtemp(prefix=f"{prefix}-", dir=logs))
     print(f"Validation logs: {directory}", flush=True)
@@ -127,9 +141,15 @@ def run(root: Path, steps: tuple[Step, ...], profile: str, *, candidate: bool = 
         start = time.monotonic()
         with log.open("wb") as stream:
             try:
-                result = subprocess.run(step.command, cwd=root, stdin=subprocess.DEVNULL,
-                                        stdout=stream, stderr=subprocess.STDOUT,
-                                        timeout=step.seconds, check=False)
+                result = (
+                    subprocess.run(step.command, cwd=root, stdin=subprocess.DEVNULL,
+                                   stdout=stream, stderr=subprocess.STDOUT,
+                                   timeout=step.seconds, check=False)
+                    if step_env is None
+                    else subprocess.run(step.command, cwd=root, env=step_env,
+                                        stdin=subprocess.DEVNULL, stdout=stream,
+                                        stderr=subprocess.STDOUT, timeout=step.seconds, check=False)
+                )
             except subprocess.TimeoutExpired:
                 error = f"exceeded {step.seconds} seconds"
             except OSError as failure:
@@ -164,6 +184,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="validate a clean committed landing candidate and retain its logs in the primary checkout")
     parser.add_argument("--qualify", action="append", default=[], metavar="COMMAND",
                         help="append a quoted tools/run.py command for the guarantee being changed (repeatable)")
+    parser.add_argument("--no-cache", action="store_true",
+                        help="run behavioral tests fresh without reusing cached passing verdicts")
     parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS,
                         help=f"behavioral-test worker processes (default: {DEFAULT_JOBS}); steps run sequentially")
     args = parser.parse_args(argv)
@@ -173,7 +195,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--candidate requires the gate and behavioral suite")
     name = "full" if args.full else "static" if args.static else "default"
     try:
-        steps = plan(sys.platform, args.jobs, full=args.full, static=args.static)
+        steps = plan(sys.platform, args.jobs, full=args.full, static=args.static, no_cache=args.no_cache)
         return run(corpus.find_root(), steps + tuple(map(_qualification, args.qualify)), name, candidate=args.candidate)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"FAIL validate: {error}", file=sys.stderr)
