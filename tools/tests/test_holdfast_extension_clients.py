@@ -154,7 +154,13 @@ def _q25bi_mut_client_c11_compcert_case() -> None:
     faults = cast("list[dict[str, object]]", c11["fault_controls"])
     ensure(
         [str(f["name"]) for f in faults]
-        == ["double_commit_replay", "unallowed_increment", "pre_join_reuse"]
+        == [
+            "double_commit_replay",
+            "unallowed_increment",
+            "pre_join_reuse",
+            "wrong_commit_amount",
+            "wrong_cancel_allowance",
+        ]
         and all(f.get("caught") is True for f in faults),
         f"unexpected Q25bi fault controls: {faults!r}",
     )
