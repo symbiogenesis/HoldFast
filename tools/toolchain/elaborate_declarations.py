@@ -296,15 +296,12 @@ class _DeclarationsMixin:
                 or len(modifiers) != len(set(modifiers))):
             raise self.fail("unsupported", "unsupported or repeated declaration modifiers", node)
         record_contracts: list[Node] = []
-        default_effects: tuple[Node, _ParsedEffects] | None = None
+        default_clause: Node | None = None
         for c_node in self.nodes(node["contracts"]):
             if c_node["kind"] == "effects":
-                if default_effects is not None:
+                if default_clause is not None:
                     raise self.fail("type", "a record may declare only one default effect bound", c_node)
-                values = self.nodes(c_node["values"])
-                if len(values) != 1 or self._dotted_member_path(values[0]) is None:
-                    raise self.fail("type", "a record default effect bound requires none or one named effect set", c_node)
-                default_effects = (c_node, self._parse_effects_clause(c_node, {}, set()))
+                default_clause = c_node
                 continue
             self.node(c_node, "contract")
             if c_node["role"] != "invariant":
@@ -496,7 +493,7 @@ class _DeclarationsMixin:
             generic_env[gname] = environment[gname]
         self._finish_record_body(
             node, name, allowed_modifiers, generics, generic_vars, generic_env,
-            record_type_app, record_fields, record_contracts, record_info, default_effects,
+            record_type_app, record_fields, record_contracts, record_info, default_clause,
         )
 
     def _distinct_declaration(self: _Elaborator, node: Node, first_meta: int) -> None:
@@ -629,8 +626,22 @@ class _DeclarationsMixin:
         record_fields: list[_RecordField],
         record_contracts: list[Node],
         record_info: _RecordInfo,
-        default_effects: tuple[Node, _ParsedEffects] | None = None,
+        default_clause: Node | None = None,
     ) -> None:
+        default_effects = None
+        if default_clause is not None:
+            values = self.nodes(default_clause["values"])
+            value = values[0] if len(values) == 1 else None
+            receiver_access = (
+                value is not None and value["kind"] == "call"
+                and self._dotted_member_path(self.node(value["callee"])) in {"reads", "writes"}
+                and len(self.nodes(value["arguments"])) == 1
+            )
+            if value is None or (not receiver_access and self._dotted_member_path(value) is None):
+                raise self.fail("type", "expected none, a named effect set, reads(this), or writes(this) as record default",
+                                default_clause)
+            receiver = _Binding(self.fresh(record_type_app), record_type_app)
+            default_effects = default_clause, self._parse_effects_clause(default_clause, {"this": receiver}, {"this"})
         member_declarations = self.nodes(node["declarations"])
         field_names = {record_field.name for record_field in record_fields}
         for member_node in member_declarations:
@@ -938,6 +949,9 @@ class _DeclarationsMixin:
             m_effects = self._parse_effects_clause(effects_clauses[0], method_env, m_ref_param_names)
         elif inherited is not None:
             effect_clause, m_effects = inherited
+            if m_effects.writes and not mutable_receiver:
+                raise self.fail("type", "record default writes(this) needs a ref receiver view or a method effect override",
+                                member_node)
         else:
             effect_clause = None
             m_effects = _ParsedEffects(set(), set(), set(), set(), set(), (), False)
@@ -1028,7 +1042,7 @@ class _DeclarationsMixin:
             self.result_bindings.clear()
             body_term = self.check(body_node, result_ty, method_env)
             if effect_clause is not None:
-                self._verify_closed_effects(
+                actual_reads, actual_writes = self._verify_closed_effects(
                     effect_clause,
                     m_params,
                     m_ref_param_names,
@@ -1040,6 +1054,8 @@ class _DeclarationsMixin:
                     forbid_reads=m_effects.forbid_reads,
                     forbid_writes=m_effects.forbid_writes,
                 )
+                if infer_effects:
+                    m_effect_reads, m_effect_writes = actual_reads, actual_writes
             elif m_kind == "function":
                 m_effect_reads, m_effect_writes = self._memory_footprint(
                     m_params, m_ref_param_names, body_node, body_term, self_var=self_var)
@@ -3352,7 +3368,7 @@ class _DeclarationsMixin:
         *, self_var: _Term | None = None, lint_public: bool | None = None,
         forbid_reads: frozenset[str] | set[str] = frozenset(),
         forbid_writes: frozenset[str] | set[str] = frozenset(),
-    ) -> None:
+    ) -> tuple[set[str], set[str]]:
         reads, writes = self._memory_footprint(parameters, ref_param_names, body_node, body_term, self_var=self_var)
         if violated := writes & forbid_writes:
             raise self.fail("type", f"callable mutates parameter '{min(violated)}' forbidden by effects !writes(...)", eff_clause)
@@ -3364,6 +3380,7 @@ class _DeclarationsMixin:
             raise self.fail("type", f"callable reads parameter '{min(missing)}' not declared in effects reads(...) or writes(...)", eff_clause)
         if lint_public is not None:
             lint_unused_effects(self, eff_clause, body_node, reads, writes, public=lint_public)
+        return reads, writes
 
     def declaration(self: _Elaborator, node: Node) -> None:
         self.site = node

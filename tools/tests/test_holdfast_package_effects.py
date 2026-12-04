@@ -436,12 +436,26 @@ public record Device(u32 Value) ~> R.IO {
 public record Empty() ~> none {
     public u32 Zero() => 0u32;
 }
+public record Gauge(byte Value) ~> reads(this) {
+    private byte Constant() => 0u8;
+    public byte Get() => Value;
+    public byte Peek() => this.Value;
+    public byte Zero() ~> none => this.Constant();
+}
+public record Counter(byte Value) ~> writes(this) {
+    public view Data = Value;
+    public Unit Set(ref this.Data, byte value) { this.Value = value; return (); }
+    public byte Get(in this.Data) ~> reads(this) => this.Value;
+    private byte Read(ref this.Data) => this.Value;
+}
 private u32 Read(in u32 value) => value;
 """
     client_source = """module Client;
 import Provider as P;
 import Raw as R;
 public u32 Run(in P.Device device) ~> R.IO => device.Get();
+public byte Inspect(in P.Gauge gauge) ~> reads(gauge) => gauge.Peek();
+public Unit Store(ref P.Counter counter, byte value) ~> writes(counter) => counter.Set(value);
 """
     with TemporaryDirectory() as temporary:
         workspace = Path(temporary)
@@ -477,14 +491,33 @@ public u32 Run(in P.Device device) ~> R.IO => device.Get();
         ensure(decls["Empty.Zero"]["effect_mode"] == "inherited" and decls["Empty.Zero"]["calls"] == []
                and decls["Read"]["effect_mode"] == "inferred" and decls["Read"]["reads"] == ["value"],
                "empty bound or unrelated inference differed")
+        for name in ("Gauge.Get", "Gauge.Peek"):
+            ensure(decls[name]["effect_mode"] == "inherited" and decls[name]["reads"] == ["this"],
+                   f"missing receiver read on {name}")
+        ensure(decls["Gauge.Constant"]["effect_mode"] == "inferred" and decls["Gauge.Constant"]["reads"] == [],
+               "receiver default widened the private constant method")
+        ensure(decls["Counter.Set"]["effect_mode"] == "inherited" and decls["Counter.Set"]["writes"] == ["this"],
+               "mutable receiver default lost its write")
+        ensure(decls["Counter.Read"]["effect_mode"] == "inferred" and decls["Counter.Read"]["reads"] == ["this"]
+               and decls["Counter.Read"]["writes"] == [], "private read inherited an unused write")
 
         for source, consumer, message in (
             (provider_source, client_source.replace("~> R.IO", "~> none"), "transitively invokes 'Tick'"),
             (provider_source.replace("Constant() => 0u32", "Constant() => Value"), client_source, "reads parameter 'this'"),
             (provider_source.replace("Get() => 0u32", "Get() => Value"), client_source, "reads parameter 'this'"),
             (provider_source + "private record Unused() ~> Missing;", client_source, "unknown effect set"),
-            (provider_source + "private record Unused() ~> reads(x);", client_source, "requires none or one named"),
+            (provider_source + "private record Unused() ~> reads(x);", client_source, "unknown parameter 'x'"),
             (provider_source + "private record Unused() ~> none ~> none;", client_source, "only one default"),
+            (provider_source.replace("Gauge(byte Value) ~> reads(this)", "Gauge(byte Value) ~> writes(this)"),
+             client_source, "needs a ref receiver view"),
+            (provider_source.replace("Get(in this.Data) ~> reads(this)", "Get(in this.Data)"),
+             client_source, "needs a ref receiver view"),
+            (provider_source.replace("Counter(byte Value) ~> writes(this)", "Counter(byte Value) ~> reads(this)"),
+             client_source, "mutates parameter 'this'"),
+            (provider_source, client_source.replace("~> reads(gauge)", "~> none"), "reads parameter 'gauge'"),
+            (provider_source, client_source.replace("~> writes(counter)", "~> reads(counter)"), "mutates parameter 'counter'"),
+            (provider_source, client_source.replace("ref P.Counter", "in P.Counter").replace("writes(counter)", "reads(counter)"),
+             "read-only 'in' parameter 'counter'"),
         ):
             with raises(HoldFastError) as refused:
                 check(source, consumer)
