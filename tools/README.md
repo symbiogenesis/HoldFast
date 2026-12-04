@@ -269,9 +269,10 @@ records both framing extent comparisons and the disjointness call. It covers
 the packet bytes and source literals that determine the magic and flag checks,
 the widened payload length and both extent comparisons, and the guarded XOR
 calculation and comparison with the declared checksum. It also records the
-destination scrub, ordered header writes and bounded payload copy. The byte
-proofs cover the work area on refusal and the copied bytes, padding and suffix
-on success. The live handoff retains this audit under
+destination scrub, ordered header writes, bounded payload copy and the
+returned read-only destination view. The byte proofs cover the work area and
+absence of a view on refusal. On success they cover the copied bytes, padding,
+suffix and the view's exact payload observations. The live handoff retains this audit under
 `local_producers.Q25at.live_check.packet_source_core`.
 
 Use the retained `holdfast-first-slice/qualification.json` under the guest

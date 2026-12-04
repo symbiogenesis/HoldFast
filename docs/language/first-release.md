@@ -685,8 +685,12 @@ execution checks. [Qualification implementation](../../tools/toolchain/first_sli
 four ordered branch predicates and their local inputs against the independent
 classifier. It reports each condition's byte span and checks that the success
 return uses `payloadLen` for the copied count and the read-only destination
-slice at offset four. The controls change each predicate or the payload length
-binding, count, offset or extent while preserving the result constructors.
+slice at offset four. The projection records the slice and read-only
+conversion source spans. The Rocq binding shows that each in-bounds view
+read yields the copied packet byte and that reads outside the view's extent
+yield no byte. It also checks that all four error exits return no view. The controls change
+each predicate or the payload length binding, count, offset, extent or view
+origin while preserving the result constructors.
 The framing projection records the destination and packet length comparisons
 and `dst.Disjoint(pkt)`. The generated Rocq binding checks the source limits
 and compares the decision against the reference framing test. Successful
