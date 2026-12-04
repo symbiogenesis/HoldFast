@@ -739,6 +739,35 @@ Proof.
   split; reflexivity.
 Qed.
 
+Definition mut_generation_max : N := 4294967295.
+
+Definition mut_generation_successor (generation : N) : option N :=
+  if (generation <? mut_generation_max)%N then Some (N.succ generation) else None.
+
+Theorem mut_generation_successor_increases_without_wrap :
+  forall generation next,
+    mut_generation_successor generation = Some next ->
+    (generation < next <= mut_generation_max)%N.
+Proof.
+  intros generation next Hnext.
+  unfold mut_generation_successor in Hnext.
+  destruct (generation <? mut_generation_max)%N eqn:Hroom; [| discriminate].
+  apply N.ltb_lt in Hroom.
+  inversion Hnext; subst next.
+  lia.
+Qed.
+
+Theorem mut_generation_exhaustion_refused :
+  forall generation,
+    (mut_generation_max <= generation)%N ->
+    mut_generation_successor generation = None.
+Proof.
+  intros generation Hfull.
+  unfold mut_generation_successor.
+  apply N.ltb_ge in Hfull.
+  now rewrite Hfull.
+Qed.
+
 (* ================================================================= *)
 (* Part 3: Q25bl Cell Protocols and Snapshot Invalidation            *)
 (* ================================================================= *)

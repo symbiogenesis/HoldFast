@@ -120,6 +120,10 @@ carry no completed hours.
 | Q25fv | I | 8 | 4–12 | n/a | n/a |
 | Q25fw | I | 6 | 4–8 | n/a | n/a |
 | Q25fx | I | 8 | 4–12 | n/a | n/a |
+| Q25fy | I | 6 | 4–8 | n/a | n/a |
+| Q25fz | I | 8 | 4–12 | n/a | n/a |
+| Q25ga | I | 6 | 4–8 | n/a | n/a |
+| Q25gb | I | 6 | 4–8 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -6905,6 +6909,74 @@ controls. Both release clients and their exact purecap admission and replay
 evidence remain open.
 [Package comparison contract](workflow-contract.md#reviewing-a-public-contract-change) ·
 [Package comparison controls](../../tools/tests/test_holdfast_package_evidence.py)
+
+<a id="q25fy-qualify-disjoint-extents-for-local-arena-grants"></a>
+
+## Q25fy · Qualify disjoint extents for local arena grants
+
+Landed on 2026-12-04. This independently qualified part of Q25bs carries
+6 h (4–8), actual n/a. Q25bs retains 16 h (8–24).
+
+The local arena submission checks the requested extent against all live
+allocations and keeps the granted offset, size and alignment. With a live
+allocation at `[8,9)`, the C11 replay accepts `[0,8)` and `[9,16)` and
+refuses `[8,16)` without changing arena state or backing bytes. Rocq checks
+the extent and refusal laws. The five focused WSL cases and the live arena
+qualification passed, including C11 at `-O0` and `-O2`, compilation with the
+qualified CompCert, and 13 zero-axiom Rocq theorems. The selected device
+binding, DMA ownership and target memory admission remain open.
+[Arena contract](../language/systems-profile.md#fixed-capacity-arena-trial) ·
+[Arena controls](../../tools/tests/test_holdfast_arena_systems_trial.py)
+
+<a id="q25fz-qualify-scoped-assumptions-through-private-package-helpers"></a>
+
+## Q25fz · Qualify scoped assumptions through private package helpers
+
+Landed on 2026-12-04. This independently qualified part of Q25bp carries
+8 h (4–12), actual n/a. Q25bp retains 32 h (20–44).
+
+The locked-package evaluator follows checked declaration references through
+private helpers in their defining modules. A foreign assumption on a private
+leaf makes its exported provider and an importing caller conditional and
+withdraws their optimization licenses. The replay also checks that a
+same-named declaration reached through a different import and an unrelated
+sibling keep their established claims and licenses. All ten focused WSL
+cases passed. Artifact and deployed runtime linking remain open.
+[Assurance preset controls](../../tools/tests/test_holdfast_assurance_presets.py)
+
+<a id="q25ga-qualify-inline-proof-erasure-in-retained-lowering-inspection"></a>
+
+## Q25ga · Qualify inline proof erasure in retained lowering inspection
+
+Landed on 2026-12-04. This independently qualified part of Q25dt carries
+6 h (4–8), actual n/a. Q25dt retains 50 h (32–68).
+
+The offline reader matches each inline erasure map row to exactly one
+receipt by authored span and declaration and checks the authored keyword.
+The `erased-proofs` and `source-to-c` queries agree on the assertion's span
+and empty C range. The standalone theorem query still resolves its receipt.
+Five controls with recomputed snapshot digests refuse a missing map row or
+receipt, a mismatched declaration or proof kind, and a duplicated site.
+All nine focused WSL cases passed. Exact target-image views remain open.
+[Inspection contract](../tooling/tooling-protocols.md#retained-lowering-snapshots) ·
+[Inspection controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+
+<a id="q25gb-qualify-generation-exhaustion-in-the-local-counter"></a>
+
+## Q25gb · Qualify generation exhaustion in the local counter
+
+Landed on 2026-12-04. This independently qualified part of Q25bi carries
+6 h (4–8), actual n/a. Q25bi retains 20 h (10–30).
+
+The local counter retires generation `2^32 - 2` to `2^32 - 1` and invalidates
+the former generation's handle. At the limit, a committed but unjoined
+request still blocks retirement. After join, retirement refuses generation
+exhaustion. Both refusals preserve the cell bytes. C11 replay passed at
+`-O0` and `-O2`, and the qualified CompCert compiled the positive trial.
+Rocq and `rocqchk` audited both new successor laws with zero axioms. All seven
+focused WSL cases and the live extension-client qualification passed.
+[Mutation contract](../extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors) ·
+[Counter controls](../../tools/tests/test_holdfast_extension_clients.py)
 
 <a id="q25bn-qualify-diagnostics-for-the-added-extension-rules"></a>
 
