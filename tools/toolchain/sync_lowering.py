@@ -3554,10 +3554,11 @@ class _FunctionLowerer:
         holes = iter(cast("list[dict[str, object]]", t_node.get("holes", [])))
         body = spelling[2:-1]
         body_start_byte = cast("list[int]", t_node["span"])[0] + 2
-        saved_w = self._new_raw_temp("unsigned long")
+        target = f"({tb_ptr})"
+        scratch = self._new_raw_temp("struct holdfast_text_builder")
         fit_flag = self._new_raw_temp("int")
-        prefix.append(f"{saved_w} = {tb_ptr}->written;")
-        prefix.append(f"{fit_flag} = {tb_ptr}->fits;")
+        prefix.append(f"holdfast_sync_tb_init(&{scratch}, {target}->capacity - {target}->written);")
+        prefix.append(f"{fit_flag} = {target}->fits;")
 
         def emit_bytes_chunk(data: bytes) -> None:
             if not data:
@@ -3568,7 +3569,7 @@ class _FunctionLowerer:
             self.used_c_names.discard(arr)
             hex_list = ", ".join(f"0x{b:02x}U" for b in data)
             prefix.append(f"if ({fit_flag}) {{ const unsigned char _hf_lit[{len(data)}] = {{{hex_list}}}; "
-                          f"{fit_flag} = holdfast_sync_tb_write_bytes({tb_ptr}, _hf_lit, {len(data)}UL); }}")
+                          f"{fit_flag} = holdfast_sync_tb_write_bytes(&{scratch}, _hf_lit, {len(data)}UL); }}")
 
         lit_chars: list[str] = []
         index = 0
@@ -3597,7 +3598,7 @@ class _FunctionLowerer:
                     closing = delim
                     spec = ""
                 end = len(self.owner.source[body_start_byte:closing].decode("utf-8"))
-                self._emit_tb_hole(tb_ptr, fit_flag, hole_ast, spec, prefix, pending_ops=pending_ops)
+                self._emit_tb_hole(f"&{scratch}", fit_flag, hole_ast, spec, prefix, pending_ops=pending_ops)
                 index = end + 1
                 continue
             if ch == "}" and index + 1 < len(body) and body[index + 1] == "}":
@@ -3608,7 +3609,11 @@ class _FunctionLowerer:
             index += 1
         if lit_chars:
             emit_bytes_chunk(_decode_escaped_segment("".join(lit_chars)))
-        prefix.append(f"if (!{fit_flag}) {{ {tb_ptr}->written = {saved_w}; {tb_ptr}->fits = 0; }}")
+        prefix.append(
+            f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_bytes("
+            f"{target}, {scratch}.bytes, {scratch}.written); }}"
+        )
+        prefix.append(f"{target}->fits = {fit_flag};")
 
     def _emit_tb_hole(
         self,
