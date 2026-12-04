@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool NArith.NArith Lia.
 Import ListNotations.
 
 (* Fixed-capacity aligned bump arena and asynchronous device grant lifecycle
@@ -233,6 +233,14 @@ Definition arena_submit_device
       new_gen (Some (mkAllocView req_offset req_size req_align)) false false in
     SubmitOk new_gen st'.
 
+Definition device_generation_max : N := 4294967295.
+
+Definition arena_submit_device_u32
+  (st : ArenaState) (req_offset req_size req_align : nat) (driver_ready : bool) : SubmitOutcome :=
+  if (N.of_nat (generation st) <? device_generation_max)%N then
+    arena_submit_device st req_offset req_size req_align driver_ready
+  else SubmitFailed st.
+
 Definition arena_cancel_device (st : ArenaState) : ArenaState :=
   if device_grant_live st then
     mkArenaState
@@ -449,6 +457,35 @@ Proof.
   repeat split; try lia; assumption.
 Qed.
 
+Theorem u32_device_submission_generation_increases_without_wrap :
+  forall st offset size align ready gen st',
+    arena_submit_device_u32 st offset size align ready = SubmitOk gen st' ->
+    gen = S (generation st) /\
+    (N.of_nat (generation st) < N.of_nat gen <= device_generation_max)%N.
+Proof.
+  intros st offset size align ready gen st' Hsubmit.
+  unfold arena_submit_device_u32 in Hsubmit.
+  destruct (N.of_nat (generation st) <? device_generation_max)%N eqn:Hroom;
+    [| discriminate].
+  apply N.ltb_lt in Hroom.
+  pose proof (successful_device_submission_records_disjoint_extent
+    st offset size align ready gen st' Hsubmit) as [Hgen _].
+  subst gen.
+  rewrite Nat2N.inj_succ.
+  split; [reflexivity | lia].
+Qed.
+
+Theorem u32_device_submission_exhaustion_preserves_state :
+  forall st offset size align ready,
+    (device_generation_max <= N.of_nat (generation st))%N ->
+    arena_submit_device_u32 st offset size align ready = SubmitFailed st.
+Proof.
+  intros st offset size align ready Hfull.
+  unfold arena_submit_device_u32.
+  apply N.ltb_ge in Hfull.
+  now rewrite Hfull.
+Qed.
+
 Theorem device_grant_lifetime_is_generation_scoped :
   forall st view gen,
     device_grant st = Some view ->
@@ -496,6 +533,19 @@ Proof.
   destruct (release_gate_passed st) eqn:Hgate; [| discriminate].
   inversion Hreset; subst; cbn.
   repeat split; reflexivity.
+Qed.
+
+Theorem u32_device_generation_stays_exhausted_after_reset :
+  forall st st' offset size align ready,
+    (device_generation_max <= N.of_nat (generation st))%N ->
+    arena_try_reset st = Some st' ->
+    arena_submit_device_u32 st' offset size align ready = SubmitFailed st'.
+Proof.
+  intros st st' offset size align ready Hfull Hreset.
+  apply u32_device_submission_exhaustion_preserves_state.
+  pose proof (reset_requires_quiescence_and_release_gate st st' Hreset) as
+    [_ [_ [_ [_ [_ [_ [_ [_ Hgen]]]]]]]].
+  now rewrite Hgen.
 Qed.
 
 Theorem late_completion_preserves_reissued_grant :
