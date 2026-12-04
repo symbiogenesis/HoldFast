@@ -1465,7 +1465,8 @@ public u32 ObserveStageWord(u32 word)
             domain_witnesses=[boundary_witness],
             replay_rocq=replay_rocq,
         )
-        if refactor_report["verdict"] != "compatible-source-verified":
+        expected_compatible_verdict = "compatible-source-verified" if replay_rocq else "review-incomplete"
+        if refactor_report["verdict"] != expected_compatible_verdict:
             raise ValueError(f"preserving refactor failed compatibility: {refactor_report}")
         if refactor_report["baseline_lock_sha256"] == refactor_report["candidate_lock_sha256"]:
             raise ValueError("preserving refactor did not produce fresh lock digest")
@@ -1501,7 +1502,10 @@ public u32 ObserveStageWord(u32 word)
             client_rocq_check=rocq_check,
             replay_rocq=replay_rocq,
         )
-        if weakened_report["verdict"] != "breaking-contract-change":
+        expected_weakened_verdicts = {"breaking-contract-change"}
+        if not replay_rocq:
+            expected_weakened_verdicts.add("review-incomplete")
+        if weakened_report["verdict"] not in expected_weakened_verdicts:
             raise ValueError(f"weakened postcondition did not break compatibility: {weakened_report}")
         weak_replay = cast("dict[str, object]", weakened_report["client_replay"])
         if replay_rocq and weak_replay["candidate_client_replayed"] is not False:

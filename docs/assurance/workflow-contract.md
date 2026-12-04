@@ -56,6 +56,16 @@ Prove [prior caller obligations](#what-a-caller-can-prove-from-the-public-contra
 assumptions with checked evidence or leave them open. Apply [API evolution rules](../language/first-release.md#public-api-evolution) to intentional
 changes. Independent review checks for weaker behavior even when compatibility checks pass.
 
+The locked package comparison accepts frozen caller bytes through
+`--client-source` or a module selected by `--client-module` whose exact bytes
+agree in both locks. A `--client-rocq-check` needs either form of caller input.
+The replay record identifies the common source and optional check by digest. A source-verified
+compatibility verdict requires successful Rocq and `rocqchk` replay of the
+selected caller or caller-domain witnesses. An authored comparison without
+such a replay reports `review-incomplete` when it finds no invalid input,
+breaking change or trust-policy violation. The verdict covers the obligations
+exercised by the replay. [Package comparison command](../../tools/README.md#commands)
+
 Exercise both kinds of change across two clients.
 
 - Keep the valid short-packet input and test two changes to the validator's
