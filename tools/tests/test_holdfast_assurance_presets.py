@@ -1083,6 +1083,65 @@ public u32 Forward(u32 x)
         ensure(not fresh_v1, "foreign boundary change did not invalidate prior evidence freshness")
 
 
+def _scoped_assumptions_follow_private_helpers() -> None:
+    with TemporaryDirectory() as tmp:
+        workspace = Path(tmp)
+        _write_pkg(
+            workspace, "device", "v1", {},
+            {"Device": """module Device;
+definition u32 ReadPort(u32 x) effects none => x;
+definition u32 LocalRead(u32 x) effects calls(ReadPort) => ReadPort(x);
+public definition u32 ReadThrough(u32 x)
+    effects calls(LocalRead)
+    ensures result == x
+    => LocalRead(x);
+public definition u32 Unrelated(u32 x) effects none ensures result == x => x;
+public definition u32 Shadow(u32 ReadPort) effects none ensures result == ReadPort => ReadPort;
+"""},
+            extra_inputs={"assumptions.json": json.dumps({"assumptions": [{
+                "name": "DeviceAbi", "provenance": "spec/device-bridge", "declarations": ["Device.ReadPort"],
+            }]}).encode("utf-8")},
+        )
+        _write_pkg(
+            workspace, "pure", "v1", {},
+            {"Pure": "module Pure;\npublic definition u32 ReadPort(u32 x) effects none ensures result == x => x;\n"},
+        )
+        _write_pkg(
+            workspace, "client", "v1", {"device": "v1", "pure": "v1"},
+            {"Client": """module Client;
+import Device as D;
+import Pure as P;
+public u32 ThroughDevice(u32 x)
+    effects calls(D.ReadThrough)
+    ensures result == x
+    => D.ReadThrough(x);
+public u32 ThroughPure(u32 x) effects calls(P.ReadPort) ensures result == x => P.ReadPort(x);
+"""},
+        )
+        lock = workspace / "lock.json"
+        _lock_root(workspace, "client", "v1", lock)
+        policy = assurance_presets.parse_policy({"preset": "safe", "approved_environment": ["spec/device-bridge"]})
+        report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, policy, replay=True)
+        ensure(report.status == "accepted", f"expected replay with approved environment: {report.violations}")
+
+        for module, declaration, path in (("Device", "ReadThrough", "device"),
+                                          ("Client", "ThroughDevice", "client -> device")):
+            claim = _find_claim(report, module, declaration, "ensures")
+            ensure(claim.status == "conditional" and claim.assumptions == ("DeviceAbi",)
+                   and claim.assumption_paths == (path,), f"missing helper assumption: {claim}")
+            ensure(not assurance_presets.licenses_optimization(claim, claim.binding_sha256),
+                   f"conditional helper assumption licensed optimization: {claim}")
+
+        for module, declaration in (
+            ("Device", "Unrelated"), ("Device", "Shadow"), ("Pure", "ReadPort"), ("Client", "ThroughPure"),
+        ):
+            claim = _find_claim(report, module, declaration, "ensures")
+            ensure(claim.status == "established" and not claim.assumptions and not claim.assumption_paths,
+                   f"unrelated declaration inherited an assumption: {claim}")
+            ensure(assurance_presets.licenses_optimization(claim, claim.binding_sha256),
+                   f"established declaration lost its optimization license: {claim}")
+
+
 def _verify_published_proof_inventory() -> None:
     with TemporaryDirectory() as tmp:
         workspace = Path(tmp)
@@ -1145,5 +1204,6 @@ def cases() -> list[Case]:
         Case("q25bq-assurance-policy-refusals-and-freshness", _q25bq_refusals_and_downgrade_and_freshness, lane="toolchain"),
         Case("q25bq-invariant-and-evidence-endpoint-refusals", _q25bq_invariant_and_evidence_endpoint_refusals, lane="toolchain"),
         Case("q25bp-mixed-assurance-linking-and-foreign-boundary", _q25bp_mixed_assurance_linking, lane="toolchain"),
+        Case("q25bp-scoped-assumptions-follow-private-helpers", _scoped_assumptions_follow_private_helpers, lane="toolchain"),
         Case("published-package-assurance-inventory", _verify_published_proof_inventory, lane="toolchain"),
     ]

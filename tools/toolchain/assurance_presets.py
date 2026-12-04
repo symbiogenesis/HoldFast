@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import tomllib
+from bisect import bisect_left
 from collections import deque
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -21,6 +22,7 @@ from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError
 from toolchain.elaborate_types import PROOF_PRELUDE, CheckedElaboration
 from toolchain.hashing import inner_worker_budget
 from toolchain.jsonutil import canonical_bytes, exceeds_nesting, unique_object
+from toolchain.package_navigation import Navigation, Site
 
 Preset = Literal["safe", "contracted", "complete"]
 ClaimStatus = Literal["established", "checked-on-success", "conditional", "unestablished"]
@@ -221,6 +223,12 @@ class _DeclaredAssumption:
 
 
 @dataclass(frozen=True)
+class _SourceDecl:
+    declaration: str
+    syntax: dict[str, object]
+
+
+@dataclass(frozen=True)
 class _ExportedDecl:
     package: str
     module: str
@@ -235,7 +243,7 @@ class _ExportedDecl:
     validating_outcome: str | None
     signature_sha256: str
     decl_span: tuple[int, int]
-    called_names: frozenset[str]
+    name_site: Site
 
 
 def parse_policy(raw: Mapping[str, object]) -> AssurancePolicy:
@@ -436,22 +444,25 @@ def _line_of_offset(source: bytes, offset: int) -> int:
     return source[:offset].count(b"\n") + 1
 
 
-def _collect_module_exports(
+def _collect_module_declarations(
     package_name: str,
     module_name: str,
     source: bytes,
     ast: dict[str, object],
-) -> tuple[_ExportedDecl, ...]:
+) -> tuple[tuple[_ExportedDecl, ...], dict[Site, _SourceDecl]]:
     exports: list[_ExportedDecl] = []
+    source_decls: dict[Site, _SourceDecl] = {}
     declarations = ast.get("declarations")
     if not isinstance(declarations, list):
-        return ()
+        return (), source_decls
 
     def visit_decl(decl: dict[str, object], prefix: str = "") -> None:
         modifiers = decl.get("modifiers")
         is_public = isinstance(modifiers, list) and "public" in modifiers
         kind = str(decl.get("kind", ""))
-        raw_name = _node_name(decl.get("name"))
+        if kind == "import":
+            return
+        name_node = decl.get("name")
         if kind == "impl":
             target = _node_name(decl.get("target")) or "Impl"
             iface = _node_name(decl.get("interface")) or "Interface"
@@ -461,9 +472,11 @@ def _collect_module_exports(
                     if isinstance(item, dict):
                         visit_decl(item, prefix=f"{target}:{iface}.")
             return
-        if raw_name is None:
+        if not isinstance(name_node, dict) or (raw_name := _node_name(name_node)) is None:
             return
         full_name = f"{prefix}{raw_name}"
+        name_site = Site(module_name, *_span_tuple(name_node))
+        source_decls[name_site] = _SourceDecl(full_name, decl)
         if kind in {"record", "distinct", "interface"}:
             nested = decl.get("declarations")
             if isinstance(nested, list):
@@ -519,14 +532,14 @@ def _collect_module_exports(
                 validating_outcome=_detect_validating_outcome(decl, tuple(ensures_nodes)),
                 signature_sha256=_canonical_sha256(sig_payload),
                 decl_span=_span_tuple(decl),
-                called_names=frozenset(_collect_called_names(decl)),
+                name_site=name_site,
             )
         )
 
     for decl in declarations:
         if isinstance(decl, dict):
             visit_decl(decl)
-    return tuple(exports)
+    return tuple(exports), source_decls
 
 
 def _empty_caller_domain(exp: _ExportedDecl, sites: frozenset[int]) -> int | None:
@@ -553,32 +566,66 @@ def _collect_module_imports(ast: dict[str, object]) -> tuple[str, ...]:
     return tuple(imported)
 
 
-def _collect_called_names(ast: dict[str, object]) -> set[str]:
-    names: set[str] = set()
+def _collect_name_uses(module: str, ast: dict[str, object]) -> frozenset[tuple[Site, str]]:
+    names: set[tuple[Site, str]] = set()
     stack: list[object] = [ast]
     while stack:
         current = stack.pop()
         if isinstance(current, dict):
             kind = current.get("kind")
-            if kind == "call":
-                callee = current.get("callee")
-                if isinstance(callee, dict):
-                    if callee.get("kind") == "member":
-                        mname = _node_name(callee.get("name"))
-                        if mname is not None:
-                            names.add(mname)
-                    else:
-                        cname = _node_name(callee)
-                        if cname is not None:
-                            names.add(cname)
-            elif kind in {"name", "import_item"}:
-                n = _node_name(current)
-                if n is not None:
-                    names.add(n)
+            if kind == "effects":
+                continue
+            if kind in {"name", "member", "operator"}:
+                ident = current.get("name")
+                if isinstance(ident, dict) and (name := _node_name(ident)) is not None:
+                    names.add((Site(module, *_span_tuple(ident)), name))
             stack.extend(current.values())
         elif isinstance(current, list):
             stack.extend(current)
-    return names
+    return frozenset(names)
+
+
+def _declaration_dependencies(
+    declarations: Mapping[Site, _SourceDecl],
+    navigation: Navigation,
+    reachable_mods: Mapping[str, set[str]],
+) -> dict[Site, set[Site]]:
+    by_name: dict[str, set[Site]] = {}
+    for site, declaration in declarations.items():
+        by_name.setdefault(declaration.declaration.rsplit(".", 1)[-1], set()).add(site)
+
+    resolved: dict[Site, set[Site]] = {}
+    for use, target in navigation.references:
+        resolved.setdefault(use, set()).add(target)
+    uses_by_module: dict[str, list[Site]] = {}
+    for use in sorted(resolved):
+        uses_by_module.setdefault(use.module, []).append(use)
+
+    # An interface use can select from the checked implementations in the locked closure.
+    implementations: dict[Site, set[Site]] = {}
+    for site, declaration in navigation.declarations.items():
+        if declaration.implements is not None:
+            implementations.setdefault(declaration.implements, set()).add(site)
+
+    dependencies: dict[Site, set[Site]] = {}
+    for owner, declaration in declarations.items():
+        targets: set[Site] = set()
+        start, end = _span_tuple(declaration.syntax)
+        uses = uses_by_module.get(owner.module, [])
+        first = bisect_left(uses, Site(owner.module, start, start))
+        stop = bisect_left(uses, Site(owner.module, end, end), lo=first)
+        for use in uses[first:stop]:
+            for target in resolved[use]:
+                if target in declarations:
+                    targets.add(target)
+                targets.update(implementations.get(target, ()))
+        # Effects clauses bound permitted calls. Follow references in checked implementations and claims.
+        # Keep conservative attribution where navigation has no producer for a reference.
+        for use, name in _collect_name_uses(owner.module, declaration.syntax):
+            if use not in resolved:
+                targets.update(site for site in by_name.get(name, ()) if site.module in reachable_mods[owner.module])
+        dependencies[owner] = targets & declarations.keys()
+    return dependencies
 
 
 def _load_package_metadata(
@@ -921,14 +968,17 @@ def evaluate_package_assurance(
             })
 
     exports_by_module: dict[str, tuple[_ExportedDecl, ...]] = {}
+    declarations: dict[Site, _SourceDecl] = {}
     mod_imports: dict[str, tuple[str, ...]] = {}
     for mod_name, ast in parsed_asts.items():
-        exports_by_module[mod_name] = _collect_module_exports(
+        exports, module_declarations = _collect_module_declarations(
             module_to_pkg[mod_name], mod_name, closure.sources[mod_name], ast
         )
+        exports_by_module[mod_name] = exports
+        declarations.update(module_declarations)
         mod_imports[mod_name] = _collect_module_imports(ast)
 
-    # Transitive module imports for assumption propagation.
+    # Package-wide assumptions follow imports, including unused imports.
     reachable_mods: dict[str, set[str]] = {}
     for mod_name in parsed_asts:
         seen: set[str] = {mod_name}
@@ -974,11 +1024,14 @@ def evaluate_package_assurance(
     if policy.preset == "complete" and policy.pending_required_goals != "reject":
         violations.append("complete preset requires pending_required_goals = 'reject'")
 
+    scoped_assumptions = any(item.declarations for items in pkg_assumptions.values() for item in items)
+    navigation = Navigation() if scoped_assumptions else None
     outputs: dict[str, CheckedElaboration] = {}
     elaboration_error: str | None = None
     try:
         _, _, outputs = packages.checked_modules(
             root, workspace, lock_path, closure=closure, parsed_modules=parsed_modules, linked_proofs=True,
+            navigation=navigation,
         )
     except OpenGoalsError as err:
         elaboration_error = f"open typed hole refuses package acceptance: {err.message}"
@@ -1128,53 +1181,34 @@ def evaluate_package_assurance(
             "signature_sha256": exp.signature_sha256,
         })
 
-    def _transitive_decl_calls(exp: _ExportedDecl, reachable: set[str]) -> set[str]:
-        calls = set(exp.called_names)
-        visited_decls: set[tuple[str, str]] = {(exp.module, exp.declaration)}
-        pending_names = list(calls)
-        while pending_names:
-            target = pending_names.pop()
-            short = target.rsplit(".", 1)[-1]
-            for rmod in reachable:
-                for candidate in exports_by_module.get(rmod, ()):
-                    key = (candidate.module, candidate.declaration)
-                    if key in visited_decls:
-                        continue
-                    cand_short = candidate.declaration.rsplit(".", 1)[-1]
-                    if candidate.declaration in {target, short} or cand_short in {target, short}:
-                        visited_decls.add(key)
-                        for nxt in candidate.called_names:
-                            if nxt not in calls:
-                                calls.add(nxt)
-                                pending_names.append(nxt)
-        return calls
+    dependencies = _declaration_dependencies(declarations, navigation, reachable_mods) if navigation is not None else {}
 
     def propagated_assumptions(exp: _ExportedDecl) -> tuple[tuple[str, ...], tuple[str, ...]]:
         found_assumptions: list[str] = []
         found_paths: list[str] = []
-        caller_pkg = exp.package
-        reachable = reachable_mods.get(exp.module, {exp.module})
-        transitive_calls = _transitive_decl_calls(exp, reachable)
-        for dep_mod in sorted(reachable):
-            dep_pkg = module_to_pkg[dep_mod]
+        reached: dict[str, set[str]] = {}
+        seen: set[Site] = set()
+        pending = [exp.name_site]
+        while pending:
+            site = pending.pop()
+            if site in seen:
+                continue
+            seen.add(site)
+            name = declarations[site].declaration
+            names = reached.setdefault(module_to_pkg[site.module], set())
+            names.update((name, name.rsplit(".", 1)[-1], f"{site.module}.{name}"))
+            pending.extend(dependencies.get(site, ()))
+        imported_packages = {module_to_pkg[m] for m in reachable_mods[exp.module] if m in module_to_pkg}
+        for dep_pkg in sorted(imported_packages | reached.keys()):
+            reached_names = reached.get(dep_pkg, set())
             for assumption_name, decl_filter in approved_pkg_assumptions.get(dep_pkg, ()):
-                applies = False
-                if not decl_filter:
-                    applies = True
-                elif exp.module == dep_mod:
-                    applies = exp.declaration in decl_filter or f"{exp.module}.{exp.declaration}" in decl_filter
-                else:
-                    applies = any(
-                        target in transitive_calls
-                        or target.rsplit(".", 1)[-1] in transitive_calls
-                        for target in decl_filter
-                    )
-                if applies:
-                    if assumption_name not in found_assumptions:
-                        found_assumptions.append(assumption_name)
-                    for path_str in _dependency_paths(caller_pkg, dep_pkg, pkg_deps):
-                        if path_str not in found_paths:
-                            found_paths.append(path_str)
+                if decl_filter and reached_names.isdisjoint(decl_filter):
+                    continue
+                if assumption_name not in found_assumptions:
+                    found_assumptions.append(assumption_name)
+                for path_str in _dependency_paths(exp.package, dep_pkg, pkg_deps):
+                    if path_str not in found_paths:
+                        found_paths.append(path_str)
         return tuple(found_assumptions), tuple(found_paths)
 
     claims: list[ClaimRecord] = []

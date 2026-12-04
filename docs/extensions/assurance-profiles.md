@@ -181,6 +181,11 @@ includes exported claims outside the caller's exercised surface.
 | Any caller into unsafe/foreign implementation | State safety preconditions, ownership transfer, effects, failure behavior and transitive trust provenance. |
 | Generic, callback or dynamic dispatch | Account for every permitted implementation or prove robustness against the declared external behavior. |
 
+In the locked mathematical build, declaration-scoped assumptions follow
+resolved source references through private helpers and qualified imports.
+Unresolved reference forms retain conservative attribution within the reachable
+modules. Package-wide assumptions follow the import closure.
+
 Postcondition validation cannot repair earlier memory corruption, disclosure or unbounded stalls. It substitutes for proof only where the predicate can be established at that boundary.
 
 Unresolved editor/scratch annotations cannot influence accepted typing or compilation as facts: [typed holes stay outside accepted packages](../assurance/verification-strategy.md#mechanically-produced-evidence). Explicit interface downgrades are source/interface changes that recheck dependents and remove unjustified theorem-dependent optimization or invariant elimination. A build flag cannot perform that downgrade.
