@@ -894,6 +894,8 @@ def _frontend_coverage_binding() -> None:
                 "source_package": {"source_sha256": example_sources[examples[0]]},
                 "header_program": {"magic_offset": 0, "magic_byte": 86, "flags_offset": 3, "flags_byte": 1},
                 "header_sites": [{"operation": "flags comparison", "span": [1, 2]}],
+                "length_program": {"byte_offset": 1, "payload_limit": 4, "packet_offset": 4, "destination_offset": 4},
+                "length_sites": [{"operation": "packet extent", "span": [3, 4]}],
                 "checksum_sites": [{"role": "payload_read"}],
             },
             "negative_controls": [{"name": "checksum_payload_offset", "refused": True}],
@@ -942,12 +944,15 @@ def _frontend_coverage_binding() -> None:
             audit = cast("dict[str, object]", bound["rocq"])
             core = cast("dict[str, object]", bound["core"])
             header = cast("dict[str, int]", core["header_program"])
+            length = cast("dict[str, int]", core["length_program"])
             ensure(audit == {"rocq_verified": True, "axioms": [], "binding_sha256": "a" * 64}, str(audit))
             for forged in (
                 {**bound, "deployed_claims_closed": 0},
                 {**bound, "negative_controls": []},
                 {**bound, "core": {**core, "checksum_sites": []}},
                 {**bound, "core": {**core, "header_program": {**header, "flags_byte": 0}}},
+                {**bound, "core": {**core, "length_program": {**length, "packet_offset": 3}}},
+                {**bound, "core": {**core, "length_sites": []}},
                 {**bound, "core": {key: value for key, value in core.items() if key != "header_sites"}},
                 {**bound, "rocq": {**audit, "binding_sha256": "b" * 64}},
                 {**bound, "rocq": {**audit, "rocq_verified": False}},

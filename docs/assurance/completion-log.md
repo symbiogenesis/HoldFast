@@ -3553,6 +3553,17 @@ coverage. Whole-frontend and deployed correspondence remain pending.
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
 [Handoff refusal controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
 
+The authored core projects the packet's length byte, its checked `u8` to
+`usize` widening, and the payload limit and both extent comparisons. Rocq
+and `rocqchk` check 20 core and 15 binding theorems with zero axioms. The
+length proof establishes classifier agreement, the byte read bound under
+framing and the payload bounds after the guard. The source audit refuses 38
+controls, including changed extent offsets, a different widening operand and
+checksum evaluation before the length guard. Handoff verification checks the
+recorded source sites and length operands against the pinned source.
+[Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
+[Handoff refusal controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 <a id="q25dv-complete-the-wider-semantic-editor-and-client-qualification"></a>
 
 #### Q25dv · Complete the wider semantic editor and client qualification

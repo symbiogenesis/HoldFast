@@ -25,6 +25,15 @@ Record AuthoredHeader : Type := mkAuthoredHeader {
 
 Definition canonical_header : AuthoredHeader := mkAuthoredHeader 0 86 3 1.
 
+Record AuthoredLength : Type := mkAuthoredLength {
+  length_byte_offset : nat;
+  length_payload_limit : nat;
+  length_packet_offset : nat;
+  length_destination_offset : nat;
+}.
+
+Definition canonical_length : AuthoredLength := mkAuthoredLength 1 4 4 4.
+
 Record AuthoredChecksum : Type := mkAuthoredChecksum {
   checksum_seed : nat;
   checksum_start : nat;
@@ -38,7 +47,7 @@ Inductive AuthoredStep : Type :=
 | StepCheckFraming
 | StepScrubWorkArea
 | StepCheckHeader (program : AuthoredHeader)
-| StepCheckLength
+| StepCheckLength (program : AuthoredLength)
 | StepCheckChecksum (program : AuthoredChecksum)
 | StepCopyPayload
 | StepReturnReadOnlyView
@@ -143,6 +152,56 @@ Definition length_ok (inp : PacketInput) : bool :=
   && (4 + pi_raw_len inp <=? pi_pkt_len inp)
   && (4 + pi_raw_len inp <=? pi_dst_len inp).
 
+Definition evaluate_length (program : AuthoredLength) (inp : PacketInput) : bool :=
+  let count := packet_byte inp (length_byte_offset program) in
+  negb (((length_payload_limit program <? count)
+    || (pi_pkt_len inp <? length_packet_offset program + count))
+    || (pi_dst_len inp <? length_destination_offset program + count)).
+
+Theorem authored_length_matches_reference : forall inp,
+  evaluate_length canonical_length inp = length_ok inp.
+Proof.
+  intro inp.
+  change (negb (((4 <? pi_raw_len inp) || (pi_pkt_len inp <? 4 + pi_raw_len inp))
+    || (pi_dst_len inp <? 4 + pi_raw_len inp)) = length_ok inp).
+  assert (dual : forall a b, negb (a <? b) = (b <=? a)).
+  { intros a b.
+    destruct (a <? b) eqn:comparison; simpl; symmetry.
+    - apply Nat.leb_gt. now apply Nat.ltb_lt in comparison.
+    - apply Nat.leb_le. now apply Nat.ltb_ge in comparison. }
+  unfold length_ok.
+  now rewrite !negb_orb, !dual.
+Qed.
+
+Theorem authored_length_read_present : forall inp,
+  framing_ok inp = true ->
+  pi_pkt_len inp <= length (pi_packet_bytes inp) ->
+  length_byte_offset canonical_length < pi_pkt_len inp /\
+  length_byte_offset canonical_length < length (pi_packet_bytes inp).
+Proof.
+  intros inp framed available.
+  unfold framing_ok in framed.
+  apply andb_true_iff in framed as [extents _].
+  apply andb_true_iff in extents as [_ packet_extent].
+  apply Nat.leb_le in packet_extent.
+  cbn [canonical_length length_byte_offset].
+  lia.
+Qed.
+
+Theorem authored_length_guards_payload_extents : forall inp,
+  evaluate_length canonical_length inp = true ->
+  pi_raw_len inp <= length_payload_limit canonical_length /\
+  length_packet_offset canonical_length + pi_raw_len inp <= pi_pkt_len inp /\
+  length_destination_offset canonical_length + pi_raw_len inp <= pi_dst_len inp.
+Proof.
+  intros inp allowed.
+  rewrite authored_length_matches_reference in allowed.
+  unfold length_ok in allowed.
+  apply andb_true_iff in allowed as [prefix dst].
+  apply andb_true_iff in prefix as [limit pkt].
+  repeat split; apply Nat.leb_le; assumption.
+Qed.
+
 Definition checksum_read_offsets (program : AuthoredChecksum) (payload_length : nat) : list nat :=
   map (Nat.add (checksum_payload_offset program))
     (filter (fun i => i <? payload_length)
@@ -229,7 +288,7 @@ Definition canonical_runtime_steps : list AuthoredStep := [
   StepCheckFraming;
   StepScrubWorkArea;
   StepCheckHeader canonical_header;
-  StepCheckLength;
+  StepCheckLength canonical_length;
   StepCheckChecksum canonical_checksum;
   StepCopyPayload;
   StepReturnReadOnlyView
@@ -238,7 +297,7 @@ Definition canonical_runtime_steps : list AuthoredStep := [
 Definition swapped_header_length_steps : list AuthoredStep := [
   StepCheckFraming;
   StepScrubWorkArea;
-  StepCheckLength;
+  StepCheckLength canonical_length;
   StepCheckHeader canonical_header;
   StepCheckChecksum canonical_checksum;
   StepCopyPayload;
@@ -296,8 +355,8 @@ Definition eval_step (inp : PacketInput) (st : ExecState) (step : AuthoredStep) 
                es_pkt_loan_active := false;
                es_view_borrowed_from_dst := false |}
           else st
-      | StepCheckLength =>
-          if negb (length_ok inp) then
+      | StepCheckLength program =>
+          if negb (evaluate_length program inp) then
             {| es_exited := Some ExitLengthOutOfBounds;
                es_dst_untouched := es_dst_untouched st;
                es_work_scrubbed := es_work_scrubbed st;
@@ -417,6 +476,7 @@ Proof.
   destruct (framing_ok inp); cbn [eval_step init_exec_state negb es_exited]; [| reflexivity].
   rewrite authored_header_matches_reference.
   destruct (header_ok inp); cbn [eval_step negb es_exited]; [| reflexivity].
+  rewrite authored_length_matches_reference.
   destruct (length_ok inp); cbn [eval_step negb es_exited]; [| reflexivity].
   rewrite authored_checksum_matches_reference.
   fold (checksum_ok inp).
@@ -573,6 +633,17 @@ Theorem authored_checksum_case_controls :
   es_exited (eval_steps changed_checksum init_exec_state canonical_runtime_steps) = Some ExitChecksumRejected /\
   es_exited (eval_steps changed_payload init_exec_state canonical_runtime_steps) = Some ExitChecksumRejected /\
   es_exited (eval_steps changed_suffix init_exec_state canonical_runtime_steps) = Some (ExitAccepted 2).
+Proof. repeat split; reflexivity. Qed.
+
+Theorem authored_length_case_controls :
+  let maximum := mkPacketInput 8 8 true [86; 4; 94; 1; 0; 0; 0; 0] in
+  let over_limit := mkPacketInput 9 9 true [86; 5; 95; 1; 0; 0; 0; 0; 0] in
+  let short_packet := mkPacketInput 8 7 true [86; 4; 94; 1; 0; 0; 0] in
+  let short_dst := mkPacketInput 7 8 true [86; 4; 94; 1; 0; 0; 0; 0] in
+  es_exited (eval_steps maximum init_exec_state canonical_runtime_steps) = Some (ExitAccepted 4) /\
+  es_exited (eval_steps over_limit init_exec_state canonical_runtime_steps) = Some ExitLengthOutOfBounds /\
+  es_exited (eval_steps short_packet init_exec_state canonical_runtime_steps) = Some ExitLengthOutOfBounds /\
+  evaluate_length canonical_length short_dst = false.
 Proof. repeat split; reflexivity. Qed.
 
 End PacketAuthoredCore.
