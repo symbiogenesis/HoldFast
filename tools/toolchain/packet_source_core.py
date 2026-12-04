@@ -819,7 +819,7 @@ def _extract_pipeline_and_exits(
             ):
                 raise ValueError("packet header write differs from the ordered success-path copy")
             destination_index = cast("int", _expression_shape(_unwrap_group(stmt["target"])["index"]))
-            source_index = cast("int", _expression_shape(predicate_inputs[cast("str", value)]["index"]))
+            source_index = cast("int", _expression_shape(predicate_inputs[value]["index"]))
             header_writes.append([destination_index, source_index])
             copy_sites.append({"operation": "header write", "index": destination_index, "span": stmt["span"]})
         elif skind == "expression_statement":
