@@ -809,72 +809,114 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
         for path, doc in (("PLAN.md", plan), (estimates.COMPLETION_LOG, completion_log))
         if doc is None
     ]
-    rep.report(
-        "estimates",
-        "plan-summary finding(s):",
-        estimates.findings(plan.raw, completion_log.raw)
-        if plan is not None and completion_log is not None else missing,
-        "the plan summary matches open and completed calibration",
-    )
-    rep.report(
-        "licensing",
-        "license policy finding(s):",
-        licensing.findings(root, loaded),
-        "tracked files have the required path assignments, license texts, and inline MIT notice",
-    )
-    rep.report(
-        "marks",
-        "SPDX file-header finding(s):",
-        licensing.marks_findings(root, loaded, text_cache=text_cache),
-        "every markable tracked file opens with its canonical SPDX-License-Identifier header",
-    )
-    rep.report(
-        "editorconfig",
-        "EditorConfig finding(s):",
-        editorconfig_findings(root, loaded.tracked, raw_cache=raw_cache, text_cache=text_cache),
-        f"all {len(loaded.tracked)} tracked file(s) obey .editorconfig encoding, newline, and whitespace rules",
-    )
-    rep.report(
-        "glyphs",
-        "Unicode hygiene finding(s):",
-        glyph_findings(root, loaded.tracked, text_cache=text_cache),
-        "no tracked file contains forbidden bidi, control, tab, or mojibake characters",
-    )
-    rep.report(
-        "source-refs",
-        "source-comment link finding(s):",
-        source_ref_findings(root, loaded, text_cache=text_cache),
-        "every relative link and #fragment in source comments and docstrings resolves",
-    )
-    if native_examples:
-        rep.report(
-            "holdfast-examples",
-            "HoldFast example finding(s):",
-            holdfast_example_findings(root, loaded.tracked, raw_cache=raw_cache),
-            "all tracked pure HoldFast example files translate and hold to their canonical layout",
+    has_editor_syntax = "tools/editor/tree-sitter/grammar.js" in loaded.tracked
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        licensing_future = pool.submit(licensing.findings, root, loaded)
+        marks_future = pool.submit(licensing.marks_findings, root, loaded, text_cache=text_cache)
+        editorconfig_future = pool.submit(
+            editorconfig_findings,
+            root,
+            loaded.tracked,
+            raw_cache=raw_cache,
+            text_cache=text_cache,
+        )
+        glyphs_future = pool.submit(glyph_findings, root, loaded.tracked, text_cache=text_cache)
+        source_refs_future = pool.submit(source_ref_findings, root, loaded, text_cache=text_cache)
+        examples_future = (
+            pool.submit(holdfast_example_findings, root, loaded.tracked, raw_cache=raw_cache)
+            if native_examples
+            else None
+        )
+        docs_future = (
+            pool.submit(holdfast_documentation_findings, loaded.docs)
+            if native_examples
+            else None
+        )
+        js_future = pool.submit(javascript_findings, root, loaded, native_examples=native_examples)
+        syntax_future = (
+            pool.submit(highlight_qualification.check_generated, root)
+            if has_editor_syntax
+            else None
+        )
+        rocq_future = pool.submit(
+            rocq_kernel_profile_findings,
+            root,
+            loaded,
+            text_cache=text_cache,
+        )
+        estimate_findings = (
+            estimates.findings(plan.raw, completion_log.raw)
+            if plan is not None and completion_log is not None
+            else missing
         )
         rep.report(
-            "holdfast-documentation",
-            "HoldFast documentation example finding(s):",
-            holdfast_documentation_findings(loaded.docs),
-            "all marked HoldFast examples check or reach the documented refusal",
+            "estimates",
+            "plan-summary finding(s):",
+            estimate_findings,
+            "the plan summary matches open and completed calibration",
         )
-    rep.report(
-        "javascript",
-        "JavaScript and playground asset finding(s):",
-        javascript_findings(root, loaded, native_examples=native_examples),
-        "all tracked JavaScript modules and playground DOM/asset bindings resolve cleanly",
-    )
-    if "tools/editor/tree-sitter/grammar.js" in loaded.tracked:
-        rep.report("editor-syntax", "generated editor-asset finding(s):",
-                   highlight_qualification.check_generated(root),
-                   "secondary syntax grammars and queries match the canonical Menhir owner")
-    rep.report(
-        "rocq-kernel-profile",
-        "Rocq kernel-profile finding(s):",
-        rocq_kernel_profile_findings(root, loaded, text_cache=text_cache),
-        "locked Rocq TCB, critical-bug register, and tracked tools/rocq/*.v stay inside the minimal CIC profile",
-    )
+        rep.report(
+            "licensing",
+            "license policy finding(s):",
+            licensing_future.result(),
+            "tracked files have the required path assignments, license texts, and inline MIT notice",
+        )
+        rep.report(
+            "marks",
+            "SPDX file-header finding(s):",
+            marks_future.result(),
+            "every markable tracked file opens with its canonical SPDX-License-Identifier header",
+        )
+        rep.report(
+            "editorconfig",
+            "EditorConfig finding(s):",
+            editorconfig_future.result(),
+            f"all {len(loaded.tracked)} tracked file(s) obey .editorconfig encoding, newline, and whitespace rules",
+        )
+        rep.report(
+            "glyphs",
+            "Unicode hygiene finding(s):",
+            glyphs_future.result(),
+            "no tracked file contains forbidden bidi, control, tab, or mojibake characters",
+        )
+        rep.report(
+            "source-refs",
+            "source-comment link finding(s):",
+            source_refs_future.result(),
+            "every relative link and #fragment in source comments and docstrings resolves",
+        )
+        if examples_future is not None and docs_future is not None:
+            rep.report(
+                "holdfast-examples",
+                "HoldFast example finding(s):",
+                examples_future.result(),
+                "all tracked pure HoldFast example files translate and hold to their canonical layout",
+            )
+            rep.report(
+                "holdfast-documentation",
+                "HoldFast documentation example finding(s):",
+                docs_future.result(),
+                "all marked HoldFast examples check or reach the documented refusal",
+            )
+        rep.report(
+            "javascript",
+            "JavaScript and playground asset finding(s):",
+            js_future.result(),
+            "all tracked JavaScript modules and playground DOM/asset bindings resolve cleanly",
+        )
+        if syntax_future is not None:
+            rep.report(
+                "editor-syntax",
+                "generated editor-asset finding(s):",
+                syntax_future.result(),
+                "secondary syntax grammars and queries match the canonical Menhir owner",
+            )
+        rep.report(
+            "rocq-kernel-profile",
+            "Rocq kernel-profile finding(s):",
+            rocq_future.result(),
+            "locked Rocq TCB, critical-bug register, and tracked tools/rocq/*.v stay inside the minimal CIC profile",
+        )
     return rep
 
 

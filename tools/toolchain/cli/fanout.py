@@ -2,7 +2,6 @@
 """Complete an explicit fan-out batch on local main with candidate validation and safe retirement."""
 
 import argparse
-import hashlib
 import json
 import re
 import subprocess
@@ -13,7 +12,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 
-from toolchain import fanout_retire
+from toolchain import fanout_retire, hashing
 from toolchain.cli import validate, worktree
 from toolchain.corpus import find_root
 
@@ -246,11 +245,6 @@ def integrate(root: Path, state: Batch, path: Path) -> None:
     _save(path, state)
 
 
-def _file_digest(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
 def _prepare(root: Path, paths: list[str], message: str | None) -> None:
     """Repair derived plan summary; leave other findings to the integrator."""
     if bool(paths) != bool(message):
@@ -282,7 +276,7 @@ def _prepare(root: Path, paths: list[str], message: str | None) -> None:
                 except UnicodeDecodeError:
                     print(
                         f"new binary file: {relative} ({target.stat().st_size} bytes; "
-                        f"SHA-256 {_file_digest(target)})",
+                        f"SHA-256 {hashing.file_sha256(target)})",
                         flush=True,
                     )
                 else:
