@@ -64,6 +64,12 @@ and satisfy the [release gate](../extensions/handlers-async.md#cancellation-comm
 before resetting the arena and reissuing the backing. Replay a late completion
 for the previous grant and verify that the new grant stays live.
 
+The local C11 trial preserves the represented state on an overlapping
+submission and accepts half-open grants that touch either end of a live
+allocation. The model records the granted offset, size and alignment.
+Cancellation retains that extent, a matching completion releases it, and a
+stale completion preserves the entire state.
+
 Record peak live payload bytes and peak backing consumed over the workload.
 Backing consumed includes alignment padding and ended allocations that occupy
 space until reset, including buffers superseded by growth. Charge the full
