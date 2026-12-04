@@ -135,6 +135,9 @@ carry no completed hours.
 | Q25gk | I | 6 | 4–8 | n/a | n/a |
 | Q25gl | I | 6 | 4–8 | n/a | n/a |
 | Q25gm | I | 8 | 4–12 | n/a | n/a |
+| Q25gn | I | 6 | 4–8 | n/a | n/a |
+| Q25go | I | 6 | 4–8 | n/a | n/a |
+| Q25gp | I | 8 | 4–12 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -7482,3 +7485,54 @@ WSL cases passed. Rocq and `rocqchk` replayed 24 core theorems and 19
 generated-binding theorems with zero axioms.
 [Packet qualification](../language/first-release.md#qualification-and-receipt-binding) ·
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
+
+<a id="q25gn-qualify-interpolation-hole-evaluation-on-capacity-refusal"></a>
+
+## Q25gn · Qualify interpolation hole evaluation on capacity refusal
+
+Landed on 2026-12-04. This part of Q25aw carries 6 h (4–8), actual n/a.
+Q25aw retains 50 h (36–64).
+
+Synchronous lowering evaluates each scalar hole exactly once and in source
+order before checking capacity and staging the formatted bytes. The compiled
+control compares exact fit, overflow and a subsequent write to the builder
+after refusal. It checks both counter updates in every case and the full
+backing and length on refusal. The original lowering skipped the updates
+after the previous refusal. All nine focused WSL cases passed, including C11
+execution at `-O0` and `-O2`. Release representation laws and target
+acceptance remain under Q25aw.
+[Text contract](../language/first-release.md#bytes-and-text) ·
+[Interpolation controls](../../tools/tests/test_holdfast_sync_lowering.py)
+
+<a id="q25go-qualify-source-bound-solver-assumption-comparison-in-locked-packages"></a>
+
+## Q25go · Qualify source-bound solver assumption comparison in locked packages
+
+Landed on 2026-12-04. This part of Q25eg carries 6 h (4–8), actual n/a.
+Q25eg retains 52 h (28–76).
+
+The locked comparison binds a solver assumption to the checked syntax of
+its owning declaration across the dependency graph. A changed private body
+under the same public contract, obligation label and dependency path
+produces a removed assumption and an added assumption. A comment-only
+change preserves the declaration identity across regenerated names.
+All nine focused WSL cases passed. The frozen caller replayed in Rocq on
+both sides of the comparison. Exact-image comparison remains under Q25eg.
+[Package comparison contract](workflow-contract.md#reviewing-a-public-contract-change) ·
+[Package evidence controls](../../tools/tests/test_holdfast_package_evidence.py)
+
+<a id="q25gp-qualify-locked-mathematical-package-references-in-two-editors"></a>
+
+## Q25gp · Qualify locked mathematical package references in two editors
+
+Landed on 2026-12-04. This part of Q25dv carries 8 h (4–12), actual n/a.
+Q25dv retains 68 h (40–96).
+
+The server resolves a selected declaration through checked package identities
+and returns its references across the scalar closure. It includes the
+declaration when the client requests it. The completeness check shares the
+existing SCIP coverage rules. The stdio controls exercise incomplete coverage
+and changed locked inputs. Neovim and Emacs Eglot check both declaration
+modes, refusal after an unsaved change and recovery after it is reverted.
+[Editor contract](../tooling/lsp-prototype.md#locked-mathematical-package-definitions) ·
+[Workspace controls](../../tools/tests/test_holdfast_lsp_workspace.py)
