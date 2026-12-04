@@ -22,7 +22,7 @@ from toolchain import (
     theorem_matching,
 )
 from toolchain.ast import HoldFastError
-from toolchain.elaborate_types import CheckedElaboration, GallinaOrigin, PackageScope
+from toolchain.elaborate_types import CheckedElaboration, GallinaOrigin, Node, PackageScope
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.package_navigation import Navigation, Site
 from toolchain.parser import Json
@@ -544,10 +544,10 @@ def _replay_gallina_in_rocq(
 def _caller_postcondition_uses(
     caller: CheckedElaboration, navigation: Navigation, origins: Sequence[GallinaOrigin],
 ) -> dict[str, set[int]]:
-    ast = cast("contract_diff.Node", json.loads(caller.syntax)["ast"])
+    ast = cast("Node", json.loads(caller.syntax)["ast"])
     imports = {
         tuple(cast("list[int]", node["span"]))
-        for node in cast("list[contract_diff.Node]", ast["declarations"]) if node["kind"] == "import"
+        for node in cast("list[Node]", ast["declarations"]) if node["kind"] == "import"
     }
     lines = caller.gallina.split("\n")
     local_terms = "\n".join(
@@ -1355,7 +1355,7 @@ def compare_locked_packages(
         )
     uncovered_postconditions = {
         declaration: sorted(set(clauses) - b_postcondition_uses.get(declaration, set()))
-        if kernel_replayed and b_client_replayed and c_client_replayed and declaration in c_postcondition_uses
+        if kernel_replayed and b_client_replayed is True and c_client_replayed is True and declaration in c_postcondition_uses
         else clauses
         for declaration, clauses in changed_prior_postconditions.items()
     }

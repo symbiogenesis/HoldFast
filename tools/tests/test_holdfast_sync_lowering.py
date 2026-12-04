@@ -388,7 +388,7 @@ public TextBuilder<15> Format(bool flag)
 '''.replace("\n", "\r\n").encode("utf-8")
     parsed, checked = _parse_and_elaborate(source)
     lowered = sync_lowering.lower_module(source, parsed, checked=checked)
-    driver_c = r'''
+    driver_c = r"""
 #include <stdio.h>
 #include <string.h>
 int main(void) {
@@ -404,7 +404,7 @@ int main(void) {
            memcmp(short_result.bytes, prefix, sizeof prefix) == 0);
     return 0;
 }
-'''
+"""
     result = sync_lowering.verify_lowered_c(lowered, driver_c)
     expected = "exact 1 15 1 1\noverflow 0 11 1\n"
     ensure(result["stdout"] == expected, f"interpolation binding mismatch: {result['stdout']!r}")
