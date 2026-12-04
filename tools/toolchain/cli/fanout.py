@@ -328,6 +328,7 @@ def _validation_commands(root: Path, state: Batch) -> list[tuple[str, list[str]]
             "root",
             "-e",
             "python3",
+            "-B",
             "tools/run.py",
             "validate",
             "--candidate",

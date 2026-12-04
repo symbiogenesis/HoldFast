@@ -40,7 +40,8 @@ def _profiles() -> None:
                "full profile must run exactly one isolated generated campaign")
         ensure(all(step.seconds > 0 for step in full), "a validation step has no finite timeout")
         if platform == "win32":
-            ensure(all(step.command[:5] == ("wsl", "-u", "root", "-e", "python3") for step in full[-3:]),
+            ensure(full[0].command[:6] == ("wsl", "-u", "root", "-e", "python3", "-B")
+                   and all(step.command[:6] == ("wsl", "-u", "root", "-e", "python3", "-B") for step in full[-3:]),
                    "Windows native qualification did not use the existing local WSL lane")
 
 
