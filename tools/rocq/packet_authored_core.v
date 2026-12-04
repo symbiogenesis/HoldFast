@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List.
+From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List Lia.
 Import ListNotations.
 
 (* Extracted authored packet validator core representation for
@@ -16,12 +16,21 @@ Inductive AuthoredExit : Type :=
 | ExitChecksumRejected
 | ExitAccepted (copied : nat).
 
+Record AuthoredChecksum : Type := mkAuthoredChecksum {
+  checksum_seed : nat;
+  checksum_start : nat;
+  checksum_limit : nat;
+  checksum_payload_offset : nat;
+}.
+
+Definition canonical_checksum : AuthoredChecksum := mkAuthoredChecksum 90 0 4 4.
+
 Inductive AuthoredStep : Type :=
 | StepCheckFraming
 | StepScrubWorkArea
 | StepCheckHeader
 | StepCheckLength
-| StepCheckChecksum
+| StepCheckChecksum (program : AuthoredChecksum)
 | StepCopyPayload
 | StepReturnReadOnlyView
 | InlineAssert (assert_id : nat)
@@ -61,9 +70,14 @@ Record PacketInput : Type := mkPacketInput {
   pi_disjoint : bool;
   pi_magic_ok : bool;
   pi_flags_ok : bool;
-  pi_raw_len : nat;
-  pi_checksum_ok : bool;
+  pi_packet_bytes : list nat;
 }.
+
+Definition packet_byte (inp : PacketInput) (offset : nat) : nat :=
+  nth offset (pi_packet_bytes inp) 0.
+
+Definition pi_raw_len (inp : PacketInput) : nat := packet_byte inp 1.
+Definition pi_expected_checksum (inp : PacketInput) : nat := packet_byte inp 2.
 
 Record ViewCap : Type := mkViewCap {
   vc_from_dst : bool;
@@ -94,8 +108,56 @@ Definition length_ok (inp : PacketInput) : bool :=
   && (4 + pi_raw_len inp <=? pi_pkt_len inp)
   && (4 + pi_raw_len inp <=? pi_dst_len inp).
 
+Definition checksum_read_offsets (program : AuthoredChecksum) (payload_length : nat) : list nat :=
+  map (Nat.add (checksum_payload_offset program))
+    (filter (fun i => i <? payload_length)
+      (seq (checksum_start program) (checksum_limit program - checksum_start program))).
+
+Definition evaluate_checksum (program : AuthoredChecksum) (inp : PacketInput) : nat :=
+  fold_left (fun acc offset => Nat.lxor acc (packet_byte inp offset))
+    (checksum_read_offsets program (pi_raw_len inp))
+    (Nat.lxor (checksum_seed program) (pi_raw_len inp)).
+
+Definition reference_checksum (inp : PacketInput) : nat :=
+  let update := fun acc i =>
+    if i <? pi_raw_len inp then Nat.lxor acc (packet_byte inp (4 + i)) else acc in
+  update (update (update (update (Nat.lxor 90 (pi_raw_len inp)) 0) 1) 2) 3.
+
 Definition checksum_ok (inp : PacketInput) : bool :=
-  pi_checksum_ok inp.
+  reference_checksum inp =? pi_expected_checksum inp.
+
+Theorem authored_checksum_matches_reference : forall inp,
+  evaluate_checksum canonical_checksum inp = reference_checksum inp.
+Proof.
+  intro inp.
+  unfold evaluate_checksum, checksum_read_offsets, canonical_checksum, reference_checksum.
+  cbn [checksum_seed checksum_start checksum_limit checksum_payload_offset Nat.sub seq filter].
+  destruct (0 <? pi_raw_len inp), (1 <? pi_raw_len inp),
+    (2 <? pi_raw_len inp), (3 <? pi_raw_len inp); reflexivity.
+Qed.
+
+Theorem authored_checksum_reads_payload_prefix : forall payload_length,
+  payload_length <= 4 ->
+  checksum_read_offsets canonical_checksum payload_length = seq 4 payload_length.
+Proof.
+  intros [| [| [| [| [| extra]]]]] limit; try reflexivity; lia.
+Qed.
+
+Theorem authored_checksum_reads_present_bytes : forall inp offset,
+  length_ok inp = true ->
+  pi_pkt_len inp <= length (pi_packet_bytes inp) ->
+  In offset (checksum_read_offsets canonical_checksum (pi_raw_len inp)) ->
+  offset < length (pi_packet_bytes inp).
+Proof.
+  intros inp offset valid_length available selected.
+  unfold length_ok in valid_length.
+  apply andb_true_iff in valid_length as [packet_extent _].
+  apply andb_true_iff in packet_extent as [limit in_packet].
+  apply Nat.leb_le in limit, in_packet.
+  rewrite authored_checksum_reads_payload_prefix in selected by exact limit.
+  apply in_seq in selected.
+  lia.
+Qed.
 
 Definition classifier_exit (inp : PacketInput) : AuthoredExit :=
   if negb (framing_ok inp) then ExitFramingShort
@@ -133,7 +195,7 @@ Definition canonical_runtime_steps : list AuthoredStep := [
   StepScrubWorkArea;
   StepCheckHeader;
   StepCheckLength;
-  StepCheckChecksum;
+  StepCheckChecksum canonical_checksum;
   StepCopyPayload;
   StepReturnReadOnlyView
 ].
@@ -143,7 +205,7 @@ Definition swapped_header_length_steps : list AuthoredStep := [
   StepScrubWorkArea;
   StepCheckLength;
   StepCheckHeader;
-  StepCheckChecksum;
+  StepCheckChecksum canonical_checksum;
   StepCopyPayload;
   StepReturnReadOnlyView
 ].
@@ -211,8 +273,8 @@ Definition eval_step (inp : PacketInput) (st : ExecState) (step : AuthoredStep) 
                es_pkt_loan_active := false;
                es_view_borrowed_from_dst := false |}
           else st
-      | StepCheckChecksum =>
-          if negb (checksum_ok inp) then
+      | StepCheckChecksum program =>
+          if negb (evaluate_checksum program inp =? pi_expected_checksum inp) then
             {| es_exited := Some ExitChecksumRejected;
                es_dst_untouched := es_dst_untouched st;
                es_work_scrubbed := es_work_scrubbed st;
@@ -316,14 +378,13 @@ Lemma eval_canonical_cases : forall inp,
 Proof.
   intro inp.
   unfold canonical_runtime_steps.
-  destruct (framing_ok inp) eqn:Hf;
-  destruct (header_ok inp) eqn:Hh;
-  destruct (length_ok inp) eqn:Hl;
-  destruct (checksum_ok inp) eqn:Hc;
-  cbn [eval_steps init_exec_state];
-  unfold eval_step;
-  rewrite ?Hf, ?Hh, ?Hl, ?Hc;
-  reflexivity.
+  cbn [eval_steps eval_step init_exec_state es_exited].
+  destruct (framing_ok inp); cbn [eval_step init_exec_state negb es_exited]; [| reflexivity].
+  destruct (header_ok inp); cbn [eval_step negb es_exited]; [| reflexivity].
+  destruct (length_ok inp); cbn [eval_step negb es_exited]; [| reflexivity].
+  rewrite authored_checksum_matches_reference.
+  fold (checksum_ok inp).
+  destruct (checksum_ok inp); reflexivity.
 Qed.
 
 Theorem authored_core_matches_five_exits : forall m inp,
@@ -436,7 +497,7 @@ Theorem swapped_precedence_breaks_correspondence :
     es_exited (eval_steps inp init_exec_state swapped_header_length_steps) <>
     Some (classifier_exit inp).
 Proof.
-  exists (mkPacketInput 8 8 true false true 5 true).
+  exists (mkPacketInput 8 8 true false true [0; 5; 0; 1; 0; 0; 0; 0]).
   simpl. discriminate.
 Qed.
 
@@ -455,5 +516,16 @@ Proof.
     rewrite Heq' in Hw.
     discriminate.
 Qed.
+
+Theorem authored_checksum_case_controls :
+  let matching := mkPacketInput 8 8 true true true [86; 2; 107; 1; 120; 75; 91; 5] in
+  let changed_checksum := mkPacketInput 8 8 true true true [86; 2; 106; 1; 120; 75; 91; 5] in
+  let changed_payload := mkPacketInput 8 8 true true true [86; 2; 107; 1; 120; 74; 91; 5] in
+  let changed_suffix := mkPacketInput 8 8 true true true [86; 2; 107; 1; 120; 75; 0; 255] in
+  es_exited (eval_steps matching init_exec_state canonical_runtime_steps) = Some (ExitAccepted 2) /\
+  es_exited (eval_steps changed_checksum init_exec_state canonical_runtime_steps) = Some ExitChecksumRejected /\
+  es_exited (eval_steps changed_payload init_exec_state canonical_runtime_steps) = Some ExitChecksumRejected /\
+  es_exited (eval_steps changed_suffix init_exec_state canonical_runtime_steps) = Some (ExitAccepted 2).
+Proof. repeat split; reflexivity. Qed.
 
 End PacketAuthoredCore.

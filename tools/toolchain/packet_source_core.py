@@ -41,6 +41,10 @@ PACKET_AUTHORED_CORE_THEOREMS: Final[tuple[str, ...]] = (
     "authored_core_guard_provenance_complete",
     "swapped_precedence_breaks_correspondence",
     "writable_view_breaks_authority",
+    "authored_checksum_matches_reference",
+    "authored_checksum_reads_payload_prefix",
+    "authored_checksum_reads_present_bytes",
+    "authored_checksum_case_controls",
 )
 
 PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
@@ -52,6 +56,8 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
     "binding_loans_restored_every_exit",
     "binding_guards_all_bound",
     "binding_guard_provenance_complete",
+    "binding_checksum_matches_reference",
+    "binding_checksum_reads_present_bytes",
 )
 
 _CANONICAL_RUNTIME_STEPS: Final[tuple[str, ...]] = (
@@ -561,7 +567,7 @@ def _check_payload_copy_helper(decl: AstNode) -> list[JsonObject]:
     return sites
 
 
-def _check_checksum_helper(decl: AstNode) -> list[JsonObject]:
+def _check_checksum_helper(decl: AstNode) -> tuple[list[JsonObject], dict[str, int]]:
     # Match the fold in the [independent packet classifier](../rocq/packet_source_correspondence.v).
     body = cast("AstNode", _erase_proof_ast(decl["body"]))
     statements = cast("list[AstNode]", body["statements"])
@@ -614,14 +620,23 @@ def _check_checksum_helper(decl: AstNode) -> list[JsonObject]:
     if _expression_shape(returned) != "acc":
         raise ValueError("ComputePacketChecksum must return the checksum accumulator")
 
-    return [
+    payload_read = _unwrap_group(rhs["right"])
+    payload_index = _unwrap_group(payload_read["index"])
+    sites = [
         {"operation": "seed", "span": seed["span"]},
         {"operation": "loop range", "span": loop_range["span"]},
         {"operation": "payload guard", "span": guard["span"]},
-        {"operation": "payload read", "span": _unwrap_group(rhs["right"])["span"]},
+        {"operation": "payload read", "span": payload_read["span"]},
         {"operation": "accumulator update", "span": update["span"]},
         {"operation": "return value", "span": returned["span"]},
     ]
+    program = {
+        "seed": cast("int", _expression_shape(seed["left"])),
+        "start": cast("int", _expression_shape(loop_range["start"])),
+        "limit": cast("int", _expression_shape(loop_range["end"])),
+        "payload_offset": cast("int", _expression_shape(payload_index["left"])),
+    }
+    return sites, program
 
 
 def _extract_pipeline_and_exits(
@@ -881,7 +896,7 @@ def _extract_core_from_artifacts(
 
     steps, return_paths, scrub_calls, copy_sites = _extract_pipeline_and_exits(pavp_decl)
     copy_sites.extend(_check_payload_copy_helper(decls["CopyPacketToDst"]))
-    checksum_sites = _check_checksum_helper(decls["ComputePacketChecksum"])
+    checksum_sites, checksum_program = _check_checksum_helper(decls["ComputePacketChecksum"])
     effects_by_fn, loan_summary = _extract_effects_and_loans(decls, checked, return_paths)
     guard_sites = _collect_usize_addition_sites(decls, checked, observations, lowered_c)
     module_proofs = _extract_module_proof_blocks(parsed)
@@ -903,6 +918,7 @@ def _extract_core_from_artifacts(
         "scrub_calls": scrub_calls,
         "copy_sites": copy_sites,
         "checksum_sites": checksum_sites,
+        "checksum_program": checksum_program,
         "inline_proof_statements": inline_proofs,
         "module_proof_blocks": module_proofs,
         "proof_erasure_runtime_projection_identical": True,
@@ -945,6 +961,8 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
         elif sname == "InlineProofBlock":
             step_terms.append(f"InlineProofBlock {proof_idx}")
             proof_idx += 1
+        elif sname == "StepCheckChecksum":
+            step_terms.append("StepCheckChecksum extracted_checksum")
         else:
             step_terms.append(sname)
 
@@ -962,6 +980,7 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
     syn_digest_nat = int(cast("str", pkg["syntax_sha256"])[:8], 16)
     elab_digest_nat = int(cast("str", pkg["elaboration_sha256"])[:8], 16)
     c_digest_nat = int(cast("str", pkg["lowered_c_sha256"])[:8], 16)
+    checksum = cast("dict[str, int]", core_report["checksum_program"])
 
     steps_list = "[\n  " + ";\n  ".join(step_terms) + "\n]"
     proofs_list = "[]" if not proof_terms else "[" + "; ".join(proof_terms) + "]"
@@ -981,6 +1000,9 @@ Definition extracted_source_sha256_tag : nat := {src_digest_nat}.
 Definition extracted_syntax_sha256_tag : nat := {syn_digest_nat}.
 Definition extracted_elaboration_sha256_tag : nat := {elab_digest_nat}.
 Definition extracted_lowered_c_sha256_tag : nat := {c_digest_nat}.
+
+Definition extracted_checksum : AuthoredChecksum :=
+  mkAuthoredChecksum {checksum['seed']} {checksum['start']} {checksum['limit']} {checksum['payload_offset']}.
 
 Definition extracted_steps : list AuthoredStep := {steps_list}.
 
@@ -1060,6 +1082,17 @@ Proof.
   apply (proj1 (authored_core_guard_provenance_complete (core_guard_sites extracted_model))).
   exact binding_guards_all_bound.
 Qed.
+
+Theorem binding_checksum_matches_reference : forall inp,
+  evaluate_checksum extracted_checksum inp = reference_checksum inp.
+Proof. exact authored_checksum_matches_reference. Qed.
+
+Theorem binding_checksum_reads_present_bytes : forall inp offset,
+  length_ok inp = true ->
+  pi_pkt_len inp <= length (pi_packet_bytes inp) ->
+  In offset (checksum_read_offsets extracted_checksum (pi_raw_len inp)) ->
+  offset < length (pi_packet_bytes inp).
+Proof. exact authored_checksum_reads_present_bytes. Qed.
 
 End PacketAuthoredBinding.
 """
