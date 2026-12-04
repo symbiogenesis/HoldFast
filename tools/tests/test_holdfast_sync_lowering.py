@@ -268,6 +268,51 @@ int main(void) {
     ensure(res_clean["stdout"] == "42\n" and res_proof["stdout"] == "42\n", "proof erasure execution mismatch")
 
 
+def _text_builder_interpolation_rollback() -> None:
+    source = b'''module TextRollback;
+
+public TextBuilder<9> Start()
+{
+    let TextBuilder<9> tb = TextBuilder.Empty();
+    return tb.Write($"A");
+}
+
+public Unit Append(ref TextBuilder<9> tb, bool value)
+{
+    tb.Write($"B{value}\\0\\u{E9}");
+    return ();
+}
+'''
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+
+    driver_c = r'''
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    struct holdfast_text_builder exact;
+    Start(&exact);
+    struct holdfast_text_builder overflow = exact;
+    const unsigned char prefix[] = {'A'};
+    const unsigned char expected[] = {'A', 'B', 't', 'r', 'u', 'e', 0U, 0xc3U, 0xa9U};
+    printf("initial %d %lu %d\n", exact.fits, exact.written,
+           memcmp(exact.bytes, prefix, sizeof prefix) == 0);
+    Append(&exact, 1);
+    printf("exact %d %lu %d\n", exact.fits, exact.written,
+           memcmp(exact.bytes, expected, sizeof expected) == 0);
+    struct holdfast_text_builder before = overflow;
+    Append(&overflow, 0);
+    printf("overflow %d %lu %d %d\n", overflow.fits, overflow.written,
+           overflow.capacity == before.capacity,
+           memcmp(overflow.bytes, before.bytes, sizeof overflow.bytes) == 0);
+    return 0;
+}
+'''
+    result = sync_lowering.verify_lowered_c(lowered, driver_c)
+    expected = "initial 1 1 1\nexact 1 9 1\noverflow 0 1 1 1\n"
+    ensure(result["stdout"] == expected, f"TextBuilder mismatch: {result['stdout']!r}")
+
+
 def _wordcount_client_case() -> None:
     source = b"""module WordCountClient;
 
@@ -687,6 +732,7 @@ def cases() -> list[Case]:
     return [
         Case("Q25az multi-feature synchronous C11 client (-O0 and -O2)", _multi_feature_client_case, lane="toolchain"),
         Case("Q25az proof erasure byte-identity and erased_proof source_map", _proof_erasure_byte_identity_case, lane="toolchain"),
+        Case("lowered text interpolation preserves the backing on exhaustion", _text_builder_interpolation_rollback, lane="toolchain"),
         Case("Q25az represented WordCount TextBuilder<3> client", _wordcount_client_case, lane="toolchain"),
         Case("Q25az represented Slots<u32, 4> relocation client", _slots_relocation_client_case, lane="toolchain"),
         Case("Q25az examples/first_slice.hf parity and lower_to_c preservation", _first_slice_parity_case, lane="toolchain"),

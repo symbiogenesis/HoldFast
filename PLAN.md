@@ -290,7 +290,7 @@ reason for withdrawal in its entry.
 
 <a id="q25aw"></a>
 
-- [ ] **Q25aw · Qualify represented scalar and text library behavior** · 64 h, range 44–84 · I
+- [ ] **Q25aw · Qualify represented scalar and text library behavior** · 56 h, range 40–72 · I
   - **Owner** `runtime-primitives`
   - **Start** Use the [accepted validator](#q25ba), [checked frontend](#q25at), [concrete resource interfaces](#q25an) and fixed target and ABI.
   - **Check** Publish representations and laws for the existing integer, UTF-8, raw-string, `TextBuilder` and `Format` definitions for [general lowering](#q25az). Join its per-operation receipts for runtime acceptance. Verify alias identity, arithmetic and conversions, malformed text, exact fit and exhaustion, instance selection, receiver-loan conflicts and static/runtime agreement. [Primitive semantics](docs/language/first-release.md#primitive-semantics) and [bytes and text](docs/language/first-release.md#bytes-and-text).
@@ -298,6 +298,7 @@ reason for withdrawal in its entry.
   - Run the [bounded word counter](examples/word_count.hf) with the [represented ownership libraries](#q25ay). Overwrite the borrowed input between calls. Check that a full key buffer still permits a hit with zero additional key bytes, and that a failed insertion preserves all key bytes and counts. The [mathematical example](docs/tooling/elaboration-prototype.md#try-the-mathematical-fragment) supplies expected outcomes.
   - The [primitive checks](tools/tests/test_holdfast_runtime_primitives.py) cover the scalar and text models and their C11 boundary cases, including exact decimal output for every `u8`. Release qualification still requires [Q25ba](#q25ba), [Q25an](#q25an) and [Q25ao](#q25ao). [Kernel and C11 evidence](docs/assurance/completion-log.md#q25aw-qualify-represented-scalar-and-text-library-behavior)
   - Local TextBuilder replay checks malformed UTF-8 refusal with full state preservation, followed by an exact-fit append of valid text. [UTF-8 append evidence](docs/assurance/completion-log.md#q25ge-qualify-malformed-utf-8-refusal-in-the-local-text-builder)
+  - The C11 lowerer commits a complete formatted append only after it fits. A late capacity refusal preserves the represented backing bytes and length. [Interpolation evidence](docs/assurance/completion-log.md#q25gj-qualify-backing-rollback-for-lowered-text-interpolation)
 
 <a id="q25ay"></a>
 
@@ -399,7 +400,7 @@ applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.m
 
 <a id="q25eg"></a>
 
-- [ ] **Q25eg · Compare locked package guarantees and transitive assumptions** · 70 h, range 40–100 · I
+- [ ] **Q25eg · Compare locked package guarantees and transitive assumptions** · 64 h, range 36–92 · I
   - **Owner** `package-evidence`
   - **Start** Use the locked interfaces and checked evidence of the two release clients and the [authored contract comparison](docs/assurance/completion-log.md#q25ec-compare-authored-public-contracts-and-effect-clauses).
   - **Check** Review public types, caller domains, outcomes, permissions, resource limits, progress and leakage to the extent each interface promises them. Show old and new assumption owners and dependency paths, including an unchanged signature with changed trust. Replay a frozen client against both releases and report the strongest compatibility verdict justified at the claimed endpoint. [Workflow contract](docs/assurance/workflow-contract.md#reviewing-a-public-contract-change)
@@ -407,6 +408,7 @@ applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.m
   - Opt-in theorem matching replays both directions between closed equality statements for review. [Statement comparison evidence](docs/assurance/completion-log.md#q25eg-compare-locked-package-guarantees-and-transitive-assumptions)
   - Source comparisons bind the common frozen caller bytes and expose incomplete kernel replay in their verdict. [Frozen caller evidence](docs/assurance/completion-log.md#q25fx-qualify-frozen-caller-identity-and-replay-verdicts-in-locked-package-comparisons)
   - A checked witness must call the exact declaration whose precondition changed. A replay for an unrelated API leaves that change uncovered. [Caller-domain evidence](docs/assurance/completion-log.md#q25gg-qualify-declaration-bound-package-domain-witnesses)
+  - The locked comparison checks an expected-rejection witness against both versions. Admission on either side exposes an expectation mismatch. [Negative witness evidence](docs/assurance/completion-log.md#q25gi-qualify-negative-caller-domain-witness-expectations-in-locked-package-comparisons)
   - The [retained caller trial](docs/tooling/elaboration-prototype.md#retained-caller-proof-trial) cold-replays one saved caller proof with two separately locked providers. The source-level report binds the unchanged contract, caller unit and each provider. Exact native realization remains part of the artifact comparison.
   - The host-native trial binds both provider source locks and reuses the same frozen copy-service caller object across both private layouts. Once the [exact-artifact endpoint](#q25aq) is available, hold both the caller proof and object fixed across two purecap provider links. Check the public ABI and resolved destinations, and admit each image independently. [Host-native evidence](docs/assurance/completion-log.md#q25fm-bind-the-retained-native-caller-to-locked-provider-layouts) · [Compiled caller acceptance](docs/assurance/workflow-contract.md#reusing-a-compiled-caller)
 
@@ -701,7 +703,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - **Owner:** `holdfast-compiler-services`. **Start:** Qualified frontend/diagnostic producers; backend for lowering views. **Check:** Meet the [inspection contract](docs/tooling/tooling-protocols.md#compiler-inspection-api) with versioned schemas, bounded snapshots/queries, origins, source reconstruction and stale-handle/input refusal in an independent consumer. Shared identities and producer semantics are charged once here and at their existing producers.
   - The pure producer supplies schema-7 source, token, trivia and syntax-tree snapshots bound to the interpreter identity. It records lexical scopes, memberships and structured identifier and expression types for bounded queries. [Partial evidence](docs/assurance/completion-log.md#q25ch-publish-qualified-compiler-inspection-services) retains wider views and their producer prerequisites.
   - The standalone reader consumes the existing pure producer. Wider views require their own qualified producers.
-  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 44 h, range 28–60 · I
+  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 38 h, range 24–52 · I
     - Retain qualified wider-language/import/generated/proof/lowering producers and all Q25ch acceptance duties beyond the independently consumed pure snapshots.
     - `holdfast-parser inspect-math` exports bounded mathematical snapshots with locked multi-module resolution and `open-goals` obligation views. Its offline reader finds a generated proof's source operation and declaration from the exact standalone or locked-module Gallina output. [Generated-origin evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - The offline mathematical reader rechecks workspace and lock identities against the retained package snapshot. Stale imports, mismatched locks, unrelated source paths and foreign handles refuse. [Locked query evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
@@ -713,6 +715,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
     - The offline signature query locates matching C prototypes and definition headers for authored runtime declarations and reports hidden backing and result parameters. [Signature inspection evidence](docs/assurance/completion-log.md#q25fo-qualify-offline-inspection-of-emitted-c-signatures)
     - The offline C-line query finds the enclosing authored function even on lines without a statement source map. [Function lookup evidence](docs/assurance/completion-log.md#q25fr-qualify-offline-lookup-of-authored-functions-from-emitted-c-lines)
     - The offline reader checks each operation receipt against the authored span, declaration and C range of its mapped statement. [Operation origin evidence](docs/assurance/completion-log.md#q25gd-qualify-operation-receipt-origins-in-retained-lowering-inspection)
+    - Snapshot verification and every offline query check each mapped runtime statement against its owning C function body. [Function ownership evidence](docs/assurance/completion-log.md#q25gh-qualify-c-function-ownership-for-retained-lowering-origins)
 
 <a id="q25ci"></a>
 

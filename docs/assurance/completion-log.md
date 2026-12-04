@@ -129,6 +129,9 @@ carry no completed hours.
 | Q25ge | I | 8 | 4–12 | n/a | n/a |
 | Q25gf | I | 6 | 4–8 | n/a | n/a |
 | Q25gg | I | 6 | 4–8 | n/a | n/a |
+| Q25gh | I | 6 | 4–8 | n/a | n/a |
+| Q25gi | I | 6 | 4–8 | n/a | n/a |
+| Q25gj | I | 8 | 4–12 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -7269,3 +7272,53 @@ it can count as evidence. All nine focused WSL cases passed. Purecap
 provider links and their exact-image admission remain under Q25eg.
 [Package comparison contract](workflow-contract.md#reviewing-a-public-contract-change) ·
 [Package evidence controls](../../tools/tests/test_holdfast_package_evidence.py)
+
+<a id="q25gh-qualify-c-function-ownership-for-retained-lowering-origins"></a>
+
+## Q25gh · Qualify C function ownership for retained lowering origins
+
+Landed on 2026-12-04. This part of Q25dt carries 6 h (4–8), actual n/a.
+Q25dt retains 38 h (24–52).
+
+The common offline reader checks mapped runtime statements against their
+owning C bodies, including emitted implementation and disposal methods. The
+controls rebind the digests after moving a statement into another C function,
+naming an absent owner, or moving its C range and naming a declaration outside
+its authored span. Plain verification and the origin queries refuse each
+inconsistency. All ten focused WSL cases passed. Target-image views and wider
+producer qualification remain under Q25dt.
+[Inspection contract](../tooling/tooling-protocols.md#retained-lowering-snapshots) ·
+[Offline controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+
+<a id="q25gi-qualify-negative-caller-domain-witness-expectations-in-locked-package-comparisons"></a>
+
+## Q25gi · Qualify negative caller-domain witness expectations in locked package comparisons
+
+Landed on 2026-12-04. This part of Q25eg carries 6 h (4–8), actual n/a.
+Q25eg retains 64 h (36–92).
+
+The locked comparison checks an expected-rejection witness against the
+baseline and candidate. A witness accepted by the baseline invalidates the
+expectation. One refused by the baseline and admitted by the candidate
+reports a contract change. The controls also check matching refusals and
+refuse an indirect call even when a separate caller replay succeeds. All
+nine focused WSL cases passed. Exact-image comparison remains under Q25eg.
+[Package comparison contract](workflow-contract.md#reviewing-a-public-contract-change) ·
+[Package evidence controls](../../tools/tests/test_holdfast_package_evidence.py)
+
+<a id="q25gj-qualify-backing-rollback-for-lowered-text-interpolation"></a>
+
+## Q25gj · Qualify backing rollback for lowered text interpolation
+
+Landed on 2026-12-04. This part of Q25aw carries 8 h (4–12), actual n/a.
+Q25aw retains 56 h (40–72).
+
+Synchronous lowering stages formatted bytes in bounded scratch storage and
+appends them only after the whole template fits. The compiled control checks
+a builder returned from a formatting expression and an exact-fit append with
+an embedded NUL and a multibyte scalar. An overflow after earlier chunks fit
+sets `Fits` false and preserves the length, capacity and every backing byte.
+All eight focused WSL cases passed, including C11 execution at `-O0` and `-O2`.
+Release representation laws and target acceptance remain under Q25aw.
+[Text contract](../language/first-release.md#bytes-and-text) ·
+[Interpolation control](../../tools/tests/test_holdfast_sync_lowering.py#_text_builder_interpolation_rollback)
