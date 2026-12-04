@@ -3639,6 +3639,17 @@ recorded source sites and length operands against the pinned source.
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
 [Handoff refusal controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
 
+The authored framing step evaluates the two checked length comparisons and
+the disjointness of the represented spans. The generated binding relates the
+decision to the reference framing test and proves separation of backing bytes
+under the arena representation premises. Rocq and `rocqchk` check 23 core
+and 18 binding theorems with zero axioms. Controls cover adjacent spans, both
+short extents and a one-byte overlap. The source checker refuses 40 controls.
+The handoff verifier refuses a changed framing threshold or an omitted
+disjointness site even after the manifest digest is recomputed.
+[Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
+[Handoff refusal controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 <a id="q25dv-complete-the-wider-semantic-editor-and-client-qualification"></a>
 
 #### Q25dv · Complete the wider semantic editor and client qualification

@@ -685,6 +685,12 @@ classifier. It reports each condition's byte span and checks that the success
 return uses `payloadLen` for the copied count and the read-only destination
 slice at offset four. The controls change each predicate or the payload length
 binding, count, offset or extent while preserving the result constructors.
+The framing projection records the destination and packet length comparisons
+and `dst.Disjoint(pkt)`. The generated Rocq binding checks the source limits
+and compares the decision against the reference framing test. Successful
+framing gives disjoint backing bytes when both span descriptors represent
+their ranges in the same arena. The deployed caller must establish those
+representation premises. [Foreign entry](#foreign-entry)
 The authored core reads the magic and flags from packet offsets zero and
 three and compares them with the checked source literals. Rocq checks that
 both header reads are in bounds after framing succeeds and that either
