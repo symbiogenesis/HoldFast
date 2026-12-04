@@ -641,6 +641,69 @@ def _retained_lowering_inspection_cli() -> None:
             ensure(status == 1 and result["code"] == "malformed-json", f"duplicate keys accepted: {result}")
 
 
+def _retained_operation_origins() -> None:
+    authored = MULTI_FEATURE_PROOF_SOURCE
+    operation = b"checked_total.WrappingAdd(exact_sum)"
+    start = authored.index(operation)
+    span = [start, start + len(operation)]
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        source = directory / "operations.hf"
+        c_source = directory / "operations.c"
+        snapshot = directory / "operations.json"
+        source.write_bytes(authored)
+        invoke = _invoke_lowering_cli
+        status, _ = invoke("lower-sync", str(source), "--output", str(c_source))
+        ensure(status == 0, "lower-sync refused the operations fixture")
+        status, exported = invoke("inspect-lowering", str(source), "--output", str(snapshot))
+        ensure(status == 0, "inspect-lowering refused the operations fixture")
+        args = ("inspect-lowering", str(source), "--snapshot", str(snapshot), "--c-source", str(c_source))
+        query = {"operation": "operation-receipts", "declaration": "CheckedCombine"}
+        refused_compiler = AssertionError("retained operation query invoked a compiler stage")
+        with (
+            patch.object(parser, "cached_build", side_effect=refused_compiler),
+            patch.object(elaborate, "elaborate", side_effect=refused_compiler),
+            patch.object(sync_lowering, "lower_module", side_effect=refused_compiler),
+        ):
+            status, result = invoke(*args, "--query-json", json.dumps(query))
+            ensure(status == 0, f"offline operation query failed: {result}")
+            items = cast("list[dict[str, object]]", result["items"])
+            wrapped = next(item for item in items if item["span"] == span)
+            other = next(item for item in items if item["span"] != span)
+            c_line = cast("int", wrapped["c_start_line"])
+            statement = b"let doubled = " + operation + b";"
+            origin_query = {"operation": "c-line-origin", "c_line": c_line}
+            status, result = invoke(*args, "--query-json", json.dumps(origin_query))
+            ensure(status == 0, f"offline operation source lookup failed: {result}")
+            origins = cast("list[dict[str, object]]", result["items"])
+            ensure(
+                len(origins) == 1 and origins[0]["source_text"] == statement.decode("ascii")
+                and wrapped in cast("list[dict[str, object]]", origins[0]["operation_receipts"]),
+                f"incorrect enclosing operation origin: {origins}",
+            )
+
+            for changes in (
+                {"declaration": "NarrowAndSum"},
+                {key: other[key] for key in ("span", "source_line", "source_column")},
+                {key: other[key] for key in ("c_start_line", "c_end_line")},
+            ):
+                rebound = copy.deepcopy(exported)
+                binding = cast("dict[str, object]", rebound["binding"])
+                receipt = cast("dict[str, object]", rebound["receipt"])
+                operations = cast("list[dict[str, object]]", receipt["operation_receipts"])
+                next(item for item in operations if item["span"] == span).update(changes)
+                cast("dict[str, object]", rebound["lowering"])["operation_receipts"] = operations
+                del binding["snapshot_sha256"]
+                binding["snapshot_sha256"] = json_digest(rebound)
+                snapshot.write_bytes(canonical_bytes(rebound))
+                status, result = invoke(*args, "--query-json", json.dumps({**query, "snapshot": binding["snapshot_sha256"]}))
+                ensure(
+                    status == 1 and result["code"] == "malformed-snapshot"
+                    and "operation receipt origins" in cast("str", result["message"]),
+                    f"rehashed operation mutation accepted: {changes}, {result}",
+                )
+
+
 def _retained_inline_erasure() -> None:
     authored = MULTI_FEATURE_PROOF_SOURCE
     assertion = b"assert exact_sum == a + b;"
@@ -1119,6 +1182,7 @@ def cases() -> list[Case]:
             lane="toolchain",
         ),
         Case("lowering-inspection-retained-cli", _retained_lowering_inspection_cli, lane="toolchain"),
+        Case("lowering-inspection-retained-operation-origins", _retained_operation_origins, lane="toolchain"),
         Case("lowering-inspection-retained-inline-erasure", _retained_inline_erasure, lane="toolchain"),
         Case("lowering-inspection-retained-source-offset", _retained_source_offset_query, lane="toolchain"),
         Case("lowering-inspection-retained-calls", _retained_lowering_call_queries, lane="toolchain"),

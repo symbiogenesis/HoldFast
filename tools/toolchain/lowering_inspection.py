@@ -297,6 +297,11 @@ def _verify_snapshot_binding(
         return None, _refuse(
             "malformed-snapshot", "lowering locations disagree with bound inputs", operation=operation, binding=binding,
         )
+    if not _valid_operation_origins(source_map, receipt):
+        return None, _refuse(
+            "malformed-snapshot", "operation receipt origins disagree with the source map",
+            operation=operation, binding=binding,
+        )
     if not _valid_inline_erasure(source_map, receipt, source):
         return None, _refuse(
             "malformed-snapshot",
@@ -352,6 +357,26 @@ def _valid_locations(
                 return False
             if key in {"operation_receipts", "resolved_calls", "two_phase_calls"} and not valid_c_range(site):
                 return False
+    return True
+
+
+def _valid_operation_origins(
+    source_map: Sequence[Mapping[str, object]], receipt: Mapping[str, object],
+) -> bool:
+    def statement_key(site: Mapping[str, object]) -> tuple[str, int, int]:
+        return cast("str", site["declaration"]), cast("int", site["c_start_line"]), cast("int", site["c_end_line"])
+
+    statement_spans: dict[tuple[str, int, int], list[list[int]]] = {}
+    for entry in source_map:
+        if entry["rule_family"] not in {"erased_proof", "two_phase_receiver"}:
+            statement_spans.setdefault(statement_key(entry), []).append(cast("list[int]", entry["source_span"]))
+    for operation in cast("list[dict[str, object]]", receipt["operation_receipts"]):
+        start, end = cast("list[int]", operation["span"])
+        if not any(
+            statement_start <= start < end <= statement_end
+            for statement_start, statement_end in statement_spans.get(statement_key(operation), [])
+        ):
+            return False
     return True
 
 
