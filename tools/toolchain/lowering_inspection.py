@@ -14,6 +14,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from heapq import heappop, heappush
 from pathlib import Path
 from typing import Final, cast
 
@@ -430,6 +431,20 @@ def _valid_inline_erasure(
     return not mapped
 
 
+def _distinct_call_tokens(lines: Sequence[int], ranges: Sequence[tuple[int, int]]) -> bool:
+    """Give each recorded range a different token, choosing the earliest closing range first."""
+    unstarted = iter(sorted(ranges))
+    interval = next(unstarted, None)
+    ends: list[int] = []
+    for line in lines:
+        while interval is not None and interval[0] <= line:
+            heappush(ends, interval[1])
+            interval = next(unstarted, None)
+        if ends and heappop(ends) < line:
+            return False
+    return interval is None and not ends
+
+
 def _valid_calls(
     source_map: Sequence[Mapping[str, object]], receipt: Mapping[str, object], c_lines: Sequence[str],
 ) -> bool:
@@ -438,8 +453,21 @@ def _valid_calls(
 
     resolved_calls = cast("list[dict[str, object]]", receipt["resolved_calls"])
     two_phase_calls = cast("list[dict[str, object]]", receipt["two_phase_calls"])
-    callees: dict[str, list[int]] = {cast("str", call["callee"]): [] for call in (*resolved_calls, *two_phase_calls)}
-    if callees:
+    if len({site_key(call, "caller") for call in resolved_calls}) != len(resolved_calls):
+        return False
+
+    ranges_by_callee: dict[str, list[tuple[int, int]]] = {}
+    authored_sites: set[tuple[str, int, int]] = set()
+    for call in (*resolved_calls, *two_phase_calls):
+        caller, c_start, c_end = site_key(call, "caller")
+        start, end = cast("list[int]", call["span"])
+        if start == end or (caller, start, end) in authored_sites:
+            return False
+        authored_sites.add((caller, start, end))
+        ranges_by_callee.setdefault(cast("str", call["callee"]), []).append((c_start, c_end))
+
+    call_lines: dict[str, list[int]] = {callee: [] for callee in ranges_by_callee}
+    if call_lines:
         c_text = "\n".join(c_lines)
         spliced_offsets = [match.start() - 2 * index for index, match in enumerate(_C_LINE_SPLICE.finditer(c_text))]
         c_text = _C_LINE_SPLICE.sub("", c_text)
@@ -447,18 +475,16 @@ def _valid_calls(
         previous_offset = 0
         for match in _C_CALL_OR_NON_CODE.finditer(c_text):
             callee = match.group("callee")
-            if callee is not None and callee in callees:
+            if callee is not None and callee in call_lines:
                 offset = match.start("callee")
                 line_number += c_text.count("\n", previous_offset, offset)
                 previous_offset = offset
                 splices_before_call = bisect_right(spliced_offsets, offset)
                 if splices_before_call == bisect_left(spliced_offsets, match.end()):
-                    callees[callee].append(line_number + splices_before_call)
+                    call_lines[callee].append(line_number + splices_before_call)
 
-    def has_generated_call(call: Mapping[str, object]) -> bool:
-        lines = callees[cast("str", call["callee"])]
-        index = bisect_left(lines, cast("int", call["c_start_line"]))
-        return index < len(lines) and lines[index] <= cast("int", call["c_end_line"])
+    if not all(_distinct_call_tokens(call_lines[callee], ranges) for callee, ranges in ranges_by_callee.items()):
+        return False
 
     declarations = {
         (decl["name"], *cast("list[int]", decl["span"]))
@@ -478,7 +504,7 @@ def _valid_calls(
 
     if any(
         (call["callee"], *cast("list[int]", call["callee_span"])) not in declarations
-        or not mapped_statement(call) or not has_generated_call(call)
+        or not mapped_statement(call)
         for call in resolved_calls
     ):
         return False
@@ -488,7 +514,7 @@ def _valid_calls(
         for entry in source_map if entry["rule_family"] == "two_phase_receiver"
     )
     receiver_calls = Counter((*site_key(call, "caller"), *cast("list[int]", call["span"])) for call in two_phase_calls)
-    return receiver_sites == receiver_calls and all(has_generated_call(call) for call in two_phase_calls)
+    return receiver_sites == receiver_calls
 
 
 def _c_function_origins(

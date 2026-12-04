@@ -1016,6 +1016,86 @@ def _retained_lowering_call_queries() -> None:
                         ensure(response["items"] == [call], "continued comment changed the reported call")
 
 
+def _retained_lowering_distinct_calls() -> None:
+    invoke = _invoke_lowering_cli
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        source = directory / "distinct-calls.hf"
+        source.write_bytes(b"""module DistinctCalls;
+
+public record Buffer(byte Value) {
+    public view Payload = Value;
+
+    public byte Combine(in this.Payload, byte value) {
+        return this.Value.WrappingAdd(value);
+    }
+}
+
+private Unit Touch(ref Buffer buf, byte value) {
+    buf.Value = value;
+}
+
+public byte CallBoth(ref Buffer buf) {
+    Touch(ref buf, 1u8);
+    Touch(ref buf, 2u8);
+    return buf.Combine(buf.Combine(3u8));
+}
+""")
+        c_source = directory / "distinct-calls.c"
+        snapshot = directory / "distinct-calls.json"
+        status, _ = invoke("lower-sync", str(source), "--output", str(c_source))
+        ensure(status == 0, "lowering refused the distinct call fixture")
+        status, exported = invoke("inspect-lowering", str(source), "--output", str(snapshot))
+        ensure(status == 0, "inspection export refused the distinct call fixture")
+        arguments = ("inspect-lowering", str(source), "--snapshot", str(snapshot), "--c-source", str(c_source))
+        refused_compiler = AssertionError("offline call inspection invoked a compiler stage")
+        with (
+            patch.object(parser, "cached_build", side_effect=refused_compiler),
+            patch.object(elaborate, "elaborate", side_effect=refused_compiler),
+            patch.object(sync_lowering, "lower_module", side_effect=refused_compiler),
+        ):
+            for operation, callee in (("resolved-calls", "Touch"), ("two-phase-calls", "hf_method_Buffer__Combine")):
+                status, result = invoke(*arguments, "--query-json", json.dumps({"operation": operation, "callee": callee}))
+                ensure(status == 0 and result["total"] == 2, f"distinct calls to {callee} were lost: {result}")
+
+            duplicated = copy.deepcopy(exported)
+            receipt = cast("dict[str, object]", duplicated["receipt"])
+            direct = cast("list[dict[str, object]]", receipt["resolved_calls"])
+            direct.append(dict(direct[0]))
+            cast("dict[str, object]", duplicated["lowering"])["resolved_calls"] = direct
+            binding = cast("dict[str, object]", duplicated["binding"])
+            del binding["snapshot_sha256"]
+            binding["snapshot_sha256"] = json_digest(duplicated)
+            snapshot.write_bytes(canonical_bytes(duplicated))
+            status, result = invoke(*arguments)
+            ensure(
+                status == 1 and result["code"] == "malformed-snapshot" and "lowered calls disagree" in str(result["message"]),
+                f"duplicated statement call was accepted: {result}",
+            )
+
+            skipped_outer = copy.deepcopy(exported)
+            receipt = cast("dict[str, object]", skipped_outer["receipt"])
+            receiver = cast("list[dict[str, object]]", receipt["two_phase_calls"])
+            outer = max(receiver, key=lambda call: cast("int", call["c_end_line"]))
+            lines = c_source.read_bytes().splitlines(keepends=True)
+            outer_line = cast("int", outer["c_end_line"]) - 1
+            ensure(b"hf_method_Buffer__Combine(" in lines[outer_line], "outer call was not on the final receiver line")
+            lines[outer_line] = b"    (void)0;\n"
+            changed_c = b"".join(lines)
+            c_source.write_bytes(changed_c)
+            binding = cast("dict[str, object]", skipped_outer["binding"])
+            for section in (skipped_outer, binding, receipt):
+                section["lowered_c_sha256"] = sha256_bytes(changed_c)
+            del binding["snapshot_sha256"]
+            binding["snapshot_sha256"] = json_digest(skipped_outer)
+            snapshot.write_bytes(canonical_bytes(skipped_outer))
+            status, result = invoke(*arguments, "--query-json", json.dumps({"operation": "two-phase-calls"}))
+            ensure(
+                status == 1 and result["code"] == "malformed-snapshot" and "lowered calls disagree" in str(result["message"]),
+                f"one C call supplied two nested receiver sites: {result}",
+            )
+
+
 def _retained_c_signatures() -> None:
     source = ROOT / first_slice.EXAMPLE
     name = "PrepareAndValidatePacket"
@@ -1260,6 +1340,7 @@ def cases() -> list[Case]:
         Case("lowering-inspection-retained-inline-erasure", _retained_inline_erasure, lane="toolchain"),
         Case("lowering-inspection-retained-source-offset", _retained_source_offset_query, lane="toolchain"),
         Case("lowering-inspection-retained-calls", _retained_lowering_call_queries, lane="toolchain"),
+        Case("lowering-inspection-distinct-call-sites", _retained_lowering_distinct_calls, lane="toolchain"),
         Case("lowering-inspection-retained-c-signatures", _retained_c_signatures, lane="toolchain"),
         Case("lowering-inspection-retained-c-function-at", _retained_c_function_at, lane="toolchain"),
     ]
