@@ -125,6 +125,10 @@ carry no completed hours.
 | Q25ga | I | 6 | 4–8 | n/a | n/a |
 | Q25gb | I | 6 | 4–8 | n/a | n/a |
 | Q25gc | I | 8 | 4–12 | n/a | n/a |
+| Q25gd | I | 6 | 4–8 | n/a | n/a |
+| Q25ge | I | 8 | 4–12 | n/a | n/a |
+| Q25gf | I | 6 | 4–8 | n/a | n/a |
+| Q25gg | I | 6 | 4–8 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -7148,3 +7152,72 @@ live target bounds, rights, initialized bytes and tags. Q25dh consumes the
 qualified Q35p and Q35b identities for instruction selection and linkage.
 [VerifiedOS target review](https://github.com/symbiogenesis/VerifiedOS/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/comparisons/resident-backend-distribution.md#verifiedos-inputs-for-native-ir-review) ·
 [Stage 0 replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-native-ir-fed50ab-20261204/manifest.json)
+
+<a id="q25gd-qualify-operation-receipt-origins-in-retained-lowering-inspection"></a>
+
+## Q25gd · Qualify operation receipt origins in retained lowering inspection
+
+Landed on 2026-12-04. This part of Q25dt carries 6 h (4–8), actual n/a.
+Q25dt retains 44 h (28–60).
+
+The offline inspection reader checks that each operation receipt's authored
+span lies inside a mapped statement with the same declaration and C range.
+The independent query finds the authored addition and reports the same
+operation from its C line. Three controls recompute the snapshot digests
+after changing the declaration, authored span or C range. Each is refused
+without invoking the compiler. All ten focused WSL cases passed.
+[Inspection contract](../tooling/tooling-protocols.md#retained-lowering-snapshots) ·
+[Offline controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+
+<a id="q25ge-qualify-malformed-utf-8-refusal-in-the-local-text-builder"></a>
+
+## Q25ge · Qualify malformed UTF-8 refusal in the local text builder
+
+Landed on 2026-12-04. This part of Q25aw carries 8 h (4–12), actual n/a.
+Q25aw retains 64 h (44–84).
+
+The Rocq text-builder model rejects malformed chunks and retains its
+exact-fit theorem for valid text. The C11 oracle appends text containing
+an embedded NUL, refuses overlong, surrogate and truncated sequences
+without changing any builder field or backing byte, and then fills the
+remaining capacity with valid UTF-8. The control that skips validation
+fails at the first malformed append. All three focused WSL cases and the
+live producer passed, with 17 zero-axiom Rocq theorems and matching results
+at `-O0` and `-O2`.
+[Text contract](../language/first-release.md#bytes-and-text) ·
+[Primitive controls](../../tools/tests/test_holdfast_runtime_primitives.py)
+
+<a id="q25gf-qualify-generation-exhaustion-for-local-arena-device-grants"></a>
+
+## Q25gf · Qualify generation exhaustion for local arena device grants
+
+Landed on 2026-12-04. This part of Q25bs carries 6 h (4–8), actual n/a.
+Q25bs retains 10 h (4–16).
+
+The final 32-bit generation accepts its matching completion and preserves
+the live grant on stale completion. After release-gated reset, submission
+at the saturated generation refuses with all represented state and backing
+bytes preserved, including a live disjoint allocation. The C11 replay at
+`-O0` and `-O2` catches the wraparound control. All five focused WSL
+cases and the live producer passed. Rocq and `rocqchk` audited 16
+zero-axiom theorems, and qualified CompCert compiled the positive trial.
+The actual device binding and target memory admission remain under Q25bs.
+[Arena contract](../language/systems-profile.md#fixed-capacity-arena-trial) ·
+[Arena controls](../../tools/tests/test_holdfast_arena_systems_trial.py)
+
+<a id="q25gg-qualify-declaration-bound-package-domain-witnesses"></a>
+
+## Q25gg · Qualify declaration-bound package domain witnesses
+
+Landed on 2026-12-04. This part of Q25eg carries 6 h (4–8), actual n/a.
+Q25eg retains 70 h (40–100).
+
+The package comparison checks that a caller-domain witness invokes its
+named declaration through the locked public interface. The widening case
+replays in Rocq and `rocqchk`. A successful witness for an unrelated
+declaration leaves the changed validator precondition uncovered. A probe
+that names the validator and calls a different declaration is refused before
+it can count as evidence. All nine focused WSL cases passed. Purecap
+provider links and their exact-image admission remain under Q25eg.
+[Package comparison contract](workflow-contract.md#reviewing-a-public-contract-change) ·
+[Package evidence controls](../../tools/tests/test_holdfast_package_evidence.py)
