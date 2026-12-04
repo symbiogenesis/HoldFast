@@ -33,6 +33,7 @@ from toolchain.hashing import (
     file_sha256,
     inner_worker_budget,
     is_racily_clean,
+    notify_path_read,
     sha256_bytes,
 )
 from toolchain.jsonutil import exceeds_nesting, finite_float, unique_object
@@ -348,6 +349,7 @@ def _display_rel_path(root: Path, target: Path) -> str:
 
 def _extract_rocq_declarations(root: Path, path: Path) -> list[dict[str, object]]:
     """Extract Rocq theorem/lemma/example obligations with source locations and SHA-256 digests."""
+    notify_path_read(path)
     rel_path = _display_rel_path(root, path)
     info = path.stat()
     cache_key = (rel_path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)

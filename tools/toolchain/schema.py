@@ -9,7 +9,7 @@ from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from toolchain.hashing import is_racily_clean
+from toolchain.hashing import is_racily_clean, notify_path_read
 from toolchain.jsonutil import unique_object
 
 if TYPE_CHECKING:
@@ -48,6 +48,7 @@ def _schema_cache_key(schema_path: Path, info: os.stat_result) -> tuple[str, int
 def _compiled_validator(schema_path: Path) -> Validator:
     from referencing import Registry
 
+    notify_path_read(schema_path)
     before = schema_path.stat()
     now_ns = time.time_ns()
     if is_racily_clean(before, now_ns):
