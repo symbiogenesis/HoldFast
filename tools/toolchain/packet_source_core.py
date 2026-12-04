@@ -41,6 +41,9 @@ PACKET_AUTHORED_CORE_THEOREMS: Final[tuple[str, ...]] = (
     "authored_core_guard_provenance_complete",
     "swapped_precedence_breaks_correspondence",
     "writable_view_breaks_authority",
+    "authored_header_matches_reference",
+    "authored_header_reads_present_bytes",
+    "authored_header_case_controls",
     "authored_checksum_matches_reference",
     "authored_checksum_reads_payload_prefix",
     "authored_checksum_reads_present_bytes",
@@ -56,6 +59,8 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
     "binding_loans_restored_every_exit",
     "binding_guards_all_bound",
     "binding_guard_provenance_complete",
+    "binding_header_matches_reference",
+    "binding_header_reads_present_bytes",
     "binding_checksum_matches_reference",
     "binding_checksum_reads_present_bytes",
 )
@@ -634,7 +639,9 @@ def _check_checksum_helper(decl: AstNode) -> tuple[list[JsonObject], dict[str, i
 
 def _extract_pipeline_and_exits(
     pavp_decl: AstNode,
-) -> tuple[list[JsonObject], list[JsonObject], list[JsonObject], list[JsonObject]]:
+) -> tuple[
+    list[JsonObject], list[JsonObject], list[JsonObject], list[JsonObject], list[JsonObject], dict[str, int]
+]:
     body = pavp_decl.get("body")
     if not isinstance(body, dict) or body.get("kind") != "block":
         raise ValueError("PrepareAndValidatePacket missing block body")
@@ -645,7 +652,9 @@ def _extract_pipeline_and_exits(
     scrub_calls: list[JsonObject] = []
     copy_sites: list[JsonObject] = []
     header_write_count = 0
-    predicate_inputs: set[str] = set()
+    predicate_inputs: dict[str, AstNode] = {}
+    header_sites: list[JsonObject] = []
+    header_program: dict[str, int] = {}
     copy_seen = False
 
     exit_to_step = {
@@ -669,12 +678,15 @@ def _extract_pipeline_and_exits(
         elif skind in {"let", "var"}:
             name = _node_text(stmt.get("name"))
             if name in _EXPECTED_PREDICATE_INPUTS:
+                value = _unwrap_group(stmt["value"])
                 if (
                     skind != "let" or name in predicate_inputs
-                    or _expression_shape(stmt["value"]) != _EXPECTED_PREDICATE_INPUTS[name]
+                    or _expression_shape(value) != _EXPECTED_PREDICATE_INPUTS[name]
                 ):
                     raise ValueError(f"packet predicate input {name} differs from the classifier")
-                predicate_inputs.add(name)
+                if name in _EXPECTED_HEADER_VALUES and (not return_paths or return_paths[-1]["exit"] != "FramingShort"):
+                    raise ValueError(f"packet header read {name} must follow framing and precede protocol checks")
+                predicate_inputs[name] = value
             else:
                 raise ValueError(f"unexpected packet runtime binding {name}")
         elif skind == "if":
@@ -695,6 +707,18 @@ def _extract_pipeline_and_exits(
             condition = _unwrap_group(stmt["condition"])
             if _expression_shape(condition) != _EXPECTED_EXIT_PREDICATES[exit_name]:
                 raise ValueError(f"packet predicate for {exit_name} differs from the classifier")
+            if exit_name == "BadMagicOrFlags":
+                for name, arm in (("magic", "left"), ("flags", "right")):
+                    if name not in predicate_inputs:
+                        raise ValueError(f"packet header check must follow the read of {name}")
+                    read = predicate_inputs[name]
+                    comparison = _unwrap_group(condition[arm])
+                    header_sites.extend([
+                        {"operation": f"{name} byte read", "span": read["span"]},
+                        {"operation": f"{name} comparison", "span": comparison["span"]},
+                    ])
+                    header_program[f"{name}_offset"] = cast("int", _expression_shape(read["index"]))
+                    header_program[f"{name}_byte"] = cast("int", _expression_shape(comparison["right"]))
             raw_steps.append({"step": step_name, "span": stmt.get("span")})
             return_paths.append({
                 "outcome": outcome,
@@ -748,7 +772,7 @@ def _extract_pipeline_and_exits(
         if item["step"] not in {"InlineAssert", "InlineProofBlock"}
     ]
 
-    if missing := _EXPECTED_PREDICATE_INPUTS.keys() - predicate_inputs:
+    if missing := _EXPECTED_PREDICATE_INPUTS.keys() - predicate_inputs.keys():
         raise ValueError(f"missing packet predicate inputs: {sorted(missing)}")
 
     if "StepScrubWorkArea" not in erased_steps:
@@ -776,7 +800,7 @@ def _extract_pipeline_and_exits(
             f"swapped error exit precedence: expected {_EXPECTED_EXIT_ORDER}, got {actual_exits}"
         )
 
-    return raw_steps, return_paths, scrub_calls, copy_sites
+    return raw_steps, return_paths, scrub_calls, copy_sites, header_sites, header_program
 
 
 def _collect_usize_addition_sites(
@@ -887,7 +911,7 @@ def _extract_core_from_artifacts(
     if before_proj != after_proj:
         raise ValueError("proof-erased runtime AST projection differs from original runtime statements")
 
-    steps, return_paths, scrub_calls, copy_sites = _extract_pipeline_and_exits(pavp_decl)
+    steps, return_paths, scrub_calls, copy_sites, header_sites, header_program = _extract_pipeline_and_exits(pavp_decl)
     copy_sites.extend(_check_payload_copy_helper(decls["CopyPacketToDst"]))
     checksum_sites, checksum_program = _check_checksum_helper(decls["ComputePacketChecksum"])
     effects_by_fn, loan_summary = _extract_effects_and_loans(decls, checked, return_paths)
@@ -910,6 +934,8 @@ def _extract_core_from_artifacts(
         "return_paths": return_paths,
         "scrub_calls": scrub_calls,
         "copy_sites": copy_sites,
+        "header_sites": header_sites,
+        "header_program": header_program,
         "checksum_sites": checksum_sites,
         "checksum_program": checksum_program,
         "inline_proof_statements": inline_proofs,
@@ -954,6 +980,8 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
         elif sname == "InlineProofBlock":
             step_terms.append(f"InlineProofBlock {proof_idx}")
             proof_idx += 1
+        elif sname == "StepCheckHeader":
+            step_terms.append("StepCheckHeader extracted_header")
         elif sname == "StepCheckChecksum":
             step_terms.append("StepCheckChecksum extracted_checksum")
         else:
@@ -973,6 +1001,7 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
     syn_digest_nat = int(cast("str", pkg["syntax_sha256"])[:8], 16)
     elab_digest_nat = int(cast("str", pkg["elaboration_sha256"])[:8], 16)
     c_digest_nat = int(cast("str", pkg["lowered_c_sha256"])[:8], 16)
+    header = cast("dict[str, int]", core_report["header_program"])
     checksum = cast("dict[str, int]", core_report["checksum_program"])
 
     steps_list = "[\n  " + ";\n  ".join(step_terms) + "\n]"
@@ -993,6 +1022,9 @@ Definition extracted_source_sha256_tag : nat := {src_digest_nat}.
 Definition extracted_syntax_sha256_tag : nat := {syn_digest_nat}.
 Definition extracted_elaboration_sha256_tag : nat := {elab_digest_nat}.
 Definition extracted_lowered_c_sha256_tag : nat := {c_digest_nat}.
+
+Definition extracted_header : AuthoredHeader :=
+  mkAuthoredHeader {header['magic_offset']} {header['magic_byte']} {header['flags_offset']} {header['flags_byte']}.
 
 Definition extracted_checksum : AuthoredChecksum :=
   mkAuthoredChecksum {checksum['seed']} {checksum['start']} {checksum['limit']} {checksum['payload_offset']}.
@@ -1075,6 +1107,17 @@ Proof.
   apply (proj1 (authored_core_guard_provenance_complete (core_guard_sites extracted_model))).
   exact binding_guards_all_bound.
 Qed.
+
+Theorem binding_header_matches_reference : forall inp,
+  evaluate_header extracted_header inp = header_ok inp.
+Proof. exact authored_header_matches_reference. Qed.
+
+Theorem binding_header_reads_present_bytes : forall inp offset,
+  framing_ok inp = true ->
+  pi_pkt_len inp <= length (pi_packet_bytes inp) ->
+  In offset [header_magic_offset extracted_header; header_flags_offset extracted_header] ->
+  offset < pi_pkt_len inp /\\ offset < length (pi_packet_bytes inp).
+Proof. exact authored_header_reads_present_bytes. Qed.
 
 Theorem binding_checksum_matches_reference : forall inp,
   evaluate_checksum extracted_checksum inp = reference_checksum inp.
@@ -1317,9 +1360,20 @@ def _run_negative_controls(
         )
     )
 
+    magic_read = b"    let magic = pkt[0];\n"
+    framing_guard = (
+        b"    if (dst.Length < 8 || pkt.Length < 4 || !dst.Disjoint(pkt))\n"
+        b"    {\n        return Err(FramingShort);\n    }\n"
+        b"    dst.Fill(0, 8, 0x00);\n"
+    )
     controls = (
         ("changed_framing_predicate", b"if (dst.Length < 8 ||", b"if (dst.Length < 9 ||", "packet predicate for FramingShort"),
         ("changed_header_predicate", b"if (magic != 0x56 ||", b"if (magic != 0x57 ||", "packet predicate for BadMagicOrFlags"),
+        ("changed_flags_predicate", b"flags != 0x01)", b"flags != 0x02)", "packet predicate for BadMagicOrFlags"),
+        ("changed_magic_read_offset", b"let magic = pkt[0];", b"let magic = pkt[1];", "packet predicate input magic"),
+        ("changed_flags_read_offset", b"let flags = pkt[3];", b"let flags = pkt[2];", "packet predicate input flags"),
+        ("header_read_before_framing", framing_guard + magic_read, magic_read + framing_guard,
+         "packet header read magic must follow framing"),
         ("changed_length_predicate", b"if (payloadLen > 4 ||", b"if (payloadLen > 3 ||", "packet predicate for LengthOutOfBounds"),
         ("changed_checksum_predicate", b"if (actualChecksum !=", b"if (actualChecksum ==", "packet predicate for ChecksumRejected"),
         ("changed_payload_input", b"let rawLen = pkt[1];", b"let rawLen = pkt[0];", "packet predicate input rawLen"),
