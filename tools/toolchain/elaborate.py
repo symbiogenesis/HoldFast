@@ -1940,38 +1940,46 @@ class _Elaborator(
 
     def _forbidden_dependency(
         self, root: _EffectInvocation, rule: _EffectRule,
-    ) -> tuple[_Term, bool] | None:
-        pending = [root]
-        visited: set[_EffectInvocation] = set()
+    ) -> tuple[_Term, bool, tuple[str, ...]] | None:
+        pending: list[tuple[_EffectInvocation, _EffectInvocation | None]] = [(root, None)]
+        parents: dict[_EffectInvocation, _EffectInvocation | None] = {}
+
+        def trace(call: _EffectInvocation) -> tuple[str, ...]:
+            path = [self._effect_call_name(call.target)]
+            while (parent := parents[call]) is not None:
+                path.append(self._effect_call_name(parent.target))
+                call = parent
+            return tuple(reversed(path))
+
         while pending:
-            call = pending.pop()
+            call, parent = pending.pop()
             head = call.target
-            if call in visited or head in rule.canceled_by or head.kind == "unit":
+            if call in parents or head in rule.canceled_by or head.kind == "unit":
                 continue
-            visited.add(call)
+            parents[call] = parent
             self.tick()
             if head in rule.targets:
-                return head, True
+                return head, True, trace(call)
             if head.kind != "const" or str(head.value) in self.untracked_effect_functions:
-                return head, False
+                return head, False, trace(call)
             callee = str(head.value)
             actuals = dict(call.callbacks)
             if callee in self.local_effect_invocations:
                 formals = self.local_callback_positions[callee]
                 substitutions = {term: actuals[index] for term, index in formals.items() if index in actuals}
                 pending.extend(
-                    _EffectInvocation(substitutions.get(dep.target, dep.target), tuple(
+                    (_EffectInvocation(substitutions.get(dep.target, dep.target), tuple(
                         (i, substitutions.get(term, term)) for i, term in dep.callbacks
-                    ))
+                    )), call)
                     for dep in self.local_effect_invocations[callee]
                 )
             else:
                 # Opaque package imports expose only their published upper bound.
-                pending.extend(_EffectInvocation(dep) for dep in self.callable_effect_calls.get(callee, ()))
+                pending.extend((_EffectInvocation(dep), call) for dep in self.callable_effect_calls.get(callee, ()))
                 for index in self.callable_callback_effects.get(callee, ()):
                     if index not in actuals:
-                        return head, False
-                    pending.append(_EffectInvocation(actuals[index]))
+                        return head, False, trace(call)
+                    pending.append((_EffectInvocation(actuals[index]), call))
         return None
 
     def _check_forbidden_call(
@@ -1993,11 +2001,15 @@ class _Elaborator(
             self.body_effect_invocations.add(invocation)
         for rule in self.active_forbidden_rules:
             if issue := self._forbidden_dependency(invocation, rule):
-                dep, forbidden = issue
+                dep, forbidden, path = issue
                 name = self._effect_call_name(dep)
                 if forbidden:
-                    raise self.fail("type", f"callable invokes '{name}' forbidden by effect '{rule.label}'", site)
-                raise self.fail("type", f"cannot verify forbidden effect '{rule.label}' across '{name}' without closed effects", site)
+                    error = self.fail("type", f"callable invokes '{name}' forbidden by effect '{rule.label}'", site)
+                else:
+                    error = self.fail("type", f"cannot verify forbidden effect '{rule.label}' across '{name}' without closed effects", site)
+                    error.unknown_obligation = True
+                error.trace = path
+                raise error
 
     def _check_inferred_self_call(self, arguments: list[Node], terms: list[_Term], site: Node | None) -> None:
         if self.in_effects_block:
@@ -3473,8 +3485,8 @@ class _PreparedModule:
     elaborator: _Elaborator
 
 
-def _prepare_module(source: bytes, parsed: object) -> _PreparedModule:
-    protocol = _SurfaceSyntaxDecoder(source)
+def _prepare_module(source: bytes, parsed: object, *, synchronous_controls: bool = False) -> _PreparedModule:
+    protocol = _SurfaceSyntaxDecoder(source, synchronous_controls=synchronous_controls)
     try:
         snapshot = _detach_parsed(parsed)
         root = protocol.decode(snapshot)
@@ -3498,10 +3510,11 @@ def _checked_elaboration(
     phase: Callable[[str], AbstractContextManager[object]] = nullcontext,
     origins: list[GallinaOrigin] | None = None,
     inspect_assertions: bool = False,
+    synchronous_controls: bool = False,
     observe_borrow_origins: bool = False,
     unfolding_trace: UnfoldingRecorder | None = None,
 ) -> tuple[CheckedElaboration, _Elaborator]:
-    prepared = _prepare_module(source, parsed)
+    prepared = _prepare_module(source, parsed, synchronous_controls=synchronous_controls)
     prepared.elaborator.unfolding_trace = unfolding_trace
     if inspect_assertions:
         prepared.elaborator.assertion_inspection = AssertionInspection(prepared.elaborator)
@@ -3766,6 +3779,7 @@ def elaborate(
     require_word_proofs: bool = False,
     infer_grades: bool = False,
     enable_zero_type_use_skip: bool = True,
+    synchronous_controls: bool = False,
 ) -> CheckedElaboration:
     """Check an exact-source schema-2 AST and propose a complete bounded CIC file."""
     if imports is None or not imports:
@@ -3775,14 +3789,16 @@ def elaborate(
             require_word_proofs=require_word_proofs,
             infer_grades=infer_grades,
             enable_zero_type_use_skip=enable_zero_type_use_skip,
+            synchronous_controls=synchronous_controls,
         )[0]
-    protocol = _SurfaceSyntaxDecoder(source)
+    protocol = _SurfaceSyntaxDecoder(source, synchronous_controls=synchronous_controls)
     module = _Elaborator(protocol).name(protocol.decode(parsed)["name"])
-    return elaborate_package([*imports, (source, parsed)], require_word_proofs=require_word_proofs)[module]
+    return elaborate_package([*imports, (source, parsed)], require_word_proofs=require_word_proofs,
+                             synchronous_controls=synchronous_controls)[module]
 
 
 def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_proofs: bool = False,
-                      linked_proofs: bool = False,
+                      linked_proofs: bool = False, synchronous_controls: bool = False,
                       scopes: dict[str, PackageScope] | None = None, output_limit: int | None = None,
                       navigation: Navigation | None = None,
                       enable_zero_type_use_skip: bool = True,
@@ -3793,7 +3809,7 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
     """Check a linked module graph in dependency order, with one owner per import path."""
     decoded: dict[str, tuple[_PreparedModule, list[tuple[str, Node]]]] = {}
     for src, parsed in modules:
-        prepared = _prepare_module(src, parsed)
+        prepared = _prepare_module(src, parsed, synchronous_controls=synchronous_controls)
         root, probe = prepared.root, prepared.elaborator
         protocol = probe.protocol
         mod_name = prepared.name
@@ -3843,8 +3859,8 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
     instance_variable_types: dict[int, _Term] = {}
     generated_size = len(_PRELUDE.encode("utf-8")) if linked_proofs and output_limit is not None else 0
     for mname in topo:
+        prepared, _ = decoded.pop(mname)
         try:
-            prepared, _ = decoded.pop(mname)
             if observe_borrow_origins:
                 prepared.elaborator.borrow_origin_observations = []
             if inspection_contexts is not None:
@@ -3874,7 +3890,9 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
                 if generated_size > output_limit:
                     raise elaborator.fail("limit", "combined package Gallina exceeds the output budget")
         except HoldFastError as error:
-            raise HoldFastError(error.kind, error.line, error.column, f"module '{mname}': {error.message}") from error
+            contextual = HoldFastError(error.kind, error.line, error.column, f"module '{mname}': {error.message}")
+            contextual.source_bytes = prepared.elaborator.protocol.source
+            raise contextual from error
         available[mname] = elaborator
         elaborations[mname] = elab
 
@@ -3967,7 +3985,7 @@ def _enforce_package_policies(
                         f"module '{mname}': cannot verify package policy '{rule.label}' on '{sym}' without closed effects",
                     )
                 if issue := elab._forbidden_dependency(_EffectInvocation(term), rule):
-                    dep, forbidden = issue
+                    dep, forbidden, _ = issue
                     name = elab._effect_call_name(dep)
                     if forbidden:
                         raise HoldFastError(

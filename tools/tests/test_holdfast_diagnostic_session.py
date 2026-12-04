@@ -535,6 +535,18 @@ def _qualify_diagnostic_session_gate() -> None:
     )
 
 
+def _extension_diagnostic_evidence() -> None:
+    report = diagnostic_session.qualify_extension_diagnostics(_ROOT, replay_rocq=False)
+    ensure(not report["kernel_replayed"] and not report["qualified"],
+           f"search-only diagnostics claimed proof qualification: {report}")
+    neighbors = cast("dict[str, dict[str, object]]", report["cases"])
+    ensure(neighbors["unsupported_handler"]["reason"] != neighbors["synchronous_handler"]["reason"]
+           and neighbors["synchronous_handler"]["closure_sha256"] != neighbors["unsupported_handler"]["closure_sha256"],
+           "the same handler lost its selected profile or unsupported status")
+    ensure(neighbors["refuted_value"]["trace"] == ["9", "8"] and neighbors["open_value"]["trace"] == [],
+           "an open contract acquired a concrete refutation")
+
+
 def _playground_loan_conflict_and_stale_hash() -> None:
     copy_guard_src = (
         "module PlaygroundLoan;\n"
@@ -653,6 +665,7 @@ def _playground_loan_conflict_and_stale_hash() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("extension-diagnostic-evidence", _extension_diagnostic_evidence, lane="toolchain"),
         Case("typed-holes-contextual-diagnostics-and-discharge", _typed_holes_and_discharge, lane="toolchain"),
         Case("copy-guard-cleanup-and-post-match-loan-conflicts", _loan_conflict_diagnostics, lane="toolchain"),
         Case("release-fixture-copy-guard-cleanup-and-post-match-diagnostics", _release_fixture_loan_diagnostics,

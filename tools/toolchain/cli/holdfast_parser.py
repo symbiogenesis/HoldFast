@@ -639,6 +639,8 @@ def _run_inspect_math(root: Path, args: argparse.Namespace) -> dict[str, object]
 def _run_diagnose_session(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import diagnostic_session
 
+    if args.qualify_extensions:
+        return diagnostic_session.qualify_extension_diagnostics(root, replay_rocq=not args.no_replay)
     if args.qualify:
         return diagnostic_session.qualify_diagnostic_session(
             root,
@@ -652,13 +654,14 @@ def _run_diagnose_session(root: Path, args: argparse.Namespace) -> dict[str, obj
     for dep_path in args.dependency:
         deps[dep_path.name] = holdfast_parser.read_source(dep_path)
     budget = diagnostic_session.SearchBudget(max_work=args.max_work)
-    session = diagnostic_session.DiagnosticSession(budget=budget)
+    session = diagnostic_session.DiagnosticSession(budget=budget, synchronous_controls=args.synchronous_controls)
     session.update_document(source, dependencies=deps or None)
     result = session.check_current(root, replay_rocq=not args.no_replay)
     return {
         "generation": result.generation,
         "status": result.status,
         "closure_sha256": result.closure_sha256,
+        "kernel_replayed": not args.no_replay and result.status == "discharged" and bool(result.certificates),
         "goals": [
             {
                 "goal_id": g.goal_id,
@@ -671,6 +674,8 @@ def _run_diagnose_session(root: Path, args: argparse.Namespace) -> dict[str, obj
                 "status": g.status,
                 "conflict_spans": [list(sp) for sp in g.conflict_spans],
                 "hit_limit": g.hit_limit,
+                "reason": g.reason,
+                "trace": list(g.trace),
             }
             for g in result.goals
         ],
@@ -1774,7 +1779,10 @@ def main(argv: list[str] | None = None) -> int:
     diag_sess.add_argument("--dependency", action="append", type=Path, default=[], help="imported module path (repeatable)")
     diag_sess.add_argument("--max-work", type=int, default=_DEFAULT_DIAGNOSTIC_MAX_WORK)
     diag_sess.add_argument("--no-replay", action="store_true", help="skip Rocq kernel audit of discharged obligations")
-    diag_sess.add_argument("--qualify", action="store_true", help="run the Q25au release-fixture diagnostic qualification gate")
+    diag_sess.add_argument("--synchronous-controls", action="store_true", help="check the first-release synchronous control boundary")
+    diag_qualify = diag_sess.add_mutually_exclusive_group()
+    diag_qualify.add_argument("--qualify", action="store_true", help="run the Q25au release-fixture diagnostic qualification gate")
+    diag_qualify.add_argument("--qualify-extensions", action="store_true", help="check source-bound graded, cell, effect and control diagnostics")
     c_modal = commands.add_parser("check-modal", help="check five-axis modal crossing and capture escape rules")
     c_modal.set_defaults(report=_run_check_modal)
     c_modal.add_argument("--name", default="val")
