@@ -4,32 +4,35 @@
 import json
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.fanout_fixture import sandbox_tree
+from tests.fanout_fixture import committed_sandbox, sandbox_tree
 from tests.harness import Case, ensure
 from tests.test_worktree import _commit, _git
 from toolchain import fanout_retire as retire
-from toolchain.cli import worktree
 
 INDEPENDENT_CASES = True
 
 FILES = {".gitignore": "/.worktrees/\n/out/\n", "README.md": "fixture\n"}
 
 
-def _worker(root: Path) -> tuple[Path, retire.LaneRecord, str, Path]:
-    base = _commit(root)
-    worktree.create(root, "worker", base)
-    path = root / ".worktrees" / "worker"
-    return (
-        path,
-        retire.snapshot(root, path),
-        base,
-        root / "out" / "fanout" / "batch" / "retained",
-    )
+@contextmanager
+def _worker_sandbox(
+    files: dict[str, str] | None = None,
+) -> Generator[tuple[Path, Path, retire.LaneRecord, str, Path]]:
+    with committed_sandbox(FILES if files is None else files, with_worker=True) as (root, base):
+        path = root / ".worktrees" / "worker"
+        yield (
+            root,
+            path,
+            retire.snapshot(root, path),
+            base,
+            root / "out" / "fanout" / "batch" / "retained",
+        )
 
 
 def _refused(action: Callable[[], object], fragment: str = "") -> None:
@@ -42,8 +45,9 @@ def _refused(action: Callable[[], object], fragment: str = "") -> None:
 
 
 def _retains_outputs_and_repeats() -> None:
-    with sandbox_tree(FILES) as root, patch.object(retire, "_guest", return_value={"retained": []}):
-        path, record, _base, archive = _worker(root)
+    with _worker_sandbox() as (root, path, record, _base, archive), patch.object(
+        retire, "_guest", return_value={"retained": []}
+    ):
         (path / "README.md").write_text("integrated worker contribution\n", encoding="utf-8")
         _git(path, "add", "README.md")
         _commit(path, "worker contribution")
@@ -75,10 +79,9 @@ def _dies_moving_cache(source: Path, target: Path) -> Path:
 
 def _retain_nested_cache(interrupted: bool) -> None:
     with (
-        sandbox_tree({**FILES, "tools/keep.py": "# fixture\n"}) as root,
+        _worker_sandbox({**FILES, "tools/keep.py": "# fixture\n"}) as (root, path, record, revision, archive),
         patch.object(retire, "_guest", return_value={}),
     ):
-        path, record, revision, archive = _worker(root)
         cache = path / "tools" / ".ruff_cache"
         (cache / "0.17.6").mkdir(parents=True)
         (cache / ".gitignore").write_text("*\n", encoding="utf-8")
@@ -150,10 +153,9 @@ def _nested_ignored_directory() -> None:
 
 def _output_gone_before_resume() -> None:
     with (
-        sandbox_tree({**FILES, "tools/keep.py": "# fixture\n"}) as root,
+        _worker_sandbox({**FILES, "tools/keep.py": "# fixture\n"}) as (root, path, record, revision, archive),
         patch.object(retire, "_guest", return_value={}),
     ):
-        path, record, revision, archive = _worker(root)
         cache = path / "tools" / ".ruff_cache"
         cache.mkdir()
         (cache / ".gitignore").write_text("*\n", encoding="utf-8")
@@ -187,10 +189,9 @@ def _native_receipt_survives_resume() -> None:
     first = {"archive": moved_to, "retained": [lane]}
     later = {"archive": moved_to, "retained": []}
     with (
-        sandbox_tree(FILES) as root,
+        _worker_sandbox() as (root, path, record, revision, archive),
         patch.object(retire, "_guest", side_effect=[dict(first), dict(later)]) as native,
     ):
-        path, record, revision, archive = _worker(root)
         receipt_path = retire._archive(root, record, archive)[0] / "retirement.json"
         with patch.object(retire, "_retain_host", side_effect=OSError("simulated process death")):
             try:
@@ -216,8 +217,7 @@ def _native_receipt_survives_resume() -> None:
 
 
 def _dirty_and_unintegrated() -> None:
-    with sandbox_tree(FILES) as root, patch.object(retire, "_guest") as native:
-        path, record, revision, archive = _worker(root)
+    with _worker_sandbox() as (root, path, record, revision, archive), patch.object(retire, "_guest") as native:
         (path / "untracked.txt").write_text("unfinished", encoding="utf-8")
         _refused(lambda: retire.retire(root, record, revision, archive), "dirty")
         (path / "untracked.txt").unlink()
@@ -232,8 +232,7 @@ def _dirty_and_unintegrated() -> None:
 
 
 def _changed_identity_and_locked() -> None:
-    with sandbox_tree(FILES) as root, patch.object(retire, "_guest") as native:
-        path, record, revision, archive = _worker(root)
+    with _worker_sandbox() as (root, path, record, revision, archive), patch.object(retire, "_guest") as native:
         _git(root, "worktree", "lock", str(path))
         _refused(lambda: retire.retire(root, record, revision, archive), "locked")
         _git(root, "worktree", "unlock", str(path))
@@ -243,8 +242,7 @@ def _changed_identity_and_locked() -> None:
 
 
 def _host_owned_and_outside() -> None:
-    with sandbox_tree(FILES) as root, patch.object(retire, "_guest") as native:
-        path, record, revision, archive = _worker(root)
+    with _worker_sandbox() as (root, path, record, revision, archive), patch.object(retire, "_guest") as native:
         result = retire.retire(root, replace(record, owned=False), revision, archive)
         ensure(
             result["status"] == "retained-host-managed" and path.exists(),
@@ -267,8 +265,7 @@ def _host_owned_and_outside() -> None:
 
 
 def _nested_repository() -> None:
-    with sandbox_tree(FILES) as root, patch.object(retire, "_guest") as native:
-        path, record, revision, archive = _worker(root)
+    with _worker_sandbox() as (root, path, record, revision, archive), patch.object(retire, "_guest") as native:
         nested = path / "out" / "other-repo"
         nested.mkdir(parents=True)
         _git(nested, "init", "-q")
@@ -278,8 +275,7 @@ def _nested_repository() -> None:
 
 
 def _interrupted_after_git_remove() -> None:
-    with sandbox_tree(FILES) as root, patch.object(retire, "_guest", return_value={}):
-        path, record, revision, archive = _worker(root)
+    with _worker_sandbox() as (root, path, record, revision, archive), patch.object(retire, "_guest", return_value={}):
         original = retire._write
 
         def interrupted(destination: Path, receipt: dict[str, object]) -> None:
@@ -303,8 +299,7 @@ def _interrupted_after_git_remove() -> None:
 
 
 def _branch_moved_after_removal() -> None:
-    with sandbox_tree(FILES) as root, patch.object(retire, "_guest", return_value={}):
-        path, record, revision, archive = _worker(root)
+    with _worker_sandbox() as (root, path, record, revision, archive), patch.object(retire, "_guest", return_value={}):
         original = retire._git
 
         def refused_branch(where: Path, *args: str, allowed: tuple[int, ...] = (0,)) -> bytes:
@@ -322,8 +317,7 @@ def _branch_moved_after_removal() -> None:
 
 
 def _missing_without_receipt() -> None:
-    with sandbox_tree(FILES) as root, patch.object(retire, "_guest") as native:
-        path, record, revision, archive = _worker(root)
+    with _worker_sandbox() as (root, path, record, revision, archive), patch.object(retire, "_guest") as native:
         _git(root, "worktree", "remove", str(path))
         _refused(
             lambda: retire.retire(root, record, revision, archive),
@@ -337,8 +331,7 @@ def _missing_without_receipt() -> None:
 
 
 def _symlink_escape() -> None:
-    with sandbox_tree(FILES) as root, patch.object(retire, "_guest") as native:
-        path, record, revision, archive = _worker(root)
+    with _worker_sandbox() as (root, path, record, revision, archive), patch.object(retire, "_guest") as native:
         outside = root / "external"
         outside.mkdir()
         (outside / "valuable.txt").write_text("preserve", encoding="utf-8")
@@ -349,8 +342,7 @@ def _symlink_escape() -> None:
 
 
 def _records() -> None:
-    with sandbox_tree(FILES) as root:
-        _, record, _, _ = _worker(root)
+    with _worker_sandbox() as (_root, _path, record, _revision, _archive):
         ensure(retire.validate_record(asdict(record)) == record, "saved record validates")
         _refused(lambda: retire.validate_record({**asdict(record), "owned": "yes"}), "ownership")
         _refused(lambda: retire.validate_record({**asdict(record), "lane": "../escape"}), "lane name")
@@ -514,8 +506,7 @@ def _venv_links_and_target_locks() -> None:
             (saved / "lib64").is_symlink() and (saved / "lib64").resolve() == saved / "lib",
             "relative environment link and target survive together",
         )
-    with sandbox_tree(FILES) as root, patch.object(retire, "_guest", return_value={}):
-        path, record, revision, archive = _worker(root)
+    with _worker_sandbox() as (root, path, record, revision, archive), patch.object(retire, "_guest", return_value={}):
         library = path / "out" / "venv-linux" / "lib"
         library.mkdir(parents=True)
         (library.parent / "lib64").symlink_to("lib", target_is_directory=True)

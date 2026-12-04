@@ -13,7 +13,7 @@ from functools import partial
 from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
-from tests.fanout_fixture import sandbox_tree
+from tests.fanout_fixture import committed_sandbox
 from tests.harness import TOOLS, Case, ensure
 from toolchain import proofenv
 from toolchain.cli import worktree
@@ -61,8 +61,7 @@ def _refused(action: Callable[[], object], fragment: str) -> None:
 
 
 def _create_and_nested() -> None:
-    with sandbox_tree(FILES) as root:
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base):
         first = worktree.create(root, "first-lane", base)
         path = root / ".worktrees" / "first-lane"
         ensure(
@@ -104,8 +103,7 @@ def _create_and_nested() -> None:
 
 
 def _freshness() -> None:
-    with sandbox_tree(FILES) as root:
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base):
         _git(root, "branch", "work/old-branch")
         _refused(lambda: worktree.create(root, "old-branch", base), "branch already exists")
         destination = root / ".worktrees" / "empty-lane"
@@ -120,8 +118,7 @@ def _freshness() -> None:
 
 
 def _stale_registration() -> None:
-    with sandbox_tree(FILES) as root:
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base):
         created = root / ".worktrees" / "stale-lane"
         worktree.create(root, "stale-lane", base)
         moved = root / ".worktrees" / "moved-lane"
@@ -137,8 +134,7 @@ def _stale_registration() -> None:
 
 
 def _ignore_required() -> None:
-    with sandbox_tree({"README.md": "fixture\n"}) as root:
-        base = _commit(root)
+    with committed_sandbox({"README.md": "fixture\n"}) as (root, base):
         _refused(lambda: worktree.create(root, "valid-lane", base), ".gitignore")
         ensure(not (root / ".worktrees").exists(), "missing ignore is rejected before writes")
 
@@ -146,10 +142,9 @@ def _ignore_required() -> None:
 def _checkout_ignore_required() -> None:
     for source in ("info", "global", "contained-global"):
         with (
-            sandbox_tree({"README.md": "fixture\n"}) as root,
+            committed_sandbox({"README.md": "fixture\n"}) as (root, base),
             tempfile.TemporaryDirectory(prefix="holdfast-global-ignore-") as td,
         ):
-            base = _commit(root)
             excluded = (
                 root / ".git" / "info" / "exclude"
                 if source == "info"
@@ -187,8 +182,7 @@ def _checkout_ignore_required() -> None:
 
 
 def _nested_ignore_source() -> None:
-    with sandbox_tree(FILES) as root:
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base):
         parent = root / ("native parent" if sys.platform == "win32" else "native\nparent")
         parent.mkdir()
         (parent / ".gitignore").write_text("/nested child/\n", encoding="utf-8")
@@ -198,8 +192,7 @@ def _nested_ignore_source() -> None:
 
 
 def _native_ancestor_isolation() -> None:
-    with sandbox_tree(FILES) as root:
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base):
         native = root / "native-child"
         _git(root, "worktree", "add", "--detach", str(native), base)
         _refused(lambda: worktree.verify(root, native, base), "must ignore /native-child/")
@@ -216,8 +209,7 @@ def _native_ancestor_isolation() -> None:
 
 
 def _tracked_destination() -> None:
-    with sandbox_tree(FILES) as root:
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base):
         blob = _git(root, "rev-parse", "HEAD:README.md")
         _git(
             root,
@@ -242,9 +234,10 @@ def _tracked_destination() -> None:
 
 
 def _git_dir_override() -> None:
-    with sandbox_tree(FILES) as root, sandbox_tree(FILES) as foreign:
-        base = _commit(root)
-        _commit(foreign, "different repository HEAD")
+    with (
+        committed_sandbox(FILES) as (root, base),
+        committed_sandbox(FILES, message="different repository HEAD") as (foreign, _),
+    ):
         created = worktree.create(root, "override-lane", base)
         path = Path(str(created["path"]))
         _commit(path, "different worker HEAD")
@@ -283,8 +276,7 @@ def _git_dir_override() -> None:
 
 
 def _relative_links() -> None:
-    with sandbox_tree(FILES) as root:
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base):
         worktree.create(root, "relative-lane", base)
         path = root / ".worktrees" / "relative-lane"
         forward = (path / ".git").read_text(encoding="utf-8").removeprefix("gitdir: ").strip()
@@ -309,8 +301,7 @@ def _relative_links() -> None:
 
 
 def _wrong_backlink() -> None:
-    with sandbox_tree(FILES) as root:
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base):
         worktree.create(root, "first-backlink", base)
         worktree.create(root, "second-backlink", base)
         first = root / ".worktrees" / "first-backlink"
@@ -347,8 +338,7 @@ def _legacy_windows_paths() -> None:
 
 
 def _portable_names() -> None:
-    with sandbox_tree(FILES) as root:
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base):
         for name in (
             "../escape",
             "nested/lane",
@@ -374,8 +364,7 @@ def _portable_names() -> None:
 
 
 def _native_and_progressed() -> None:
-    with sandbox_tree(FILES) as root, tempfile.TemporaryDirectory(prefix="holdfast-native-") as td:
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base), tempfile.TemporaryDirectory(prefix="holdfast-native-") as td:
         native = Path(td).resolve() / "native checkout"
         _git(root, "worktree", "add", "--detach", str(native), base)
         verified = worktree.verify(root, native, base, exact=True)
@@ -398,16 +387,12 @@ def _native_and_progressed() -> None:
 
 
 def _foreign_repository() -> None:
-    with sandbox_tree(FILES) as root, sandbox_tree(FILES) as foreign:
-        base = _commit(root)
-        _commit(foreign)
+    with committed_sandbox(FILES) as (root, base), committed_sandbox(FILES) as (foreign, _):
         _refused(lambda: worktree.verify(root, foreign, base), "dedicated worktree")
 
 
 def _replaced_registration() -> None:
-    with sandbox_tree(FILES) as root, sandbox_tree(FILES) as foreign:
-        base = _commit(root)
-        _commit(foreign)
+    with committed_sandbox(FILES) as (root, base), committed_sandbox(FILES) as (foreign, _):
         worktree.create(root, "replaced-lane", base)
         path = root / ".worktrees" / "replaced-lane"
         pointer = path / ".git"
@@ -419,8 +404,7 @@ def _replaced_registration() -> None:
 
 
 def _symlink() -> None:
-    with sandbox_tree(FILES) as root, tempfile.TemporaryDirectory(prefix="holdfast-outside-") as td:
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base), tempfile.TemporaryDirectory(prefix="holdfast-outside-") as td:
         outside = Path(td).resolve()
         link = root / ".worktrees"
         link.symlink_to(outside, target_is_directory=True)
@@ -435,8 +419,7 @@ def _symlink() -> None:
 
 
 def _junction() -> None:
-    with sandbox_tree(FILES) as root, tempfile.TemporaryDirectory(prefix="holdfast-outside-") as td:
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base), tempfile.TemporaryDirectory(prefix="holdfast-outside-") as td:
         outside = Path(td).resolve()
         link = root / ".worktrees"
         done = subprocess.run(
@@ -455,8 +438,7 @@ def _junction() -> None:
 
 
 def _cli_json() -> None:
-    with sandbox_tree(FILES) as root, patch.object(worktree, "find_root", return_value=root):
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base), patch.object(worktree, "find_root", return_value=root):
         output = io.StringIO()
         with redirect_stdout(output):
             ensure(
@@ -489,12 +471,10 @@ def _cli_json() -> None:
 
 def _cli_explicit_repo() -> None:
     with (
-        sandbox_tree(FILES) as default,
-        sandbox_tree(FILES) as contained,
+        committed_sandbox(FILES) as (default, _),
+        committed_sandbox(FILES, message="contained checkout") as (contained, base),
         patch.object(worktree, "find_root", return_value=default) as discover,
     ):
-        _commit(default, "default checkout")
-        base = _commit(contained, "contained checkout")
         output = io.StringIO()
         with redirect_stdout(output):
             ensure(
@@ -553,8 +533,7 @@ def _cli_explicit_repo() -> None:
 
 
 def _create_many_and_refusals() -> None:
-    with sandbox_tree(FILES) as root, patch.object(worktree, "find_root", return_value=root):
-        base = _commit(root)
+    with committed_sandbox(FILES) as (root, base), patch.object(worktree, "find_root", return_value=root):
         batch = worktree.create_many(root, ["batch-a", "batch-b"], base)
         ensure(
             len(batch) == 2
