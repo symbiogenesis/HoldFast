@@ -71,6 +71,14 @@ Record AuthoredCopy : Type := mkAuthoredCopy {
 Definition canonical_copy : AuthoredCopy :=
   mkAuthoredCopy [(0, 0); (1, 1); (2, 2); (3, 3)] 4 4.
 
+Record AuthoredView : Type := mkAuthoredView {
+  view_from_dst : bool;
+  view_read_only : bool;
+  view_offset : nat;
+}.
+
+Definition canonical_view : AuthoredView := mkAuthoredView true true 4.
+
 Inductive AuthoredStep : Type :=
 | StepCheckFraming (program : AuthoredFraming)
 | StepScrubWorkArea (program : AuthoredScrub)
@@ -78,7 +86,7 @@ Inductive AuthoredStep : Type :=
 | StepCheckLength (program : AuthoredLength)
 | StepCheckChecksum (program : AuthoredChecksum)
 | StepCopyPayload (program : AuthoredCopy)
-| StepReturnReadOnlyView
+| StepReturnReadOnlyView (program : AuthoredView)
 | InlineAssert (assert_id : nat)
 | InlineProofBlock (proof_id : nat).
 
@@ -129,6 +137,8 @@ Record ViewCap : Type := mkViewCap {
   vc_from_dst : bool;
   vc_readable : bool;
   vc_writable : bool;
+  vc_offset : nat;
+  vc_length : nat;
 }.
 
 Record ExecState : Type := mkExecState {
@@ -177,6 +187,16 @@ Definition reference_accepted_destination_byte (inp : PacketInput) (n : nat)
     (before : nat -> nat) (i : nat) : nat :=
   if i <? 4 + n then packet_byte inp i
   else if i <? 8 then 0 else before i.
+
+Definition read_returned_view (st : ExecState) (inp : PacketInput)
+    (before : nat -> nat) (i : nat) : option nat :=
+  match es_returned_view st with
+  | None => None
+  | Some view =>
+      if vc_from_dst view && vc_readable view && (i <? vc_length view)
+      then Some (destination_byte_after_execution st inp before (vc_offset view + i))
+      else None
+  end.
 
 Definition evaluate_framing (program : AuthoredFraming) (inp : PacketInput) : bool :=
   negb (((pi_dst_len inp <? framing_destination_minimum program)
@@ -402,7 +422,7 @@ Definition canonical_runtime_steps : list AuthoredStep := [
   StepCheckLength canonical_length;
   StepCheckChecksum canonical_checksum;
   StepCopyPayload canonical_copy;
-  StepReturnReadOnlyView
+  StepReturnReadOnlyView canonical_view
 ].
 
 Definition swapped_header_length_steps : list AuthoredStep := [
@@ -412,7 +432,7 @@ Definition swapped_header_length_steps : list AuthoredStep := [
   StepCheckHeader canonical_header;
   StepCheckChecksum canonical_checksum;
   StepCopyPayload canonical_copy;
-  StepReturnReadOnlyView
+  StepReturnReadOnlyView canonical_view
 ].
 
 Definition init_exec_state : ExecState := {|
@@ -493,15 +513,16 @@ Definition eval_step (inp : PacketInput) (st : ExecState) (step : AuthoredStep) 
              es_dst_loan_active := es_dst_loan_active st;
              es_pkt_loan_active := es_pkt_loan_active st;
              es_view_borrowed_from_dst := false |}
-      | StepReturnReadOnlyView =>
+      | StepReturnReadOnlyView program =>
           {| es_exited := Some (ExitAccepted (pi_raw_len inp));
              es_dst_untouched := es_dst_untouched st;
              es_work_scrub := es_work_scrub st;
              es_copy := es_copy st;
-             es_returned_view := Some (mkViewCap true true false);
+             es_returned_view := Some (mkViewCap (view_from_dst program) true
+               (negb (view_read_only program)) (view_offset program) (pi_raw_len inp));
              es_dst_loan_active := false;
              es_pkt_loan_active := false;
-             es_view_borrowed_from_dst := true |}
+             es_view_borrowed_from_dst := view_from_dst program |}
       | InlineAssert _
       | InlineProofBlock _ => st
       end
@@ -571,7 +592,7 @@ Lemma eval_canonical_cases : forall inp,
     mkExecState (Some ExitChecksumRejected) false (Some canonical_scrub) None None false false false
   else
     mkExecState (Some (ExitAccepted (pi_raw_len inp))) false (Some canonical_scrub) (Some canonical_copy)
-      (Some (mkViewCap true true false)) false false true.
+      (Some (mkViewCap true true false 4 (pi_raw_len inp))) false false true.
 Proof.
   intro inp.
   unfold canonical_runtime_steps.
@@ -689,8 +710,8 @@ Qed.
 Theorem authored_core_accepted_returns_readonly_view : forall m inp n,
   erase_proof_steps (core_steps m) = canonical_runtime_steps ->
   classifier_exit inp = ExitAccepted n ->
-  es_returned_view (eval_authored_core m inp) = Some (mkViewCap true true false) /\
-  view_authority_ok (mkViewCap true true false) = true.
+  es_returned_view (eval_authored_core m inp) = Some (mkViewCap true true false 4 n) /\
+  view_authority_ok (mkViewCap true true false 4 n) = true.
 Proof.
   intros m inp n Hcanon Hacc.
   rewrite <- authored_core_proof_erasure_preserves_semantics.
@@ -699,7 +720,43 @@ Proof.
   destruct (framing_ok inp); [| discriminate].
   destruct (header_ok inp); [| discriminate].
   destruct (length_ok inp); [| discriminate].
-  destruct (checksum_ok inp); [split; reflexivity | discriminate].
+  destruct (checksum_ok inp); [| discriminate].
+  inversion Hacc. split; reflexivity.
+Qed.
+
+Theorem authored_core_returned_view_reads_payload : forall m inp n before,
+  erase_proof_steps (core_steps m) = canonical_runtime_steps ->
+  classifier_exit inp = ExitAccepted n ->
+  4 + n <= pi_dst_len inp /\ 4 + n <= pi_pkt_len inp /\
+  forall i, read_returned_view (eval_authored_core m inp) inp before i =
+    if i <? n then Some (packet_byte inp (4 + i)) else None.
+Proof.
+  intros m inp n before canonical accepted.
+  destruct (authored_core_accepted_returns_readonly_view m inp n canonical accepted) as [view _].
+  destruct (authored_core_accepted_destination_matches_reference m inp n before canonical accepted)
+    as [_ [_ [packet [destination bytes]]]].
+  split; [exact destination | split; [exact packet |]].
+  intro i.
+  unfold read_returned_view. rewrite view.
+  cbn [vc_from_dst vc_readable vc_length vc_offset andb].
+  destruct (i <? n) eqn:in_view; [| reflexivity].
+  rewrite bytes. unfold reference_accepted_destination_byte.
+  assert (in_payload : (4 + i <? 4 + n) = true).
+  { apply Nat.ltb_lt. apply Nat.ltb_lt in in_view. lia. }
+  now rewrite in_payload.
+Qed.
+
+Theorem authored_core_rejected_returns_no_view : forall m inp,
+  erase_proof_steps (core_steps m) = canonical_runtime_steps ->
+  (forall n, classifier_exit inp <> ExitAccepted n) ->
+  es_returned_view (eval_authored_core m inp) = None.
+Proof.
+  intros m inp canonical rejected.
+  rewrite <- authored_core_proof_erasure_preserves_semantics, canonical, eval_canonical_cases.
+  unfold classifier_exit in rejected.
+  destruct (framing_ok inp), (header_ok inp), (length_ok inp), (checksum_ok inp);
+    try reflexivity.
+  now destruct (rejected _ eq_refl).
 Qed.
 
 Theorem authored_core_loans_restored_every_exit : forall m inp,
@@ -754,11 +811,11 @@ Proof.
   simpl. discriminate.
 Qed.
 
-Theorem writable_view_breaks_authority : forall v : ViewCap,
+Theorem writable_view_breaks_authority : forall (v : ViewCap) offset len,
   vc_writable v = true ->
-  view_authority_ok v = false /\ Some v <> Some (mkViewCap true true false).
+  view_authority_ok v = false /\ Some v <> Some (mkViewCap true true false offset len).
 Proof.
-  intros v Hw.
+  intros v offset len Hw.
   unfold view_authority_ok.
   rewrite Hw.
   rewrite andb_false_r.
@@ -829,6 +886,20 @@ Theorem authored_copy_case_controls :
     (Some (ExitAccepted 2), [86; 2; 107; 1; 120; 75; 0; 0; 208]) /\
   observe (disjoint_packet_case 9 8 [86; 4; 78; 1; 11; 22; 33; 44]) =
     (Some (ExitAccepted 4), [86; 4; 78; 1; 11; 22; 33; 44; 208]).
+Proof. repeat split; reflexivity. Qed.
+
+Theorem authored_returned_view_case_controls :
+  let observe := fun inp =>
+    let state := eval_steps inp init_exec_state canonical_runtime_steps in
+    map (read_returned_view state inp (Nat.add 200)) (seq 0 5) in
+  observe (disjoint_packet_case 9 4 [86; 0; 90; 1]) =
+    [None; None; None; None; None] /\
+  observe (disjoint_packet_case 9 6 [86; 2; 107; 1; 120; 75]) =
+    [Some 120; Some 75; None; None; None] /\
+  observe (disjoint_packet_case 9 8 [86; 4; 78; 1; 11; 22; 33; 44]) =
+    [Some 11; Some 22; Some 33; Some 44; None] /\
+  observe (disjoint_packet_case 9 6 [86; 2; 106; 1; 120; 75]) =
+    [None; None; None; None; None].
 Proof. repeat split; reflexivity. Qed.
 
 End PacketAuthoredCore.

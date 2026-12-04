@@ -28,6 +28,15 @@ type AstNode = dict[str, object]
 type PacketExpression = str | int | tuple[PacketExpression, ...]
 
 
+class ReturnedView(TypedDict):
+    origin: str
+    offset: int
+    length_binding: str
+    read_only: bool
+    slice_span: list[int]
+    read_only_span: list[int]
+
+
 class PacketPipeline(TypedDict):
     steps: list[JsonObject]
     return_paths: list[JsonObject]
@@ -39,6 +48,7 @@ class PacketPipeline(TypedDict):
     header_program: dict[str, int]
     length_sites: list[JsonObject]
     length_program: dict[str, int]
+    returned_view: ReturnedView
 
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
@@ -53,6 +63,8 @@ PACKET_AUTHORED_CORE_THEOREMS: Final[tuple[str, ...]] = (
     "authored_core_protocol_error_scrub_extent",
     "authored_core_accepted_destination_matches_reference",
     "authored_core_accepted_returns_readonly_view",
+    "authored_core_returned_view_reads_payload",
+    "authored_core_rejected_returns_no_view",
     "authored_core_proof_erasure_preserves_semantics",
     "authored_core_loans_restored_every_exit",
     "authored_core_guard_provenance_complete",
@@ -73,6 +85,7 @@ PACKET_AUTHORED_CORE_THEOREMS: Final[tuple[str, ...]] = (
     "authored_checksum_reads_present_bytes",
     "authored_checksum_case_controls",
     "authored_copy_case_controls",
+    "authored_returned_view_case_controls",
 )
 
 PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
@@ -83,6 +96,8 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
     "binding_protocol_error_scrub_extent",
     "binding_accepted_destination_matches_reference",
     "binding_accepted_returns_readonly_view",
+    "binding_returned_view_reads_payload",
+    "binding_rejected_returns_no_view",
     "binding_loans_restored_every_exit",
     "binding_guards_all_bound",
     "binding_guard_provenance_complete",
@@ -490,15 +505,15 @@ def _collect_declared_calls(
     return found
 
 
-def _classify_return_expr(expr: AstNode) -> tuple[str, str, bool]:
-    """Return ``(outcome, exit_name, view_is_readonly)`` for a PrepareAndValidatePacket return."""
+def _classify_return_expr(expr: AstNode) -> tuple[str, str, ReturnedView | None]:
+    """Extract the exit outcome and any destination view from the authored return."""
     val = _unwrap_group(expr)
     if val.get("kind") != "call":
         raise ValueError(f"unexpected non-call return expression in PrepareAndValidatePacket: {val!r}")
     ctor = _node_text(val.get("callee"))
     args = [_unwrap_group(a) for a in cast("list[object]", val.get("arguments", []))]
     if ctor == "Err" and len(args) == 1 and args[0].get("kind") == "name":
-        return "Err", _node_text(args[0]), False
+        return "Err", _node_text(args[0]), None
     if ctor == "Ok" and len(args) == 1 and args[0].get("kind") == "call":
         inner = args[0]
         if _node_text(inner.get("callee")) != "ValidatedPacket":
@@ -524,15 +539,21 @@ def _classify_return_expr(expr: AstNode) -> tuple[str, str, bool]:
         if slice_call.get("kind") != "call":
             raise ValueError("PayloadView.ReadOnly() must wrap dst.Slice(...)")
         slice_callee = _unwrap_group(slice_call.get("callee"))
-        if (
-            slice_callee.get("kind") != "member"
-            or _node_text(slice_callee.get("name")) != "Slice"
-            or _node_text(_unwrap_group(slice_callee.get("value"))) != "dst"
-        ):
+        origin = _expression_shape(slice_callee["value"]) if slice_callee.get("kind") == "member" else None
+        if origin != "dst" or _node_text(slice_callee.get("name")) != "Slice":
             raise ValueError("PayloadView must originate from dst.Slice(...).ReadOnly()")
-        if _expression_shape(slice_call) != ("call", ("member", "dst", "Slice"), 4, "payloadLen"):
-            raise ValueError("PayloadView extent must be dst.Slice(4, payloadLen)")
-        return "Ok", "ValidatedPacket", True
+        match _expression_shape(slice_call):
+            case ("call", ("member", "dst", "Slice"), 4 as offset, "payloadLen" as length):
+                return "Ok", "ValidatedPacket", {
+                    "origin": origin,
+                    "offset": offset,
+                    "length_binding": length,
+                    "read_only": True,
+                    "slice_span": cast("list[int]", slice_call["span"]),
+                    "read_only_span": cast("list[int]", view_arg["span"]),
+                }
+            case _:
+                raise ValueError("PayloadView extent must be dst.Slice(4, payloadLen)")
     raise ValueError(f"unsupported return expression in PrepareAndValidatePacket: {val!r}")
 
 
@@ -716,6 +737,7 @@ def _extract_pipeline_and_exits(
     header_program: dict[str, int] = {}
     length_sites: list[JsonObject] = []
     length_program: dict[str, int] = {}
+    returned_view: ReturnedView | None = None
     copy_seen = False
 
     exit_to_step = {
@@ -769,7 +791,7 @@ def _extract_pipeline_and_exits(
             if stmt.get("else") is not None or [item["kind"] for item in branch_runtime] != ["return"]:
                 raise ValueError("packet conditional must guard a single runtime return")
             branch_return = branch_runtime[0]
-            outcome, exit_name, ro = _classify_return_expr(cast("AstNode", branch_return["value"]))
+            outcome, exit_name, view = _classify_return_expr(cast("AstNode", branch_return["value"]))
             step_name = exit_to_step.get(exit_name)
             if step_name is None:
                 raise ValueError(f"unexpected conditional exit {exit_name!r}")
@@ -799,7 +821,7 @@ def _extract_pipeline_and_exits(
                 "outcome": outcome,
                 "exit": exit_name,
                 "span": branch_return.get("span"),
-                "readonly_view": ro,
+                "readonly_view": view is not None,
                 "predicate_span": condition.get("span"),
             })
         elif (scrub := _extract_work_area_scrub(stmt)) is not None:
@@ -832,8 +854,8 @@ def _extract_pipeline_and_exits(
             copy_sites.append({"operation": "payload helper call", "span": stmt["span"]})
             raw_steps.append({"step": "StepCopyPayload", "span": stmt.get("span")})
         elif skind == "return":
-            outcome, exit_name, ro = _classify_return_expr(cast("AstNode", stmt["value"]))
-            if not ro:
+            outcome, exit_name, returned_view = _classify_return_expr(cast("AstNode", stmt["value"]))
+            if returned_view is None:
                 raise ValueError("writable returned view breaks authority")
             if not copy_seen:
                 raise ValueError("accepted return reached without copying header and payload")
@@ -842,7 +864,7 @@ def _extract_pipeline_and_exits(
                 "outcome": outcome,
                 "exit": exit_name,
                 "span": stmt.get("span"),
-                "readonly_view": ro,
+                "readonly_view": True,
             })
         else:
             raise ValueError(f"unexpected packet runtime statement {skind!r}")
@@ -880,6 +902,8 @@ def _extract_pipeline_and_exits(
         raise ValueError(
             f"swapped error exit precedence: expected {_EXPECTED_EXIT_ORDER}, got {actual_exits}"
         )
+    if returned_view is None:
+        raise ValueError("packet success path must return a read-only destination view")
 
     return {
         "steps": raw_steps,
@@ -892,6 +916,7 @@ def _extract_pipeline_and_exits(
         "header_program": header_program,
         "length_sites": length_sites,
         "length_program": length_program,
+        "returned_view": returned_view,
     }, header_writes
 
 
@@ -1081,6 +1106,8 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
             step_terms.append("StepCheckChecksum extracted_checksum")
         elif sname == "StepCopyPayload":
             step_terms.append("StepCopyPayload extracted_copy")
+        elif sname == "StepReturnReadOnlyView":
+            step_terms.append("StepReturnReadOnlyView extracted_view")
         else:
             step_terms.append(sname)
 
@@ -1109,6 +1136,7 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
     copy_program = cast("JsonObject", core_report["copy_program"])
     header_writes = cast("list[list[int]]", copy_program["header_writes"])
     copy_spans = [cast("list[int]", site["span"]) for site in cast("list[JsonObject]", core_report["copy_sites"])]
+    view = cast("ReturnedView", core_report["returned_view"])
 
     steps_list = "[\n  " + ";\n  ".join(step_terms) + "\n]"
     proofs_list = "[]" if not proof_terms else "[" + "; ".join(proof_terms) + "]"
@@ -1154,6 +1182,10 @@ Definition extracted_copy : AuthoredCopy :=
 
 Definition extracted_copy_sites : list (nat * nat) :=
   [{'; '.join(f'({start}, {end})' for start, end in copy_spans)}].
+
+Definition extracted_view : AuthoredView :=
+  mkAuthoredView {'true' if view['origin'] == 'dst' else 'false'}
+    {'true' if view['read_only'] else 'false'} {view['offset']}.
 
 Definition extracted_steps : list AuthoredStep := {steps_list}.
 
@@ -1227,11 +1259,30 @@ Qed.
 
 Theorem binding_accepted_returns_readonly_view : forall inp n,
   classifier_exit inp = ExitAccepted n ->
-  es_returned_view (eval_authored_core extracted_model inp) = Some (mkViewCap true true false) /\\
-  view_authority_ok (mkViewCap true true false) = true.
+  es_returned_view (eval_authored_core extracted_model inp) = Some (mkViewCap true true false 4 n) /\\
+  view_authority_ok (mkViewCap true true false 4 n) = true.
 Proof.
   intros inp n H.
   exact (authored_core_accepted_returns_readonly_view extracted_model inp n binding_erasure_canonical H).
+Qed.
+
+Theorem binding_returned_view_reads_payload : forall inp n before,
+  classifier_exit inp = ExitAccepted n ->
+  4 + n <= pi_dst_len inp /\\ 4 + n <= pi_pkt_len inp /\\
+  forall i, read_returned_view (eval_authored_core extracted_model inp) inp before i =
+    if i <? n then Some (packet_byte inp (4 + i)) else None.
+Proof.
+  intros inp n before accepted.
+  exact (authored_core_returned_view_reads_payload extracted_model inp n before
+    binding_erasure_canonical accepted).
+Qed.
+
+Theorem binding_rejected_returns_no_view : forall inp,
+  (forall n, classifier_exit inp <> ExitAccepted n) ->
+  es_returned_view (eval_authored_core extracted_model inp) = None.
+Proof.
+  intros inp rejected.
+  exact (authored_core_rejected_returns_no_view extracted_model inp binding_erasure_canonical rejected).
 Qed.
 
 Theorem binding_loans_restored_every_exit : forall inp,
@@ -1598,6 +1649,7 @@ def _run_negative_controls(
         ("changed_payload_input", b"let rawLen = pkt[1];", b"let rawLen = pkt[0];", "packet predicate input rawLen"),
         ("changed_slice_offset", b"in dst.Slice(4, payloadLen)", b"in dst.Slice(3, payloadLen)", "PayloadView extent"),
         ("changed_slice_length", b"in dst.Slice(4, payloadLen)", b"in dst.Slice(4, 0)", "PayloadView extent"),
+        ("changed_slice_origin", b"in dst.Slice(4, payloadLen)", b"in pkt.Slice(4, payloadLen)", "PayloadView must originate"),
         ("changed_copied_count", b"Ok(ValidatedPacket(payloadLen,", b"Ok(ValidatedPacket(0,", "copied count"),
         ("changed_header_write", b"dst[1] = rawLen;", b"dst[1] = magic;", "packet header write"),
         ("changed_header_operator", b"dst[1] = rawLen;", b"dst[1] += rawLen;", "packet header write"),
