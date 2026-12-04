@@ -488,10 +488,11 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25bi"></a>
 
-- [ ] **Q25bi · Qualify the combined mutation client** · 26 h, range 14–38 · I
+- [ ] **Q25bi · Qualify the combined mutation client** · 20 h, range 10–30 · I
   - **Owner:** `mutation-client`. **Start:** mutation-laws and its actual frontend/runtime support. **Check:** Run the existing MUT-CLIENT predicate with independent scalar-counter behavior, interference, commit/reuse and negative neighbors; source syntax alone earns no verdict.
   - `tools/rocq/extension_clients.v` (`mut_client_linearization_sound`, `mut_client_double_add_refused`, `mut_client_pre_join_reuse_refused`, 0 axioms under `rocqchk`) and `tools/toolchain/extension_clients.py` (`holdfast-parser check-extension-clients`, [Extension client controls](tools/tests/test_holdfast_extension_clients.py)) execute the freestanding C11 (`-O0`/`-O2`) and VerifiedOS CompCert 3.17 scalar-counter `MUT-CLIENT` oracle with 3 caught fault controls locally; CHERI/Ztso target transport ([Q25bt](#q25bt)) remains open. [Partial evidence](docs/assurance/completion-log.md#q25bi-qualify-the-combined-mutation-client).
   - The local C11 counter now checks exact `AddOnce` allowance identity and preserves the cell and token on refusal. [Allowance replay](docs/assurance/completion-log.md#q25fw-qualify-exact-addonce-allowance-consumption-in-the-local-counter)
+  - The local counter refuses retirement at the generation limit and checks that the preceding generation's handle expires after successful retirement. [Generation boundary replay](docs/assurance/completion-log.md#q25gb-qualify-generation-exhaustion-in-the-local-counter)
 
 <a id="q25bk"></a>
 
@@ -513,16 +514,18 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 <a id="q25bp"></a>
 
-- [ ] **Q25bp · Qualify mixed-assurance linking and closure declarations** · 40 h, range 24–56 · I
+- [ ] **Q25bp · Qualify mixed-assurance linking and closure declarations** · 32 h, range 20–44 · I
   - **Owner:** `preset-linking`. **Start:** preset-policy, packages and applicable artifact/context evidence. **Check:** Complete the reviewed mixed-linking row over reachable implementations, instances, dependencies, generated code and runtime components; downgrade and foreign-boundary changes invalidate dependent guarantees.
   - `evaluate_package_assurance` in `tools/toolchain/assurance_presets.py` qualifies mixed-preset dependency graphs, `checked-on-success` validating wrappers, transitive per-declaration assumption paths, and foreign-boundary invalidation at `source-verified` ([Assurance preset controls](tools/tests/test_holdfast_assurance_presets.py)); artifact/runtime linking remains open. [Partial evidence](docs/assurance/completion-log.md#q25bp-qualify-mixed-assurance-linking-and-closure-declarations).
+  - Checked declaration references carry scoped assumptions through private helpers to public callers and distinguish same-named declarations in different locked modules. [Private helper qualification](docs/assurance/completion-log.md#q25fz-qualify-scoped-assumptions-through-private-package-helpers)
 
 <a id="q25bs"></a>
 
-- [ ] **Q25bs · Qualify the asynchronous systems-resource boundary** · 22 h, range 12–32 · I
+- [ ] **Q25bs · Qualify the asynchronous systems-resource boundary** · 16 h, range 8–24 · I
   - **Owner:** `systems-extension-trial`. **Start:** handler-laws, mutation-laws, selected runtime and concrete resources. **Check:** Run the [fixed-capacity arena trial](docs/language/systems-profile.md#fixed-capacity-arena-trial) with an asynchronous operation. Exercise alignment-induced exhaustion with state preserved, cancellation with a live grant, reset refusal, quiescence, release-gate backing reuse and a late completion. Record peak live payload and peak backing consumed, and account for the reservation in the admitted memory budget.
   - [Bounded HoldFast machine model checking](docs/assurance/completion-log.md#bounded-holdfast-machine-model-checking) provides a finite lifecycle model and trace controls the trial can use for implementation replay. Evaluate GPU expansion if a representative workload makes frontier exploration a bottleneck. Compare it with the exact CPU search on the same model, including setup time, memory and trace replay.
   - The [local arena lifecycle replay](docs/assurance/completion-log.md#q25fs-qualify-local-arena-grant-and-refusal-replay) checks the modeled submission, refusal and reuse cases. Qualify the selected device binding, extent and DMA ownership with [Q25ej](#q25ej), and bind the full backing reservation to the target admission receipt.
+  - The modeled device grant records its exact extent and refuses overlap with a live allocation, while allowing touching intervals. [Grant extent replay](docs/assurance/completion-log.md#q25fy-qualify-disjoint-extents-for-local-arena-grants)
 
 <a id="q25bt"></a>
 
@@ -686,13 +689,14 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - **Owner:** `holdfast-compiler-services`. **Start:** Qualified frontend/diagnostic producers; backend for lowering views. **Check:** Meet the [inspection contract](docs/tooling/tooling-protocols.md#compiler-inspection-api) with versioned schemas, bounded snapshots/queries, origins, source reconstruction and stale-handle/input refusal in an independent consumer. Shared identities and producer semantics are charged once here and at their existing producers.
   - The pure producer supplies schema-7 source, token, trivia and syntax-tree snapshots bound to the interpreter identity. It records lexical scopes, memberships and structured identifier and expression types for bounded queries. [Partial evidence](docs/assurance/completion-log.md#q25ch-publish-qualified-compiler-inspection-services) retains wider views and their producer prerequisites.
   - The standalone reader consumes the existing pure producer. Wider views require their own qualified producers.
-  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 56 h, range 36–76 · I
+  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 50 h, range 32–68 · I
     - Retain qualified wider-language/import/generated/proof/lowering producers and all Q25ch acceptance duties beyond the independently consumed pure snapshots.
     - `holdfast-parser inspect-math` exports bounded mathematical snapshots with locked multi-module resolution and `open-goals` obligation views. Its offline reader finds a generated proof's source operation and declaration from the exact standalone or locked-module Gallina output. [Generated-origin evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - The offline mathematical reader rechecks workspace and lock identities against the retained package snapshot. Stale imports, mismatched locks, unrelated source paths and foreign handles refuse. [Locked query evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - `holdfast-parser inspect-lowering` publishes schema-2 snapshots and resolves bounded queries offline against exact retained HoldFast and C bytes. The offline checks refuse stale inputs and inconsistent receipts. Target-image views and the remaining wider producers are pending. [Lowering inspection evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - The offline lowering reader checks authored lines and Unicode columns against byte spans for source maps, erased proofs and operation receipts. [Coordinate controls](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - An authored byte offset selects its enclosing C mapping or erased proof, even when the two share a source line. [Offline byte lookup](docs/assurance/completion-log.md#q25fv-qualify-byte-precise-offline-source-to-c-inspection)
+    - The offline reader checks that each inline proof or assertion erasure has one receipt for its authored span and declaration. [Erasure identity evidence](docs/assurance/completion-log.md#q25ga-qualify-inline-proof-erasure-in-retained-lowering-inspection)
     - Offline queries cover recorded direct statement calls and two-phase receiver calls at the C11/Clight endpoint. [Call inspection evidence](docs/assurance/completion-log.md#q25fi-qualify-offline-synchronous-call-inspection)
     - The offline signature query locates matching C prototypes and definition headers for authored runtime declarations and reports hidden backing and result parameters. [Signature inspection evidence](docs/assurance/completion-log.md#q25fo-qualify-offline-inspection-of-emitted-c-signatures)
     - The offline C-line query finds the enclosing authored function even on lines without a statement source map. [Function lookup evidence](docs/assurance/completion-log.md#q25fr-qualify-offline-lookup-of-authored-functions-from-emitted-c-lines)
