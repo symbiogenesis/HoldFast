@@ -125,7 +125,7 @@ let rec is_range = function
 %token DEFINITION THEOREM LEMMA INDUCTIVE COINDUCTIVE UNIVERSE FORALL EXISTS ASSERT BY
 %token MACHINE HARDWARE STATE REGISTER TRANSITION RULE WHEN NEXT SCHEDULE CYCLE
 %token FN FNMUT FNONCE IS CARRIER ZERO ONE ADD MUL ADMITS INTERPRET LAWS
-%token LBRACKET RBRACKET DOT COLON AT QUESTION RANGE ARROW FATARROW IMPLIES IFF PIPE DOLLAR
+%token LBRACKET RBRACKET DOT COLON AT QUESTION RANGE ARROW EFFECT_ARROW FATARROW IMPLIES IFF PIPE DOLLAR
 %token MINUS SLASH PERCENT LT GT GE NE AND OR NOT AMP BAR CARET TILDE
 %token PLUS_ASSIGN MINUS_ASSIGN STAR_ASSIGN SLASH_ASSIGN MOD_ASSIGN
 %token ANGLE_GENERIC_OPEN
@@ -152,7 +152,7 @@ generic_application_prefix:
 /* See [generic disambiguation](../../../docs/language/surface-grammar.md#bindings-match-arms-and-generic-calls). */
 s_generic_follower:
   s_open_paren | RPAREN | RBRACKET | RBRACE | COLON | SEMICOLON | COMMA | DOT | QUESTION
-| EQ | NE | BAR | PIPE | CARET | AND | OR | AMP | LBRACKET | FATARROW
+| EQ | NE | BAR | PIPE | CARET | AND | OR | AMP | LBRACKET | FATARROW | EFFECT_ARROW
 | LT | ANGLE_GENERIC_OPEN | LE | GE | IS | AS { () }
 
 file:
@@ -605,6 +605,8 @@ s_capture_type:
   CAPTURES capture=s_path { make "capture" $startpos $endpos [("name", capture)] [] }
 s_type_effects:
   EFFECTS s_open_paren effects=comma_list(s_type) RPAREN { effects }
+| EFFECT_ARROW value=s_named_type(s_qualified_name(s_type_identifier)) { [value] }
+| EFFECT_ARROW s_open_paren effects=comma_nonempty_list(s_type) RPAREN { effects }
 s_effect_canceled:
   CANCELED BY value=s_contract_expression { value }
 s_type_arguments:
@@ -639,8 +641,10 @@ s_constraint_bound:
   value=s_named_type(s_qualified_name(s_type_identifier)) { value }
 s_contract:
   value=s_obligation { value }
-| EFFECTS values=separated_nonempty_list(COMMA, s_contract_expression)
+| s_effect_introducer values=separated_nonempty_list(COMMA, s_contract_expression)
     { make "effects" $startpos $endpos [("values", array values)] values }
+%inline s_effect_introducer:
+  EFFECTS | EFFECT_ARROW { () }
 s_obligation:
   role=s_contract_role value=s_contract_expression
     { make "contract" $startpos $endpos [("role", String role); ("value", value.syntax)] [value] }
