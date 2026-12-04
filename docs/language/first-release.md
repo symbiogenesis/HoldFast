@@ -299,7 +299,12 @@ callable requires a checked footprint for that invocation.
 Each exported runtime callable declares its closed bound, including
 `effects none` for an empty bound. Within the package, the checker composes
 inferred and explicit footprints and verifies each export against its published
-bound. Named effect sets (`effects Name = calls(F) | ... canceled by calls(Wrapper);`),
+bound. The release checker currently refuses runtime methods implementing
+an exported interface, because the frontend cannot publish their bounds
+across packages. A private spelling on the instance or method still allows
+dispatch through the exported interface. Helpers implementing private
+interfaces can use their checked local footprints.
+Named effect sets (`effects Name = calls(F) | ... canceled by calls(Wrapper);`),
 negative prohibitions (`!reads(...)`, `!writes(...)`, `!calls(...)`, `!EffectSet`),
 and local confinement blocks (`effects (...) { ... }`) let modules encapsulate
 raw primitives behind vetted wrappers without disabling closed package checks.
@@ -321,12 +326,21 @@ the locked closure. The check replays the generated Gallina in Rocq and reports
 available standalone C11 lowering. Runtime call edges use checked callee
 identities, so calls confined to contracts and inline proofs stay out of the
 runtime graph. Pass `--bundle FILE` to atomically publish the replayed Gallina
-modules and their effect receipt together. The build rechecks the locked
-inputs after replay and before publication. Pass the saved JSON with `--receipt FILE`
+modules and their effect receipt together. The checker rechecks the locked
+inputs after replay before returning a receipt, verifying a saved receipt or
+publishing a bundle. Pass the saved JSON with `--receipt FILE`
 to recheck it against the current closure. A stale lock, a receipt from a
 different lock, or a changed correspondence refuses. Use `--no-rocq` to generate
 or recheck a development receipt that records the skipped replay. Bundle
 publication requires Rocq replay.
+
+With no package arguments, `check-release-effects` runs the qualification
+cases. It checks every public runtime effect bound in the full copy service
+and the footprint inferred for a helper that forwards a call to the service
+from a separate locked package. Running the qualifier with `--no-rocq`
+still prints the development evidence and exits with status 1 because
+qualification requires kernel replay.
+[Copy-service effect evidence](../assurance/completion-log.md#q25ey-bind-mandatory-release-effects-to-checked-frontend-evidence)
 
 ### Public API evolution
 

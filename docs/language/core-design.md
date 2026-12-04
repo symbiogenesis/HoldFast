@@ -411,6 +411,15 @@ Record semantic inputs, not filenames alone; conservatively invalidate the compo
 
 The generation-tracked [diagnostic session](../../tools/toolchain/diagnostic_session.py) (`qualify_diagnostic_session`) qualifies this contract across the checked [release fixture](../../examples/first_slice.hf) baseline and its mutated copy-guard/live-slice, early-exit `PreparationOpen`/`out`-parameter cleanup, and post-match `Ready` view parent-mutation refusals, typed holes (`unresolved` to `discharged`), budget-exhausted residuals (`pending-budget-exhausted`, never cached, repaired by budget or explicit lemma), immediate `stale-withdrawn` invalidation with dropped late worker replies, search-off Rocq 9.3.0 + `rocqchk` certificate replay, and opaque-provider witness reuse and invalidation ([diagnostic session controls](../../tools/tests/test_holdfast_diagnostic_session.py)). The [playground worker](../../tools/toolchain/playground_worker.py) and [playground server](../../tools/toolchain/playground.py) expose bounded `loanConflict` spans and exit obligations alongside strict `sourceHash` and compiler-generation checks on compile refusals.
 
+Run `holdfast-parser diagnose-session --qualify-extensions` to replay the
+selected grade, cell and effect diagnostics. The source checks identify the
+unsatisfied obligation and its authored location. A cell conflict shows the
+shared grant and remaining use, and a forbidden effect reports its call
+path. A concrete refutation, a symbolic obligation and an exhausted search
+each carry their own result. Use `--synchronous-controls` with a source path
+to apply the first-release control restrictions.
+[Extension diagnostic evidence](../assurance/completion-log.md#q25bn-qualify-diagnostics-for-the-added-extension-rules)
+
 <a id="proof-obligations-and-proposed-work-packages"></a>
 
 ## Proof obligations

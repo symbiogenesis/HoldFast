@@ -81,15 +81,19 @@ def _omitted_export_bound_refused() -> None:
             source_path.write_bytes(source.encode("utf-8") + b"\n")
             return axioms
 
-        with (
-            patch.object(release_effects, "_replay_closure_in_rocq", side_effect=replay_then_edit),
-            raises(ValueError) as edited,
-        ):
-            release_effects.check_locked_release_effects(
-                ROOT, workspace, lock, lower_modules=False, bundle_path=bundle,
-            )
-        ensure("stale package lock: inputs for pkg@v1 changed" in str(edited.exception), str(edited.exception))
-        ensure(bundle.read_bytes() == retained, "a stale input replaced the replayed bundle")
+        receipt_path = workspace / "receipt.json"
+        receipt_path.write_text(json.dumps(receipt), encoding="utf-8")
+        for bundle_output, saved_receipt in ((None, None), (None, receipt_path), (bundle, None)):
+            source_path.write_bytes(source.encode("utf-8"))
+            with (
+                patch.object(release_effects, "_replay_closure_in_rocq", side_effect=replay_then_edit),
+                raises(ValueError) as edited,
+            ):
+                release_effects.check_locked_release_effects(
+                    ROOT, workspace, lock, lower_modules=False, receipt_path=saved_receipt, bundle_path=bundle_output,
+                )
+            ensure("stale package lock: inputs for pkg@v1 changed" in str(edited.exception), str(edited.exception))
+            ensure(bundle.read_bytes() == retained, "a stale input replaced the replayed bundle")
 
         source_path.write_text(source.replace(" effects reads(x)", ""), encoding="utf-8", newline="\n")
         packages.lock_package(ROOT, workspace, "pkg", "v1", lock)

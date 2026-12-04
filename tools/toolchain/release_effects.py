@@ -4,7 +4,7 @@
 Contract owners:
 - [Package effect contracts](../../docs/language/first-release.md#package-effect-contracts)
 - [Public API evolution](../../docs/language/first-release.md#public-api-evolution)
-- [Q25em](../../PLAN.md#q25em)
+- [Package effect evidence](../../docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages)
 """
 
 from __future__ import annotations
@@ -571,8 +571,8 @@ def check_locked_release_effects(
             raise ValueError("stale release effect receipt: package lock digest changed")
         if canonical_bytes(retained) != canonical_bytes(receipt):
             raise ValueError("release effect receipt does not match the checked correspondence")
+    current_inputs = packages.recheck_locked_inputs(root, workspace, lock_path, raw_lock)
     if bundle_path is not None:
-        current_inputs = packages.recheck_locked_inputs(root, workspace, lock_path, raw_lock)
         protected = closure.files | current_inputs | {lock_path.resolve()}
         if receipt_path is not None:
             protected.add(receipt_path.resolve())

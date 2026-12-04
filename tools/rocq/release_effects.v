@@ -7,7 +7,7 @@ Import ListNotations.
    preservation, write-and-restore refusal, mandatory export bounds, and
    alias-invariant call identities for Q25em.
    Contract owners: [Package effect contracts](../../docs/language/first-release.md#package-effect-contracts)
-   and [Q25em](../../PLAN.md#q25em). *)
+   and [package effect evidence](../../docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages). *)
 Module ReleaseEffects.
 
 (* ================================================================= *)
