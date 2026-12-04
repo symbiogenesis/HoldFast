@@ -45,7 +45,7 @@ def _refused(action: Callable[[], object], fragment: str = "") -> None:
 
 
 def _retains_outputs_and_repeats() -> None:
-    with _worker_sandbox() as (root, path, record, _base, archive), patch.object(
+    with _worker_sandbox() as (root, path, _record, _base, archive), patch.object(
         retire, "_guest", return_value={"retained": []}
     ):
         (path / "README.md").write_text("integrated worker contribution\n", encoding="utf-8")
