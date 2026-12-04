@@ -546,8 +546,8 @@ def _classify_return_expr(expr: AstNode) -> tuple[str, str, ReturnedView | None]
             case ("call", ("member", "dst", "Slice"), 4 as offset, "payloadLen" as length):
                 return "Ok", "ValidatedPacket", {
                     "origin": origin,
-                    "offset": offset,
-                    "length_binding": length,
+                    "offset": cast("int", offset),
+                    "length_binding": cast("str", length),
                     "read_only": True,
                     "slice_span": cast("list[int]", slice_call["span"]),
                     "read_only_span": cast("list[int]", view_arg["span"]),
