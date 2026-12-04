@@ -113,6 +113,7 @@ carry no completed hours.
 | Q25fp | I | 48 | 32–64 | n/a | n/a |
 | Q25fe | X | 96 | 48–144 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
+| Q25bn | X | 40 | 22–58 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -3997,9 +3998,13 @@ boundary where a published footprint is required.
 The release effect qualifier locks the full copy-service source with an
 importing package and checks the read and write bounds of all 13 public
 runtime functions. The importing caller uses the published contract of
-`Take` with the service implementation opaque. The receipt binds the lock,
-source, parsed syntax and replayed Gallina. Editing a locked input during
-replay refuses both a new receipt and verification of a saved receipt.
+`Take` with the service implementation opaque. Rocq checks that substituting
+the caller's reordered arguments yields equivalent footprints for its inferred
+helper and its explicitly bounded export. Dropping the buffer write from the
+export refuses the call. Ten lowered statement calls agree with the checked
+frontend. The receipt binds the lock, source, parsed syntax and replayed
+Gallina. Editing a locked input during replay refuses both a new receipt and
+verification of a saved receipt.
 [Copy service](../../examples/copy_service.hf) ·
 [Effect qualification](../../tools/toolchain/release_effects.py) ·
 [Release effect controls](../../tools/tests/test_holdfast_release_effects.py)
@@ -6748,6 +6753,22 @@ all 4 fault-injection controls (`exhaustion_mutates_cursor`,
 `ended_alloc_shrinks_backing`). Real device DMA binding (`Q25ej`) and CHERI
 target admission (`Q25am`–`Q25aq`) remain open (`production_admission: false`).
 [Arena trial controls](../../tools/tests/test_holdfast_arena_systems_trial.py)
+
+<a id="q25bn-qualify-diagnostics-for-the-added-extension-rules"></a>
+
+## Q25bn · Qualify diagnostics for the added extension rules
+
+The source diagnostic qualifier replays an authored module in Rocq and checks
+individual edits against their expected obligations. An exact allowance of
+one fails at demand two. A shared-cell conflict identifies the grant, the
+write and the next use. The effect trace identifies the forwarding call and
+the forbidden operation. A concrete false assertion, an open symbolic goal
+and an exhausted search each receive distinct verdicts. An async declaration
+reports the selected profile restriction or the frontend's support boundary.
+Editing the source withdraws the old evidence, and a late success cannot
+replace the current result. The repaired source replays in Rocq.
+[Source fixture](../../tools/tests/fixtures/extension-diagnostics.hf) ·
+[Reviewed diagnostic predicate](../extensions/full-language-review.md#reviewed-implementation-pricing)
 
 <a id="q25dd-define-and-admit-the-native-compiler-interpretations"></a>
 

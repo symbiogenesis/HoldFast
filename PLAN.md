@@ -507,11 +507,6 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 - [ ] **Q25bm · Prove correspondence for the selected extension combination** · 48 h, range 26–70 · X
   - **Owner:** `extension-correspondence`. **Start:** Selected graded/handler/cell frontend rows and their interpretation laws. **Check:** Complete the reviewed extension SourcePackage row across source binding, insertion, erasure and combined terms; no generated term is accepted solely because it kernel-checks.
 
-<a id="q25bn"></a>
-
-- [ ] **Q25bn · Qualify diagnostics for the added extension rules** · 40 h, range 22–58 · X
-  - **Owner:** `extension-diagnostics`. **Start:** Selected extension derivations and core-diagnostics. **Check:** Complete the reviewed additional-diagnostics row with exact source goals, authority/effect traces and freshness after changes. Wider editor projection remains separately budgeted.
-
 <a id="q25bp"></a>
 
 - [ ] **Q25bp · Qualify mixed-assurance linking and closure declarations** · 40 h, range 24–56 · I
