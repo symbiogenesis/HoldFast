@@ -6,7 +6,7 @@ public definition Seq<byte> AcceptedBytes(Seq<byte> accepted, in Span<byte> chun
     => accepted.Append(chunk.Model);
 
 public byte Update(byte state, in Span<byte> chunk)
-    effects reads(chunk)
+    ~> reads(chunk)
     requires chunk.CanRead
 {
     proof

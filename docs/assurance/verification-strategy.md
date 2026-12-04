@@ -731,7 +731,7 @@ public record PacketView<region 'source>(
     invariant PacketFormat.Encodes(Header, Payload.Model);
 
 public Result<PacketView<'input>, ParseError> ParsePrefix(in Span<byte> input)
-    effects reads(input)
+    ~> reads(input)
     ensures result.Model == PacketFormat.ParsePrefix(input.Model);
 ```
 
@@ -759,7 +759,7 @@ Restoration is inferred from control flow, and the author writes neither a callb
 ```hf
 public Unit SetFirst<ghost Nat count>(ref Span<byte, count> target, byte value)
     requires target.Length > 0
-    effects writes(target)
+    ~> writes(target)
     ensures target.Model == old(target.Model).Update(0, value)
 {
     let ref byte first = ref target[0usize];
@@ -776,7 +776,7 @@ predicate and `final(slot)` denotes the value the caller leaves in the slot.
 ```hf
 public Result<ref<'table> Value, TableFull> FindOrInsert<ghost Nat capacity>(
     ref Table<Key, Value, capacity> table, Key key)
-    effects writes(table)
+    ~> writes(table)
     ensures result is Ok(slot) ==> slot == old(table.Model).GetOr(key, Value.Default)
     restores result is Ok(slot) ==> table.Model == old(table.Model).Set(key, final(slot))
     ensures result is Err(_) ==> table.Model == old(table.Model) && table.Model.Count == capacity
@@ -829,7 +829,7 @@ An initialization operation returns a different state rather than letting a call
 ```hf
 public Buffer<byte, count, Initialized> Initialize<ghost Nat count>(
     owned Buffer<byte, count, Uninitialized> storage, byte value)
-    effects writes(storage)
+    ~> writes(storage)
     ensures result.Model.All(x => x == value);
 ```
 
@@ -854,7 +854,7 @@ public record BoundedBuffer<T, ghost Nat capacity>
 
     public Unit RelocatePrefixInto(ref BoundedBuffer<T, capacity> destination)
         requires destination.length == 0usize
-        effects writes(this, destination)
+        ~> writes(this, destination)
         ensures this.length == 0usize
         ensures destination.Model == old(this.Model)
     {
@@ -886,7 +886,7 @@ public union PublishResult<ghost Identity id>
 public PublishResult<id> TryPublish<ghost Identity id>(
     ref PublicationSlot<id> slot,
     tracked PublishPermit<id, Populated> permit)
-    effects writes(slot)
+    ~> writes(slot)
     ensures PublicationProtocol.Step(old(slot.Model), slot.Model, result.Model);
 ```
 
@@ -911,7 +911,7 @@ public Unit MapInto<ghost Nat count, captures C>(
     ref Span<byte, count> output,
     in Fn(byte) -> byte captures C transform @ NatExact(count))
     requires Disjoint(output, C)
-    effects reads(input, C), writes(output)
+    ~> reads(input, C), writes(output)
     ensures output.Model == input.Model.Map(transform.Model)
     ensures CallCount(trace, transform) == count;
 ```
@@ -920,7 +920,7 @@ public Unit MapInto<ghost Nat count, captures C>(
 
 `@ NatExact(count)` enforces exact typing-level demand equality (`NatBound` relaxes to `<=`; idempotent presence `1 + 1 = 1` ignores cardinality). Use grades are not trace laws, termination, or call order—`CallCount` separately bounds erased source-trace invocations (neither counts inlined machine calls), and contents postconditions prove elementwise semantics.
 
-`ghost Nat count` has zero computation use and inferred type use (avoiding [Gerty's](#reading-the-graded-type-claims) `(.0, .2)` syntax); `grade q : NatExact` specializes alongside representation (unspecialized representations need separate proofs). Use counts, capability permissions, and security labels (`effects calls(endpoint)`, `requires Public(index)`) stay distinct, with information flow tracking control and data dependence.
+`ghost Nat count` has zero computation use and inferred type use (avoiding [Gerty's](#reading-the-graded-type-claims) `(.0, .2)` syntax); `grade q : NatExact` specializes alongside representation (unspecialized representations need separate proofs). Use counts, capability permissions, and security labels (`~> calls(endpoint)`, `requires Public(index)`) stay distinct, with information flow tracking control and data dependence.
 
 #### Handlers With Accountable Continuations
 
@@ -933,10 +933,10 @@ public effect Choose
 }
 
 public usize BestScore<captures C, ghost SearchBudget budget>(
-    in Fn() -> usize captures C effects(Choose) body)
+    in Fn() -> usize captures C ~> Choose body)
     requires Duplicable(C)       // a second resumption copies everything the continuation retains
     requires Search.ExpansionFits(body.Model, budget)
-    effects reads(C)
+    ~> reads(C)
     ensures Search.Work(trace) <= budget.Work
     ensures Search.PeakFrames(trace) <= budget.Frames
 {
@@ -952,7 +952,7 @@ Inside a caller:
 
 ```hf
 let header = packet.Header;                              // a value copy, so duplicable
-let Fn() -> usize effects(Choose) score = () => Score(header, Choose());
+let Fn() -> usize ~> Choose score = () => Score(header, Choose());
 let best = BestScore(in score);
 ```
 
@@ -996,7 +996,7 @@ let checked = handle (Validate(ref packet))
 };
 ```
 
-`dispose` ends captured loans (e.g., on `packet`), erases must-erase contents, and eliminates mandatory verdicts (unlike affine drop). `Choose()` in `BestScore`'s closure uses its `effects(Choose)` parameter capability bound by `BestScore`'s handler, while caller-captured capabilities bypass `BestScore` unexecuted. `handle shallow` does not reinstall itself and resumes `k` only inside a same-signature `rehandle` (whose return clause receives the raw result). Nesting, forwarding, and resumptions bound at specialization; capture requires reserved capacity or a `CapacityExhausted` branch; handlers lower to bounded control flow without unwinding under [handler rules](../extensions/handlers-async.md#handler-lookup-capture-and-return).
+`dispose` ends captured loans (e.g., on `packet`), erases must-erase contents, and eliminates mandatory verdicts (unlike affine drop). `Choose()` in `BestScore`'s closure uses its `~> Choose` parameter capability bound by `BestScore`'s handler, while caller-captured capabilities bypass `BestScore` unexecuted. `handle shallow` does not reinstall itself and resumes `k` only inside a same-signature `rehandle` (whose return clause receives the raw result). Nesting, forwarding, and resumptions bound at specialization; capture requires reserved capacity or a `CapacityExhausted` branch; handlers lower to bounded control flow without unwinding under [handler rules](../extensions/handlers-async.md#handler-lookup-capture-and-return).
 
 #### Structured Tasks, Cancellation and Cells
 
@@ -1013,10 +1013,10 @@ public async Delivery<n> Accept<ghost Nat n>(
     owned Packet<n> packet,
     in CountCell counter,
     tracked AddOnce<counter, n> allowance)
-    effects reads(packet), calls(Forward, counter.Add, counter.Retire)
+    ~> reads(packet), calls(Forward, counter.Add, counter.Retire)
 {
     let header = packet.Header;
-    let Fn() -> usize effects(Choose) score = () => Score(header, Choose());
+    let Fn() -> usize ~> Choose score = () => Score(header, Choose());
     let best = BestScore(in score);
     await Forward(in packet, best);                                    // a checkpoint even when already complete
     let receipt = commit counter.Add(move allowance, packet.Length);   // last checkpoint, then one AMOADD

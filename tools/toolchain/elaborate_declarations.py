@@ -2944,13 +2944,13 @@ class _DeclarationsMixin:
     ) -> tuple[str, _Term]:
         path = self._dotted_member_path(eff_val)
         if path is None:
-            raise self.fail("type", "effects calls(...) target must be an identifier", eff_val)
+            raise self.fail("type", "calls(...) target must be an identifier", eff_val)
         binding = environment.get(path)
         if binding is None and path.split(".", 1)[0] not in environment:
             binding = self.globals.get(path)
         if binding is not None:
             if self.whnf(binding.type).kind != "pi":
-                raise self.fail("type", f"effects calls('{path}') target is not a callable", eff_val)
+                raise self.fail("type", f"calls('{path}') target is not a callable", eff_val)
             return path, binding.term
         if eff_val["kind"] == "member":
             recv_node = self._unwrap_group(self.node(eff_val["value"]))
@@ -2973,7 +2973,7 @@ class _DeclarationsMixin:
                     field_value = self._project_member(field_value, field, eff_val, environment)
                 if self.whnf(field_value.type).kind == "pi" and self._effect_field_path(field_value.term) is not None:
                     return path, field_value.term
-        raise self.fail("name", f"unknown callable '{path}' in effects calls(...)", eff_val)
+        raise self.fail("name", f"unknown callable '{path}' in calls(...)", eff_val)
 
     def _resolve_effect_set_expr(
         self: _Elaborator, expr: Node, environment: dict[str, _Binding], *, label: str | None = None,
@@ -3001,13 +3001,13 @@ class _DeclarationsMixin:
                 )
             eff_args = self.nodes(node["arguments"])
             if not eff_args:
-                raise self.fail("type", "effects calls(...) requires at least one target", node)
+                raise self.fail("type", "calls(...) requires at least one target", node)
             targets: list[_Term] = []
             paths: list[str] = []
             for eff_arg in eff_args:
                 self.node(eff_arg, "argument")
                 if eff_arg["label"] is not None:
-                    raise self.fail("name", "effects calls(...) does not accept labeled arguments", eff_arg)
+                    raise self.fail("name", "calls(...) does not accept labeled arguments", eff_arg)
                 target_path, target_term = self._resolve_effect_callable(
                     self._unwrap_group(self.node(eff_arg["value"])), environment,
                 )
@@ -3103,25 +3103,25 @@ class _DeclarationsMixin:
                 raise self.fail("type", f"unsupported effect clause item '{eff_name}'", eff_item)
             eff_args = self.nodes(eff_item["arguments"])
             if not eff_args:
-                raise self.fail("type", f"effects {eff_name}(...) requires at least one target", eff_item)
+                raise self.fail("type", f"{eff_name}(...) requires at least one target", eff_item)
             if not negated:
                 has_positive = True
             for eff_arg in eff_args:
                 self.node(eff_arg, "argument")
                 if eff_arg["label"] is not None:
-                    raise self.fail("name", f"effects {eff_name}(...) does not accept labeled arguments", eff_arg)
+                    raise self.fail("name", f"{eff_name}(...) does not accept labeled arguments", eff_arg)
                 eff_val = self._unwrap_group(self.node(eff_arg["value"]))
                 if eff_name in {"reads", "writes"}:
                     if eff_val["kind"] != "name":
-                        raise self.fail("type", f"effects {eff_name}(...) target must be an identifier", eff_val)
+                        raise self.fail("type", f"{eff_name}(...) target must be an identifier", eff_val)
                     t_ident = self.name(eff_val["name"])
                     if t_ident not in environment:
-                        raise self.fail("name", f"unknown parameter '{t_ident}' in effects {eff_name}(...)", eff_val)
+                        raise self.fail("name", f"unknown parameter '{t_ident}' in {eff_name}(...)", eff_val)
                     if eff_name == "reads":
                         if t_ident in self.out_param_names:
                             raise self.fail(
                                 "type",
-                                f"effects reads('{t_ident}') cannot name an uninitialized 'out' parameter",
+                                f"reads('{t_ident}') cannot name an uninitialized 'out' parameter",
                                 eff_val,
                             )
                         (forbid_reads if negated else declared_reads).add(t_ident)
@@ -3129,7 +3129,7 @@ class _DeclarationsMixin:
                         if t_ident not in write_targets:
                             raise self.fail(
                                 "type",
-                                f"effects writes('{t_ident}') requires a mutable local, 'ref', or 'out' target",
+                                f"writes('{t_ident}') requires a mutable local, 'ref', or 'out' target",
                                 eff_val,
                             )
                         (forbid_writes if negated else declared_writes).add(t_ident)
@@ -3371,13 +3371,13 @@ class _DeclarationsMixin:
     ) -> tuple[set[str], set[str]]:
         reads, writes = self._memory_footprint(parameters, ref_param_names, body_node, body_term, self_var=self_var)
         if violated := writes & forbid_writes:
-            raise self.fail("type", f"callable mutates parameter '{min(violated)}' forbidden by effects !writes(...)", eff_clause)
+            raise self.fail("type", f"callable mutates parameter '{min(violated)}' forbidden by !writes(...)", eff_clause)
         if violated := reads & forbid_reads:
-            raise self.fail("type", f"callable reads parameter '{min(violated)}' forbidden by effects !reads(...)", eff_clause)
+            raise self.fail("type", f"callable reads parameter '{min(violated)}' forbidden by !reads(...)", eff_clause)
         if missing := writes - declared_writes:
-            raise self.fail("type", f"callable mutates parameter '{min(missing)}' not declared in effects writes(...)", eff_clause)
+            raise self.fail("type", f"callable mutates parameter '{min(missing)}' not declared in ~> writes(...)", eff_clause)
         if missing := reads - declared_reads - declared_writes:
-            raise self.fail("type", f"callable reads parameter '{min(missing)}' not declared in effects reads(...) or writes(...)", eff_clause)
+            raise self.fail("type", f"callable reads parameter '{min(missing)}' not declared in ~> reads(...) or writes(...)", eff_clause)
         if lint_public is not None:
             lint_unused_effects(self, eff_clause, body_node, reads, writes, public=lint_public)
         return reads, writes

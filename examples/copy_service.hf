@@ -36,7 +36,7 @@ public record RingHeader(
     u32 Consumed);
 
 public u32 RingOccupancy(u32 produced, u32 consumed)
-    effects none
+    ~> none
     ensures result <= 255u32
 {
     let raw = (produced.WrappingSub(consumed)) & 0xFFu32;
@@ -47,14 +47,14 @@ public u32 RingOccupancy(u32 produced, u32 consumed)
 }
 
 public bool ViewValid(u32 produced, u32 consumed)
-    effects none
+    ~> none
     ensures result == (RingOccupancy(produced, consumed) <= CAPACITY)
 {
     return RingOccupancy(produced, consumed) <= CAPACITY;
 }
 
 public u32 SlotIndex(u32 index)
-    effects none
+    ~> none
     ensures result < CAPACITY
 {
     let raw = index & 63u32;
@@ -73,7 +73,7 @@ public definition usize SpecPayloadLimit(u32 op) =>
     else 0usize;
 
 public usize PayloadLimit(u32 op)
-    effects none
+    ~> none
     ensures result <= MAX_PAYLOAD
     ensures result == SpecPayloadLimit(op)
 {
@@ -107,7 +107,7 @@ public definition bool SpecCanTransitionSlot(SlotState current, SlotState next, 
     };
 
 public bool CanTransitionSlot(SlotState current, SlotState next, u32 readers)
-    effects none
+    ~> none
     ensures result == SpecCanTransitionSlot(current, next, readers)
 {
     match (current)
@@ -122,7 +122,7 @@ public bool CanTransitionSlot(SlotState current, SlotState next, u32 readers)
 }
 
 public SlotState StepSlotTransition(SlotState current, SlotState next, u32 readers)
-    effects none
+    ~> none
 {
     if (CanTransitionSlot(current, next, readers)) {
         return next;
@@ -131,7 +131,6 @@ public SlotState StepSlotTransition(SlotState current, SlotState next, u32 reade
 }
 
 private byte SlotStateCode(SlotState state)
-    effects none
 {
     match (state)
     {
@@ -145,7 +144,6 @@ private byte SlotStateCode(SlotState state)
 }
 
 private SlotState DecodeSlotState(byte code)
-    effects none
 {
     if (code == 1u8) { return Writing; }
     if (code == 2u8) { return Submitted; }
@@ -156,7 +154,6 @@ private SlotState DecodeSlotState(byte code)
 }
 
 private byte LowByte(u32 v)
-    effects none
 {
     match (u8.TryFrom(v & 0xFFu32))
     {
@@ -166,7 +163,6 @@ private byte LowByte(u32 v)
 }
 
 private Unit WriteU32(ref Span<byte> buf, usize off, u32 v)
-    effects writes(buf)
     requires buf.CanRead && buf.CanWrite
     requires off <= 1024usize && off + 4usize <= buf.Length
 {
@@ -179,7 +175,6 @@ private Unit WriteU32(ref Span<byte> buf, usize off, u32 v)
 }
 
 private u32 ReadU32(in Span<byte> buf, usize off)
-    effects reads(buf)
     requires buf.CanRead
     requires off <= 1024usize && off + 4usize <= buf.Length
 {
@@ -192,7 +187,6 @@ private u32 ReadU32(in Span<byte> buf, usize off)
 }
 
 private u32 UsizeToU32(usize v)
-    effects none
 {
     match (u32.TryFrom(v))
     {
@@ -202,7 +196,6 @@ private u32 UsizeToU32(usize v)
 }
 
 private Unit WriteSlotStateBytes(ref Span<byte> meta, usize metaOff, byte stateCode, byte readers)
-    effects writes(meta)
     requires meta.CanRead && meta.CanWrite
     requires metaOff <= 1008usize && metaOff + META_STRIDE <= meta.Length
 {
@@ -213,7 +206,7 @@ private Unit WriteSlotStateBytes(ref Span<byte> meta, usize metaOff, byte stateC
 }
 
 public bool InitGeneration(ref RingHeader ring, u32 generation)
-    effects writes(ring)
+    ~> writes(ring)
     ensures (generation == 0u32) ==> (!result && ring == old(ring))
     ensures result ==> (ring.Generation == generation
         && ring.Produced == old(ring.Produced) && ring.Consumed == old(ring.Consumed))
@@ -230,7 +223,7 @@ public bool InitGeneration(ref RingHeader ring, u32 generation)
 }
 
 public bool HasLiveRequestId(in RingHeader ring, in Span<byte> meta, u32 requestId)
-    effects reads(ring, meta)
+    ~> reads(ring, meta)
     requires meta.CanRead && meta.Length >= META_BYTES
 {
     let occ = RingOccupancy(ring.Produced, ring.Consumed);
@@ -265,7 +258,7 @@ public bool CanSubmit(
     u32 op,
     usize extent,
     usize length)
-    effects reads(ring, meta)
+    ~> reads(ring, meta)
     requires meta.CanRead && meta.Length >= META_BYTES
 {
     if (ring.Generation == 0u32 || generation != ring.Generation) {
@@ -308,7 +301,7 @@ public bool Submit(
     usize extent,
     usize length,
     ref u32 signal)
-    effects reads(src), writes(ring, meta, staging, signal)
+    ~> reads(src), writes(ring, meta, staging, signal)
 {
     if (!meta.CanRead || !meta.CanWrite || meta.Length < META_BYTES
         || !staging.CanRead || !staging.CanWrite || staging.Length < STAGING_BYTES
@@ -353,7 +346,7 @@ public bool Submit(
 }
 
 public bool CanTake(in RingHeader ring, in Span<byte> meta, usize capacity)
-    effects reads(ring, meta)
+    ~> reads(ring, meta)
     requires meta.CanRead && meta.Length >= META_BYTES
 {
     let occ = RingOccupancy(ring.Produced, ring.Consumed);
@@ -381,7 +374,7 @@ public Unit CopyStagedPrefix(
     in Span<byte> staging,
     usize stageOff,
     usize count)
-    effects reads(staging), writes(dst)
+    ~> reads(staging), writes(dst)
     requires dst.CanRead && dst.CanWrite && staging.CanRead
     requires dst.Disjoint(staging)
     requires stageOff <= 258048usize && count <= MAX_PAYLOAD
@@ -404,7 +397,7 @@ public bool Take(
     usize capacity,
     ref usize outLength,
     ref u32 outRequestId)
-    effects reads(staging), writes(ring, meta, dst, outLength, outRequestId)
+    ~> reads(staging), writes(ring, meta, dst, outLength, outRequestId)
 {
     if (!meta.CanRead || !meta.CanWrite || meta.Length < META_BYTES
         || !staging.CanRead || staging.Length < STAGING_BYTES

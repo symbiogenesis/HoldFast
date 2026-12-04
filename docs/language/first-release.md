@@ -263,8 +263,8 @@ invalidates the reachable component closure conservatively.
 ### Package effect contracts
 
 File-private functions, package-internal functions and private record methods
-can omit `effects`. The checker collects reads and writes on caller-visible
-places and composes the closed footprints of the functions and methods the
+can omit `~>` and infer their effect bounds. The checker collects reads and
+writes on caller-visible places and composes the closed footprints of the functions and methods the
 body invokes. At each call it maps the receiver and parameters to the actual
 places. A write counts even if the helper restores the original value. A
 sibling module can use the inferred footprint of an `internal` function in
@@ -284,9 +284,7 @@ share one authored bound.
 ```hf
 private u32 Apply(Fn(u32 value) -> u32 action, u32 x) => action(x);
 private u32 Forward(u32 x, Fn(u32 value) -> u32 f) => Apply(f, x);
-public u32 Run(Fn(u32 value) -> u32 visit, u32 x)
-    effects calls(visit)
-    => Forward(x, visit);
+public u32 Run(Fn(u32 value) -> u32 visit, u32 x) ~> calls(visit) => Forward(x, visit);
 ```
 
 A structurally recursive helper can infer its footprint when self-calls
@@ -296,11 +294,28 @@ callbacks, or occurs inside a local confinement block, needs a declared bound
 that covers the recursive call at its actual arguments. Invoking a returned
 callable requires a checked footprint for that invocation.
 
-Each exported runtime callable declares its closed bound, including
-`effects none` for an empty bound. Within the package, the checker composes
-inferred and explicit footprints and verifies each export against its published
-bound. The release checker currently refuses runtime methods implementing
-an exported interface, because the frontend cannot publish their bounds
+Each exported runtime callable publishes a closed bound. A free function
+declares its own, including `~> none` for an empty bound. A record can supply
+a shared default for its runtime methods. After the record's name and fields,
+write `~> none`, a named effect set, `~> reads(this)`, or `~> writes(this)`.
+A method's own clause overrides the default. The checker verifies each body
+against its applicable bound. An inherited receiver write requires the same
+mutable receiver view as an explicit write.
+
+```hf
+public record Counter(u32 Value) ~> reads(this)
+{
+    public u32 Peek() => Value;
+    public bool IsZero() => Value == 0u32;
+    public u32 Limit() ~> none => 100u32;
+}
+```
+
+Here `Peek` and `IsZero` share the receiver read. `Limit` publishes an empty
+bound. An exported method publishes the full inherited bound. For a private
+method, the checker enforces the default and infers the narrower footprint of
+the body for its callers. The release checker currently refuses runtime methods
+implementing an exported interface, because the frontend cannot publish their bounds
 across packages. A private spelling on the instance or method still allows
 dispatch through the exported interface. Helpers implementing private
 interfaces can use their checked local footprints.

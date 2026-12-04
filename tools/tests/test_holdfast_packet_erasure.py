@@ -110,7 +110,7 @@ public u8 AfterRead(ref u8 slot) effects writes(slot) {
                    and diagnostic in str(failure.exception), f"wrong phase refusal: {failure.exception}")
         with raises(HoldFastError, msg="executable read escaped its declared effects") as failure:
             check(readonly.replace(b"return 0u8;", b"return Read(in slot);"))
-        ensure("not declared in effects reads" in str(failure.exception), f"wrong runtime refusal: {failure.exception}")
+        ensure("not declared in ~> reads" in str(failure.exception), f"wrong runtime refusal: {failure.exception}")
         use_name = b"""public Nat Reuse(ref Nat slot, Nat n) {
     proof { let inner = ref slot; assert inner == slot; }
     match (n) {
