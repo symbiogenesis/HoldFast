@@ -13,17 +13,19 @@ from __future__ import annotations
 import copy
 import json
 from collections.abc import Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Final, cast
 
 from toolchain import elaborate, first_slice, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.borrow_origins import ReturnOrigins
-from toolchain.elaborate_types import CheckedElaboration
+from toolchain.elaborate_types import CheckedElaboration, _parse_numeric_magnitude
 from toolchain.hashing import sha256_bytes
 
 type JsonObject = dict[str, object]
 type AstNode = dict[str, object]
+type PacketExpression = str | int | tuple[PacketExpression, ...]
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 PACKET_AUTHORED_CORE_V: Final = TOOLS_DIR / "rocq" / "packet_authored_core.v"
@@ -69,6 +71,32 @@ _EXPECTED_EXIT_ORDER: Final[tuple[str, ...]] = (
     "ChecksumRejected",
     "ValidatedPacket",
 )
+
+# The [independent packet classifier](../rocq/packet_source_correspondence.v)
+# fixes the predicates and the inputs they consume.
+_EXPECTED_EXIT_PREDICATES: Final[dict[str, PacketExpression]] = {
+    "FramingShort": (
+        "||",
+        ("||", ("<", ("member", "dst", "Length"), 8), ("<", ("member", "pkt", "Length"), 4)),
+        ("!", ("call", ("member", "dst", "Disjoint"), "pkt")),
+    ),
+    "BadMagicOrFlags": ("||", ("!=", "magic", 0x56), ("!=", "flags", 0x01)),
+    "LengthOutOfBounds": (
+        "||",
+        ("||", (">", "payloadLen", 4), (">", ("+", 4, "payloadLen"), ("member", "pkt", "Length"))),
+        (">", ("+", 4, "payloadLen"), ("member", "dst", "Length")),
+    ),
+    "ChecksumRejected": ("!=", "actualChecksum", "expectedChecksum"),
+}
+
+_EXPECTED_PREDICATE_INPUTS: Final[dict[str, PacketExpression]] = {
+    "magic": ("index", "pkt", 0),
+    "rawLen": ("index", "pkt", 1),
+    "expectedChecksum": ("index", "pkt", 2),
+    "flags": ("index", "pkt", 3),
+    "payloadLen": ("call", ("member", "usize", "From"), "rawLen"),
+    "actualChecksum": ("call", "ComputePacketChecksum", ("in", "pkt"), "rawLen", "payloadLen"),
+}
 
 _HELPER_FUNCTIONS: Final[tuple[str, ...]] = (
     "WritePacket8",
@@ -116,6 +144,30 @@ def _node_text(node: object) -> str:
         if isinstance(name := node.get("name"), dict):
             return _node_text(name)
     raise ValueError(f"expected AST name node, got {node!r}")
+
+
+def _expression_shape(value: object) -> PacketExpression:
+    node = _unwrap_group(value)
+    match node.get("kind"):
+        case "name":
+            return _node_text(node)
+        case "nat":
+            return _parse_numeric_magnitude(cast("str", node["value"]))
+        case "unary":
+            return _node_text(node["operator"]), _expression_shape(node["value"])
+        case "binary":
+            return _node_text(node["operator"]), _expression_shape(node["left"]), _expression_shape(node["right"])
+        case "member":
+            return "member", _expression_shape(node["value"]), _node_text(node["name"])
+        case "index":
+            return "index", _expression_shape(node["value"]), _expression_shape(node["index"])
+        case "call":
+            arguments = cast("list[AstNode]", node["arguments"])
+            if any(arg.get("label") is not None for arg in arguments):
+                raise ValueError("packet expression must use positional arguments")
+            return "call", _expression_shape(node["callee"]), *map(_expression_shape, arguments)
+        case _:
+            raise ValueError(f"unsupported packet expression kind {node.get('kind')!r}")
 
 
 def _decl_map(parsed: Mapping[str, object]) -> dict[str, AstNode]:
@@ -411,6 +463,8 @@ def _classify_return_expr(expr: AstNode) -> tuple[str, str, bool]:
         vargs = [_unwrap_group(a) for a in cast("list[object]", inner.get("arguments", []))]
         if len(vargs) != 2:
             raise ValueError(f"ValidatedPacket expected 2 arguments, got {len(vargs)}")
+        if _expression_shape(vargs[0]) != "payloadLen":
+            raise ValueError("ValidatedPacket copied count must be payloadLen")
         view_arg = vargs[1]
         if view_arg.get("kind") == "unary" and _node_text(view_arg.get("operator")) == "in":
             view_arg = _unwrap_group(view_arg.get("value"))
@@ -421,6 +475,8 @@ def _classify_return_expr(expr: AstNode) -> tuple[str, str, bool]:
             raise ValueError(
                 "writable returned view breaks authority: ValidatedPacket.PayloadView must end with .ReadOnly()"
             )
+        if view_arg.get("arguments") != []:
+            raise ValueError("PayloadView.ReadOnly() must have no arguments")
         slice_call = _unwrap_group(view_callee.get("value"))
         if slice_call.get("kind") != "call":
             raise ValueError("PayloadView.ReadOnly() must wrap dst.Slice(...)")
@@ -431,6 +487,8 @@ def _classify_return_expr(expr: AstNode) -> tuple[str, str, bool]:
             or _node_text(_unwrap_group(slice_callee.get("value"))) != "dst"
         ):
             raise ValueError("PayloadView must originate from dst.Slice(...).ReadOnly()")
+        if _expression_shape(slice_call) != ("call", ("member", "dst", "Slice"), 4, "payloadLen"):
+            raise ValueError("PayloadView extent must be dst.Slice(4, payloadLen)")
         return "Ok", "ValidatedPacket", True
     raise ValueError(f"unsupported return expression in PrepareAndValidatePacket: {val!r}")
 
@@ -513,6 +571,7 @@ def _extract_pipeline_and_exits(
     return_paths: list[JsonObject] = []
     scrub_calls: list[JsonObject] = []
     header_indices: set[str] = set()
+    predicate_inputs: set[str] = set()
     copy_seen = False
 
     exit_to_step = {
@@ -533,6 +592,15 @@ def _extract_pipeline_and_exits(
         elif skind == "proof":
             _check_inline_proof_purity(stmt)
             raw_steps.append({"step": "InlineProofBlock", "span": stmt.get("span")})
+        elif skind in {"let", "var"}:
+            name = _node_text(stmt.get("name"))
+            if name in _EXPECTED_PREDICATE_INPUTS:
+                if (
+                    skind != "let" or name in predicate_inputs
+                    or _expression_shape(stmt["value"]) != _EXPECTED_PREDICATE_INPUTS[name]
+                ):
+                    raise ValueError(f"packet predicate input {name} differs from the classifier")
+                predicate_inputs.add(name)
         elif skind == "if":
             then_b = stmt.get("then")
             if not isinstance(then_b, dict):
@@ -544,12 +612,21 @@ def _extract_pipeline_and_exits(
                 step_name = exit_to_step.get(exit_name)
                 if step_name is None:
                     raise ValueError(f"unexpected conditional exit {exit_name!r}")
+                if stmt.get("else") is not None or any(
+                    isinstance(other, dict) and other is not tstmt and other.get("kind") not in _PROOF_STMT_KINDS
+                    for other in cast("list[object]", then_b["statements"])
+                ):
+                    raise ValueError(f"packet predicate for {exit_name} must guard a single runtime return")
+                condition = _unwrap_group(stmt["condition"])
+                if _expression_shape(condition) != _EXPECTED_EXIT_PREDICATES[exit_name]:
+                    raise ValueError(f"packet predicate for {exit_name} differs from the classifier")
                 raw_steps.append({"step": step_name, "span": stmt.get("span")})
                 return_paths.append({
                     "outcome": outcome,
                     "exit": exit_name,
                     "span": tstmt.get("span"),
                     "readonly_view": ro,
+                    "predicate_span": condition.get("span"),
                 })
         elif _is_work_area_scrub(stmt):
             scrub_calls.append({"span": stmt.get("span"), "target": "dst", "offset": 0, "length": 8, "fill": 0})
@@ -579,6 +656,9 @@ def _extract_pipeline_and_exits(
         for item in raw_steps
         if item["step"] not in {"InlineAssert", "InlineProofBlock"}
     ]
+
+    if missing := _EXPECTED_PREDICATE_INPUTS.keys() - predicate_inputs:
+        raise ValueError(f"missing packet predicate inputs: {sorted(missing)}")
 
     if "StepScrubWorkArea" not in erased_steps:
         raise ValueError("missing protocol work-area scrub before protocol error returns")
@@ -1125,6 +1205,30 @@ def _run_negative_controls(
             "diverged lowered C guard site",
         )
     )
+
+    controls = (
+        ("changed_framing_predicate", b"if (dst.Length < 8 ||", b"if (dst.Length < 9 ||", "packet predicate for FramingShort"),
+        ("changed_header_predicate", b"if (magic != 0x56 ||", b"if (magic != 0x57 ||", "packet predicate for BadMagicOrFlags"),
+        ("changed_length_predicate", b"if (payloadLen > 4 ||", b"if (payloadLen > 3 ||", "packet predicate for LengthOutOfBounds"),
+        ("changed_checksum_predicate", b"if (actualChecksum !=", b"if (actualChecksum ==", "packet predicate for ChecksumRejected"),
+        ("changed_payload_input", b"let rawLen = pkt[1];", b"let rawLen = pkt[0];", "packet predicate input rawLen"),
+        ("changed_slice_offset", b"in dst.Slice(4, payloadLen)", b"in dst.Slice(3, payloadLen)", "PayloadView extent"),
+        ("changed_slice_length", b"in dst.Slice(4, payloadLen)", b"in dst.Slice(4, 0)", "PayloadView extent"),
+        ("changed_copied_count", b"Ok(ValidatedPacket(payloadLen,", b"Ok(ValidatedPacket(0,", "copied count"),
+    )
+    declaration = _decl_map(parsed)["PrepareAndValidatePacket"]
+    start, end = cast("list[int]", declaration["span"])
+    with parser.cached_build(root) as compiled:
+        for name, expected, changed, diagnostic in controls:
+            original = source_bytes[start:end]
+            if original.count(expected) != 1:
+                raise ValueError(f"negative control {name!r} needs one editable expression")
+            changed_source = source_bytes[:start] + original.replace(expected, changed, 1) + source_bytes[end:]
+            candidate = parser.parse_source(compiled, changed_source, surface=True)
+            validator = _decl_map(candidate)["PrepareAndValidatePacket"]
+            results.append(_expect_refusal(
+                name, partial(_extract_pipeline_and_exits, validator), (ValueError,), diagnostic,
+            ))
 
     return results
 

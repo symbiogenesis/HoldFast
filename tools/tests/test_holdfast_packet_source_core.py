@@ -68,6 +68,20 @@ def _extract_authored_core_case() -> None:
         f"unexpected exit order: {exits!r}",
     )
     ensure(exits[-1]["readonly_view"] is True, "ValidatedPacket exit must return a read-only view")
+    source = parser.read_source(ROOT / packet_source_core.EXAMPLE_RELPATH)
+    predicates = []
+    for exit_ in exits[:-1]:
+        start, end = cast("list[int]", exit_["predicate_span"])
+        predicates.append(source[start:end].decode("utf-8"))
+    ensure(
+        predicates == [
+            "dst.Length < 8 || pkt.Length < 4 || !dst.Disjoint(pkt)",
+            "magic != 0x56 || flags != 0x01",
+            "payloadLen > 4 || 4 + payloadLen > pkt.Length || 4 + payloadLen > dst.Length",
+            "actualChecksum != expectedChecksum",
+        ],
+        f"unexpected packet predicate spans: {predicates!r}",
+    )
 
     scrubs = cast("list[dict[str, object]]", report["scrub_calls"])
     ensure(len(scrubs) == 1 and scrubs[0]["target"] == "dst", f"unexpected scrub calls: {scrubs!r}")
@@ -152,6 +166,14 @@ def _qualify_packet_source_core_case() -> None:
         "impure_inline_proof_neighbor",
         "stale_source_package_digest",
         "diverged_lowered_c_guard_site",
+        "changed_framing_predicate",
+        "changed_header_predicate",
+        "changed_length_predicate",
+        "changed_checksum_predicate",
+        "changed_payload_input",
+        "changed_slice_offset",
+        "changed_slice_length",
+        "changed_copied_count",
     }
     ensure(
         {cast("str", c["name"]) for c in neg} == expected_controls

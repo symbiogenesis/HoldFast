@@ -664,6 +664,14 @@ execution checks. [Qualification implementation](../../tools/toolchain/first_sli
 | Guest C11 regression | System C11 `-O0`/`-O2` checks all 5 exits and verifies cursor, base, length, tag, permissions before payload reads (refusing input-pointing empty/4-byte cursors and writable views). |
 | Inline proof erasure | [Native regression](../../tools/tests/test_holdfast_packet_erasure.py) adds assertion/proof to checksum, replays module, and verifies identical guest binaries at `-O0`/`-O2` (false assertion fails elaboration). |
 
+`holdfast-parser check-packet-source-core` checks the authored forms of the
+four ordered branch predicates and their local inputs against the independent
+classifier. It reports each condition's byte span and checks that the success
+return uses `payloadLen` for the copied count and the read-only destination
+slice at offset four. The controls change each predicate or the payload length
+binding, count, offset or extent while preserving the result constructors.
+[Packet source checker](../../tools/toolchain/packet_source_core.py)
+
 `python tools/run.py holdfast-parser first-slice-bindings <receipt.json>`
 checks a schema-2 receipt against the checkout and its tools. It regenerates
 Gallina and C, reassembles controls, derives verdicts and error locations from
