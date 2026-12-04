@@ -38,6 +38,9 @@ ARENA_SYSTEMS_THEOREMS: Final[tuple[str, ...]] = (
     "end_alloc_retains_backing",
     "unavailable_device_refuses_submission",
     "refused_submission_preserves_state",
+    "overlapping_device_submission_preserves_state",
+    "successful_device_submission_records_disjoint_extent",
+    "device_grant_lifetime_is_generation_scoped",
     "reset_refused_while_grant_live",
     "reset_requires_quiescence_and_release_gate",
     "late_completion_preserves_reissued_grant",
@@ -51,7 +54,8 @@ _ARENA_EXPECTED_STDOUT: Final[str] = (
     "exh=1 cur_exh=9 "
     "end1_live=1 cur_end1=9 back_end1=9 peak_live=4 peak_back=9 budget=16 "
     "sub_fail=6 sub_misaligned=2 sub_out_of_bounds=2 gen1=1 cancel=1 sub_busy=3 "
-    "reset_ref=3 comp1=0 reset_unquiesced=4 gate=1 gen2=2 late=7 grant2_live=1\n"
+    "reset_ref=3 comp1=0 reset_unquiesced=4 gate=1 gen2=2 late=7 grant2_live=1 "
+    "sub_overlap=8 left_grant=0:8:8 right_grant=9:7:1\n"
 )
 
 _ARENA_ORACLE_C: Final[str] = """\
@@ -63,6 +67,7 @@ _ARENA_ORACLE_C: Final[str] = """\
 #define HF_ARENA_ERR_NO_RELEASE_GATE 5
 #define HF_ARENA_ERR_SUBMIT_FAILED 6
 #define HF_ARENA_ERR_STALE_GEN 7
+#define HF_ARENA_ERR_OVERLAP 8
 
 #define HF_FAULT_NONE 0
 #define HF_FAULT_EXHAUSTION_MUTATES_CURSOR 11
@@ -70,6 +75,7 @@ _ARENA_ORACLE_C: Final[str] = """\
 #define HF_FAULT_LATE_COMPLETION_RELEASES_NEW_GRANT 13
 #define HF_FAULT_ENDED_ALLOC_SHRINKS_BACKING 14
 #define HF_FAULT_REFUSED_SUBMISSION_MUTATES_BACKING 15
+#define HF_FAULT_ACCEPTS_OVERLAPPING_SUBMISSION 16
 
 typedef struct {
     unsigned int offset;
@@ -92,7 +98,7 @@ typedef struct {
     hf_alloc_view_t slots[4];
     unsigned int slot_count;
     unsigned int generation;
-    int device_grant_live;
+    hf_alloc_view_t device_grant;
     int cancelled;
     int release_gate_passed;
 } hf_arena_t;
@@ -127,6 +133,9 @@ typedef struct {
     unsigned int gen2;
     int late_rc;
     int grant2_live;
+    int sub_overlap_rc;
+    hf_alloc_view_t left_grant;
+    hf_alloc_view_t right_grant;
 } hf_arena_obs_t;
 
 static unsigned int hf_align_up_u32(unsigned int cursor, unsigned int align) {
@@ -155,7 +164,7 @@ static void hf_arena_init(hf_arena_t *a) {
     }
     a->slot_count = 0U;
     a->generation = 0U;
-    a->device_grant_live = 0;
+    a->device_grant = (hf_alloc_view_t){0};
     a->cancelled = 0;
     a->release_gate_passed = 0;
 }
@@ -174,7 +183,7 @@ static int hf_arena_alloc(
     if (align == 0U || (align & (align - 1U)) != 0U || align > 8U) {
         return HF_ARENA_ERR_INVALID;
     }
-    if (a->device_grant_live) {
+    if (a->device_grant.live) {
         return HF_ARENA_ERR_GRANT_LIVE;
     }
     if (a->slot_count >= 4U) {
@@ -233,21 +242,24 @@ static unsigned int hf_arena_live_count(const hf_arena_t *a) {
     return n;
 }
 
+static int hf_same_view(const hf_alloc_view_t *actual, const hf_alloc_view_t *saved) {
+    return actual->offset == saved->offset && actual->size == saved->size &&
+           actual->align == saved->align && actual->live == saved->live;
+}
+
 static int hf_arena_state_equal(const hf_arena_t *actual, const hf_arena_t *before) {
     unsigned int i;
     if (actual->capacity != before->capacity || actual->cursor != before->cursor ||
         actual->live_bytes != before->live_bytes || actual->peak_live_bytes != before->peak_live_bytes ||
         actual->peak_backing_bytes != before->peak_backing_bytes ||
         actual->admitted_budget != before->admitted_budget || actual->slot_count != before->slot_count ||
-        actual->generation != before->generation || actual->device_grant_live != before->device_grant_live ||
+        actual->generation != before->generation ||
+        !hf_same_view(&actual->device_grant, &before->device_grant) ||
         actual->cancelled != before->cancelled || actual->release_gate_passed != before->release_gate_passed) {
         return 0;
     }
     for (i = 0U; i < 4U; i++) {
-        const hf_alloc_view_t *slot = &actual->slots[i];
-        const hf_alloc_view_t *saved = &before->slots[i];
-        if (slot->offset != saved->offset || slot->size != saved->size ||
-            slot->align != saved->align || slot->live != saved->live) {
+        if (!hf_same_view(&actual->slots[i], &before->slots[i])) {
             return 0;
         }
     }
@@ -265,7 +277,8 @@ static int hf_arena_submit_device(
     int driver_ready,
     int fault_mode
 ) {
-    if (a->device_grant_live) {
+    unsigned int i;
+    if (a->device_grant.live) {
         return HF_ARENA_ERR_GRANT_LIVE;
     }
     if (!driver_ready) {
@@ -280,15 +293,23 @@ static int hf_arena_submit_device(
     if (req_size > a->capacity || req_offset > a->capacity - req_size) {
         return HF_ARENA_ERR_INVALID;
     }
+    for (i = 0U; i < a->slot_count; i++) {
+        const hf_alloc_view_t *slot = &a->slots[i];
+        if (slot->live && slot->size != 0U &&
+            req_offset < slot->offset + slot->size && slot->offset < req_offset + req_size &&
+            fault_mode != HF_FAULT_ACCEPTS_OVERLAPPING_SUBMISSION) {
+            return HF_ARENA_ERR_OVERLAP;
+        }
+    }
     a->generation += 1U;
-    a->device_grant_live = 1;
+    a->device_grant = (hf_alloc_view_t){req_offset, req_size, req_align, 1};
     a->cancelled = 0;
     a->release_gate_passed = 0;
     return HF_ARENA_OK;
 }
 
 static int hf_arena_cancel_device(hf_arena_t *a) {
-    if (!a->device_grant_live) {
+    if (!a->device_grant.live) {
         return HF_ARENA_ERR_INVALID;
     }
     a->cancelled = 1;
@@ -296,21 +317,21 @@ static int hf_arena_cancel_device(hf_arena_t *a) {
 }
 
 static int hf_arena_complete_device(hf_arena_t *a, unsigned int comp_gen, int fault_mode) {
-    if (!a->device_grant_live) {
+    if (!a->device_grant.live) {
         return HF_ARENA_ERR_INVALID;
     }
     if (comp_gen != a->generation) {
         if (fault_mode == HF_FAULT_LATE_COMPLETION_RELEASES_NEW_GRANT) {
-            a->device_grant_live = 0;
+            a->device_grant.live = 0;
         }
         return HF_ARENA_ERR_STALE_GEN;
     }
-    a->device_grant_live = 0;
+    a->device_grant = (hf_alloc_view_t){0};
     return HF_ARENA_OK;
 }
 
 static int hf_arena_pass_release_gate(hf_arena_t *a) {
-    if (a->device_grant_live) {
+    if (a->device_grant.live) {
         return HF_ARENA_ERR_GRANT_LIVE;
     }
     if (hf_arena_live_count(a) != 0U) {
@@ -322,7 +343,7 @@ static int hf_arena_pass_release_gate(hf_arena_t *a) {
 
 static int hf_arena_try_reset(hf_arena_t *a, int fault_mode) {
     unsigned int i;
-    if (a->device_grant_live) {
+    if (a->device_grant.live) {
         if (fault_mode == HF_FAULT_RESET_WITH_LIVE_GRANT) {
             a->cursor = 0U;
             a->live_bytes = 0U;
@@ -351,6 +372,7 @@ static int hf_arena_try_reset(hf_arena_t *a, int fault_mode) {
 int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
     hf_arena_t a;
     hf_arena_t before;
+    hf_arena_t right_boundary;
     unsigned int s1 = 0U, s2 = 0U, s_bad = 0U;
     unsigned int off1 = 0U, off2 = 0U, off_bad = 999U;
     int rc;
@@ -436,15 +458,31 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
     if (rc != HF_ARENA_ERR_INVALID || !hf_arena_state_equal(&a, &before)) return 108;
     obs->sub_out_of_bounds_rc = rc;
 
-    /* 6. submit_device_ok (gen 1) -> cancel -> try_reset refused */
+    rc = hf_arena_submit_device(&a, 8U, 8U, 8U, 1, fault_mode);
+    if (rc != HF_ARENA_ERR_OVERLAP || !hf_arena_state_equal(&a, &before)) {
+        return HF_FAULT_ACCEPTS_OVERLAPPING_SUBMISSION;
+    }
+    obs->sub_overlap_rc = rc;
+    right_boundary = a;
+    rc = hf_arena_submit_device(&right_boundary, 9U, 7U, 1U, 1, HF_FAULT_NONE);
+    if (rc != HF_ARENA_OK || !right_boundary.device_grant.live ||
+        right_boundary.device_grant.offset != 9U || right_boundary.device_grant.size != 7U ||
+        right_boundary.device_grant.align != 1U) {
+        return 111;
+    }
+    obs->right_grant = right_boundary.device_grant;
+
+    /* 6. Submit the extent immediately before the live allocation, then cancel. */
     rc = hf_arena_submit_device(&a, 0U, 8U, 8U, 1, HF_FAULT_NONE);
-    if (rc != HF_ARENA_OK || a.generation != 1U || !a.device_grant_live) {
+    if (rc != HF_ARENA_OK || a.generation != 1U || !a.device_grant.live ||
+        a.device_grant.offset != 0U || a.device_grant.size != 8U || a.device_grant.align != 8U) {
         return 98;
     }
     obs->gen1 = a.generation;
+    obs->left_grant = a.device_grant;
 
     rc = hf_arena_cancel_device(&a);
-    if (rc != HF_ARENA_OK || !a.cancelled || !a.device_grant_live) {
+    if (rc != HF_ARENA_OK || !a.cancelled || !hf_same_view(&a.device_grant, &obs->left_grant)) {
         return 99;
     }
     obs->cancelled = a.cancelled;
@@ -462,10 +500,11 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
 
     /* 7. complete(gen 1) -> discharge remaining loan -> release_gate -> reset_and_reissue (gen 2) */
     rc = hf_arena_complete_device(&a, 1U, fault_mode);
-    if (rc != HF_ARENA_OK || a.device_grant_live != 0) {
+    if (rc != HF_ARENA_OK || a.device_grant.live || a.device_grant.offset != 0U ||
+        a.device_grant.size != 0U || a.device_grant.align != 0U) {
         return 100;
     }
-    obs->comp1_grant_live = a.device_grant_live;
+    obs->comp1_grant_live = a.device_grant.live;
 
     before = a;
     rc = hf_arena_try_reset(&a, HF_FAULT_NONE);
@@ -492,21 +531,22 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
     }
 
     rc = hf_arena_submit_device(&a, 0U, 8U, 8U, 1, HF_FAULT_NONE);
-    if (rc != HF_ARENA_OK || a.generation != 2U || !a.device_grant_live) {
+    if (rc != HF_ARENA_OK || a.generation != 2U || !hf_same_view(&a.device_grant, &obs->left_grant)) {
         return 105;
     }
     obs->gen2 = a.generation;
 
     /* 8. late_completion(gen 1) ignored -> gen 2 grant stays live */
+    before = a;
     rc = hf_arena_complete_device(&a, 1U, fault_mode);
-    if (!a.device_grant_live || a.generation != 2U) {
+    if (!hf_arena_state_equal(&a, &before)) {
         return HF_FAULT_LATE_COMPLETION_RELEASES_NEW_GRANT;
     }
     if (rc != HF_ARENA_ERR_STALE_GEN) {
         return 106;
     }
     obs->late_rc = rc;
-    obs->grant2_live = a.device_grant_live;
+    obs->grant2_live = a.device_grant.live;
     return 0;
 }
 """
@@ -523,14 +563,17 @@ int main(void) {
         "exh=%d cur_exh=%u "
         "end1_live=%u cur_end1=%u back_end1=%u peak_live=%u peak_back=%u budget=%u "
         "sub_fail=%d sub_misaligned=%d sub_out_of_bounds=%d gen1=%u cancel=%d sub_busy=%d "
-        "reset_ref=%d comp1=%d reset_unquiesced=%d gate=%d gen2=%u late=%d grant2_live=%d\\n",
+        "reset_ref=%d comp1=%d reset_unquiesced=%d gate=%d gen2=%u late=%d grant2_live=%d "
+        "sub_overlap=%d left_grant=%u:%u:%u right_grant=%u:%u:%u\\n",
         obs.off1, obs.cur1, obs.live1, obs.back1,
         obs.off2, obs.cur2, obs.live2, obs.back2,
         obs.exh_rc, obs.cur_exh,
         obs.end1_live, obs.cur_end1, obs.back_end1, obs.peak_live, obs.peak_back, obs.budget,
         obs.sub_fail_rc, obs.sub_misaligned_rc, obs.sub_out_of_bounds_rc, obs.gen1, obs.cancelled, obs.sub_busy_rc,
         obs.reset_ref_rc, obs.comp1_grant_live, obs.reset_unquiesced_rc, obs.gate_passed,
-        obs.gen2, obs.late_rc, obs.grant2_live
+        obs.gen2, obs.late_rc, obs.grant2_live, obs.sub_overlap_rc,
+        obs.left_grant.offset, obs.left_grant.size, obs.left_grant.align,
+        obs.right_grant.offset, obs.right_grant.size, obs.right_grant.align
     );
     return 0;
 }
@@ -553,6 +596,9 @@ int main(void) {
     if (obs.comp1_grant_live != 0 || obs.reset_unquiesced_rc != HF_ARENA_ERR_NOT_QUIESCENT ||
         obs.gate_passed != 1) return 208;
     if (obs.gen2 != 2U || obs.late_rc != HF_ARENA_ERR_STALE_GEN || obs.grant2_live != 1) return 209;
+    if (obs.sub_overlap_rc != HF_ARENA_ERR_OVERLAP ||
+        obs.left_grant.offset != 0U || obs.left_grant.size != 8U || obs.left_grant.align != 8U ||
+        obs.right_grant.offset != 9U || obs.right_grant.size != 7U || obs.right_grant.align != 1U) return 210;
     return 0;
 }
 """
@@ -563,6 +609,7 @@ _ARENA_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
     ("late_completion_releases_new_grant", "HF_FAULT_LATE_COMPLETION_RELEASES_NEW_GRANT", 13),
     ("ended_alloc_shrinks_backing", "HF_FAULT_ENDED_ALLOC_SHRINKS_BACKING", 14),
     ("refused_submission_mutates_backing", "HF_FAULT_REFUSED_SUBMISSION_MUTATES_BACKING", 15),
+    ("accepts_overlapping_submission", "HF_FAULT_ACCEPTS_OVERLAPPING_SUBMISSION", 16),
 )
 
 

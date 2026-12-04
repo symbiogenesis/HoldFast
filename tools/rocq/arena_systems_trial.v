@@ -26,13 +26,16 @@ Record ArenaState : Type := mkArenaState {
   peak_backing_bytes : nat;
   active_allocs : list AllocView;
   generation : nat;
-  device_grant_live : bool;
+  device_grant : option AllocView;
   cancelled : bool;
   release_gate_passed : bool;
 }.
 
+Definition device_grant_live (st : ArenaState) : bool :=
+  match device_grant st with Some _ => true | None => false end.
+
 Definition init_arena (b cap : nat) : ArenaState :=
-  mkArenaState b cap 0 0 0 0 [] 0 false false false.
+  mkArenaState b cap 0 0 0 0 [] 0 None false false.
 
 Definition admitted_memory_budget (st : ArenaState) : nat :=
   capacity st.
@@ -166,7 +169,7 @@ Definition arena_alloc (st : ArenaState) (size align : nat) : AllocOutcome :=
           let st' := mkArenaState
             (base st) (capacity st) new_cursor new_live new_peak_live new_peak_backing
             (active_allocs st ++ [view])
-            (generation st) (device_grant_live st) (cancelled st) (release_gate_passed st) in
+            (generation st) (device_grant st) (cancelled st) (release_gate_passed st) in
           AllocOk view st'
         else
           AllocExhausted st
@@ -185,7 +188,7 @@ Definition arena_end_alloc (st : ArenaState) (idx : nat) : option ArenaState :=
         (peak_backing_bytes st)
         (remove_nth idx (active_allocs st))
         (generation st)
-        (device_grant_live st)
+        (device_grant st)
         (cancelled st)
         (release_gate_passed st))
   end.
@@ -194,6 +197,25 @@ Inductive SubmitOutcome : Type :=
 | SubmitOk (grant_gen : nat) (state' : ArenaState)
 | SubmitFailed (state' : ArenaState).
 
+Definition grant_disjointb (offset size : nat) (view : AllocView) : bool :=
+  Nat.eqb (av_size view) 0 ||
+  ((av_offset view + av_size view <=? offset) ||
+   (offset + size <=? av_offset view)).
+
+Lemma grant_disjointb_forall : forall offset size views,
+  forallb (grant_disjointb offset size) views = true <->
+  Forall (fun view =>
+    av_size view = 0 \/ ranges_disjoint (av_offset view) (av_size view) offset size) views.
+Proof.
+  intros offset size views.
+  rewrite forallb_forall, Forall_forall.
+  unfold grant_disjointb, ranges_disjoint.
+  repeat setoid_rewrite Bool.orb_true_iff.
+  setoid_rewrite Nat.eqb_eq.
+  setoid_rewrite Nat.leb_le.
+  reflexivity.
+Qed.
+
 Definition arena_submit_device
   (st : ArenaState) (req_offset req_size req_align : nat) (driver_ready : bool) : SubmitOutcome :=
   if device_grant_live st then SubmitFailed st
@@ -201,12 +223,14 @@ Definition arena_submit_device
   else if Nat.eqb req_size 0 || Nat.eqb req_align 0 then SubmitFailed st
   else if negb (Nat.eqb ((base st + req_offset) mod req_align) 0) then SubmitFailed st
   else if negb (req_offset + req_size <=? capacity st) then SubmitFailed st
+  else if negb (forallb (grant_disjointb req_offset req_size) (active_allocs st))
+       then SubmitFailed st
   else
     let new_gen := S (generation st) in
     let st' := mkArenaState
       (base st) (capacity st) (cursor st) (live_bytes st)
       (peak_live_bytes st) (peak_backing_bytes st) (active_allocs st)
-      new_gen true false false in
+      new_gen (Some (mkAllocView req_offset req_size req_align)) false false in
     SubmitOk new_gen st'.
 
 Definition arena_cancel_device (st : ArenaState) : ArenaState :=
@@ -214,7 +238,7 @@ Definition arena_cancel_device (st : ArenaState) : ArenaState :=
     mkArenaState
       (base st) (capacity st) (cursor st) (live_bytes st)
       (peak_live_bytes st) (peak_backing_bytes st) (active_allocs st)
-      (generation st) true true (release_gate_passed st)
+      (generation st) (device_grant st) true (release_gate_passed st)
   else st.
 
 Definition arena_complete_device (st : ArenaState) (comp_gen : nat) : ArenaState :=
@@ -222,7 +246,7 @@ Definition arena_complete_device (st : ArenaState) (comp_gen : nat) : ArenaState
     mkArenaState
       (base st) (capacity st) (cursor st) (live_bytes st)
       (peak_live_bytes st) (peak_backing_bytes st) (active_allocs st)
-      (generation st) false (cancelled st) (release_gate_passed st)
+      (generation st) None (cancelled st) (release_gate_passed st)
   else st.
 
 Definition arena_late_completion (st : ArenaState) (stale_gen : nat) : ArenaState :=
@@ -235,7 +259,7 @@ Definition arena_pass_release_gate (st : ArenaState) : ArenaState :=
     mkArenaState
       (base st) (capacity st) (cursor st) (live_bytes st)
       (peak_live_bytes st) (peak_backing_bytes st) (active_allocs st)
-      (generation st) false (cancelled st) true
+      (generation st) None (cancelled st) true
   else st.
 
 Definition arena_try_reset (st : ArenaState) : option ArenaState :=
@@ -246,14 +270,14 @@ Definition arena_try_reset (st : ArenaState) : option ArenaState :=
     Some (mkArenaState
       (base st) (capacity st) 0 0
       (peak_live_bytes st) (peak_backing_bytes st) []
-      (generation st) false false false)
+      (generation st) None false false)
   else None.
 
 Definition arena_unchecked_reset (st : ArenaState) : ArenaState :=
   mkArenaState
     (base st) (capacity st) 0 0
     (peak_live_bytes st) (peak_backing_bytes st) []
-    (generation st) false false false.
+    (generation st) None false false.
 
 (* ================================================================= *)
 (* Part 3: Core Safety, Peak Accounting, and Lifecycle Theorems      *)
@@ -373,7 +397,72 @@ Proof.
   destruct (device_grant_live st), ready,
     (Nat.eqb size 0 || Nat.eqb align 0),
     (Nat.eqb ((base st + offset) mod align) 0),
-    (offset + size <=? capacity st); cbn in Hsubmit; congruence.
+    (offset + size <=? capacity st),
+    (forallb (grant_disjointb offset size) (active_allocs st)); cbn in Hsubmit; congruence.
+Qed.
+
+Theorem overlapping_device_submission_preserves_state :
+  forall st offset size align ready,
+    ~ Forall (fun view =>
+      av_size view = 0 \/ ranges_disjoint (av_offset view) (av_size view) offset size)
+      (active_allocs st) ->
+    arena_submit_device st offset size align ready = SubmitFailed st.
+Proof.
+  intros st offset size align ready Hoverlap.
+  unfold arena_submit_device.
+  assert (Hdisjoint : forallb (grant_disjointb offset size) (active_allocs st) = false).
+  { destruct (forallb (grant_disjointb offset size) (active_allocs st)) eqn:Hviews;
+      [exfalso; apply Hoverlap; now apply grant_disjointb_forall | reflexivity]. }
+  rewrite Hdisjoint.
+  destruct (device_grant_live st), ready,
+    (Nat.eqb size 0 || Nat.eqb align 0),
+    (Nat.eqb ((base st + offset) mod align) 0),
+    (offset + size <=? capacity st); reflexivity.
+Qed.
+
+Theorem successful_device_submission_records_disjoint_extent :
+  forall st offset size align ready gen st',
+    arena_submit_device st offset size align ready = SubmitOk gen st' ->
+    gen = S (generation st) /\
+    device_grant st' = Some (mkAllocView offset size align) /\
+    size > 0 /\ align > 0 /\
+    (base st + offset) mod align = 0 /\
+    offset + size <= capacity st /\
+    Forall (fun view =>
+      av_size view = 0 \/ ranges_disjoint (av_offset view) (av_size view) offset size)
+      (active_allocs st).
+Proof.
+  intros st offset size align ready gen st' Hsubmit.
+  unfold arena_submit_device in Hsubmit.
+  destruct (device_grant_live st), ready; try discriminate.
+  destruct (Nat.eqb size 0 || Nat.eqb align 0) eqn:Hpositive; [discriminate |].
+  destruct (Nat.eqb ((base st + offset) mod align) 0) eqn:Haligned; [| discriminate].
+  destruct (offset + size <=? capacity st) eqn:Hbounded; [| discriminate].
+  destruct (forallb (grant_disjointb offset size) (active_allocs st)) eqn:Hdisjoint;
+    [| discriminate].
+  inversion Hsubmit; subst; clear Hsubmit.
+  apply Bool.orb_false_iff in Hpositive as [Hsize Halign].
+  apply Nat.eqb_neq in Hsize, Halign.
+  apply Nat.eqb_eq in Haligned.
+  apply Nat.leb_le in Hbounded.
+  apply grant_disjointb_forall in Hdisjoint.
+  repeat split; try lia; assumption.
+Qed.
+
+Theorem device_grant_lifetime_is_generation_scoped :
+  forall st view gen,
+    device_grant st = Some view ->
+    device_grant (arena_cancel_device st) = Some view /\
+    (gen <> generation st -> arena_complete_device st gen = st) /\
+    device_grant (arena_complete_device st (generation st)) = None.
+Proof.
+  intros st view gen Hgrant.
+  unfold arena_cancel_device, arena_complete_device, device_grant_live.
+  rewrite Hgrant, Nat.eqb_refl.
+  cbn.
+  repeat split; try reflexivity.
+  intros Hneq.
+  now rewrite (proj2 (Nat.eqb_neq _ _) Hneq).
 Qed.
 
 Theorem reset_refused_while_grant_live :
@@ -467,35 +556,35 @@ Proof.
   assert (H2 : (b + 3) mod 8 = 3) by (apply canonical_mod8_step3; exact Hb).
   assert (H3 : (b + 9) mod 8 = 1) by (apply canonical_mod8_step9; exact Hb).
   eexists (mkAllocView 0 3 1).
-  eexists (mkArenaState b 16 3 3 3 3 [mkAllocView 0 3 1] 0 false false false).
+  eexists (mkArenaState b 16 3 3 3 3 [mkAllocView 0 3 1] 0 None false false).
   eexists (mkAllocView 8 1 8).
-  eexists (mkArenaState b 16 9 4 4 9 [mkAllocView 0 3 1; mkAllocView 8 1 8] 0 false false false).
-  eexists (mkArenaState b 16 9 4 4 9 [mkAllocView 0 3 1; mkAllocView 8 1 8] 0 false false false).
-  eexists (mkArenaState b 16 9 1 4 9 [mkAllocView 8 1 8] 0 false false false).
+  eexists (mkArenaState b 16 9 4 4 9 [mkAllocView 0 3 1; mkAllocView 8 1 8] 0 None false false).
+  eexists (mkArenaState b 16 9 4 4 9 [mkAllocView 0 3 1; mkAllocView 8 1 8] 0 None false false).
+  eexists (mkArenaState b 16 9 1 4 9 [mkAllocView 8 1 8] 0 None false false).
   repeat split.
   - unfold st0, arena_alloc, init_arena, align_up.
     cbn [base capacity cursor live_bytes peak_live_bytes peak_backing_bytes
-         active_allocs generation device_grant_live cancelled release_gate_passed].
+         active_allocs generation device_grant device_grant_live cancelled release_gate_passed].
     rewrite Nat.add_0_r, Nat.mod_1_r; cbn [Nat.eqb].
     replace (b - b) with 0 by lia.
     reflexivity.
   - unfold arena_alloc, align_up.
     cbn [base capacity cursor live_bytes peak_live_bytes peak_backing_bytes
-         active_allocs generation device_grant_live cancelled release_gate_passed].
+         active_allocs generation device_grant device_grant_live cancelled release_gate_passed].
     rewrite H2; cbn [Nat.eqb].
     replace (b + 3 + (8 - 3) - b) with 8 by lia.
     reflexivity.
   - unfold arena_alloc, align_up.
     cbn [base capacity cursor live_bytes peak_live_bytes peak_backing_bytes
-         active_allocs generation device_grant_live cancelled release_gate_passed].
+         active_allocs generation device_grant device_grant_live cancelled release_gate_passed].
     rewrite H3; cbn [Nat.eqb].
     replace (b + 9 + (8 - 1) - b) with 16 by lia.
     reflexivity.
 Qed.
 
 Theorem premature_reset_violates_disjoint_grant :
-  forall st grant_size new_size new_align,
-    device_grant_live st = true ->
+  forall st grant_size grant_align new_size new_align,
+    device_grant st = Some (mkAllocView 0 grant_size grant_align) ->
     grant_size > 0 ->
     new_size > 0 ->
     new_align > 0 ->
@@ -506,12 +595,12 @@ Theorem premature_reset_violates_disjoint_grant :
       arena_alloc (arena_unchecked_reset st) new_size new_align = AllocOk view st_new /\
       ~ ranges_disjoint 0 grant_size (av_offset view) (av_size view).
 Proof.
-  intros st grant_size new_size new_align
-    Hlive Hgrant Hnew Halign Hmod Hcap.
-  split; [apply reset_refused_while_grant_live; exact Hlive |].
+  intros st grant_size grant_align new_size new_align
+    Hextent Hgrant Hnew Halign Hmod Hcap.
+  split; [apply reset_refused_while_grant_live; unfold device_grant_live; now rewrite Hextent |].
   unfold arena_alloc, arena_unchecked_reset.
   cbn [base capacity cursor live_bytes peak_live_bytes peak_backing_bytes
-       active_allocs generation device_grant_live cancelled release_gate_passed].
+       active_allocs generation device_grant device_grant_live cancelled release_gate_passed].
   destruct new_align as [| k]; [lia |].
   assert (Halign_0 : align_up (base st + 0) (S k) = base st).
   { unfold align_up. rewrite Nat.add_0_r, Hmod. reflexivity. }
