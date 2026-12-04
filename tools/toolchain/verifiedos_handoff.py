@@ -1051,8 +1051,13 @@ def _collect_local_producers(
     live_checks: dict[str, dict[str, object] | None] = {}
     if run_live_checks:
         present_specs = [spec for spec, present, _, _ in metadata if present]
+        # Q25au (diagnostic_session.qualify_diagnostic_session) temporarily patches module-level
+        # elaborate hooks (`elaborate.elaborate`, `MAX_WORK`), so run it outside the thread pool.
+        serial_items = {"Q25au"}
+        parallel_specs = [spec for spec in present_specs if spec.item not in serial_items]
+        serial_specs = [spec for spec in present_specs if spec.item in serial_items]
         workers = inner_worker_budget(4)
-        if workers > 1 and len(present_specs) > 1:
+        if workers > 1 and len(parallel_specs) > 1:
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures: dict[str, Future[dict[str, object]]] = {
                     spec.item: pool.submit(
@@ -1062,18 +1067,19 @@ def _collect_local_producers(
                         ccomp_path=ccomp_path,
                         replay_rocq=replay_rocq,
                     )
-                    for spec in present_specs
+                    for spec in parallel_specs
                 }
                 for item, future in futures.items():
                     live_checks[item] = future.result()
         else:
-            for spec in present_specs:
-                live_checks[spec.item] = _run_producer_live_check(
-                    spec,
-                    root,
-                    ccomp_path=ccomp_path,
-                    replay_rocq=replay_rocq,
-                )
+            serial_specs = present_specs
+        for spec in serial_specs:
+            live_checks[spec.item] = _run_producer_live_check(
+                spec,
+                root,
+                ccomp_path=ccomp_path,
+                replay_rocq=replay_rocq,
+            )
 
     ledger: dict[str, dict[str, object]] = {}
     for spec, present, module_sha256, sibling_hashes in metadata:
