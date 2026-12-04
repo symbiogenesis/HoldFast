@@ -31,8 +31,8 @@ def _rocq_core_proofs_case() -> None:
         "packet_authored_core.v must declare zero axioms",
     )
     ensure(
-        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 9,
-        f"expected 9 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
+        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 13,
+        f"expected 13 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
     )
     axioms, _, _ = rocq_cache.verify_gallina_units(
         [("packet_authored_core.v", rocq_text.encode("utf-8"))],
@@ -120,6 +120,11 @@ def _extract_authored_core_case() -> None:
             ("return value", "acc"),
         ],
         f"unexpected checksum spans: {checksum_source!r}",
+    )
+    checksum_program = report["checksum_program"]
+    ensure(
+        checksum_program == {"seed": 0x5A, "start": 0, "limit": 4, "payload_offset": 4},
+        f"unexpected checksum program: {checksum_program!r}",
     )
 
     ensure(
