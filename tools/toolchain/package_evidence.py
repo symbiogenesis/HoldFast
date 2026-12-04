@@ -364,8 +364,8 @@ def _assumption_subject_sha256(source: bytes, syntax: bytes, item: solver_ledger
     offset = sum(map(len, lines[:line_index])) + len(line[:column_index].encode("utf-8"))
     tree = cast("contract_diff.Node", json.loads(syntax))
     ast = cast("contract_diff.Node", tree["ast"])
-    for declaration in cast("list[contract_diff.Node]", ast["declarations"]):
-        start, end = cast("list[int]", declaration["span"])
+    for declaration in cast("Sequence[contract_diff.Node]", ast["declarations"]):
+        start, end = cast("Sequence[int]", declaration["span"])
         if start <= offset < end:
             subject = json.dumps(strip_spans(declaration), sort_keys=True, separators=(",", ":"))
             return sha256_bytes(subject.encode("utf-8"))

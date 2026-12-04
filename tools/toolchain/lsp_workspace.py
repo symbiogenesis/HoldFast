@@ -64,7 +64,7 @@ def lookup(workspace: Path, lock: Path, snapshot: SourceSnapshot, position: Posi
 def _locations(sites: list[Site], paths: dict[str, Path], sources: Mapping[str, bytes],
                name: str) -> list[dict[str, object]]:
     documents: dict[str, SourceSnapshot] = {}
-    locations = []
+    locations: list[dict[str, object]] = []
     spelling = name.encode("utf-8")
     for site in sites:
         source = sources[site.module]
