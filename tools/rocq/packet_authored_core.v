@@ -16,6 +16,15 @@ Inductive AuthoredExit : Type :=
 | ExitChecksumRejected
 | ExitAccepted (copied : nat).
 
+Record AuthoredHeader : Type := mkAuthoredHeader {
+  header_magic_offset : nat;
+  header_magic_byte : nat;
+  header_flags_offset : nat;
+  header_flags_byte : nat;
+}.
+
+Definition canonical_header : AuthoredHeader := mkAuthoredHeader 0 86 3 1.
+
 Record AuthoredChecksum : Type := mkAuthoredChecksum {
   checksum_seed : nat;
   checksum_start : nat;
@@ -28,7 +37,7 @@ Definition canonical_checksum : AuthoredChecksum := mkAuthoredChecksum 90 0 4 4.
 Inductive AuthoredStep : Type :=
 | StepCheckFraming
 | StepScrubWorkArea
-| StepCheckHeader
+| StepCheckHeader (program : AuthoredHeader)
 | StepCheckLength
 | StepCheckChecksum (program : AuthoredChecksum)
 | StepCopyPayload
@@ -68,8 +77,6 @@ Record PacketInput : Type := mkPacketInput {
   pi_dst_len : nat;
   pi_pkt_len : nat;
   pi_disjoint : bool;
-  pi_magic_ok : bool;
-  pi_flags_ok : bool;
   pi_packet_bytes : list nat;
 }.
 
@@ -100,8 +107,36 @@ Record ExecState : Type := mkExecState {
 Definition framing_ok (inp : PacketInput) : bool :=
   (8 <=? pi_dst_len inp) && (4 <=? pi_pkt_len inp) && pi_disjoint inp.
 
+Definition evaluate_header (program : AuthoredHeader) (inp : PacketInput) : bool :=
+  (packet_byte inp (header_magic_offset program) =? header_magic_byte program)
+  && (packet_byte inp (header_flags_offset program) =? header_flags_byte program).
+
 Definition header_ok (inp : PacketInput) : bool :=
-  pi_magic_ok inp && pi_flags_ok inp.
+  negb (negb (packet_byte inp 0 =? 86) || negb (packet_byte inp 3 =? 1)).
+
+Theorem authored_header_matches_reference : forall inp,
+  evaluate_header canonical_header inp = header_ok inp.
+Proof.
+  intro inp.
+  change ((packet_byte inp 0 =? 86) && (packet_byte inp 3 =? 1) =
+    negb (negb (packet_byte inp 0 =? 86) || negb (packet_byte inp 3 =? 1))).
+  destruct (packet_byte inp 0 =? 86), (packet_byte inp 3 =? 1); reflexivity.
+Qed.
+
+Theorem authored_header_reads_present_bytes : forall inp offset,
+  framing_ok inp = true ->
+  pi_pkt_len inp <= length (pi_packet_bytes inp) ->
+  In offset [header_magic_offset canonical_header; header_flags_offset canonical_header] ->
+  offset < pi_pkt_len inp /\ offset < length (pi_packet_bytes inp).
+Proof.
+  intros inp offset framed available selected.
+  unfold framing_ok in framed.
+  apply andb_true_iff in framed as [extents _].
+  apply andb_true_iff in extents as [_ packet_extent].
+  apply Nat.leb_le in packet_extent.
+  cbn [canonical_header header_magic_offset header_flags_offset In] in selected.
+  destruct selected as [<- | [<- | impossible]]; [lia | lia | contradiction].
+Qed.
 
 Definition length_ok (inp : PacketInput) : bool :=
   (pi_raw_len inp <=? 4)
@@ -193,7 +228,7 @@ Fixpoint erase_proof_steps (steps : list AuthoredStep) : list AuthoredStep :=
 Definition canonical_runtime_steps : list AuthoredStep := [
   StepCheckFraming;
   StepScrubWorkArea;
-  StepCheckHeader;
+  StepCheckHeader canonical_header;
   StepCheckLength;
   StepCheckChecksum canonical_checksum;
   StepCopyPayload;
@@ -204,7 +239,7 @@ Definition swapped_header_length_steps : list AuthoredStep := [
   StepCheckFraming;
   StepScrubWorkArea;
   StepCheckLength;
-  StepCheckHeader;
+  StepCheckHeader canonical_header;
   StepCheckChecksum canonical_checksum;
   StepCopyPayload;
   StepReturnReadOnlyView
@@ -249,8 +284,8 @@ Definition eval_step (inp : PacketInput) (st : ExecState) (step : AuthoredStep) 
              es_dst_loan_active := es_dst_loan_active st;
              es_pkt_loan_active := es_pkt_loan_active st;
              es_view_borrowed_from_dst := false |}
-      | StepCheckHeader =>
-          if negb (header_ok inp) then
+      | StepCheckHeader program =>
+          if negb (evaluate_header program inp) then
             {| es_exited := Some ExitBadMagicOrFlags;
                es_dst_untouched := es_dst_untouched st;
                es_work_scrubbed := es_work_scrubbed st;
@@ -380,6 +415,7 @@ Proof.
   unfold canonical_runtime_steps.
   cbn [eval_steps eval_step init_exec_state es_exited].
   destruct (framing_ok inp); cbn [eval_step init_exec_state negb es_exited]; [| reflexivity].
+  rewrite authored_header_matches_reference.
   destruct (header_ok inp); cbn [eval_step negb es_exited]; [| reflexivity].
   destruct (length_ok inp); cbn [eval_step negb es_exited]; [| reflexivity].
   rewrite authored_checksum_matches_reference.
@@ -497,7 +533,7 @@ Theorem swapped_precedence_breaks_correspondence :
     es_exited (eval_steps inp init_exec_state swapped_header_length_steps) <>
     Some (classifier_exit inp).
 Proof.
-  exists (mkPacketInput 8 8 true false true [0; 5; 0; 1; 0; 0; 0; 0]).
+  exists (mkPacketInput 8 8 true [0; 5; 0; 1; 0; 0; 0; 0]).
   simpl. discriminate.
 Qed.
 
@@ -517,11 +553,22 @@ Proof.
     discriminate.
 Qed.
 
+Theorem authored_header_case_controls :
+  let matching := mkPacketInput 8 4 true [86; 0; 90; 1] in
+  let changed_magic := mkPacketInput 8 4 true [87; 0; 90; 1] in
+  let changed_flags := mkPacketInput 8 4 true [86; 0; 90; 0] in
+  let short := mkPacketInput 8 3 true [86; 0; 90] in
+  es_exited (eval_steps matching init_exec_state canonical_runtime_steps) = Some (ExitAccepted 0) /\
+  es_exited (eval_steps changed_magic init_exec_state canonical_runtime_steps) = Some ExitBadMagicOrFlags /\
+  es_exited (eval_steps changed_flags init_exec_state canonical_runtime_steps) = Some ExitBadMagicOrFlags /\
+  es_exited (eval_steps short init_exec_state canonical_runtime_steps) = Some ExitFramingShort.
+Proof. repeat split; reflexivity. Qed.
+
 Theorem authored_checksum_case_controls :
-  let matching := mkPacketInput 8 8 true true true [86; 2; 107; 1; 120; 75; 91; 5] in
-  let changed_checksum := mkPacketInput 8 8 true true true [86; 2; 106; 1; 120; 75; 91; 5] in
-  let changed_payload := mkPacketInput 8 8 true true true [86; 2; 107; 1; 120; 74; 91; 5] in
-  let changed_suffix := mkPacketInput 8 8 true true true [86; 2; 107; 1; 120; 75; 0; 255] in
+  let matching := mkPacketInput 8 8 true [86; 2; 107; 1; 120; 75; 91; 5] in
+  let changed_checksum := mkPacketInput 8 8 true [86; 2; 106; 1; 120; 75; 91; 5] in
+  let changed_payload := mkPacketInput 8 8 true [86; 2; 107; 1; 120; 74; 91; 5] in
+  let changed_suffix := mkPacketInput 8 8 true [86; 2; 107; 1; 120; 75; 0; 255] in
   es_exited (eval_steps matching init_exec_state canonical_runtime_steps) = Some (ExitAccepted 2) /\
   es_exited (eval_steps changed_checksum init_exec_state canonical_runtime_steps) = Some ExitChecksumRejected /\
   es_exited (eval_steps changed_payload init_exec_state canonical_runtime_steps) = Some ExitChecksumRejected /\

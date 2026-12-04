@@ -31,8 +31,8 @@ def _rocq_core_proofs_case() -> None:
         "packet_authored_core.v must declare zero axioms",
     )
     ensure(
-        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 13,
-        f"expected 13 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
+        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 16,
+        f"expected 16 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
     )
     axioms, _, _ = rocq_cache.verify_gallina_units(
         [("packet_authored_core.v", rocq_text.encode("utf-8"))],
@@ -81,6 +81,26 @@ def _extract_authored_core_case() -> None:
             "actualChecksum != expectedChecksum",
         ],
         f"unexpected packet predicate spans: {predicates!r}",
+    )
+
+    header_sites = cast("list[dict[str, object]]", report["header_sites"])
+    header_source = []
+    for site in header_sites:
+        start, end = cast("list[int]", site["span"])
+        header_source.append((site["operation"], source[start:end].decode("utf-8")))
+    ensure(
+        header_source == [
+            ("magic byte read", "pkt[0]"),
+            ("magic comparison", "magic != 0x56"),
+            ("flags byte read", "pkt[3]"),
+            ("flags comparison", "flags != 0x01"),
+        ],
+        f"unexpected header spans: {header_source!r}",
+    )
+    header_program = report["header_program"]
+    ensure(
+        header_program == {"magic_offset": 0, "magic_byte": 0x56, "flags_offset": 3, "flags_byte": 0x01},
+        f"unexpected header program: {header_program!r}",
     )
 
     scrubs = cast("list[dict[str, object]]", report["scrub_calls"])
@@ -219,6 +239,10 @@ def _qualify_packet_source_core_case() -> None:
         "diverged_lowered_c_guard_site",
         "changed_framing_predicate",
         "changed_header_predicate",
+        "changed_flags_predicate",
+        "changed_magic_read_offset",
+        "changed_flags_read_offset",
+        "header_read_before_framing",
         "changed_length_predicate",
         "changed_checksum_predicate",
         "changed_payload_input",
