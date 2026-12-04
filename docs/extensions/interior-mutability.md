@@ -271,7 +271,7 @@ Applies to the selected elaboration image and exact source correspondence ([Exte
 
 ### Local qualification evidence (`Q25bi` and `Q25bl`)
 
-Local qualification for `Q25bi` (`MUT-CLIENT`) and `Q25bl` (`cell-frontend`) is provided by [`ExtensionClients`](../../tools/rocq/extension_clients.v) (11 zero-axiom theorems under Rocq 9.3.0 and `rocqchk`, without importing `graded_cbv_span_carrier`), [`extension_clients.py`](../../tools/toolchain/extension_clients.py), and [extension-client tests](../../tools/tests/test_holdfast_extension_clients.py):
+Local qualification for `Q25bi` (`MUT-CLIENT`) and `Q25bl` (`cell-frontend`) is provided by [`ExtensionClients`](../../tools/rocq/extension_clients.v) (13 zero-axiom theorems under Rocq 9.3.0 and `rocqchk`, without importing `graded_cbv_span_carrier`), [`extension_clients.py`](../../tools/toolchain/extension_clients.py), and [extension-client tests](../../tools/tests/test_holdfast_extension_clients.py):
 
 - `Q25bi` (`MUT-CLIENT`): proves `mut_client_linearization_sound`, `mut_client_double_add_refused`, and `mut_client_pre_join_reuse_refused` in Rocq, and runs a freestanding C11 (`-O0`/`-O2`) and VerifiedOS CompCert 3.17 scalar-counter oracle covering `AddOnce` linear conservation, both linearization orders (`3 + 2 = 5` and `2 + 3 = 5`), precommit cancellation, postcommit `too_late`, and stale-generation `not_live`.
   C11 controls exercise double commit, unbudgeted increment, and pre-join reuse.
@@ -280,6 +280,10 @@ Local qualification for `Q25bi` (`MUT-CLIENT`) and `Q25bl` (`cell-frontend`) is 
   a spent token, or no token. The refusals preserve the cell and supplied token
   bytes. The original allowances then support commit, cancellation and joined
   backing reuse.
+  At the 32-bit generation limit, retirement refuses and preserves the cell.
+  Retirement from the preceding generation succeeds and makes its handle
+  stale. Rocq checks that a represented successor strictly increases within
+  the bound and that exhaustion refuses.
 - `Q25bl` (`cell-frontend`): proves `snapshot_valid_before_write`, `snapshot_invalidated_by_write`, `reentrant_open_invariant_refused`, and `escaped_guard_refused` in Rocq, and checks source-bound HoldFast positives and well-formed negatives that pass snapshot reads before writes and refuse stale post-write snapshots, reentrant mutation during open invariants, and escaping cell guards/open invariants at the intended elaboration rules.
 
 The Q25bl source replay checks the historical byte, the current byte after an

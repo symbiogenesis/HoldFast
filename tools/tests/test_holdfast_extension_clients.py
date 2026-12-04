@@ -103,8 +103,8 @@ def _rocq_extension_clients_proofs_case() -> None:
     solver_ledger.check_kernel_profile(ext_text)
     ensure(not solver_ledger.ledger(ext_text), "extension_clients.v must declare zero axioms")
     ensure(
-        len(extension_clients.EXTENSION_CLIENT_THEOREMS) == 11,
-        "expected 11 audited theorems in ExtensionClients",
+        len(extension_clients.EXTENSION_CLIENT_THEOREMS) == 13,
+        "expected 13 audited theorems in ExtensionClients",
     )
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [
@@ -160,6 +160,7 @@ def _q25bi_mut_client_c11_compcert_case() -> None:
             "pre_join_reuse",
             "wrong_commit_amount",
             "wrong_cancel_allowance",
+            "generation_exhaustion",
         ]
         and all(f.get("caught") is True for f in faults),
         f"unexpected Q25bi fault controls: {faults!r}",

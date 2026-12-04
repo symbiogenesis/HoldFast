@@ -51,6 +51,8 @@ EXTENSION_CLIENT_THEOREMS: Final[tuple[str, ...]] = (
     "mut_client_linearization_sound",
     "mut_client_double_add_refused",
     "mut_client_pre_join_reuse_refused",
+    "mut_generation_successor_increases_without_wrap",
+    "mut_generation_exhaustion_refused",
     "snapshot_valid_before_write",
     "snapshot_invalidated_by_write",
     "reentrant_open_invariant_refused",
@@ -690,6 +692,7 @@ typedef unsigned long long hf_u64;
 typedef unsigned int hf_u32;
 
 #define HF_U64_MAX 18446744073709551615ULL
+#define HF_U32_MAX 4294967295U
 #define HF_MAX_SLOTS 8
 
 #define HF_OK 0
@@ -699,6 +702,7 @@ typedef unsigned int hf_u32;
 #define HF_ERR_NO_ALLOWANCE 5
 #define HF_ERR_PRE_JOIN_REUSE 6
 #define HF_ERR_INVALID_ARG 7
+#define HF_ERR_GENERATION_EXHAUSTED 8
 
 #define HF_PHASE_PRECOMMIT 0
 #define HF_PHASE_COMMITTED 1
@@ -928,6 +932,7 @@ int hf_reuse_parent_buffer(const hf_count_cell_t *cc) {
 int hf_retire_generation(hf_count_cell_t *cc) {
     int rc = hf_reuse_parent_buffer(cc);
     if (rc != HF_OK) return rc;
+    if (cc->gen == HF_U32_MAX) return HF_ERR_GENERATION_EXHAUSTED;
     hf_cell_init(cc, cc->cell_id, cc->gen + 1U, 0ULL);
     return HF_OK;
 }
@@ -1008,6 +1013,15 @@ int hf_run_positive_oracle(
     if (*out_stale_reply != HF_CTRL_NOT_LIVE) return 50;
     rc = hf_commit_add(&cc_cancel, &h_old, &t_post, &old2);
     if (rc != HF_ERR_STALE_GEN || cc_cancel.committed != 0ULL) return 51;
+
+    /* The final representable generation is reachable but cannot be retired. */
+    hf_cell_init(&cc_cancel, 7U, HF_U32_MAX - 1U, 10ULL);
+    hf_issue_handle(&cc_cancel, 0U, &h_old);
+    if (hf_retire_generation(&cc_cancel) != HF_OK) return 52;
+    if (cc_cancel.gen != HF_U32_MAX || cc_cancel.committed != 0ULL) return 53;
+    if (hf_handle_live(&cc_cancel, &h_old)) return 54;
+    if (hf_retire_generation(&cc_cancel) != HF_ERR_GENERATION_EXHAUSTED) return 55;
+    if (cc_cancel.gen != HF_U32_MAX) return 56;
 
     return HF_OK;
 }
@@ -1198,6 +1212,35 @@ int main(void) {
 }
 """,
         3,  # HF_CTRL_NOT_LIVE
+    ),
+    (
+        "generation_exhaustion",
+        """\
+#include <string.h>
+int main(void) {
+    hf_count_cell_t cc;
+    hf_count_handle_t h;
+    hf_add_once_t token;
+    unsigned char before[sizeof cc];
+    int refusal;
+
+    hf_cell_init(&cc, 7U, HF_U32_MAX, 10ULL);
+    hf_issue_handle(&cc, 0U, &h);
+    if (hf_issue_allowance(&cc, 1U, 11U, 3ULL, &token) != HF_OK) return 90;
+    if (hf_commit_add(&cc, &h, &token, (hf_u64 *)0) != HF_OK) return 91;
+    memcpy(before, &cc, sizeof cc);
+    if (hf_retire_generation(&cc) != HF_ERR_PRE_JOIN_REUSE ||
+        memcmp(before, &cc, sizeof cc)) return 92;
+
+    if (hf_join_child(&cc, 11U) != HF_OK) return 93;
+    memcpy(before, &cc, sizeof cc);
+    refusal = hf_retire_generation(&cc);
+    if (refusal != HF_ERR_GENERATION_EXHAUSTED ||
+        memcmp(before, &cc, sizeof cc)) return 94;
+    return refusal;
+}
+""",
+        8,  # HF_ERR_GENERATION_EXHAUSTED
     ),
 )
 
