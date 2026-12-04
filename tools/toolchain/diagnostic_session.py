@@ -2205,7 +2205,8 @@ def qualify_extension_diagnostics(root: Path, *, replay_rocq: bool = True) -> di
     _require_diag(len(dependency_failure.goals) == 1 and dependency_failure.goals[0].goal_id.startswith("ExtensionDiagnostics:")
                   and list(dependency_failure.goals[0].span) == repairs["grade_allowance"]["span"],
                   f"grade error in an imported module lost its source: {dependency_failure}")
-    return {"qualified": replay_rocq, "kernel_replayed": replay_rocq, "fixture_sha256": sha256_bytes(fixture),
+    return {"accepted": replay_rocq, "qualified": replay_rocq, "kernel_replayed": replay_rocq,
+            "fixture_sha256": sha256_bytes(fixture),
             "producer_sha256": positive.certificates[0].producer_sha256,
             "imported_goal": dependency_failure.goals[0].goal_id,
             "cases": repairs, "late_successes_withdrawn": session.dropped_stale_replies,

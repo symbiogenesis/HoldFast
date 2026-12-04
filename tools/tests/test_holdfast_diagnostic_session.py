@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from threading import Event
 from typing import cast
@@ -13,6 +16,7 @@ from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import diagnostic_session, elaborate, parser, playground, rocq_cache
+from toolchain.cli import holdfast_parser
 from toolchain.diagnostic_session import (
     DiagnosticSession,
     SearchBudget,
@@ -536,8 +540,10 @@ def _qualify_diagnostic_session_gate() -> None:
 
 
 def _extension_diagnostic_evidence() -> None:
-    report = diagnostic_session.qualify_extension_diagnostics(_ROOT, replay_rocq=False)
-    ensure(not report["kernel_replayed"] and not report["qualified"],
+    with redirect_stdout(output := StringIO()):
+        code = holdfast_parser.main(["diagnose-session", "--qualify-extensions", "--no-replay"])
+    report = json.loads(output.getvalue())
+    ensure(code == 1 and report["accepted"] is False and not report["kernel_replayed"] and not report["qualified"],
            f"search-only diagnostics claimed proof qualification: {report}")
     neighbors = cast("dict[str, dict[str, object]]", report["cases"])
     ensure(neighbors["unsupported_handler"]["reason"] != neighbors["synchronous_handler"]["reason"]
