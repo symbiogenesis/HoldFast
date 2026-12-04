@@ -632,7 +632,7 @@ def _run_c_arena_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
             )
             if comp.returncode != 0:
                 raise RuntimeError(f"Q25bs C11 compilation failed at {opt}:\n{comp.stderr.strip()}")
-            run = subprocess.run([str(exe)], capture_output=True, text=True, check=False, timeout=60)
+            run = subprocess.run([str(exe)], cwd=exe.parent, capture_output=True, text=True, check=False, timeout=60)
             if run.returncode != 0:
                 raise RuntimeError(
                     f"Q25bs C11 oracle exited {run.returncode} at {opt}: {run.stderr.strip()}"
@@ -682,7 +682,7 @@ def _run_c_arena_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
                 raise RuntimeError(
                     f"Q25bs fault control {fault_name} compile failed:\n{comp.stderr.strip()}"
                 )
-            run = subprocess.run([str(fault_exe)], capture_output=True, text=True, check=False, timeout=60)
+            run = subprocess.run([str(fault_exe)], cwd=fault_exe.parent, capture_output=True, text=True, check=False, timeout=60)
             if run.returncode != expected_exit or run.returncode == 0:
                 raise ValueError(
                     f"Q25bs fault control {fault_name}: expected exit {expected_exit}, got {run.returncode}"

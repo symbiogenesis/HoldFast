@@ -4483,7 +4483,7 @@ def verify_lowered_c(
             )
             if comp.returncode != 0:
                 raise RuntimeError(f"C11 compilation failed at {opt}:\n{comp.stderr.strip()}")
-            run = subprocess.run([str(exe_path)], capture_output=True, text=True, check=False, timeout=60)
+            run = subprocess.run([str(exe_path)], cwd=exe_path.parent, capture_output=True, text=True, check=False, timeout=60)
             if run.returncode != 0:
                 raise RuntimeError(f"C11 execution exited {run.returncode} at {opt}:\n{run.stderr.strip()}")
             if first_stdout is None:

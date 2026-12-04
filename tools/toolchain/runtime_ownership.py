@@ -472,7 +472,7 @@ int main(void) {{
             )
             if comp.returncode != 0:
                 raise RuntimeError(f"C11 ownership oracle failed to compile at {opt}: {comp.stderr.strip()}")
-            run = subprocess.run([str(exe_path)], capture_output=True, text=True, check=False, timeout=30)
+            run = subprocess.run([str(exe_path)], cwd=exe_path.parent, capture_output=True, text=True, check=False, timeout=30)
             if run.returncode != 0:
                 raise RuntimeError(f"C11 ownership oracle exited {run.returncode} at {opt}: {run.stderr.strip()}")
             if run.stdout != expected:

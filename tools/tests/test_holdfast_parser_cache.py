@@ -218,7 +218,7 @@ def _active_and_crashed_users() -> None:
         child = subprocess.run(
             [sys.executable, "-c", "import os,sys; from filelock import FileLock; "
              "lock = FileLock(sys.argv[1]); lock.acquire(timeout=2); os._exit(23)", str(marker)],
-            capture_output=True, check=False, timeout=15)
+            cwd=fixture.cache, capture_output=True, check=False, timeout=15)
         ensure(child.returncode == 23 and marker.is_file(), "crashed-user fixture did not acquire its lease")
         fixture.tools["compiler"] = "fixture-2"
         with parser.cached_build(fixture.root):

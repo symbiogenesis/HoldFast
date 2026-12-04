@@ -869,7 +869,7 @@ def _compile_and_run_c11_host(
         )
         if comp.returncode != 0:
             raise RuntimeError(f"C11 compilation of {label} failed at {opt}: {comp.stderr.strip()}")
-        run = subprocess.run([str(exe_path)], capture_output=True, text=True, check=False, timeout=60)
+        run = subprocess.run([str(exe_path)], cwd=exe_path.parent, capture_output=True, text=True, check=False, timeout=60)
         opt_results[opt] = {"returncode": run.returncode}
         if expect_zero and run.returncode != 0:
             raise ValueError(f"{label} failed at {opt} with exit code {run.returncode}")

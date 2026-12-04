@@ -697,7 +697,7 @@ def _execute_generated_packet_c() -> None:
             c_file.write_text(program, encoding="utf-8")
             subprocess.run(["cc", "-std=c11", optimization, str(c_file), "-o", str(executable)],
                            check=True, timeout=30)
-            observed = subprocess.run([str(executable)], check=False, timeout=5).returncode
+            observed = subprocess.run([str(executable)], cwd=executable.parent, check=False, timeout=5).returncode
             ensure(observed == expected, f"packet C {optimization} returned {observed}, expected {expected}")
 
         with ThreadPoolExecutor(max_workers=min(8, os.process_cpu_count() or 1, len(tasks))) as pool:
@@ -728,7 +728,7 @@ def _check_packet_statements(statements: str, start: bytes = b"    var u8 acc = 
         for optimization in ("-O0", "-O2"):
             subprocess.run(["cc", "-std=c11", optimization, "-x", "c", "-", "-o", str(executable)],
                            input=generated.encode(), check=True, timeout=30)
-            ensure(subprocess.run([str(executable)], check=False, timeout=5).returncode == 0,
+            ensure(subprocess.run([str(executable)], cwd=executable.parent, check=False, timeout=5).returncode == 0,
                    f"lowered checksum statements changed the packet verdict at {optimization}")
 
 
@@ -829,7 +829,7 @@ def _packet_sibling_bindings_keep_representations() -> None:
         executable = Path(temporary) / "packet"
         subprocess.run(["cc", "-std=c11", "-x", "c", "-", "-o", str(executable)], input=generated.encode(),
                        check=True, timeout=30)
-        ensure(subprocess.run([str(executable)], check=False, timeout=5).returncode == 0,
+        ensure(subprocess.run([str(executable)], cwd=executable.parent, check=False, timeout=5).returncode == 0,
                "distinct packet bindings changed the checksum verdict")
 
 
