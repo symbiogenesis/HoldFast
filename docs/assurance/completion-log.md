@@ -2377,6 +2377,29 @@ claims remain open.
 [Standalone packet package](https://github.com/symbiogenesis/VerifiedOS/blob/fdec3157410774b2ccdcf43a4da6e185041a2484/docs/implementation/retained-evidence/holdfast-packet-package-6b58087-20261204/manifest.json) ·
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/fdec3157410774b2ccdcf43a4da6e185041a2484/docs/implementation/retained-evidence/holdfast-q35-6b58087-20261204/manifest.json)
 
+VerifiedOS independently checked development pin `ab68020` on 2026-12-04.
+The packet handoff binds 752 committed source paths and 39 producers. The
+replay matches `6b58087` on 14 development ELFs, 34 call observations, three
+protected-entry outcomes and normalized Sail traces. The source-core replay
+checks 35 theorems with zero axioms and refuses 38 source controls. The 25
+handoff controls with recomputed digests refuse. The retained campaign passes
+229 packet-pilot, six release-closure and 38 VerifiedOS HoldFast cases. The
+readiness verifier matches the authored header and length sites and theorem
+names across the portable handoff and independent source-core replay.
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/db4b33f35897da1c464161901038cfa9c91504fd/docs/implementation/retained-evidence/holdfast-q25ba-ab68020-20261204/manifest.json) ·
+[VerifiedOS readiness verifier](https://github.com/symbiogenesis/VerifiedOS/blob/db4b33f35897da1c464161901038cfa9c91504fd/tools/vos/holdfast_readiness.py)
+
+The standalone package binds the protected report digest and call layout,
+exports the checked entry and passes scalar profile and guard checks at
+three placements. Its executable segment and composed ELF match the previous
+package. The Q35 handoff rechecks nine producer contracts and the emitter
+preflight and retains the private model and emulator bindings. Hosted Q35o,
+Q35q, Q35n, Q39 and Q43 verdicts, qualified Q35p and Q35b machine inputs,
+M7.1 installed entry and admission, and all three deployed packet claims
+remain pending.
+[Standalone packet package](https://github.com/symbiogenesis/VerifiedOS/blob/db4b33f35897da1c464161901038cfa9c91504fd/docs/implementation/retained-evidence/holdfast-packet-package-ab68020-20261204/manifest.json) ·
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/db4b33f35897da1c464161901038cfa9c91504fd/docs/implementation/retained-evidence/holdfast-q35-ab68020-20261204/manifest.json)
+
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
 #### Q25ba · Accept the synchronous component at the exact-artifact endpoint
@@ -2859,6 +2882,18 @@ The qualified producer, authenticated installed baseline and wiring, qualified
 per-case cycles, installed per-class storage peaks and exact-image admission
 remain due before adaptation.
 [VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/fdec3157410774b2ccdcf43a4da6e185041a2484/docs/implementation/retained-evidence/holdfast-q25bb-pin-6b58087-20261204/manifest.json) ·
+[Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
+
+The independent `ab68020` replay reproduces all nine frozen `498127d6`
+preparation outputs and passes strict C17 syntax checks. All 16 development
+ELFs, normalized Sail traces and five native-to-target exits match `6b58087`.
+Both fixed placements retain 5,436 service RX bytes and eight public ABI
+offsets. The replay checks 12 copy-service laws and 111 package claims with
+zero assumptions. The retained caller runs against both provider layouts,
+and the qualified-compiler footprint replay catches all five fault controls.
+Authenticated install wiring, qualified per-case cycles, installed per-class
+storage peaks and exact-image admission remain due before adaptation.
+[VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/db4b33f35897da1c464161901038cfa9c91504fd/docs/implementation/retained-evidence/holdfast-q25bb-pin-ab68020-20261204/manifest.json) ·
 [Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
 
 The frozen native baseline at `498127d6` also replays locally with the bound
