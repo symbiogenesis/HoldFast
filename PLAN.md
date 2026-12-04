@@ -267,6 +267,7 @@ reason for withdrawal in its entry.
   - The success-path projection checks the ordered header assignments and the payload helper's call, slice bounds and copy extent. [Packet copy projection](docs/assurance/completion-log.md#q25fu-qualify-packet-header-and-payload-copy-projection)
   - The checksum projection checks the authored seed, loop range, strict payload guard, byte read, XOR update and accumulator return. [Packet checksum projection](docs/assurance/completion-log.md#q25gc-qualify-packet-checksum-helper-projection)
   - The authored core derives the checksum decision from the packet bytes. Rocq checks the payload extent and relates the elaborated checksum helper to the independent classifier's fold. Whole-frontend and deployed correspondence remain open. [Packet checksum evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - The authored core derives the magic and flag decisions from packet bytes and the checked source comparisons. Rocq proves that their offsets are in bounds after framing, given the represented packet extent. The readiness handoff binds the projected sites and refuses changed or omitted header evidence. [Packet header evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
 
 <a id="q25cd"></a>
 

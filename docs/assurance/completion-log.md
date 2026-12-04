@@ -3536,6 +3536,19 @@ correspondence and deployed evidence remain open.
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
 [Classifier controls](../../tools/tests/test_holdfast_packet_outcome.py)
 
+The authored core reads the magic and flag bytes at offsets zero and three.
+The generated Rocq binding carries the offsets and comparison literals. The
+handoff records the source sites of the reads and comparisons. Rocq and
+`rocqchk` check 16 core and 12 binding theorems with zero axioms. They establish
+agreement with the bounded classifier and in-bounds reads after framing under
+the packet representation premise.
+The campaign refuses all 34 source controls, including changed offsets,
+changed comparison literals, and a read moved ahead of framing. The live
+handoff verifier refuses re-digested manifests with changed or omitted header
+coverage. Whole-frontend and deployed correspondence remain pending.
+[Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
+[Handoff refusal controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 <a id="q25dv-complete-the-wider-semantic-editor-and-client-qualification"></a>
 
 #### Q25dv · Complete the wider semantic editor and client qualification

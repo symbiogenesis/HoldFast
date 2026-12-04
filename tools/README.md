@@ -264,10 +264,11 @@ python3 tools/run.py holdfast-parser check-packet-source-core
 
 Keep the source-core JSON from the second command with the packet replay. The
 VerifiedOS pin replay runs this producer and retains its projection sites,
-refusal controls and Rocq verdict as `packet-source-core.json`. Its audited
-checksum binding covers the guarded XOR calculation over the selected payload
-bytes and the comparison with the declared checksum. The live handoff also
-retains this audit under `local_producers.Q25at.live_check.packet_source_core`.
+refusal controls and Rocq verdict as `packet-source-core.json`. The audit
+covers the packet bytes and source literals that determine the magic and flag
+checks, as well as the guarded XOR calculation and comparison with the
+declared checksum. The live handoff also retains this audit under
+`local_producers.Q25at.live_check.packet_source_core`.
 
 Use the retained `holdfast-first-slice/qualification.json` under the guest
 build directory for this checkout. Keep its associated output directory and
@@ -328,8 +329,9 @@ Q25ba reports the packet inventory. Verification checks its carrier-law count
 and missing deployed claims against the checkout. The separate
 `first-slice --ccomp` run supplies the compiler-backed receipt.
 
-The optional `packet-protected-entry` run writes `report.json` and its
-component, ELFs and Sail logs under the `directory` it reports.
+To include the protected-entry evidence in the live handoff, run
+`packet-protected-entry`. It writes `report.json` and its component, ELFs and
+Sail logs under the `directory` it reports.
 
 ```sh
 python3 tools/run.py holdfast-parser packet-protected-entry --ccomp /path/to/ccomp
@@ -355,7 +357,7 @@ prints the recovered scope as `protected_entry_scope` with
 `packet-protected-entry`.
 
 ```sh
-python3 tools/run.py holdfast-parser verifiedos-handoff \
+python3 tools/run.py holdfast-parser verifiedos-handoff --live \
     --packet-receipt /path/to/holdfast-first-slice/qualification.json \
     --protected-entry-report "$protected_report" \
     --output /path/to/verifiedos-handoff.json

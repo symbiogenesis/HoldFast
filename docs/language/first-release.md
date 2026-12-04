@@ -685,6 +685,10 @@ classifier. It reports each condition's byte span and checks that the success
 return uses `payloadLen` for the copied count and the read-only destination
 slice at offset four. The controls change each predicate or the payload length
 binding, count, offset or extent while preserving the result constructors.
+The authored core reads the magic and flags from packet offsets zero and
+three and compares them with the checked source literals. Rocq checks that
+both header reads are in bounds after framing succeeds and that either
+mismatch selects `BadMagicOrFlags`.
 The success-path copy projection reports the byte spans of the four ordered
 header assignments and the borrowed payload helper call. It checks both
 payload slices at offset four and a single copy of the checked length. The

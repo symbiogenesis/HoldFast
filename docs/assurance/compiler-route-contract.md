@@ -80,9 +80,10 @@ revision. Offline verification also checks the file set and digests, declared
 producer statuses and any recorded target tool identities. Run `--live` at
 manifest creation to exercise local producers and recheck the source closure.
 Q25as records the modeled packet exits, loan and phase refusals, and the
-proof-erasure check. Q25at records the supported frontend qualification verdict.
-The two entries identify whether their Rocq checks ran. Checked correspondence
-from the authored validator to its interpreted core remains due.
+proof-erasure check. Q25at records the supported frontend verdict and the
+authored validator's bounded source-core projection, including the byte-derived
+header and checksum decisions. The two entries identify whether their Rocq
+checks ran. Whole-frontend correspondence through parsing and erasure remains due.
 Q25ba's live producer entry records its inventory of prerequisites and pending
 claims. Attach a separate compiler-backed first-slice replay with
 `--packet-receipt` to bind the exact receipt and the CompCert, Sail and profile
