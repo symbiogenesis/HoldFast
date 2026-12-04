@@ -1395,8 +1395,7 @@ def _verify_packet_source_core(
         if "packet_source_core" in live_check:
             raise ValueError("handoff manifest Q25at has unexpected packet source-core coverage")
         return
-    recorded = live_check.get("packet_source_core")
-    if not isinstance(recorded, Mapping):
+    if "packet_source_core" not in live_check:
         raise ValueError("handoff manifest Q25at omits packet source-core coverage")
     if _PACKET_SOURCE_CORE_PROOF not in source_closure:
         raise ValueError("handoff manifest Q25at packet source-core proof is unpinned")
@@ -1408,7 +1407,7 @@ def _verify_packet_source_core(
         raise ValueError("handoff manifest Q25at packet source-core source digest differs from the pinned validator")
     rocq = cast("dict[str, object]", expected["rocq"])
     rocq["rocq_verified"] = replay_rocq
-    if canonical_bytes(recorded) != canonical_bytes(expected):
+    if canonical_bytes(live_check["packet_source_core"]) != canonical_bytes(expected):
         raise ValueError("handoff manifest Q25at packet source-core coverage differs from replay")
 
 
