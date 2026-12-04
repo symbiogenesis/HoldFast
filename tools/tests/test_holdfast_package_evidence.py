@@ -449,6 +449,53 @@ Print Assumptions client_validates.
                f"weakened postcondition did not break opaque client proof: {replay}")
         raw_flags = _as_list(report["risk_flags"], "risk_flags")
         ensure("postcondition-changed" in raw_flags, f"missing postcondition-changed flag: {report}")
+        ensure(replay["baseline_postconditions_used"] == {"Provider.API.Validate": [1]}, str(replay))
+
+        unused_caller = b"""module Client;
+import Provider.API as API;
+public bool Observe(u32 x) effects none => API.Validate(x);
+"""
+        unrelated = package_evidence.compare_locked_packages(
+            ROOT, base_dir, b_lock, cand_dir, c_lock, client_source=unused_caller,
+        )
+        unused = _as_dict(unrelated["client_replay"], "caller that does not prove the guarantee")
+        ensure(unrelated["verdict"] == "review-incomplete" and unrelated["kernel_replayed"] is True,
+               f"a call without a proof conferred compatibility: {unrelated}")
+        ensure(unused["baseline_client_replayed"] is True and unused["candidate_client_replayed"] is True
+               and unused["baseline_postconditions_used"] == unused["candidate_postconditions_used"] == {}
+               and unused["uncovered_prior_postconditions"] == {"Provider.API.Validate": [1]}, str(unused))
+        ensure("declaration-bound frozen caller replay" in package_evidence.format_human(unrelated),
+               "human summary omitted the uncovered postcondition")
+
+        # The candidate states the same fact in a different source expression.
+        candidate_source = c_prov / "module.hf"
+        candidate_source.write_text(
+            candidate_source.read_text(encoding="utf-8").replace(
+                "result == true || result == false", "result == (true && true)",
+            ),
+            encoding="utf-8",
+        )
+        _format_and_lock(cand_dir, "provider", "v1", c_lock, [candidate_source])
+        compatible = package_evidence.compare_locked_packages(
+            ROOT, base_dir, b_lock, cand_dir, c_lock, client_source=frozen_client,
+        )
+        preserved = _as_dict(compatible["client_replay"], "caller using the restated postcondition")
+        ensure(compatible["verdict"] == "compatible-source-verified" and compatible["kernel_replayed"] is True,
+               f"restating the postcondition broke the opaque caller: {compatible}")
+        ensure(preserved["baseline_postconditions_used"] == preserved["candidate_postconditions_used"]
+               == {"Provider.API.Validate": [1]} and preserved["uncovered_prior_postconditions"] == {}, str(preserved))
+
+        for workspace, lock in ((base_dir, b_lock), (cand_dir, c_lock)):
+            caller_source = _write(workspace, "client", "v1", {"provider": "v1"}, "Client") / "module.hf"
+            caller_source.write_bytes(frozen_client)
+            _format_and_lock(workspace, "client", "v1", lock, [caller_source])
+        locked = package_evidence.compare_locked_packages(
+            ROOT, base_dir, b_lock, cand_dir, c_lock, client_module="Client",
+        )
+        locked_replay = _as_dict(locked["client_replay"], "locked caller using the restated postcondition")
+        ensure(locked["verdict"] == "compatible-source-verified" and locked["kernel_replayed"] is True
+               and locked_replay["baseline_postconditions_used"] == locked_replay["candidate_postconditions_used"]
+               == {"Provider.API.Validate": [1]} and locked_replay["uncovered_prior_postconditions"] == {}, str(locked))
 
 
 def _validator_bounded_domain_witnesses_and_vacuity() -> None:
