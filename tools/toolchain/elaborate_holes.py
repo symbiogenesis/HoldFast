@@ -45,6 +45,8 @@ class AssertionGoalError(HoldFastError):
     def __init__(self, failure: HoldFastError, goal: AssertionGoal, branch_facts: tuple[str, ...] | None) -> None:
         super().__init__(failure.kind, failure.line, failure.column, failure.message)
         self.goal = goal
+        self.source_span = failure.source_span
+        self.refuted_values: tuple[str, str] | None = None
         self.branch_facts = branch_facts
 
 
@@ -231,7 +233,18 @@ class HoleInspection:
         comparison = (tuple(branches) if branches is not None
                       and len(goal.encode("utf-8")) + sum(len(fact.encode("utf-8")) for fact in branches)
                       <= MAX_ASSERTION_COMPARISON_BYTES else None)
-        return AssertionGoalError(failure, AssertionGoal(goal, context), comparison)
+        error = AssertionGoalError(failure, AssertionGoal(goal, context), comparison)
+        if failure.kind == "type":
+            checker = self.elaborator
+            try:
+                if (equation := checker._extract_equality(expected)) is not None:
+                    left, right = (checker.whnf(operand) for operand in equation[1:])
+                    if left.kind == right.kind and left.kind in {"nat", "int", "bool", "char"} and left.value != right.value:
+                        error.refuted_values = str(left.value), str(right.value)
+            except HoldFastError:
+                # Normalization has the same bound as elaboration. An open goal survives exhaustion.
+                pass
+        return error
 
     def _resolved_types(self) -> None:
         checker = self.elaborator

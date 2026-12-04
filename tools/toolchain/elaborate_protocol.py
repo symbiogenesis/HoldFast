@@ -201,8 +201,9 @@ _SYNTAX_WORDS = {
 
 
 class _SurfaceSyntaxDecoder:
-    def __init__(self, source: bytes) -> None:
+    def __init__(self, source: bytes, *, synchronous_controls: bool = False) -> None:
         source_text(source)
+        self.synchronous_controls = synchronous_controls
         self.source = source
         self.remaining = MAX_SOURCE_BYTES
         self.holes: dict[int, Node] = {}
@@ -214,7 +215,13 @@ class _SurfaceSyntaxDecoder:
         if site is None:
             site = position(self.source[:offset].decode("utf-8"))
             self._diagnostic_sites[offset] = site
-        return HoldFastError(kind, site.line, site.column, message)
+        error = HoldFastError(kind, site.line, site.column, message)
+        error.source_bytes = self.source
+        if node is not None and isinstance(span := node.get("span"), (list, tuple)) and len(span) == 2:
+            start, end = span
+            if isinstance(start, int) and isinstance(end, int) and 0 <= start < end <= len(self.source):
+                error.source_span = start, end
+        return error
 
     def _span(self, raw: object, parent: tuple[int, int]) -> tuple[int, int]:
         if (not isinstance(raw, list) or len(raw) != 2
@@ -1193,6 +1200,23 @@ class _SurfaceSyntaxDecoder:
         kind = node.get("kind")
         if not isinstance(kind, str):
             raise self.error("protocol", "syntax node has no kind", node)
+        if self.synchronous_controls:
+            if kind in {"handle", "rehandle", "resume", "dispose", "scope"}:
+                self._token(node, span[0], kind.encode("ascii"))
+                raise self.error("profile", f"the synchronous release excludes '{kind}'", node)
+            if kind == "function" and isinstance(modifiers := node.get("modifiers"), list) and "async" in modifiers:
+                cursor = span[0]
+                for modifier in modifiers:
+                    if not isinstance(modifier, str):
+                        raise self.error("protocol", "invalid function modifier", node)
+                    cursor = self._token(node, cursor, modifier.encode())
+                    if modifier == "async":
+                        raise self.error("profile", "the synchronous release excludes async functions",
+                                         {"span": [cursor - len("async"), cursor]})
+            if kind == "unary" and isinstance(op := node.get("operator"), dict) and op.get("text") in ("await", "spawn"):
+                word = cast("str", op["text"])
+                self._token(node, span[0], word.encode("ascii"))
+                raise self.error("profile", f"the synchronous release excludes '{word}'", node)
         fields = _FIELDS.get(kind)
         if fields is None:
             raise self.error("unsupported", f"'{kind}' is outside mathematical elaboration", node)

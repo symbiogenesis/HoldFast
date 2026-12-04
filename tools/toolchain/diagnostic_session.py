@@ -23,6 +23,7 @@ from toolchain import (
     elaborate,
     elaborate_proofs,
     elaborate_types,
+    graded_replay,
     loans,
     parser,
     proof_certificates,
@@ -36,6 +37,9 @@ from toolchain.elaborate_types import CheckedElaboration, Node
 from toolchain.hashing import file_sha256, sha256_bytes
 
 type GoalKind = Literal["hole", "assertion", "loan-conflict", "obligation"]
+type DiagnosticReason = Literal[
+    "rule-violation", "refuted-contract", "unknown-goal", "budget-exhausted", "unsupported-feature", "profile-refusal",
+]
 type GoalStatus = Literal[
     "discharged",
     "unresolved",
@@ -45,23 +49,7 @@ type GoalStatus = Literal[
 ]
 
 _BUDGET_LOCK = threading.RLock()
-_TOOLCHAIN_INPUTS: tuple[str, ...] = (
-    "elaborate.py",
-    "elaborate_types.py",
-    "elaborate_proofs.py",
-    "elaborate_holes.py",
-    "elaborate_borrows.py",
-    "elaborate_declarations.py",
-    "elaborate_statements.py",
-    "elaborate_intrinsics.py",
-    "elaborate_solver.py",
-    "proof_certificates.py",
-    "slotted_egraph.py",
-    "loans.py",
-    "rocq_cache.py",
-    "solver_ledger.py",
-    "diagnostic_session.py",
-)
+_TOOLCHAIN_INPUTS = (*elaborate.FRONTEND_SOURCES, "solver_ledger.py", "diagnostic_session.py")
 
 _SITE_CREATED_RE = re.compile(r"created at line (\d+), column (\d+)")
 _SITE_LIVE_USE_RE = re.compile(r"next live use at line (\d+), column (\d+)")
@@ -146,6 +134,8 @@ class GoalRecord:
     binding_sha256: str
     conflict_spans: tuple[tuple[int, int], ...] = ()
     hit_limit: str | None = None
+    reason: DiagnosticReason | None = None
+    trace: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -179,7 +169,7 @@ class SessionResult:
 
 
 def _compute_closure_sha256(
-    source: bytes, dependencies: Mapping[str, bytes] | None = None,
+    source: bytes, dependencies: Mapping[str, bytes] | None = None, *, synchronous_controls: bool = False,
 ) -> str:
     deps = (
         [[name, sha256_bytes(content)] for name, content in sorted(dependencies.items())]
@@ -190,6 +180,7 @@ def _compute_closure_sha256(
         {
             "source_sha256": sha256_bytes(source),
             "dependencies": deps,
+            **({"control_profile": "first-release-sync"} if synchronous_controls else {}),
         },
         sort_keys=True,
         separators=(",", ":"),
@@ -202,9 +193,9 @@ def producer_digest(root: Path) -> str:
     toolchain_dir = root / "tools" / "toolchain"
     items: dict[str, str] = {"rocq_version": proofenv.ROCQ_VERSION}
     for name in _TOOLCHAIN_INPUTS:
-        candidate = toolchain_dir / name
-        if candidate.is_file():
-            items[name] = file_sha256(candidate)
+        items[name] = file_sha256(toolchain_dir / name)
+    for name in graded_replay.SUPPORT_FILES:
+        items[name] = file_sha256(root / "tools/rocq" / name)
     return sha256_bytes(
         json.dumps(items, sort_keys=True, separators=(",", ":")).encode("utf-8")
     )
@@ -824,13 +815,14 @@ def _alpha_normalize_gallina(term: str) -> str:
 class DiagnosticSession:
     """Generation-tracked diagnostic and search-off certificate-replay session."""
 
-    def __init__(self, *, budget: SearchBudget | None = None) -> None:
+    def __init__(self, *, budget: SearchBudget | None = None, synchronous_controls: bool = False) -> None:
         self._lock = threading.RLock()
         self.generation: int = 0
         self.budget: SearchBudget = budget if budget is not None else SearchBudget()
         self.source: bytes = b""
         self.dependencies: dict[str, bytes] = {}
-        self.closure_sha256: str = _compute_closure_sha256(b"", None)
+        self._synchronous_controls = synchronous_controls
+        self.closure_sha256: str = _compute_closure_sha256(b"", None, synchronous_controls=synchronous_controls)
         self._goals: list[GoalRecord] = []
         self._certificates: list[CertificateRecord] = []
         self._diagnostics: list[str] = []
@@ -885,28 +877,19 @@ class DiagnosticSession:
                 if dependencies is not None
                 else {}
             )
+            budget_changed = budget is not None and budget != self.budget
             if budget is not None:
                 self.budget = budget
-            new_closure = _compute_closure_sha256(self.source, self.dependencies)
+            new_closure = _compute_closure_sha256(self.source, self.dependencies, synchronous_controls=self._synchronous_controls)
             closure_changed = new_closure != self.closure_sha256
             self.closure_sha256 = new_closure
-            if closure_changed:
-                self._goals = [
-                    replace(goal, status="stale-withdrawn")
-                    if goal.status == "discharged" or goal.binding_sha256 != new_closure
-                    else goal
-                    for goal in self._goals
-                ]
-                self._certificates = [
-                    replace(cert, status="stale-withdrawn")
-                    if cert.status == "discharged" or cert.closure_sha256 != new_closure
-                    else cert
-                    for cert in self._certificates
-                ]
-                if self._status == "discharged":
+            if closure_changed or budget_changed:
+                self._goals = [replace(goal, status="stale-withdrawn") for goal in self._goals]
+                self._certificates = [replace(cert, status="stale-withdrawn") for cert in self._certificates]
+                if self._goals or self._certificates or self._status == "discharged":
                     self._status = "stale-withdrawn"
                 self._diagnostics = [
-                    "stale-withdrawn: source or dependency closure changed before recheck"
+                    "stale-withdrawn: source, dependency closure or checking budget changed before recheck"
                 ]
             return self.generation
 
@@ -924,14 +907,8 @@ class DiagnosticSession:
         )
 
     def _elaborate_current(
-        self, root: Path,
+        self, parsed_main: object, parsed_deps: list[tuple[bytes, object]],
     ) -> tuple[object, dict[str, CheckedElaboration], str]:
-        with parser.cached_build(root) as compiled:
-            parsed_main = parser.parse_source(compiled, self.source, surface=True)
-            parsed_deps = [
-                (dep_bytes, parser.parse_source(compiled, dep_bytes, surface=True))
-                for _, dep_bytes in sorted(self.dependencies.items())
-            ]
         with _BUDGET_LOCK, contextlib.ExitStack() as stack:
             stack.enter_context(patch.object(elaborate, "MAX_WORK", self.budget.max_work))
             stack.enter_context(patch.object(elaborate, "MAX_REDUCTIONS", self.budget.max_reductions))
@@ -947,9 +924,10 @@ class DiagnosticSession:
                 patch.object(proof_certificates, "MAX_NAT_AFFINE_PAIRS", self.budget.max_nat_affine_pairs)
             )
             if parsed_deps:
-                modules = elaborate.elaborate_package([*parsed_deps, (self.source, parsed_main)])
+                modules = elaborate.elaborate_package([*parsed_deps, (self.source, parsed_main)],
+                                                      synchronous_controls=self._synchronous_controls)
                 return parsed_main, modules, _ast_module_name(parsed_main)
-            checked = elaborate.elaborate(self.source, parsed_main)
+            checked = elaborate.elaborate(self.source, parsed_main, synchronous_controls=self._synchronous_controls)
             return parsed_main, {checked.module: checked}, checked.module
 
     def _handle_open_goals(
@@ -989,6 +967,8 @@ class DiagnosticSession:
                     proposition=proposition,
                     local_facts=_parse_context_entries(hole.context),
                     status=gstatus,
+                    reason=("budget-exhausted" if hole.status == "limit" else
+                            "unsupported-feature" if hole.status == "unsupported" else "unknown-goal"),
                     generation=gen,
                     binding_sha256=closure,
                     conflict_spans=(),
@@ -1002,10 +982,12 @@ class DiagnosticSession:
             goals.insert(0, a_goal)
             diagnostics.insert(0, stopped.message)
         elif open_err.stopped is not None:
-            diagnostics.insert(0, open_err.stopped.message)
+            stopped_result = self._handle_failure(open_err.stopped, parsed_main, module_label, gen, closure)
+            goals[:0] = stopped_result.goals
+            diagnostics[:0] = stopped_result.diagnostics
         status: GoalStatus = (
-            "pending-budget-exhausted"
-            if any(g.status == "pending-budget-exhausted" for g in goals)
+            "refused" if any(g.status == "refused" for g in goals)
+            else "pending-budget-exhausted" if any(g.status == "pending-budget-exhausted" for g in goals)
             else "unresolved"
         )
         self._goals = goals
@@ -1023,8 +1005,9 @@ class DiagnosticSession:
         closure: str,
     ) -> GoalRecord:
         offset = _line_col_to_offset(self.source, err.line, err.column)
-        span = _find_smallest_span(parsed_main, offset)
+        span = err.source_span or _find_smallest_span(parsed_main, offset)
         is_limit = err.kind == "limit"
+        refuted = err.refuted_values is not None
         return GoalRecord(
             goal_id=_stable_goal_id("assertion", module_label, "assert", err.line, err.column),
             kind="assertion",
@@ -1033,7 +1016,9 @@ class DiagnosticSession:
             span=span,
             proposition=err.goal.expected,
             local_facts=_parse_context_entries(err.goal.context),
-            status="pending-budget-exhausted" if is_limit else "unresolved",
+            status="pending-budget-exhausted" if is_limit else "refused" if refuted else "unresolved",
+            reason="budget-exhausted" if is_limit else "refuted-contract" if refuted else "unknown-goal",
+            trace=err.refuted_values or (),
             generation=gen,
             binding_sha256=closure,
             conflict_spans=(),
@@ -1069,7 +1054,8 @@ class DiagnosticSession:
             return self._snapshot()
 
         offset = _line_col_to_offset(self.source, error.line, error.column)
-        span = _find_smallest_span(parsed_main, offset)
+        origin = cause if isinstance(cause, HoldFastError) and error.source_bytes is not None and error.source_span is None else error
+        span = origin.source_span or _find_smallest_span(parsed_main, offset)
         callable_node = _find_enclosing_callable(parsed_main, offset)
         if error.kind == "limit":
             ctx_facts = _extract_callable_context(callable_node, offset, self.source)
@@ -1088,6 +1074,7 @@ class DiagnosticSession:
                 binding_sha256=closure,
                 conflict_spans=(),
                 hit_limit=error.message,
+                reason="budget-exhausted",
             )
             self._goals = [goal]
             self._certificates = []
@@ -1095,7 +1082,7 @@ class DiagnosticSession:
             self._status = "pending-budget-exhausted"
             return self._snapshot()
 
-        if _is_loan_or_resource_error(error):
+        if error.kind == "type" and not origin.trace and _is_loan_or_resource_error(error):
             op_span = _find_operation_span(parsed_main, offset, error.message)
             conflict_spans, obligations = _analyze_loan_diagnostic(
                 parsed_main, self.source, error, callable_node
@@ -1114,7 +1101,9 @@ class DiagnosticSession:
                 status="refused",
                 generation=gen,
                 binding_sha256=closure,
-                conflict_spans=conflict_spans,
+                conflict_spans=origin.related_spans or conflict_spans,
+                trace=tuple(_node_text(self.source, site) for site in origin.related_spans),
+                reason="rule-violation",
                 hit_limit=None,
             )
             self._goals = [goal]
@@ -1123,6 +1112,10 @@ class DiagnosticSession:
             self._status = "refused"
             return self._snapshot()
 
+        reason: DiagnosticReason = (
+            "unsupported-feature" if error.kind == "unsupported" else "profile-refusal" if error.kind == "profile"
+            else "unknown-goal" if origin.unknown_obligation else "rule-violation"
+        )
         goal = GoalRecord(
             goal_id=_stable_goal_id("obligation", module_label, error.kind, error.line, error.column),
             kind="obligation",
@@ -1131,7 +1124,9 @@ class DiagnosticSession:
             span=span,
             proposition=error.message,
             local_facts=_extract_callable_context(callable_node, offset, self.source),
-            status="refused",
+            reason=reason,
+            trace=origin.trace,
+            status="unresolved" if origin.unknown_obligation else "refused",
             generation=gen,
             binding_sha256=closure,
             conflict_spans=(),
@@ -1140,7 +1135,7 @@ class DiagnosticSession:
         self._goals = [goal]
         self._certificates = []
         self._diagnostics = [error.message]
-        self._status = "refused"
+        self._status = goal.status
         return self._snapshot()
 
     def _collect_discharged_goals(
@@ -1286,7 +1281,7 @@ class DiagnosticSession:
         """Elaborate the current document under frozen limits and optionally check in Rocq."""
         with self._lock:
             self._last_root = root
-            worker = DiagnosticSession(budget=self.budget)
+            worker = DiagnosticSession(budget=self.budget, synchronous_controls=self._synchronous_controls)
             worker.generation = self.generation
             worker.source = self.source
             worker.dependencies = self.dependencies.copy()
@@ -1304,19 +1299,24 @@ class DiagnosticSession:
     def _check_current(self, root: Path, *, replay_rocq: bool) -> SessionResult:
         gen = self.generation
         closure = self.closure_sha256
-        parsed_main: object = {}
+        parsed_inputs: dict[bytes, object] = {}
+        with parser.cached_build(root) as compiled:
+            for label, source in [("<parse>", self.source), *sorted(self.dependencies.items())]:
+                try:
+                    parsed_inputs[source] = parser.parse_source(compiled, source, surface=True)
+                except HoldFastError as error:
+                    self.source = source
+                    return self._handle_failure(error, {}, label, gen, closure)
+        parsed_main = parsed_inputs[self.source]
+        parsed_deps = [(data, parsed_inputs[data]) for _, data in sorted(self.dependencies.items())]
         try:
-            with parser.cached_build(root) as compiled:
-                parsed_main = parser.parse_source(compiled, self.source, surface=True)
-        except HoldFastError as parse_err:
-            return self._handle_failure(parse_err, parsed_main, "<parse>", gen, closure)
-
-        module_label = _ast_module_name(parsed_main, "<module>")
-
-        try:
-            parsed_main, modules, main_name = self._elaborate_current(root)
+            parsed_main, modules, main_name = self._elaborate_current(parsed_main, parsed_deps)
         except HoldFastError as err:
-            return self._handle_failure(err, parsed_main, module_label, gen, closure)
+            # This worker renders offsets against the producer's source, including imported modules.
+            if err.source_bytes is not None and err.source_bytes in parsed_inputs:
+                self.source = err.source_bytes
+            parsed = parsed_inputs[self.source]
+            return self._handle_failure(err, parsed, _ast_module_name(parsed, "<module>"), gen, closure)
 
         checked = modules[main_name]
         try:
@@ -1373,7 +1373,7 @@ class DiagnosticSession:
         dependencies: Mapping[str, bytes] | None = None,
     ) -> tuple[bool, str]:
         """Replay a saved certificate in Rocq 9.3.0 with proof search disabled."""
-        current_closure = _compute_closure_sha256(current_source, dependencies)
+        current_closure = _compute_closure_sha256(current_source, dependencies, synchronous_controls=self._synchronous_controls)
         if current_closure != certificate.closure_sha256:
             return (
                 False,
@@ -2023,12 +2023,12 @@ def _qualify_invalidation_and_replay(
         real_elab = DiagnosticSession._elaborate_current
 
         def delayed_elab(
-            self_sess: DiagnosticSession, target_root: Path,
+            self_sess: DiagnosticSession, parsed: object, dependencies: list[tuple[bytes, object]],
         ) -> tuple[object, dict[str, CheckedElaboration], str]:
             if self_sess.source == good_src:
                 entered.set()
                 _require_diag(release.wait(timeout=30), "concurrent elaboration release timed out")
-            return real_elab(self_sess, target_root)
+            return real_elab(self_sess, parsed, dependencies)
 
         with patch.object(
             DiagnosticSession, "_elaborate_current", autospec=True, side_effect=delayed_elab
@@ -2135,6 +2135,81 @@ def _qualify_invalidation_and_replay(
         "opaque_replayed_count": opaque_reuse["replayed_count"],
         "opaque_rediscovered_count": opaque_rediscover["rediscovered_count"],
     }
+
+
+def qualify_extension_diagnostics(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:
+    """Replay the source extensions and edit each accepted operation at the same frontend."""
+    fixture = (root / "tools/tests/fixtures/extension-diagnostics.hf").read_bytes()
+    session = DiagnosticSession()
+    session.update_document(fixture)
+    positive = session.check_current(root, replay_rocq=replay_rocq)
+    _require_diag(positive.status == "discharged" and bool(positive.certificates),
+                  f"extension fixture did not discharge: {positive}")
+    repairs: dict[str, dict[str, object]] = {}
+
+    def check_edit(
+        label: str, old: bytes, new: bytes, reason: DiagnosticReason, operation: str, message: str,
+        *, trace: tuple[str, ...] = (), diagnostic: DiagnosticSession = session,
+        budget: SearchBudget | None = None,
+    ) -> None:
+        if fixture.count(old) != 1:
+            raise ValueError(f"{label}: expected one edit site")
+        edited = fixture.replace(old, new)
+        diagnostic.update_document(edited, budget=budget)
+        result = diagnostic.check_current(root, replay_rocq=False)
+        _require_diag(len(result.goals) == 1 and not result.certificates, f"{label}: {result}")
+        goal = result.goals[0]
+        actual = _node_text(edited, goal.span)
+        _require_diag(goal.reason == reason and operation in actual and message in goal.proposition
+                      and goal.binding_sha256 == result.closure_sha256 and goal.generation == result.generation
+                      and goal.status != "discharged" and (not trace or goal.trace == trace),
+                      f"{label}: expected {reason} at {operation!r}; got {actual!r}, {goal}")
+        repairs[label] = {"operation": actual, "reason": reason, "goal": goal.proposition,
+                          "trace": list(goal.trace), "span": list(goal.span),
+                          "closure_sha256": result.closure_sha256}
+
+    check_edit("grade_allowance", b"NatExact(2)", b"NatExact(1)", "rule-violation", "n", "computation demand")
+    _require_diag(not session.submit_worker_result(positive) and session.status == "refused",
+                  "a late pre-edit success replaced a checked grade failure")
+    check_edit("live_cell_grant", b"return oldValue;", b"return borrowed.Get();", "rule-violation",
+               "cell.Set", "live shared loan")
+    sites = cast("list[str]", repairs["live_cell_grant"]["trace"])
+    _require_diag(len(sites) == 3 and "in cell" in sites[0] and "cell.Set" in sites[1]
+                  and "borrowed.Get" in sites[2], f"cell trace lost grant, write or live read: {sites}")
+    check_edit("forbidden_effect", b"!Event => n;", b"!Event => ForwardEvent(n);", "rule-violation",
+               "ForwardEvent", "forbidden", trace=("ForwardEvent", "RecordEvent"))
+    check_edit("refuted_value", b"expected == 9", b"expected == 8", "refuted-contract",
+               "assert expected == 8", "Eq", trace=("9", "8"))
+    check_edit("open_value", b"expected == 9", b"observed == initial", "unknown-goal",
+               "assert observed == initial", "Eq")
+    suffix = b"public Nat Select(Nat n) effects !Event => n;"
+    control = b"public async Nat Select(Nat n) { return n; }"
+    check_edit("unsupported_async", suffix, control, "unsupported-feature", "Select", "modifier")
+    sync = DiagnosticSession(synchronous_controls=True)
+    check_edit("synchronous_async", suffix, control, "profile-refusal", "async", "synchronous", diagnostic=sync)
+    handler = b"public Nat Select(Nat n) { return handle (n) as service { return value => value, }; }"
+    check_edit("unsupported_handler", suffix, handler, "unsupported-feature", "handle (n)", "handle")
+    check_edit("synchronous_handler", suffix, handler, "profile-refusal", "handle (n)", "synchronous", diagnostic=sync)
+    check_edit("search_limit", b"expected == 9", b"expected == 8", "budget-exhausted", "NatExact(2)", "NatExact(2)",
+               budget=SearchBudget(max_work=0))
+    _require_diag(not session.submit_worker_result(positive), "stale success replaced a budget residual")
+    session.update_document(fixture, budget=SearchBudget())
+    repaired = session.check_current(root, replay_rocq=replay_rocq)
+    _require_diag(repaired.status == "discharged" and repaired.goals == tuple(
+        replace(goal, generation=repaired.generation) for goal in positive.goals
+    ), f"restored source did not reproduce the baseline: {repaired}")
+    imported = DiagnosticSession()
+    caller = b"module ImportDiagnostics;\nimport ExtensionDiagnostics;\npublic definition Nat Zero() => 0;\n"
+    imported.update_document(caller, dependencies={"ext.hf": fixture.replace(b"NatExact(2)", b"NatExact(1)")})
+    dependency_failure = imported.check_current(root, replay_rocq=False)
+    _require_diag(len(dependency_failure.goals) == 1 and dependency_failure.goals[0].goal_id.startswith("ExtensionDiagnostics:")
+                  and list(dependency_failure.goals[0].span) == repairs["grade_allowance"]["span"],
+                  f"grade error in an imported module lost its source: {dependency_failure}")
+    return {"qualified": replay_rocq, "kernel_replayed": replay_rocq, "fixture_sha256": sha256_bytes(fixture),
+            "producer_sha256": positive.certificates[0].producer_sha256,
+            "imported_goal": dependency_failure.goals[0].goal_id,
+            "cases": repairs, "late_successes_withdrawn": session.dropped_stale_replies,
+            "repaired_certificates": len(repaired.certificates)}
 
 
 def qualify_diagnostic_session(root: Path, *, replay_rocq: bool = True) -> dict[str, object]:

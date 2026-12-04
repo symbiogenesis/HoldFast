@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+module ExtensionDiagnostics;
+
+public definition Nat Twice(Nat n @ NatExact(2)) => n + n;
+
+public Nat ReadThenUpdate(ref LocalCell<Nat> cell) {
+    let in LocalCell<Nat> borrowed = in cell;
+    let oldValue = borrowed.Get();
+    cell.Set(9);
+    return oldValue;
+}
+
+public Nat ReadCell(Nat initial) {
+    var cell = LocalCell.New(initial);
+    let expected = 9;
+    cell.Set(expected);
+    let observed = cell.Get();
+    assert expected == 9;
+    return observed;
+}
+
+private Nat RecordEvent(Nat n) effects none => n;
+private Nat ForwardEvent(Nat n) => RecordEvent(n);
+public effects Event = calls(RecordEvent);
+public Nat Select(Nat n) effects !Event => n;

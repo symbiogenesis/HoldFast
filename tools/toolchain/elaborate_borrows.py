@@ -2518,12 +2518,18 @@ class _BorrowMixin:
                     site,
                 )
             operation = "borrow" if issue.kind == "competing-loans" else "access"
-            return self.fail(
+            error = self.fail(
                 "type",
                 f"{operation} conflicts with a live {loan.mode} loan of '{footprint}' "
                 f"created at line {start.line}, column {start.column}{use_suffix} ({issue.kind})",
                 site,
             )
+            checked_sites = [origin_site, site]
+            if issue.live_use_node is not None and issue.live_use_node in lowered.node_sites:
+                checked_sites.append(lowered.node_sites[issue.live_use_node])
+            error.related_spans = tuple((start, end) for start, end in
+                                        (cast("list[int]", checked_site["span"]) for checked_site in checked_sites))
+            return error
         if issue.kind == "stale-refinement":
             rname = res[0] if res else ""
             return self.fail(

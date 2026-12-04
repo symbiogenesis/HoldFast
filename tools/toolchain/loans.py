@@ -922,8 +922,12 @@ def _compute_cfg_demand_sites(
         match node.event:
             case Use(rname) | Access(via=rname) if rname is not None:
                 direct_uses[name] = frozenset({rname})
-            case Return(captures=names):
+            case Borrow(loan) | Reserve(loan):
+                direct_uses[name] = frozenset({loan.parent})
+            case Bind(captures=names) | Return(captures=names):
                 direct_uses[name] = frozenset(names)
+            case Move(source=moved):
+                direct_uses[name] = frozenset({moved})
             case Activate(rname, captures, possible_captures):
                 direct_uses[name] = frozenset({rname, *captures, *possible_captures})
             case _:

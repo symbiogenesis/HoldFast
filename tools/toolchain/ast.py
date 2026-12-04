@@ -106,6 +106,11 @@ class HoldFastError(Exception):
         self.line = line
         self.column = column
         self.message = message
+        self.source_span: tuple[int, int] | None = None
+        self.trace: tuple[str, ...] = ()
+        self.source_bytes: bytes | None = None
+        self.unknown_obligation = False
+        self.related_spans: tuple[tuple[int, int], ...] = ()
 
 
 @dataclass(frozen=True)
