@@ -13,6 +13,7 @@ import re
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
 
@@ -56,6 +57,14 @@ _C_FUNCTION_HEADER: Final = re.compile(
     r"(?P<signature>static inline [^()]+ (?P<name>\w+)\([^()]*\))(?P<suffix>;| \{)"
 )
 _INLINE_PROOF_KEYWORD: Final = re.compile(rb"(assert|proof)\b")
+
+
+@dataclass(frozen=True, slots=True)
+class _VerifiedSnapshot:
+    binding: dict[str, object]
+    c_lines: list[str]
+    signatures: list[dict[str, object]]
+    function_ends: dict[str, int]
 
 
 def _snapshot_digest(snapshot: Mapping[str, object], binding: Mapping[str, object]) -> str:
@@ -209,7 +218,7 @@ def _verify_snapshot_binding(
     source: bytes,
     c_source: bytes,
     operation: str | None,
-) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+) -> tuple[_VerifiedSnapshot | None, dict[str, object] | None]:
     if len(source) > MAX_SOURCE_BYTES or len(c_source) > MAX_C_SOURCE_BYTES:
         return None, _refuse("input-limit", "source or lowered C exceeds its byte limit", operation=operation)
     if type(snapshot.get("schema")) is not int or snapshot.get("schema") != SCHEMA_VERSION:
@@ -313,7 +322,13 @@ def _verify_snapshot_binding(
         return None, _refuse(
             "malformed-snapshot", "lowered calls disagree with source-map or C sites", operation=operation, binding=binding,
         )
-    return binding, None
+    try:
+        signatures, function_ends = _c_function_origins(
+            cast("list[dict[str, object]]", receipt["executable_signatures"]), source_map, c_lines,
+        )
+    except ValueError as error:
+        return None, _refuse("malformed-snapshot", str(error), operation=operation, binding=binding)
+    return _VerifiedSnapshot(binding, c_lines, signatures, function_ends), None
 
 
 def _valid_locations(
@@ -459,14 +474,20 @@ def _valid_calls(
     return receiver_sites == receiver_calls and all(has_generated_call(call) for call in two_phase_calls)
 
 
-def _c_signature_items(
+def _c_function_origins(
     signatures: Sequence[Mapping[str, object]], source_map: Sequence[Mapping[str, object]],
     c_lines: Sequence[str],
-) -> list[dict[str, object]]:
-    """Join the receipt's runtime declarations to the lowerer's C function headers."""
-    names = {cast("str", signature["name"]) for signature in signatures}
-    if len(names) != len(signatures):
+) -> tuple[list[dict[str, object]], dict[str, int]]:
+    """Check function ownership of map sites and resolve the retained runtime signatures."""
+    authored_spans = {
+        cast("str", signature["name"]): cast("list[int]", signature["span"])
+        for signature in signatures
+    }
+    if len(authored_spans) != len(signatures):
         raise ValueError("duplicate authored runtime function in lowering receipt")
+    names = set(authored_spans) | {cast("str", site["declaration"]) for site in source_map}
+    if not names:
+        return [], {}
 
     headers: dict[tuple[str, str], tuple[int, str]] = {}
     for number, line in enumerate(c_lines, start=1):
@@ -478,24 +499,38 @@ def _c_signature_items(
             raise ValueError(f"duplicate C function header for {match['name']}")
         headers[key] = number, match["signature"]
 
-    authored_sites: dict[str, list[list[int]]] = {}
-    for site in source_map:
-        if site["c_start_line"] != 0:
-            authored_sites.setdefault(cast("str", site["declaration"]), []).append(
-                cast("list[int]", site["source_span"])
-            )
-
-    items: list[dict[str, object]] = []
-    for signature in signatures:
-        name = cast("str", signature["name"])
+    function_ends: dict[str, int] = {}
+    for name in sorted(names):
         prototype = headers.get((name, ";"))
         definition = headers.get((name, " {"))
         if prototype is None or definition is None or prototype[1] != definition[1] or prototype[0] >= definition[0]:
             raise ValueError(f"C prototype and definition disagree for {name}")
+        end = definition[0] + 1
+        while end <= len(c_lines) and (not c_lines[end - 1] or c_lines[end - 1].startswith("    ")):
+            end += 1
+        if end > len(c_lines) or c_lines[end - 1] != "}":
+            raise ValueError(f"C definition does not have a closing line for {name}")
+        function_ends[name] = end
+
+    for site in source_map:
+        name = cast("str", site["declaration"])
+        c_start = cast("int", site["c_start_line"])
+        c_end = cast("int", site["c_end_line"])
+        if c_start and not headers[(name, " {")][0] < c_start <= c_end < function_ends[name]:
+            raise ValueError(f"C source-map site is outside the definition of {name}")
+        if name in authored_spans:
+            start, end = authored_spans[name]
+            site_start, site_end = cast("list[int]", site["source_span"])
+            if not start <= site_start <= site_end <= end:
+                raise ValueError(f"lowering source-map sites disagree with authored declaration of {name}")
+
+    items: list[dict[str, object]] = []
+    for signature in signatures:
+        name = cast("str", signature["name"])
+        prototype = headers[(name, ";")]
+        definition = headers[(name, " {")]
         start, end = cast("list[int]", signature["span"])
-        if start == end or any(
-            site_start < start or site_end > end for site_start, site_end in authored_sites.get(name, ())
-        ):
+        if start == end:
             raise ValueError(f"lowering source-map sites disagree with authored declaration of {name}")
         items.append({
             "declaration": name,
@@ -505,24 +540,18 @@ def _c_signature_items(
             "c_prototype_line": prototype[0],
             "c_definition_line": definition[0],
         })
-    return items
+    return items, function_ends
 
 
 def _c_function_at(
-    functions: Sequence[Mapping[str, object]], source_map: Sequence[Mapping[str, object]],
+    functions: Sequence[Mapping[str, object]], function_ends: Mapping[str, int],
     c_lines: Sequence[str], c_line: int,
 ) -> list[dict[str, object]]:
-    bounds: dict[str, tuple[int, int]] = {}
     items: list[dict[str, object]] = []
     for function in functions:
         name = cast("str", function["declaration"])
         start = cast("int", function["c_definition_line"])
-        end = start + 1
-        while end <= len(c_lines) and (not c_lines[end - 1] or c_lines[end - 1].startswith("    ")):
-            end += 1
-        if end > len(c_lines) or c_lines[end - 1] != "}":
-            raise ValueError(f"C definition does not have a closing line for {name}")
-        bounds[name] = start, end
+        end = function_ends[name]
         prototype = c_line == function["c_prototype_line"]
         if prototype or start <= c_line <= end:
             items.append({
@@ -532,15 +561,6 @@ def _c_function_at(
                 "c_text": c_lines[c_line - 1],
                 "c_site": "prototype" if prototype else "definition",
             })
-
-    for entry in source_map:
-        name = cast("str", entry["declaration"])
-        extent = bounds.get(name)
-        c_start = cast("int", entry["c_start_line"])
-        if extent is not None and c_start != 0:
-            c_end = cast("int", entry["c_end_line"])
-            if not extent[0] < c_start <= c_end < extent[1]:
-                raise ValueError(f"C source-map site is outside the definition of {name}")
     return items
 
 
@@ -575,10 +595,11 @@ def query_lowering_snapshot(
     raw_op = request.get("operation")
     op_hint = raw_op if isinstance(raw_op, str) else None
 
-    binding, refusal = _verify_snapshot_binding(snapshot, source, c_source, op_hint)
-    if refusal is not None or binding is None:
+    verified, refusal = _verify_snapshot_binding(snapshot, source, c_source, op_hint)
+    if refusal is not None or verified is None:
         assert refusal is not None  # noqa: S101
         return refusal
+    binding = verified.binding
 
     def refuse(code: str, message: str, *, operation: str | None = op_hint) -> dict[str, object]:
         return _refuse(code, message, operation=operation, binding=binding)
@@ -628,7 +649,7 @@ def query_lowering_snapshot(
     exec_names = {str(sig["name"]) for sig in exec_sigs}
 
     source_line_count = cast("int", snapshot["source_line_count"])
-    c_lines = c_source.decode("utf-8").splitlines()
+    c_lines = verified.c_lines
     line_starts = _line_starts(source)
 
     items: list[dict[str, object]] = []
@@ -843,15 +864,11 @@ def query_lowering_snapshot(
         c_line = request.get("c_line")
         if operation == "c-function-at" and (type(c_line) is not int or not 1 <= c_line <= len(c_lines)):
             return refuse("invalid-c-line", f"c_line must be an integer in 1..{len(c_lines)}", operation=operation)
-        try:
-            signature_items = _c_signature_items(exec_sigs, source_map, c_lines)
-            items = (
-                _c_function_at(signature_items, source_map, c_lines, cast("int", c_line))
-                if operation == "c-function-at"
-                else [item for item in signature_items if declaration is None or item["declaration"] == declaration]
-            )
-        except ValueError as error:
-            return refuse("malformed-snapshot", str(error), operation=operation)
+        items = (
+            _c_function_at(verified.signatures, verified.function_ends, c_lines, cast("int", c_line))
+            if operation == "c-function-at"
+            else [item for item in verified.signatures if declaration is None or item["declaration"] == declaration]
+        )
 
     elif operation == "lowering-receipt":
         pending = cast("dict[str, str]", receipt["pending_external_producers"])

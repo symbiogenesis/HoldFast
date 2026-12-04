@@ -937,6 +937,14 @@ def _retained_lowering_call_queries() -> None:
                         status == 0 and result["status"] == "partial" and result["total"] == 2,
                         f"nested receiver call truncation not reported: {result}",
                     )
+                    status, result = invoke(
+                        *arguments, "--query-json", json.dumps({"operation": "source-to-c", "declaration": callee}),
+                    )
+                    method_sites = cast("list[dict[str, object]]", result["items"])
+                    ensure(
+                        status == 0 and any(site["c_function"] == callee for site in method_sites),
+                        f"generated method lost its statement origins: {result}",
+                    )
                     row_key, changes = "two_phase_calls", {"caller": "UnrelatedCaller", "callee": "UnrelatedMethod"}
 
                 status, result = invoke(*arguments, "--query-json", json.dumps({**request, "callee": 3}))
@@ -1092,6 +1100,8 @@ public u32 Increment(u32 value) => value.WrappingAdd(1u32);
             patch.object(elaborate, "elaborate", side_effect=compiler_call),
             patch.object(sync_lowering, "lower_module", side_effect=compiler_call),
         ):
+            status, result = _invoke_lowering_cli(*arguments)
+            ensure(status == 0 and result == exported, f"valid retained snapshot refused: {result}")
             for c_line, site in ((prototype, "prototype"), (definition, "definition"), (nested_close, "definition"),
                                  (closing, "definition")):
                 status, result = query(c_line=c_line)
@@ -1147,21 +1157,40 @@ public u32 Increment(u32 value) => value.WrappingAdd(1u32);
             )
 
             c_path.write_bytes(c_bytes)
-            rebound = copy.deepcopy(exported)
-            rebound_binding = cast("dict[str, object]", rebound["binding"])
-            source_map = cast("list[dict[str, object]]", rebound["source_map"])
-            row = next(row for row in source_map if row["declaration"] == "Select" and row["rule_family"] == "branch")
-            row.update(c_start_line=following + 1, c_end_line=following + 1)
-            for section in (rebound, rebound_binding, cast("dict[str, object]", rebound["receipt"])):
-                section["source_map_sha256"] = json_digest(source_map)
-            del rebound_binding["snapshot_sha256"]
-            rebound_binding["snapshot_sha256"] = json_digest(rebound)
-            snapshot_path.write_bytes(canonical_bytes(rebound))
-            status, result = query(c_line=closing, snapshot=rebound_binding["snapshot_sha256"])
-            ensure(
-                status == 1 and result["code"] == "malformed-snapshot"
-                and "outside the definition" in cast("str", result["message"]), str(result),
-            )
+            for changes, message in (
+                ({"c_start_line": following + 1, "c_end_line": following + 1}, "outside the definition of Select"),
+                ({"declaration": "MissingOwner"}, "C prototype and definition disagree for MissingOwner"),
+                (
+                    {"declaration": "Increment", "c_start_line": following + 1, "c_end_line": following + 1},
+                    "source-map sites disagree with authored declaration of Increment",
+                ),
+            ):
+                rebound = copy.deepcopy(exported)
+                rebound_binding = cast("dict[str, object]", rebound["binding"])
+                source_map = cast("list[dict[str, object]]", rebound["source_map"])
+                row = next(row for row in source_map if row["declaration"] == "Select" and row["rule_family"] == "branch")
+                row.update(changes)
+                for section in (rebound, rebound_binding, cast("dict[str, object]", rebound["receipt"])):
+                    section["source_map_sha256"] = json_digest(source_map)
+                del rebound_binding["snapshot_sha256"]
+                rebound_binding["snapshot_sha256"] = json_digest(rebound)
+                snapshot_path.write_bytes(canonical_bytes(rebound))
+
+                for request_fields in (
+                    None,
+                    {"operation": "source-to-c", "declaration": "Select"},
+                    {"operation": "c-line-origin", "c_line": following + 1},
+                    {"operation": "c-function-at", "c_line": closing},
+                ):
+                    selectors = () if request_fields is None else (
+                        "--query-json", json.dumps({**request_fields, "snapshot": rebound_binding["snapshot_sha256"]}),
+                    )
+                    status, result = _invoke_lowering_cli(*arguments, *selectors)
+                    ensure(
+                        status == 1 and result["code"] == "malformed-snapshot"
+                        and message in cast("str", result["message"]),
+                        f"inconsistent ownership accepted for {request_fields}: {result}",
+                    )
 
 
 def cases() -> list[Case]:
