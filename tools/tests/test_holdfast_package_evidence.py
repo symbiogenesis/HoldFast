@@ -193,6 +193,27 @@ def _locked_client_identity() -> None:
                and replay["baseline_client_replayed"] is None and replay["candidate_client_replayed"] is None,
                f"changed caller was recorded as replayable: {replay}")
 
+        frozen_source = (baseline / "client/v1/module.hf").read_bytes()
+        changed_with_source = package_evidence.compare_locked_packages(
+            ROOT, baseline, before_lock, candidate, after_lock, client_source=frozen_source,
+        )
+        replay = _as_dict(changed_with_source["client_replay"], "caller source replay")
+        ensure(changed_with_source["verdict"] == "refused-stale-or-invalid"
+               and not changed_with_source["breaking_reasons"]
+               and "candidate frozen client does not match the lock" in str(changed_with_source["refusal_reasons"])
+               and replay["baseline_client_replayed"] is True and replay["candidate_client_replayed"] is False,
+               f"frozen client source replaced a changed locked module: {changed_with_source}")
+
+        changed_provider = (baseline / "provider/v1/module.hf").read_bytes().replace(b"=> true", b"=> false")
+        provider_collision = package_evidence.compare_locked_packages(
+            ROOT, baseline, before_lock, candidate, after_lock, client_source=changed_provider, client_module="Provider",
+        )
+        replay = _as_dict(provider_collision["client_replay"], "provider collision")
+        ensure(provider_collision["verdict"] == "refused-stale-or-invalid" and provider_collision["kernel_replayed"] is False
+               and "frozen client module 'Provider' has different source bytes from the lock" in str(provider_collision["refusal_reasons"])
+               and replay["baseline_client_replayed"] is False and replay["candidate_client_replayed"] is False,
+               f"frozen client source replaced a locked dependency: {provider_collision}")
+
         absent = package_evidence.compare_locked_packages(
             ROOT, baseline, before_lock, candidate, after_lock, client_module="Other",
         )
@@ -205,14 +226,15 @@ def _locked_client_identity() -> None:
                and "requires a client source or locked client module" in str(orphan_proof["refusal_reasons"]),
                f"orphan Rocq check did not refuse: {orphan_proof}")
 
-        restored = package_evidence.compare_locked_packages(
-            ROOT, baseline, before_lock, baseline, before_lock, client_module="Client",
-        )
-        replay = _as_dict(restored["client_replay"], "unchanged locked caller replay")
-        ensure(restored["verdict"] == "compatible-source-verified"
-               and replay["client_source_sha256"] == sha256_bytes((baseline / "client/v1/module.hf").read_bytes())
-               and replay["baseline_client_replayed"] is True and replay["candidate_client_replayed"] is True,
-               f"exact locked caller did not replay: {restored}")
+        for source in (None, frozen_source):
+            restored = package_evidence.compare_locked_packages(
+                ROOT, baseline, before_lock, baseline, before_lock, client_source=source, client_module="Client",
+            )
+            replay = _as_dict(restored["client_replay"], "unchanged locked caller replay")
+            ensure(restored["verdict"] == "compatible-source-verified"
+                   and replay["client_source_sha256"] == sha256_bytes(frozen_source)
+                   and replay["baseline_client_replayed"] is True and replay["candidate_client_replayed"] is True,
+                   f"exact locked caller did not replay: {restored}")
 
 
 def _transitive_assumption_policy_violation_and_recovery() -> None:
