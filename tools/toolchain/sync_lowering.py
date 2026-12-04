@@ -3640,7 +3640,8 @@ class _FunctionLowerer:
                 prefix.append(f"if ({fit_flag}) {{ const unsigned char _hf_s[{len(raw)}] = {{{hex_list}}}; "
                               f"{fit_flag} = holdfast_sync_tb_write_bytes({tb_ptr}, _hf_s, {len(raw)}UL); }}")
             return
-        if h.get("kind") == "name" and _node_text(h) in self.owner.string_constants:
+        if (h.get("kind") == "name" and runtime_site(h) in self.owner.checked.runtime.text_constant_sites
+                and _node_text(h) in self.owner.string_constants):
             raw = self.owner.string_constants[_node_text(h)]
             if raw:
                 hex_list = ", ".join(f"0x{b:02x}U" for b in raw)
