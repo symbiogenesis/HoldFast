@@ -916,6 +916,10 @@ def _frontend_coverage_binding() -> None:
                     "destination_offset": 4, "packet_offset": 4,
                 },
                 "copy_sites": [{"operation": "payload helper call", "span": [9, 10]}],
+                "returned_view": {
+                    "origin": "dst", "offset": 4, "length_binding": "payloadLen", "read_only": True,
+                    "slice_span": [11, 12], "read_only_span": [11, 13],
+                },
                 "framing_program": {"destination_minimum": 8, "packet_minimum": 4},
                 "framing_sites": [
                     {"operation": "destination extent", "span": [1, 2]},
@@ -941,6 +945,7 @@ def _frontend_coverage_binding() -> None:
                     "binding_sha256": "a" * 64,
                     "binding_theorems": [
                         "binding_protocol_error_scrub_extent", "binding_accepted_destination_matches_reference",
+                        "binding_returned_view_reads_payload", "binding_rejected_returns_no_view",
                     ],
                     **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
                 },
@@ -979,6 +984,7 @@ def _frontend_coverage_binding() -> None:
             core = cast("dict[str, object]", bound["core"])
             scrub, = cast("list[dict[str, object]]", core["scrub_calls"])
             copy_program = cast("dict[str, object]", core["copy_program"])
+            returned_view = cast("dict[str, object]", core["returned_view"])
             framing = cast("dict[str, int]", core["framing_program"])
             framing_sites = cast("list[object]", core["framing_sites"])
             header = cast("dict[str, int]", core["header_program"])
@@ -987,6 +993,7 @@ def _frontend_coverage_binding() -> None:
                 "rocq_verified": True, "axioms": [], "binding_sha256": "a" * 64,
                 "binding_theorems": [
                     "binding_protocol_error_scrub_extent", "binding_accepted_destination_matches_reference",
+                    "binding_returned_view_reads_payload", "binding_rejected_returns_no_view",
                 ],
             }, str(audit))
             for forged in (
@@ -1003,6 +1010,14 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "core": {**core, "copy_sites": []}},
                 {**bound, "core": {**core, "copy_program": {**copy_program, "packet_offset": 3}}},
                 {**bound, "core": {key: value for key, value in core.items() if key != "copy_program"}},
+                {**bound, "core": {key: value for key, value in core.items() if key != "returned_view"}},
+                *(
+                    {**bound, "core": {**core, "returned_view": {**returned_view, field: value}}}
+                    for field, value in (
+                        ("origin", "pkt"), ("offset", 3), ("length_binding", "rawLen"),
+                        ("read_only", False), ("slice_span", [10, 12]),
+                    )
+                ),
                 {**bound, "core": {**core, "header_program": {**header, "flags_byte": 0}}},
                 {**bound, "core": {**core, "length_program": {**length, "packet_offset": 3}}},
                 {**bound, "core": {**core, "length_sites": []}},

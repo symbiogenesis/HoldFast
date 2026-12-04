@@ -31,8 +31,8 @@ def _rocq_core_proofs_case() -> None:
         "packet_authored_core.v must declare zero axioms",
     )
     ensure(
-        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 26,
-        f"expected 26 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
+        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 29,
+        f"expected 29 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
     )
     axioms, _, _ = rocq_cache.verify_gallina_units(
         [
@@ -182,6 +182,22 @@ def _extract_authored_core_case() -> None:
         f"unexpected copy program: {copy_program!r}",
     )
 
+    view = cast("dict[str, object]", report["returned_view"])
+    slice_start, slice_end = cast("list[int]", view["slice_span"])
+    readonly_start, readonly_end = cast("list[int]", view["read_only_span"])
+    ensure(
+        {key: value for key, value in view.items() if key not in {"slice_span", "read_only_span"}}
+        == {"origin": "dst", "offset": 4, "length_binding": "payloadLen", "read_only": True},
+        f"unexpected returned view program: {view!r}",
+    )
+    ensure(
+        source[slice_start:slice_end] == b"dst.Slice(4, payloadLen)"
+        and source[readonly_start:readonly_end] == b"dst.Slice(4, payloadLen).ReadOnly()"
+        and slice_start == readonly_start
+        and slice_end < readonly_end,
+        f"unexpected returned view source spans: {view!r}",
+    )
+
     checksum_sites = cast("list[dict[str, object]]", report["checksum_sites"])
     checksum_source = []
     for site in checksum_sites:
@@ -316,6 +332,7 @@ def _qualify_packet_source_core_case() -> None:
         "changed_payload_input",
         "changed_slice_offset",
         "changed_slice_length",
+        "changed_slice_origin",
         "changed_copied_count",
         "changed_header_write",
         "changed_header_operator",
