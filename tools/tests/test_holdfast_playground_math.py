@@ -439,9 +439,8 @@ def _playground_formatting_example_assets() -> None:
     styles = (docs_dir / "common.css").read_text(encoding="utf-8")
     ensure('href="./style.css"' in html and 'src="./app.mjs"' in html,
            "playground index.html must use relative ./style.css and ./app.mjs asset paths for GitHub Pages")
-    for section_id in ("overview", "playground", "pillars", "tour", "reference", "verification", "specifications"):
-        ensure(f'id="{section_id}"' in html,
-               f"GitHub Pages index.html omitted section #{section_id}")
+    for anchor in ("overview", "playground", "pillars", "tour", "reference", "verification", "specifications"):
+        ensure(f'id="{anchor}"' in html, f"GitHub Pages index.html omitted jump target #{anchor}")
     ensure("export const EXAMPLES = {" in script and "export async function browserApi(" in script,
            "playground app.mjs omitted exported EXAMPLES or in-browser browserApi runtime")
     ensure('<option value="formatting">Raw strings &amp; checked formatting</option>' in html,
@@ -1082,13 +1081,6 @@ for (const m of html.matchAll(/\bdata-load-example="([^"]+)"/g)) {
   loadExampleButtons.push(btn);
 }
 
-const expandLinks = [];
-for (const m of html.matchAll(/\bdata-expand-target="([^"]+)"/g)) {
-  const link = new MockElement("a");
-  link.setAttribute("data-expand-target", m[1]);
-  expandLinks.push(link);
-}
-
 const compactCodes = blocks.map((text) => {
   const code = new MockElement("code");
   code.textContent = text;
@@ -1118,7 +1110,6 @@ globalThis.document = Object.assign(new MockElement("document"), {
     if (sel === ".compact-code code") return compactCodes;
     if (sel === "[data-tab]") return tabButtons;
     if (sel === "[data-load-example]") return loadExampleButtons;
-    if (sel === "[data-expand-target]") return expandLinks;
     return [];
   },
 });
