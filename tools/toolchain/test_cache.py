@@ -172,9 +172,9 @@ class ProvenanceHolder:
 @dataclass(slots=True)
 class _ActiveRecorder:
     lock: threading.Lock = field(default_factory=threading.Lock)
-    raw_opens: list[tuple[str, str, int]] = field(default_factory=list)
-    raw_dirs: list[str] = field(default_factory=list)
-    raw_hashing_reads: list[str] = field(default_factory=list)
+    raw_opens: set[tuple[str, bool]] = field(default_factory=set)
+    raw_dirs: set[str] = field(default_factory=set)
+    raw_hashing_reads: set[str] = field(default_factory=set)
     raw_subprocesses: list[tuple[str | None, tuple[str, ...] | str | None, str | None]] = field(
         default_factory=list,
     )
@@ -403,8 +403,9 @@ def _audit_hook(event: str, args: tuple[object, ...]) -> None:
                 decoded = os.fsdecode(path_obj)
                 mode = mode_obj if isinstance(mode_obj, str) else ""
                 flags = flags_obj if type(flags_obj) is int else 0
+                is_write = _is_write_open(mode, flags)
                 with rec.lock:
-                    rec.raw_opens.append((decoded, mode, flags))
+                    rec.raw_opens.add((decoded, is_write))
         elif event in {"os.scandir", "os.listdir"}:
             path_obj = args[0] if args else None
             if path_obj is None:
@@ -414,7 +415,7 @@ def _audit_hook(event: str, args: tuple[object, ...]) -> None:
             else:
                 return
             with rec.lock:
-                rec.raw_dirs.append(decoded)
+                rec.raw_dirs.add(decoded)
         elif event == "subprocess.Popen":
             exe_obj, argv_obj, cwd_obj = args[0], args[1], args[2]
             exe = os.fsdecode(exe_obj) if isinstance(exe_obj, str | bytes | os.PathLike) else None
@@ -1070,7 +1071,7 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
 
     def observe_hash_read(path: Path) -> None:
         with recorder.lock:
-            recorder.raw_hashing_reads.append(str(path))
+            recorder.raw_hashing_reads.add(str(path))
 
     prev_observer = hashing.set_read_observer(observe_hash_read)
     _HOOK_STATE.active = recorder
@@ -1102,12 +1103,19 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
             "uses_repo_git_head": False,
         }
 
-        for raw_path, mode, flags_int in recorder.raw_opens:
-            resolved = _resolve_candidate(raw_path, start_cwd)
+        resolve_cache: dict[str, Path | None] = {}
+
+        def resolve_cached(raw: str) -> Path | None:
+            if raw not in resolve_cache:
+                resolve_cache[raw] = _resolve_candidate(raw, start_cwd)
+            return resolve_cache[raw]
+
+        for raw_path, is_write in recorder.raw_opens:
+            resolved = resolve_cached(raw_path)
             if resolved is None:
                 continue
             in_repo = resolved == resolved_root or resolved.is_relative_to(resolved_root)
-            if _is_write_open(mode, flags_int):
+            if is_write:
                 if in_repo:
                     rel = resolved.relative_to(resolved_root).as_posix()
                     if not _is_pycache_path(rel) and not rel.startswith("out/"):
@@ -1127,7 +1135,7 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
                 external_files.add(str(resolved))
 
         for raw_path in recorder.raw_hashing_reads:
-            resolved = _resolve_candidate(raw_path, start_cwd)
+            resolved = resolve_cached(raw_path)
             if resolved is None:
                 continue
             if resolved == resolved_root or resolved.is_relative_to(resolved_root):
@@ -1144,7 +1152,7 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
                 external_files.add(str(resolved))
 
         for raw_dir in recorder.raw_dirs:
-            resolved = _resolve_candidate(raw_dir, start_cwd)
+            resolved = resolve_cached(raw_dir)
             if resolved is None:
                 continue
             if resolved == resolved_root or resolved.is_relative_to(resolved_root):
@@ -1159,7 +1167,7 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
                     continue
                 repo_dirs.add(rel)
 
-        for exe, argv_raw, cwd_raw in recorder.raw_subprocesses:
+        for exe, argv_raw, cwd_raw in dict.fromkeys(recorder.raw_subprocesses):
             _classify_subprocess(
                 exe,
                 argv_raw,
