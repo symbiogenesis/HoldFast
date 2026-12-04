@@ -7,10 +7,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, raises
 from tests.lsp_wire import frame, read_replies, server_command
 from tests.test_holdfast_lsp_projection import _notice, _request
-from toolchain import packages
+from toolchain import lsp_workspace_clients, packages
 
 _PROVIDER = "module Measure.Core;\r\npublic definition Nat /* 🚀 */ Count(Nat n) => n + 1;\r\n"
 _OTHER = "module Other.Core;\npublic definition Nat Count(Nat n) => n + 2;\n"
@@ -112,6 +112,60 @@ def _locked_workspace() -> None:
                f"definition unavailable after relocking: {replies[2]}")
 
 
+def _qualification_transcript() -> None:
+    trial = lsp_workspace_clients
+    with TemporaryDirectory(prefix="holdfast-definition-transcript-") as tmp:
+        workspace = Path(tmp).resolve()
+        client = workspace / "client" / "v1" / "editor.hf"
+        provider = workspace / "provider" / "v1" / "editor.hf"
+        for path, source in ((client, trial.DISK), (provider, trial.PROVIDER)):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(source.encode("utf-8"))
+        opened = _expected(provider, trial.PROVIDER, 1)
+        column = _column(trial.DISK.splitlines()[2], "Count")
+        capabilities = {"positionEncoding": "utf-16", "definitionProvider": True}
+        from_client = "client_to_server"
+        from_server = "server_to_client"
+        frames: list[tuple[str, dict[str, object]]] = [
+            (from_client, _request("initialize")),
+            (from_server, {"id": 1, "result": {"capabilities": capabilities}}),
+            (from_client, _open(client, trial.DISK)),
+            (from_client, _definition(2, client, 2, column)),
+            (from_server, {"id": 2, "result": opened}),
+            (from_client, _change(client, 2, trial.DIRTY)),
+            (from_client, _definition(3, client, 2, column)),
+            (from_server, {"id": 3, "error": {"code": -32803}}),
+            (from_client, _change(client, 3, trial.DISK)),
+            (from_client, _definition(4, client, 2, column)),
+            (from_server, {"id": 4, "result": opened}),
+        ]
+        observation = {"fresh": opened, "dirty": -32803, "restored": opened, "source": trial.DISK}
+
+        def verify(records: list[tuple[str, dict[str, object]]]) -> None:
+            wire = [{"index": index, "direction": direction, "message": {"jsonrpc": "2.0", **message}}
+                    for index, (direction, message) in enumerate(records)]
+            trial.verify_session({"exit_code": 0, "frames": wire}, observation, client.as_uri())
+
+        verify(frames)
+        controls: tuple[tuple[int, tuple[str, dict[str, object]], str], ...] = (
+            (1, (from_server, {"id": 1, "result": {"capabilities": capabilities | {"positionEncoding": "utf-8"}}}),
+             "server did not advertise UTF-16 definitions"),
+            (5, (from_client, _notice("textDocument/didClose", {"textDocument": {"uri": client.as_uri()}})),
+             "client closed the definition overlay early"),
+            (6, (from_client, _definition(2, client, 2, column)), "concurrent or reused definition request id"),
+            (7, (from_server, {"id": 3, "error": {"code": -32803}, "result": opened}),
+             "dirty overlay retained a definition"),
+        )
+        for index, replacement, expected in controls:
+            changed = frames.copy()
+            changed[index] = replacement
+            with raises(ValueError, msg=f"invalid definition transcript accepted: {expected}") as raised:
+                verify(changed)
+            ensure(expected in str(raised.exception), f"unexpected transcript refusal: {raised.exception}")
+
+
 def cases() -> list[Case]:
-    return [Case("LSP locked workspace resolves definitions and refuses stale inputs", _locked_workspace,
-                 lane="toolchain")]
+    return [
+        Case("LSP locked workspace resolves definitions and refuses stale inputs", _locked_workspace, lane="toolchain"),
+        Case("LSP locked workspace qualification binds the editor transcript", _qualification_transcript),
+    ]

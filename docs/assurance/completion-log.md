@@ -112,6 +112,10 @@ carry no completed hours.
 | Q25fo | I | 8 | 4–12 | n/a | n/a |
 | Q25fp | I | 48 | 32–64 | n/a | n/a |
 | Q25fe | X | 96 | 48–144 | n/a | n/a |
+| Q25fq | I | 12 | 8–16 | n/a | n/a |
+| Q25fr | I | 8 | 4–12 | n/a | n/a |
+| Q25fs | I | 10 | 6–14 | n/a | n/a |
+| Q25ft | I | 12 | 8–16 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -3483,14 +3487,8 @@ spanning supplementary characters still need qualification because its optional
 `rangeLength` differs from the negotiated UTF-16 length.
 [Client proof-hover contract](../tooling/lsp-prototype.md#mathematical-proof-hover)
 
-The opt-in locked mathematical workspace profile resolves definition requests
-to authored declarations in the checked package closure. Native stdio checks
-same-spelled imported and local declarations, CRLF and supplementary Unicode,
-unsaved dependency edits, stale locks and recovery after re-locking. Pinned
-Neovim and Emacs/Eglot both navigate to the expected UTF-16 location, refuse a
-dirty overlay and recover the location when the locked source is restored.
-[Workspace definition contract](../tooling/lsp-prototype.md#locked-mathematical-package-definitions) ·
-[Native stdio controls](../../tools/tests/test_holdfast_lsp_workspace.py)
+The [locked mathematical definition qualification](#q25fq-qualify-locked-mathematical-package-definitions-in-two-editors)
+records the two-client workspace navigation evidence.
 
 <a id="q25dr-complete-the-remaining-compiler-trace-qualification"></a>
 
@@ -6745,7 +6743,7 @@ Partial delivery on 2026-12-03 (`holdfast-parser check-arena-trial`):
 [arena_systems_trial.py](../../tools/toolchain/arena_systems_trial.py) join
 [arena_lifecycle.hf](../../examples/arena_lifecycle.hf) CPU model checking
 (`15` states, `14` transitions) with freestanding C11 (`-O0`/`-O2`) and
-VerifiedOS CompCert 3.17 replay of the 16-byte / 8-aligned bump arena and
+VerifiedOS CompCert 3.17 assembly compilation of the 16-byte / 8-aligned bump arena and
 async device-grant lifecycle (`peak_live_payload_bytes: 4`,
 `peak_backing_consumed_bytes: 9`, `admitted_memory_budget_bytes: 16`), catching
 all 4 fault-injection controls (`exhaustion_mutates_cursor`,
@@ -6753,6 +6751,82 @@ all 4 fault-injection controls (`exhaustion_mutates_cursor`,
 `ended_alloc_shrinks_backing`). Real device DMA binding (`Q25ej`) and CHERI
 target admission (`Q25am`–`Q25aq`) remain open (`production_admission: false`).
 [Arena trial controls](../../tools/tests/test_holdfast_arena_systems_trial.py)
+
+<a id="q25fq-qualify-locked-mathematical-package-definitions-in-two-editors"></a>
+
+## Q25fq · Qualify locked mathematical package definitions in two editors
+
+Landed on 2026-12-04. This independently qualified part of Q25dv carries
+12 h (8–16), actual n/a. Q25dv retains 76 h (44–108).
+
+`holdfast-lsp --package-definition` resolves same-spelled imported and local
+declarations from the checked package closure. The stdio cases check CRLF and
+supplementary Unicode locations, stale and restored dependency overlays, stale
+locks and recovery after relocking. The pinned Neovim and Emacs Eglot replay
+matches each imported definition to its UTF-16 wire location and refuses a
+dirty overlay until the locked bytes are restored. The transcript verifier
+requires advertised UTF-16 definitions and unchanged locked files. Four
+controls reject mismatched encoding, premature closure, a reused request ID
+and a dirty response that also carries a location. Both focused WSL cases
+and the pinned two-editor qualifier pass.
+[LSP contract](../tooling/lsp-prototype.md#locked-mathematical-package-definitions) ·
+[Workspace controls](../../tools/tests/test_holdfast_lsp_workspace.py)
+
+<a id="q25fr-qualify-offline-lookup-of-authored-functions-from-emitted-c-lines"></a>
+
+## Q25fr · Qualify offline lookup of authored functions from emitted C lines
+
+Landed on 2026-12-04. This independently qualified part of Q25dt carries
+8 h (4–12), actual n/a. Q25dt retains 64 h (40–88).
+
+The retained lowering reader's `c-function-at` query maps the prototype,
+definition header and body of each authored C function to its source
+declaration. The offline CLI resolves nested closing braces and lines with
+no statement map. Independent controls cover adjacent functions and reject
+out-of-range lines, stale HoldFast and C inputs, foreign queries, a malformed
+function boundary and source-map entries reaching into the wrong function.
+All seven focused WSL cases pass.
+[Lowering inspection contract](../tooling/tooling-protocols.md#retained-lowering-snapshots) ·
+[Inspection controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+
+<a id="q25fs-qualify-local-arena-grant-and-refusal-replay"></a>
+
+## Q25fs · Qualify local arena grant and refusal replay
+
+Landed on 2026-12-04. This independently qualified part of Q25bs carries
+10 h (6–14), actual n/a. Q25bs retains 22 h (12–32).
+
+`holdfast-parser check-arena-trial` checks the fixed 16-byte backing with a
+modeled device grant at `[0,8)`, disjoint from the allocation at byte 8.
+The C11 `-O0` and `-O2` trials compare every represented state field and
+backing byte on unavailable, misaligned, out-of-bounds and repeated
+submissions, and on reset before quiescence. Five faults are caught, including
+one returning the correct refusal after changing a backing byte.
+The model checker visits 15 states and 14 transitions. Rocq and `rocqchk`
+check ten zero-axiom theorems, including exact state preservation on refused
+submissions. All five focused WSL cases and the live producer pass.
+[Arena contract](../language/systems-profile.md#fixed-capacity-arena-trial) ·
+[Arena controls](../../tools/tests/test_holdfast_arena_systems_trial.py)
+
+<a id="q25ft-qualify-packet-classifier-guard-and-returned-view-projection"></a>
+
+## Q25ft · Qualify packet classifier guard and returned view projection
+
+Landed on 2026-12-04. This independently qualified part of Q25at carries
+12 h (8–16), actual n/a. Q25at retains 88 h (52–124).
+
+`holdfast-parser check-packet-source-core` checks the classifier's four
+authored guard predicates and their local inputs, and records each guard's
+byte span. The success path must report `payloadLen` and return a read-only
+`dst.Slice(4, payloadLen)`. Eight controls keep the result constructors and
+change a predicate, the raw length byte, the copied count or a slice
+argument. Each reaches its intended projection refusal. The four focused
+WSL cases pass. The live producer refuses all 14 controls, and Rocq and
+`rocqchk` replay the nine core and eight generated binding theorems with
+zero axioms. Full synchronous source correspondence and deployed evidence
+remain with their owners.
+[First-slice qualification](../language/first-release.md#qualification-and-receipt-binding) ·
+[Packet projection controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 <a id="q25bn-qualify-diagnostics-for-the-added-extension-rules"></a>
 
