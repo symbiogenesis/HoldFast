@@ -31,8 +31,8 @@ def _rocq_core_proofs_case() -> None:
         "packet_authored_core.v must declare zero axioms",
     )
     ensure(
-        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 23,
-        f"expected 23 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
+        len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS) == 24,
+        f"expected 24 theorems, got {len(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS)}",
     )
     axioms, _, _ = rocq_cache.verify_gallina_units(
         [
@@ -147,7 +147,14 @@ def _extract_authored_core_case() -> None:
     )
 
     scrubs = cast("list[dict[str, object]]", report["scrub_calls"])
-    ensure(len(scrubs) == 1 and scrubs[0]["target"] == "dst", f"unexpected scrub calls: {scrubs!r}")
+    ensure(len(scrubs) == 1, f"unexpected scrub calls: {scrubs!r}")
+    scrub = scrubs[0]
+    start, end = cast("list[int]", scrub["span"])
+    ensure(source[start:end] == b"dst.Fill(0, 8, 0x00);", f"unexpected scrub source span: {scrub!r}")
+    ensure(
+        scrub == {"span": [start, end], "target": "dst", "offset": 0, "length": 8, "fill": 0},
+        f"unexpected scrub parameters: {scrub!r}",
+    )
 
     copy_sites = cast("list[dict[str, object]]", report["copy_sites"])
     copy_source = [
@@ -283,6 +290,11 @@ def _qualify_packet_source_core_case() -> None:
         "changed_framing_predicate",
         "changed_framing_packet_extent",
         "changed_framing_disjoint_call",
+        "changed_scrub_offset",
+        "changed_scrub_length",
+        "changed_scrub_value",
+        "changed_scrub_receiver",
+        "substituted_scrub_helper",
         "changed_header_predicate",
         "changed_flags_predicate",
         "changed_magic_read_offset",
