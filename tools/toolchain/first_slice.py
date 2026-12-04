@@ -1305,9 +1305,10 @@ def build_foundation_inventory(trusted: tuple[solver_ledger.TrustedObligation, .
             "Q35b / Q35o / Q35p": (
                 "VerifiedOS reports a strict Rocq 9.3.0 whole-term build and kernel assumption audit of "
                 "canonical rv64d.v with private tag-outcome support. The sequential emulator isolation check "
-                "passed for its frozen inputs. Q35o immutable emitter qualification, "
-                "Q35p semantic binding qualification and Q35b replay with qualified support remain open. "
-                "The decision on the 31 floating-point axioms remains open (F-480, R-05-164)."
+                "passed for its frozen inputs. F-480 is closed under R-06-011 and R-05-164, which admit the "
+                "31 named floating-point axioms solely for the emitted canonical Sail term and proofs loading it. "
+                "Q35o hosted immutable emitter qualification, Q35p semantic binding qualification, and "
+                "Q35b whole-term replay and exact assumption closure on qualified support remain open."
             ),
             "Q35n / Q35q": (
                 "The native Sail support census and cold production support carriage in the shared proof "
