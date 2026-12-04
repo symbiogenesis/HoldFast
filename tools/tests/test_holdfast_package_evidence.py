@@ -316,6 +316,48 @@ public u32 Use(u32 x)
         ensure("trust-policy-violation" in human and "client -> provider -> dep" in human,
                f"human summary omitted trust violation path:\n{human}")
 
+        dep_source = cand_dir / "dep/v1/module.hf"
+        trusted_source = dep_source.read_text(encoding="utf-8")
+        unchanged_dir = Path(tmp) / "same-assumption"
+        for name, dependencies, module in (
+            ("dep", {}, "Dep"), ("provider", {"dep": "v1"}, "Provider"), ("client", {"provider": "v1"}, "Client"),
+        ):
+            path = _write(unchanged_dir, name, "v1", dependencies, module)
+            source = (cand_dir / name / "v1/module.hf").read_bytes()
+            if name == "dep":
+                source += b"\n// Re-lock the provider without changing its obligation.\n"
+            (path / "module.hf").write_bytes(source)
+        unchanged_lock = unchanged_dir / "lock.json"
+        _format_and_lock(unchanged_dir, "client", "v1", unchanged_lock, [])
+        unchanged = package_evidence.compare_locked_packages(
+            ROOT, cand_dir, c_lock, unchanged_dir, unchanged_lock, client_module="Client",
+        )
+        unchanged_ledger = _as_dict(unchanged["assumption_ledger"], "unchanged assumption ledger")
+        unchanged_candidate = _as_dict(_as_list(unchanged_ledger["candidate"], "candidate assumptions")[0], "assumption")
+        ensure(unchanged["verdict"] == "compatible-source-verified" and unchanged["kernel_replayed"] is True,
+               f"re-locking the same source declaration changed its comparison verdict: {unchanged}")
+        ensure(entry["axiom"] != unchanged_candidate["axiom"]
+               and entry["subject_sha256"] == unchanged_candidate["subject_sha256"],
+               f"the re-locked control did not preserve the declaration under fresh names: {unchanged_ledger}")
+
+        replacement_source = unchanged_dir / "dep/v1/module.hf"
+        replacement_source.write_text(trusted_source.replace("x < 9u32", "x < 8u32"), encoding="utf-8")
+        _format_and_lock(unchanged_dir, "client", "v1", unchanged_lock, [])
+        changed = package_evidence.compare_locked_packages(
+            ROOT, cand_dir, c_lock, unchanged_dir, unchanged_lock, client_module="Client",
+        )
+        changed_ledger = _as_dict(changed["assumption_ledger"], "changed assumption ledger")
+        ensure(changed["verdict"] == "trust-policy-violation" and changed["kernel_replayed"] is True,
+               f"changing the source declaration with the same obligation name escaped trust review: {changed}")
+        changed_added = _as_list(changed_ledger["added_assumptions"], "added replacement")
+        changed_removed = _as_list(changed_ledger["removed_assumptions"], "removed original")
+        ensure(len(changed_added) == len(changed_removed) == 1, str(changed_ledger))
+        introduced = _as_dict(changed_added[0], "replacement assumption")
+        removed = _as_dict(changed_removed[0], "original assumption")
+        ensure(all(introduced[key] == removed[key] for key in ("normalized_export", "reason", "dependency_path"))
+               and introduced["subject_sha256"] != removed["subject_sha256"], str(changed_ledger))
+        ensure(changed_ledger["unchanged_signature_trust_expanded"] is True, str(changed_ledger))
+
         # Restore discharged proof in dep and verify recovery to compatible-source-verified.
         (cand_dir / "dep/v1/module.hf").write_text(
             """module Dep;
