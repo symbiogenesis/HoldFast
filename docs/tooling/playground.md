@@ -4,10 +4,11 @@
 
 ## Scope and launch
 
-The [hosted playground](https://symbiogenesis.github.io/HoldFast/) runs in the
-browser. For the native compiler, run `python tools/run.py holdfast-playground`
-and open the printed loopback URL. Windows dispatches to WSL. Use `python3`
-on Linux, `--port 0` for an available port and Ctrl+C to stop.
+Open the [hosted Playground](https://symbiogenesis.github.io/HoldFast/) to start
+in **Browser** mode. To use **Local compiler** mode, run
+`python tools/run.py holdfast-playground` from the repository root and open the
+printed URL. Windows sends the command to WSL. Use `python3` on Linux,
+`--port 0` to choose an available port and Ctrl+C to stop.
 
 <a id="single-source-unification-and-worker-efficiency"></a>
 
@@ -20,6 +21,21 @@ module, stylesheet, font and worker into an ignored cache shared with WSL.
 The browser uses plain-text mode if the bundle is unavailable or fails to load.
 [Shared HTML](../index.html) · [Script](../app.mjs) · [Styles](../style.css) ·
 [Browser editor asset terms](../../THIRD-PARTY.md#browser-editor-assets)
+
+## Use the playground
+
+1. Choose an example in the editor toolbar or paste a complete module into the
+   editor.
+2. In **Console**, enter an expression, choose **Result type** (`Nat` or `bool`),
+   and select **Run**. A suggested expression fills both fields and runs
+   immediately.
+3. Select **Compile** to see the translation or preview in **Gallina**. A
+   compiler refusal opens **Problems** with the diagnostic. Select a located
+   diagnostic to move the editor to its source position.
+
+The console reduces an expression at compile time using the current editor
+contents. Save those contents with the source download in **Tools** before
+closing the page or replacing your work with a different example.
 
 ## Language guides and discovery
 
@@ -82,18 +98,22 @@ report, including `borrow checking`, `graded types`, `dependent types` and
 
 ## Dependent mathematics increment
 
-The native service checks the full buffer with cached Menhir and the mathematical
-elaborator, then displays pure Gallina when available or elaborated Gallina.
-The browser shows pure Gallina or previews wider source with located, unchecked
-claims. Interface constraints need the native compiler.
-[Mathematical elaborator](elaboration-prototype.md)
+The browser typechecks and translates its pure `Nat` and `bool` subset to
+Gallina. For broader supported mathematics, the browser evaluates expressions
+and previews the module with located, unchecked proof obligations. It can rule
+out some false assertions on closed values. Use the local compiler to check
+supported contracts, loans, natural usage grades and interface constraints,
+and to emit Gallina for Rocq replay. The local service checks the full buffer
+with Menhir and the mathematical elaborator, then shows the pure translation
+when available or the elaborated translation otherwise.
+[Mathematical elaborator](elaboration-prototype.md) ·
+[Source and proof qualification](../formal-verification/index.md#kernel-replay)
 
 The playground compiles one buffer. Use the locked package builder for imports
 from other files. The hosted application target has its own runtime contract.
 [Locked packages](elaboration-prototype.md#locked-mathematical-packages) · [Application profile](../language/application-profile.md)
 
-The console evaluates closed expressions in source context to compile-time
-`Nat` or `bool`. With `public Nat Square(Nat x) => x * x;`, evaluate
+With the default example loaded, set the console result type to `Nat` and run
 `At(VCons(Square(7), VNil<Nat>()), FZero<0>())` to get `49`. The native
 worker requires exactly one synthetic typed constant initializer and refuses
 declaration injection, runtime dependencies and budget exhaustion. Kernel
@@ -102,10 +122,10 @@ acceptance requires replay.
 
 ## Browser behavior
 
-The editor offers examples, live diagnostics, Gallina, a compile-time console
-and explicit source and successful Gallina downloads. Edits invalidate
-diagnostics, inspection, output and downloads. Replies bind source and connection.
-Console replies add expression and result type.
+The editor updates diagnostics as you type. Edits clear results for the old
+source, including diagnostics, inspection, console results and the downloadable
+Gallina translation. Replies bind source and connection. Console replies also
+bind the expression and result type.
 
 The local Problems panel shows goal position, status, expected type and context.
 Unproved assertions are marked at `assert` with their proposition, local facts
@@ -127,17 +147,17 @@ content renders as text. Compile and evaluate survive Monaco failure.
 
 ### Repair an inline assertion
 
-In the local Playground, paste the [proof repair example](../../examples/proof_repair.hf)
-into the editor and wait for a successful check. In `EnabledFlag`, replace
-`enabled && Flip(Flip(flag)) == flag` in the guard with `enabled` and leave the
-assertion as written. Open **Problems**. The assertion still asks for double
-negation, and the earlier branch fact from the conjunction appears below the
-current context.
+In the local Playground, replace the editor contents with the
+[proof repair example](../../examples/proof_repair.hf) and select **Compile**.
+Once the check succeeds, replace `enabled && Flip(Flip(flag)) == flag` with
+`enabled` in the guard of `EnabledFlag`. Leave the assertion as written.
+Compile again and read the assertion's current context in **Problems**. The
+earlier branch fact from the conjunction appears below it as history.
 
-Change the assertion to `assert Flip(Flip(flag)) == flag by DoubleNegation(flag);`.
-The lemma proves double negation by cases, so the check succeeds under the
-shorter guard and the history clears. The diagnostic-session control replays the
-saved repair in Rocq with proof search off.
+Change the assertion to `assert Flip(Flip(flag)) == flag by DoubleNegation(flag);`
+and compile again. The lemma proves double negation by cases, so the check
+succeeds under the shorter guard and the history clears. The diagnostic-session
+control replays the saved repair in Rocq with proof search off.
 [Replay control](../../tools/tests/test_holdfast_diagnostic_session.py) ·
 [Fedorin on proof repair](https://danilafe.com/blog/verifiable_language/#proof-repair)
 
@@ -175,7 +195,11 @@ Named-goal refusals carry an ordered `goals` array. Its entries have
 An unresolved inline assertion can carry `assertionGoal` with `status`,
 `expected`, `context` and optional `branchFacts`. Its location comes from the
 `error` object and identifies the `assert` keyword. The goal stays `unresolved`
-when the error kind is `limit`.
+when the error kind is `limit`. A loan or cleanup refusal can carry
+`loanConflict` with `conflictSpans` (pairs of UTF-8 byte offsets) and
+`exitObligations` (descriptions of checks still required on exit).
+[Loan diagnostics](../language/loan-analysis.md#using-the-diagnostic)
+
 HTTP 200 compile and evaluation replies, including compiler refusals, carry
 the prepared input digest in the `X-HoldFast-Compiler-Generation` header.
 Expression diagnostics identify expression context. Transport refusals use
@@ -196,14 +220,15 @@ parser and response bindings before publishing compile and evaluation results.
 
 ## Authoring and inspection increment
 
-The authoring check reports the pure naming, documentation and Boolean
-comparison lints. It can return a candidate with explicit `let` bindings for
-bare typed declarations. Checking preserves the buffer, and applying the preview
-is an explicit editor action. Static formatting checks
-token and comment preservation, documentation attachment and idempotence
-before returning an edit. The outline and symbol inspector show plain-text
-hover and resolved references for the current overlay, with exact UTF-16
-navigation ranges. [Authoring contract](authoring-tools.md)
+For supported pure source, select **Format** to apply canonical layout,
+**Inspect** to see symbols and references, or open the style panel to check
+naming, documentation and Boolean comparisons. A style check can preview
+explicit `let` bindings for bare typed declarations. Review the candidate and
+select **Apply preview** to edit the buffer. Use **Tools** to undo the latest
+tool edit. Formatting checks token and comment preservation, documentation
+attachment and idempotence before returning an edit. The inspector uses exact
+UTF-16 ranges for navigation.
+[Authoring contract](authoring-tools.md)
 
 ## Extended expression examples
 

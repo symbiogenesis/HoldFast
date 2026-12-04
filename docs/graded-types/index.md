@@ -9,7 +9,7 @@ HoldFast tracks computation and type uses separately, so a vector length can
 determine a result type without being read by the computation.
 
 [Replay the graded example](#grade-replay) ·
-[Try indexed vectors in the Playground](../index.html?example=vectors#playground)
+[Try length-indexed vectors in the browser](../index.html?example=vectors#playground)
 
 <a id="linear-and-affine"></a>
 
@@ -87,9 +87,9 @@ function whose vector length adds type demand for the payload.
 
 ## Replay the grade checks with Rocq
 
-Run from the repository root with `python3` on Linux. For `n`, the
-`computation` and `type` fields are 0 and 4 in `Specialize` and 4 and 0 in
-`ScalePublishedBound`.
+From the repository root, run the commands with `python` on Windows or
+`python3` on Linux. In the output for `n`, `Specialize` has 0 computation uses
+and 4 type uses. `ScalePublishedBound` has 4 computation uses and 0 type uses.
 
 ```shell
 python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-dependent.hf Specialize
@@ -102,14 +102,18 @@ follows the reference and rejects the grade because `size` has zero computation 
 [Dependent usage source fixture](../../tools/tests/fixtures/graded-dependent.hf).
 
 The native elaborator checks natural grades in supported pure definitions and
-locked dependencies. General domains use separate research replays and qualification.
+locked dependencies. Use `check-grades` to inspect how it counts uses. General
+grade domains use separate research replays and qualification.
 [Graded syntax and interfaces the native elaborator checks](../tooling/elaboration-prototype.md#default-grade-checking).
 
 <a id="browser-exercise"></a>
 
 ## Explore dependent indices in the browser
 
-Evaluate `Second()` to get `20`. Then try `Read(FZero<3>())` to see an index
-of type `Fin<4>` refused by a function whose three-element vector needs `Fin<3>`.
-[Open the indexed vector exercise](../index.html?example=vectors#playground).
+Open the indexed vector example and select **Run** in **Console**.
+`Second()` returns `20`. Enter `Read(FZero<3>())` and run it with result
+type `Nat` to see the mismatch between the supplied `Fin<4>` and required
+`Fin<3>`. This exercise shows the vector length relationship that the native
+`Specialize` example combines with grade checking.
+[Open the indexed vector exercise](../index.html?example=vectors#playground)
 [How dependent types encode vector bounds](../dependent-types/index.md).
