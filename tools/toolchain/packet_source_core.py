@@ -50,6 +50,7 @@ PACKET_AUTHORED_CORE_THEOREMS: Final[tuple[str, ...]] = (
     "authored_core_matches_five_exits",
     "authored_core_framing_preserves_dst",
     "authored_core_protocol_error_scrubs_work_area",
+    "authored_core_protocol_error_scrub_extent",
     "authored_core_accepted_returns_readonly_view",
     "authored_core_proof_erasure_preserves_semantics",
     "authored_core_loans_restored_every_exit",
@@ -77,6 +78,7 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
     "binding_matches_five_exits",
     "binding_framing_preserves_dst",
     "binding_protocol_error_scrubs_work_area",
+    "binding_protocol_error_scrub_extent",
     "binding_accepted_returns_readonly_view",
     "binding_loans_restored_every_exit",
     "binding_guards_all_bound",
@@ -530,43 +532,22 @@ def _classify_return_expr(expr: AstNode) -> tuple[str, str, bool]:
     raise ValueError(f"unsupported return expression in PrepareAndValidatePacket: {val!r}")
 
 
-def _is_work_area_scrub(stmt: AstNode) -> bool:
+def _extract_work_area_scrub(stmt: AstNode) -> JsonObject | None:
     if stmt.get("kind") != "expression_statement":
-        return False
-    expr_raw = stmt.get("value")
-    if not isinstance(expr_raw, dict):
-        return False
-    expr = _unwrap_group(expr_raw)
+        return None
+    expr = _unwrap_group(stmt["value"])
     if expr.get("kind") != "call":
-        return False
+        return None
     callee = _unwrap_group(expr.get("callee"))
-    if callee.get("kind") == "member" and _node_text(callee.get("name")) == "Fill":
-        recv = _unwrap_group(callee.get("value"))
-        args = [_unwrap_group(a) for a in cast("list[object]", expr.get("arguments", []))]
-        if (
-            recv.get("kind") == "name"
-            and _node_text(recv) == "dst"
-            and len(args) == 3
-            and args[0].get("kind") == "nat"
-            and args[0].get("value") == "0"
-            and args[1].get("kind") == "nat"
-            and args[1].get("value") == "8"
-            and args[2].get("kind") == "nat"
-            and args[2].get("value") in {"0", "0x00"}
-        ):
-            return True
     if callee.get("kind") == "name" and _node_text(callee) == "WritePacket8":
-        args = [_unwrap_group(a) for a in cast("list[object]", expr.get("arguments", []))]
-        if len(args) == 9:
-            first = args[0]
-            if first.get("kind") == "unary" and _node_text(first.get("operator")) == "ref":
-                first = _unwrap_group(first.get("value"))
-            return (
-                first.get("kind") == "name"
-                and _node_text(first) == "dst"
-                and all(a.get("kind") == "nat" and a.get("value") in {"0", "0x00"} for a in args[1:])
-            )
-    return False
+        raise ValueError("packet work-area scrub must call Span.Fill directly")
+    if callee.get("kind") != "member" or _node_text(callee.get("name")) != "Fill":
+        return None
+    shape = _expression_shape(expr)
+    if shape != ("call", ("member", "dst", "Fill"), 0, 8, 0):
+        raise ValueError("packet work-area scrub must write eight zero bytes at destination offset zero")
+    _, _, offset, length, fill = shape
+    return {"span": stmt["span"], "target": "dst", "offset": offset, "length": length, "fill": fill}
 
 
 def _check_payload_copy_helper(decl: AstNode) -> list[JsonObject]:
@@ -810,8 +791,8 @@ def _extract_pipeline_and_exits(pavp_decl: AstNode, *, runtime: RuntimeTyping | 
                 "readonly_view": ro,
                 "predicate_span": condition.get("span"),
             })
-        elif _is_work_area_scrub(stmt):
-            scrub_calls.append({"span": stmt.get("span"), "target": "dst", "offset": 0, "length": 8, "fill": 0})
+        elif (scrub := _extract_work_area_scrub(stmt)) is not None:
+            scrub_calls.append(scrub)
             raw_steps.append({"step": "StepScrubWorkArea", "span": stmt.get("span")})
         elif skind == "assignment":
             if (
@@ -1071,6 +1052,8 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
             proof_idx += 1
         elif sname == "StepCheckFraming":
             step_terms.append("StepCheckFraming extracted_framing")
+        elif sname == "StepScrubWorkArea":
+            step_terms.append("StepScrubWorkArea extracted_scrub")
         elif sname == "StepCheckHeader":
             step_terms.append("StepCheckHeader extracted_header")
         elif sname == "StepCheckLength":
@@ -1098,6 +1081,7 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
     framing_spans = [
         cast("list[int]", site["span"]) for site in cast("list[JsonObject]", core_report["framing_sites"])
     ]
+    scrub, = cast("list[JsonObject]", core_report["scrub_calls"])
     header = cast("dict[str, int]", core_report["header_program"])
     length = cast("dict[str, int]", core_report["length_program"])
     checksum = cast("dict[str, int]", core_report["checksum_program"])
@@ -1127,6 +1111,9 @@ Definition extracted_framing : AuthoredFraming :=
 
 Definition extracted_framing_sites : list (nat * nat) :=
   [{"; ".join(f"({start}, {end})" for start, end in framing_spans)}].
+
+Definition extracted_scrub : AuthoredScrub :=
+  mkAuthoredScrub {scrub['offset']} {scrub['length']} {scrub['fill']}.
 
 Definition extracted_header : AuthoredHeader :=
   mkAuthoredHeader {header['magic_offset']} {header['magic_byte']} {header['flags_offset']} {header['flags_byte']}.
@@ -1183,6 +1170,16 @@ Theorem binding_protocol_error_scrubs_work_area : forall inp,
 Proof.
   intros inp H.
   exact (authored_core_protocol_error_scrubs_work_area extracted_model inp binding_erasure_canonical H).
+Qed.
+
+Theorem binding_protocol_error_scrub_extent : forall inp before,
+  is_protocol_error (classifier_exit inp) = true ->
+  8 <= pi_dst_len inp /\\
+  forall i, destination_byte_after_scrub (eval_authored_core extracted_model inp) before i =
+    if i <? 8 then 0 else before i.
+Proof.
+  intros inp before rejected.
+  exact (authored_core_protocol_error_scrub_extent extracted_model inp before binding_erasure_canonical rejected).
 Qed.
 
 Theorem binding_accepted_returns_readonly_view : forall inp n,
@@ -1521,12 +1518,20 @@ def _run_negative_controls(
         b"    {\n        return Err(LengthOutOfBounds);\n    }\n"
     )
     checksum_call = b"    let actualChecksum = ComputePacketChecksum(in pkt, rawLen, payloadLen);\n"
+    scrub_call = b"dst.Fill(0, 8, 0x00)"
+    scrub_extent_diagnostic = "packet work-area scrub must write eight zero bytes at destination offset zero"
     controls = (
         ("changed_framing_predicate", b"if (dst.Length < 8 ||", b"if (dst.Length < 9 ||", "packet predicate for FramingShort"),
         ("changed_framing_packet_extent", b"pkt.Length < 4 || !dst.Disjoint(pkt)", b"pkt.Length < 5 || !dst.Disjoint(pkt)",
          "packet predicate for FramingShort"),
         ("changed_framing_disjoint_call", b"|| !dst.Disjoint(pkt))", b"|| !dst.Disjoint(dst))",
          "packet predicate for FramingShort"),
+        ("changed_scrub_offset", scrub_call, b"dst.Fill(1, 8, 0x00)", scrub_extent_diagnostic),
+        ("changed_scrub_length", scrub_call, b"dst.Fill(0, 7, 0x00)", scrub_extent_diagnostic),
+        ("changed_scrub_value", scrub_call, b"dst.Fill(0, 8, 0x01)", scrub_extent_diagnostic),
+        ("changed_scrub_receiver", scrub_call, b"pkt.Fill(0, 8, 0x00)", scrub_extent_diagnostic),
+        ("substituted_scrub_helper", scrub_call, b"WritePacket8(ref dst, 0, 0, 0, 0, 0, 0, 0, 0)",
+         "packet work-area scrub must call Span.Fill directly"),
         ("changed_header_predicate", b"if (magic != 0x56 ||", b"if (magic != 0x57 ||", "packet predicate for BadMagicOrFlags"),
         ("changed_flags_predicate", b"flags != 0x01)", b"flags != 0x02)", "packet predicate for BadMagicOrFlags"),
         ("changed_magic_read_offset", b"let magic = pkt[0];", b"let magic = pkt[1];", "packet predicate input magic"),
