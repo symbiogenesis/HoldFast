@@ -52,6 +52,11 @@ evidence. Log repaired provider laws, caller edits and private facts learned. Cr
 Diff locked interfaces and evidence by changed claim and affected caller. Record gained and lost premises, results, authority, effects, leakage,
 progress and bounds. Show transitive assumption changes and paths, including trusted foreign dependencies added behind an unchanged signature.
 
+The source comparison binds each solver-trusted obligation to the authored
+declaration containing its source location. Changing that declaration's
+syntax appears as a removed assumption and an introduced one, even when the
+public contract and normalized obligation name still agree.
+
 Prove [prior caller obligations](#what-a-caller-can-prove-from-the-public-contract) at the claimed endpoint. Discharge new premises from prior
 assumptions with checked evidence or leave them open. Apply [API evolution rules](../language/first-release.md#public-api-evolution) to intentional
 changes. Independent review checks for weaker behavior even when compatibility checks pass.

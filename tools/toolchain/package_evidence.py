@@ -352,6 +352,26 @@ def _analyze_effects_delta(before_contracts: object, after_contracts: object) ->
     }
 
 
+def _assumption_subject_sha256(source: bytes, syntax: bytes, item: solver_ledger.TrustedObligation) -> str | None:
+    lines = source.splitlines(keepends=True)
+    line_index = item.line - 1
+    column_index = item.column - 1
+    if not 0 <= line_index < len(lines):
+        return None
+    line = lines[line_index].decode("utf-8")
+    if not 0 <= column_index < len(line.rstrip("\r\n")):
+        return None
+    offset = sum(map(len, lines[:line_index])) + len(line[:column_index].encode("utf-8"))
+    tree = cast("contract_diff.Node", json.loads(syntax))
+    ast = cast("contract_diff.Node", tree["ast"])
+    for declaration in cast("list[contract_diff.Node]", ast["declarations"]):
+        start, end = cast("list[int]", declaration["span"])
+        if start <= offset < end:
+            subject = json.dumps(strip_spans(declaration), sort_keys=True, separators=(",", ":"))
+            return sha256_bytes(subject.encode("utf-8"))
+    return None
+
+
 def _collect_assumptions(
     closure: packages.Closure,
     outputs: dict[str, CheckedElaboration],
@@ -386,6 +406,7 @@ def _collect_assumptions(
                 "line": 1,
                 "column": 1,
                 "reason": str(err),
+                "subject_sha256": None,
                 "dependency_path": path,
                 "unledgered": True,
             })
@@ -401,6 +422,10 @@ def _collect_assumptions(
                 found = instance_mod_lookup.get((match["instance"], match["mod_hex"]))
                 if found is not None:
                     owner_pkg, owner_mod = found
+            subject = _assumption_subject_sha256(closure.sources[owner_mod], outputs[owner_mod].syntax, item)
+            if subject is None:
+                errors.append(f"{owner_mod}: no source declaration found for {item.axiom} at {item.line}:{item.column}")
+                continue
             path = dep_paths.get(owner_pkg, [owner_pkg])
             entries.append({
                 "package": owner_pkg,
@@ -411,6 +436,7 @@ def _collect_assumptions(
                 "line": item.line,
                 "column": item.column,
                 "reason": item.reason,
+                "subject_sha256": subject,
                 "dependency_path": path,
                 "unledgered": False,
             })
@@ -424,6 +450,7 @@ def _assumption_key(entry: Mapping[str, object]) -> tuple[object, ...]:
         entry.get("module"),
         entry.get("normalized_export"),
         entry.get("reason"),
+        entry.get("subject_sha256"),
         entry.get("unledgered"),
     )
 
@@ -1079,6 +1106,7 @@ def compare_locked_packages(
             "export": item["export"],
             "axiom": item["axiom"],
             "reason": item["reason"],
+            "subject_sha256": item["subject_sha256"],
             "dependency_path": item["dependency_path"],
             "summary": (
                 f"package '{item['package']}' ({item['module']}.{item['normalized_export']}) "
