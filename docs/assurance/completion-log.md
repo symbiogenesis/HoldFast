@@ -2332,8 +2332,8 @@ theorems with zero assumptions, alongside the authored source-core audit's
 six checksum sites, 23 zero-axiom theorems and 30 refusals. All 25 handoff
 controls with recomputed manifest digests refuse. The retained portable
 verification reports `proof_replayed: false`.
-[VerifiedOS readiness verifier](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/tools/vos/holdfast_readiness.py) ·
-[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/docs/implementation/retained-evidence/holdfast-q25ba-fed50ab-20261204/manifest.json)
+[VerifiedOS readiness verifier](https://github.com/symbiogenesis/VerifiedOS/blob/1aa313415a7099770bbec35b6acf9220076fbe82/tools/vos/holdfast_readiness.py) ·
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-q25ba-fed50ab-20261204/manifest.json)
 
 The standalone package retains 3,248 RX bytes and checks all 812 instruction
 words against the scalar profile. It exports only
@@ -2345,8 +2345,8 @@ declarations and 31 named floating-point axioms. Hosted Q35o, Q35q, Q35n,
 Q39 and Q43 verdicts, Q35p and Q35b qualification on production support,
 M7.1 installed sentry, caller derivation and exact-image admission, and all
 six deployed claims across Q25ba and Q25bb remain open.
-[Standalone packet package](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/docs/implementation/retained-evidence/holdfast-packet-package-fed50ab-20261204/manifest.json) ·
-[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/docs/implementation/retained-evidence/holdfast-q35-fed50ab-20261204/manifest.json)
+[Standalone packet package](https://github.com/symbiogenesis/VerifiedOS/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-packet-package-fed50ab-20261204/manifest.json) ·
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-q35-fed50ab-20261204/manifest.json)
 
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
@@ -2814,7 +2814,7 @@ footprint replay catches all five fault controls. The qualified producer,
 authenticated installed wiring, qualified per-case cycles, installed
 per-class storage peaks and exact-image admission remain due before
 adaptation.
-[VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/docs/implementation/retained-evidence/holdfast-q25bb-pin-fed50ab-20261204/manifest.json) ·
+[VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-q25bb-pin-fed50ab-20261204/manifest.json) ·
 [Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
 
 The frozen native baseline at `498127d6` also replays locally with the bound
@@ -7133,5 +7133,5 @@ refusal controls. The emitted terms still need a checked interpretation,
 including the relation from abstract capability fields, slots and loans to
 live target bounds, rights, initialized bytes and tags. Q25dh consumes the
 qualified Q35p and Q35b identities for instruction selection and linkage.
-[VerifiedOS target review](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/docs/implementation/comparisons/resident-backend-distribution.md#verifiedos-inputs-for-native-ir-review) ·
-[Stage 0 replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/docs/implementation/retained-evidence/holdfast-native-ir-fed50ab-20261204/manifest.json)
+[VerifiedOS target review](https://github.com/symbiogenesis/VerifiedOS/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/comparisons/resident-backend-distribution.md#verifiedos-inputs-for-native-ir-review) ·
+[Stage 0 replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-native-ir-fed50ab-20261204/manifest.json)
