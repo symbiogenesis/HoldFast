@@ -637,9 +637,11 @@ def _has_witness_call(
         callee = call.get("callee")
         while isinstance(callee, dict) and callee.get("kind") in {"group", "generic_application"}:
             callee = callee.get("value")
-        if isinstance(callee, dict) and isinstance(name := callee.get("name"), dict):
-            if Site.at(probe_mod, name) in target_uses:
-                return True
+        if (
+            isinstance(callee, dict) and isinstance(name := callee.get("name"), dict)
+            and Site.at(probe_mod, name) in target_uses
+        ):
+            return True
     return False
 
 

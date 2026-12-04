@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Source-bound navigation decisions recorded by the locked mathematical elaborator."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -14,7 +15,7 @@ class Site:
     end: int
 
     @classmethod
-    def at(cls, module: str, node: Node) -> Site:
+    def at(cls, module: str, node: Mapping[str, object]) -> Site:
         start, end = cast("list[int]", node["span"])
         return cls(module, start, end)
 
