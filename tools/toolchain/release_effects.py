@@ -476,8 +476,9 @@ def check_locked_release_effects(
                     m_vis = _visibility(member.get("modifiers"))
                     m_has_explicit = _has_explicit_effects_clause(member)
                     m_emitted = method_obj.method_const
+                    inherited = method_obj.record_default_span
                     if m_vis == "public" and (
-                        not m_has_explicit
+                        (not m_has_explicit and inherited is None)
                         or m_emitted in elab.untracked_effect_functions
                         or m_emitted not in elab.callable_has_effects
                     ):
@@ -510,6 +511,11 @@ def check_locked_release_effects(
                         gallina_sha256=gallina_sha256,
                         emitted_identities=emitted_identities,
                     )
+                    if inherited is not None:
+                        entry["record_default_span"] = list(inherited)
+                        if m_vis == "public":
+                            entry["effect_mode"] = "inherited"
+                            entry["inferred_effects"] = False
                     decl_entries.append(entry)
                     cross_module_call_targets.extend(cross_edges)
 

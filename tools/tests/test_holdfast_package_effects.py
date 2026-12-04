@@ -424,6 +424,114 @@ Print Assumptions observed.
             path.write_text(original, encoding="utf-8")
 
 
+def _record_default_bounds() -> None:
+    provider_source = """module Provider;
+import Raw as R;
+public record Device(u32 Value) ~> R.IO {
+    private u32 Constant() => 0u32;
+    public u32 ThroughHelper() ~> none => this.Constant();
+    public u32 Get() => 0u32;
+    public u32 Peek() ~> reads(this) => Value;
+}
+public record Empty() ~> none {
+    public u32 Zero() => 0u32;
+}
+public record Gauge(byte Value) ~> reads(this) {
+    private byte Constant() => 0u8;
+    public byte Get() => Value;
+    public byte Peek() => this.Value;
+    public byte Zero() ~> none => this.Constant();
+}
+public record Counter(byte Value) ~> writes(this) {
+    public view Data = Value;
+    public Unit Set(ref this.Data, byte value) { this.Value = value; return (); }
+    public byte Get(in this.Data) ~> reads(this) => this.Value;
+    private byte Read(ref this.Data) => this.Value;
+}
+private u32 Read(in u32 value) => value;
+"""
+    client_source = """module Client;
+import Provider as P;
+import Raw as R;
+public u32 Run(in P.Device device) ~> R.IO => device.Get();
+public byte Inspect(in P.Gauge gauge) ~> reads(gauge) => gauge.Peek();
+public Unit Store(ref P.Counter counter, byte value) ~> writes(counter) => counter.Set(value);
+"""
+    with TemporaryDirectory() as temporary:
+        workspace = Path(temporary)
+        raw = _write(workspace, "raw", "v1", {}, "Raw") / "module.hf"
+        raw.write_text("module Raw; public u32 Tick() ~> none => 1u32; public effects IO = calls(Tick);",
+                       encoding="utf-8")
+        package = _write(workspace, "provider", "v1", {"raw": "v1"}, "Provider")
+        provider = package / "module.hf"
+        client = _write(workspace, "client", "v1", {"provider": "v1", "raw": "v1"}, "Client") / "module.hf"
+        lock = workspace / "lock.json"
+
+        def check(source: str = provider_source, consumer: str = client_source) -> dict[str, object]:
+            provider.write_text(source, encoding="utf-8")
+            client.write_text(consumer, encoding="utf-8")
+            packages.lock_package(ROOT, workspace, "client", "v1", lock)
+            return release_effects.check_locked_release_effects(ROOT, workspace, lock, lower_modules=False, replay_rocq=False)
+
+        report = check()
+        modules = cast("dict[str, dict[str, object]]", cast("dict[str, object]", report["effect_correspondence"])["modules"])
+        decls = {entry["name"]: entry for entry in cast("list[dict[str, object]]", modules["Provider"]["declarations"])}
+        get = decls["Device.Get"]
+        start, end = cast("list[int]", get["record_default_span"])
+        ensure(get["effect_mode"] == "inherited" and provider.read_bytes()[start:end] == b"~> R.IO",
+               "missing inherited contract or source location")
+        [target] = cast("list[dict[str, object]]", get["calls"])
+        ensure(target["module"] == "Raw" and target["declaration"] == "Tick"
+               and target["package_instance"] == modules["Raw"]["package_instance"], "default lost its locked target")
+        constant = decls["Device.Constant"]
+        ensure(constant["effect_mode"] == "inferred" and constant["calls"] == [] and "record_default_span" in constant,
+               "unused default calls widened a private method")
+        ensure(decls["Device.Peek"]["effect_mode"] == "explicit" and decls["Device.Peek"]["reads"] == ["this"]
+               and "record_default_span" not in decls["Device.Peek"], "method override did not replace the default")
+        ensure(decls["Empty.Zero"]["effect_mode"] == "inherited" and decls["Empty.Zero"]["calls"] == []
+               and decls["Read"]["effect_mode"] == "inferred" and decls["Read"]["reads"] == ["value"],
+               "empty bound or unrelated inference differed")
+        for name in ("Gauge.Get", "Gauge.Peek"):
+            ensure(decls[name]["effect_mode"] == "inherited" and decls[name]["reads"] == ["this"],
+                   f"missing receiver read on {name}")
+        ensure(decls["Gauge.Constant"]["effect_mode"] == "inferred" and decls["Gauge.Constant"]["reads"] == [],
+               "receiver default widened the private constant method")
+        ensure(decls["Counter.Set"]["effect_mode"] == "inherited" and decls["Counter.Set"]["writes"] == ["this"],
+               "mutable receiver default lost its write")
+        ensure(decls["Counter.Read"]["effect_mode"] == "inferred" and decls["Counter.Read"]["reads"] == ["this"]
+               and decls["Counter.Read"]["writes"] == [], "private read inherited an unused write")
+
+        for source, consumer, message in (
+            (provider_source, client_source.replace("~> R.IO", "~> none"), "transitively invokes 'Tick'"),
+            (provider_source.replace("Constant() => 0u32", "Constant() => Value"), client_source, "reads parameter 'this'"),
+            (provider_source.replace("Get() => 0u32", "Get() => Value"), client_source, "reads parameter 'this'"),
+            (provider_source + "private record Unused() ~> Missing;", client_source, "unknown effect set"),
+            (provider_source + "private record Unused() ~> reads(x);", client_source, "unknown parameter 'x'"),
+            (provider_source + "private record Unused() ~> none ~> none;", client_source, "only one default"),
+            (provider_source.replace("Gauge(byte Value) ~> reads(this)", "Gauge(byte Value) ~> writes(this)"),
+             client_source, "needs a ref receiver view"),
+            (provider_source.replace("Get(in this.Data) ~> reads(this)", "Get(in this.Data)"),
+             client_source, "needs a ref receiver view"),
+            (provider_source.replace("Counter(byte Value) ~> writes(this)", "Counter(byte Value) ~> reads(this)"),
+             client_source, "mutates parameter 'this'"),
+            (provider_source, client_source.replace("~> reads(gauge)", "~> none"), "reads parameter 'gauge'"),
+            (provider_source, client_source.replace("~> writes(counter)", "~> reads(counter)"), "mutates parameter 'counter'"),
+            (provider_source, client_source.replace("ref P.Counter", "in P.Counter").replace("writes(counter)", "reads(counter)"),
+             "read-only 'in' parameter 'counter'"),
+        ):
+            with raises(HoldFastError) as refused:
+                check(source, consumer)
+            ensure(message in refused.exception.message, f"default bound missed {message!r}: {refused.exception}")
+
+        manifest = package / packages.MANIFEST
+        with manifest.open("a", encoding="utf-8") as handle:
+            handle.write('\n[policy]\nforbid_effects = ["Raw.IO"]\n')
+        with raises(HoldFastError) as forbidden:
+            check()
+        ensure("Device.Get" in forbidden.exception.message and "forbidden by package policy" in forbidden.exception.message,
+               f"record default escaped package policy: {forbidden.exception}")
+
+
 def _forwarded_loan_reads() -> None:
     source = b"""module ForwardLoans;
 private Nat Ignore(in Nat a, ref Nat b) => 0;
@@ -483,6 +591,8 @@ def cases() -> list[Case]:
             Case("inferred record methods preserve receiver, argument and callback footprints", _inferred_method_footprints,
                  lane="toolchain"),
             Case("locked record effects retain receiver reads when discarding results", _locked_record_receiver_read,
+                 lane="toolchain"),
+            Case("record defaults bound methods and publish their locked effect identities", _record_default_bounds,
                  lane="toolchain"),
             Case("forwarding an unused loan preserves an empty footprint", _forwarded_loan_reads, lane="toolchain"),
             Case("an unread record receiver preserves an empty footprint", _unread_record_receiver, lane="toolchain")]

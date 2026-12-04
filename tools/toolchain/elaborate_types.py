@@ -415,6 +415,7 @@ class _RecordMethod:
     param_labels: tuple[str | None, ...]
     nullary: bool = False
     private_to: str | None = None
+    record_default_span: tuple[int, int] | None = None
     receiver_fields: tuple[str, ...] = ()
     receiver_post_const: str | None = None
 
