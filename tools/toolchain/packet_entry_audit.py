@@ -704,6 +704,23 @@ def _resolve_sail(
     return None
 
 
+def localize_component_exports(stream: str) -> tuple[str, tuple[str, ...]]:
+    """Strip `.globl`/`.global` directives from a compiled component before linking behind GUARD."""
+    localized: set[str] = set()
+    kept_lines: list[str] = []
+    for raw in stream.splitlines(keepends=True):
+        text = raw.split("#", 1)[0].split("//", 1)[0].strip()
+        matched = _GLOBL_RE.match(text)
+        if matched is not None:
+            for token in matched.group(1).split(","):
+                sym = token.strip()
+                if sym:
+                    localized.add(sym)
+            continue
+        kept_lines.append(raw)
+    return "".join(kept_lines), tuple(sorted(localized))
+
+
 def _compile_raw_component(root: Path, ccomp: Path | None, workdir: Path) -> tuple[str, bool]:
     if ccomp is None:
         return raw_stub_assembly(export_raw_entry=False), False
@@ -717,7 +734,10 @@ def _compile_raw_component(root: Path, ccomp: Path | None, workdir: Path) -> tup
     compiled = cd.compile_c([str(ccomp), "-fverifiedos-typed", "-dclight"], component, workdir / "compiler")
     if compiled.stream is None:
         raise ValueError(f"packet protected component compilation failed: {compiled.output}")
-    return compiled.stream, True
+    if f"{packet_protected.RAW}:" not in compiled.stream:
+        raise ValueError(f"compiled packet component omitted {packet_protected.RAW}")
+    localized_stream, _ = localize_component_exports(compiled.stream)
+    return localized_stream, True
 
 
 def _run_sail_case(
@@ -911,7 +931,7 @@ def audit_packet_entry(
             "Q35*": "VerifiedOS kernel and capability obligations remain external and open",
             "Q39": "VerifiedOS integration obligations remain external and open",
             "Q25am": "Machine-logic operational adequacy on qualified canonical Sail remains open",
-            "Q25an": "Compiler simulation preservation remains open",
+            "Q25an": "Concrete CHERI-RISC-V byte, frame, initialization, and scoped-resource laws over canonical Sail remain open",
             "Q25ao": "Compilation preservation remains open",
             "Q25ap": "Contextual security preservation at the installed purecap service endpoint remains open",
             "Q25aq": "Independently checked TAL and exact-image admission receipt remains open",

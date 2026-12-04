@@ -115,6 +115,38 @@ def _raw_entry_export_refusal_case() -> None:
             packet_entry_audit.audit_raw_entry_exclusion(all_global_elf.read_bytes())
         ensure("raw_entry_exported" in str(global_failure.exception), f"unexpected refusal: {global_failure.exception}")
 
+        # localize_component_exports strips .globl directives while keeping instructions/labels intact.
+        unlocalized_comp = (
+            ".text\n"
+            f".globl {packet_protected.RAW}, helper_fn\n"
+            f"{packet_protected.RAW}:\n"
+            "sw zero, 0(c11)\n"
+            "li t0, 1\n"
+            "sw t0, 4(c11)\n"
+            "ret\n"
+        )
+        localized_comp, stripped = packet_entry_audit.localize_component_exports(unlocalized_comp)
+        ensure(stripped == (packet_protected.RAW, "helper_fn"), f"unexpected stripped symbols: {stripped!r}")
+        ensure(".globl" not in localized_comp, "localize_component_exports left .globl behind")
+        ensure(f"{packet_protected.RAW}:" in localized_comp and "sw t0, 4(c11)" in localized_comp,
+               "localize_component_exports dropped body lines")
+        unlocalized_elf = packet_entry_audit.assemble_protected_elf(
+            packet_entry_audit.build_case_assembly("short", export_guard=True) + unlocalized_comp,
+            "unlocalized_comp",
+            workdir / "unlocalized_comp.elf",
+        )
+        with raises(ValueError, msg="unlocalized compiled component must refuse") as comp_failure:
+            packet_entry_audit.audit_raw_entry_exclusion(unlocalized_elf)
+        ensure("raw_entry_exported" in str(comp_failure.exception), f"unexpected refusal: {comp_failure.exception}")
+        localized_elf = packet_entry_audit.assemble_protected_elf(
+            packet_entry_audit.build_case_assembly("short", export_guard=True) + localized_comp,
+            "localized_comp",
+            workdir / "localized_comp.elf",
+        )
+        loc_symtab = packet_entry_audit.audit_raw_entry_exclusion(localized_elf)
+        ensure(loc_symtab["guard_bind"] == "STB_GLOBAL" and loc_symtab["raw_bind"] == "STB_LOCAL",
+               f"bad localized symtab: {loc_symtab!r}")
+
 
 def _cold_branch_scalar_profile_case() -> None:
     stream = (
@@ -184,6 +216,28 @@ def _end_to_end_audit_with_rocq_and_sail_case() -> None:
     ensure('"production_admission": false' in stdout.getvalue(), "CLI output omitted production_admission: false")
 
 
+def _ccomp_backed_audit_case() -> None:
+    ccomp = Path("/root/build/lane-q39-replan-20261203/qual-v2-1/qualified/compiler/ccomp")
+    if not ccomp.is_file():
+        return
+    report = packet_entry_audit.audit_packet_entry(ROOT, ccomp_path=ccomp, replay_rocq=False)
+    ensure(report["ccomp_used"] is True, f"expected ccomp_used=True, got {report['ccomp_used']!r}")
+    ensure(report["production_admission"] is False, "production_admission must remain False")
+    raw_excl = cast("dict[str, object]", report["raw_entry_exclusion"])
+    ensure(raw_excl["guard_binding"] == "STB_GLOBAL", f"unexpected guard_binding: {raw_excl!r}")
+    ensure(raw_excl["raw_binding"] == "STB_LOCAL", f"unexpected raw_binding: {raw_excl!r}")
+    cold = cast("dict[str, object]", report["cold_branch_control"])
+    ensure(cold["scanner_refused"] is True, f"cold branch not refused: {cold!r}")
+    if report["sail_executed"]:
+        ensure(cold["sail_passing_trace_matches"] is True, f"cold branch trace mismatch: {cold!r}")
+        cases = cast("dict[str, dict[str, object]]", report["cases"])
+        for case in packet_entry_audit.ADVERSARIAL_CASES:
+            sail = cast("dict[str, object]", cases[case.name]["sail"])
+            observed = cast("dict[str, object]", sail["observed"])
+            ensure(sail["returncode"] == 0, f"{case.name}: Sail returncode != 0")
+            ensure(observed["guard_memory_events"] == 0, f"{case.name}: guard touched memory")
+
+
 def cases() -> list[Case]:
     return [
         Case("Q25ap/Q25aq Rocq packet_entry_exclusion proofs (0 axioms under rocqchk)",
@@ -196,4 +250,6 @@ def cases() -> list[Case]:
              _cold_branch_scalar_profile_case, lane="any"),
         Case("Q25ap/Q25aq end-to-end audit with Rocq replay and Sail execution",
              _end_to_end_audit_with_rocq_and_sail_case, lane="toolchain"),
+        Case("Q25ap/Q25aq CompCert-backed protected-entry audit with localized exports",
+             _ccomp_backed_audit_case, lane="toolchain"),
     ]
