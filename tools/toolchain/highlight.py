@@ -12,6 +12,9 @@ ASSETS = "tools/editor"
 TREE_SITTER_CONFLICTS = [
     ["source_identifier", "value_identifier"],
     ["postfix", "prefix"],
+    ["lead_prefix", "lead_postfix"],
+    ["type_modifier", "annotation_type"],
+    ["type_modifier", "annotation_type", "prefix_app"],
     ["value_identifier", "annotation_path"],
     ["lambda_parameter", "nonparen_atom"],
     ["parameter_open", "parenthesized_type_bba64590cf"],
@@ -21,7 +24,6 @@ TREE_SITTER_CONFLICTS = [
     ["statement_expression", "open_paren", "parenthesized_type_bba64590cf", "paren_atom_793832995c"],
     ["statement_expression", "open_paren", "parenthesized_type_bba64590cf"],
     ["qualified_name_8511127614", "annotation_path"],
-    ["open_paren", "parenthesized_type_bba64590cf"],
 ]
 PUNCTUATION = {
     "LPAREN": "(", "RPAREN": ")", "LBRACE": "{", "RBRACE": "}", "LBRACKET": "[", "RBRACKET": "]",

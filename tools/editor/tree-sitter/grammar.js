@@ -5,7 +5,7 @@ module.exports = grammar({
   word: $ => $.identifier,
   extras: $ => [/\s/, $.line_comment, $.block_comment],
   externals: $ => [$.block_comment, $.raw_string, $.interpolated_string],
-  conflicts: $ => [[$.source_identifier, $.value_identifier], [$.postfix, $.prefix], [$.value_identifier, $.annotation_path], [$.lambda_parameter, $.nonparen_atom], [$.parameter_open, $.parenthesized_type_bba64590cf], [$.statement_expression, $.local_kind], [$.qualified_name_8511127614, $.value_identifier], [$.qualified_name_8511127614, $.value_identifier, $.annotation_path], [$.statement_expression, $.open_paren, $.parenthesized_type_bba64590cf, $.paren_atom_793832995c], [$.statement_expression, $.open_paren, $.parenthesized_type_bba64590cf], [$.qualified_name_8511127614, $.annotation_path], [$.open_paren, $.parenthesized_type_bba64590cf]],
+  conflicts: $ => [[$.source_identifier, $.value_identifier], [$.postfix, $.prefix], [$.lead_prefix, $.lead_postfix], [$.type_modifier, $.annotation_type], [$.type_modifier, $.annotation_type, $.prefix_app], [$.value_identifier, $.annotation_path], [$.lambda_parameter, $.nonparen_atom], [$.parameter_open, $.parenthesized_type_bba64590cf], [$.statement_expression, $.local_kind], [$.qualified_name_8511127614, $.value_identifier], [$.qualified_name_8511127614, $.value_identifier, $.annotation_path], [$.statement_expression, $.open_paren, $.parenthesized_type_bba64590cf, $.paren_atom_793832995c], [$.statement_expression, $.open_paren, $.parenthesized_type_bba64590cf], [$.qualified_name_8511127614, $.annotation_path]],
   rules: {
     surface_file: $ => seq("module", $.path, ";", repeat($.declaration)),
     path: $ => $.qualified_name_d074efd0c2,
