@@ -1,54 +1,72 @@
-<!-- description: Explore the HoldFast language reference, guides to ownership and dependent types, tooling manuals, and assurance and release contracts. -->
+<!-- description: Browse HoldFast documentation by subject, from syntax, ownership and proofs to editor tools, compiler assurance and the release roadmap. -->
 
 # HoldFast documentation
 
-## Language guides
+<a id="language-guides"></a>
 
-- [Borrow checking](borrow-checking/index.md) covers ownership, loan modes and lifetimes.
-- [Graded types](graded-types/index.md) covers exact, bounded and type-only use.
-- [Dependent types](dependent-types/index.md) uses vector lengths to rule out invalid indices.
-- [Formal verification](formal-verification/index.md) covers contracts, obligations and Rocq replay.
+<a id="language"></a>
 
-## Language
+## Syntax and semantics
 
 | Document | Subject |
 | --- | --- |
 | [Language reference](language/reference.md) | Language syntax, semantics, and tool support |
-| [First-release contract](language/first-release.md) | First-release boundary, primitive semantics, module/package rules, ownership libraries, and first-slice qualification |
+| [Surface grammar](language/surface-grammar.md) | Concrete grammar, precedence, and layout |
 | [Hosted application profile](language/application-profile.md) | Hosted application semantics, host bindings, cancellation, and durable recovery |
 | [Systems profile](language/systems-profile.md) | Device ownership, low-level target guarantees, artifact costs, and secret processing |
-| [Core design](language/core-design.md) | Core judgments, loan and mutation rules, refinement checking, and proof obligations |
-| [Surface grammar](language/surface-grammar.md) | Concrete grammar, precedence, and layout |
-| [Loan analysis](language/loan-analysis.md) | Loan-end inference over explicit flow facts and checked indexed-call comparisons |
-| [Outcome tags for loan restoration](language/loan-disclosure.md) | Minimum cleanup metadata, joint batch encoding, and a checked complexity threshold |
 | [Language landscape](language/language-landscape.md) | Related designs for handlers, async lifecycles, ownership modes, unions, and spans |
 
-## Toolchain and IDE
+## Ownership and resource use
+
+| Document | Subject |
+| --- | --- |
+| [Borrow checking](borrow-checking/index.md) | Ownership, loan modes, and lifetimes |
+| [Graded types](graded-types/index.md) | Exact, bounded, and type-only use |
+| [Core design and loans](language/core-design.md) | Core judgments, loan and mutation rules, refinement checking, and proof obligations |
+| [Loan analysis](language/loan-analysis.md) | Loan-end inference over explicit flow facts and checked indexed-call comparisons |
+| [Outcome tags for loan restoration](language/loan-disclosure.md) | Minimum cleanup metadata, joint batch encoding, and a checked complexity threshold |
+
+## Types and proofs
+
+| Document | Subject |
+| --- | --- |
+| [Dependent types](dependent-types/index.md) | Vector lengths that rule out invalid indices |
+| [Formal verification](formal-verification/index.md) | Contracts, proof obligations, and Rocq replay |
+| [Mathematical elaborator](tooling/elaboration-prototype.md) | Generic dependent mathematics, first-class proofs, and native Rocq kernel replay |
+
+<a id="toolchain-and-ide"></a>
+
+## Playground and editor tools
+
+| Document | Subject |
+| --- | --- |
+| [HoldFast Playground](index.html) | Interactive language tour and browser playground |
+| [Playground contract](tooling/playground.md) | Playground architecture, local loopback transport, and the in-browser runtime on GitHub Pages |
+| [Language server](tooling/lsp-prototype.md) | Language Server Protocol lifecycle, diagnostics, navigation, inlay hints, formatting, and semantic tokens |
+| [Authoring tools](tooling/authoring-tools.md) | Formatting, lints, documentation, and checked edit previews |
+| [Syntax highlighting](tooling/highlighting.md) | Syntax-only editor assets and independent consumers |
+| [Tooling protocols](tooling/tooling-protocols.md) | Compiler inspection API, LSP, Tree-sitter/TextMate, SARIF, SCIP, BSP, remarks/traces, DWARF, and DAP |
+
+<a id="assurance"></a>
+
+## Compiler and assurance
 
 | Document | Subject |
 | --- | --- |
 | [Pure compiler](tooling/pure-prototype.md) | Pure checking and Gallina emission |
 | [Parser](tooling/parser.md) | Native Menhir parser, Rocq-extracted pure parser, and generated syntax tests |
-| [Mathematical elaborator](tooling/elaboration-prototype.md) | Generic dependent mathematics, first-class proofs, and native Rocq kernel replay |
+| [Verification strategy](assurance/verification-strategy.md) | Proof boundaries, language design constraints, and research |
+| [Compiler route contract](assurance/compiler-route-contract.md) | Retained compiler route and source-to-artifact correspondence contract |
 | [Packet validator walkthrough](tooling/packet-walkthrough.md) | Run short, corrupt, and valid packets through the validator and inspect its writes and returned view |
-| [Authoring tools](tooling/authoring-tools.md) | Formatting, lints, documentation, and checked edit previews |
-| [Language server](tooling/lsp-prototype.md) | Language Server Protocol lifecycle, diagnostics, navigation, inlay hints, formatting, and semantic tokens |
-| [Syntax highlighting](tooling/highlighting.md) | Syntax-only editor assets and independent consumers |
-| [Playground contract](tooling/playground.md) | Playground architecture, local loopback transport, and the in-browser runtime on GitHub Pages |
-| [HoldFast Playground](index.html) | Interactive language tour and browser playground |
-| [Tooling protocols](tooling/tooling-protocols.md) | Compiler inspection API, LSP, Tree-sitter/TextMate, SARIF, SCIP, BSP, remarks/traces, DWARF, and DAP |
 
-## Assurance
+<a id="extensions"></a>
+
+## Release and roadmap
 
 | Document | Subject |
 | --- | --- |
-| [Verification strategy](assurance/verification-strategy.md) | Proof boundaries, language design constraints, and research |
-| [Compiler route contract](assurance/compiler-route-contract.md) | Retained compiler route and source-to-artifact correspondence contract |
+| [First-release contract](language/first-release.md) | First-release boundary, primitive semantics, module/package rules, ownership libraries, and first-slice qualification |
+| [Project plan](../PLAN.md) | Implementation and release qualification |
+| [Extension designs](extensions/README.md) | Work outside the first release |
 | [Workflow contract](assurance/workflow-contract.md) | Release adoption and workflow comparison criteria |
 | [Completion log](assurance/completion-log.md) | Landing evidence and partial qualification records for `Q25` items |
-
-The [project plan](../PLAN.md) tracks implementation and release qualification.
-
-## Extensions
-
-[Extension designs](extensions/README.md) cover work outside the first release.

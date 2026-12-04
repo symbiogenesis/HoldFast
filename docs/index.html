@@ -757,67 +757,58 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
 
         <section id="specifications" class="info-section" aria-labelledby="specs-title">
             <div class="section-head">
-                <div>
-                    <h2 id="specs-title">Documentation</h2>
-                </div>
+                <h2 id="specs-title">Documentation</h2>
+                <a href="./documentation/">Full documentation index</a>
             </div>
 
-            <div class="specs-compact-grid">
-                <nav class="spec-col guide-directory" aria-labelledby="guide-directory-title">
-                    <h3 id="guide-directory-title">Language guides</h3>
+            <nav class="specs-compact-grid" aria-labelledby="specs-title">
+                <div class="spec-col">
+                    <h3>Syntax and semantics</h3>
+                    <div class="spec-pills">
+                        <a href="./language/reference/" title="Declarations, types, loans, contracts, expressions, patterns, proofs">Language reference</a>
+                        <a href="./language/surface-grammar/" title="Concrete syntax, operator precedence, patterns, constants, ergonomics">Surface grammar</a>
+                    </div>
+                </div>
+                <div class="spec-col">
+                    <h3>Ownership and resource use</h3>
                     <div class="spec-pills">
                         <a href="./borrow-checking/">Borrow checking</a>
                         <a href="./graded-types/">Graded types</a>
+                        <a href="./language/core-design/" title="Core judgments, loan and mutation rules, refinement checking, and proof obligations">Core design and loans</a>
+                    </div>
+                </div>
+                <div class="spec-col">
+                    <h3>Types and proofs</h3>
+                    <div class="spec-pills">
                         <a href="./dependent-types/">Dependent types</a>
                         <a href="./formal-verification/">Formal verification</a>
-                        <a href="./documentation/">Documentation index</a>
-                    </div>
-                </nav>
-                <div class="spec-col">
-                    <h3>
-                        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" aria-hidden="true" focusable="false">
-                            <path d="M2.5 3.5H7.5C8.33 3.5 9 4.17 9 5V14.5C9 13.8 8.4 13.25 7.75 13.25H2.5V3.5ZM15.5 3.5H10.5C9.67 3.5 9 4.17 9 5V14.5C9 13.8 9.6 13.25 10.25 13.25H15.5V3.5Z" stroke="#8faeff" stroke-width="1.35" stroke-linejoin="round" />
-                        </svg>
-                        <span>Language</span>
-                    </h3>
-                    <div class="spec-pills">
-                        <a href="./language/reference/" title="Declarations, types, loans, contracts, expressions, patterns, proofs">Language Reference</a>
-                        <a href="./language/first-release/" title="Primitive semantics, module rules, ownership libraries, first-slice qualification">First-Release Boundary</a>
-                        <a href="./language/core-design/" title="Explicit loan/mutation calculus, refinement tier, proof obligations">Core Design &amp; Loans</a>
-                        <a href="./language/surface-grammar/" title="Concrete syntax, operator precedence, patterns, constants, ergonomics">Surface Grammar</a>
+                        <a href="./tooling/elaboration-prototype/" title="Generic dependent mathematics, first-class proofs, Rocq kernel replay">Mathematical elaborator</a>
                     </div>
                 </div>
                 <div class="spec-col">
-                    <h3>
-                        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" aria-hidden="true" focusable="false">
-                            <rect x="2.5" y="3.25" width="13" height="11.5" rx="2.2" stroke="#86cbf7" stroke-width="1.35" />
-                            <path d="M5.5 7.25L7.75 9.25L5.5 11.25M9.25 11.25H12.25" stroke="#86cbf7" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
-                        </svg>
-                        <span>Tooling &amp; IDE</span>
-                    </h3>
+                    <h3>Playground and editor tools</h3>
                     <div class="spec-pills">
-                        <a href="./tooling/elaboration-prototype/" title="Generic dependent mathematics, first-class proofs, Rocq kernel replay">Mathematical Elaborator</a>
-                        <a href="./tooling/playground/" title="Browser playground contract, console reducer, and security boundary">Playground Contract</a>
-                        <a href="./tooling/lsp-prototype/" title="LSP diagnostics, hover, definition, references, symbols, inlay hints, formatting">LSP Server Prototype</a>
-                        <a href="./tooling/authoring-tools/" title="Canonical formatting, compiler lints, and checked edit previews">Authoring Tools</a>
+                        <a href="./tooling/playground/" title="Browser playground contract, console reducer, and security boundary">Playground contract</a>
+                        <a href="./tooling/lsp-prototype/" title="LSP diagnostics, hover, definition, references, symbols, inlay hints, formatting">Language server</a>
+                        <a href="./tooling/authoring-tools/" title="Canonical formatting, compiler lints, and checked edit previews">Authoring tools</a>
                     </div>
                 </div>
                 <div class="spec-col">
-                    <h3>
-                        <svg viewBox="0 0 18 18" width="16" height="16" fill="none" aria-hidden="true" focusable="false">
-                            <path d="M9 2.5L14.25 4.5V8.6C14.25 12 12 14.5 9 15.5C6 14.5 3.75 12 3.75 8.6V4.5L9 2.5Z" stroke="#6ee0b8" stroke-width="1.35" stroke-linejoin="round" />
-                            <path d="M6.75 9L8.25 10.5L11.5 7.25" stroke="#6ee0b8" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
-                        </svg>
-                        <span>Assurance &amp; Roadmap</span>
-                    </h3>
+                    <h3>Compiler and assurance</h3>
                     <div class="spec-pills">
-                        <a href="./assurance/verification-strategy/" title="Source correspondence, proof checking, and artifact qualification">Verification Strategy</a>
-                        <a href="./assurance/compiler-route-contract/" title="Retained compiler route and source-to-artifact correspondence">Compiler Route</a>
-                        <a href="./extensions/" title="Graded foundation, handlers/async, interior mutability, metaprogramming">Extension Dossiers</a>
+                        <a href="./assurance/verification-strategy/" title="Source correspondence, proof checking, and artifact qualification">Verification strategy</a>
+                        <a href="./assurance/compiler-route-contract/" title="Retained compiler route and source-to-artifact correspondence">Compiler route contract</a>
+                    </div>
+                </div>
+                <div class="spec-col">
+                    <h3>Release and roadmap</h3>
+                    <div class="spec-pills">
+                        <a href="./language/first-release/" title="Primitive semantics, module rules, ownership libraries, first-slice qualification">First-release contract</a>
                         <a href="./plan/" title="Backlog, delivery stages, and acceptance criteria">Project plan</a>
+                        <a href="./extensions/" title="Graded foundation, handlers/async, interior mutability, metaprogramming">Extension designs</a>
                     </div>
                 </div>
-            </div>
+            </nav>
         </section>
 
         <footer class="page-footer">

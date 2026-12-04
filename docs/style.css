@@ -1606,7 +1606,7 @@ kbd {
     color: #c2ceff;
 }
 
-/* Compact Specifications Directory */
+/* Documentation directory */
 .specs-compact-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1621,17 +1621,13 @@ kbd {
 }
 
 .spec-col h3 {
-    display: flex;
-    align-items: center;
-    gap: 8px;
     margin: 0 0 13px;
-    font-size: 13.5px;
+    font-size: 0.9375rem;
     color: #dbe5f8;
 }
 
-.spec-col h3 code {
-    font: 11.5px var(--mono);
-    color: var(--accent);
+.spec-col .spec-pills a {
+    font-size: 0.875rem;
 }
 
 .spec-pills {
@@ -1657,23 +1653,6 @@ kbd {
     background: #1c2539;
     transform: translateY(-1px);
     text-decoration: none;
-}
-
-.guide-directory {
-    grid-column: 1 / -1;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem 1.25rem;
-}
-
-.guide-directory h3 {
-    margin: 0;
-}
-
-.guide-directory h3,
-.guide-directory a {
-    font-size: 0.875rem;
 }
 
 /* Page Footer */
@@ -1787,9 +1766,11 @@ kbd {
     }
     .pillars-grid,
     .tour-grid,
-    .check-modes,
-    .specs-compact-grid {
+    .check-modes {
         grid-template-columns: minmax(0, 1fr);
+    }
+    .specs-compact-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
@@ -1833,6 +1814,12 @@ kbd {
     .output-pane {
         min-height: 440px;
         max-height: 660px;
+    }
+}
+
+@media (max-width: 640px) {
+    .specs-compact-grid {
+        grid-template-columns: minmax(0, 1fr);
     }
 }
 

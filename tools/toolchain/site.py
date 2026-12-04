@@ -119,26 +119,37 @@ def _llms_index(paths: SitePaths) -> str:
 Use the language reference and surface grammar for language rules. The first-release contract
 defines the supported release boundary. The project plan tracks implementation and qualification work.
 
-## Start here
+[Full documentation index]({markdown_url('docs/README.md')})
 
-- [Documentation index]({markdown_url('docs/README.md')}): Browse the language, tooling, assurance, and extension documents.
+## Syntax and semantics
+
 - [Language reference]({markdown_url('docs/language/reference.md')}): Syntax, semantics, and tool coverage.
 - [Surface grammar]({markdown_url('docs/language/surface-grammar.md')}): Lexical rules, grammar, and formatting.
-- [First-release contract]({markdown_url('docs/language/first-release.md')}): Release scope and qualification requirements.
 
-## Language guides
+## Ownership and resource use
 
 - [Borrow checking]({markdown_url('docs/borrow-checking/index.md')}): Ownership transfers, parameter modes, and loan lifetimes.
 - [Graded types]({markdown_url('docs/graded-types/index.md')}): Exact, bounded, and type-only uses.
+
+## Types and proofs
+
 - [Dependent types]({markdown_url('docs/dependent-types/index.md')}): Length-indexed vectors and checked indexing.
 - [Formal verification]({markdown_url('docs/formal-verification/index.md')}): Contracts, proof obligations, and Rocq replay.
-
-## Tooling and project status
-
 - [Mathematical elaborator]({markdown_url('docs/tooling/elaboration-prototype.md')}): Supported dependent mathematics and proof replay.
-- [Verification strategy]({markdown_url('docs/assurance/verification-strategy.md')}): Mechanization and evidence boundaries.
-- [Project plan]({markdown_url('PLAN.md')}): Outstanding work and acceptance conditions.
+
+## Playground and editor tools
+
 - [HoldFast Playground]({SITE_URL}): Interactive browser examples.
+- [Playground contract]({markdown_url('docs/tooling/playground.md')}): Local setup, editor behavior, and compiler modes.
+
+## Compiler and assurance
+
+- [Verification strategy]({markdown_url('docs/assurance/verification-strategy.md')}): Mechanization and evidence boundaries.
+
+## Release and roadmap
+
+- [First-release contract]({markdown_url('docs/language/first-release.md')}): Release scope and qualification requirements.
+- [Project plan]({markdown_url('PLAN.md')}): Outstanding work and acceptance conditions.
 """
 
 
@@ -380,7 +391,7 @@ def _page_html(*, route: str, title: str, description: str, schema: dict[str, st
                 <img class="brand-mark" src="{icon}" width="36" height="36" alt="">
                 <span class="brand-wordmark">HoldFast<span class="brand-pill">Playground</span></span>
             </a>
-            <nav class="topic-nav" aria-label="Language guides and documentation">
+            <nav class="topic-nav" aria-label="Documentation">
                 {navigation}
             </nav>
         </div>
