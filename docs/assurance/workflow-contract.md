@@ -69,7 +69,9 @@ exercised by the replay. [Package comparison command](../../tools/README.md#comm
 Each changed precondition needs an admitted caller-domain witness for its
 declaration on both sides of the comparison. The witness makes a direct call
 to the resolved public declaration, and the comparison records its module on
-each side.
+each side. A witness given as an expected refusal must be refused by both
+versions. Admission by either version fails the expectation and blocks a
+compatibility verdict.
 
 Exercise both kinds of change across two clients.
 

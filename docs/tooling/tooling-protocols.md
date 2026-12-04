@@ -269,8 +269,11 @@ Use `limit` from 1 to 256 to reduce it. Truncation reports `partial` and
 and C bytes, source-map digest and receipt projections. It checks that authored
 positions agree with span starts and that coordinates stay within the inputs.
 Each operation receipt's authored span must lie inside a mapped statement
-with the same declaration and emitted C line range. The reader refuses
-inconsistent origins before returning a view.
+with the same declaration and emitted C line range. Each mapped runtime
+statement must lie within its owning emitted C function body. These checks
+apply to snapshot verification and every query, including maps for emitted
+implementation and disposal methods. The reader refuses inconsistent origins
+before returning a view.
 Snapshot and C inputs each have a 4 MiB cap. Refused queries exit nonzero.
 The exported facts describe the C11/Clight lowering stage and carry the pending
 external producer identities for deployed evidence.
