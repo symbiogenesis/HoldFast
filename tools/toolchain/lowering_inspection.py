@@ -86,6 +86,14 @@ def _span_line_range(starts: Sequence[int], span: Sequence[int]) -> tuple[int, i
     return bisect_right(starts, start), bisect_right(starts, max(start, end - 1))
 
 
+def _valid_source_offset(source: bytes, offset: int) -> bool:
+    return (
+        0 <= offset <= len(source)
+        and (offset == len(source) or source[offset] & 0xC0 != 0x80)
+        and (offset == 0 or source[offset - 1:offset + 1] != b"\r\n")
+    )
+
+
 def _refuse(
     code: str,
     message: str,
@@ -302,9 +310,7 @@ def _valid_locations(
 
     def valid_span(span: object) -> bool:
         start, end = cast("list[int]", span)
-        return 0 <= start <= end <= len(source) and all(
-            offset == len(source) or source[offset] & 0xC0 != 0x80 for offset in (start, end)
-        )
+        return start <= end and all(_valid_source_offset(source, offset) for offset in (start, end))
 
     def valid_position(site: Mapping[str, object], span: object) -> bool:
         if not valid_span(span):
@@ -538,7 +544,7 @@ def query_lowering_snapshot(
     if operation in {"c-line-origin", "c-function-at"}:
         allowed_keys.add("c_line")
     elif operation == "source-to-c":
-        allowed_keys |= {"line", "declaration"}
+        allowed_keys |= {"line", "declaration", "source_offset"}
     elif operation == "erased-proofs":
         allowed_keys |= {"declaration", "kind"}
     elif operation == "operation-receipts":
@@ -605,10 +611,14 @@ def query_lowering_snapshot(
     elif operation == "source-to-c":
         has_line = "line" in request
         has_decl = "declaration" in request
-        if not has_line and not has_decl:
-            return refuse("malformed-request", "source-to-c requires 'line' or 'declaration'", operation=operation)
+        has_offset = "source_offset" in request
+        if not (has_line or has_decl or has_offset):
+            return refuse(
+                "malformed-request", "source-to-c requires 'line', 'declaration' or 'source_offset'", operation=operation,
+            )
         line_filter: int | None = None
         decl_filter: str | None = None
+        offset_filter: int | None = None
         if has_line:
             raw_line = request["line"]
             if type(raw_line) is not int or not 1 <= raw_line <= source_line_count:
@@ -623,6 +633,11 @@ def query_lowering_snapshot(
             if not isinstance(raw_decl, str) or not raw_decl:
                 return refuse("malformed-request", "declaration must be a non-empty string", operation=operation)
             decl_filter = raw_decl
+        if has_offset:
+            raw_offset = request["source_offset"]
+            if type(raw_offset) is not int or not _valid_source_offset(source, raw_offset):
+                return refuse("invalid-source-offset", "source_offset must be an exact UTF-8 boundary", operation=operation)
+            offset_filter = raw_offset
 
         seen_erased_spans: set[tuple[str, int, int]] = set()
         for entry in source_map:
@@ -630,6 +645,8 @@ def query_lowering_snapshot(
             if decl_filter is not None and decl != decl_filter:
                 continue
             span = cast("list[int]", entry["source_span"])
+            if offset_filter is not None and not span[0] <= offset_filter < span[1]:
+                continue
             s_line, e_line = _span_line_range(line_starts, span)
             if line_filter is not None and not (s_line <= line_filter <= e_line):
                 continue
@@ -689,6 +706,8 @@ def query_lowering_snapshot(
             if (decl, span[0], span[1]) in seen_erased_spans:
                 continue
             if decl_filter is not None and decl != decl_filter:
+                continue
+            if offset_filter is not None and not span[0] <= offset_filter < span[1]:
                 continue
             s_line, e_line = _span_line_range(line_starts, span)
             if line_filter is not None and not (s_line <= line_filter <= e_line):

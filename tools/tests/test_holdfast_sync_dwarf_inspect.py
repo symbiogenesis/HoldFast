@@ -641,6 +641,104 @@ def _retained_lowering_inspection_cli() -> None:
             ensure(status == 1 and result["code"] == "malformed-json", f"duplicate keys accepted: {result}")
 
 
+def _retained_source_offset_query() -> None:
+    statement = b"let exact_sum = a + b;"
+    assertion = b"assert exact_sum == a + b;"
+    supplementary = "\U0001f642"
+    comment = f"/* café {supplementary} */".encode()
+    authored = MULTI_FEATURE_PROOF_SOURCE.replace(
+        b"    " + statement + b"\n    " + assertion, b"    " + statement + b" " + comment + b" " + assertion, 1,
+    ).replace(b"\n", b"\r\n")
+    statement_start, assertion_start = authored.index(statement), authored.index(assertion)
+    source_line = authored.count(b"\r\n", 0, statement_start) + 1
+    crlf_interior = authored.index(b"\r\n", assertion_start) + 1
+
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        source = directory / "offset.hf"
+        c_path = directory / "offset.c"
+        snapshot_path = directory / "offset.json"
+        source.write_bytes(authored)
+        status, _ = _invoke_lowering_cli("lower-sync", str(source), "--output", str(c_path))
+        ensure(status == 0, "source offset fixture failed to lower")
+        status, snapshot = _invoke_lowering_cli("inspect-lowering", str(source), "--output", str(snapshot_path))
+        ensure(status == 0, "source offset fixture failed to export")
+        c_bytes = c_path.read_bytes()
+        c_lines = c_bytes.splitlines()
+        binding = cast("dict[str, object]", snapshot["binding"])
+        arguments = ("inspect-lowering", str(source), "--snapshot", str(snapshot_path), "--c-source", str(c_path))
+        request = {"operation": "source-to-c", "snapshot": binding["snapshot_sha256"]}
+
+        def query(**fields: object) -> tuple[int, dict[str, object]]:
+            return _invoke_lowering_cli(*arguments, "--query-json", json.dumps({**request, **fields}))
+
+        compiler_call = AssertionError("offline source offset query invoked a compiler stage")
+        with (
+            patch.object(parser, "cached_build", side_effect=compiler_call),
+            patch.object(elaborate, "elaborate", side_effect=compiler_call),
+            patch.object(sync_lowering, "lower_module", side_effect=compiler_call),
+        ):
+            status, result = query(source_offset=statement_start)
+            items = cast("list[dict[str, object]]", result["items"])
+            ensure(status == 0 and len(items) == 1, f"runtime offset: {result}")
+            runtime = items[0]
+            start, end = cast("list[int]", runtime["source_span"])
+            c_start = cast("int", runtime["c_start_line"])
+            c_end = cast("int", runtime["c_end_line"])
+            ensure(
+                authored[start:end] == statement and runtime["source_line"] == source_line
+                and 0 < c_start <= c_end and b"exact_sum =" in b"\n".join(c_lines[c_start - 1:c_end]),
+                f"incorrect runtime span or C assignment: {runtime}",
+            )
+            status, result = query(source_offset=assertion_start, line=source_line, declaration="CheckedCombine")
+            items = cast("list[dict[str, object]]", result["items"])
+            ensure(status == 0 and len(items) == 1, f"assertion offset: {result}")
+            erased = items[0]
+            proof_start, proof_end = cast("list[int]", erased["source_span"])
+            ensure(
+                authored[proof_start:proof_end] == assertion and erased["source_line"] == source_line
+                and erased["rule_family"] == "erased_proof" and erased["c_start_line"] == erased["c_end_line"] == 0,
+                f"incorrect erased proof span: {erased}",
+            )
+            status, result = query(line=source_line)
+            ensure(status == 0 and result["items"] == [runtime, erased], f"line query changed: {result}")
+            status, result = query(source_offset=assertion_start, line=source_line + 1)
+            ensure(status == 0 and result["items"] == [], f"combined filters did not intersect: {result}")
+            status, result = query(source_offset=authored.index(b"LawZeroRight"))
+            items = cast("list[dict[str, object]]", result["items"])
+            ensure(
+                status == 0 and len(items) == 1 and items[0]["declaration"] == "LawZeroRight"
+                and items[0]["rule_family"] == "erased_proof" and items[0]["c_function"] is None,
+                f"erased theorem missing at authored offset: {result}",
+            )
+            for offset in (end, authored.index(comment), len(authored)):
+                status, result = query(source_offset=offset)
+                ensure(status == 0 and result["items"] == [], f"unmapped offset {offset}: {result}")
+            utf8_interior = authored.index(supplementary.encode()) + 1
+            for offset in (None, True, -1, len(authored) + 1, utf8_interior, crlf_interior):
+                status, result = query(source_offset=offset)
+                ensure(status == 1 and result["code"] == "invalid-source-offset", f"invalid offset {offset}: {result}")
+
+            status, result = query(source_offset=statement_start, snapshot="0" * 64)
+            ensure(status == 1 and result["code"] == "stale-snapshot", str(result))
+            for path, original in ((source, authored), (c_path, c_bytes)):
+                path.write_bytes(original + b"\n")
+                status, result = query(source_offset=statement_start)
+                ensure(status == 1 and result["code"] == "stale-input", str(result))
+                path.write_bytes(original)
+
+            source_map = cast("list[dict[str, object]]", snapshot["source_map"])
+            row = next(row for row in source_map if row["source_span"] == runtime["source_span"])
+            row["source_span"] = [start, crlf_interior]
+            for section in (snapshot, binding, cast("dict[str, object]", snapshot["receipt"])):
+                section["source_map_sha256"] = json_digest(source_map)
+            del binding["snapshot_sha256"]
+            binding["snapshot_sha256"] = json_digest(snapshot)
+            snapshot_path.write_bytes(canonical_bytes(snapshot))
+            status, result = query(source_offset=statement_start, snapshot=binding["snapshot_sha256"])
+            ensure(status == 1 and result["code"] == "malformed-snapshot", str(result))
+
+
 def _retained_lowering_call_queries() -> None:
     invoke = _invoke_lowering_cli
     with tempfile.TemporaryDirectory() as tmp:
@@ -946,6 +1044,7 @@ def cases() -> list[Case]:
             lane="toolchain",
         ),
         Case("lowering-inspection-retained-cli", _retained_lowering_inspection_cli, lane="toolchain"),
+        Case("lowering-inspection-retained-source-offset", _retained_source_offset_query, lane="toolchain"),
         Case("lowering-inspection-retained-calls", _retained_lowering_call_queries, lane="toolchain"),
         Case("lowering-inspection-retained-c-signatures", _retained_c_signatures, lane="toolchain"),
         Case("lowering-inspection-retained-c-function-at", _retained_c_function_at, lane="toolchain"),
