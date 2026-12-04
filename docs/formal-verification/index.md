@@ -34,6 +34,8 @@ its invariant and terminates because its nonnegative measure decreases each time
 [HoldFast contract rules](../language/reference.md#contracts)
 
 ```hf
+module LoopContracts;
+
 public usize CountUpTo(usize limit)
     requires limit <= 8usize
     ensures result == limit
@@ -60,15 +62,15 @@ The full module also shows equality proofs and indexed types.
 
 ## The specification gap
 
-The intended behavior is to count all the way to `limit`. Fix the expected
-result for input `3` at `3` before changing the implementation or contract.
-In the [local Playground](#kernel-replay), select **Dependent functions & length
-proofs** and evaluate `Nat(CountUpTo(3usize))` with result type `Nat`. The original
-function returns `3`.
+The intended result for input `3` is `3`. Open the [local Playground](#kernel-replay),
+replace the editor contents with the complete `LoopContracts` module above, and
+select **Compile**. In **Console**, enter `Nat(CountUpTo(3usize))`, set **Result type**
+to `Nat`, and select **Run** to get `3`.
 
-Replace `CountUpTo` with the version below and select **Compile**. The weaker
-postcondition bounds the result by `limit`, comparing both values as natural
-numbers. Rocq can prove that `0` is at most `limit` for every admitted call.
+Keep the module declaration and replace `CountUpTo` with the version below.
+Select **Compile** again. The weaker postcondition requires the result to be at
+most `limit`. Every admitted limit is at least zero, so returning zero meets
+that bound.
 
 ```hf
 public usize CountUpTo(usize limit)
@@ -79,11 +81,11 @@ public usize CountUpTo(usize limit)
 }
 ```
 
-Evaluate the same expression again. It gives `0`, which satisfies the bound
-and fails the independent expectation of `3`. Restore `ensures result == limit`
-with the zero-returning body still in place. **Compile** now reports an
-unproved postcondition. HoldFast's qualification workflow uses the same kind of
-check with independently expected bytes and status values.
+Run the same console expression again to get `0`. The result meets the weaker
+contract and fails the expected result of `3`. Keep the zero-returning body and
+restore `ensures result == limit`. Select **Compile** and look for the
+diagnostic at `ensures` in **Problems**. HoldFast's qualification workflow uses
+independently expected bytes and status values to catch similar gaps.
 [Fedorin on the specification gap](https://danilafe.com/blog/verifiable_language/#the-specification-gap) ·
 [HoldFast contract-weakening probes](../assurance/workflow-contract.md#change-and-weakening-probes)
 
@@ -109,13 +111,14 @@ public lemma SameValue()
 
 1. Open
    [Dependent functions & length proofs](../index.html?example=dependent#playground)
-   in the hosted Playground. Select **Evaluate** for `PreservedValue()`. The
-   console returns `42`.
-2. Select **Compile**. The browser previews the module and displays
-   `Unchecked proof obligations for SameValue.` Local elaboration checks them.
-3. In the [local Playground](#kernel-replay), select the same example and compile
-   to see Gallina. Change the assertion to `assert PreservedValue() == 41;` to
-   see the native checker refuse it.
+   in the browser. In **Console**, select **Run** with `PreservedValue()` and
+   result type `Nat` to get `42`.
+2. Select **Compile**. The browser displays a preview and identifies
+   `SameValue` as an unchecked proof obligation.
+3. In the [local Playground](#kernel-replay), load the same example and select
+   **Compile** to see Gallina. Change only the assertion to
+   `assert PreservedValue() == 41;` and compile again. **Problems** shows the
+   assertion the compiler could not establish.
 
 <a id="kernel-replay"></a>
 

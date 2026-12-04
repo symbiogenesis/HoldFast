@@ -38,15 +38,16 @@ In `Second()`, it turns zero in `Fin<2>` into one in `Fin<3>`. See the same enco
 
 ## Try a valid index and a mismatched bound
 
-Open the [indexed vectors example](../index.html?example=vectors#playground) and
-evaluate these expressions as `Nat` in the console.
+Open the [indexed vectors example](../index.html?example=vectors#playground).
+In **Console**, enter an expression, set **Result type** to `Nat`, and select
+**Run**. You can also select a suggested expression to run it immediately.
 
 | Expression | Result |
 | --- | --- |
 | `Read(FZero<2>())` | `10` at index zero in `Fin<3>`. |
 | `Second()` | `20` at index one in `Fin<3>`. |
 | `Read(FSucc(FSucc(FZero<0>())))` | `30` at index two in `Fin<3>`. |
-| `Read(FZero<3>())` | Refused. Zero belongs to both types, but `Read` requires the length in `Fin<3>`. The argument has type `Fin<4>`. |
+| `Read(FZero<3>())` | Refused. The argument has type `Fin<4>`, and `Read` requires `Fin<3>` even when the index value is zero. |
 
 For an external index, check that it is below `n` before constructing a
 `Fin<n>` for use with `At` on a `Vec<T, n>`.
@@ -64,17 +65,19 @@ public definition Vec<TElement, length>
 ```
 
 The example also passes `length` explicitly to a function whose next argument
-depends on it. In the local Playground, change `length: 1` to `length: 2` in
-`Preserved()` and compile. The checker rejects the one-element argument.
-[Launch the local Playground](../formal-verification/index.md#kernel-replay).
+depends on it. In the local Playground, load **Dependent functions & length
+proofs**. Change `length: 1` to `length: 2` in `Preserved()` and select
+**Compile**. **Problems** reports that the argument has one element where the
+call expects two.
+[Launch the local Playground](../tooling/playground.md#scope-and-launch)
 
 <a id="type-and-proof"></a>
 
 ## What the type tells you about the program
 
 `Copy`'s signature guarantees length. The `SameValue` lemma proves that one
-call's result contains `42`. The browser evaluates the example, and the native
-elaborator and Rocq check its proof.
+call's result contains `42`. Run `PreservedValue()` in the browser to see the
+result. The local elaborator emits the proof as Gallina for Rocq to check.
 [Follow the program verification example through Rocq](../formal-verification/index.md).
 
 [Graded types](../graded-types/index.md) specify input usage.

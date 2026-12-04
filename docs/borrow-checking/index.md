@@ -31,7 +31,7 @@ HoldFast exposes shared and exclusive access, familiar from Rust's `&T` and
 
 | Mode | Access rules |
 | --- | --- |
-| `in` | Share read access. Overlapping writes wait until the loans end. |
+| `in` | Share read access. The checker rejects overlapping writes while the loans are live. |
 | `ref` | Read and write an initialized place exclusively. Overlapping parent access is suspended. Proven disjoint places remain available. |
 | `out` | Lend storage for initialization on every normal return. Reads require prior initialization. |
 | `move` | Transfer ownership to an `owned` parameter, consuming the caller's binding. |
@@ -129,15 +129,18 @@ packet validator returns a read-only destination slice.
 
 ## Check loans with the native tools
 
-From the repository root, launch the native Playground with `python` on Windows
-or `python3` on Linux. Open the printed URL and **Compile** a complete example
-above. Apply its edit and compile again to see the diagnostic.
+From the repository root, launch the local Playground with `python` on Windows
+or `python3` on Linux. Open the printed URL and replace the editor contents
+with one of the complete modules above. For `ObserveAndWrite`, copy its linked
+source file. Select **Compile**, make the suggested edit, then compile again.
+**Problems** shows where the access or initialization check failed.
 [Playground launch guide](../tooling/playground.md#scope-and-launch)
 
 ```shell
 python tools/run.py holdfast-playground
 ```
 
-The hosted Playground evaluates supported mathematical examples. Local elaboration
-checks these loans and emits Gallina for independent replay of model properties.
+The browser Playground can evaluate supported mathematical examples. Use the
+local compiler for these loan exercises and Rocq to replay model properties
+from the emitted Gallina.
 [Replaying proofs with Rocq](../formal-verification/index.md#kernel-replay)
