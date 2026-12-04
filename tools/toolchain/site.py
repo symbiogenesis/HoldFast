@@ -93,8 +93,9 @@ def build_site(root: Path, *, require_monaco: bool = False) -> dict[str, SiteFil
         files[destination] = SiteFile(data, _CONTENT_TYPES.get(Path(destination).suffix, "application/octet-stream"))
     for source, route in paths.page_routes.items():
         markdown = _source_path(root, source).read_text(encoding="utf-8")
-        data = article_builder.build_page(source, markdown)
-        files[route + "index.html"] = SiteFile(data.encode("utf-8"), _HTML)
+        if route:
+            data = article_builder.build_page(source, markdown)
+            files[route + "index.html"] = SiteFile(data.encode("utf-8"), _HTML)
         export = rewrite_markdown(markdown, partial(paths.rewrite_url, source))
         files[route + "index.md"] = SiteFile(export.encode("utf-8"), _CONTENT_TYPES[".md"])
     files[LLMS_INDEX] = SiteFile(_llms_index(paths).encode("utf-8"), _CONTENT_TYPES[".txt"])
@@ -121,6 +122,12 @@ defines the supported release boundary. The project plan tracks implementation a
 
 [Full documentation index]({markdown_url('docs/README.md')})
 
+## Playground and editor tools
+
+- [Playground overview]({markdown_url('docs/index.md')}): Runnable example, input and output, and what each mode checks.
+- [Interactive HoldFast Playground]({SITE_URL}): Edit and run examples in a browser.
+- [Playground contract]({markdown_url('docs/tooling/playground.md')}): Local setup, editor behavior, and compiler modes.
+
 ## Syntax and semantics
 
 - [Language reference]({markdown_url('docs/language/reference.md')}): Syntax, semantics, and tool coverage.
@@ -136,11 +143,6 @@ defines the supported release boundary. The project plan tracks implementation a
 - [Dependent types]({markdown_url('docs/dependent-types/index.md')}): Length-indexed vectors and checked indexing.
 - [Formal verification]({markdown_url('docs/formal-verification/index.md')}): Contracts, proof obligations, and Rocq replay.
 - [Mathematical elaborator]({markdown_url('docs/tooling/elaboration-prototype.md')}): Supported dependent mathematics and proof replay.
-
-## Playground and editor tools
-
-- [HoldFast Playground]({SITE_URL}): Interactive browser examples.
-- [Playground contract]({markdown_url('docs/tooling/playground.md')}): Local setup, editor behavior, and compiler modes.
 
 ## Compiler and assurance
 
