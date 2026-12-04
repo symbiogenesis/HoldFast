@@ -26,7 +26,7 @@ TREE_SITTER_CONFLICTS = [
 PUNCTUATION = {
     "LPAREN": "(", "RPAREN": ")", "LBRACE": "{", "RBRACE": "}", "LBRACKET": "[", "RBRACKET": "]",
     "SEMICOLON": ";", "COMMA": ",", "DOT": ".", "COLON": ":", "AT": "@", "QUESTION": "?",
-    "RANGE": "..", "ARROW": "->", "FATARROW": "=>", "IMPLIES": "==>", "IFF": "<==>", "PIPE": "|>",
+    "RANGE": "..", "ARROW": "->", "EFFECT_ARROW": "~>", "FATARROW": "=>", "IMPLIES": "==>", "IFF": "<==>", "PIPE": "|>",
     "EQUAL": "=", "PLUS": "+", "STAR": "*", "EQ": "==", "LE": "<=", "MINUS": "-", "SLASH": "/",
     "PERCENT": "%", "LT": "<", "GT": ">", "GE": ">=", "NE": "!=", "AND": "&&", "OR": "||",
     "NOT": "!", "AMP": "&", "BAR": "|", "CARET": "^", "TILDE": "~", "DOLLAR": "$", "PLUS_ASSIGN": "+=",
@@ -281,6 +281,7 @@ def generated_assets(root: Path) -> dict[str, str]:
     queries.append("[" + " ".join(json.dumps(word) for word in words) + "] @keyword")
     queries.append('["(" ")" "{" "}" "[" "]"] @punctuation.bracket')
     queries.append('[";" "," "."] @punctuation.delimiter')
+    queries.append('"~>" @operator')
     return {
         "tree-sitter/grammar.js": tree_sitter_grammar(root),
         "tree-sitter/queries/highlights.scm": "\n".join(queries) + "\n",

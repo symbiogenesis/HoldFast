@@ -52,6 +52,13 @@
       ]
     },
     {
+      "name": "effect-arrow",
+      "source": "module Effects; public Nat Inspect(Fn() -> Nat ~> (Read, Write) callback) ~> reads(callback), !RawIO => 0;",
+      "scopes": [
+        {"text": "~>", "scope": "keyword.operator.holdfast", "tree_scope": "operator"}
+      ]
+    },
+    {
       "name": "contextual-shared-name",
       "source": "module Contextual;\npublic record Data(Nat shared);\n",
       "scopes": [

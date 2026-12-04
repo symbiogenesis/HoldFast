@@ -142,6 +142,41 @@ def _native() -> None:
                "interface bound formatting changed clause layout or type separators")
 
 
+def _effect_layout() -> None:
+    cases = (
+        (b"public Nat Peek(Nat n)\n ~> reads(n)\n => n;",
+         b"public Nat Peek(Nat n) ~> reads(n) => n;"),
+        (b"public definition Nat Zero()~>none=>0;",
+         b"public definition Nat Zero() ~> none => 0;"),
+        (b"public Nat Peek(Nat n) ~> reads(n) requires true => n;",
+         b"public Nat Peek(Nat n)\n    ~> reads(n)\n    requires true\n=> n;"),
+        (b"public Nat Peek(Nat n) effects reads(n) => n;",
+         b"public Nat Peek(Nat n)\n    effects reads(n)\n=> n;"),
+        (b"public Nat Apply(Fn()->Nat~>(Read,Write) f)~>none=>0;",
+         b"public Nat Apply(Fn() -> Nat ~> (Read, Write) f) ~> none => 0;"),
+        (b"public Nat Apply(Fn() -> Nat ~> (ReadRecordsFromPersistentStorage, "
+         b"WriteRecordsToPersistentStorage, ReadArchivedRecords) callback) => 0;",
+         b"public Nat Apply(Fn() -> Nat ~> (ReadRecordsFromPersistentStorage,\n"
+         b"    WriteRecordsToPersistentStorage,\n    ReadArchivedRecords) callback) => 0;"),
+        (b"public Unit Copy() ~> reads(longInputBufferName, anotherLongInputBufferName),"
+         b" writes(longOutputBufferName, anotherLongOutputBufferName), !RawIO { return (); }",
+         b"public Unit Copy()\n    ~> reads(longInputBufferName, anotherLongInputBufferName),\n"
+         b"        writes(longOutputBufferName, anotherLongOutputBufferName),\n        !RawIO\n{\n    return ();\n}"),
+        (b"public Nat Peek(Nat n) ~> reads(n), // retains ordering\n !RawIO => n;",
+         b"public Nat Peek(Nat n)\n    ~> reads(n), // retains ordering\n        !RawIO\n=> n;"),
+        (b"effects Quiet = Read; public Nat F() { effects (!RawIO) { return 0; } }",
+         b"effects Quiet = Read;\n\npublic Nat F()\n{\n    effects (!RawIO)\n    {\n        return 0;\n    }\n}"),
+    )
+    with parser.cached_build(ROOT) as compiled:
+        for declaration, layout in cases:
+            expected = b"module Layout;\n\n" + layout + b"\n"
+            actual = mathematical_authoring.format_syntax(compiled, b"module Layout; " + declaration)
+            ensure(actual == expected and mathematical_authoring.format_syntax(compiled, actual) == expected,
+                   f"effect layout differs: {actual!r}")
+        with raises(HoldFastError, msg="formatting accepted an effect clause without a bound"):
+            mathematical_authoring.format_syntax(compiled, b"module M; public Nat F() ~> => 0;")
+
+
 def _ref_contract_redundancy() -> None:
     source = b"""module RefContractLint;
 
@@ -234,6 +269,7 @@ def cases() -> list[Case]:
     return [Case("reject detached mathematical lexical ranges", _protocol),
             Case("mathematical source rewrite refuses concurrent edit", _edit_race),
             Case("mathematical canonical bytes, diagnostics and preview lifecycle", _native, lane="toolchain"),
+            Case("compact and wrapped effect bounds preserve syntax and comments", _effect_layout, lane="toolchain"),
             Case("ref descriptor redundancy reports only implied conjuncts", _ref_contract_redundancy, lane="guest"),
             Case("mathematical canonical and original proofs replay", _proofs, slow=True, lane="toolchain"),
             Case("format and recheck the accepted mathematical replay corpus", _accepted_corpus,

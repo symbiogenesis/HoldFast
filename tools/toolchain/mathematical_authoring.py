@@ -18,6 +18,10 @@ def _start(node: Node) -> int:
     return cast("Sequence[int]", node["span"])[0]
 
 
+def _end(node: Node) -> int:
+    return cast("Sequence[int]", node["span"])[1]
+
+
 @dataclass(frozen=True)
 class _LayoutToken:
     start: int
@@ -68,6 +72,9 @@ class Document:
         roles: dict[int, str] = {}
         after_contract = set()
         impl_target_ends: set[int] = set()
+        effect_rows: dict[int, Node] = {}
+        callable_rows: dict[int, Sequence[Node]] = {}
+        expression_ends: dict[int, int] = {}
         for item in nodes(self.ast):
             kind = item["kind"]
             if kind in ("binary", "unary"):
@@ -77,11 +84,24 @@ class Document:
                     roles[_start(op)] = "binary"
             elif kind in ("contract", "effects", "type_constraint"):
                 roles[_start(item)] = "contract"
-                after_contract.add(cast("Sequence[int]", item["span"])[1])
+                after_contract.add(_end(item))
+                if kind == "effects":
+                    effect_rows[_start(item)] = item
                 if kind == "type_constraint":
                     roles[_start(cast("Node", item["parameter"]))] = "constraint_parameter"
             elif kind == "impl":
                 impl_target_ends.add(cast("Sequence[int]", cast("Node", item["target"])["span"])[1])
+            elif kind == "function_type":
+                entries = cast("Sequence[Node]", item["effects"])
+                if len(entries) > 1:
+                    callable_rows[_start(entries[0])] = entries
+            elif kind in ("function", "definition"):
+                clauses = cast("Sequence[Node]", item["contracts"])
+                body = item.get("body")
+                expression_body = isinstance(body, dict) and body["kind"] == "expression_body"
+                if (len(clauses) == 1 and clauses[0]["kind"] == "effects"
+                        and (kind == "definition" or expression_body)):
+                    expression_ends[_start(clauses[0])] = _end(item)
         if impl_target_ends:
             for token in self.layout_tokens:
                 if token.start + len(token.spelling) in impl_target_ends:
@@ -98,6 +118,8 @@ class Document:
 
         result = bytearray()
         depth = 0
+        continuations: dict[int, int] = {}
+        effect_end = 0
         for index, token in enumerate(self.layout_tokens):
             value = token.spelling
             if value == b"}":
@@ -106,16 +128,39 @@ class Document:
                 previous = self.layout_tokens[index - 1]
                 left = previous.spelling
                 breaks = int(value in (b"{", b"}", b"else") or left in (b"{", b"}", b";"))
+                indent = depth
                 if value in (b";", b",", b")", b"]"):
                     breaks = 0
                 if roles.get(token.start) == "contract" or (value != b";" and previous.start + len(left) in after_contract):
                     breaks = 1
+                if roles.get(token.start) == "contract":
+                    indent += 1
+                if value == b"~>" and (row := effect_rows.get(token.start)) is not None:
+                    effect_end = _end(row)
+                    expr_end = expression_ends.get(token.start)
+                    column = len(result[result.rfind(b"\n") + 1:].decode("utf-8"))
+                    if (expr_end is not None and not previous.is_comment
+                            and self._fits_on_line(index, expr_end, column + 1, roles)):
+                        breaks = 0
+                        after_contract.discard(effect_end)
+                    elif not self._fits_on_line(index, effect_end, indent * 4, roles):
+                        values = cast("Sequence[Node]", row["values"])
+                        continuations.update((_start(entry), 2) for entry in values[1:])
+                elif token.start < effect_end:
+                    indent = depth + 2
+                callable_entries = callable_rows.get(token.start)
+                if callable_entries is not None and self._follows_effect_arrow(index):
+                    column = len(result[result.rfind(b"\n") + 1:].decode("utf-8"))
+                    if not self._fits_on_line(index, _end(callable_entries[-1]), column + 1, roles):
+                        continuations.update((_start(entry), 1) for entry in callable_entries[1:])
                 if token.is_comment or previous.is_comment:
                     breaks = token.line_breaks_before
+                if token.start in continuations:
+                    breaks = max(1, breaks)
+                    indent = depth + continuations[token.start]
                 if index in sections:
                     breaks = 2
                 if breaks:
-                    indent = depth + int(roles.get(token.start) == "contract")
                     result.extend(b"\n" * breaks + b"    " * indent)
                 elif _needs_space(previous, token, roles):
                     result.extend(b" ")
@@ -126,6 +171,30 @@ class Document:
                 depth += 1
         result.extend(b"\n")
         return bytes(result)
+
+    def _follows_effect_arrow(self, index: int) -> bool:
+        for value in (b"(", b"~>"):
+            index -= 1
+            while index >= 0 and self.layout_tokens[index].is_comment:
+                index -= 1
+            if index < 0 or self.layout_tokens[index].spelling != value:
+                return False
+        return True
+
+    def _fits_on_line(self, index: int, end: int, width: int, roles: dict[int, str]) -> bool:
+        previous = None
+        while index < len(self.layout_tokens) and self.layout_tokens[index].start < end:
+            token = self.layout_tokens[index]
+            if token.is_comment or token.spelling in (b"{", b"}") or b"\n" in token.spelling:
+                return False
+            width += len(token.spelling.decode("utf-8"))
+            if previous is not None and _needs_space(previous, token, roles):
+                width += 1
+            if width > 100:
+                return False
+            previous = token
+            index += 1
+        return True
 
 
 def _needs_space(left: _LayoutToken, right: _LayoutToken, roles: dict[int, str]) -> bool:
@@ -148,7 +217,7 @@ def _needs_space(left: _LayoutToken, right: _LayoutToken, roles: dict[int, str])
         return (roles.get(left.start) == "binary" or before in
                 (b"if", b"while", b"match", b"when", b"foreach", b"forall", b"exists", b"let", b"in", b"return",
                  b"open", b"using", b"effects", b"assert", b"definition", b"public", b"private", b"internal", b"const",
-                 b"=", b"==", b"=>", b"->", b"|>", b",", b":"))
+                 b"=", b"==", b"=>", b"->", b"~>", b"|>", b",", b":"))
     return after != b"["
 
 
