@@ -280,6 +280,12 @@ same line. The end of each span is excluded. Unmapped positions and end of
 file give an empty result. Offsets inside a UTF-8 character or CRLF pair,
 and offsets outside the source, refuse.
 
+The reader checks that each inline `assert` or `proof` receipt has exactly one
+erased source-map site with the same declaration and authored span, and that the
+span starts at the recorded keyword. Missing and duplicate sites refuse.
+Standalone theorems, lemmas and definitions have receipt entries without C map
+sites.
+
 Call queries include the authored expression and the generated C line range.
 Resolved statement calls include the callee's authored declaration span.
 Two-phase calls include the receiver expression, mode and receiver field path.
