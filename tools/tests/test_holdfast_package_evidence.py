@@ -446,11 +446,56 @@ public definition bool Flag(bool code) => code;
             ),
         ]
 
+        short, long = witnesses
+        invalid_short = replace(short, expected_admitted=False)
+        invalid_two_byte = replace(
+            invalid_short, name="short-2-byte-packet",
+            call_args_hf=short.call_args_hf.replace("3usize", "2usize"),
+        )
         baseline_ok = package_evidence.compare_locked_packages(
-            ROOT, base_dir, b_lock, base_dir, b_lock, domain_witnesses=witnesses,
+            ROOT, base_dir, b_lock, base_dir, b_lock, domain_witnesses=[*witnesses, invalid_two_byte],
         )
         ensure(baseline_ok["verdict"] == "compatible-source-verified",
-               f"legal 3-byte and 8-byte witnesses failed baseline: {baseline_ok}")
+               f"legal and invalid witnesses did not meet baseline expectations: {baseline_ok}")
+        baseline_domain = _as_dict(baseline_ok["domain_checks"], "domain_checks")
+        rejected_both = _as_dict(_as_list(baseline_domain["witnesses"], "witnesses")[2], "2-byte witness")
+        ensure(rejected_both["baseline_admitted"] is False and rejected_both["candidate_admitted"] is False,
+               f"the 2-byte negative witness was admitted: {rejected_both}")
+
+        wrong_baseline = package_evidence.compare_locked_packages(
+            ROOT, base_dir, b_lock, tight_dir, t_lock, domain_witnesses=[long, invalid_short],
+        )
+        ensure(wrong_baseline["verdict"] == "refused-stale-or-invalid" and wrong_baseline["kernel_replayed"] is True,
+               f"a baseline-admitted negative witness escaped the verdict: {wrong_baseline}")
+        ensure(wrong_baseline["refusal_reasons"] == [
+            "negative witness 'short-3-byte-packet' was unexpectedly admitted by baseline",
+        ], str(wrong_baseline))
+
+        wrong_candidate = package_evidence.compare_locked_packages(
+            ROOT, tight_dir, t_lock, base_dir, b_lock, domain_witnesses=[long, invalid_short],
+        )
+        ensure(wrong_candidate["verdict"] == "breaking-contract-change" and wrong_candidate["kernel_replayed"] is True,
+               f"a candidate-admitted negative witness escaped the verdict: {wrong_candidate}")
+        ensure(wrong_candidate["breaking_reasons"] == [
+            "negative witness 'short-3-byte-packet' was unexpectedly admitted by candidate",
+        ], str(wrong_candidate))
+
+        nested = replace(
+            invalid_two_byte, name="nested-short-packet",
+            call_args_hf=invalid_two_byte.call_args_hf.replace(
+                "Validator.CheckPacket(in pkt, ref dst);", "Validator.Flag(Validator.CheckPacket(in pkt, ref dst));",
+            ),
+        )
+        inconclusive = package_evidence.compare_locked_packages(
+            ROOT, base_dir, b_lock, base_dir, b_lock, domain_witnesses=[long, nested],
+        )
+        ensure(inconclusive["verdict"] == "refused-stale-or-invalid" and inconclusive["kernel_replayed"] is True,
+               f"an indirect, unevaluated negative probe was counted as a refusal: {inconclusive}")
+        inconclusive_domain = _as_dict(inconclusive["domain_checks"], "domain_checks")
+        unevaluated = _as_dict(_as_list(inconclusive_domain["witnesses"], "witnesses")[1], "indirect witness")
+        ensure(unevaluated["baseline_admitted"] is None and unevaluated["candidate_admitted"] is None,
+               f"the indirect probe was evaluated as a direct call: {unevaluated}")
+        ensure("call precondition" in str(unevaluated["baseline_error"]), str(unevaluated))
 
         tightened = package_evidence.compare_locked_packages(
             ROOT, base_dir, b_lock, tight_dir, t_lock, domain_witnesses=witnesses,
