@@ -16,7 +16,6 @@ from unittest.mock import Mock, patch
 
 from tests.graded_certificate import verify_source_certificate
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import elaborate as hf_elaborate
 from toolchain import (
     diagnostic_session,
     elaborate_types,
@@ -26,6 +25,7 @@ from toolchain import (
     rocq_cache,
     solver_ledger,
 )
+from toolchain import elaborate as hf_elaborate
 from toolchain import parser as hf_parser
 from toolchain.cli.holdfast_parser import main as parser_main
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder

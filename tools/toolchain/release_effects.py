@@ -672,7 +672,7 @@ def _copy_call_witness(
         if len(calls) != 1:
             raise ValueError(f"{caller} must directly forward one runtime call")
         actuals = []
-        for arg in cast("list[JsonObject]", calls[0]["arguments"]):
+        for arg in cast("Sequence[Mapping[str, object]]", calls[0]["arguments"]):
             value = cast("JsonObject", arg["value"])
             if value["kind"] == "unary" and cast("JsonObject", value["operator"])["text"] in {"in", "ref"}:
                 value = cast("JsonObject", value["value"])
@@ -757,7 +757,7 @@ public bool Receive(ref Service.RingHeader header, ref Span<byte> slots, in Span
         parsed = parser.parse_source(compiled, source, surface=True)
     frontend = frontend_correspondence._verify_source_package(source, parsed, checked[service_module])
     lowered = sync_lowering.lower_module(source, parsed, checked=checked[service_module])
-    ast = cast("dict[str, object]", parsed["ast"])
+    ast = cast("Mapping[str, object]", parsed["ast"])
     verified = frontend_correspondence._verify_lowered_module_receipt(source, ast, checked[service_module], lowered)
     for key in ("source_sha256", "syntax_sha256", "gallina_sha256"):
         if frontend[key] != provider[key]:
