@@ -34,6 +34,7 @@ of the current module.
 
 ## Learn the language
 
+- [Effect system](effect-system/index.md) covers read, write, and call bounds.
 - [Borrow checking](borrow-checking/index.md) covers ownership transfers, loan
   modes, and lifetimes.
 - [Graded types](graded-types/index.md) covers exact, bounded, and type-only use.
