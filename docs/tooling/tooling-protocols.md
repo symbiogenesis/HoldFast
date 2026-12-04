@@ -298,6 +298,8 @@ Two-phase calls include the receiver expression, mode and receiver field path.
 Use the exact caller and callee symbols from the lowering receipt as filters.
 The reader checks statement origins and callee declarations, matches receiver
 calls to their source-map sites and finds each emitted symbol within its C range.
+Only a callee identifier in C code can support a call site. A name inside a
+comment, string literal or character literal cannot support it.
 The query inventory covers the call sites recorded by the synchronous lowerer.
 
 The `c-signatures` query lists the receipt's authored runtime functions in

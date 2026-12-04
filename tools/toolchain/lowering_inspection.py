@@ -56,6 +56,14 @@ SUPPORTED_OPERATIONS: Final[frozenset[str]] = frozenset({
 _C_FUNCTION_HEADER: Final = re.compile(
     r"(?P<signature>static inline [^()]+ (?P<name>\w+)\([^()]*\))(?P<suffix>;| \{)"
 )
+_C_LINE_SPLICE: Final = re.compile(r"\\\n")
+_C_CALL_OR_NON_CODE: Final = re.compile(
+    r"/\*[\s\S]*?(?:\*/|\Z)"
+    r"|//[^\n]*"
+    r'|"(?:[^"\\\n]|\\.)*(?:"|\\?(?=\n|\Z))'
+    r"|'(?:[^'\\\n]|\\.)*(?:'|\\?(?=\n|\Z))"
+    r"|(?P<callee>\b[A-Za-z_][A-Za-z_0-9]*)[^\S\n]*\("
+)
 _INLINE_PROOF_KEYWORD: Final = re.compile(rb"(assert|proof)\b")
 
 
@@ -432,11 +440,20 @@ def _valid_calls(
     two_phase_calls = cast("list[dict[str, object]]", receipt["two_phase_calls"])
     callees: dict[str, list[int]] = {cast("str", call["callee"]): [] for call in (*resolved_calls, *two_phase_calls)}
     if callees:
-        pattern = re.compile(r"\b(\w+)\s*\(")
-        for number, line in enumerate(c_lines, start=1):
-            for match in pattern.finditer(line):
-                if match[1] in callees:
-                    callees[match[1]].append(number)
+        c_text = "\n".join(c_lines)
+        spliced_offsets = [match.start() - 2 * index for index, match in enumerate(_C_LINE_SPLICE.finditer(c_text))]
+        c_text = _C_LINE_SPLICE.sub("", c_text)
+        line_number = 1
+        previous_offset = 0
+        for match in _C_CALL_OR_NON_CODE.finditer(c_text):
+            callee = match.group("callee")
+            if callee is not None and callee in callees:
+                offset = match.start("callee")
+                line_number += c_text.count("\n", previous_offset, offset)
+                previous_offset = offset
+                splices_before_call = bisect_right(spliced_offsets, offset)
+                if splices_before_call == bisect_left(spliced_offsets, match.end()):
+                    callees[callee].append(line_number + splices_before_call)
 
     def has_generated_call(call: Mapping[str, object]) -> bool:
         lines = callees[cast("str", call["callee"])]
