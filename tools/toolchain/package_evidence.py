@@ -22,7 +22,7 @@ from toolchain import (
     theorem_matching,
 )
 from toolchain.ast import HoldFastError
-from toolchain.elaborate_types import CheckedElaboration, PackageScope
+from toolchain.elaborate_types import CheckedElaboration, GallinaOrigin, PackageScope
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.package_navigation import Navigation, Site
 from toolchain.parser import Json
@@ -38,6 +38,7 @@ _OPAQUE_RE = re.compile(r"^Opaque (\w+)\.$", re.MULTILINE)
 _ASSUMPTION_NAME_RE = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_'.]*) :")
 _TEMPLATE_DEF_RE = re.compile(r"\{def:([A-Za-z0-9_]+)\}")
 _THEOREM_DEFINITION_RE = re.compile(r"^Definition (\w+) : ([^\n]+) :=$", re.MULTILINE)
+_POSTCONDITION_REF_RE = re.compile(r"\b(?P<callable>holdfast_m\w+)_ensures_(?P<index>[0-9]+)\b")
 _THEOREM_MATCH_LIMIT = 32
 
 _RETAINED_CONTRACT = """module Reading.Contract;
@@ -540,6 +541,31 @@ def _replay_gallina_in_rocq(
     return True, reported, None
 
 
+def _caller_postcondition_uses(
+    caller: CheckedElaboration, navigation: Navigation, origins: Sequence[GallinaOrigin],
+) -> dict[str, set[int]]:
+    ast = cast("contract_diff.Node", json.loads(caller.syntax)["ast"])
+    imports = {
+        tuple(cast("list[int]", node["span"]))
+        for node in cast("list[contract_diff.Node]", ast["declarations"]) if node["kind"] == "import"
+    }
+    lines = caller.gallina.split("\n")
+    local_terms = "\n".join(
+        line for origin in origins if origin.declaration not in imports
+        for line in lines[origin.first_line:origin.first_line + origin.line_count]
+    )
+    opaque = set(_OPAQUE_RE.findall(caller.gallina))
+    declarations = {
+        decl.emitted: f"{site.module}.{decl.name}"
+        for site, decl in navigation.declarations.items() if site.module != caller.module and decl.emitted in opaque
+    }
+    uses: dict[str, set[int]] = {}
+    for match in _POSTCONDITION_REF_RE.finditer(solver_ledger.strip_rocq_comments(local_terms, strip_strings=True)):
+        if (declaration := declarations.get(match["callable"])) is not None:
+            uses.setdefault(declaration, set()).add(int(match["index"]) + 1)
+    return uses
+
+
 def _elaborate_client_against_closure(
     root: Path,
     closure: packages.Closure,
@@ -548,6 +574,7 @@ def _elaborate_client_against_closure(
     client_source: bytes | None,
     client_module: str | None,
     witness_probe: _WitnessProbe | None = None,
+    postcondition_uses: dict[str, set[int]] | None = None,
 ) -> tuple[CheckedElaboration | None, str | None, str | None]:
     """Elaborate a frozen client module against a locked closure with sealed provider bodies."""
     if client_source is None:
@@ -572,29 +599,37 @@ def _elaborate_client_against_closure(
             target_mod = parsed_name
 
             locked_source = closure.sources.get(target_mod)
-            if locked_source is not None:
-                if locked_source != client_source:
-                    return None, target_mod, f"frozen client module '{target_mod}' has different source bytes from the lock"
+            if locked_source is not None and locked_source != client_source:
+                return None, target_mod, f"frozen client module '{target_mod}' has different source bytes from the lock"
+            if locked_source is not None and postcondition_uses is None:
                 return outputs[target_mod], target_mod, None
 
             modules: list[tuple[bytes, object]] = [
-                (mod_src, parser.parse_source(compiled, mod_src, surface=True))
-                for mod_src in closure.sources.values()
+                (mod_src, client_parsed if mod_name == target_mod else parser.parse_source(compiled, mod_src, surface=True))
+                for mod_name, mod_src in closure.sources.items()
             ]
-            modules.append((client_source, client_parsed))
             scopes = dict(closure.scopes)
-            scopes[target_mod] = PackageScope(
-                sha256_bytes(b"frozen-client-probe"),
-                frozenset({target_mod, *closure.sources.keys()}),
-                "math-2",
-            )
+            if locked_source is None:
+                modules.append((client_source, client_parsed))
+                scopes[target_mod] = PackageScope(
+                    sha256_bytes(b"frozen-client-probe"),
+                    frozenset({target_mod, *closure.sources.keys()}),
+                    "math-2",
+                )
+            navigation = witness_probe.navigation if witness_probe is not None else None
+            origins: list[GallinaOrigin] = []
+            if postcondition_uses is not None:
+                navigation = Navigation()
             rebuilt = elaborate.elaborate_package(
                 modules,
                 scopes=scopes,
                 require_word_proofs=True,
                 output_limit=packages.MAX_GENERATED_BYTES,
-                navigation=witness_probe.navigation if witness_probe is not None else None,
+                navigation=navigation,
+                inspection_origins={target_mod: origins} if postcondition_uses is not None else None,
             )
+            if postcondition_uses is not None and navigation is not None:
+                postcondition_uses.update(_caller_postcondition_uses(rebuilt[target_mod], navigation, origins))
             return rebuilt[target_mod], target_mod, None
     except (ValueError, TypeError, HoldFastError, OSError, RuntimeError) as err:
         if witness_probe is not None and isinstance(err, HoldFastError):
@@ -807,6 +842,7 @@ def _refusal_report(
             "type_changes": [],
             "requires_changes": [],
             "ensures_changes": [],
+            "changed_prior_postconditions": {},
             "restores_changes": [],
             "effects_changes": [],
             "resolution_changes": {},
@@ -830,6 +866,9 @@ def _refusal_report(
             "candidate_client_replayed": None,
             "baseline_client_error": None,
             "candidate_client_error": None,
+            "baseline_postconditions_used": {},
+            "candidate_postconditions_used": {},
+            "uncovered_prior_postconditions": {},
             "baseline_opaque_definitions": [],
             "candidate_opaque_definitions": [],
             "baseline_kernel_assumptions": [],
@@ -866,6 +905,7 @@ def _aggregate_contract_diffs(
     type_changes: list[str] = []
     requires_changes: list[str] = []
     ensures_changes: list[str] = []
+    changed_prior_postconditions: dict[str, list[int]] = {}
     restores_changes: list[str] = []
     effects_changes: list[str] = []
     risk_flags: set[str] = set()
@@ -906,8 +946,13 @@ def _aggregate_contract_diffs(
                 c_roles = contract_diff._contract_roles(c_contracts)
                 if b_roles.get("requires", []) != c_roles.get("requires", []):
                     requires_changes.append(qname)
-                if b_roles.get("ensures", []) != c_roles.get("ensures", []):
+                old_ensures = b_roles.get("ensures", [])
+                new_ensures = c_roles.get("ensures", [])
+                if old_ensures != new_ensures:
                     ensures_changes.append(qname)
+                    changed = [i for i, clause in enumerate(old_ensures, 1) if clause not in new_ensures]
+                    if changed:
+                        changed_prior_postconditions[qname] = changed
                 if b_roles.get("restores", []) != c_roles.get("restores", []):
                     restores_changes.append(qname)
                     breaking_reasons.append(f"restores clause changed on '{qname}'")
@@ -959,6 +1004,7 @@ def _aggregate_contract_diffs(
         "type_changes": sorted(set(type_changes)),
         "requires_changes": sorted(set(requires_changes)),
         "ensures_changes": sorted(set(ensures_changes)),
+        "changed_prior_postconditions": changed_prior_postconditions,
         "restores_changes": sorted(set(restores_changes)),
         "effects_changes": sorted(set(effects_changes)),
         "resolution_changes": resolution_changes,
@@ -1083,6 +1129,7 @@ def compare_locked_packages(
     diff_summary, risk_flags, breaking_reasons = _aggregate_contract_diffs(
         b_closure, b_outputs, c_closure, c_outputs,
     )
+    changed_prior_postconditions = cast("dict[str, list[int]]", diff_summary["changed_prior_postconditions"])
     if match_theorems:
         diff_summary["theorem_matches"] = _compare_theorems(
             cast("Mapping[str, Object]", diff_summary["modules"]), b_outputs, c_outputs, replay=replay_rocq,
@@ -1149,6 +1196,8 @@ def compare_locked_packages(
     c_opaque: list[str] = []
     b_kernel_ax: list[str] = []
     c_kernel_ax: list[str] = []
+    b_postcondition_uses: dict[str, set[int]] = {}
+    c_postcondition_uses: dict[str, set[int]] = {}
     resolved_client_mod = client_module
 
     batch = (
@@ -1166,9 +1215,11 @@ def compare_locked_packages(
         if client_source is not None:
             b_checked, b_mod, b_elab_err = _elaborate_client_against_closure(
                 root, b_closure, b_outputs, client_source=client_source, client_module=client_module,
+                postcondition_uses=b_postcondition_uses if changed_prior_postconditions else None,
             )
             c_checked, c_mod, c_elab_err = _elaborate_client_against_closure(
                 root, c_closure, c_outputs, client_source=client_source, client_module=client_module,
+                postcondition_uses=c_postcondition_uses if changed_prior_postconditions else None,
             )
             resolved_client_mod = b_mod or c_mod or client_module
             if b_checked is None:
@@ -1302,13 +1353,20 @@ def compare_locked_packages(
             "precondition changed on " + ", ".join(unwitnessed_requires)
             + " without domain witnesses confirming compatibility"
         )
-    if diff_summary["ensures_changes"] and not client_requested:
-        breaking_reasons.append(
-            "postcondition changed on " + ", ".join(cast("list[str]", diff_summary["ensures_changes"]))
-            + " without frozen opaque client replay"
-        )
+    uncovered_postconditions = {
+        declaration: sorted(set(clauses) - b_postcondition_uses.get(declaration, set()))
+        if kernel_replayed and b_client_replayed and c_client_replayed and declaration in c_postcondition_uses
+        else clauses
+        for declaration, clauses in changed_prior_postconditions.items()
+    }
+    uncovered_postconditions = {declaration: clauses for declaration, clauses in uncovered_postconditions.items() if clauses}
 
     incomplete_reasons: list[str] = []
+    if uncovered_postconditions:
+        incomplete_reasons.append(
+            "changed prior postconditions lack declaration-bound frozen caller replay on "
+            + ", ".join(sorted(uncovered_postconditions))
+        )
     if not replay_rocq:
         incomplete_reasons.append("Rocq replay was disabled")
     elif not client_requested and not domain_witnesses:
@@ -1360,6 +1418,9 @@ def compare_locked_packages(
             "candidate_client_replayed": c_client_replayed,
             "baseline_client_error": b_client_err,
             "candidate_client_error": c_client_err,
+            "baseline_postconditions_used": {name: sorted(uses) for name, uses in sorted(b_postcondition_uses.items())},
+            "candidate_postconditions_used": {name: sorted(uses) for name, uses in sorted(c_postcondition_uses.items())},
+            "uncovered_prior_postconditions": uncovered_postconditions,
             "baseline_opaque_definitions": b_opaque,
             "candidate_opaque_definitions": c_opaque,
             "baseline_kernel_assumptions": b_kernel_ax,

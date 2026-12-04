@@ -72,6 +72,13 @@ comparison without such a replay reports `review-incomplete` when it finds no in
 breaking change or trust-policy violation. The verdict covers the obligations
 exercised by the replay. [Package comparison command](../../tools/README.md#commands)
 
+When an authored prior postcondition changes or disappears, the comparison
+checks that the frozen caller's generated proof uses that clause from the
+resolved opaque declaration. The candidate caller must replay against a
+postcondition of the same declaration. A successful call or an unrelated
+proof leaves review incomplete. The report identifies the used and uncovered
+clauses by their one-based order within each declaration's `ensures` clauses.
+
 Each changed precondition needs an admitted caller-domain witness for its
 declaration on both sides of the comparison. The witness makes a direct call
 to the resolved public declaration, and the comparison records its module on
