@@ -690,6 +690,11 @@ header assignments and the borrowed payload helper call. It checks both
 payload slices at offset four and a single copy of the checked length. The
 controls change a header value or operator, duplicate an assignment, vary the
 payload arguments or add a helper write while preserving the return.
+The checksum helper projection checks the `0x5A ^ rawLen` seed, the
+`0..4usize` loop and its `i < payloadLen` guard, the single XOR update with
+`pkt[4 + i]` and the accumulator return. The report records the authored
+byte spans for these operations. The binding checks the classifier with an
+abstract checksum verdict.
 [Packet source checker](../../tools/toolchain/packet_source_core.py)
 
 `python tools/run.py holdfast-parser first-slice-bindings <receipt.json>`

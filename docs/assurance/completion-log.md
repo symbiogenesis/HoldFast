@@ -124,6 +124,7 @@ carry no completed hours.
 | Q25fz | I | 8 | 4–12 | n/a | n/a |
 | Q25ga | I | 6 | 4–8 | n/a | n/a |
 | Q25gb | I | 6 | 4–8 | n/a | n/a |
+| Q25gc | I | 8 | 4–12 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -6977,6 +6978,23 @@ Rocq and `rocqchk` audited both new successor laws with zero axioms. All seven
 focused WSL cases and the live extension-client qualification passed.
 [Mutation contract](../extensions/interior-mutability.md#qualification-cases-and-rejection-neighbors) ·
 [Counter controls](../../tools/tests/test_holdfast_extension_clients.py)
+
+<a id="q25gc-qualify-packet-checksum-helper-projection"></a>
+
+## Q25gc · Qualify packet checksum helper projection
+
+Landed on 2026-12-04. This independently qualified part of Q25at carries
+8 h (4–12), actual n/a. Q25at retains 72 h (44–100).
+
+The packet source checker records six authored sites for the checksum seed,
+range, payload guard, read, update and return. Eight controls change the
+seed, either loop bound, guard, operator, read offset, return or read count.
+All four focused WSL cases pass. The live producer refuses all 30 controls
+and Rocq and `rocqchk` replay nine core and eight binding theorems with zero
+axioms. The core still models the checksum outcome as a Boolean. Whole
+source correspondence and deployed evidence remain open.
+[Packet qualification](../language/first-release.md#qualification-and-receipt-binding) ·
+[Projection controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 <a id="q25bn-qualify-diagnostics-for-the-added-extension-rules"></a>
 
