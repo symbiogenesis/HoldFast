@@ -47,6 +47,14 @@ def _references(identity: int, path: Path, line: int, character: int, *,
                                                "context": {"includeDeclaration": include_declaration}}, identity)
 
 
+def _symbols(identity: int, query: object) -> dict[str, object]:
+    return _request("workspace/symbol", {"query": query}, identity)
+
+
+def _count_symbol(module: str, location: dict[str, object]) -> dict[str, object]:
+    return {"name": "Count", "kind": 12, "containerName": module, "location": location}
+
+
 def _open(path: Path, text: str) -> dict[str, object]:
     return _notice("textDocument/didOpen", {"textDocument": {"uri": path.as_uri(), "languageId": "holdfast",
                                                             "version": 1, "text": text}})
@@ -93,19 +101,34 @@ def _locked_workspace() -> None:
         dirty = _PROVIDER.replace("n + 1", "n + 3")
         outside_column = _column(_OUTSIDE.splitlines()[1], "return Count") + len("return ")
         replies = _session(workspace, lock, [
-            _open(client, _CLIENT), _definition(2, client, 4, left), _definition(3, client, 4, right),
+            _symbols(20, "cOuNt"), _open(client, _CLIENT), _definition(2, client, 4, left), _definition(3, client, 4, right),
             _definition(4, client, 4, local), _definition(5, client, 4, _column(line, "/*")),
             _references(11, client, 4, left), _references(12, client, 4, right, include_declaration=True),
             _references(13, client, 4, local), _references(14, client, 4, _column(line, "/*")),
-            _open(outside, _OUTSIDE), _definition(6, outside, 1, outside_column),
+            _open(outside, _OUTSIDE), _definition(6, outside, 1, outside_column), _symbols(21, "echo"),
+            _symbols(22, ""), _symbols(23, []),
             _references(15, outside, 1, outside_column),
-            _open(provider, dirty), _definition(7, client, 4, left), _references(16, client, 4, left),
+            _open(provider, dirty), _definition(7, client, 4, left), _references(16, client, 4, left), _symbols(24, "count"),
             _change(provider, 2, _PROVIDER), _definition(8, client, 4, left),
             _references(17, provider, 1, _column(_PROVIDER.splitlines()[1], "Count"), include_declaration=True),
             _change(client, 2, _CLIENT.replace("M.Count", "O.Count")), _definition(9, client, 4, left),
             _references(18, client, 4, left),
-            _change(client, 3, _CLIENT), _definition(10, client, 4, left),
+            _change(client, 3, _CLIENT), _definition(10, client, 4, left), _symbols(25, "count"),
         ])
+        capabilities = cast("dict[str, object]", cast("dict[str, object]", replies[1]["result"])["capabilities"])
+        ensure(capabilities.get("workspaceSymbolProvider") is True, "locked workspace did not advertise symbols")
+        expected_symbols = [_count_symbol("Measure.Core", _expected(provider, _PROVIDER, 1)),
+                            _count_symbol("Other.Core", _expected(other, _OTHER, 1)),
+                            _count_symbol("Scale.App", _expected(client, _CLIENT, 3))]
+        for identity in (20, 25):
+            ensure(replies[identity].get("result") == expected_symbols,
+                   f"workspace resolver returned the wrong symbols: {replies[identity]}")
+        ensure(replies[21].get("result") == [], "workspace symbol search included unrelated source")
+        all_symbols = cast("list[dict[str, object]]", replies[22]["result"])
+        ensure([symbol["name"] for symbol in all_symbols] == ["Count", "Count", "Count", "Total"],
+               "workspace symbol search included a local binding or omitted a declaration")
+        ensure(cast("dict[str, object]", replies[23]["error"]).get("code") == -32602,
+               "workspace symbol search accepted a malformed query")
         for identity, path, source, row in ((2, provider, _PROVIDER, 1), (3, other, _OTHER, 1),
                                             (4, client, _CLIENT, 3), (8, provider, _PROVIDER, 1),
                                             (10, provider, _PROVIDER, 1)):
@@ -114,7 +137,7 @@ def _locked_workspace() -> None:
         for identity in (5, 6):
             ensure("result" in replies[identity] and replies[identity]["result"] is None,
                    f"outside reference returned a definition: {replies[identity]}")
-        for identity in (7, 9, 16, 18):
+        for identity in (7, 9, 16, 18, 24):
             ensure(cast("dict[str, object]", replies[identity].get("error", {})).get("code") == -32803,
                    f"definition used stale overlay data: {replies[identity]}")
         for identity, locations in ((11, [_location(client, 4, left)]),
@@ -128,9 +151,10 @@ def _locked_workspace() -> None:
                "read-only lookup changed package bytes")
 
         provider.write_bytes(dirty.encode())
-        navigation = [_open(client, _CLIENT), _definition(2, client, 4, left), _references(3, client, 4, left)]
+        navigation = [_open(client, _CLIENT), _definition(2, client, 4, left), _references(3, client, 4, left),
+                      _symbols(4, "count")]
         replies = _session(workspace, lock, navigation)
-        for identity in (2, 3):
+        for identity in (2, 3, 4):
             ensure(cast("dict[str, object]", replies[identity].get("error", {})).get("code") == -32803,
                    f"navigation used a stale lock: {replies[identity]}")
         packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
@@ -139,6 +163,7 @@ def _locked_workspace() -> None:
                f"definition unavailable after relocking: {replies[2]}")
         ensure(replies[3].get("result") == [_location(client, 4, left)],
                f"references unavailable after relocking: {replies[3]}")
+        ensure(replies[4].get("result") == expected_symbols, "workspace symbols unavailable after relocking")
 
         unsupported = _CLIENT.replace("Other.Core as O", "Other.Core {Count as Extra}").replace("O.Count", "Extra")
         client.write_bytes(unsupported.encode())
@@ -147,6 +172,24 @@ def _locked_workspace() -> None:
         ensure(replies[2].get("result") == _expected(provider, dirty, 1), "incomplete scope broke definitions")
         ensure(cast("dict[str, object]", replies[3].get("error", {})).get("code") == -32803,
                f"incomplete reference coverage passed: {replies[3]}")
+
+
+def _workspace_symbol_budget() -> None:
+    with TemporaryDirectory(prefix="holdfast-workspace-symbols-") as tmp:
+        workspace = Path(tmp)
+        source = "module Many.Items;\n" + "".join(
+            f"public definition Nat Item{index:03d}(Nat n) => n;\n" for index in range(256)
+        ) + "public definition Nat Last(Nat n) => n;\n"
+        _module(workspace, "many", "Many.Items", source)
+        lock = workspace / "lock.json"
+        packages.lock_package(TOOLS.parent, workspace, "many", "v1", lock)
+
+        replies = _session(workspace, lock, [_symbols(2, ""), _symbols(3, "item")])
+        ensure(cast("dict[str, object]", replies[2]["error"]).get("code") == -32803,
+               "workspace symbol search presented an oversized result")
+        symbols = cast("list[dict[str, object]]", replies[3]["result"])
+        ensure([symbol["name"] for symbol in symbols] == [f"Item{index:03d}" for index in range(256)],
+               "workspace symbol search did not return the exact budgeted result")
 
 
 def _qualification_transcript() -> None:
@@ -161,7 +204,10 @@ def _qualification_transcript() -> None:
         opened = _expected(provider, trial.PROVIDER, 1)
         column = _column(trial.DISK.splitlines()[2], "Count")
         use = _location(client, 2, column)
-        capabilities = {"positionEncoding": "utf-16", "definitionProvider": True, "referencesProvider": True}
+        symbols = [_count_symbol("Editor.Client", _expected(client, trial.DISK, 3)),
+                   _count_symbol("Editor.Provider", opened)]
+        capabilities = {"positionEncoding": "utf-16", "definitionProvider": True, "referencesProvider": True,
+                        "workspaceSymbolProvider": True}
         from_client = "client_to_server"
         from_server = "server_to_client"
         frames: list[tuple[str, dict[str, object]]] = [
@@ -172,20 +218,27 @@ def _qualification_transcript() -> None:
             (from_server, {"id": 2, "result": opened}),
             (from_client, _references(3, client, 2, column)),
             (from_server, {"id": 3, "result": [use]}),
+            (from_client, _symbols(20, "count")),
+            (from_server, {"id": 20, "result": symbols}),
             (from_client, _change(client, 2, trial.DIRTY)),
             (from_client, _definition(4, client, 2, column)),
             (from_server, {"id": 4, "error": {"code": -32803}}),
             (from_client, _references(5, client, 2, column, include_declaration=True)),
             (from_server, {"id": 5, "error": {"code": -32803}}),
+            (from_client, _symbols(21, "count")),
+            (from_server, {"id": 21, "error": {"code": -32803}}),
             (from_client, _change(client, 3, trial.DISK)),
             (from_client, _definition(6, client, 2, column)),
             (from_server, {"id": 6, "result": opened}),
             (from_client, _references(7, client, 2, column, include_declaration=True)),
             (from_server, {"id": 7, "result": [use, opened]}),
+            (from_client, _symbols(22, "count")),
+            (from_server, {"id": 22, "result": symbols}),
         ]
         observation: dict[str, object] = {"fresh": opened, "dirty": -32803, "restored": opened, "source": trial.DISK,
                                          "references": [use], "dirty_references": -32803,
-                                         "restored_references": [use, opened]}
+                                         "restored_references": [use, opened], "symbols": symbols,
+                                         "dirty_symbols": -32803, "restored_symbols": symbols}
 
         def verify(records: list[tuple[str, dict[str, object]]]) -> None:
             wire = [{"index": index, "direction": direction, "message": {"jsonrpc": "2.0", **message}}
@@ -198,11 +251,15 @@ def _qualification_transcript() -> None:
              "server did not advertise UTF-16 navigation"),
             (5, (from_client, _notice("textDocument/didClose", {"textDocument": {"uri": client.as_uri()}})),
              "client closed the definition overlay early"),
-            (8, (from_client, _definition(2, client, 2, column)), "concurrent or reused definition request id"),
-            (11, (from_server, {"id": 5, "error": {"code": -32803}, "result": [use, opened]}),
+            (10, (from_client, _definition(2, client, 2, column)), "concurrent or reused definition request id"),
+            (13, (from_server, {"id": 5, "error": {"code": -32803}, "result": [use, opened]}),
              "dirty overlay retained a navigation result"),
-            (15, (from_client, _references(7, client, 2, column)), "wrong UTF-16 position or reference context"),
-            (16, (from_server, {"id": 7, "result": [use]}), "navigation locations differ on the wire"),
+            (15, (from_server, {"id": 21, "error": {"code": -32803}, "result": symbols}),
+             "dirty overlay retained a navigation result"),
+            (19, (from_client, _references(7, client, 2, column)), "wrong UTF-16 position or reference context"),
+            (20, (from_server, {"id": 7, "result": [use]}), "navigation locations differ on the wire"),
+            (21, (from_client, _symbols(22, "different")), "wrong workspace symbol query"),
+            (22, (from_server, {"id": 22, "result": symbols[:1]}), "navigation locations differ on the wire"),
         )
         for index, replacement, expected in controls:
             changed = frames.copy()
@@ -214,7 +271,8 @@ def _qualification_transcript() -> None:
 
 def cases() -> list[Case]:
     return [
-        Case("LSP locked workspace resolves definitions and references and refuses stale inputs",
+        Case("LSP locked workspace resolves definitions, references and symbols and refuses stale inputs",
              _locked_workspace, lane="toolchain"),
+        Case("LSP locked workspace symbol search refuses oversized results", _workspace_symbol_budget, lane="toolchain"),
         Case("LSP locked workspace qualification binds the editor transcript", _qualification_transcript),
     ]
