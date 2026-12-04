@@ -2320,6 +2320,34 @@ HoldFast deployed proof obligations remain open.
 [Standalone packet package](https://github.com/symbiogenesis/VerifiedOS/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/implementation/retained-evidence/holdfast-packet-package-f64137a-20261204/manifest.json) ·
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/implementation/retained-evidence/holdfast-q35-f64137a-20261204/manifest.json)
 
+On 2026-12-04 the independent readiness verifier at VerifiedOS `2bc15bf`
+passed for the active HoldFast pin `fed50ab`. The local digest check matched
+all 752 committed HoldFast source blobs in the handoff and all 26 packet,
+three Q35 and two standalone package manifest members. The three active
+replays agree on the compiler, simulator and model configuration. The packet
+replay matches `f64137a` on 14 development ELFs, 34 call observations,
+normalized Sail traces and all three protected-entry outcomes. It retains 84
+first-slice proof exports, six classifier theorems and 19 layout and guard
+theorems with zero assumptions, alongside the authored source-core audit's
+six checksum sites, 23 zero-axiom theorems and 30 refusals. All 25 handoff
+controls with recomputed manifest digests refuse. The retained portable
+verification reports `proof_replayed: false`.
+[VerifiedOS readiness verifier](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/tools/vos/holdfast_readiness.py) ·
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/docs/implementation/retained-evidence/holdfast-q25ba-fed50ab-20261204/manifest.json)
+
+The standalone package retains 3,248 RX bytes and checks all 812 instruction
+words against the scalar profile. It exports only
+`holdfast_packet_checked_entry` and passes the guard checks at three
+placements. The Q35 record's 20 previous and current HoldFast blob pairs
+match Git. The handoff checks nine producer contracts and both retained
+emulator identities, and carries forward the private audit of 1,079 closed
+declarations and 31 named floating-point axioms. Hosted Q35o, Q35q, Q35n,
+Q39 and Q43 verdicts, Q35p and Q35b qualification on production support,
+M7.1 installed sentry, caller derivation and exact-image admission, and all
+six deployed claims across Q25ba and Q25bb remain open.
+[Standalone packet package](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/docs/implementation/retained-evidence/holdfast-packet-package-fed50ab-20261204/manifest.json) ·
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/docs/implementation/retained-evidence/holdfast-q35-fed50ab-20261204/manifest.json)
+
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
 #### Q25ba · Accept the synchronous component at the exact-artifact endpoint
@@ -2771,6 +2799,22 @@ authenticated installed baseline and capability wiring, qualified producer
 and per-case cycles, installed per-class storage peaks and exact-image admission
 remain due before adaptation.
 [VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/implementation/retained-evidence/holdfast-q25bb-pin-f64137a-20261204/manifest.json) ·
+[Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
+
+At `fed50ab`, the local receipt check matched all 16 copy-service manifest
+members, the six caller and tool input digests at both pins, and the current
+toolchain tree. The replay reproduces nine frozen `498127d6` preparation
+outputs, passes strict C17 syntax checking, and matches `f64137a` on all 16
+ELFs and normalized traces and five native-to-target exits. Both fixed
+placements retain 5,436 service RX bytes and the same eight public ABI
+offsets. The replay checks 12 copy-service laws and 111 package claims with
+zero assumptions. The same native caller object runs against both provider
+layouts, and the original lock refuses the reordered provider. The adapter
+footprint replay catches all five fault controls. The qualified producer,
+authenticated installed wiring, qualified per-case cycles, installed
+per-class storage peaks and exact-image admission remain due before
+adaptation.
+[VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/docs/implementation/retained-evidence/holdfast-q25bb-pin-fed50ab-20261204/manifest.json) ·
 [Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
 
 The frozen native baseline at `498127d6` also replays locally with the bound
@@ -7079,3 +7123,15 @@ integer capability spills, and enforce all 5 negative controls
 codegen (`Q25dh`), and bootstrap (`Q25dk`) remain open
 (`interim_compiler_retired: false`, `production_admission: false`).
 [Stage-0 IR controls](../../tools/tests/test_holdfast_native_stage0_ir.py)
+
+The VerifiedOS target review at `fed50ab` binds both client sources, the
+lowering and the abstract Rocq evaluator to the Q25ar handoff, scalar profile,
+purecap ABI and model configuration. The local digest check matched both
+manifest members and the bound Git inputs in both repositories. The retained
+trial covers nine IR rule families, eight zero-axiom theorems and five
+refusal controls. The emitted terms still need a checked interpretation,
+including the relation from abstract capability fields, slots and loans to
+live target bounds, rights, initialized bytes and tags. Q25dh consumes the
+qualified Q35p and Q35b identities for instruction selection and linkage.
+[VerifiedOS target review](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/docs/implementation/comparisons/resident-backend-distribution.md#verifiedos-inputs-for-native-ir-review) ·
+[Stage 0 replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/2bc15bf35f6b53632ce32f0a09ab393ac70205cc/docs/implementation/retained-evidence/holdfast-native-ir-fed50ab-20261204/manifest.json)
