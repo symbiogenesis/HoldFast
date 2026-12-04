@@ -95,25 +95,43 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
                 linked_a = toolenv.environment_dir(repo, "linux")
             with patch.object(toolenv.env, "lane_of", return_value="feature-b"):
                 linked_b = toolenv.environment_dir(repo, "linux")
-            ensure(primary == native_root.resolve() / "venv-linux",
-                   "primary checkout changed its expected guest venv path")
-            ensure(linked_a == linked_b and linked_a.parent == native_root.resolve() / "venvs",
-                   "linked worktrees with identical lockfiles did not share one lock-keyed venv")
+            ensure(primary == linked_a == linked_b and primary.parent == native_root.resolve() / "venvs",
+                   "primary and linked worktrees with identical lockfiles did not share one lock-keyed venv")
             (repo / toolenv.LOCK).write_text("version = 2\n", encoding="utf-8")
+            with patch.object(toolenv.env, "lane_of", return_value=""):
+                primary_updated = toolenv.environment_dir(repo, "linux")
             with patch.object(toolenv.env, "lane_of", return_value="feature-b"):
                 linked_updated = toolenv.environment_dir(repo, "linux")
-            ensure(linked_updated != linked_b,
+            ensure(primary_updated == linked_updated and linked_updated != linked_b
+                   and linked_updated.parent == native_root.resolve() / "venvs",
                    "changing uv.lock reused the previous lock-keyed venv")
 
         venv = base / "local-venv"
         py_exe = toolenv._venv_python(venv)
         py_exe.parent.mkdir(parents=True)
         py_exe.write_bytes(b"")
+        with (patch.object(toolenv.sys, "platform", "linux"),
+              patch.object(toolenv.env, "filesystem", side_effect=fake_fs)):
+            with toolenv._sync_project_dir(repo, venv) as staged:
+                staged_dir = staged
+                ensure(staged_dir.parent == venv.parent and staged_dir.name.startswith(f".{venv.name}.project."),
+                       f"cross-OS sync did not stage next to target venv: {staged_dir}")
+                ensure((staged_dir / "pyproject.toml").read_text(encoding="utf-8")
+                       == (repo / toolenv.PROJECT).read_text(encoding="utf-8"),
+                       "staged pyproject.toml mismatch")
+                ensure((staged_dir / "uv.lock").read_text(encoding="utf-8")
+                       == (repo / toolenv.LOCK).read_text(encoding="utf-8"),
+                       "staged uv.lock mismatch")
+            ensure(not staged_dir.exists(), "cross-OS sync did not clean up staging directory")
+
         sync_calls: list[list[str]] = []
         dispatch_calls: list[tuple[Path, Path | str, list[str], str]] = []
+        fail_offline = False
 
         def fake_sync(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
             sync_calls.append(cmd)
+            if fail_offline and "--offline" in cmd:
+                return subprocess.CompletedProcess(cmd, 1)
             return subprocess.CompletedProcess(cmd, 0)
 
         def fake_dispatch(exe: Path, script: Path | str, argv: list[str], env_map: dict[str, str]) -> int:
@@ -127,15 +145,23 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
               patch.object(toolenv.subprocess, "run", side_effect=fake_sync),
               patch.object(toolenv, "_dispatch", side_effect=fake_dispatch)):
             ensure(toolenv.bootstrap(repo, ["gate"]) == 0, "cold bootstrap failed")
-            ensure(len(sync_calls) == 1 and "sync" in sync_calls[0], "cold bootstrap skipped uv sync")
+            ensure(len(sync_calls) == 1
+                   and {"sync", "--offline", "--locked", "--exact", "--no-python-downloads", "--python"} <= set(sync_calls[0])
+                   and sys.executable in sync_calls[0],
+                   f"cold bootstrap did not use offline explicit-python sync: {sync_calls!r}")
             ensure(toolenv.bootstrap(repo, ["gate"]) == 0, "warm bootstrap failed")
             ensure(len(sync_calls) == 1 and len(dispatch_calls) == 2,
                    "warm bootstrap re-ran uv sync when environment token matched")
             (repo / toolenv.LOCK).write_text("version = 3\n", encoding="utf-8")
             ensure(toolenv.bootstrap(repo, ["gate"]) == 0, "re-sync bootstrap failed")
             ensure(len(sync_calls) == 2, "lockfile edit did not invalidate warm environment token")
+            fail_offline = True
+            (repo / toolenv.LOCK).write_text("version = 4\n", encoding="utf-8")
+            ensure(toolenv.bootstrap(repo, ["gate"]) == 0, "online fallback bootstrap failed")
+            ensure(len(sync_calls) == 4 and "--offline" in sync_calls[2] and "--offline" not in sync_calls[3],
+                   f"offline sync failure did not fall back to online sync: {sync_calls!r}")
             ensure(toolenv.bootstrap(repo, ["arg"], probe="pass") == 0, "locked probe failed to dispatch")
-            ensure(dispatch_calls[-1][:3] == (py_exe, "-c", ["pass", "arg"]) and len(sync_calls) == 2,
+            ensure(dispatch_calls[-1][:3] == (py_exe, "-c", ["pass", "arg"]) and len(sync_calls) == 4,
                    "locked probe did not reuse the settled interpreter")
 
 
