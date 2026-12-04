@@ -867,6 +867,7 @@ int hf_commit_add(
     if (ch == (hf_client_child_t *)0 || ch->cancelled || !ch->has_token || ch->phase != HF_PHASE_PRECOMMIT) {
         return HF_ERR_NO_ALLOWANCE;
     }
+    if (tok->amount != ch->amount) return HF_ERR_NO_ALLOWANCE;
     if (tok->amount > cc->outstanding_total || cc->committed > HF_U64_MAX - tok->amount) {
         return HF_ERR_OVERFLOW;
     }
@@ -886,12 +887,13 @@ int hf_cancel_child(hf_count_cell_t *cc, const hf_count_handle_t *h, hf_u32 req_
     ch = hf_find_child(cc, req_id);
     if (ch == (hf_client_child_t *)0) return HF_CTRL_NOT_LIVE;
     if (ch->phase == HF_PHASE_PRECOMMIT && ch->has_token) {
-        if (tok != (hf_add_once_t *)0 && tok->live) {
-            if (tok->amount <= cc->outstanding_total) {
-                cc->outstanding_total -= tok->amount;
-            }
-            tok->live = 0;
+        if (tok == (hf_add_once_t *)0 || !tok->live || tok->cell_id != cc->cell_id ||
+            tok->gen != cc->gen || tok->req_id != req_id || tok->amount != ch->amount ||
+            ch->amount > cc->outstanding_total) {
+            return HF_CTRL_NOT_LIVE;
         }
+        cc->outstanding_total -= ch->amount;
+        tok->live = 0;
         ch->has_token = 0;
         ch->cancelled = 1;
         ch->phase = HF_PHASE_TERMINAL;
@@ -1112,6 +1114,90 @@ int main(void) {
 }
 """,
         6,  # HF_ERR_PRE_JOIN_REUSE
+    ),
+    (
+        "wrong_commit_amount",
+        """\
+#include <string.h>
+int main(void) {
+    hf_count_cell_t cc;
+    hf_count_handle_t h;
+    hf_add_once_t first, second;
+    unsigned char cell_before[sizeof cc];
+    unsigned char token_before[sizeof first];
+    hf_u64 old = 99ULL;
+    int refusal;
+
+    hf_cell_init(&cc, 1U, 1U, 0ULL);
+    hf_issue_handle(&cc, 0U, &h);
+    if (hf_issue_allowance(&cc, 1U, 11U, 3ULL, &first) != HF_OK) return 90;
+    if (hf_issue_allowance(&cc, 2U, 12U, 2ULL, &second) != HF_OK) return 91;
+    first.amount = 4ULL;
+    memcpy(cell_before, &cc, sizeof cc);
+    memcpy(token_before, &first, sizeof first);
+
+    refusal = hf_commit_add(&cc, &h, &first, &old);
+    if (refusal != HF_ERR_NO_ALLOWANCE || old != 99ULL ||
+        memcmp(cell_before, &cc, sizeof cc) || memcmp(token_before, &first, sizeof first)) return 92;
+
+    first.amount = 3ULL;
+    if (hf_commit_add(&cc, &h, &first, &old) != HF_OK || old != 0ULL) return 93;
+    if (hf_commit_add(&cc, &h, &second, &old) != HF_OK || old != 3ULL) return 94;
+    if (cc.committed != 5ULL || cc.outstanding_total != 0ULL) return 95;
+    return refusal;
+}
+""",
+        5,  # HF_ERR_NO_ALLOWANCE
+    ),
+    (
+        "wrong_cancel_allowance",
+        """\
+#include <string.h>
+int main(void) {
+    hf_count_cell_t cc;
+    hf_count_handle_t h;
+    hf_add_once_t first, second;
+    hf_add_once_t wrong_amount, wrong_cell, stale_generation, spent;
+    hf_add_once_t *attempts[] = {
+        &second, &wrong_amount, &wrong_cell, &stale_generation, &spent, (hf_add_once_t *)0
+    };
+    unsigned char cell_before[sizeof cc];
+    unsigned char token_before[sizeof first];
+    hf_u32 i;
+    hf_u64 old = 99ULL;
+    int refusal = 0;
+
+    hf_cell_init(&cc, 1U, 1U, 0ULL);
+    hf_issue_handle(&cc, 0U, &h);
+    if (hf_issue_allowance(&cc, 1U, 11U, 3ULL, &first) != HF_OK) return 90;
+    if (hf_issue_allowance(&cc, 2U, 12U, 2ULL, &second) != HF_OK) return 91;
+    wrong_amount = first;
+    wrong_amount.amount = 4ULL;
+    wrong_cell = first;
+    wrong_cell.cell_id = 2U;
+    stale_generation = first;
+    stale_generation.gen = 0U;
+    spent = first;
+    spent.live = 0;
+    memcpy(cell_before, &cc, sizeof cc);
+
+    for (i = 0U; i < sizeof attempts / sizeof attempts[0]; ++i) {
+        hf_add_once_t *token = attempts[i];
+        if (token != (hf_add_once_t *)0) memcpy(token_before, token, sizeof *token);
+        refusal = hf_cancel_child(&cc, &h, 11U, token);
+        if (refusal != HF_CTRL_NOT_LIVE || memcmp(cell_before, &cc, sizeof cc)) return 92;
+        if (token != (hf_add_once_t *)0 && memcmp(token_before, token, sizeof *token)) return 93;
+    }
+
+    if (hf_cancel_child(&cc, &h, 11U, &first) != HF_CTRL_CANCELLED) return 94;
+    if (hf_commit_add(&cc, &h, &second, &old) != HF_OK || old != 0ULL) return 95;
+    if (first.live || second.live || cc.committed != 2ULL || cc.outstanding_total != 0ULL) return 96;
+    if (hf_join_child(&cc, 11U) != HF_OK || hf_join_child(&cc, 12U) != HF_OK) return 97;
+    if (hf_reuse_parent_buffer(&cc) != HF_OK) return 98;
+    return refusal;
+}
+""",
+        3,  # HF_CTRL_NOT_LIVE
     ),
 )
 
