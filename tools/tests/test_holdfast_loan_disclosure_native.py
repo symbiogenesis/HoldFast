@@ -48,7 +48,7 @@ class _Replay:
 def _execute(provider: Path, client: Path) -> _Replay:
     binary = client.parent / "trial"
     subprocess.run(["cc", str(provider), str(client), "-o", str(binary)], check=True, timeout=30)
-    output = subprocess.check_output([str(binary)], text=True, timeout=5)
+    output = subprocess.check_output([str(binary)], cwd=binary.parent, text=True, timeout=5)
     layout, *rows = [tuple(map(int, line.split())) for line in output.splitlines()]
     size, alignment, tag_offset, tag_bytes, dispatch_bytes = layout
     return _Replay(size, alignment, tag_offset, tag_bytes, dispatch_bytes,

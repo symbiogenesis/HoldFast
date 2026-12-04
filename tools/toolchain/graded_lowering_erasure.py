@@ -359,7 +359,7 @@ def _run_c_variants(
             )
             if comp.returncode != 0:
                 raise ValueError(f"C11 compilation failed for variant {idx}: {comp.stderr.strip()}")
-            run = subprocess.run([str(exe_path)], capture_output=True, text=True, check=False, timeout=60)
+            run = subprocess.run([str(exe_path)], cwd=exe_path.parent, capture_output=True, text=True, check=False, timeout=60)
             if run.returncode != 0:
                 raise ValueError(f"C11 execution exited {run.returncode} for variant {idx}")
             outputs.append(run.stdout)

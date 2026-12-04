@@ -1031,7 +1031,7 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
             )
             if comp.returncode != 0:
                 raise RuntimeError(f"C11 primitives oracle failed to compile at {opt}: {comp.stderr.strip()}")
-            run = subprocess.run([str(exe_path)], capture_output=True, text=True, check=False, timeout=120)
+            run = subprocess.run([str(exe_path)], cwd=exe_path.parent, capture_output=True, text=True, check=False, timeout=120)
             if run.returncode != 0:
                 raise RuntimeError(f"C11 primitives oracle exited {run.returncode} at {opt}: {run.stderr.strip()}")
             if run.stdout != expected_output:

@@ -60,7 +60,7 @@ def _inline_packet_proofs() -> None:
         def build_and_run(program: str, optimization: str) -> bytes:
             subprocess.run(["cc", "-std=c11", optimization, "-x", "c", "-", "-o", str(binary)],
                            input=program.encode(), check=True, timeout=30)
-            subprocess.run([str(binary)], check=True, timeout=5)
+            subprocess.run([str(binary)], cwd=binary.parent, check=True, timeout=5)
             return binary.read_bytes()
 
         for optimization in ("-O0", "-O2"):

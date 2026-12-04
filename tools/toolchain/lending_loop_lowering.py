@@ -554,7 +554,7 @@ def _run_fault_injection_controls(
             )
             if comp.returncode != 0:
                 raise RuntimeError(f"fault injection {name!r} failed to compile cleanly:\n{comp.stderr.strip()}")
-            run = subprocess.run([str(exe_path)], capture_output=True, text=True, check=False, timeout=60)
+            run = subprocess.run([str(exe_path)], cwd=exe_path.parent, capture_output=True, text=True, check=False, timeout=60)
             detected = run.returncode != 0 and run.stdout != expected_stdout
             if not detected:
                 raise AssertionError(

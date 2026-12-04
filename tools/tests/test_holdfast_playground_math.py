@@ -526,8 +526,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-const repoRoot = process.argv[2];
-const playgroundDir = path.join(repoRoot, "docs");
+const playgroundDir = process.argv[2];
 const appPath = path.join(playgroundDir, "app.mjs");
 const htmlPath = path.join(playgroundDir, "index.html");
 const html = fs.readFileSync(htmlPath, "utf8");
@@ -1422,28 +1421,29 @@ console.log(JSON.stringify(parity));
 """
 
 
-def _node_command(root: Path) -> tuple[list[str], str] | None:
+def _node_command(docs_dir: Path) -> tuple[list[str], str] | None:
     node = shutil.which("node")
     if node is not None:
-        return [node, "--input-type=module", "-", str(root)], _NODE_RUNTIME_SCRIPT
+        return [node, "--input-type=module", "-", str(docs_dir)], _NODE_RUNTIME_SCRIPT
     if sys.platform == "win32" and shutil.which("wsl.exe") is not None:
-        resolved = root.resolve()
+        resolved = docs_dir.resolve()
         drive = resolved.drive.rstrip(":").lower()
         rel = resolved.as_posix().split(":/", 1)[1]
-        wsl_root = f"/mnt/{drive}/{rel}"
-        return ["wsl.exe", "-u", "root", "-e", "node", "--input-type=module", "-", wsl_root], _NODE_RUNTIME_SCRIPT
+        wsl_docs = f"/mnt/{drive}/{rel}"
+        return ["wsl.exe", "-u", "root", "-e", "node", "--input-type=module", "-", wsl_docs], _NODE_RUNTIME_SCRIPT
     return None
 
 
 @cache
 def _browser_results() -> str:
-    root = Path(__file__).resolve().parents[2]
-    cmd_info = _node_command(root)
+    docs_dir = Path(__file__).resolve().parents[2] / "docs"
+    cmd_info = _node_command(docs_dir)
     if cmd_info is None:
         raise AssertionError("Node.js runtime is required on host or WSL to execute playground app.mjs")
     cmd, script_input = cmd_info
     done = subprocess.run(
         cmd,
+        cwd=docs_dir,
         input=script_input,
         capture_output=True,
         encoding="utf-8",

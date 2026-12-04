@@ -594,6 +594,7 @@ def _rocqchk_lib_fingerprint(resolved_chk_str: str) -> str:
     try:
         ver_proc = _ORIG_SUBPROCESS_RUN(
             [resolved_chk_str, "--print-version"],
+            cwd=resolved_chk.parent,
             env=scrubbed_checker_env(),
             capture_output=True,
             text=True,

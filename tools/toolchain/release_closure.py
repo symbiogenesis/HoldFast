@@ -266,7 +266,7 @@ def _run_walkthrough_qualification(root: Path, artifacts: Path) -> JsonObject:
             if hex_input not in guide or expected_excerpt not in guide:
                 raise ValueError(f"packet-walkthrough.md missing published case {hex_input!r}")
             raw_bytes = cli_parser._packet_bytes(hex_input)
-            run = subprocess.run([str(executable)], input=raw_bytes, capture_output=True, check=False, timeout=5)
+            run = subprocess.run([str(executable)], cwd=executable.parent, input=raw_bytes, capture_output=True, check=False, timeout=5)
             if run.returncode:
                 raise RuntimeError(f"packet example exited {run.returncode}: {run.stderr.decode(errors='replace').strip()}")
             output = run.stdout.decode("ascii")
