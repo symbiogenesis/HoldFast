@@ -110,6 +110,7 @@ class HoldFastError(Exception):
         self.trace: tuple[str, ...] = ()
         self.source_bytes: bytes | None = None
         self.unknown_obligation = False
+        self.budget_exhausted = kind == "limit"
         self.related_spans: tuple[tuple[int, int], ...] = ()
 
 

@@ -212,12 +212,14 @@ def _certificate(
                 if comparisons > _MAX_BOUND_COMPARISONS:
                     binder = defn.binders.get(uid)
                     subject = f"binder '{binder.name}'" if binder is not None else f"definition '{defn.name}'"
-                    raise protocol.error(
+                    error = protocol.error(
                         "grade",
                         f"{subject} has an unresolved symbolic bounded {demand_kind} demand: "
                         f"branch comparison budget of {_MAX_BOUND_COMPARISONS} polynomial pairs exceeded",
                         defn.source if binder is None else {"span": binder.span},
                     )
+                    error.budget_exhausted = True
+                    raise error
                 if comparisons > 1:
                     demand = _to_rocq_bound_expr(act_g)
                     allowance = _to_rocq_bound_expr(exp_g)

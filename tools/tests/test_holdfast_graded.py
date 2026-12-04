@@ -18,6 +18,7 @@ from tests.graded_certificate import verify_source_certificate
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import elaborate as hf_elaborate
 from toolchain import (
+    diagnostic_session,
     elaborate_types,
     graded_replay,
     graded_source,
@@ -755,6 +756,13 @@ public definition ({result}) Apply<grade q : NatBound, grade r : NatBound>(
                 ensure(status == 1 and not output and
                        ":7:5: grade: binder 'sample' has an unresolved symbolic bounded computation demand" in error
                        and "branch comparison budget of 256 polynomial pairs exceeded" in error, error)
+                session = diagnostic_session.DiagnosticSession()
+                session.update_document(candidate.read_bytes())
+                checked = session.check_current(TOOLS.parent, replay_rocq=False)
+                ensure(checked.status == "pending-budget-exhausted" and not checked.certificates
+                       and len(checked.goals) == 1 and checked.goals[0].reason == "budget-exhausted"
+                       and "256 polynomial pairs" in (checked.goals[0].hit_limit or ""),
+                       f"the diagnostic session lost the graded comparison limit: {checked}")
 
 
 def _symbolic_exact_branches() -> None:

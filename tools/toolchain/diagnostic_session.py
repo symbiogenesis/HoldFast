@@ -1057,7 +1057,7 @@ class DiagnosticSession:
         origin = cause if isinstance(cause, HoldFastError) and error.source_bytes is not None and error.source_span is None else error
         span = origin.source_span or _find_smallest_span(parsed_main, offset)
         callable_node = _find_enclosing_callable(parsed_main, offset)
-        if error.kind == "limit":
+        if origin.budget_exhausted:
             ctx_facts = _extract_callable_context(callable_node, offset, self.source)
             src_snippet = _node_text(self.source, span) or error.message
             gkind: GoalKind = "assertion" if "assert" in src_snippet else "obligation"
