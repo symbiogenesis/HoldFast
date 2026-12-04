@@ -357,12 +357,13 @@ class _SurfaceSyntaxDecoder:
                 if not seen_ensures:
                     raise self.error("protocol", "theorem requires at least one ensures clause", node)
             elif kind in {"record", "distinct"} and contracts:
+                allowed = ("contract", "effects") if kind == "record" else ("contract",)
                 if not isinstance(contracts, list) or any(
-                    not isinstance(item, dict) or item.get("kind") != "contract"
+                    not isinstance(item, dict) or item.get("kind") not in allowed
                     for item in contracts
                 ):
                     raise self.error("protocol", f"{kind} contracts must be contract nodes", node)
-                if any(item.get("role") != "invariant" for item in contracts):
+                if any(item["kind"] == "contract" and item.get("role") != "invariant" for item in contracts):
                     return
             elif contracts and (
                 kind not in {"definition", "function"}

@@ -295,11 +295,21 @@ class _DeclarationsMixin:
                 or any(not isinstance(value, str) or value not in allowed_modifiers for value in modifiers)
                 or len(modifiers) != len(set(modifiers))):
             raise self.fail("unsupported", "unsupported or repeated declaration modifiers", node)
-        record_contracts = self.nodes(node["contracts"])
-        for c_node in record_contracts:
+        record_contracts: list[Node] = []
+        default_effects: tuple[Node, _ParsedEffects] | None = None
+        for c_node in self.nodes(node["contracts"]):
+            if c_node["kind"] == "effects":
+                if default_effects is not None:
+                    raise self.fail("type", "a record may declare only one default effect bound", c_node)
+                values = self.nodes(c_node["values"])
+                if len(values) != 1 or self._dotted_member_path(values[0]) is None:
+                    raise self.fail("type", "a record default effect bound requires none or one named effect set", c_node)
+                default_effects = (c_node, self._parse_effects_clause(c_node, {}, set()))
+                continue
             self.node(c_node, "contract")
             if c_node["role"] != "invariant":
                 raise self.fail("unsupported", f"record contract '{c_node['role']}' is not supported", c_node)
+            record_contracts.append(c_node)
         name = self.name(node["name"])
         self._evict_builtin_if_shadowed(name)
         if (name in self.globals or name in self.records or name in self.unions
@@ -486,7 +496,7 @@ class _DeclarationsMixin:
             generic_env[gname] = environment[gname]
         self._finish_record_body(
             node, name, allowed_modifiers, generics, generic_vars, generic_env,
-            record_type_app, record_fields, record_contracts, record_info,
+            record_type_app, record_fields, record_contracts, record_info, default_effects,
         )
 
     def _distinct_declaration(self: _Elaborator, node: Node, first_meta: int) -> None:
@@ -619,6 +629,7 @@ class _DeclarationsMixin:
         record_fields: list[_RecordField],
         record_contracts: list[Node],
         record_info: _RecordInfo,
+        default_effects: tuple[Node, _ParsedEffects] | None = None,
     ) -> None:
         member_declarations = self.nodes(node["declarations"])
         field_names = {record_field.name for record_field in record_fields}
@@ -759,6 +770,7 @@ class _DeclarationsMixin:
                     record_fields,
                     member_node,
                     allowed_modifiers,
+                    default_effects,
                 )
 
     def _check_receiver_view_body(
@@ -791,6 +803,7 @@ class _DeclarationsMixin:
         record_fields: list[_RecordField],
         member_node: Node,
         allowed_modifiers: set[str],
+        default_effects: tuple[Node, _ParsedEffects] | None,
     ) -> None:
         self.site = member_node
         m_first_meta = len(self.metas)
@@ -840,6 +853,7 @@ class _DeclarationsMixin:
             raise self.fail("type", "at most one effects clause is permitted", effects_clauses[1])
         public_method = self._public_visibility(m_modifiers, member_node)
         infer_effects = m_kind == "function" and not public_method and not effects_clauses
+        inherited = default_effects if m_kind == "function" and not effects_clauses else None
         m_params = self.nodes(member_node["parameters"])
         try:
             receiver = loans._receiver_parameter(m_params[0]) if m_params else None
@@ -919,11 +933,14 @@ class _DeclarationsMixin:
         m_gen_vars = m_vars[:len(m_generics)]
         param_vars = m_vars[len(m_generics):]
         m_ref_param_names = set(self.mutable_locals)
-        m_effects = (
-            self._parse_effects_clause(effects_clauses[0], method_env, m_ref_param_names)
-            if effects_clauses
-            else _ParsedEffects(set(), set(), set(), set(), set(), (), False)
-        )
+        if effects_clauses:
+            effect_clause: Node | None = effects_clauses[0]
+            m_effects = self._parse_effects_clause(effects_clauses[0], method_env, m_ref_param_names)
+        elif inherited is not None:
+            effect_clause, m_effects = inherited
+        else:
+            effect_clause = None
+            m_effects = _ParsedEffects(set(), set(), set(), set(), set(), (), False)
         m_effect_reads, m_effect_writes, m_effect_calls = (
             m_effects.reads,
             m_effects.writes,
@@ -993,10 +1010,11 @@ class _DeclarationsMixin:
         self.in_executable_function = m_kind == "function"
         method_invocations: set[_EffectInvocation] = set()
         self.body_effect_invocations = method_invocations
-        if effects_clauses:
+        if effect_clause is not None:
             self.active_effect_calls = set(m_effect_calls)
             self.active_forbidden_rules = m_effects.forbid_rules
         if infer_effects:
+            m_effect_calls = set()
             self.inferred_effect_calls = m_effect_calls
             self.inferred_effect_parameters = {
                 cast("int", var.value) for var in param_vars if cast("int", var.value) in self.parameter_names
@@ -1009,9 +1027,9 @@ class _DeclarationsMixin:
             self.unread_loan_applications.clear()
             self.result_bindings.clear()
             body_term = self.check(body_node, result_ty, method_env)
-            if effects_clauses:
+            if effect_clause is not None:
                 self._verify_closed_effects(
-                    effects_clauses[0],
+                    effect_clause,
                     m_params,
                     m_ref_param_names,
                     m_effect_reads,
@@ -1067,8 +1085,8 @@ class _DeclarationsMixin:
             self.definitions[receiver_post_const] = post_def
             self.sealed_bodies.add(receiver_post_const)
         self.callable_source_names[m_emitted] = f"{name}.{method_name}"
-        self._save_effect_invocations(m_emitted, method_invocations, param_vars, m_effects.calls if effects_clauses else set())
-        if effects_clauses or infer_effects:
+        self._save_effect_invocations(m_emitted, method_invocations, param_vars, set() if infer_effects else m_effects.calls)
+        if effect_clause is not None or infer_effects:
             self.callable_has_effects.add(m_emitted)
             named_calls, callback_positions = self._split_effect_calls(m_effect_calls, m_params, method_env)
             self.callable_effect_calls[m_emitted] = named_calls
@@ -1150,6 +1168,7 @@ class _DeclarationsMixin:
             private_to=None if public_method else self.module_name,
             receiver_fields=receiver_fields,
             receiver_post_const=receiver_post_const,
+            record_default_span=runtime_site(inherited[0])[1:] if inherited is not None else None,
         )
         record_info.methods[method_name] = method
         self.methods_by_const[m_emitted] = method
