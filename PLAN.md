@@ -296,7 +296,7 @@ reason for withdrawal in its entry.
 
 <a id="q25aw"></a>
 
-- [ ] **Q25aw · Qualify represented scalar and text library behavior** · 56 h, range 40–72 · I
+- [ ] **Q25aw · Qualify represented scalar and text library behavior** · 50 h, range 36–64 · I
   - **Owner** `runtime-primitives`
   - **Start** Use the [accepted validator](#q25ba), [checked frontend](#q25at), [concrete resource interfaces](#q25an) and fixed target and ABI.
   - **Check** Publish representations and laws for the existing integer, UTF-8, raw-string, `TextBuilder` and `Format` definitions for [general lowering](#q25az). Join its per-operation receipts for runtime acceptance. Verify alias identity, arithmetic and conversions, malformed text, exact fit and exhaustion, instance selection, receiver-loan conflicts and static/runtime agreement. [Primitive semantics](docs/language/first-release.md#primitive-semantics) and [bytes and text](docs/language/first-release.md#bytes-and-text).
@@ -305,6 +305,7 @@ reason for withdrawal in its entry.
   - The [primitive checks](tools/tests/test_holdfast_runtime_primitives.py) cover the scalar and text models and their C11 boundary cases, including exact decimal output for every `u8`. Release qualification still requires [Q25ba](#q25ba), [Q25an](#q25an) and [Q25ao](#q25ao). [Kernel and C11 evidence](docs/assurance/completion-log.md#q25aw-qualify-represented-scalar-and-text-library-behavior)
   - Local TextBuilder replay checks malformed UTF-8 refusal with full state preservation, followed by an exact-fit append of valid text. [UTF-8 append evidence](docs/assurance/completion-log.md#q25ge-qualify-malformed-utf-8-refusal-in-the-local-text-builder)
   - The C11 lowerer commits a complete formatted append only after it fits. A late capacity refusal preserves the represented backing bytes and length. [Interpolation evidence](docs/assurance/completion-log.md#q25gj-qualify-backing-rollback-for-lowered-text-interpolation)
+  - Lowered interpolation evaluates each hole once in source order, including after capacity exhaustion, and preserves the builder's bytes and length on refusal. [Hole evaluation evidence](docs/assurance/completion-log.md#q25gn-qualify-interpolation-hole-evaluation-on-capacity-refusal)
 
 <a id="q25ay"></a>
 
@@ -407,7 +408,7 @@ applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.m
 
 <a id="q25eg"></a>
 
-- [ ] **Q25eg · Compare locked package guarantees and transitive assumptions** · 58 h, range 32–84 · I
+- [ ] **Q25eg · Compare locked package guarantees and transitive assumptions** · 52 h, range 28–76 · I
   - **Owner** `package-evidence`
   - **Start** Use the locked interfaces and checked evidence of the two release clients and the [authored contract comparison](docs/assurance/completion-log.md#q25ec-compare-authored-public-contracts-and-effect-clauses).
   - **Check** Review public types, caller domains, outcomes, permissions, resource limits, progress and leakage to the extent each interface promises them. Show old and new assumption owners and dependency paths, including an unchanged signature with changed trust. Replay a frozen client against both releases and report the strongest compatibility verdict justified at the claimed endpoint. [Workflow contract](docs/assurance/workflow-contract.md#reviewing-a-public-contract-change)
@@ -417,6 +418,7 @@ applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.m
   - A checked witness must call the exact declaration whose precondition changed. A replay for an unrelated API leaves that change uncovered. [Caller-domain evidence](docs/assurance/completion-log.md#q25gg-qualify-declaration-bound-package-domain-witnesses)
   - The locked comparison checks an expected-rejection witness against both versions. Admission on either side exposes an expectation mismatch. [Negative witness evidence](docs/assurance/completion-log.md#q25gi-qualify-negative-caller-domain-witness-expectations-in-locked-package-comparisons)
   - A frozen caller can reuse a locked module when its bytes match that module. The comparison refuses a caller that would replace committed module bytes in either build. [Locked caller evidence](docs/assurance/completion-log.md#q25gk-qualify-frozen-caller-replay-against-locked-module-bytes)
+  - The comparison binds solver assumptions to their owning declaration. A changed trusted body under the same exported contract and obligation label appears as a trust change. [Assumption evidence](docs/assurance/completion-log.md#q25go-qualify-source-bound-solver-assumption-comparison-in-locked-packages)
   - The [retained caller trial](docs/tooling/elaboration-prototype.md#retained-caller-proof-trial) cold-replays one saved caller proof with two separately locked providers. The source-level report binds the unchanged contract, caller unit and each provider. Exact native realization remains part of the artifact comparison.
   - The host-native trial binds both provider source locks and reuses the same frozen copy-service caller object across both private layouts. Once the [exact-artifact endpoint](#q25aq) is available, hold both the caller proof and object fixed across two purecap provider links. Check the public ABI and resolved destinations, and admit each image independently. [Host-native evidence](docs/assurance/completion-log.md#q25fm-bind-the-retained-native-caller-to-locked-provider-layouts) · [Compiled caller acceptance](docs/assurance/workflow-contract.md#reusing-a-compiled-caller)
 
@@ -733,11 +735,11 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - Compiler-backed callable/value/literal discovery, signatures, token deltas and bounded single-expression recovery invalidate stale producer generations. Pinned Neovim and Vim qualify discovery, recovery and deltas. Neovim and Emacs/Eglot both apply checked local renames and reject stale versions. [Editor evidence](docs/assurance/completion-log.md#q25ci-extend-semantic-editor-services-beyond-the-pure-prototype).
   - [ ] **Q25dp · Complete the remaining semantic editor qualification**
     - Retain Q25ci's wider-producer, workspace, proof/action, incomplete-source and client acceptance duties. Reuse the qualified pure discovery, deltas and two-client local rename.
-    - [ ] **Q25dv · Complete the wider semantic editor and client qualification** · 76 h, range 44–108 · I
+    - [ ] **Q25dv · Complete the wider semantic editor and client qualification** · 68 h, range 40–96 · I
       - Two independent editors qualify versioned local rename and the checked Boolean comparison edit against an unsaved overlay. Wider producers, workspace services, general incomplete-source support and wider actions remain open. [Semantic-edit evidence](docs/assurance/completion-log.md#q25dv-complete-the-wider-semantic-editor-and-client-qualification)
       - `holdfast-lsp --proof-hover` projects named term-hole goals and scoped inline assertion facts from unsaved standalone mathematical buffers. The stdio trial checks Unicode locations, proof repair and changed guards. [Proof-hover evidence](docs/assurance/completion-log.md#q25dv-complete-the-wider-semantic-editor-and-client-qualification)
       - `holdfast-lsp --qualify-proof-hover` checks the standalone hover flow in pinned Neovim and Eglot, including proof repair, hole removal and unchanged disk bytes. [Client proof-hover evidence](docs/assurance/completion-log.md#q25dv-complete-the-wider-semantic-editor-and-client-qualification)
-      - [Locked mathematical package definitions](docs/assurance/completion-log.md#q25fq-qualify-locked-mathematical-package-definitions-in-two-editors) have a two-client qualification. The remaining workspace navigation and wider language producers still need independent client replay.
+      - Locked mathematical package [definitions](docs/assurance/completion-log.md#q25fq-qualify-locked-mathematical-package-definitions-in-two-editors) and [references in the checked scalar closure](docs/assurance/completion-log.md#q25gp-qualify-locked-mathematical-package-references-in-two-editors) have two-client qualification. The remaining workspace navigation and wider language producers still need independent client replay.
 
 <a id="q25cq"></a>
 

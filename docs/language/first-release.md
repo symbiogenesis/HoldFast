@@ -178,8 +178,10 @@ Interpolation such as `builder.Write($"...")` writes to a
 `ref TextBuilder<capacity>` or `ref Span<byte>`. Holes resolve static
 `IFormat<T>` implementations and `{value:spec}` checks the format at compile
 time. The call returns `Result<usize, CapacityError>` without reflection,
-boxing or ambient locale. On `Err(CapacityError)`, the builder keeps its old
-length and bytes. The span overload specifies rollback or prefix retention.
+boxing or ambient locale. Each hole evaluates once from left to right under
+the destination loan before the capacity check. On `Err(CapacityError)`, the
+builder keeps its old length and bytes, and effects from evaluating holes
+remain observable. The span overload specifies rollback or prefix retention.
 
 ## Modules and packages
 

@@ -313,6 +313,62 @@ int main(void) {
     ensure(result["stdout"] == expected, f"TextBuilder mismatch: {result['stdout']!r}")
 
 
+def _text_builder_interpolation_hole_effects() -> None:
+    source = b"""module TextHoleEffects;
+
+bool Tick(ref u8 count)
+{
+    count = count.WrappingAdd(1u8);
+    return count == 1u8;
+}
+
+public TextBuilder<10> Start()
+{
+    let TextBuilder<10> tb = TextBuilder.Empty();
+    return tb.Write($"A");
+}
+
+public Unit Append(ref TextBuilder<10> tb, ref u8 count, bool addPrefix)
+{
+    if (addPrefix) {
+        tb.Write($"BCDEFG");
+    }
+    tb.Write($"{Tick(ref count)}{Tick(ref count)}");
+    return ();
+}
+"""
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    driver_c = r"""
+#include <stdio.h>
+#include <string.h>
+int main(void) {
+    struct holdfast_text_builder exact;
+    Start(&exact);
+    struct holdfast_text_builder overflow = exact;
+    unsigned char count = 0U;
+    Append(&exact, &count, 0);
+    printf("exact %u %d %lu %d\n", (unsigned int)count, exact.fits, exact.written,
+           memcmp(exact.bytes, "Atruefalse", 10U) == 0);
+
+    count = 0U;
+    Append(&overflow, &count, 1);
+    unsigned char expected[HOLDFAST_TB_INLINE_MAX] = "ABCDEFG";
+    printf("overflow %u %d %lu %d\n", (unsigned int)count, overflow.fits,
+           overflow.written, memcmp(overflow.bytes, expected, sizeof expected) == 0);
+
+    count = 0U;
+    Append(&overflow, &count, 0);
+    printf("prior overflow %u %d %lu %d\n", (unsigned int)count, overflow.fits,
+           overflow.written, memcmp(overflow.bytes, expected, sizeof expected) == 0);
+    return 0;
+}
+"""
+    result = sync_lowering.verify_lowered_c(lowered, driver_c)
+    expected = "exact 2 1 10 1\noverflow 2 0 7 1\nprior overflow 2 0 7 1\n"
+    ensure(result["stdout"] == expected, f"interpolation evaluation mismatch: {result['stdout']!r}")
+
+
 def _wordcount_client_case() -> None:
     source = b"""module WordCountClient;
 
@@ -733,6 +789,7 @@ def cases() -> list[Case]:
         Case("Q25az multi-feature synchronous C11 client (-O0 and -O2)", _multi_feature_client_case, lane="toolchain"),
         Case("Q25az proof erasure byte-identity and erased_proof source_map", _proof_erasure_byte_identity_case, lane="toolchain"),
         Case("lowered text interpolation preserves the backing on exhaustion", _text_builder_interpolation_rollback, lane="toolchain"),
+        Case("lowered text interpolation evaluates holes on capacity refusal", _text_builder_interpolation_hole_effects, lane="toolchain"),
         Case("Q25az represented WordCount TextBuilder<3> client", _wordcount_client_case, lane="toolchain"),
         Case("Q25az represented Slots<u32, 4> relocation client", _slots_relocation_client_case, lane="toolchain"),
         Case("Q25az examples/first_slice.hf parity and lower_to_c preservation", _first_slice_parity_case, lane="toolchain"),

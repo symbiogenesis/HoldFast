@@ -3557,8 +3557,10 @@ class _FunctionLowerer:
         target = f"({tb_ptr})"
         scratch = self._new_raw_temp("struct holdfast_text_builder")
         fit_flag = self._new_raw_temp("int")
-        prefix.append(f"holdfast_sync_tb_init(&{scratch}, {target}->capacity - {target}->written);")
-        prefix.append(f"{fit_flag} = {target}->fits;")
+        formatting = [
+            f"holdfast_sync_tb_init(&{scratch}, {target}->capacity - {target}->written);",
+            f"{fit_flag} = {target}->fits;",
+        ]
 
         def emit_bytes_chunk(data: bytes) -> None:
             if not data:
@@ -3568,8 +3570,8 @@ class _FunctionLowerer:
             self.local_decls.pop()
             self.used_c_names.discard(arr)
             hex_list = ", ".join(f"0x{b:02x}U" for b in data)
-            prefix.append(f"if ({fit_flag}) {{ const unsigned char _hf_lit[{len(data)}] = {{{hex_list}}}; "
-                          f"{fit_flag} = holdfast_sync_tb_write_bytes(&{scratch}, _hf_lit, {len(data)}UL); }}")
+            formatting.append(f"if ({fit_flag}) {{ const unsigned char _hf_lit[{len(data)}] = {{{hex_list}}}; "
+                              f"{fit_flag} = holdfast_sync_tb_write_bytes(&{scratch}, _hf_lit, {len(data)}UL); }}")
 
         lit_chars: list[str] = []
         index = 0
@@ -3598,7 +3600,10 @@ class _FunctionLowerer:
                     closing = delim
                     spec = ""
                 end = len(self.owner.source[body_start_byte:closing].decode("utf-8"))
-                self._emit_tb_hole(f"&{scratch}", fit_flag, hole_ast, spec, prefix, pending_ops=pending_ops)
+                self._emit_tb_hole(
+                    f"&{scratch}", fit_flag, hole_ast, spec, formatting,
+                    evaluation=prefix, pending_ops=pending_ops,
+                )
                 index = end + 1
                 continue
             if ch == "}" and index + 1 < len(body) and body[index + 1] == "}":
@@ -3609,6 +3614,7 @@ class _FunctionLowerer:
             index += 1
         if lit_chars:
             emit_bytes_chunk(_decode_escaped_segment("".join(lit_chars)))
+        prefix.extend(formatting)
         prefix.append(
             f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_bytes("
             f"{target}, {scratch}.bytes, {scratch}.written); }}"
@@ -3623,6 +3629,7 @@ class _FunctionLowerer:
         spec: str,
         prefix: list[str],
         *,
+        evaluation: list[str],
         pending_ops: list[tuple[dict[str, object], str, str | None]] | None = None,
     ) -> None:
         h = _unwrap_group(hole)
@@ -3641,12 +3648,13 @@ class _FunctionLowerer:
                               f"{fit_flag} = holdfast_sync_tb_write_bytes({tb_ptr}, _hf_s, {len(raw)}UL); }}")
             return
         if self._is_nat_like(h):
-            val_c = self._lower_nat_expr(h, prefix)
+            val_c = self._lower_nat_expr(h, evaluation)
             ht = _TypeRef("usize")
         else:
             ht = self._expr_type(h)
-            val_c = self._lower_expr(h, prefix, pending_ops=pending_ops)
+            val_c = self._lower_expr(h, evaluation, pending_ops=pending_ops)
         hc = ht.canonical
+        val_c = self._hoist_eval(val_c, ht, evaluation)
         if hc == "bool":
             if pending_ops is not None:
                 pending_ops.append((hole, "IFormat<bool>", None))
