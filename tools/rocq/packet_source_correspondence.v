@@ -52,6 +52,12 @@ Fixpoint prefix_checksum (pkt : span) (count : usize) (slots : nat) : byte :=
       then holdfast_int_xor 0 acc (read_byte pkt (4 + i))
       else acc
   end.
+
+Lemma checksum_helper_matches_prefix (pkt : span) :
+  holdfast_d53_ComputePacketChecksum pkt (read_byte pkt 1) (payload_length pkt) =
+  prefix_checksum pkt (payload_length pkt) 4.
+Proof. reflexivity. Qed.
+
 Definition bad_checksum (pkt : span) :=
   holdfast_int_ne 0 (prefix_checksum pkt (payload_length pkt) 4) (read_byte pkt 2).
 
