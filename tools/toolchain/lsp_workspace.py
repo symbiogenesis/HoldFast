@@ -2,7 +2,7 @@
 """Bounded LSP navigation through the checked mathematical package resolver."""
 
 import sys
-from collections.abc import Callable, Mapping, Set
+from collections.abc import Callable, Mapping, Sequence, Set
 from os.path import normpath
 from pathlib import Path
 from typing import cast
@@ -19,10 +19,14 @@ type Result = dict[str, object] | list[dict[str, object]] | None
 type Lookup = Callable[
     [SourceSnapshot, Position, Mapping[str, SourceSnapshot], Set[str], bool | None], Result,
 ]
+type Symbols = Callable[[str, Mapping[str, SourceSnapshot], Set[str]], Result]
 
+SYMBOL_METHOD = "workspace/symbol"
 _WORKER = IsolatedBatchWorker()
 _TIMEOUT_SECONDS = 15
 _MAX_REFERENCE_LOCATIONS = 256
+_MAX_SYMBOL_LOCATIONS = 256
+_SYMBOL_KINDS = {"function": 12, "definition": 12, "theorem": 14, "lemma": 14, "constant": 14}
 
 
 def _local_path(uri: str) -> Path | None:
@@ -40,12 +44,23 @@ def lookup(workspace: Path, lock: Path, snapshot: SourceSnapshot, position: Posi
     path = _local_path(snapshot.uri)
     if path is None or workspace not in path.parents:
         return None
+    request = {"uri": snapshot.uri, "offset": snapshot.position_byte_offset(*position),
+               "include_declaration": include_declaration}
+    return _request(workspace, lock, request, documents, desynchronized)
+
+
+def symbols(workspace: Path, lock: Path, query: str, documents: Mapping[str, SourceSnapshot],
+            desynchronized: Set[str]) -> Result:
+    return _request(workspace, lock, {"query": query}, documents, desynchronized)
+
+
+def _request(workspace: Path, lock: Path, payload: Mapping[str, object], documents: Mapping[str, SourceSnapshot],
+             desynchronized: Set[str]) -> Result:
     overlays = {
         uri: None if uri in desynchronized else sha256_bytes(document.source)
         for uri, document in documents.items()
     }
-    request = encode_body({"uri": snapshot.uri, "offset": snapshot.position_byte_offset(*position),
-                           "overlays": overlays, "include_declaration": include_declaration})
+    request = encode_body({**payload, "overlays": overlays})
     tools = Path(__file__).resolve().parents[1]
     script = (f"import sys; sys.path.insert(0, {str(tools)!r}); "
               "from toolchain.lsp_workspace import serve_batch; serve_batch()")
@@ -61,14 +76,14 @@ def lookup(workspace: Path, lock: Path, snapshot: SourceSnapshot, position: Posi
         raise InspectionError("Locked package navigation unavailable") from error
 
 
-def _locations(sites: list[Site], paths: dict[str, Path], sources: Mapping[str, bytes],
-               name: str) -> list[dict[str, object]]:
+def _locations(
+    sites: Sequence[tuple[Site, str]], paths: dict[str, Path], sources: Mapping[str, bytes],
+) -> list[dict[str, object]]:
     documents: dict[str, SourceSnapshot] = {}
     locations: list[dict[str, object]] = []
-    spelling = name.encode("utf-8")
-    for site in sites:
+    for site, name in sites:
         source = sources[site.module]
-        if source[site.start:site.end] != spelling:
+        if source[site.start:site.end] != name.encode("utf-8"):
             raise InspectionError("Package navigation differs from its authored source")
         if site.module not in documents:
             documents[site.module] = SourceSnapshot(paths[site.module].as_uri(), 0, source.decode("utf-8"), 1)
@@ -76,6 +91,21 @@ def _locations(sites: list[Site], paths: dict[str, Path], sources: Mapping[str, 
         locations.append({"uri": document.uri, "range": {"start": document.byte_position(site.start),
                                                          "end": document.byte_position(site.end)}})
     return locations
+
+
+def _symbols(
+    query: str, nav: Navigation, paths: dict[str, Path], sources: Mapping[str, bytes],
+) -> list[dict[str, object]]:
+    folded = query.casefold()
+    matches = [(site, declaration) for site, declaration in sorted(nav.declarations.items())
+               if declaration.emitted is not None and declaration.kind in _SYMBOL_KINDS
+               and folded in declaration.name.casefold()]
+    if len(matches) > _MAX_SYMBOL_LOCATIONS:
+        raise InspectionError("Package symbol result exceeds its location budget")
+    locations = _locations([(site, declaration.name) for site, declaration in matches], paths, sources)
+    return [{"name": declaration.name, "kind": _SYMBOL_KINDS[declaration.kind],
+             "containerName": site.module, "location": location}
+            for (site, declaration), location in zip(matches, locations, strict=True)]
 
 
 def _lookup(workspace: Path, lock: Path, request: dict[str, object]) -> Result:
@@ -90,14 +120,18 @@ def _lookup(workspace: Path, lock: Path, request: dict[str, object]) -> Result:
         for module, filename in packages._object(package["modules"], "modules").items():
             paths[module] = workspace / name / str(package["revision"]) / str(filename)
     modules = {path: module for module, path in paths.items()}
-    primary = modules.get(_local_path(cast("str", request["uri"])))
-    if primary is None:
+    query = cast("str | None", request.get("query"))
+    primary = modules.get(_local_path(cast("str", request["uri"]))) if query is None else None
+    if query is None and primary is None:
         return None
 
     for uri, digest in packages._object(request["overlays"], "open overlays").items():
         module = modules.get(_local_path(uri))
         if module is not None and digest != sha256_bytes(closure.sources[module]):
             raise InspectionError("Open module differs from the locked package source")
+
+    if query is not None:
+        return _symbols(query, nav, paths, closure.sources)
 
     include_declaration = request["include_declaration"]
     if include_declaration is not None and not all(
@@ -116,13 +150,13 @@ def _lookup(workspace: Path, lock: Path, request: dict[str, object]) -> Result:
     target, = targets
     name = nav.declarations[target].name
     if include_declaration is None:
-        return _locations([target], paths, closure.sources, name)[0]
+        return _locations([(target, name)], paths, closure.sources)[0]
     sites = {use for use, destination in nav.references if destination == target}
     if include_declaration:
         sites.add(target)
     if len(sites) > _MAX_REFERENCE_LOCATIONS:
         raise InspectionError("Package reference result exceeds its location budget")
-    return _locations(sorted(sites), paths, closure.sources, name)
+    return _locations([(site, name) for site in sorted(sites)], paths, closure.sources)
 
 
 def serve_batch() -> None:

@@ -149,13 +149,15 @@ class Server:
     def __init__(self, checker: Checker | None = None, inspector: Inspector | None = None,
                  formatter: Formatter | None = None, completer: Completer | None = None,
                  *, proof_compiler: lsp_proofs.Compiler | None = None,
-                 workspace_lookup: lsp_workspace.Lookup | None = None) -> None:
+                 workspace_lookup: lsp_workspace.Lookup | None = None,
+                 workspace_symbols: lsp_workspace.Symbols | None = None) -> None:
         self.checker = diagnose if checker is None else checker
         self.inspector = inspect_completions if inspector is None else inspector
         self.completer = inspect_recovery if completer is None and inspector is None else completer
         self.formatter = format_document if formatter is None else formatter
         self.proof_compiler = proof_compiler
         self.workspace_lookup = workspace_lookup
+        self.workspace_symbols = workspace_symbols
         self.documents: dict[str, SourceSnapshot] = {}
         self.desynchronized: set[str] = set()
         self.received_versions: dict[str, int] = {}
@@ -265,6 +267,25 @@ class Server:
         return {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
                 "params": {"uri": snapshot.uri, "version": snapshot.version,
                            "diagnostics": diagnostics}}
+
+    def _handle_workspace_symbols(self, request_id: object, params: dict[str, object]) -> dict[str, object]:
+        search = self.workspace_symbols
+        if search is None:
+            return _error(request_id, -32601, "Method not found")
+        if not self.ready:
+            return _error(request_id, -32002, "Initialized notification required")
+        query = _string(params.get("query"))
+        documents = self.documents.copy()
+        desynchronized = self.desynchronized.copy()
+        try:
+            result = search(query, documents, desynchronized)
+            if self.documents != documents or self.desynchronized != desynchronized or self.workspace_symbols is not search:
+                _modified()
+            reply: dict[str, object] = {"jsonrpc": "2.0", "id": request_id, "result": result}
+            encode_message(reply)
+        except (InspectionError, FrameError, OSError, subprocess.SubprocessError):
+            return _error(request_id, -32803, "Inspection failed or exceeded bounds")
+        return reply
 
     def _handle_document_request(self, request_id: object, method: str,
                                  params: dict[str, object]) -> dict[str, object]:
@@ -444,6 +465,8 @@ class Server:
                 if comparison_actions:
                     _object(_object(reply.get("result")).get("capabilities"))["codeActionProvider"] = {
                         "codeActionKinds": [lsp_actions.KIND]}
+                if self.workspace_symbols is not None:
+                    _object(_object(reply.get("result")).get("capabilities"))["workspaceSymbolProvider"] = True
                 try:
                     encode_message(reply)
                 except (FrameError, UnicodeError):
@@ -461,6 +484,8 @@ class Server:
                 self.received_versions.clear()
                 return [{"jsonrpc": "2.0", "id": request_id, "result": None}]
             if request:
+                if method == lsp_workspace.SYMBOL_METHOD:
+                    return [self._handle_workspace_symbols(request_id, params)]
                 if method in METHODS or method in ({"textDocument/formatting", _SEMANTIC_DELTA, lsp_actions.METHOD}
                                                    | _RENAME_METHODS | lsp_discovery.METHODS):
                     return [self._handle_document_request(request_id, method, params)]
@@ -539,8 +564,9 @@ class Server:
 def serve(input_stream: BinaryIO, output_stream: BinaryIO,
           *, transcript: list[dict[str, object]] | None = None,
           proof_compiler: lsp_proofs.Compiler | None = None,
-          workspace_lookup: lsp_workspace.Lookup | None = None) -> int:
-    server = Server(proof_compiler=proof_compiler, workspace_lookup=workspace_lookup)
+          workspace_lookup: lsp_workspace.Lookup | None = None,
+          workspace_symbols: lsp_workspace.Symbols | None = None) -> int:
+    server = Server(proof_compiler=proof_compiler, workspace_lookup=workspace_lookup, workspace_symbols=workspace_symbols)
     try:
         while server.exit_code is None:
             raw = read_frame(input_stream)
