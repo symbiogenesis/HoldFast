@@ -772,6 +772,24 @@ def _adversarial_refusals() -> None:
                 claim,
             )
 
+        for client in ("Q25ba", "Q25bb"):
+            for value in (True, False, "host observation"):
+                extra_claim = copy.deepcopy(base)
+                cast("dict[str, dict[str, object]]", extra_claim["deployed_claims"])[client]["unexpected"] = value
+                _write_manifest(manifest_path, _resign(extra_claim))
+                _expect_refusal(
+                    lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                    f"unexpected deployed claims: {client}.unexpected",
+                )
+
+        extra_client = copy.deepcopy(base)
+        cast("dict[str, object]", extra_client["deployed_claims"])["Q25zz"] = {"unexpected": True}
+        _write_manifest(manifest_path, _resign(extra_client))
+        _expect_refusal(
+            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            "unexpected deployed claims: Q25zz",
+        )
+
         # Replacing Q25ba descriptions with host output must also fail.
         sub_desc = copy.deepcopy(base)
         cast("dict[str, dict[str, dict[str, str]]]", sub_desc["deployed_claims"])["Q25ba"]["descriptions"][
