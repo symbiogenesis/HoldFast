@@ -17,8 +17,11 @@ require a complete supported syntax tree.
 - Use PascalCase for public functions, constants and user-defined types and
   camelCase for parameters and locals. Naming is a suppressible lint. Formatters
   preserve all names, including primitive, lifetime, grade and foreign names.
-- Indent each contract on its own line before the body. Long signatures and
-  calls may wrap at argument boundaries with one extra indentation level.
+- Indent each contract on its own line before the body. A short expression-bodied
+  function can keep its sole `~>` clause on the signature line, as in
+  `public u32 Step() ~> none => 1u32;`. Wrap a long effect list at commas,
+  indenting continuation entries one level. Long signatures and calls may
+  wrap at argument boundaries with one extra indentation level.
   Width is advisory. Keep ownership, loan, effect and proof annotations visible
   in authored order.
 - Preserve token spellings, literal representations, comments and documentation

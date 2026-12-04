@@ -183,7 +183,7 @@ Implementations use the declaration `generics` and `contracts` nodes, as in
 `impl<T, grade q : NatExact> Box<T, q> : IDup where T : IRepeatable<q> { ... }`.
 Elaboration checks generic binding, coherence and laws. Parenthesize a callable
 target to delimit its effects, as in
-`impl (Fn() -> Nat effects(Read)) : ICallable requires Law() { ... }`.
+`impl (Fn() -> Nat ~> Read) : ICallable requires Law() { ... }`.
 
 ### Generic interface constraints
 
@@ -196,8 +196,20 @@ nonempty `bounds` array. [Binding and witness resolution](first-release.md#inter
 
 ### Callable types and contracts
 
-Callable types reuse the telescope and put optional contracts after captures
-and effects.
+Use `~>` after a signature to introduce its effect bound. A declaration takes
+comma-separated entries, as in `~> reads(src), writes(dst)`. Use `~> none` for
+an explicit empty bound. Eligible helpers can omit the clause and let the
+checker infer their effects. [Package effect contracts](first-release.md#package-effect-contracts)
+
+A callable type puts `~>` after its result and optional captures. Write one
+effect as `Fn() -> Nat ~> Read` and group several as `Fn() -> Nat ~> (Read, Log)`.
+The parentheses keep commas in the effect list distinct from the surrounding
+parameter or type arguments. The earlier declaration spelling `effects reads(src)`
+and callable spelling `effects(Read)` are also accepted. A named set starts with
+`effects Name =`, a confinement block with `effects (...)`, and an effect family
+with `effect Name`.
+
+Callable types reuse the telescope and put optional contracts after the effect bound.
 
 ```hf
 alias Update<T> = Fn<region 'loan>(scoped ref<'loan> T value) -> Unit
@@ -227,7 +239,7 @@ effect Exchange<T> {
         requires Available(replacement)
         ensures Returned(result)
         restores Closed(result)
-        effects writes(Storage);
+        ~> writes(Storage);
 }
 ```
 
@@ -296,7 +308,7 @@ located type node. For example, an ordinary type family can return
 `match (flag) { true => type (T, T), false => type Unit, }`.
 Like lambdas and quantifiers, these forms occupy a complete expression; group them
 when used as operator operands. Parenthesize a callable payload, as in
-`type (Fn(T value) -> T effects(Read))`, to delimit its effects.
+`type (Fn(T value) -> T ~> Read)`, to delimit its effects.
 This reuses callable, product and library types
 instead of introducing separate type-level function or box primitives.
 Bare Boolean, string, character and named-hole generic arguments use their existing
@@ -307,7 +319,7 @@ A callable value may reuse the complete callable type before `=>`:
 
 ```hf
 FnOnce<region 'loan>(scoped ref<'loan> T value @ NatExact(1)) -> T
-    captures Environment effects(Read)
+    captures Environment ~> Read
     with { requires Open(value); restores Closed(value); }
     => Read(in value)
 ```
@@ -698,7 +710,7 @@ In an expression, a postfix `<` starts generic application when a complete
 nonempty argument list ends in `>` and the next token is one of the following.
 
 ```text
-( ) ] } : ; , . ? == != | |> ^ && || & [ => < <= >= is as
+( ) ] } : ; , . ? == != | |> ^ && || & [ => ~> < <= >= is as
 ```
 
 Otherwise `<` is a binary operator. The lexer matches longer tokens first.

@@ -398,7 +398,7 @@ public record PacketView<region 'source>(
     invariant Encodes(Header, Payload.Model);
 
 public Result<PacketView<'input>, ParseError> ParsePrefix(in Span<byte> input)
-    effects reads(input)
+    ~> reads(input)
     ensures result.Model == Format.ParsePrefix(input.Model);
 ```
 
@@ -412,7 +412,7 @@ public Result<PacketView<'input>, ParseError> ParsePrefix(in Span<byte> input)
 | `restores P` | Predicate over the lender that holds when a returned loan ends. `final(x)` is the value the loan leaves behind. [Restoration contracts](../assurance/verification-strategy.md#flow-sensitive-loans-and-restoration-contracts) | S (authored clause), D |
 | `invariant Name: P` | Named record or loop invariant conjunct | M |
 | `decreases m` | Termination measure of a recursive definition or loop | M |
-| `effects reads(a), writes(b), calls(f)` | Closed upper bound on reads, writes and calls, including transitive callees and captures; supports named effect sets, `\|` unions, `canceled by` encapsulation, and `!` prohibitions | M |
+| `~> reads(a), writes(b), calls(f)` | Closed upper bound on reads, writes and calls, including transitive callees and captures; supports named effect sets, `\|` unions, `canceled by` encapsulation, and `!` prohibitions | M |
 | `open (ref this, ref d) lifts A, B { ... }` | Opens only the listed invariant conjuncts. Unlifted conjuncts stay in force. The block re-establishes the lifted ones at its closing brace and forbids early exits. | M |
 
 The `ref` view mode preserves base, length and permissions. Contracts state
@@ -422,8 +422,10 @@ at each call, mapping callee parameters to actual places. Passing a named
 loan or receiver to a checked helper that never accesses it contributes no
 read. Assigning a fresh value to a scalar place counts as a write. A compound
 assignment also reads the previous value, and restoring a value still counts
-as a write. The first release requires explicit closed bounds
-on package exports. Private helpers and methods can infer receiver, parameter
+as a write. Package exports publish a closed bound. Record methods may inherit
+a receiver read or write, an empty bound, or a named effect set from their
+enclosing record. A method with its own clause uses that bound.
+Private helpers and methods can infer receiver, parameter
 and callback effects. Package-internal helpers carry their checked footprints
 across sibling modules. [Package effect contracts](first-release.md#package-effect-contracts)
 
@@ -437,7 +439,7 @@ module Reference.Contracts;
 
 public Result<ref<'table> Value, TableFull> FindOrInsert<ghost Nat capacity>(
     ref Table<Key, Value, capacity> table, Key key)
-    effects writes(table)
+    ~> writes(table)
     ensures result is Ok(slot) ==> slot == old(table.Model).GetOr(key, Value.Default)
     restores result is Ok(slot) ==> table.Model == old(table.Model).Set(key, final(slot))
     ensures result is Err(_) ==> table.Model == old(table.Model);
