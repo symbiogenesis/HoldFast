@@ -40,9 +40,12 @@ ARENA_SYSTEMS_THEOREMS: Final[tuple[str, ...]] = (
     "refused_submission_preserves_state",
     "overlapping_device_submission_preserves_state",
     "successful_device_submission_records_disjoint_extent",
+    "u32_device_submission_generation_increases_without_wrap",
+    "u32_device_submission_exhaustion_preserves_state",
     "device_grant_lifetime_is_generation_scoped",
     "reset_refused_while_grant_live",
     "reset_requires_quiescence_and_release_gate",
+    "u32_device_generation_stays_exhausted_after_reset",
     "late_completion_preserves_reissued_grant",
     "canonical_16byte_workload_peaks",
     "premature_reset_violates_disjoint_grant",
@@ -55,7 +58,8 @@ _ARENA_EXPECTED_STDOUT: Final[str] = (
     "end1_live=1 cur_end1=9 back_end1=9 peak_live=4 peak_back=9 budget=16 "
     "sub_fail=6 sub_misaligned=2 sub_out_of_bounds=2 gen1=1 cancel=1 sub_busy=3 "
     "reset_ref=3 comp1=0 reset_unquiesced=4 gate=1 gen2=2 late=7 grant2_live=1 "
-    "sub_overlap=8 left_grant=0:8:8 right_grant=9:7:1\n"
+    "sub_overlap=8 left_grant=0:8:8 right_grant=9:7:1 "
+    "max_gen=4294967295 sub_generation_exhausted=9\n"
 )
 
 _ARENA_ORACLE_C: Final[str] = """\
@@ -68,6 +72,9 @@ _ARENA_ORACLE_C: Final[str] = """\
 #define HF_ARENA_ERR_SUBMIT_FAILED 6
 #define HF_ARENA_ERR_STALE_GEN 7
 #define HF_ARENA_ERR_OVERLAP 8
+#define HF_ARENA_ERR_GENERATION_EXHAUSTED 9
+
+#define HF_ARENA_MAX_GENERATION 4294967295U
 
 #define HF_FAULT_NONE 0
 #define HF_FAULT_EXHAUSTION_MUTATES_CURSOR 11
@@ -76,6 +83,7 @@ _ARENA_ORACLE_C: Final[str] = """\
 #define HF_FAULT_ENDED_ALLOC_SHRINKS_BACKING 14
 #define HF_FAULT_REFUSED_SUBMISSION_MUTATES_BACKING 15
 #define HF_FAULT_ACCEPTS_OVERLAPPING_SUBMISSION 16
+#define HF_FAULT_WRAP_DEVICE_GENERATION 17
 
 typedef struct {
     unsigned int offset;
@@ -136,6 +144,8 @@ typedef struct {
     int sub_overlap_rc;
     hf_alloc_view_t left_grant;
     hf_alloc_view_t right_grant;
+    unsigned int max_gen;
+    int sub_generation_exhausted_rc;
 } hf_arena_obs_t;
 
 static unsigned int hf_align_up_u32(unsigned int cursor, unsigned int align) {
@@ -301,6 +311,10 @@ static int hf_arena_submit_device(
             return HF_ARENA_ERR_OVERLAP;
         }
     }
+    if (a->generation == HF_ARENA_MAX_GENERATION &&
+        fault_mode != HF_FAULT_WRAP_DEVICE_GENERATION) {
+        return HF_ARENA_ERR_GENERATION_EXHAUSTED;
+    }
     a->generation += 1U;
     a->device_grant = (hf_alloc_view_t){req_offset, req_size, req_align, 1};
     a->cancelled = 0;
@@ -366,6 +380,39 @@ static int hf_arena_try_reset(hf_arena_t *a, int fault_mode) {
     }
     a->cancelled = 0;
     a->release_gate_passed = 0;
+    return HF_ARENA_OK;
+}
+
+static int hf_check_arena_generation(int fault_mode, hf_arena_obs_t *obs) {
+    hf_arena_t a;
+    hf_arena_t before;
+    unsigned int previous_gen = HF_ARENA_MAX_GENERATION - 1U;
+    unsigned int slot, offset;
+    int rc;
+
+    hf_arena_init(&a);
+    a.generation = previous_gen;
+    if (hf_arena_submit_device(&a, 0U, 8U, 8U, 1, HF_FAULT_NONE) != HF_ARENA_OK ||
+        a.generation != HF_ARENA_MAX_GENERATION || !a.device_grant.live) return 112;
+    obs->max_gen = a.generation;
+
+    before = a;
+    if (hf_arena_complete_device(&a, previous_gen, HF_FAULT_NONE) != HF_ARENA_ERR_STALE_GEN ||
+        !hf_arena_state_equal(&a, &before)) return 113;
+    if (hf_arena_complete_device(&a, HF_ARENA_MAX_GENERATION, HF_FAULT_NONE) != HF_ARENA_OK ||
+        a.device_grant.live) return 114;
+    if (hf_arena_pass_release_gate(&a) != HF_ARENA_OK ||
+        hf_arena_try_reset(&a, HF_FAULT_NONE) != HF_ARENA_OK ||
+        a.generation != HF_ARENA_MAX_GENERATION) return 115;
+
+    if (hf_arena_alloc(&a, 1U, 1U, HF_FAULT_NONE, &slot, &offset) != HF_ARENA_OK) return 116;
+    a.backing.bytes[offset] = 0xA5U;
+    before = a;
+    rc = hf_arena_submit_device(&a, 8U, 8U, 8U, 1, fault_mode);
+    if (rc != HF_ARENA_ERR_GENERATION_EXHAUSTED || !hf_arena_state_equal(&a, &before)) {
+        return HF_FAULT_WRAP_DEVICE_GENERATION;
+    }
+    obs->sub_generation_exhausted_rc = rc;
     return HF_ARENA_OK;
 }
 
@@ -547,7 +594,7 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
     }
     obs->late_rc = rc;
     obs->grant2_live = a.device_grant.live;
-    return 0;
+    return hf_check_arena_generation(fault_mode, obs);
 }
 """
 
@@ -564,7 +611,8 @@ int main(void) {
         "end1_live=%u cur_end1=%u back_end1=%u peak_live=%u peak_back=%u budget=%u "
         "sub_fail=%d sub_misaligned=%d sub_out_of_bounds=%d gen1=%u cancel=%d sub_busy=%d "
         "reset_ref=%d comp1=%d reset_unquiesced=%d gate=%d gen2=%u late=%d grant2_live=%d "
-        "sub_overlap=%d left_grant=%u:%u:%u right_grant=%u:%u:%u\\n",
+        "sub_overlap=%d left_grant=%u:%u:%u right_grant=%u:%u:%u "
+        "max_gen=%u sub_generation_exhausted=%d\\n",
         obs.off1, obs.cur1, obs.live1, obs.back1,
         obs.off2, obs.cur2, obs.live2, obs.back2,
         obs.exh_rc, obs.cur_exh,
@@ -573,7 +621,8 @@ int main(void) {
         obs.reset_ref_rc, obs.comp1_grant_live, obs.reset_unquiesced_rc, obs.gate_passed,
         obs.gen2, obs.late_rc, obs.grant2_live, obs.sub_overlap_rc,
         obs.left_grant.offset, obs.left_grant.size, obs.left_grant.align,
-        obs.right_grant.offset, obs.right_grant.size, obs.right_grant.align
+        obs.right_grant.offset, obs.right_grant.size, obs.right_grant.align,
+        obs.max_gen, obs.sub_generation_exhausted_rc
     );
     return 0;
 }
@@ -599,6 +648,8 @@ int main(void) {
     if (obs.sub_overlap_rc != HF_ARENA_ERR_OVERLAP ||
         obs.left_grant.offset != 0U || obs.left_grant.size != 8U || obs.left_grant.align != 8U ||
         obs.right_grant.offset != 9U || obs.right_grant.size != 7U || obs.right_grant.align != 1U) return 210;
+    if (obs.max_gen != HF_ARENA_MAX_GENERATION ||
+        obs.sub_generation_exhausted_rc != HF_ARENA_ERR_GENERATION_EXHAUSTED) return 211;
     return 0;
 }
 """
@@ -610,6 +661,7 @@ _ARENA_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
     ("ended_alloc_shrinks_backing", "HF_FAULT_ENDED_ALLOC_SHRINKS_BACKING", 14),
     ("refused_submission_mutates_backing", "HF_FAULT_REFUSED_SUBMISSION_MUTATES_BACKING", 15),
     ("accepts_overlapping_submission", "HF_FAULT_ACCEPTS_OVERLAPPING_SUBMISSION", 16),
+    ("wraps_device_generation", "HF_FAULT_WRAP_DEVICE_GENERATION", 17),
 )
 
 
