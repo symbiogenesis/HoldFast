@@ -235,7 +235,7 @@ reason for withdrawal in its entry.
 
 <a id="q25at"></a>
 
-- [ ] **Q25at · Qualify checked synchronous frontend correspondence** · 80 h, range 48–112 · I
+- [ ] **Q25at · Qualify checked synchronous frontend correspondence** · 72 h, range 44–100 · I
   - **Owner** `core-frontend`
   - **Start** Use the [core-law interfaces](#q25as) and existing checked parser and elaborator, including mathematical elaboration, owned loans and effects.
   - **Check** Implement and independently qualify correspondence between the exact `SourcePackage`, its interpreted core and frontend erasure. Check resolution, reconstruction and arithmetic, loan, capture and effect derivations. For every partial word operation in the qualified subset, bind the guard proof to its source span, checked operand representation and emitted primitive. Report unknown facts and exhausted analysis budgets. Publish the checked validator subset as soon as it passes. For release qualification, compare inferred and explicit clients at the same interpretation and artifact endpoint, covering literal boundaries, ambiguous instances and unstable indices. [Contextual inference](docs/language/first-release.md#contextual-inference).
@@ -261,6 +261,7 @@ reason for withdrawal in its entry.
   - `tools/rocq/packet_authored_core.v` (`PacketAuthoredCore`, 9 zero-axiom theorems) and `tools/toolchain/packet_source_core.py` (`holdfast-parser check-packet-source-core`, [Packet source-core controls](tools/tests/test_holdfast_packet_source_core.py)) mechanically extract [first_slice.hf](examples/first_slice.hf), check all 5 exit paths, protocol scrubbing, proof-erased C11 equivalence, and all 3 `usize` addition guard sites via generated `PacketAuthoredBinding` (8 zero-axiom theorems under `rocqchk`) with 14 refusal controls. Constructive minimal-CIC prelude lemmas (`holdfast_int_min_le`, `holdfast_int_le_max`, `holdfast_int_le_antisym`, `holdfast_int_from_le_mono`, `holdfast_int_from_lt_mono`, `holdfast_int_from_le_max` in `tools/toolchain/elaborate_types.py`) and extended `FixedWidthIntOrderProver` (`tools/toolchain/proof_certificates.py`, [Fixed-width inline arithmetic controls](tools/tests/test_holdfast_fixed_width_inline_arith.py)) discharge concrete literal chaining, width min/max bounds, unsigned widening bounds/monotonicity, and `!=` contradictions with zero-axiom Rocq 9.3.0 + `rocqchk` replay. [Source-core and fixed-width evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The bounded source projection validates the four packet classifier guards and the successful returned view before replaying the generated binding. [Packet projection evidence](docs/assurance/completion-log.md#q25ft-qualify-packet-classifier-guard-and-returned-view-projection)
   - The success-path projection checks the ordered header assignments and the payload helper's call, slice bounds and copy extent. [Packet copy projection](docs/assurance/completion-log.md#q25fu-qualify-packet-header-and-payload-copy-projection)
+  - The checksum projection checks the authored seed, loop range, strict payload guard, byte read, XOR update and accumulator return. [Packet checksum projection](docs/assurance/completion-log.md#q25gc-qualify-packet-checksum-helper-projection)
 
 <a id="q25cd"></a>
 
