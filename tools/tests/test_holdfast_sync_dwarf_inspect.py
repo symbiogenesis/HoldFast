@@ -970,6 +970,51 @@ def _retained_lowering_call_queries() -> None:
                         f"inconsistent call {field} accepted: {result}",
                     )
 
+                original_lines = c_source.read_text(encoding="utf-8").splitlines(keepends=True)
+                call_line, = (
+                    index for index in range(c_start - 1, c_end) if f"{callee}(" in original_lines[index]
+                )
+                for previous_suffix, call_site, expected_status in (
+                    ("", f"    (void)0; // {callee}(\n", 1),
+                    ("", f"    (void)0; /* {callee}( */\n", 1),
+                    ("", f'    (void)"escaped \\" {callee}(";\n', 1),
+                    ("", f"    (void)'{callee}(';\n", 1),
+                    (" // \\", f"    {callee}(\n", 1),
+                    (" /\\", f"* {callee}( */\n", 1),
+                    (" /* \\", f"    */ {original_lines[call_line].lstrip()}", 0),
+                ):
+                    changed_lines = original_lines.copy()
+                    if previous_suffix:
+                        previous_line = changed_lines[call_line - 1].removesuffix("\n")
+                        changed_lines[call_line - 1] = f"{previous_line}{previous_suffix}\n"
+                    changed_lines[call_line] = call_site
+                    changed_c = "".join(changed_lines).encode("utf-8")
+                    c_source.write_bytes(changed_c)
+                    rebound = copy.deepcopy(exported)
+                    rebound_binding = cast("dict[str, object]", rebound["binding"])
+                    changed_digest = sha256_bytes(changed_c)
+                    for section in (rebound, rebound_binding, cast("dict[str, object]", rebound["receipt"])):
+                        section["lowered_c_sha256"] = changed_digest
+                    del rebound_binding["snapshot_sha256"]
+                    rebound_binding["snapshot_sha256"] = json_digest(rebound)
+                    snapshot.write_bytes(canonical_bytes(rebound))
+                    status, response = invoke(
+                        *arguments, "--query-json", json.dumps({"operation": operation, "caller": caller, "callee": callee}),
+                    )
+                    ensure(
+                        status == expected_status,
+                        f"unexpected call verification for {(previous_suffix + call_site).strip()}: "
+                        f"{status}, {response.get('code')}, {response.get('message')}",
+                    )
+                    if status:
+                        ensure(
+                            response["code"] == "malformed-snapshot"
+                            and "lowered calls disagree" in cast("str", response["message"]),
+                            f"wrong call-site refusal: {response.get('message')}",
+                        )
+                    else:
+                        ensure(response["items"] == [call], "continued comment changed the reported call")
+
 
 def _retained_c_signatures() -> None:
     source = ROOT / first_slice.EXAMPLE
