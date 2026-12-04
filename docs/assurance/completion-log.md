@@ -2430,6 +2430,12 @@ and exact-image admission, and all three deployed packet claims remain due.
 [Standalone packet package](https://github.com/symbiogenesis/VerifiedOS/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/retained-evidence/holdfast-packet-package-9e354ed-20261204/manifest.json) ·
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/retained-evidence/holdfast-q35-9e354ed-20261204/manifest.json)
 
+The producer verifier rejects unexpected Q25ba and Q25bb deployed-claim keys
+and additional client entries. The manifest controls recompute the outer
+digest after adding claims, changing scrub or copy sites, or removing their
+proof bindings. The matching committed handoff passes the same verifier.
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
 #### Q25ba · Accept the synchronous component at the exact-artifact endpoint
@@ -3418,6 +3424,17 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The bounded authored packet model executes the projected header and payload
+copy. On acceptance, the Rocq binding proves both span extent bounds and
+agreement with the reference destination bytes, including the copied header
+and payload, zero padding through the work area, and the original suffix. The binding
+retains eight source spans. Empty, partial and full payload controls exercise
+the byte results, and a changed packet slice offset refuses. Four focused WSL
+cases pass, with 26 core and 21 binding theorems checked by Rocq and `rocqchk`
+with zero axioms, and 46 source refusal controls. Whole-frontend and deployed
+correspondence remain open.
+[Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 An independent Rocq consumer classifies the header, length and checksum
 over the generated span and word primitives. Its verdict agrees with the
