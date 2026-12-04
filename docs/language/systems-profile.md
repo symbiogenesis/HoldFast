@@ -68,7 +68,9 @@ The local C11 trial preserves the represented state on an overlapping
 submission and accepts half-open grants that touch either end of a live
 allocation. The model records the granted offset, size and alignment.
 Cancellation retains that extent, a matching completion releases it, and a
-stale completion preserves the entire state.
+stale completion preserves the entire state. At the final represented
+generation, a grant can complete and release its backing. A later
+submission refuses with generation exhaustion and leaves the arena unchanged.
 
 Record peak live payload bytes and peak backing consumed over the workload.
 Backing consumed includes alignment padding and ended allocations that occupy
