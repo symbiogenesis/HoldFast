@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Source-bound navigation decisions recorded by the locked mathematical elaborator."""
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import cast
 
-from toolchain.elaborate_types import Node
+from toolchain.elaborate_types import CheckedElaboration, Node
 
 
 @dataclass(frozen=True, order=True)
@@ -51,3 +52,48 @@ class Navigation:
     def reference(self, module: str, name: object, binding: str | int) -> None:
         if binding in self.bindings:
             self.references.add((Site.at(module, cast("Node", name)), self.bindings[binding]))
+
+
+def has_complete_reference_coverage(module: str, output: CheckedElaboration, nav: Navigation, *,
+                                    qualified_imports: bool = False) -> bool:
+    """Check authored value-use coverage for scalar expression-bodied definitions."""
+    ast = cast("Node", json.loads(output.syntax)["ast"])
+    uses = [use for use, _ in nav.references if use.module == module]
+    referenced = set(uses)
+    if len(uses) != len(referenced):
+        return False
+    aliases = {
+        cast("Node", declaration["alias"])["text"]
+        for declaration in cast("list[Node]", ast.get("declarations", []))
+        if qualified_imports and declaration["kind"] == "import" and "alias" in declaration
+    }
+
+    # Inspect syntax for coverage only. All symbol identities come from the elaborator.
+    def supported(value: object) -> bool:
+        if isinstance(value, list):
+            return all(supported(child) for child in value)
+        if not isinstance(value, dict):
+            return True
+        node = cast("Node", value)
+        kind = node.get("kind")
+        if kind is None:
+            return True
+        if kind == "import":
+            return qualified_imports and "alias" in node and not node.get("items")
+        if kind == "member":
+            receiver = cast("Node", node["value"])
+            return (qualified_imports and receiver["kind"] == "name"
+                    and cast("Node", receiver["name"])["text"] in aliases
+                    and Site.at(module, cast("Node", node["name"])) in referenced)
+        if kind not in {"surface_file", "definition", "parameter", "type", "call", "argument", "name",
+                        "expression_body", "nat", "bool", "group", "binary", "unary"}:
+            return False
+        if kind == "type" and cast("Node", node["name"])["text"] not in {"Nat", "bool"}:
+            return False
+        if kind == "argument" and node.get("label") is not None:
+            return False
+        if kind == "name" and Site.at(module, cast("Node", node["name"])) not in referenced:
+            return False
+        return all(supported(child) for child in node.values())
+
+    return supported(ast)

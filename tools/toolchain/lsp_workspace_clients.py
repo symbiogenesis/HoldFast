@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Qualify locked package definition lookup in pinned Neovim and Emacs Eglot."""
+"""Qualify locked package navigation in pinned Neovim and Emacs Eglot."""
 
 from pathlib import Path
 
@@ -17,47 +17,60 @@ DISK = ("module Editor.Client;\nimport Editor.Provider as P;\n"
 DIRTY = DISK + "// unsaved\n"
 PROVIDER = "module Editor.Provider;\npublic definition Nat /* 🚀 */ Count(Nat n) => n + 1;\n"
 METHOD = "textDocument/definition"
+REFERENCES = "textDocument/references"
 
 NEOVIM = NEOVIM_CONNECT + r"""
-local function definition()
+local function lookup(method, include)
   local line = vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1]
   vim.api.nvim_win_set_cursor(0, {3, assert(line:find("Count", 1, true)) - 1})
   local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
-  local reply = assert(client:request_sync("textDocument/definition", params, 20000, buf))
+  if include ~= nil then params.context = {includeDeclaration=include} end
+  local reply = assert(client:request_sync(method, params, 20000, buf))
   return reply.err and reply.err.code or assert(reply.result)
 end
-local fresh = definition()
+local fresh = lookup("textDocument/definition")
+local references = lookup("textDocument/references", false)
 vim.api.nvim_buf_set_lines(buf, -1, -1, false, {"// unsaved"})
-local dirty = definition()
+local dirty = lookup("textDocument/definition")
+local dirty_references = lookup("textDocument/references", true)
 vim.api.nvim_buf_set_lines(buf, -2, -1, false, {})
-local restored = definition()
+local restored = lookup("textDocument/definition")
+local restored_references = lookup("textDocument/references", true)
 local output = assert(io.open(vim.env.HOLDFAST_OBSERVATION, "wb"))
-output:write(vim.json.encode({fresh=fresh, dirty=dirty, restored=restored, source=contents()}))
+output:write(vim.json.encode({fresh=fresh, dirty=dirty, restored=restored, source=contents(),
+  references=references, dirty_references=dirty_references, restored_references=restored_references}))
 output:close()
 """ + NEOVIM_SHUTDOWN
 
 ELISP = ELISP_CONNECT + r"""
-  (cl-labels ((definition ()
+  (cl-labels ((lookup (method &optional include)
                 (goto-char (point-min))
                 (forward-line 2)
                 (search-forward "Count" (line-end-position))
                 (goto-char (match-beginning 0))
                 (condition-case err
-                    (jsonrpc-request server :textDocument/definition (eglot--TextDocumentPositionParams))
+                    (jsonrpc-request server method (append (eglot--TextDocumentPositionParams)
+                                              (when include (list :context (list :includeDeclaration include)))))
                   (jsonrpc-error (alist-get 'jsonrpc-error-code (cdr err))))))
-    (let ((fresh (definition)) dirty restored)
+    (let ((fresh (lookup :textDocument/definition))
+          (references (lookup :textDocument/references :json-false))
+          dirty dirty-references restored restored-references)
       (goto-char (point-max))
       (insert "// unsaved\n")
       (eglot--signal-textDocument/didChange)
-      (setq dirty (definition))
+      (setq dirty (lookup :textDocument/definition)
+            dirty-references (lookup :textDocument/references t))
       (goto-char (point-max))
       (forward-line -1)
       (delete-region (point) (point-max))
       (eglot--signal-textDocument/didChange)
-      (setq restored (definition))
+      (setq restored (lookup :textDocument/definition)
+            restored-references (lookup :textDocument/references t))
       (let ((source (buffer-string)) (coding-system-for-write 'utf-8-unix))
         (with-temp-file (getenv "HOLDFAST_OBSERVATION")
-          (insert (json-serialize (list :fresh fresh :dirty dirty :restored restored :source source)))))))
+          (insert (json-serialize (list :fresh fresh :dirty dirty :restored restored :source source
+                                       :references references :dirty_references dirty-references
+                                       :restored_references restored-references)))))))
 """ + ELISP_SHUTDOWN
 
 
@@ -92,12 +105,18 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
     start = _column(PROVIDER, 1)
     location = {"uri": provider.as_uri(), "range": {"start": {"line": 1, "character": start},
                                                   "end": {"line": 1, "character": start + len("Count")}}}
+    use_start = _column(DISK, 2)
+    use = {"uri": uri, "range": {"start": {"line": 2, "character": use_start},
+                                 "end": {"line": 2, "character": use_start + len("Count")}}}
     require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0, "unclean editor exit")
     require(client.read_bytes() == DISK.encode("utf-8") and provider.read_bytes() == PROVIDER.encode("utf-8"),
-            "workspace definition changed locked source bytes")
-    require(observation == {"fresh": location, "dirty": -32803, "restored": location, "source": DISK},
-            f"workspace definition observations differ from the fixture: {observation}")
-    expected_sources = (DISK, DIRTY, DISK)
+            "workspace navigation changed locked source bytes")
+    require(observation == {"fresh": location, "dirty": -32803, "restored": location, "source": DISK,
+                            "references": [use], "dirty_references": -32803, "restored_references": [use, location]},
+            f"workspace navigation observations differ from the fixture: {observation}")
+    expected = ((METHOD, DISK, None, location), (REFERENCES, DISK, False, [use]),
+                (METHOD, DIRTY, None, None), (REFERENCES, DIRTY, True, None),
+                (METHOD, DISK, None, location), (REFERENCES, DISK, True, [use, location]))
     source, version = "", -1
     completed = 0
     initialized = False
@@ -116,15 +135,17 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 if not initialized:
                     caps = obj(obj(message.get("result")).get("capabilities"))
                     require("error" not in message and caps.get("positionEncoding") == "utf-16"
-                            and caps.get("definitionProvider") is True, "server did not advertise UTF-16 definitions")
+                            and caps.get("definitionProvider") is True and caps.get("referencesProvider") is True,
+                            "server did not advertise UTF-16 navigation")
                     initialized = True
                 else:
-                    if completed == 1:
+                    _, _, _, result = expected[completed]
+                    if result is None:
                         require("result" not in message and obj(message.get("error")).get("code") == -32803,
-                                "dirty overlay retained a definition")
+                                "dirty overlay retained a navigation result")
                     else:
-                        require("error" not in message and message.get("result") == location,
-                                "definition location differs on the wire")
+                        require("error" not in message and message.get("result") == result,
+                                "navigation locations differ on the wire")
                     completed += 1
                 pending = None
             continue
@@ -132,7 +153,7 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
         params = obj(message.get("params") or {})
         require(method != "textDocument/didSave", "client saved its definition overlay")
         if method == "textDocument/didClose":
-            require(pending is None and completed == len(expected_sources), "client closed the definition overlay early")
+            require(pending is None and completed == len(expected), "client closed the definition overlay early")
         if method in ("textDocument/didOpen", "textDocument/didChange"):
             document = obj(params.get("textDocument"))
             next_version = document.get("version")
@@ -146,22 +167,26 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 require(source != "", "client changed an unopened definition overlay")
                 for change in clients._array(params.get("contentChanges")):
                     source = clients._wire_source_edit(source, obj(change))
-        if method in ("initialize", METHOD):
+        if method in ("initialize", METHOD, REFERENCES):
             if not isinstance(identity, (int, str)) or isinstance(identity, bool):
                 raise ValueError("invalid definition request id")
             require(pending is None and identity not in request_ids, "concurrent or reused definition request id")
-            if method == METHOD:
-                require(initialized and completed < len(expected_sources) and source == expected_sources[completed],
-                        "definition used an unexpected overlay")
-                require(params == {"textDocument": {"uri": uri},
-                                   "position": {"line": 2, "character": _column(DISK, 2)}},
-                        "client sent the wrong UTF-16 position")
+            if method != "initialize":
+                require(initialized and completed < len(expected), "unexpected navigation request")
+                expected_method, expected_source, include, _ = expected[completed]
+                require(method == expected_method and source == expected_source,
+                        "navigation used an unexpected overlay or method")
+                expected_params: dict[str, object] = {"textDocument": {"uri": uri},
+                                                      "position": {"line": 2, "character": use_start}}
+                if include is not None:
+                    expected_params["context"] = {"includeDeclaration": include}
+                require(params == expected_params, "client sent the wrong UTF-16 position or reference context")
             else:
                 require(not initialized, "client initialized definition session twice")
             pending = identity
             request_ids.add(identity)
-    require(completed == len(expected_sources) and pending is None and source == DISK,
-            "incomplete workspace definition sequence")
+    require(completed == len(expected) and pending is None and source == DISK,
+            "incomplete workspace navigation sequence")
 
 
 def qualify() -> dict[str, object]:

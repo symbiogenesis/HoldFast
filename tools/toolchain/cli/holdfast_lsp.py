@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     qualifiers.add_argument("--proof-hover", action="store_true",
                             help="Inspect mathematical holes and assertions through standard hover in the native lane")
     qualifiers.add_argument("--package-definition", type=Path, nargs=2, metavar=("WORKSPACE", "LOCK"),
-                            help="Resolve definitions in a locked mathematical workspace")
+                            help="Resolve definitions and bounded references in a locked mathematical workspace")
     qualifiers.add_argument(
         "--qualify-clients",
         action="store_const",
@@ -83,7 +83,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_const",
         dest="qualification",
         const=lsp_workspace_clients.qualify,
-        help="Qualify locked package definitions in Neovim and Emacs Eglot on Ubuntu ARM64",
+        help="Qualify locked package navigation in Neovim and Emacs Eglot on Ubuntu ARM64",
     )
     parser.add_argument(
         "--output",
@@ -120,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.package_definition is not None:
         workspace, lock = (path.resolve() for path in args.package_definition)
         exit_code = serve(sys.stdin.buffer, sys.stdout.buffer, transcript=frames,
-                          workspace_definition=partial(lsp_workspace.definition, workspace, lock))
+                          workspace_lookup=partial(lsp_workspace.lookup, workspace, lock))
     else:
         exit_code = serve(sys.stdin.buffer, sys.stdout.buffer, transcript=frames)
     if args.transcript is not None and frames is not None:

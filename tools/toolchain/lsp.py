@@ -149,13 +149,13 @@ class Server:
     def __init__(self, checker: Checker | None = None, inspector: Inspector | None = None,
                  formatter: Formatter | None = None, completer: Completer | None = None,
                  *, proof_compiler: lsp_proofs.Compiler | None = None,
-                 workspace_definition: lsp_workspace.Definition | None = None) -> None:
+                 workspace_lookup: lsp_workspace.Lookup | None = None) -> None:
         self.checker = diagnose if checker is None else checker
         self.inspector = inspect_completions if inspector is None else inspector
         self.completer = inspect_recovery if completer is None and inspector is None else completer
         self.formatter = format_document if formatter is None else formatter
         self.proof_compiler = proof_compiler
-        self.workspace_definition = workspace_definition
+        self.workspace_lookup = workspace_lookup
         self.documents: dict[str, SourceSnapshot] = {}
         self.desynchronized: set[str] = set()
         self.received_versions: dict[str, int] = {}
@@ -280,7 +280,7 @@ class Server:
         inspector, generation = self.inspector, self._inspection_generation
         completer = self.completer
         proof_compiler = self.proof_compiler
-        workspace_definition = self.workspace_definition
+        workspace_lookup = self.workspace_lookup
         position: Position | None = None
         requested_range: QueryRange | None = None
         include_declaration = False
@@ -333,13 +333,16 @@ class Server:
                 result = prepare(snapshot, self._inspect_snapshot(snapshot), position)
             elif method == "textDocument/rename":
                 result = rename(snapshot, self._inspect_snapshot(snapshot), position, new_name, inspector)
-            elif (method == "textDocument/definition" and workspace_definition is not None
+            elif (method in {"textDocument/definition", "textDocument/references"} and workspace_lookup is not None
                   and position is not None):
                 documents = self.documents.copy()
                 desynchronized = self.desynchronized.copy()
-                result = workspace_definition(snapshot, position, documents, desynchronized)
+                include = include_declaration if method == "textDocument/references" else None
+                result = workspace_lookup(snapshot, position, documents, desynchronized, include)
+                if result is None and include is not None:
+                    result = project_inspection(snapshot, self._inspect_snapshot(snapshot), method, position, include)
                 if (self.documents != documents or self.desynchronized != desynchronized
-                        or self.workspace_definition is not workspace_definition):
+                        or self.workspace_lookup is not workspace_lookup):
                     _modified()
             elif method in lsp_discovery.METHODS:
                 facts = self._inspect_snapshot(snapshot)
@@ -536,8 +539,8 @@ class Server:
 def serve(input_stream: BinaryIO, output_stream: BinaryIO,
           *, transcript: list[dict[str, object]] | None = None,
           proof_compiler: lsp_proofs.Compiler | None = None,
-          workspace_definition: lsp_workspace.Definition | None = None) -> int:
-    server = Server(proof_compiler=proof_compiler, workspace_definition=workspace_definition)
+          workspace_lookup: lsp_workspace.Lookup | None = None) -> int:
+    server = Server(proof_compiler=proof_compiler, workspace_lookup=workspace_lookup)
     try:
         while server.exit_code is None:
             raw = read_frame(input_stream)
