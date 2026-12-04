@@ -9,7 +9,7 @@ or a command for its options.
 | Command | Lane | Purpose |
 | --- | --- | --- |
 | `python tools/run.py validate` | host / guest | Run the static gate and behavioral suite sequentially with bounded worker concurrency |
-| `python tools/run.py validate --candidate` | host / guest | Validate a committed integration candidate and retain its [landing evidence](#validation-profiles) |
+| `python tools/run.py validate --candidate [--no-cache]` | host / guest | Validate a committed integration candidate and retain its [landing evidence](#validation-profiles) |
 | `python tools/run.py validate --full` | host + guest | Run the complete local development qualification profile with native prerequisites required |
 | `python tools/run.py validate --static` | host / guest | Run the portable static gate used in CI |
 | `python tools/run.py worktree` | host / guest | Provision, list, and verify isolated Git worktrees under `.worktrees/` ([fan-out contract](fanout.md#provisioning-worktrees)) |
@@ -23,7 +23,7 @@ or a command for its options.
 | `python tools/run.py dependencies` | host / guest | Audit the dependency inventory and optionally apply validated upgrades |
 | `python tools/run.py prepare python --path FILE` | host / guest | Order imports in the selected Python files under `tools/` with locked `ruff` |
 | `python tools/run.py prepare markdown --path FILE` | host / guest | Format the selected `.md` files with locked `rumdl` |
-| `python tools/run.py test` | host / guest | Run the `test_*.py` behavioral test suite |
+| `python tools/run.py test [--no-cache]` | host / guest | Run the `test_*.py` behavioral test suite, reusing verified unchanged [cached verdicts](#test-and-digest-caching) unless `--no-cache` is passed |
 | `python tools/run.py test --affected [--list]` | host / guest | Run or preview [local test selection](#affected-test-selection) against the last complete passing run |
 | `python tools/run.py test --only holdfast_hosted_recovery` | host / guest | Check [lost-commit-reply recovery](../docs/language/application-profile.md#cancellation-and-transactions) against a deterministic SQLite provider |
 | `python3 tools/run.py test --only holdfast_streaming_checksum --require-toolchain` | guest | Replay [streaming checksum laws and native controls](../docs/language/first-release.md#sequence-models-and-iteration) |
@@ -178,6 +178,28 @@ profile can replace it. Modules with untracked host or toolchain inputs run
 each time. A missing or unusable baseline selects the full profile, including
 when the shared inputs change or an extra `PYTHONPATH` is set. The preview gives
 the reason for each decision. Use the full test profile for validation.
+
+<a id="test-and-digest-caching"></a>
+
+### Test and digest caching
+
+Unfiltered `test` and `validate` runs reuse content-addressed passing verdicts
+under the native guest build root (or `out/test-verdict-cache/` in the primary
+checkout on Windows). Each passing module's cache entry binds the platform,
+runnable lanes, Python runtime, relevant environment variables, tracked and
+untracked repository manifests, its transitive top-level and runtime-lazy Python
+imports, all opened or hashed repository/external files, scanned directories,
+and allowlisted external tool fingerprints. Any module that writes inside the
+repository, launches an unallowlisted subprocess, opens non-loopback network
+connections, or runs under an extra `PYTHONPATH` fails closed and is never
+cached. Pass `--no-cache` to `test` or `validate` (or run `validate --full`) to
+execute every selected module fresh.
+
+File SHA-256 and Git blob+SHA-256 digests are also cached persistently across
+processes (`HOLDFAST_DIGEST_CACHE`, defaulting to `file-digest-cache/` under
+the native build root on Linux or `out/file-digest-cache/` on Windows). Every
+lookup re-stats the file and ignores entries within the racily-clean timestamp
+window, ensuring modified files are never served stale digests.
 
 To measure whether static Rocq tree-audit caching would agree with fresh runs
 without skipping any check, pass `--shadow-audit DIR` to

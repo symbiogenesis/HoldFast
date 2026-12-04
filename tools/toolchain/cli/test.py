@@ -25,7 +25,7 @@ from io import StringIO
 from pathlib import Path
 
 from tests.harness import Case, Lane
-from toolchain import corpus, env, hashing, proofenv, sharding, test_selection, timings
+from toolchain import corpus, env, hashing, proofenv, sharding, test_cache, test_selection, timings
 from toolchain.atomic import publish_report
 from toolchain.report import Reporter
 from toolchain.sharding import Shard
@@ -54,6 +54,7 @@ class ModuleReport(Reporter):
         self.worker_seconds = 0.0
         self.failure_messages: list[str] = []
         self.captured_lines: list[str] = []
+        self.provenance: test_cache.ModuleProvenance | None = None
 
 
 def _lanes() -> frozenset[Lane]:
@@ -263,21 +264,38 @@ def _run_cases(name: str, cases: list[Case] | str, slow: bool,
 
 def _run_module(name: str, slow: bool, lanes: frozenset[Lane], shard: Shard | None = None,
                 splits: frozenset[str] = frozenset(), *,
-                worker_shard: Shard | None = None) -> ModuleReport:
+                worker_shard: Shard | None = None,
+                record_provenance: bool = False,
+                repo_root: Path | None = None) -> ModuleReport:
     """Run a module (or its case shard for split modules) and retain output on failure."""
     split = name in splits
     started = time.perf_counter()
     output = StringIO()
+    holder: test_cache.ProvenanceHolder | None = None
     with redirect_stdout(output), redirect_stderr(output):
         case_shard = worker_shard if worker_shard is not None else (shard if split else None)
-        report = _run_cases(
-            name,
-            _load(name, None if shard is None else split),
-            slow,
-            lanes,
-            case_shard,
-            emit=worker_shard is None,
-        )
+        if record_provenance and repo_root is not None:
+            with test_cache.record_module_provenance(repo_root) as recorded:
+                holder = recorded
+                report = _run_cases(
+                    name,
+                    _load(name, None if shard is None else split),
+                    slow,
+                    lanes,
+                    case_shard,
+                    emit=worker_shard is None,
+                )
+        else:
+            report = _run_cases(
+                name,
+                _load(name, None if shard is None else split),
+                slow,
+                lanes,
+                case_shard,
+                emit=worker_shard is None,
+            )
+    if holder is not None:
+        report.provenance = holder.provenance
     if report.findings:
         lines = output.getvalue().splitlines()
         if worker_shard is None:
@@ -296,9 +314,20 @@ def _run_work_item(
     lanes: frozenset[Lane],
     shard: Shard | None,
     splits: frozenset[str],
+    record_provenance: bool = False,
+    repo_root: Path | None = None,
 ) -> ModuleReport:
     name, worker_shard = item
-    return _run_module(name, slow, lanes, shard, splits, worker_shard=worker_shard)
+    return _run_module(
+        name,
+        slow,
+        lanes,
+        shard,
+        splits,
+        worker_shard=worker_shard,
+        record_provenance=record_provenance,
+        repo_root=repo_root,
+    )
 
 
 def _merge_reports(name: str, parts: list[ModuleReport]) -> ModuleReport:
@@ -307,16 +336,21 @@ def _merge_reports(name: str, parts: list[ModuleReport]) -> ModuleReport:
     merged = ModuleReport()
     failures: list[str] = []
     seen_failures: set[str] = set()
+    provs: list[test_cache.ModuleProvenance] = []
     for part in parts:
         merged.cases += part.cases
         merged.skipped_slow += part.skipped_slow
         merged.skipped_lane += part.skipped_lane
+        if part.provenance is not None:
+            provs.append(part.provenance)
         for message in part.failure_messages:
             if message not in seen_failures:
                 seen_failures.add(message)
                 failures.append(message)
         merged.seconds = max(merged.seconds, part.seconds)
         merged.worker_seconds += part.worker_seconds
+    if len(provs) == len(parts):
+        merged.provenance = test_cache.merge_provenance(provs)
     merged.report(name, "failure(s):", failures, ok=f"{merged.cases} case(s)")
     if merged.skipped_slow or merged.skipped_lane:
         merged.line(f"       skipped: {merged.skipped_slow} slow case(s), "
@@ -330,7 +364,7 @@ def _merge_reports(name: str, parts: list[ModuleReport]) -> ModuleReport:
 def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         shard: Shard | None = None, record: Path | None = None,
         require_toolchain: bool = False, *, baseline_root: Path | None = None,
-        affected: bool = False, preview: bool = False) -> Reporter:
+        affected: bool = False, preview: bool = False, use_cache: bool = False) -> Reporter:
     """Run the suite and aggregate its verdicts. Optional record gets module counts and durations."""
     if jobs is not None and jobs < 1:
         raise ValueError("jobs must be positive")
@@ -340,6 +374,8 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         raise ValueError("affected selection requires an unfiltered checkout")
     if preview and not affected:
         raise ValueError("preview requires affected selection")
+    if use_cache and affected:
+        raise ValueError("verdict cache cannot be combined with --affected")
     rep = Reporter()
     rep.line("=== tests ===")
 
@@ -362,11 +398,14 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                  + "; every shard must pass")
         names = [name for name in names if name in splits or name in whole]
     timing_entries: list[timings.TimingEntry] = []
-    executed = skipped_slow = skipped_lane = 0
+    executed = cached_cases = cached_modules = skipped_slow = skipped_lane = 0
     snapshot: test_selection.Snapshot | None = None
     baseline: Path | None = None
     passed: set[str] = set()
     lanes: frozenset[Lane] = frozenset()
+    cache_dir: Path | None = None
+    cache_ctx: test_cache.ContextSnapshot | None = None
+    cached_hits: dict[str, test_cache.CachedVerdict] = {}
     if not names:
         rep.report("tests", "empty suite:",
                    ["nothing under tools/tests/ matches test_*.py"
@@ -399,6 +438,14 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                 for decision in decisions:
                     if not decision.run:
                         rep.line(f"       skip {decision.name}: {decision.reason}")
+            elif use_cache:
+                cache_dir = test_cache.cache_root(baseline_root)
+                cache_ctx = test_cache.capture_context(
+                    baseline_root, lanes, slow=slow, require_toolchain=require_toolchain,
+                )
+                if cache_dir is not None and cache_ctx is not None:
+                    cached_hits = test_cache.lookup_many(cache_dir, cache_ctx, names)
+    run_names = [name for name in names if name not in cached_hits]
     if names:
         max_default_jobs = 8 if sys.platform == "win32" else 12
         default_jobs = min(max_default_jobs, max(1, os.process_cpu_count() or 1))
@@ -410,61 +457,119 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             _load_timing_hints(timing_hints_path) or _load_timing_hints(primary_hints_path)
             if shard is None else {}
         )
-        work_entries: list[tuple[int, int, str, Shard | None]] = []
-        for module_index, name in enumerate(names):
-            raw = _module_source(name) if shard is None else sources[name]
-            heavy = _HEAVY_RE.search(raw) is not None
-            hint_seconds = timing_hints.get(name)
-            if hint_seconds is not None:
-                weight = max(1, round(hint_seconds * 1000))
-            elif timing_hints:
-                weight = max(10_000, len(raw) // 2) if heavy else max(100, len(raw) // 10)
-            else:
-                weight = len(raw) * (6 if heavy else 1)
-            fanout = (
-                _fanout_count(raw, len(names), worker_budget, heavy=heavy, hint_seconds=hint_seconds)
-                if shard is None else 1
-            )
-            if fanout > 1:
-                per_slice = max(1, weight // fanout)
-                work_entries.extend(
-                    (per_slice, module_index, name, Shard(slice_index, fanout))
-                    for slice_index in range(1, fanout + 1)
+        grouped: dict[str, list[ModuleReport]] = {name: [] for name in run_names}
+        if run_names:
+            work_entries: list[tuple[int, int, str, Shard | None]] = []
+            for module_index, name in enumerate(run_names):
+                raw = _module_source(name) if shard is None else sources[name]
+                heavy = _HEAVY_RE.search(raw) is not None
+                hint_seconds = timing_hints.get(name)
+                if hint_seconds is not None:
+                    weight = max(1, round(hint_seconds * 1000))
+                elif timing_hints:
+                    weight = max(10_000, len(raw) // 2) if heavy else max(100, len(raw) // 10)
+                else:
+                    weight = len(raw) * (6 if heavy else 1)
+                fanout = (
+                    _fanout_count(raw, len(run_names), worker_budget, heavy=heavy, hint_seconds=hint_seconds)
+                    if shard is None else 1
                 )
-            else:
-                work_entries.append((weight, module_index, name, None))
-        sources.clear()
-        scheduled_order = sorted(
-            range(len(work_entries)),
-            key=lambda idx: (-work_entries[idx][0], work_entries[idx][1]),
-        )
-        scheduled_items = [(work_entries[idx][2], work_entries[idx][3]) for idx in scheduled_order]
-        workers = min(worker_budget, len(scheduled_items))
-        previous_workers = os.environ.get(hashing.TEST_WORKERS_ENV)
-        os.environ[hashing.TEST_WORKERS_ENV] = str(workers)
-        try:
-            # Use spawn on all platforms so workers never inherit live threads or module patches.
-            with ProcessPoolExecutor(max_workers=workers,
-                                     mp_context=multiprocessing.get_context("spawn")) as pool:
-                mapped = list(pool.map(partial(_run_work_item, slow=slow, lanes=lanes,
-                                               shard=shard, splits=splits), scheduled_items))
-        finally:
-            if previous_workers is None:
-                os.environ.pop(hashing.TEST_WORKERS_ENV, None)
-            else:
-                os.environ[hashing.TEST_WORKERS_ENV] = previous_workers
-        grouped: dict[str, list[ModuleReport]] = {name: [] for name in names}
-        restored: list[ModuleReport | None] = [None] * len(work_entries)
-        for sched_pos, part in zip(scheduled_order, mapped, strict=True):
-            restored[sched_pos] = part
-        for entry, maybe_part in zip(work_entries, restored, strict=True):
-            assert maybe_part is not None  # noqa: S101
-            grouped[entry[2]].append(maybe_part)
+                if fanout > 1:
+                    per_slice = max(1, weight // fanout)
+                    work_entries.extend(
+                        (per_slice, module_index, name, Shard(slice_index, fanout))
+                        for slice_index in range(1, fanout + 1)
+                    )
+                else:
+                    work_entries.append((weight, module_index, name, None))
+            sources.clear()
+            scheduled_order = sorted(
+                range(len(work_entries)),
+                key=lambda idx: (-work_entries[idx][0], work_entries[idx][1]),
+            )
+            scheduled_items = [(work_entries[idx][2], work_entries[idx][3]) for idx in scheduled_order]
+            workers = min(worker_budget, len(scheduled_items))
+            previous_workers = os.environ.get(hashing.TEST_WORKERS_ENV)
+            previous_digest_cache = os.environ.get(hashing.DIGEST_CACHE_ENV)
+            digest_cache_path = (
+                hashing.persistent_cache_path(primary_root or baseline_root)
+                if previous_digest_cache is None and baseline_root is not None
+                else None
+            )
+            if digest_cache_path is not None:
+                os.environ[hashing.DIGEST_CACHE_ENV] = str(digest_cache_path)
+            hashing.flush_persistent_cache()
+            os.environ[hashing.TEST_WORKERS_ENV] = str(workers)
+            try:
+                # Use spawn on all platforms so workers never inherit live threads or module patches.
+                with ProcessPoolExecutor(max_workers=workers,
+                                         mp_context=multiprocessing.get_context("spawn")) as pool:
+                    mapped = list(pool.map(partial(
+                        _run_work_item,
+                        slow=slow,
+                        lanes=lanes,
+                        shard=shard,
+                        splits=splits,
+                        record_provenance=cache_ctx is not None,
+                        repo_root=cache_ctx.root if cache_ctx is not None else None,
+                    ), scheduled_items))
+            finally:
+                if previous_workers is None:
+                    os.environ.pop(hashing.TEST_WORKERS_ENV, None)
+                else:
+                    os.environ[hashing.TEST_WORKERS_ENV] = previous_workers
+                if digest_cache_path is not None:
+                    os.environ.pop(hashing.DIGEST_CACHE_ENV, None)
+            restored: list[ModuleReport | None] = [None] * len(work_entries)
+            for sched_pos, part in zip(scheduled_order, mapped, strict=True):
+                restored[sched_pos] = part
+            for entry, maybe_part in zip(work_entries, restored, strict=True):
+                assert maybe_part is not None  # noqa: S101
+                grouped[entry[2]].append(maybe_part)
+        else:
+            sources.clear()
         measured_modules: dict[str, float] = {}
+        to_store: dict[str, tuple[int, int, int, float, test_cache.ModuleProvenance]] = {}
         for name in names:
+            if name in cached_hits:
+                hit = cached_hits[name]
+                rep.line(f"ok {name}: {hit.cases} case(s) (cached)")
+                if hit.skipped_slow or hit.skipped_lane:
+                    rep.line(f"       skipped: {hit.skipped_slow} slow case(s), "
+                             f"{hit.skipped_lane} case(s) for unavailable lanes")
+                cached_cases += hit.cases
+                cached_modules += 1
+                skipped_slow += hit.skipped_slow
+                skipped_lane += hit.skipped_lane
+                measured_modules[name] = round(hit.worker_seconds, 3)
+                timing_entries.append({
+                    "kind": "module",
+                    "name": name,
+                    "cases": hit.cases,
+                    "skipped_slow": hit.skipped_slow,
+                    "skipped_lane": hit.skipped_lane,
+                    "share": str(shard) if name in splits else None,
+                    "cached": True,
+                    "seconds": 0.0,
+                })
+                if hit.cases and not hit.skipped_lane:
+                    passed.add(name)
+                continue
             part = _merge_reports(name, grouped[name])
             if part.cases and not part.findings and not part.skipped_lane:
                 passed.add(name)
+            if (
+                not part.findings
+                and part.provenance is not None
+                and not part.provenance.uncacheable_reasons
+            ):
+                to_store[name] = (
+                    part.cases,
+                    part.skipped_slow,
+                    part.skipped_lane,
+                    part.worker_seconds,
+                    part.provenance,
+                )
             rep.out.extend(part.out)
             rep.findings += part.findings
             executed += part.cases
@@ -476,6 +581,14 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                           "skipped_lane": part.skipped_lane,
                           "share": str(shard) if name in splits else None,
                           "seconds": round(part.seconds, 3)})
+        if cache_dir is not None and cache_ctx is not None and to_store and baseline_root is not None:
+            if test_cache.capture_context(
+                baseline_root, lanes, slow=slow, require_toolchain=require_toolchain,
+            ) == cache_ctx:
+                test_cache.store_many(cache_dir, cache_ctx, to_store)
+            else:
+                rep.line("       test-verdict cache not updated: tracked inputs changed during run")
+        hashing.flush_persistent_cache()
         if not affected and not rep.findings and only is None and shard is None:
             _save_timing_hints(timing_hints_path, measured_modules)
             if primary_hints_path is not None and primary_hints_path != timing_hints_path:
@@ -489,8 +602,12 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                 test_selection.save(baseline, snapshot, passed)
             except OSError as error:
                 rep.line(f"       affected-test baseline not saved: {error}")
-    rep.line(f"{executed} case(s) run; {skipped_slow} slow case(s) skipped; "
-             f"{skipped_lane} case(s) skipped for unavailable lanes.")
+    if cached_modules:
+        rep.line(f"{executed} case(s) run; {cached_cases} case(s) cached across {cached_modules} module(s); "
+                 f"{skipped_slow} slow case(s) skipped; {skipped_lane} case(s) skipped for unavailable lanes.")
+    else:
+        rep.line(f"{executed} case(s) run; {skipped_slow} slow case(s) skipped; "
+                 f"{skipped_lane} case(s) skipped for unavailable lanes.")
 
     if rep.findings:
         rep.line(f"{rep.findings} finding(s).")
@@ -516,6 +633,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="include the cases marked slow")
     parser.add_argument("--require-toolchain", action="store_true",
                         help="fail unless the native toolchain lane is available")
+    parser.add_argument("--no-cache", action="store_true",
+                        help="run every selected module fresh without reusing cached passing verdicts")
     parser.add_argument("--jobs", type=int,
                         help="worker processes (default: available CPUs capped at 8 on Windows, 12 on Linux)")
     args = parser.parse_args(argv)
@@ -529,6 +648,7 @@ def main(argv: list[str] | None = None) -> int:
     report = run(only=args.only, slow=args.slow, jobs=args.jobs, shard=args.shard,
                  record=None if args.preview else timings.take_output_path(), require_toolchain=args.require_toolchain,
                  baseline_root=corpus.find_root() if args.only is None and args.shard is None else None,
-                 affected=args.affected, preview=args.preview)
+                 affected=args.affected, preview=args.preview,
+                 use_cache=not args.no_cache and args.only is None and args.shard is None and not args.affected)
     print("\n".join(report.out))
     return 1 if report.findings else 0
