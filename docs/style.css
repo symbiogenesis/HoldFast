@@ -1504,20 +1504,17 @@ kbd {
     transition: border-color 0.16s var(--ease-out), color 0.16s var(--ease-out), background 0.16s var(--ease-out);
 }
 
-.tour-card[open] .expand-pill,
-.ref-disclosure[open] .expand-pill {
+.tour-card[open] .expand-pill {
     border-color: #556a96;
     background: #202c45;
     color: #e4ecff;
 }
 
-.tour-card[open] .expand-pill .caret-svg,
-.ref-disclosure[open] .expand-pill .caret-svg {
+.tour-card[open] .expand-pill .caret-svg {
     transform: rotate(180deg);
 }
 
-.tour-card[open] > *:not(summary),
-.ref-disclosure[open] > *:not(summary) {
+.tour-card[open] > *:not(summary) {
     animation: panelReveal 0.22s var(--ease-out);
 }
 
@@ -1526,51 +1523,6 @@ kbd {
     color: var(--muted);
     font-size: 12.5px;
     line-height: 1.62;
-}
-
-/* Reference Disclosure */
-.ref-disclosure {
-    background: linear-gradient(180deg, rgba(21, 29, 44, 0.92), rgba(16, 22, 34, 0.92));
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    padding: 18px 22px;
-    transition: border-color 0.18s var(--ease-out);
-}
-
-.ref-disclosure:hover {
-    border-color: #3a4c6e;
-}
-
-.ref-disclosure-summary {
-    list-style: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 12px;
-}
-
-.ref-disclosure-summary::-webkit-details-marker {
-    display: none;
-}
-
-.ref-summary-head {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-
-.ref-disclosure-summary h2 {
-    margin: 0;
-    font-size: 18px;
-    font-weight: 600;
-    color: #f0f4ff;
-}
-
-.ref-disclosure-body {
-    margin-top: 16px;
-    padding-top: 16px;
-    border-top: 1px solid #263147;
 }
 
 .check-modes {
@@ -1626,10 +1578,6 @@ kbd {
     color: #dbe5f8;
 }
 
-.spec-col .spec-pills a {
-    font-size: 0.875rem;
-}
-
 .spec-pills {
     display: flex;
     flex-wrap: wrap;
@@ -1642,7 +1590,7 @@ kbd {
     color: #c0cde6;
     border-radius: 7px;
     padding: 7px 11px;
-    font-size: 12px;
+    font-size: 0.875rem;
     text-decoration: none;
     transition: border-color 0.16s var(--ease-out), color 0.16s var(--ease-out), background 0.16s var(--ease-out), transform 0.16s var(--ease-out);
 }

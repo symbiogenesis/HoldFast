@@ -8475,15 +8475,6 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       }
     });
   });
-  document.querySelectorAll("[data-expand-target]").forEach((link) => {
-    link.addEventListener("click", () => {
-      const targetId = link.getAttribute("data-expand-target");
-      const target = targetId ? $(targetId) : null;
-      if (target && "open" in target) {
-        target.open = true;
-      }
-    });
-  });
   for (const menu of [$("nav-more"), $("source-advanced-menu")]) {
     if (!menu) continue;
     document.addEventListener("click", (event) => {
@@ -8547,22 +8538,17 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
 
   if (typeof window !== "undefined" && typeof window.IntersectionObserver === "function") {
     const navLinks = [...document.querySelectorAll(".topbar-nav a.nav-item")];
-    const navIds = new Set(
-      navLinks
-        .map((link) => link.getAttribute?.("href")?.slice(1))
-        .filter(Boolean)
+    const sectionsByLink = new Map(
+      navLinks.map((link) => [link, $(link.hash.slice(1))?.closest("main > section[id]")])
     );
-    const spySections = [...document.querySelectorAll("main > section[id]")].filter((section) =>
-      navIds.has(section.id)
-    );
-    if (spySections.length) {
+    const spySections = new Set([...sectionsByLink.values()].filter(Boolean));
+    if (spySections.size) {
       const spyObserver = new window.IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
             if (!entry.isIntersecting) continue;
-            const targetHref = `#${entry.target.id}`;
             navLinks.forEach((link) => {
-              link.classList?.toggle("active", link.getAttribute?.("href") === targetHref);
+              link.classList?.toggle("active", sectionsByLink.get(link) === entry.target);
             });
           }
         },
