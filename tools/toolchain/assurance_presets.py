@@ -1145,7 +1145,7 @@ def evaluate_package_assurance(
             sites: set[Site] = set()
             for selector in item.declarations:
                 matches = selectors.get(pkg_name, {}).get(selector)
-                if matches:
+                if matches is not None:
                     sites.update(matches)
                 else:
                     violations.append(f"assumption '{item.name}' in '{pkg_name}' names unknown declaration '{selector}'")
