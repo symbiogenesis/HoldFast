@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List NArith.NArith Lia.
+From Stdlib Require Import Strings.Ascii Strings.String Arith.PeanoNat Bool.Bool Lists.List NArith.NArith Lia.
 Require Import packet_span_layout.
 Import ListNotations.
 Open Scope nat_scope.
@@ -901,5 +901,135 @@ Theorem authored_returned_view_case_controls :
   observe (disjoint_packet_case 9 6 [86; 2; 106; 1; 120; 75]) =
     [None; None; None; None; None].
 Proof. repeat split; reflexivity. Qed.
+
+(* Independent byte reader for the four [validator predicates](../../examples/first_slice.hf).
+   Limit atoms and postfix forms to the vocabulary of these guards. *)
+Module GuardSyntax.
+
+Local Open Scope string_scope.
+Local Open Scope nat_scope.
+
+Inductive expr :=
+| NameRef (name : string)
+| Literal (value : nat)
+| Member (receiver : expr) (name : string)
+| Call (callee argument : expr)
+| Negate (arg : expr)
+| Binary (op : string) (lhs rhs : expr).
+
+Definition word_char (c : ascii) : bool :=
+  let n := nat_of_ascii c in
+  (48 <=? n) && (n <=? 57) || (65 <=? n) && (n <=? 90) ||
+  (97 <=? n) && (n <=? 122) || (n =? 95).
+
+Definition flush (word : list ascii) (tail : list string) : list string :=
+  match word with [] => tail | _ => string_of_list_ascii (rev word) :: tail end.
+
+Fixpoint tokens (bytes : list ascii) (word : list ascii) : list string :=
+  match bytes with
+  | [] => flush word []
+  | c :: rest =>
+    if word_char c then tokens rest (c :: word) else
+    flush word
+      (match nat_of_ascii c, rest with
+       | 9, _ | 10, _ | 13, _ | 32, _ => tokens rest []
+       | 33, "="%char :: tail => "!=" :: tokens tail []
+       | 124, "|"%char :: tail => "||" :: tokens tail []
+       | _, _ => String c EmptyString :: tokens rest []
+       end)
+  end.
+
+Definition digit (c : ascii) : option nat :=
+  let n := nat_of_ascii c in
+  if (48 <=? n) && (n <=? 57) then Some (n - 48) else
+  if (65 <=? n) && (n <=? 70) then Some (10 + n - 65) else
+  if (97 <=? n) && (n <=? 102) then Some (10 + n - 97) else None.
+
+Fixpoint digits (base total : nat) (s : string) : option nat :=
+  match s with
+  | EmptyString => Some total
+  | String c rest =>
+    match digit c with
+    | Some n => if n <? base then digits base (total * base + n) rest else None
+    | None => None
+    end
+  end.
+
+Definition atom (word : string) : option expr :=
+  match word with
+  | "dst" | "pkt" | "magic" | "flags" | "payloadLen" | "actualChecksum" | "expectedChecksum" =>
+    Some (NameRef word)
+  | EmptyString | "0x" => None
+  | String "0"%char (String "x"%char rest) => option_map Literal (digits 16 0 rest)
+  | _ => option_map Literal (digits 10 0 word)
+  end.
+
+Definition postfix (base : expr) (ts : list string) : option (expr * list string) :=
+  match ts with
+  | "." :: "Length" :: rest => Some (Member base "Length", rest)
+  | "." :: "Disjoint" :: "(" :: arg :: ")" :: rest =>
+    match atom arg with
+    | Some (NameRef name) => Some (Call (Member base "Disjoint") (NameRef name), rest)
+    | _ => None
+    end
+  | _ => Some (base, ts)
+  end.
+
+Definition precedence (op : string) : option nat :=
+  match op with "||" => Some 1 | "<" | ">" | "!=" => Some 2 | "+" => Some 3 | _ => None end.
+
+Fixpoint expression (fuel min_prec : nat) (ts : list string) {struct fuel}
+    : option (expr * list string) :=
+  match fuel, ts with
+  | S available, first :: rest =>
+    let primary :=
+      match first with
+      | "!" => match expression available 4 rest with
+               | Some (arg, tail) => Some (Negate arg, tail) | None => None end
+      | "(" => match expression available 0 rest with
+               | Some (arg, ")" :: tail) => Some (arg, tail) | _ => None end
+      | _ => match atom first with Some arg => postfix arg rest | None => None end
+      end in
+    let fix infix (steps : nat) (lhs : expr) (remaining : list string) :=
+      match remaining with
+      | [] => Some (lhs, [])
+      | op :: rhs_tokens =>
+        match precedence op with
+        | None => Some (lhs, remaining)
+        | Some p =>
+          if p <? min_prec then Some (lhs, remaining) else
+          match steps with
+          | 0 => None
+          | S n =>
+            match expression available (S p) rhs_tokens with
+            | Some (rhs, tail) => infix n (Binary op lhs rhs) tail
+            | None => None
+            end
+          end
+        end
+      end in
+    match primary with Some (arg, tail) => infix available arg tail | None => None end
+  | _, _ => None
+  end.
+
+(* Both source intervals beside the condition are part of the checked header.
+   A shortened condition cannot leave tokens behind before the block. *)
+Definition header (origin start stop limit : N) (bytes : list nat) : option expr :=
+  if (origin <? start)%N && (start <? stop)%N && (stop <? limit)%N &&
+     N.eqb (limit - origin) (N.of_nat (List.length bytes)) then
+  let chars := map ascii_of_nat bytes in
+  let prefix := tokens (firstn (N.to_nat (start - origin)) chars) [] in
+  let predicate := tokens (firstn (N.to_nat (stop - start)) (skipn (N.to_nat (start - origin)) chars)) [] in
+  let suffix := tokens (skipn (N.to_nat (stop - origin)) chars) [] in
+  match prefix, suffix with
+  | ["if"; "("], [")"] =>
+    match expression (S (List.length predicate)) 0 predicate with
+    | Some (parsed, []) => Some parsed
+    | _ => None
+    end
+  | _, _ => None
+  end else None.
+
+End GuardSyntax.
 
 End PacketAuthoredCore.
