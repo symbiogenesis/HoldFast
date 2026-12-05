@@ -441,7 +441,7 @@ def create_many(
     lanes: Sequence[str],
     base: str,
 ) -> list[dict[str, str | bool | None]]:
-    """Create multiple fresh lanes atomically pre-validated against one base commit."""
+    """Check every requested path and branch before creating the worktrees at one base commit."""
     return _create_lanes(root, [(lane, None) for lane in lanes], base)
 
 

@@ -125,12 +125,14 @@ or a command for its options.
 | `python tools/run.py holdfast-parser packet-protected-entry --ccomp FILE` | guest | Retain three bounded Sail runs through the [development packet entry](../docs/language/first-release.md#foreign-entry) using the selected contained compiler and model configuration |
 | `python tools/run.py holdfast-parser packet-example HEX` | guest | Execute the [packet walkthrough](../docs/tooling/packet-walkthrough.md) on up to eight input bytes using the lowered C and a local C11 compiler |
 
-Repeat `prepare --path` for multiple files. Add `--check` for a read-only verdict.
+Pass `--path` once per file to `prepare python` or `prepare markdown`.
+Add `--check` to report differences without rewriting the files.
 
 Tests report runs and skips separately. They skip other lanes and missing
-toolchains, and include slow cases with `test --slow`. Workers follow available
-CPUs, capped at eight. Run `python3 tools/run.py test` inside WSL for guest
-and kernel cases.
+toolchains, and include slow cases with `test --slow`. The default worker count
+uses the CPUs available to the process, up to eight on Windows and twelve on
+Linux (one worker if the CPU count is unknown). Set `--jobs N` to override it.
+Run `python3 tools/run.py test` inside WSL for guest and kernel cases.
 
 The playground behavior tests need Node.js 22 on PATH. On Windows they also
 accept Node on the WSL PATH. The source-map, Boolean web-output and syntax-asset
@@ -457,10 +459,11 @@ paragraph. [Pages source and discovery](../docs/tooling/playground.md#language-g
 
 `validate` runs `gate` and `test` sequentially to avoid competition for editor
 worker deadlines. The gate shares one document index across repository and
-Markdown checks. Test workers default to eight on Windows and available CPUs
-capped at eight on Linux, with eight as fallback. Override with positive `--jobs N`. Logs go
-under `out/validation/`. Failure or timeout stops the profile and prints the log
-path and a bounded tail.
+Markdown checks. Validation uses the CPUs available to the process, up to eight
+test workers on Windows and twelve on Linux. If the CPU count is unknown,
+validation requests eight workers. Override this with a positive `--jobs N`.
+Logs go under `out/validation/`. A failure or timeout stops the profile and
+prints the log path and the end of the log.
 
 Use `validate --candidate` when landing a change. The runner checks the clean
 checkout and tracked bytes against the commit before and after the selected
@@ -476,12 +479,12 @@ Each additional command uses the runner's normal platform dispatch. Put paths
 containing spaces in double quotes inside the command and use forward slashes.
 The primary checkout retains the logs and a passing `candidate.json` naming
 the commit, profile, platform, commands and elapsed times under
-`out/validation/`. Fast-forward local `main` to the printed commit after all
-required environments pass. A new integration commit receives its own run.
-When using the [fan-out workflow](fanout.md), `python tools/run.py fanout complete`
-and `fanout finish` integrate worker lanes directly onto local `main`, run
-`check --fix` and `validate --candidate` on the settled commit, and retire
-batch-owned worktrees and branches only after validation succeeds.
+`out/validation/`. In the [fan-out workflow](fanout.md), `fanout complete` and
+`fanout finish` merge worker lanes directly into local `main`, run `check --fix`
+and validate the settled commit before retiring batch-owned worktrees and
+branches. If you validate manually in a separate integration worktree,
+fast-forward local `main` to that commit once every required environment passes.
+A new integration commit needs its own validation.
 [Worktree and promotion rules](../AGENTS.md#git-workflow-and-worktrees)
 
 `validate --full` checks the [native prerequisites](#native-tooling) first. It adds slow tests,

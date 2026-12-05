@@ -884,6 +884,9 @@ for (const [key, example] of Object.entries(mod.EXAMPLES)) {
   };
 }
 
+const bareLocalDiagnostic = "local declaration needs a binding keyword before its type. " +
+  "Write 'let T x = e;' for an immutable local. " +
+  "The wider HoldFast surface also accepts 'var T x = e;' for a mutable local";
 const bareLocalPureSource = [
   "module BareLocalPure;",
   "",
@@ -895,11 +898,7 @@ const bareLocalPureSource = [
   "",
 ].join("\n");
 const bareLocalPureCompile = await mod.browserApi("/api/compile", { source: bareLocalPureSource });
-if (
-  bareLocalPureCompile.ok ||
-  bareLocalPureCompile.error?.message !==
-    "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')"
-) {
+if (bareLocalPureCompile.ok || bareLocalPureCompile.error?.message !== bareLocalDiagnostic) {
   throw new Error(`Expected pure bare local to be refused under Q25ah: ${JSON.stringify(bareLocalPureCompile)}`);
 }
 const bareLocalPureAuthoring = await mod.browserApi("/api/authoring", { source: bareLocalPureSource });
@@ -923,11 +922,7 @@ const bareLocalMath = await mod.browserApi("/api/compile", {
     "}",
   ].join("\n"),
 });
-if (
-  bareLocalMath.ok ||
-  bareLocalMath.error?.message !==
-    "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')"
-) {
+if (bareLocalMath.ok || bareLocalMath.error?.message !== bareLocalDiagnostic) {
   throw new Error(`Expected mathematical bare local to be refused under Q25ah: ${JSON.stringify(bareLocalMath)}`);
 }
 

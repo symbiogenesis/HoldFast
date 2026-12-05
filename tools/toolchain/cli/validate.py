@@ -170,7 +170,9 @@ def run(root: Path, steps: tuple[Step, ...], profile: str, *, candidate: bool = 
         publish_report(directory / "candidate.json", {
             "commit": revision, "platform": sys.platform, "profile": profile, "steps": completed,
         })
-        print(f"From local main, promote the validated commit with git merge --ff-only {revision}", flush=True)
+        print(f"Validated commit {revision}", flush=True)
+        if root.resolve() != log_root.resolve():
+            print(f"For manual promotion, run git merge --ff-only {revision} on local main.", flush=True)
     print(f"All {len(steps)} steps passed for the {profile} profile; logs: {directory}")
     return 0
 

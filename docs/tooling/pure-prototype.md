@@ -20,22 +20,36 @@ UTF-8 source accepts `//` comments and ASCII identifiers matching
 unsupported features. Decimals match `[0-9](?:_?[0-9])*` and allow leading zeros.
 Parsed syntax keeps spelling and positions. Emission normalizes separators and
 leading zeros. Each file has one named module with at least one function or
-constant. Resolve declarations in source order. Calls can target earlier
-functions only.
+constant. The compiler resolves declarations in source order, so a call to
+another function in the module must follow that function's declaration.
 
 ```holdfast-check
 module Example;
+
 public const Nat Twice(Nat x) => x + x;
+
 public const Nat Limit = Twice(x: 8);
-public Nat Scale(const Nat factor, Nat value) {
-  const Nat multiplier = Twice(factor);
-  return multiplier * value;
+
+public Nat Scale(const Nat factor, Nat value)
+{
+    const Nat multiplier = Twice(factor);
+    return multiplier * value;
 }
+
 public Nat Runtime(Nat value) => Scale(factor: Limit, value: value);
-public Nat Select(bool flag, Nat x) {
-  const Nat fallback = Twice(x: 0);
-  let result = Twice(x: x);
-  if (flag) { return result; } else { return fallback; }
+
+public Nat Select(bool flag, Nat x)
+{
+    const Nat fallback = Twice(x: 0);
+    let result = Twice(x: x);
+    if (flag)
+    {
+        return result;
+    }
+    else
+    {
+        return fallback;
+    }
 }
 ```
 
@@ -68,9 +82,10 @@ argument  := (name ':')? expression
 
 Arithmetic and ordering take naturals; equality and inequality take two operands
 of the same type. Negation, conjunction and disjunction take booleans.
-A condition is Boolean and every reachable branch returns the declared
-function result type. An expression body checks exactly like a single return;
-its expression is evaluated once. Nonempty parameter and argument lists allow
+A condition must be Boolean. The compiler checks both branches of a definition
+against the declared return type, even when the condition is a literal.
+An expression body checks like a single return and evaluates its expression
+once. Nonempty parameter and argument lists allow
 a trailing comma. A block ends with a return or returning conditional. Calls
 must match the declared arity and argument types. A positional prefix may be
 followed by a labeled suffix. Each label must name the next declared parameter. Reordered,
@@ -249,10 +264,11 @@ From the repository root on Windows (use `python3` on Linux):
 
 ```console
 python tools/run.py holdfast check examples/pure.hf
-python tools/run.py holdfast emit examples/pure.hf --output out/Pure.v
+python tools/run.py holdfast emit examples/pure.hf
 ```
 
-Create the output directory first, or omit `--output` to print definitions.
+The second command prints the Gallina definitions. To save them, add
+`--output out/Pure.v` after creating the `out` directory.
 The [example](../../examples/pure.hf) defines a cube and a Boolean selection.
 `Choose(true, 1)` evaluates to `true` and `Choose(true, 2)` to `false`. The
 emitted `HoldFast_Oracle` module contains `f_Cube`, `c_Base` and `f_Choose`. The

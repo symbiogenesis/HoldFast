@@ -1051,7 +1051,8 @@ Proof.
   - inversion Hev; subst; exact Hbd.
 Qed.
 
-(* Theorem 4: Bounded loops always terminate within explicit fuel bound. *)
+(* If the body returns a result within body_fuel from every state, the
+   bounded loop returns a result within the fuel calculated below. *)
 Theorem stage0_loop_bounded_terminates : forall env bound cond body st body_fuel,
   (forall st0, exists r0, eval_stage0 body_fuel env body st0 = Some r0) ->
   exists res,

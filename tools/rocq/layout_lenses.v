@@ -112,7 +112,6 @@ Proof.
   destruct (in_range idx r); reflexivity.
 Qed.
 
-(* Zero-axiom clean inductive round-trip over arbitrary nat values *)
 Lemma mod_two_mul_step : forall q m,
   m <> 0 ->
   (if Nat.odd q then 1 else 0) + 2 * (Nat.div q 2 mod m) = q mod (2 * m).
@@ -173,6 +172,7 @@ Proof.
     apply mod_two_mul_step. apply pow2_nonzero.
 Qed.
 
+(* Reading the field after writing v recovers the low br_width r bits of v. *)
 Theorem get_set_same : forall r v mem,
   get_bits r (set_bits r v mem) = v mod (Nat.pow 2 (br_width r)).
 Proof.

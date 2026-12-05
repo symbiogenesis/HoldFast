@@ -408,9 +408,8 @@ def _pure_unsupported_message(word: str) -> str:
     }
     if word == "var":
         return (
-            "'var' declares a mutable binding; let and unmarked type-first bindings are "
-            "immutable. Local reassignment requires the wider HoldFast surface; the pure "
-            "prototype does not support mutation"
+            "'var' declares a mutable binding and requires the wider HoldFast surface. "
+            "Use 'let' for an immutable local in the pure prototype"
         )
     if word in modes:
         return (
@@ -869,7 +868,9 @@ class IndependentPureAstOracle:
                 "syntax",
                 ann.line,
                 ann.column,
-                "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')",
+                "local declaration needs a binding keyword before its type. "
+                "Write 'let T x = e;' for an immutable local. "
+                "The wider HoldFast surface also accepts 'var T x = e;' for a mutable local",
             )
         if cur.terminal == "IDENT":
             bname = self._expect("IDENT")

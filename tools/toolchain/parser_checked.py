@@ -366,7 +366,7 @@ binding:
       bind value (fun _ =>
       let _ := binding_name in
       Refused "syntax" (node_start type_node)
-        "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')")) }
+        "local declaration needs a binding keyword before its type. Write 'let T x = e;' for an immutable local. The wider HoldFast surface also accepts 'var T x = e;' for a mutable local")) }
 | binding_name=@ @ value=@ s=@
     { bind value (fun value_node =>
       make_node "reassignment" (loc_start binding_name) (snd s)
@@ -644,7 +644,7 @@ Proof. lazy; reflexivity. Qed.
 Theorem holdfast_file_bare_local_refused :
   parse_tokens 6%nat sample_BareLocal_tokens (49, 49) =
   Some (Refused "syntax" 27
-    "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')").
+    "local declaration needs a binding keyword before its type. Write 'let T x = e;' for an immutable local. The wider HoldFast surface also accepts 'var T x = e;' for a mutable local").
 Proof. lazy; reflexivity. Qed.
 
 Theorem holdfast_file_empty_module_rejected :
