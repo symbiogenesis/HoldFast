@@ -2022,7 +2022,7 @@ class _Elaborator(
 
     def _check_inferred_self_call(self, arguments: list[Node], terms: list[_Term], site: Node | None) -> None:
         if self.in_effects_block:
-            raise self.fail("unsupported", "a recursive call inside an effects block needs explicit effects", site)
+            raise self.fail("unsupported", "a recursive call inside an effect block needs explicit effects", site)
         for formal, argument, actual in zip(self.current_rec_params, arguments, terms, strict=False):
             ident = cast("int", formal.value)
             domain = self.whnf(self.types[ident])
@@ -2104,7 +2104,7 @@ class _Elaborator(
             elif self.current_rec_effects is not None and bound is not None:
                 self._check_declared_self_call(self.current_rec_effects, arguments, terms, bound, site)
             elif self.in_effects_block:
-                raise self.fail("unsupported", "a recursive call inside an effects block needs explicit effects", site)
+                raise self.fail("unsupported", "a recursive call inside an effect block needs explicit effects", site)
             return
         if collecting is None and bound is None:
             return

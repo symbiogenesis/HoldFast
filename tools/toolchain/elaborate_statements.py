@@ -2045,7 +2045,7 @@ class _StatementsMixin:
             target = min(self._effect_call_name(item) for item in extra)
             raise self.fail(
                 "type",
-                f"effects block cannot widen enclosing effects calls('{target}')",
+                f"effect block cannot widen the enclosing call bound with calls('{target}')",
                 statement,
             )
         prev_active_calls = self.active_effect_calls
@@ -2073,7 +2073,7 @@ class _StatementsMixin:
             if violated := block_writes & parsed.forbid_writes:
                 raise self.fail(
                     "type",
-                    f"effects block mutates '{min(violated)}' forbidden by !writes(...)",
+                    f"effect block mutates '{min(violated)}' forbidden by !writes(...)",
                     statement,
                 )
             read_candidates = set(extended) - self.uninitialized_out_params
@@ -2082,7 +2082,7 @@ class _StatementsMixin:
             if violated := block_reads & parsed.forbid_reads:
                 raise self.fail(
                     "type",
-                    f"effects block reads '{min(violated)}' forbidden by !reads(...)",
+                    f"effect block reads '{min(violated)}' forbidden by !reads(...)",
                     statement,
                 )
             if parsed.has_positive:
@@ -2100,13 +2100,13 @@ class _StatementsMixin:
                 if missing := (block_writes & tracked_write) - parsed.writes:
                     raise self.fail(
                         "type",
-                        f"effects block mutates '{min(missing)}' not declared in writes(...)",
+                        f"effect block mutates '{min(missing)}' not declared in writes(...)",
                         statement,
                     )
                 if missing := (block_reads & tracked_read) - parsed.reads - parsed.writes:
                     raise self.fail(
                         "type",
-                        f"effects block reads '{min(missing)}' not declared in reads(...) or writes(...)",
+                        f"effect block reads '{min(missing)}' not declared in reads(...) or writes(...)",
                         statement,
                     )
 

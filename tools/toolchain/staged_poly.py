@@ -41,7 +41,7 @@ class StagedOp:
 
 @dataclass(frozen=True)
 class StagedTemplate:
-    """Generic function template parameterized by compile-time `mode` and `effects` variables."""
+    """Generic function template parameterized by compile-time `mode` and `effect` variables."""
 
     name: str
     mode_param: str

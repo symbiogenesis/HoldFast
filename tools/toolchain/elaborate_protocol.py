@@ -758,10 +758,10 @@ class _SurfaceSyntaxDecoder:
         elif kind == "effects_block":
             values = node["values"]
             if not isinstance(values, list) or not values:
-                raise self.error("protocol", "effects block requires a non-empty list", node)
+                raise self.error("protocol", "effect block requires a non-empty list", node)
             if not isinstance(node["body"], dict) or node["body"].get("kind") != "block":
-                raise self.error("protocol", "effects block requires a block body", node)
-            cursor = self._token(node, cursor, b"effects")
+                raise self.error("protocol", "effect block requires a block body", node)
+            cursor = self._token(node, cursor, b"effect")
             cursor = self._token(node, cursor, b"(")
             for index, value in enumerate(values):
                 if index:
@@ -775,7 +775,7 @@ class _SurfaceSyntaxDecoder:
                 raise self.error("protocol", "declaration modifiers must be a name list", node)
             for modifier in modifiers:
                 cursor = self._token(node, cursor, cast("str", modifier).encode())
-            cursor = self._token(node, cursor, b"effects")
+            cursor = self._token(node, cursor, b"effect")
             cursor = self._child(node, span, cursor, node["name"])
             cursor = self._token(node, cursor, b"=")
             cursor = self._child(node, span, cursor, node["value"])
