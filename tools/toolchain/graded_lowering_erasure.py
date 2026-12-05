@@ -20,6 +20,7 @@ from toolchain import (
     HoldFastError,
     elaborate,
     first_slice,
+    graded_fold_source,
     graded_source,
     parser,
     rocq_cache,
@@ -577,6 +578,9 @@ def qualify_graded_lowering_erasure(
         rocq_verified = True
 
     with parser.cached_build(root) as compiled:
+        fold_report = graded_fold_source.qualify(
+            root, compiled, (root / graded_fold_source.FIXTURE).read_bytes(), replay=replay_rocq
+        )
         exact_report = _replay_graded_fixture(
             root,
             compiled,
@@ -653,6 +657,7 @@ def qualify_graded_lowering_erasure(
         "theorems": list(GRADED_LOWERING_ERASURE_THEOREMS),
         "exact_fixture": exact_report,
         "bounded_fixture": bounded_report,
+        "strict_fold": fold_report,
         "c_erasure_projection": c_projection,
         "witness_agreement": {
             "c_source_identical": True,

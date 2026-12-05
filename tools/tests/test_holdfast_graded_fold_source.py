@@ -6,7 +6,7 @@ import re
 
 from tests.harness import TOOLS, Case, ensure
 from tests.test_holdfast_graded import _elaborate_command
-from toolchain import rocq_cache
+from toolchain import graded_fold_source, parser, rocq_cache
 
 
 def _fold_source() -> None:
@@ -78,5 +78,32 @@ End GradedFoldSourceAgreement.
     )
 
 
+def _strict_fold() -> None:
+    root = TOOLS.parent
+    source = (root / graded_fold_source.FIXTURE).read_bytes()
+    with parser.cached_build(root) as compiled:
+        report = graded_fold_source.qualify(root, compiled, source)
+        ensure(report["rocq_verified"] is True, "source and erased fold replay")
+        duplicate = source.replace(
+            b"(accumulator + accumulator)", b"(ReuseAccumulator(previous, seed) + accumulator)"
+        )
+        try:
+            graded_fold_source.qualify(root, compiled, duplicate)
+        except ValueError as error:
+            ensure("reuse the evaluated accumulator" in str(error), str(error))
+        else:
+            raise AssertionError("a value-equivalent second recursive call passed the strict fold check")
+        changed = source.replace(b"(seed + previous)", b"(seed + seed)")
+        try:
+            graded_fold_source.qualify(root, compiled, changed)
+        except RuntimeError as error:
+            ensure("strict fold demand changed" in str(error), str(error))
+        else:
+            raise AssertionError("a changed capture and predecessor row passed the original demand check")
+
+
 def cases() -> list[Case]:
-    return [Case("authored structural folds agree with the counted model", _fold_source, lane="toolchain")]
+    return [
+        Case("authored structural folds agree with the counted model", _fold_source, lane="toolchain"),
+        Case("strict fold source binds checked demand and erased evaluation", _strict_fold, lane="toolchain"),
+    ]
