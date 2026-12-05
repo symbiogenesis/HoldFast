@@ -4960,13 +4960,10 @@ class _StatementsMixin:
             if base_name is not None and base_name == assign_target
             else set()
         )
-        result = self._update_record_fields(
+        return self._update_record_fields(
             base, updates, environment, node, base_node, exclude_clauses=excluded,
-            nested=any(len(path) > 1 for path, _ in updates),
+            nested=any(len(path) > 1 for path, _ in updates), expected=expected,
         )
-        if expected is not None:
-            self.unify(result.type, expected)
-        return result
 
     def _update_record_fields(
         self: _Elaborator,
@@ -4978,6 +4975,7 @@ class _StatementsMixin:
         *,
         nested: bool,
         exclude_clauses: set[str] | None = None,
+        expected: _Term | None = None,
     ) -> _Binding:
         self.tick()
         base_type = self.whnf(base.type)
@@ -5039,6 +5037,8 @@ class _StatementsMixin:
             final_fields.append(updated.term)
         result_term = _apps(_constant(record_info.ctor_const), *type_args, *final_fields)
         result_type = _apps(_constant(record_info.type_const), *type_args)
+        if expected is not None:
+            self.unify(result_type, expected)
         self._check_record_invariants(
             record_info, type_args, result_term, environment, node, exclude_clauses=exclude_clauses
         )
