@@ -9,8 +9,10 @@ and retires eligible lanes.
 
 The integrator resolves conflicts, repairs derived summaries, and completes
 local validation before retirement. The user owns remote `main` pushes and
-hosted CI dispatch. `fanout` completes locally without network access, remote
-pushes, or hosted CI calls. [Git workflow](../AGENTS.md#git-workflow-and-worktrees)
+hosted CI dispatch. Integration and retirement use local Git operations.
+For offline validation, provision the locked tools and native parser inputs
+before running the batch. [Tool setup](README.md#native-tooling) ·
+[Git workflow](../AGENTS.md#git-workflow-and-worktrees)
 
 ## Provisioning worktrees
 
@@ -28,9 +30,9 @@ pointers across Windows and WSL, and its isolated guest build root under
 
 - `worktree list [--json]` reports the primary checkout, `.worktrees` root, and
   all registered worktrees with their `lane` and `lane_root`.
-- `worktree verify PATH --base REV [--branch NAME] [--exact] [--json]` verifies
-  an existing registered worktree, its ancestor `.gitignore` isolation, and its
-  ancestry.
+- `worktree verify PATH --base REV [--branch NAME] [--exact] [--json]` checks
+  that the worktree is registered, each enclosing checkout ignores its
+  directory, and its HEAD contains REV. Use `--exact` to require HEAD to equal REV.
 - `--repo PATH` targets an explicit repository checkout instead of discovering
   the current repository root.
 

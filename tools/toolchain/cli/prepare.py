@@ -82,13 +82,11 @@ def markdown_prepare(root: Path, names: list[str], *, check: bool) -> int:
 def run(args: argparse.Namespace) -> int:
     try:
         root = corpus.find_root()
-        code = (python_prepare(root, args.path, check=args.check) if args.command == "python"
+        return (python_prepare(root, args.path, check=args.check) if args.command == "python"
                 else markdown_prepare(root, args.path, check=args.check))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"FAIL prepare: {error}")
         return 1
-    print("Review selected-file diffs, then run python tools/run.py gate and python tools/run.py test locally.")
-    return code
 
 
 TABLE: Table = {"python": (run, "locked Ruff import ordering on selected Python files"),
