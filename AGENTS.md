@@ -52,27 +52,14 @@ Link local files, sections and declarations with
 
 ## Git workflow and worktrees
 
-**Never push anything. Finish every session with all of its work merged into
-local `main` and its owned worktrees and temporary branches retired.** The user
-owns every push, including `main`, branches and tags, as well as hosted CI
-dispatch. Worktrees and work branches provide temporary local isolation; a
-branch handoff does not complete a session. Never author edits, run builds, or
-invoke mutating tools directly in the primary `main` checkout—keep `main` clean
-and reserved for integration, post-merge conflict/repair resolution, candidate
-validation, and retirement. Integrate and resolve conflicts on local `main`,
-complete the local validation handoff, then retire every eligible batch-owned
-worktree and its local branch. Preserve another active session's uncommitted
-work; coordinate integration rather than ending with this session's work
-stranded.
+**Never push anything.** The user owns all pushes, including branches and tags,
+and all hosted CI dispatch. Finish with the session's commits integrated into
+local `main` and its batch-owned worktrees and branches retired.
 
-**Put logical changes into individual commits, and inspect hunks before staging
-by path; never use `git add -A`.** Run `git status --short` and
-`git diff -- <path>` before staging. Investigate unexpected paths and leave
-another session's hunks to their owner, even inside a file you edited. In a
-multi-lane fan-out, the integrator owns shared instructions, `PLAN.md`
-estimate-summary repair (`check --fix`), and final candidate validation for the
-settled batch; a session whose own task edits shared instructions still works in
-a dedicated worktree and integrates through `fanout`.
+Reserve the primary `main` checkout for integration, conflict resolution,
+post-merge repairs, candidate validation and retirement. Author changes and
+run development builds in dedicated worktrees. Preserve other sessions'
+uncommitted work and coordinate integration if `main` is busy.
 
 **Use the Python fan-out workflow for every editing, build, or mutating
 session—including single-agent sessions with no subagents.** Run
@@ -94,10 +81,11 @@ integration, validation, and cleanup. On Linux and in WSL, use `python3`.
    focused checks, and integrator; only integration touches `main`.
    [Provisioning worktrees](tools/fanout.md#provisioning-worktrees)
 2. **Author in the worktree, commit each logical change separately, and run
-   narrow feedback.** Inside each worktree lane (single-agent or subagent), put
-   each logical change into its own individual commit—inspecting
-   `git status --short` and `git diff -- <path>` and staging explicitly by path,
-   never `git add -A`. Run only narrow feedback needed to guide the lane's own
+   narrow feedback.** Run `git status --short` and `git diff -- <path>` before
+   staging. Inspect each hunk, investigate unexpected paths and leave other
+   sessions' changes to their owners, including changes in a file you share.
+   Stage explicitly by path and commit each logical change separately. Never
+   use `git add -A`. Run only narrow feedback needed to guide the lane's own
    edit (such as `test --only <edited_module>`, `prepare python --path <file>`,
    `prepare markdown --path <file>`, or targeted producer checks for the
    affected success and refusal cases). Lanes **do not** run whole-repo `check`,
@@ -108,7 +96,8 @@ integration, validation, and cleanup. On Linux and in WSL, use `python3`.
    loops on unmerged branches unless a merge-blocking design question requires
    it. Leave each worktree clean with all logical commits recorded, report the
    handoff revision, narrow check results, and open risks, and stop using the
-   worktree before integration.
+   worktree before integration. The integrator owns shared instructions in a
+   multi-lane batch, the derived plan summary and final candidate validation.
 3. **Integrate everything back to `main`, validate once, and clean up worktrees
    and branches.** From clean `main`, run
    `python tools/run.py fanout complete <batch> --worktree <path> ...` (using
@@ -144,26 +133,16 @@ Upgrade all consumers together and keep one version without compatibility paths.
 Run `python tools/run.py <command>` on Windows, which dispatches guest-only commands to WSL. On Linux and in WSL use `python3 tools/run.py <command>`.
 Use `--help` for commands and options. Read the [tool guide](tools/README.md) before changing Python tools or configuration.
 
-`fanout complete` and `fanout finish` complete locally without pushing,
-dispatching, or waiting for hosted CI. Remote pushes and hosted CI remain
-user-owned; pending, skipped, or canceled checks supply no passing verdict.
+Follow the [Git workflow](#git-workflow-and-worktrees) for provisioning,
+focused checks, integration, candidate validation and retirement. When manual
+promotion is needed, validate the exact commit in a dedicated integration
+worktree, then fast-forward local `main` with `git merge --ff-only <commit>`.
 
-For a landing:
-
-1. In each worker worktree provisioned via `worktree create`, author and commit
-   logical changes separately by path and run narrow focused checks for the
-   affected success and refusal cases.
-2. From clean `main`, run `python tools/run.py fanout complete <batch> --worktree <path> ...`
-   with the required validation flags (`--guest`, `--full`, `--qualify`,
-   `--jobs`, `--defer`) to merge lanes, run `check --fix`, validate the exact
-   settled commit via `validate --candidate`, and retire owned lanes. Resume
-   with `fanout finish <batch>` after resolving any conflicts or findings.
-   (Manual `validate --candidate` in a dedicated integration worktree followed
-   by `git merge --ff-only <commit>` remains available when needed.)
-3. Record the settled local revision, local validation verdicts, and any
-   deferred acceptance checks, and finish without pushing or waiting for
-   hosted CI. Validate an independently shippable intermediate commit as its
-   own candidate.
+Record the settled local revision, local validation verdicts and any deferred
+acceptance checks in the handoff. Validate an independently shippable
+intermediate commit as its own candidate. A local landing is complete after
+validation and retirement. Pending, skipped or canceled hosted checks supply
+no passing verdict.
 
 See [validation profiles](tools/README.md#validation-profiles) for broader
 local `--full` qualification and CI's `--static` profile.
