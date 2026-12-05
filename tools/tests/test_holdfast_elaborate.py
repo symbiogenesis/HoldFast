@@ -7084,7 +7084,7 @@ def _private_helper_effect_inference() -> None:
 
     def confined_call(fixture: _Fixture) -> Node:
         start = fixture.offset
-        fixture.write("effects (")
+        fixture.write("effect (")
         allowed = _variable("none")(fixture)
         fixture.write(") ")
         body = _block_stmts(_return_stmt(_call("Recur", _variable("k"))))(fixture)

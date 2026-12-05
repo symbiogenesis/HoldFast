@@ -45,7 +45,7 @@ def _replay_gallina(
 
 
 def _protocol_unit_cases() -> None:
-    set_src = b"module P; public effects Raw = calls(Print) canceled by calls(Log);"
+    set_src = b"module P; public effect Raw = calls(Print) canceled by calls(Log);"
     _SurfaceSyntaxDecoder(set_src).visit({
         "kind": "surface_file",
         "span": [0, len(set_src)],
@@ -54,62 +54,62 @@ def _protocol_unit_cases() -> None:
             "kind": "effect_set",
             "span": [10, len(set_src)],
             "modifiers": ["public"],
-            "name": {"text": "Raw", "span": [25, 28]},
+            "name": {"text": "Raw", "span": [24, 27]},
             "value": {
                 "kind": "call",
-                "span": [31, 43],
-                "callee": {"kind": "name", "span": [31, 36], "name": {"text": "calls", "span": [31, 36]}},
+                "span": [30, 42],
+                "callee": {"kind": "name", "span": [30, 35], "name": {"text": "calls", "span": [30, 35]}},
                 "arguments": [{
                     "kind": "argument",
-                    "span": [37, 42],
+                    "span": [36, 41],
                     "label": None,
-                    "value": {"kind": "name", "span": [37, 42], "name": {"text": "Print", "span": [37, 42]}},
+                    "value": {"kind": "name", "span": [36, 41], "name": {"text": "Print", "span": [36, 41]}},
                 }],
             },
             "canceled_by": {
                 "kind": "call",
-                "span": [56, 66],
-                "callee": {"kind": "name", "span": [56, 61], "name": {"text": "calls", "span": [56, 61]}},
+                "span": [55, 65],
+                "callee": {"kind": "name", "span": [55, 60], "name": {"text": "calls", "span": [55, 60]}},
                 "arguments": [{
                     "kind": "argument",
-                    "span": [62, 65],
+                    "span": [61, 64],
                     "label": None,
-                    "value": {"kind": "name", "span": [62, 65], "name": {"text": "Log", "span": [62, 65]}},
+                    "value": {"kind": "name", "span": [61, 64], "name": {"text": "Log", "span": [61, 64]}},
                 }],
             },
         }],
     }, (0, len(set_src)))
 
-    block_src = b"effects (!writes(x)) { let a = 1; }"
+    block_src = b"effect (!writes(x)) { let a = 1; }"
     _SurfaceSyntaxDecoder(block_src).visit({
         "kind": "effects_block",
         "span": [0, len(block_src)],
         "values": [{
             "kind": "unary",
-            "span": [9, 19],
-            "operator": {"text": "!", "span": [9, 10]},
+            "span": [8, 18],
+            "operator": {"text": "!", "span": [8, 9]},
             "value": {
                 "kind": "call",
-                "span": [10, 19],
-                "callee": {"kind": "name", "span": [10, 16], "name": {"text": "writes", "span": [10, 16]}},
+                "span": [9, 18],
+                "callee": {"kind": "name", "span": [9, 15], "name": {"text": "writes", "span": [9, 15]}},
                 "arguments": [{
                     "kind": "argument",
-                    "span": [17, 18],
+                    "span": [16, 17],
                     "label": None,
-                    "value": {"kind": "name", "span": [17, 18], "name": {"text": "x", "span": [17, 18]}},
+                    "value": {"kind": "name", "span": [16, 17], "name": {"text": "x", "span": [16, 17]}},
                 }],
             },
         }],
         "body": {
             "kind": "block",
-            "span": [21, len(block_src)],
+            "span": [20, len(block_src)],
             "statements": [{
                 "kind": "let",
-                "span": [23, 33],
-                "name": {"text": "a", "span": [27, 28]},
+                "span": [22, 32],
+                "name": {"text": "a", "span": [26, 27]},
                 "type": None,
                 "grade": None,
-                "value": {"kind": "nat", "span": [31, 32], "value": "1", "suffix": ""},
+                "value": {"kind": "nat", "span": [30, 31], "value": "1", "suffix": ""},
             }],
         },
     }, (0, len(block_src)))
@@ -132,9 +132,9 @@ public Nat LeakyHelper(Nat code)
 
 public Nat Untracked(Nat code) => code;
 
-public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
-public effects NetEff = calls(RawNet);
-public effects RiskyIO = PrintEff | NetEff;
+public effect PrintEff = calls(RawPrint) canceled by calls(SafeLog);
+public effect NetEff = calls(RawNet);
+public effect RiskyIO = PrintEff | NetEff;
 
 private Nat ForwardSafe(Nat code) => SafeLog(code);
 public Nat SafeThroughHelper(Nat code)
@@ -150,7 +150,7 @@ public Nat SafeUnionHandler(Nat x)
     ~> calls(SafeLog), !RiskyIO
     ensures result == x
     => SafeLog(x);
-private Nat CallInside(Nat x) { effects (calls(RawPrint)) { return RawPrint(x); } }
+private Nat CallInside(Nat x) { effect (calls(RawPrint)) { return RawPrint(x); } }
 public Nat CoversCall(Nat x) ~> calls(RawPrint) => CallInside(x);
 """
     with parser.cached_build(ROOT) as compiled:
@@ -174,15 +174,15 @@ public Nat RawNet(Nat x) ~> none => x + 1;
 public Nat SafeLog(Nat x) ~> calls(RawPrint) => RawPrint(x);
 public Nat LeakyHelper(Nat x) ~> calls(RawPrint) => RawPrint(x);
 public Nat Untracked(Nat x) => x;
-public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
-public effects NetEff = calls(RawNet);
-public effects RiskyIO = PrintEff | NetEff;
+public effect PrintEff = calls(RawPrint) canceled by calls(SafeLog);
+public effect NetEff = calls(RawNet);
+public effect RiskyIO = PrintEff | NetEff;
 private Nat ViaRaw(Nat x) => RawPrint(x);
 private Nat ViaHelper(Nat x) => ViaRaw(x);
 private Nat Invoke(Fn(Nat n) -> Nat action, Nat x) ~> calls(action) => action(x);
 private Nat ViaCallback(Nat x) => Invoke(RawPrint, x);
 private Nat ViaWrapper(Nat x) => Invoke(value => RawPrint(value), x);
-private Nat CallInside(Nat x) { effects (calls(RawPrint)) { return RawPrint(x); } }
+private Nat CallInside(Nat x) { effect (calls(RawPrint)) { return RawPrint(x); } }
 private Nat Mixed(bool safe, Nat x) {
     if (safe) { return SafeLog(x); }
     return ViaRaw(x);
@@ -200,9 +200,9 @@ private Nat Mixed(bool safe, Nat x) {
         ("inferred-callback", "public Nat Bad(Nat x) ~> !PrintEff => ViaCallback(x);", "type"),
         ("forwarded-forbidden", "public Nat Bad(Nat x) ~> !PrintEff => ViaWrapper(x);", "type"),
         ("local-bound-retained", "public Nat Bad(Nat x) ~> none => CallInside(x);", "type"),
-        ("confined-callback", "private Nat Bad(Fn(Nat n) -> Nat cb) { effects (none) { return cb(4); } }", "type"),
+        ("confined-callback", "private Nat Bad(Fn(Nat n) -> Nat cb) { effect (none) { return cb(4); } }", "type"),
         ("one-uncanceled-path", "public Nat Bad(bool safe, Nat x) ~> calls(Mixed), !PrintEff => Mixed(safe, x);", "type"),
-        ("inferred-in-block", "public Nat Bad(Nat x) ~> none { effects (!PrintEff) { return ViaHelper(x); } }", "type"),
+        ("inferred-in-block", "public Nat Bad(Nat x) ~> none { effect (!PrintEff) { return ViaHelper(x); } }", "type"),
     )
     with parser.cached_build(ROOT) as compiled:
         for label, tail, expected_kind in negatives:
@@ -217,14 +217,14 @@ def _local_effects_blocks_and_replay(*, batch: rocq_cache.BatchChecker | None = 
 
 public Nat RawPrint(Nat code) ~> none => code;
 public Nat SafeLog(Nat code) ~> calls(RawPrint) => RawPrint(code);
-public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
+public effect PrintEff = calls(RawPrint) canceled by calls(SafeLog);
 
 public Nat PreserveFrame(ref Nat x, Nat delta)
     ~> writes(x), calls(SafeLog)
     ensures result == old(x) + delta
 {
     let saved = x;
-    effects (!writes(x), !PrintEff) {
+    effect (!writes(x), !PrintEff) {
         let seen = SafeLog(x);
         assert seen == saved;
     }
@@ -234,7 +234,7 @@ public Nat PreserveFrame(ref Nat x, Nat delta)
 }
 
 public Unit Replace(ref Nat x, Nat value) ~> writes(x), !reads(x) {
-    effects (!reads(x)) { x = value; }
+    effect (!reads(x)) { x = value; }
     return;
 }
 
@@ -242,14 +242,14 @@ public Nat ReturningScope(ref Nat x)
     ~> reads(x), !calls(RawPrint)
     ensures result == x + 1
 {
-    effects (!writes(x)) {
+    effect (!writes(x)) {
         return x + 1;
     }
 }
 """
     with parser.cached_build(ROOT) as compiled:
         formatted = mathematical_authoring.format_syntax(compiled, source)
-        ensure(b"effects (" in formatted, "formatter lost effects block")
+        ensure(b"effect (" in formatted, "formatter lost effects block")
         ensure(mathematical_authoring.format_syntax(compiled, formatted) == formatted, "effects block formatting not idempotent")
         res = elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
 
@@ -265,32 +265,32 @@ public Nat ReturningScope(ref Nat x)
     prefix = """module NegBlocks;
 public Nat RawPrint(Nat x) ~> none => x;
 public Nat SafeLog(Nat x) ~> calls(RawPrint) => RawPrint(x);
-public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
+public effect PrintEff = calls(RawPrint) canceled by calls(SafeLog);
 """
     negatives = (
         (
             "write-and-restore-in-no-writes",
-            "public Nat Bad(ref Nat x) ~> writes(x) { let s = x; effects (!writes(x)) { x = 0; x = s; } return x; }",
+            "public Nat Bad(ref Nat x) ~> writes(x) { let s = x; effect (!writes(x)) { x = 0; x = s; } return x; }",
             "type",
         ),
         (
             "read-in-no-reads",
-            "public Nat Bad(in Nat x) ~> reads(x) { var Nat y = 0; effects (!reads(x)) { y = x + 1; } return y; }",
+            "public Nat Bad(in Nat x) ~> reads(x) { var Nat y = 0; effect (!reads(x)) { y = x + 1; } return y; }",
             "type",
         ),
         (
             "forbidden-call-in-block",
-            "public Nat Bad(Nat x) ~> calls(RawPrint) { var Nat y = 0; effects (!calls(RawPrint)) { y = RawPrint(x); } return y; }",
+            "public Nat Bad(Nat x) ~> calls(RawPrint) { var Nat y = 0; effect (!calls(RawPrint)) { y = RawPrint(x); } return y; }",
             "type",
         ),
         (
             "compound-assignment-reads-the-old-value",
-            "public Unit Bad(ref Nat x) ~> writes(x) { effects (!reads(x)) { x += 1; } return; }",
+            "public Unit Bad(ref Nat x) ~> writes(x) { effect (!reads(x)) { x += 1; } return; }",
             "type",
         ),
         (
             "widen-enclosing-bound",
-            "public Nat Bad(Nat x) ~> none { var Nat y = 0; effects (calls(RawPrint)) { y = RawPrint(x); } return y; }",
+            "public Nat Bad(Nat x) ~> none { var Nat y = 0; effect (calls(RawPrint)) { y = RawPrint(x); } return y; }",
             "type",
         ),
         (
@@ -318,7 +318,7 @@ public u32 SafeWrite(u32 v)
     ~> calls(RawWrite)
     ensures result == v
     => RawWrite(v);
-public effects RawIO = calls(RawWrite) canceled by calls(SafeWrite);
+public effect RawIO = calls(RawWrite) canceled by calls(SafeWrite);
 """, encoding="utf-8")
         app_manifest = app_dir / packages.MANIFEST
         app_manifest.write_text(
@@ -450,7 +450,7 @@ public u32 Run(u32 v) => IO.SafeWrite(v);
 
 def _contract_diff_human_and_summary() -> None:
     old_src = b"""module Audit;
-public effects RawPrint = calls(Print);
+public effect RawPrint = calls(Print);
 public Nat Check(Nat value)
     requires value > 0
     ensures result > 0
@@ -458,7 +458,7 @@ public Nat Check(Nat value)
     => value;
 """
     new_src = b"""module Audit;
-public effects RawPrint = calls(Print) canceled by calls(SafeLog);
+public effect RawPrint = calls(Print) canceled by calls(SafeLog);
 public Nat Check(Nat value)
     requires value > 2
     ensures result >= 0

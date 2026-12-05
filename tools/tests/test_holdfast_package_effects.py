@@ -460,7 +460,7 @@ public Unit Store(ref P.Counter counter, byte value) ~> writes(counter) => count
     with TemporaryDirectory() as temporary:
         workspace = Path(temporary)
         raw = _write(workspace, "raw", "v1", {}, "Raw") / "module.hf"
-        raw.write_text("module Raw; public u32 Tick() ~> none => 1u32; public effects IO = calls(Tick);",
+        raw.write_text("module Raw; public u32 Tick() ~> none => 1u32; public effect IO = calls(Tick);",
                        encoding="utf-8")
         package = _write(workspace, "provider", "v1", {"raw": "v1"}, "Provider")
         provider = package / "module.hf"
@@ -538,7 +538,7 @@ private Nat Ignore(in Nat a, ref Nat b) => 0;
 private Nat ByValue(Nat value) => 1;
 private Nat Forward(in Nat a, ref Nat b) => Ignore(in a, ref b);
 public Nat Run(in Nat a, ref Nat b) ~> none {
-    effects (!reads(a, b)) { return Forward(in a, ref b); }
+    effect (!reads(a, b)) { return Forward(in a, ref b); }
 }
 """
     with parser.cached_build(ROOT) as compiled:
@@ -563,7 +563,7 @@ public record Counter(Nat Value) {
 }
 private Nat Forward(in Counter counter) => counter.Default();
 public Nat Run(ref Counter counter) ~> none {
-    effects (!reads(counter)) {
+    effect (!reads(counter)) {
         counter.Default();
         return Forward(in counter);
     }
