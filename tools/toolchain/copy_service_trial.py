@@ -96,6 +96,8 @@ _EXPECTED_FOOTPRINT_FAULT_EXITS: Final[dict[str, int]] = {
     "write_dest_on_refused_take": 23,
     "write_past_accepted_take": 24,
     "mutate_staging_on_refused_submit": 25,
+    "scan_only_oldest_live_id": 27,
+    "scan_all_physical_slots": 28,
 }
 
 _FOOTPRINT_OBSERVATION_CHECKS: Final[tuple[str, ...]] = (
@@ -103,6 +105,8 @@ _FOOTPRINT_OBSERVATION_CHECKS: Final[tuple[str, ...]] = (
     "accepted_submit_reads_only_accepted_prefix",
     "refused_take_zero_destination_writes_and_ring_unchanged",
     "accepted_take_writes_only_payload_and_preserves_suffix",
+    "wrapped_duplicate_refused_without_caller_reads_or_ring_changes",
+    "retired_id_reused_with_stale_metadata_outside_live_interval",
 )
 
 _ADAPTER_FOOTPRINT_C: Final = """/* SPDX-License-Identifier: Apache-2.0 */
@@ -416,6 +420,56 @@ static int check_refused_take_unchanged(
     return 0;
 }
 
+static int check_wrapped_live_ids(vos_copy_ring *ring, vos_copy_ring *snapshot, const uint8_t *guarded_source)
+{
+    const uint32_t first = 0x12345678u;
+    const uint32_t second = 0x92345678u;
+    const uint8_t first_byte = 1u, second_byte = 2u, reused_byte = 3u;
+    const uint8_t first_id_le[4] = {0x78u, 0x56u, 0x34u, 0x12u};
+    const size_t stride = VOS_COPY_META_BYTES / VOS_COPY_CAPACITY;
+    const size_t retired = VOS_COPY_META_BYTES - stride;
+    uint32_t signal = 17u, id = 0u;
+    size_t length = 0u;
+    uint8_t dst = 0u;
+    uint32_t i;
+    int rc;
+
+    if (vos_copy_init_generation(ring, 1u) != 1) {
+        return 26;
+    }
+    for (i = 0u; i < VOS_COPY_INDEX_SPAN - 1u; ++i) {
+        if (vos_copy_submit(ring, 1u, i, 0u, &first_byte, 1u, 1u, &signal) != 1
+            || vos_copy_take(ring, &dst, 1u, &length, &id) != 1 || id != i) {
+            return 26;
+        }
+    }
+    if (vos_copy_submit(ring, 1u, first, 0u, &first_byte, 1u, 1u, &signal) != 1
+        || vos_copy_submit(ring, 1u, second, 0u, &second_byte, 1u, 1u, &signal) != 1
+        || ring->hdr.Consumed != 255u || ring->hdr.Produced != 1u
+        || memcmp(ring->backing + retired, first_id_le, sizeof(first_id_le)) != 0) {
+        return 26;
+    }
+    rc = check_refused_submit_unchanged(ring, snapshot, 1u, first, 0u, &first_byte, 1u, 1u);
+    if (rc == 0) {
+        rc = check_refused_submit_unchanged(ring, snapshot, 1u, second, 0u, &second_byte, 1u, 1u);
+    }
+    if (rc != 0 || probe_refused_submit_zero_read(ring, 1u, second, 0u, guarded_source, 1u, 1u) != 0) {
+        return 27;
+    }
+
+    if (vos_copy_take(ring, &dst, 1u, &length, &id) != 1 || length != 1u || id != first || dst != first_byte) {
+        return 26;
+    }
+    /* Restore the retired slot's previous accepted metadata outside the current live interval. */
+    memcpy(ring->backing + retired, snapshot->backing + retired, stride);
+    if (vos_copy_submit(ring, 1u, first, 0u, &reused_byte, 1u, 1u, &signal) != 1
+        || vos_copy_take(ring, &dst, 1u, &length, &id) != 1 || id != second || length != 1u || dst != second_byte
+        || vos_copy_take(ring, &dst, 1u, &length, &id) != 1 || id != first || length != 1u || dst != reused_byte) {
+        return 28;
+    }
+    return 0;
+}
+
 int main(void)
 {
     static vos_copy_ring ring;
@@ -588,6 +642,11 @@ int main(void)
         munmap(pages, page_size * 2u);
         return 26;
     }
+    rc = check_wrapped_live_ids(&rt_ring, &saved_ring, page1);
+    if (rc != 0) {
+        munmap(pages, page_size * 2u);
+        return rc;
+    }
     memcpy(page1 - 64u, readable_src, 64u);
     if (mprotect(page0, page_size, PROT_READ) != 0) {
         munmap(pages, page_size * 2u);
@@ -673,6 +732,12 @@ def _render_vos_copy_service_header(
         if target not in patched_c:
             raise ValueError("failed to inject wrong_payload_boundary fault in lowered C")
         patched_c = patched_c.replace(target, replacement, 1)
+    elif mutate_fault in ("scan_only_oldest_live_id", "scan_all_physical_slots"):
+        target = "found = 0;\n    hf_tmp_2 = occ;"
+        if patched_c.count(target) != 1:
+            raise ValueError(f"failed to locate the live-ID scan bound for {mutate_fault}")
+        bound = "(occ > 0U ? 1U : 0U)" if mutate_fault == "scan_only_oldest_live_id" else "64U"
+        patched_c = patched_c.replace(target, f"found = 0;\n    hf_tmp_2 = {bound};")
 
     submit_refusal_fault_stmt = ""
     if mutate_fault == "read_caller_on_refused_submit":
