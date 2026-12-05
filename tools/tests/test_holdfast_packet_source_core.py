@@ -90,6 +90,10 @@ def _extract_authored_core_case() -> None:
         ],
         f"unexpected packet predicate spans: {predicates!r}",
     )
+    for header, path in zip(cast("list[dict[str, object]]", report["guard_headers"]), exits[:-1], strict=True):
+        start, stop = cast("list[int]", header["header_span"])
+        ensure(header["header_hex"] == source[start:stop].hex() and header["condition_span"] == path["predicate_span"],
+               "Rocq predicate input must retain the exact authored header bytes and condition span")
 
     framing_sites = cast("list[dict[str, object]]", report["framing_sites"])
     framing_source = []
@@ -290,6 +294,8 @@ def _qualify_packet_source_core_case() -> None:
     rocq = cast("dict[str, object]", report["rocq"])
     ensure(rocq.get("rocq_verified") is True, f"expected rocq_verified=True: {rocq!r}")
     ensure(rocq.get("axioms") == [], f"expected 0 axioms in PacketAuthoredBinding, got {rocq.get('axioms')!r}")
+    ensure(rocq["predicate_syntax_theorems"] == ["binding_parses_authored_predicates"],
+           "Rocq must audit the complete predicate byte reader equality")
     ensure(
         rocq.get("core_theorems") == list(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS),
         f"unexpected core theorem list: {rocq.get('core_theorems')!r}",
@@ -542,6 +548,42 @@ def _negative_controls_direct_case() -> None:
         ensure("differ from the checked return origins" in str(exc.exception), f"unexpected {name} message: {exc.exception}")
 
 
+def _predicate_source_replay() -> None:
+    core = packet_source_core.extract_authored_packet_core(ROOT)
+    headers = cast("list[dict[str, object]]", core["guard_headers"])
+    prelude = ("From Stdlib Require Import Strings.String Lists.List NArith.NArith.\n"
+               "Require Import packet_authored_core.\nImport ListNotations PacketAuthoredCore.\n")
+    variants = (
+        (1, b"0x56", b"86", 0, True),
+        (1, b"0x56", b"0x57", 0, False),
+        (0, b"pkt.Length < 4 || !dst.Disjoint(pkt)", b"(pkt.Length < 4 || !dst.Disjoint(pkt))", 0, False),
+        (3, b"expectedChecksum", b"expectedChecksum pkt", 0, False),
+        (3, b"expectedChecksum", b"expectedChecksum || pkt", len(b" || pkt"), False),
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(directory, [
+            ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
+            ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
+        ])
+        for index, old, new, omitted, accepted in variants:
+            row = headers[index]
+            raw = bytes.fromhex(cast("str", row["header_hex"]))
+            ensure(raw.count(old) == 1, f"missing unique predicate control {old!r}")
+            start, stop = cast("list[int]", row["header_span"])
+            left, right = cast("list[int]", row["condition_span"])
+            delta = len(new) - len(old)
+            replacement = {**row, "header_hex": raw.replace(old, new).hex(),
+                           "header_span": [start, stop + delta], "condition_span": [left, right + delta - omitted]}
+            changed = [*headers[:index], replacement, *headers[index + 1:]]
+            proof = prelude + packet_source_core._predicate_parsing_proof({**core, "guard_headers": changed})
+            result = rocq_cache.compile_cached_unit(directory, "Guards.v", proof.encode("utf-8"))
+            ensure((result.returncode == 0) == accepted, f"unexpected predicate verdict for {new!r}: {result.stderr}")
+            if not accepted:
+                ensure(f'File "./Guards.v", line {len(proof.splitlines())},' in result.stderr,
+                       f"changed header must fail at the parser equation: {result.stderr}")
+
+
 def _elaborated_execution_refusals() -> None:
     unit = "packet_elaborated_execution.v"
     proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
@@ -577,6 +619,8 @@ def cases() -> list[Case]:
         Case("Q25at qualify_packet_source_core end-to-end with PacketAuthoredBinding", _qualify_packet_source_core_case, lane="toolchain"),
         Case("Q25at runtime syntax projection detects changes during erasure", _runtime_projection_erasure_case, lane="toolchain"),
         Case("Q25at packet source core negative refusal controls", _negative_controls_direct_case, lane="toolchain"),
+        Case("Q25at authored predicate bytes, precedence, literal spelling and complete consumption",
+             _predicate_source_replay, lane="toolchain"),
         Case("Q25at elaborated execution refuses changed view owner, copy source and error result",
              _elaborated_execution_refusals, lane="toolchain"),
     ]

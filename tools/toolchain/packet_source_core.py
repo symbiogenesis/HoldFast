@@ -22,7 +22,7 @@ from toolchain.ast import HoldFastError
 from toolchain.borrow_origins import ResultOutcome, ReturnPath
 from toolchain.elaborate_types import CheckedElaboration, RuntimeTyping, _parse_numeric_magnitude
 from toolchain.hashing import sha256_bytes
-from toolchain.jsonutil import json_digest
+from toolchain.jsonutil import canonical_bytes, json_digest
 
 type JsonObject = dict[str, object]
 type AstNode = dict[str, object]
@@ -117,6 +117,8 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
     "binding_elaborated_execution",
     "binding_elaborated_classifier",
 )
+
+PACKET_PREDICATE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_predicates",)
 
 _CANONICAL_RUNTIME_STEPS: Final[tuple[str, ...]] = (
     "StepCheckFraming",
@@ -1051,6 +1053,20 @@ def _extract_core_from_artifacts(
     pavp_stmts = cast("list[object]", pavp_body["statements"])
 
     pipeline, header_writes = _extract_pipeline_and_exits(pavp_decl, runtime=checked.runtime)
+    guard_headers: list[JsonObject] = []
+    for stmt in cast("list[AstNode]", cast("AstNode", pavp_decl["body"])["statements"]):
+        if stmt["kind"] != "if":
+            continue
+        start = cast("list[int]", stmt["span"])[0]
+        stop = cast("list[int]", cast("AstNode", stmt["then"])["span"])[0]
+        condition = cast("AstNode", stmt["condition"])
+        left, right = cast("list[int]", condition["span"])
+        if not 0 <= start < left < right < stop <= len(source_bytes):
+            raise ValueError("packet predicate spans fall outside the authored conditional header")
+        guard_headers.append({
+            "header_span": [start, stop], "condition_span": [left, right],
+            "header_hex": source_bytes[start:stop].hex(), "predicate": json.loads(canonical_bytes(_expression_shape(condition))),
+        })
     helper_sites, copy_offsets = _check_payload_copy_helper(decls["CopyPacketToDst"])
     pipeline["copy_sites"].extend(helper_sites)
     checksum_sites, checksum_program = _check_checksum_helper(decls["ComputePacketChecksum"])
@@ -1068,6 +1084,7 @@ def _extract_core_from_artifacts(
         "module": checked.module,
         "source_package": source_package,
         **pipeline,
+        "guard_headers": guard_headers,
         "copy_program": {"header_writes": header_writes, **copy_offsets},
         "erased_runtime_steps": [
             s["step"] for s in pipeline["steps"] if s["step"] not in {"InlineAssert", "InlineProofBlock"}
@@ -1102,6 +1119,41 @@ def extract_authored_packet_core(
     observations: list[dict[str, object]] = []
     lowered_c, _ = first_slice.lower_to_c(raw, parsed, checked=checked, observations=observations)
     return _extract_core_from_artifacts(raw, parsed, checked, lowered_c, observations)
+
+
+def _predicate_term(shape: object) -> str:
+    if isinstance(shape, int):
+        return f"(GuardSyntax.Literal {shape})"
+    if isinstance(shape, str):
+        return f'(GuardSyntax.NameRef "{shape}"%string)'
+    match shape:
+        case ("member", receiver, str(name)):
+            return f'(GuardSyntax.Member {_predicate_term(receiver)} "{name}"%string)'
+        case ("call", callee, argument):
+            return f"(GuardSyntax.Call {_predicate_term(callee)} {_predicate_term(argument)})"
+        case ("!", argument):
+            return f"(GuardSyntax.Negate {_predicate_term(argument)})"
+        case (str(op), lhs, rhs) if op in {"||", "<", ">", "!=", "+"}:
+            return f'(GuardSyntax.Binary "{op}"%string {_predicate_term(lhs)} {_predicate_term(rhs)})'
+        case _:
+            raise ValueError(f"unexpected packet predicate tree: {shape!r}")
+
+
+def _predicate_parsing_proof(core_report: JsonObject) -> str:
+    headers = cast("list[JsonObject]", core_report["guard_headers"])
+    equations: list[str] = []
+    for row, exit_name in zip(headers, _EXPECTED_EXIT_ORDER[:-1], strict=True):
+        start, stop = cast("list[int]", row["header_span"])
+        left, right = cast("list[int]", row["condition_span"])
+        raw = bytes.fromhex(cast("str", row["header_hex"]))
+        predicate = row["predicate"]
+        if len(raw) != stop - start or canonical_bytes(predicate) != canonical_bytes(_EXPECTED_EXIT_PREDICATES[exit_name]):
+            raise ValueError(f"packet predicate source extent or projected tree differs for {exit_name}")
+        byte_list = "; ".join(str(byte) for byte in raw)
+        equations.append(f"GuardSyntax.header {start}%N {left}%N {right}%N {stop}%N [{byte_list}]\n"
+                         f"    = Some {_predicate_term(predicate)}")
+    return ("Theorem binding_parses_authored_predicates :\n  "
+            + " /\\\n  ".join(equations) + ".\nProof. repeat split; reflexivity. Qed.")
 
 
 def _render_binding_rocq(core_report: JsonObject) -> str:
@@ -1173,7 +1225,7 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
     return f"""(* SPDX-License-Identifier: Apache-2.0 *)
 (* Generated PacketAuthoredBinding from AST extraction of examples/first_slice.hf. *)
 
-From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List NArith.NArith.
+From Stdlib Require Import Strings.String Arith.PeanoNat Bool.Bool Lists.List NArith.NArith.
 Import ListNotations.
 Require Import packet_authored_core packet_source_correspondence packet_elaborated_execution.
 Import PacketAuthoredCore FirstSlice.HoldFast_HoldFast_FirstSlice.
@@ -1186,6 +1238,8 @@ Definition extracted_syntax_sha256 : N := {syntax_digest}%N.
 Definition extracted_elaboration_sha256 : N := {elaboration_digest}%N.
 Definition extracted_lowered_c_sha256 : N := {lowered_c_digest}%N.
 {runtime_definitions}
+
+{_predicate_parsing_proof(core_report)}
 
 Definition extracted_framing : AuthoredFraming :=
   mkAuthoredFraming {framing['destination_minimum']} {framing['packet_minimum']}.
@@ -1440,6 +1494,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
     theorem_refs = [
         *(f"PacketAuthoredCore.{name}" for name in PACKET_AUTHORED_CORE_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_AUTHORED_BINDING_THEOREMS),
+        *(f"PacketAuthoredBinding.{name}" for name in PACKET_PREDICATE_SYNTAX_THEOREMS),
     ]
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
         units,
@@ -1457,6 +1512,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         "axioms": list(axioms),
         "core_theorems": list(PACKET_AUTHORED_CORE_THEOREMS),
         "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
+        "predicate_syntax_theorems": list(PACKET_PREDICATE_SYNTAX_THEOREMS),
         "compile_ms": compile_ns // 1_000_000,
         "rocqchk_ms": chk_ns // 1_000_000,
     }
@@ -1895,6 +1951,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
             "axioms": [],
             "core_theorems": list(PACKET_AUTHORED_CORE_THEOREMS),
             "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
+            "predicate_syntax_theorems": list(PACKET_PREDICATE_SYNTAX_THEOREMS),
         }
 
     return {
