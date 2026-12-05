@@ -56,6 +56,10 @@ The source comparison binds each solver-trusted obligation to the authored
 declaration containing its source location. Changing that declaration's
 syntax appears as a removed assumption and an introduced one, even when the
 public contract and normalized obligation name still agree.
+The ledger names the fully qualified authored declaration for assumptions
+owned directly by a public declaration. Trust expansion on an unchanged
+public declaration remains visible when the same comparison adds or changes
+other public declarations.
 
 Prove [prior caller obligations](#what-a-caller-can-prove-from-the-public-contract) at the claimed endpoint. Discharge new premises from prior
 assumptions with checked evidence or leave them open. Apply [API evolution rules](../language/first-release.md#public-api-evolution) to intentional

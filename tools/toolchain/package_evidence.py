@@ -353,7 +353,9 @@ def _analyze_effects_delta(before_contracts: object, after_contracts: object) ->
     }
 
 
-def _assumption_subject_sha256(source: bytes, syntax: bytes, item: solver_ledger.TrustedObligation) -> str | None:
+def _assumption_subject(
+    source: bytes, syntax: bytes, item: solver_ledger.TrustedObligation,
+) -> tuple[str, str | None] | None:
     lines = source.splitlines(keepends=True)
     line_index = item.line - 1
     column_index = item.column - 1
@@ -369,7 +371,15 @@ def _assumption_subject_sha256(source: bytes, syntax: bytes, item: solver_ledger
         start, end = cast("Sequence[int]", declaration["span"])
         if start <= offset < end:
             subject = json.dumps(strip_spans(declaration), sort_keys=True, separators=(",", ":"))
-            return sha256_bytes(subject.encode("utf-8"))
+            public_name = None
+            modifiers = declaration.get("modifiers")
+            name = declaration.get("name")
+            if (
+                isinstance(modifiers, list) and "public" in modifiers
+                and isinstance(name, dict) and isinstance(text := name.get("text"), str)
+            ):
+                public_name = text
+            return sha256_bytes(subject.encode("utf-8")), public_name
     return None
 
 
@@ -408,6 +418,7 @@ def _collect_assumptions(
                 "column": 1,
                 "reason": str(err),
                 "subject_sha256": None,
+                "public_declaration": None,
                 "dependency_path": path,
                 "unledgered": True,
             })
@@ -423,10 +434,11 @@ def _collect_assumptions(
                 found = instance_mod_lookup.get((match["instance"], match["mod_hex"]))
                 if found is not None:
                     owner_pkg, owner_mod = found
-            subject = _assumption_subject_sha256(closure.sources[owner_mod], outputs[owner_mod].syntax, item)
+            subject = _assumption_subject(closure.sources[owner_mod], outputs[owner_mod].syntax, item)
             if subject is None:
                 errors.append(f"{owner_mod}: no source declaration found for {item.axiom} at {item.line}:{item.column}")
                 continue
+            subject_sha256, public_name = subject
             path = dep_paths.get(owner_pkg, [owner_pkg])
             entries.append({
                 "package": owner_pkg,
@@ -437,7 +449,8 @@ def _collect_assumptions(
                 "line": item.line,
                 "column": item.column,
                 "reason": item.reason,
-                "subject_sha256": subject,
+                "subject_sha256": subject_sha256,
+                "public_declaration": f"{owner_mod}.{public_name}" if public_name is not None else None,
                 "dependency_path": path,
                 "unledgered": False,
             })
@@ -1141,8 +1154,16 @@ def compare_locked_packages(
     c_keys = {_assumption_key(item) for item in c_assumptions}
     added_assumptions = [item for item in c_assumptions if _assumption_key(item) not in b_keys]
     removed_assumptions = [item for item in b_assumptions if _assumption_key(item) not in c_keys]
-    public_contract_changed = bool(diff_summary["public_contract_changed"])
-    unchanged_signature_trust_expanded = (not public_contract_changed) and bool(added_assumptions)
+    added_or_changed_public = {
+        *cast("Mapping[str, object]", diff_summary["added_public"]),
+        *cast("Mapping[str, object]", diff_summary["changed_public"]),
+    }
+    unchanged_signature_trust_expanded = bool(added_assumptions) and (
+        not diff_summary["public_contract_changed"] or any(
+            isinstance(declaration := item["public_declaration"], str) and declaration not in added_or_changed_public
+            for item in added_assumptions
+        )
+    )
 
     trust_violations: list[Object] = []
     for item in added_assumptions:
@@ -1154,6 +1175,7 @@ def compare_locked_packages(
             "axiom": item["axiom"],
             "reason": item["reason"],
             "subject_sha256": item["subject_sha256"],
+            "public_declaration": item["public_declaration"],
             "dependency_path": item["dependency_path"],
             "summary": (
                 f"package '{item['package']}' ({item['module']}.{item['normalized_export']}) "
