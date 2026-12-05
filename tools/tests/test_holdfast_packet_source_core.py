@@ -298,7 +298,8 @@ def _qualify_packet_source_core_case() -> None:
         rocq.get("binding_theorems") == list(packet_source_core.PACKET_AUTHORED_BINDING_THEOREMS),
         f"unexpected binding theorem list: {rocq.get('binding_theorems')!r}",
     )
-    generated = cast("dict[str, object]", packet_source_core.qualify_packet_source_core(ROOT, replay_rocq=False)["rocq"])
+    generated_report = packet_source_core.qualify_packet_source_core(ROOT, replay_rocq=False)
+    generated = cast("dict[str, object]", generated_report["rocq"])
     binding_digest = rocq["binding_sha256"]
     ensure(isinstance(binding_digest, str) and len(binding_digest) == 64, f"invalid binding digest: {binding_digest!r}")
     ensure(
@@ -335,6 +336,24 @@ def _qualify_packet_source_core_case() -> None:
                f"same-prefix runtime digest for {name} reused the binding")
 
     pure_neighbor = cast("dict[str, object]", report["pure_inline_proof_neighbor"])
+    generated_neighbor = cast("dict[str, object]", generated_report["pure_inline_proof_neighbor"])
+    ensure(pure_neighbor["rocq_verified"] is True and generated_neighbor["rocq_verified"] is False
+           and {**generated_neighbor, "rocq_verified": True} == pure_neighbor,
+           "generation must identify exactly the same erasure proof inputs as kernel replay")
+    neighbor_package = cast("dict[str, str]", pure_neighbor["source_package"])
+    ensure(neighbor_package["source_sha256"] != package["source_sha256"]
+           and neighbor_package["elaboration_sha256"] != package["elaboration_sha256"],
+           "the erasure proof must bind a separately elaborated instrumented source")
+    erasure_units = cast("dict[str, str]", pure_neighbor["unit_sha256"])
+    ensure(set(erasure_units) == {"HoldFastPrelude.v", "PacketOriginal.v", "PacketInstrumented.v", "PacketProofErasure.v"}
+           and erasure_units["HoldFastPrelude.v"] == sha256_bytes(rocq_cache.prelude_source())
+           and erasure_units["PacketOriginal.v"] != erasure_units["PacketInstrumented.v"],
+           "the erasure theorem must compare distinct elaborations under the shared prelude")
+    exports = cast("list[str]", pure_neighbor["theorems"])
+    ensure(len(exports) == 7 and any(name.endswith("WritePacket8_post_pkt") for name in exports)
+           and any(name.endswith("CopyPacketToDst_post_dst") for name in exports)
+           and any(name.endswith("PrepareAndValidatePacket_post_dst") for name in exports),
+           "the kernel comparison must cover all four return values and all three mutable post-states")
     ensure(
         pure_neighbor.get("erased_steps_identical") is True
         and pure_neighbor.get("normalized_c11_identical") is True
