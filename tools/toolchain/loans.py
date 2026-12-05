@@ -3149,6 +3149,8 @@ class _FunctionLowerer:
         self.handle_places: dict[str, Place] = {}
         self.handle_modes: dict[str, Mode] = {}
         self.handle_origins: dict[str, str] = {}
+        self.using_reads: list[tuple[str, Event, dict[str, object]]] = []
+        self.loop_using_depth: dict[str, int] = {}
         self.shadowed_index_symbols: set[str] = set()
         self.cursor_binders: set[str] = set()
         self.used_binders: set[str] = set()
@@ -4288,10 +4290,11 @@ class _FunctionLowerer:
                 inner = _ast_node(expr["value"])
                 current, caps = self._lower_expr(current, inner, handles_result=True)
                 split = self._emit(current, Nop(), "try_split")
-                err_node = self._fresh_node("try_err", Return("Err"))
+                err_node = self._fresh_node("try_err")
                 ok_node = self._fresh_node("try_ok")
                 self._connect(split, ok_node)
                 self._connect(split, err_node)
+                self._emit(self._dispose_since(err_node, 0), Return("Err"), "ret")
                 return ok_node, caps
 
             return current, ()
@@ -4630,6 +4633,15 @@ class _FunctionLowerer:
         )
         return current
 
+    def _dispose_since(self, current: str | None, depth: int) -> str | None:
+        if current is not None:
+            for name, access, site in reversed(self.using_reads[depth:]):
+                cleanup = self._fresh_node(f"dispose_{name}", access)
+                self.node_sites[cleanup] = site
+                self._connect(current, cleanup)
+                current = cleanup
+        return current
+
     def _lower_statements(
         self,
         current: str | None,
@@ -4639,21 +4651,15 @@ class _FunctionLowerer:
         loop_exit: str | None = None,
     ) -> str | None:
         outer_results = set(self.visible_results)
-        using_bindings: list[dict[str, object]] = []
+        depth = len(self.using_reads)
         for stmt in statements:
             if current is None:
                 break
-            if stmt.get("kind") == "using":
-                using_bindings.append(_ast_node(stmt["binding"]))
             current = self._lower_statement(
                 current, stmt, loop_header=loop_header, loop_exit=loop_exit
             )
-        if current is not None:
-            for binding in reversed(using_bindings):
-                if binding.get("kind") in {"let", "var"}:
-                    bname = _id_text(binding["name"])
-                    if bname in self.owners:
-                        current = self._emit(current, Access(Place(bname), "read"), f"dispose_{bname}")
+        current = self._dispose_since(current, depth)
+        del self.using_reads[depth:]
         for stmt in statements:
             if id(stmt) in self.result_bindings:
                 current = self._result_event(current, "scope", self.result_bindings[id(stmt)])
@@ -4734,7 +4740,7 @@ class _FunctionLowerer:
                     else_entry, else_body, loop_header=loop_header, loop_exit=loop_exit
                 )
                 if else_exit is not None and not isinstance(self.events.get(else_exit), Return):
-                    self._emit(else_exit, Return("else"), "let_else_ret")
+                    self._emit(self._dispose_since(else_exit, 0), Return("else"), "let_else_ret")
                 self.handles = saved_handles
                 return self._bind_pattern_from_captures(ok_entry, pat, caps, self._try_place(val))
 
@@ -4904,9 +4910,16 @@ class _FunctionLowerer:
 
             if kind == "using":
                 binding = _ast_node(stmt["binding"])
-                return self._lower_statement(
+                current = self._lower_statement(
                     current, binding, loop_header=loop_header, loop_exit=loop_exit
                 )
+                if current is not None and binding.get("kind") in {"let", "var"}:
+                    name = _id_text(binding["name"])
+                    if name in self.handles:
+                        self.using_reads.append((name, Use(self.handles[name]), stmt))
+                    elif name in self.owners:
+                        self.using_reads.append((name, Access(Place(name), "read"), stmt))
+                return current
 
             if kind == "effects_block":
                 body = _body_statements(stmt.get("body"))
@@ -4976,12 +4989,14 @@ class _FunctionLowerer:
                             body_curr = self._emit(
                                 body_curr, InvalidateSymbol(f"@{iname}"), f"iter_sym_{iname}"
                             )
+                self.loop_using_depth[header] = len(self.using_reads)
                 body_exit = self._lower_statements(
                     body_curr,
                     _body_statements(stmt.get("body")),
                     loop_header=header,
                     loop_exit=exit_node,
                 )
+                del self.loop_using_depth[header]
                 if body_exit is not None:
                     if iter_loan is not None:
                         body_exit = self._emit(
@@ -4991,14 +5006,11 @@ class _FunctionLowerer:
                 self.handles = saved_handles
                 return exit_node
 
-            if kind == "break":
-                if loop_exit is not None:
-                    self._connect(current, loop_exit)
-                return None
-
-            if kind == "continue":
+            if kind in {"break", "continue"}:
                 if loop_header is not None:
-                    self._connect(current, loop_header)
+                    target = loop_exit if kind == "break" else loop_header
+                    if target is not None:
+                        self._connect(self._dispose_since(current, self.loop_using_depth[loop_header]), target)
                 return None
 
             if kind == "return":
@@ -5018,9 +5030,9 @@ class _FunctionLowerer:
                         if self.returns_scalar_value and _extract_borrow_expr(val) is None
                         else caps
                     )
-                    self._emit(current, Return(outcome, ret_caps, origin=self.return_origin), "ret")
+                    self._emit(self._dispose_since(current, 0), Return(outcome, ret_caps, origin=self.return_origin), "ret")
                 else:
-                    self._emit(current, Return("return", origin=self.return_origin), "ret")
+                    self._emit(self._dispose_since(current, 0), Return("return", origin=self.return_origin), "ret")
                 return None
 
             if kind in {"expression", "expression_statement"}:

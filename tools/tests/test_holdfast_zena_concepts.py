@@ -4,7 +4,7 @@
 from functools import partial
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import elaborate, mathematical_authoring, parser, rocq_cache, solver_ledger
+from toolchain import elaborate, loans, mathematical_authoring, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.elaborate import _Elaborator
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
@@ -409,6 +409,79 @@ public Unit GenericUsing<T>(owned T item) where T : IDispose {
             ensure(raised.exception.kind == expected_kind, f"{label} wrong kind: {raised.exception}")
 
 
+def _scoped_cleanup_exits(*, batch: rocq_cache.BatchChecker) -> None:
+    scoped = b"""module CleanupExits;
+public union Option<T> { None; Some(T Value); }
+public record Handle(Nat Id);
+public interface IDispose { Unit Dispose(in This value); }
+public Nat Log(Nat value) ~> none => value;
+private Nat Logged(Nat value) ~> calls(Log) => Log(value);
+public impl Handle : IDispose {
+    public Unit Dispose(in Handle value) { Logged(value.Id); return; }
+}
+public Option<Nat> Trial(Option<Nat> first, Option<Nat> second, Option<Nat> last, bool stop)
+    ~> calls(Log)
+{
+    using (let outer = Handle(first?)) {
+        using (let inner = Handle(second?)) {
+            if (stop) { return Some(inner.Id); }
+            let read = last?;
+            return Some(read + outer.Id);
+        }
+    }
+}
+public Unit Borrow(ref Handle owner) ~> writes(owner), calls(Log)
+{
+    using (let held = in owner) { let seen = held.Id; }
+    owner = Handle(8);
+    return;
+}
+"""
+    explicit = scoped.replace(b"using (let outer = Handle(first?)) {", b"{ using let outer = Handle(first?);").replace(
+        b"using (let inner = Handle(second?)) {", b"{ using let inner = Handle(second?);").replace(
+        b"using (let held = in owner) {", b"{ using let held = in owner;")
+    terms: list[str] = []
+    with parser.cached_build(TOOLS.parent) as compiled:
+        for source in (scoped, explicit):
+            tree = parser.parse_source(compiled, source, surface=True)
+            checked = elaborate.elaborate(source, tree)
+            terms.append(checked.gallina.replace(checked.source_sha256, ""))
+            lower = loans.lower_function(tree, "Trial")
+            report = loans.analyze(lower.owners, lower.graph)
+            nodes = {node.name: node.event for node in lower.graph.nodes}
+            traces = []
+            for path in report.paths:
+                ensure(not path.issues, str(path.issues))
+                reads = [nodes[name] for name in path.nodes if lower.node_sites[name].get("kind") == "using"]
+                traces.append((path.outcome, tuple(read.place.owner for read in reads if isinstance(read, loans.Access))))
+            ensure(sorted(traces) == [
+                ("Err", ()), ("Err", ("inner", "outer")), ("Err", ("outer",)),
+                ("Some", ("inner", "outer")), ("Some", ("inner", "outer")),
+            ], f"unexpected cleanup order or number of exits: {traces}")
+            forbidden = source.replace(b"    ~> calls(Log)", b"    ~> none")
+            with raises(HoldFastError) as failure:
+                elaborate.elaborate(forbidden, parser.parse_source(compiled, forbidden, surface=True))
+            ensure("invokes 'Log'" in failure.exception.message, str(failure.exception))
+            conflict = source.replace(b"let seen = held.Id; }", b"let seen = held.Id; owner = Handle(7); return; }")
+            conflict_tree = parser.parse_source(compiled, conflict, surface=True)
+            with raises(HoldFastError) as borrow:
+                elaborate.elaborate(conflict, conflict_tree)
+            ensure("conflicting-access" in borrow.exception.message or "suspended-parent" in borrow.exception.message,
+                   str(borrow.exception))
+            refused = loans.analyze_function(conflict_tree, "Borrow")
+            ensure(any(issue.live_use_node and issue.live_use_node.startswith("dispose_held_")
+                       for path in refused.paths for issue in path.issues),
+                   f"the owner write did not conflict with the implicit disposal: {refused.paths}")
+            if source == scoped:
+                module = elaborate.gallina_module_name("CleanupExits")
+                functions = [name for name in solver_ledger.math_exports(checked.gallina) if name.endswith(("_Trial", "_Borrow"))]
+                ensure(len(functions) == 2, f"missing cleanup consumers in {functions}")
+                rocq_cache.replay_gallina("CleanupExits", checked.gallina,
+                                          "".join(f"Print Assumptions {module}.{name}.\n" for name in functions),
+                                          expected_reports=2, audit_module=module, batch=batch)
+        ensure(terms[0] == terms[1], "explicit and scoped disposal changed the checked terms")
+
+
 def _interface_effects() -> None:
     source = b"""module DispatchEffects;
 public Nat Raw(Nat x) ~> none => x;
@@ -488,6 +561,7 @@ def cases() -> list[Case]:
         Case("distinct-foreign-interface-and-mode-crossing", partial(_distinct_foreign_interface_coherence, batch=batch), lane="toolchain"),
         Case("pipeline-elaboration-and-rocq-replay", partial(_pipeline_elaboration_and_replay, batch=batch), lane="toolchain"),
         Case("using-scope-cleanup-and-rocq-replay", partial(_using_scope_and_replay, batch=batch), lane="toolchain"),
+        Case("scoped and explicit cleanup loan paths and effects", partial(_scoped_cleanup_exits, batch=batch), lane="toolchain"),
         Case("concrete dispatch and cleanup propagate checked effects", _interface_effects, lane="toolchain"),
         Case("kernel check zena concepts with rocqchk", batch.verify_all, lane="toolchain"),
     ]
