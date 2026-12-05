@@ -118,7 +118,7 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
     "binding_elaborated_classifier",
 )
 
-PACKET_PREDICATE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_predicates",)
+PACKET_PREDICATE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_predicates", "binding_parses_authored_guard_inputs")
 
 _CANONICAL_RUNTIME_STEPS: Final[tuple[str, ...]] = (
     "StepCheckFraming",
@@ -1054,7 +1054,16 @@ def _extract_core_from_artifacts(
 
     pipeline, header_writes = _extract_pipeline_and_exits(pavp_decl, runtime=checked.runtime)
     guard_headers: list[JsonObject] = []
+    guard_input_bindings: dict[str, JsonObject] = {}
     for stmt in cast("list[AstNode]", cast("AstNode", pavp_decl["body"])["statements"]):
+        if stmt["kind"] == "let" and (name := _node_text(stmt["name"])) in (*_EXPECTED_HEADER_VALUES, "payloadLen"):
+            start, stop = cast("list[int]", stmt["span"])
+            left, right = cast("list[int]", cast("AstNode", stmt["value"])["span"])
+            if not 0 <= start < left < right < stop <= len(source_bytes):
+                raise ValueError(f"packet initializer span falls outside the authored binding for {name}")
+            guard_input_bindings[name] = {
+                "statement_span": [start, stop], "value_span": [left, right], "statement_hex": source_bytes[start:stop].hex(),
+            }
         if stmt["kind"] != "if":
             continue
         start = cast("list[int]", stmt["span"])[0]
@@ -1085,6 +1094,7 @@ def _extract_core_from_artifacts(
         "source_package": source_package,
         **pipeline,
         "guard_headers": guard_headers,
+        "guard_input_bindings": guard_input_bindings,
         "copy_program": {"header_writes": header_writes, **copy_offsets},
         "erased_runtime_steps": [
             s["step"] for s in pipeline["steps"] if s["step"] not in {"InlineAssert", "InlineProofBlock"}
@@ -1153,6 +1163,32 @@ def _predicate_parsing_proof(core_report: JsonObject) -> str:
         equations.append(f"GuardSyntax.header {start}%N {left}%N {right}%N {stop}%N [{byte_list}]\n"
                          f"    = Some {_predicate_term(predicate)}")
     return ("Theorem binding_parses_authored_predicates :\n  "
+            + " /\\\n  ".join(equations) + ".\nProof. repeat split; reflexivity. Qed.")
+
+
+def _guard_input_parsing_proof(core_report: JsonObject) -> str:
+    bindings = cast("dict[str, JsonObject]", core_report["guard_input_bindings"])
+    offsets = {
+        "magic": "header_magic_offset extracted_header",
+        "rawLen": "length_byte_offset extracted_length",
+        "expectedChecksum": "extracted_expected_checksum_offset",
+        "flags": "header_flags_offset extracted_header",
+    }
+    initializers = {
+        name: f'GuardSyntax.Index (GuardSyntax.NameRef "pkt"%string) (GuardSyntax.Literal ({offset}))'
+        for name, offset in offsets.items()
+    }
+    initializers["payloadLen"] = _predicate_term(_EXPECTED_PREDICATE_INPUTS["payloadLen"])
+    equations = []
+    for name, initializer in initializers.items():
+        row = bindings[name]
+        start, stop = cast("list[int]", row["statement_span"])
+        left, right = cast("list[int]", row["value_span"])
+        raw = bytes.fromhex(cast("str", row["statement_hex"]))
+        byte_list = "; ".join(str(byte) for byte in raw)
+        equations.append(f"GuardSyntax.local_binding {start}%N {left}%N {right}%N {stop}%N [{byte_list}]\n"
+                         f'    = Some ("{name}"%string, {initializer})')
+    return ("Theorem binding_parses_authored_guard_inputs :\n  "
             + " /\\\n  ".join(equations) + ".\nProof. repeat split; reflexivity. Qed.")
 
 
@@ -1260,6 +1296,8 @@ Definition extracted_checksum : AuthoredChecksum :=
   mkAuthoredChecksum {checksum['seed']} {checksum['start']} {checksum['limit']} {checksum['payload_offset']}.
 
 Definition extracted_expected_checksum_offset : nat := {core_report['expected_checksum_offset']}.
+
+{_guard_input_parsing_proof(core_report)}
 
 Definition extracted_copy : AuthoredCopy :=
   mkAuthoredCopy [{'; '.join(f'({dst}, {pkt})' for dst, pkt in header_writes)}]

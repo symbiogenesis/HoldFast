@@ -95,6 +95,16 @@ def _extract_authored_core_case() -> None:
         ensure(header["header_hex"] == source[start:stop].hex() and header["condition_span"] == path["predicate_span"],
                "Rocq predicate input must retain the exact authored header bytes and condition span")
 
+    bindings = cast("dict[str, dict[str, object]]", report["guard_input_bindings"])
+    for name, expression in (("magic", "pkt[0]"), ("rawLen", "pkt[1]"), ("expectedChecksum", "pkt[2]"),
+                             ("flags", "pkt[3]"), ("payloadLen", "usize.From(rawLen)")):
+        row = bindings[name]
+        start, stop = cast("list[int]", row["statement_span"])
+        left, right = cast("list[int]", row["value_span"])
+        statement = f"let {name} = {expression};".encode()
+        ensure(source[start:stop] == statement == bytes.fromhex(cast("str", row["statement_hex"]))
+               and source[left:right] == expression.encode(), f"wrong authored bytes for {name}: {row}")
+
     framing_sites = cast("list[dict[str, object]]", report["framing_sites"])
     framing_source = []
     for site in framing_sites:
@@ -294,8 +304,8 @@ def _qualify_packet_source_core_case() -> None:
     rocq = cast("dict[str, object]", report["rocq"])
     ensure(rocq.get("rocq_verified") is True, f"expected rocq_verified=True: {rocq!r}")
     ensure(rocq.get("axioms") == [], f"expected 0 axioms in PacketAuthoredBinding, got {rocq.get('axioms')!r}")
-    ensure(rocq["predicate_syntax_theorems"] == ["binding_parses_authored_predicates"],
-           "Rocq must audit the complete predicate byte reader equality")
+    ensure(rocq["predicate_syntax_theorems"] == ["binding_parses_authored_predicates", "binding_parses_authored_guard_inputs"],
+           "Rocq must audit the authored guard headers and their input binding equalities")
     ensure(
         rocq.get("core_theorems") == list(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS),
         f"unexpected core theorem list: {rocq.get('core_theorems')!r}",
@@ -584,6 +594,50 @@ def _predicate_source_replay() -> None:
                        f"changed header must fail at the parser equation: {result.stderr}")
 
 
+def _guard_input_source_replay() -> None:
+    core = packet_source_core.extract_authored_packet_core(ROOT)
+    bindings = cast("dict[str, dict[str, object]]", core["guard_input_bindings"])
+    prelude = ("From Stdlib Require Import Strings.String Lists.List NArith.NArith.\n"
+               "Require Import packet_authored_core.\nImport ListNotations PacketAuthoredCore.\n"
+               "Definition extracted_header := canonical_header.\nDefinition extracted_length := canonical_length.\n"
+               "Definition extracted_expected_checksum_offset := 2.\n")
+    variants = (
+        ("magic", b"pkt[0]", b"pkt[0x00]", 0, True),
+        ("rawLen", b"pkt[1]", b"pkt[2]", 0, False),
+        ("expectedChecksum", b"let", b"var", 0, False),
+        ("flags", b"flags", b"magic", 0, False),
+        ("payloadLen", b"rawLen", b"magic", 0, False),
+        ("payloadLen", b"usize.From(rawLen)", b"usize.From(rawLen) + 1", len(b" + 1"), False),
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(directory, [
+            ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
+            ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
+        ])
+        for name, old, new, omitted, accepted in variants:
+            row = bindings[name]
+            start, stop = cast("list[int]", row["statement_span"])
+            left, right = cast("list[int]", row["value_span"])
+            raw = bytes.fromhex(cast("str", row["statement_hex"]))
+            ensure(raw.count(old) == 1, f"missing unique guard input control {old!r}")
+            delta = len(new) - len(old)
+            replacement = {**row, "statement_hex": raw.replace(old, new).hex(), "statement_span": [start, stop + delta],
+                           "value_span": [left, right + delta - omitted]}
+            candidate = {**core, "guard_input_bindings": {**bindings, name: replacement}}
+            proof = prelude + packet_source_core._guard_input_parsing_proof(candidate)
+            result = rocq_cache.compile_cached_unit(directory, "GuardInputs.v", proof.encode())
+            ensure((result.returncode == 0) == accepted, f"unexpected binding verdict for {new!r}: {result.stderr}")
+            if not accepted:
+                ensure(f'File "./GuardInputs.v", line {len(proof.splitlines())},' in result.stderr,
+                       f"changed binding must fail at the parser equation: {result.stderr}")
+        proof = (prelude.replace("extracted_expected_checksum_offset := 2", "extracted_expected_checksum_offset := 3")
+                 + packet_source_core._guard_input_parsing_proof(core))
+        result = rocq_cache.compile_cached_unit(directory, "GuardInputs.v", proof.encode())
+        ensure(result.returncode != 0 and f'File "./GuardInputs.v", line {len(proof.splitlines())},' in result.stderr,
+               f"unchanged source bytes admitted a different execution offset: {result.stderr}")
+
+
 def _elaborated_execution_refusals() -> None:
     unit = "packet_elaborated_execution.v"
     proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
@@ -621,6 +675,8 @@ def cases() -> list[Case]:
         Case("Q25at packet source core negative refusal controls", _negative_controls_direct_case, lane="toolchain"),
         Case("Q25at authored predicate bytes, precedence, literal spelling and complete consumption",
              _predicate_source_replay, lane="toolchain"),
+        Case("Q25at authored guard input bytes, binding identity, byte offsets and length widening",
+             _guard_input_source_replay, lane="toolchain"),
         Case("Q25at elaborated execution refuses changed view owner, copy source and error result",
              _elaborated_execution_refusals, lane="toolchain"),
     ]
