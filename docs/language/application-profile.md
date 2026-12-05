@@ -23,7 +23,8 @@ The first hosted implementation selects one host and its ABI. One candidate
 uses WebAssembly GC for immutable records and unions and the Component Model
 canonical ABI for calls across the host boundary. Qualification must establish
 how nominal `distinct` wrappers and value passing map to that target.
-[Target selection](../../PLAN.md#q25eh) · [Runtime and binding qualification](../../PLAN.md#q25ei)
+[Hosted runtime and binding qualification](../../PLAN.md#q25eh) ·
+[Application usability and recovery trial](../../PLAN.md#q25ei)
 
 The hosted standard library supplies owned text, growable collections,
 validated external data, scoped task and resource management, and host adapters.
