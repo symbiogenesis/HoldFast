@@ -512,6 +512,14 @@ A declaration such as `using let h = init;` invokes
 enclosing block. The cleanup requires no dynamic allocation.
 [Scoped disposal](reference.md#statements-and-control-flow)
 
+For either spelling, the source loan graph demands each established resource
+at cleanup on fallthrough, early return and propagation. When a nested
+initializer propagates failure, only the enclosing resources are live for
+disposal. A shared loan used by the disposer keeps the owner unavailable for
+writing until the cleanup runs. Both spellings contribute the disposer's
+transitive calls to the enclosing function's effect check.
+[Loan, effect and kernel replay](../../tools/tests/test_holdfast_zena_concepts.py#_scoped_cleanup_exits)
+
 [Two-phase receiver borrowing](core-design.md#two-phase-receiver-borrows)
 allows `buf.Update(buf.ReadCount())`. A named-view interface can let callers
 keep a shared `Count` loan during an exclusive `Data` call when the provider
