@@ -43,7 +43,7 @@
 | --- | --- |
 | [HoldFast Playground](index.html) | Interactive language tour and browser playground |
 | [Playground contract](tooling/playground.md) | Playground architecture, local loopback transport, and the in-browser runtime on GitHub Pages |
-| [Language server](tooling/lsp-prototype.md) | Language Server Protocol lifecycle, diagnostics, navigation, inlay hints, formatting, and semantic tokens |
+| [Language server](tooling/lsp-prototype.md) | Pure diagnostics and editing, plus optional proof hover and navigation in locked mathematical packages |
 | [Authoring tools](tooling/authoring-tools.md) | Formatting, lints, documentation, and checked edit previews |
 | [Syntax highlighting](tooling/highlighting.md) | Syntax-only editor assets and independent consumers |
 | [Tooling protocols](tooling/tooling-protocols.md) | Compiler inspection API, LSP, Tree-sitter/TextMate, SARIF, SCIP, BSP, remarks/traces, DWARF, and DAP |
@@ -68,6 +68,6 @@
 | --- | --- |
 | [First-release contract](language/first-release.md) | First-release boundary, primitive semantics, module/package rules, ownership libraries, and first-slice qualification |
 | [Project plan](../PLAN.md) | Implementation and release qualification |
-| [Extension designs](extensions/README.md) | Work outside the first release |
+| [Extension designs](extensions/README.md) | First-release foundations, proposed language extensions and target profiles |
 | [Workflow contract](assurance/workflow-contract.md) | Release adoption and workflow comparison criteria |
-| [Completion log](assurance/completion-log.md) | Landing evidence and partial qualification records for `Q25` items |
+| [Completion log](assurance/completion-log.md) | Landing evidence, partial qualifications, and the completed estimates used in the plan |
