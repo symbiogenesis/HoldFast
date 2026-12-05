@@ -51,7 +51,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("holdfast-borrow-compare", "toolchain.cli.holdfast_borrow_compare",
             "replay pinned Rust and optional Ante borrow decisions and observation tests"),
     Command("holdfast-copy-trial", "toolchain.cli.holdfast_copy_trial",
-            "replay the frozen copy-service trial observations with a native C compiler"),
+            "replay the frozen copy-service trial observations with a native C compiler", lane="guest"),
     Command("holdfast-lsp", "toolchain.cli.holdfast_lsp",
             "serve HoldFast over stdio or run pinned LSP client qualification",
             guest_flags=frozenset({"--package-definition", "--proof-hover", "--qualify-package-definition",

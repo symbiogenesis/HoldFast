@@ -20,6 +20,7 @@ from toolchain import (
     solver_ledger,
     sync_lowering,
 )
+from toolchain.commands import BY_NAME
 from toolchain.hashing import file_sha256, sha256_bytes
 
 INDEPENDENT_CASES = True
@@ -78,6 +79,7 @@ int main(void)
 
 
 def _host_assets_and_profiles() -> None:
+    ensure(BY_NAME["holdfast-copy-trial"].guest_only([]), "the native baseline must run in WSL on Windows")
     hf_path = ROOT / copy_service_trial.COPY_SERVICE_EXAMPLE
     laws_path = ROOT / copy_service_trial.COPY_SERVICE_LAWS_V
     ensure(hf_path.is_file(), f"missing {hf_path}")
