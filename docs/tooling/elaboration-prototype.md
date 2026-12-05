@@ -75,6 +75,14 @@ callbacks with indexed vector parameters and results. Computation and type-use
 allowances are checked separately.
 [Locked sum callback replay](../../tools/tests/test_holdfast_graded_client.py#_locked_sum_callback_elimination)
 
+For Booleans and local two-constructor enums without payloads, graded replay
+checks `is`, `is not` and unguarded alternative patterns. The scrutinee
+contributes demand once. Each distinct alternative checks the shared arm under
+the domain's ordinary branch rule. Bounded replay of the concise and explicit
+forms produces identical graded terms and demand rows.
+[Pattern contract](../language/surface-grammar.md#concise-syntax-refinements) ·
+[Graded pattern replay](../../tools/tests/test_holdfast_graded_patterns.py)
+
 Grade receipts bind source, certificate and Rocq support. Locked build identity
 also binds support sources. `check-grades` reports separate demand rows and the
 certificate. Pure graded callers can use public first-order, type-polymorphic,
