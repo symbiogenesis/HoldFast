@@ -58,12 +58,15 @@ _C_FUNCTION_HEADER: Final = re.compile(
     r"(?P<signature>static inline [^()]+ (?P<name>\w+)\([^()]*\))(?P<suffix>;| \{)"
 )
 _C_LINE_SPLICE: Final = re.compile(r"\\\n")
-_C_CALL_OR_NON_CODE: Final = re.compile(
+_C_NON_CODE_PATTERN: Final = (
     r"/\*[\s\S]*?(?:\*/|\Z)"
     r"|//[^\n]*"
     r'|"(?:[^"\\\n]|\\.)*(?:"|\\?(?=\n|\Z))'
     r"|'(?:[^'\\\n]|\\.)*(?:'|\\?(?=\n|\Z))"
-    r"|(?P<callee>\b[A-Za-z_][A-Za-z_0-9]*)[^\S\n]*\("
+)
+_C_NON_CODE: Final = re.compile(_C_NON_CODE_PATTERN)
+_C_CALL_OR_NON_CODE: Final = re.compile(
+    _C_NON_CODE_PATTERN + r"|(?P<callee>\b[A-Za-z_][A-Za-z_0-9]*)[^\S\n]*\("
 )
 _INLINE_PROOF_KEYWORD: Final = re.compile(rb"(assert|proof)\b")
 
@@ -445,6 +448,28 @@ def _distinct_call_tokens(lines: Sequence[int], ranges: Sequence[tuple[int, int]
     return interval is None and not ends
 
 
+def _spliced_c(c_lines: Sequence[str]) -> tuple[str, list[int]]:
+    c_text = "\n".join(c_lines)
+    spliced_offsets = [match.start() - 2 * index for index, match in enumerate(_C_LINE_SPLICE.finditer(c_text))]
+    return _C_LINE_SPLICE.sub("", c_text), spliced_offsets
+
+
+def _c_non_code_lines(c_lines: Sequence[str]) -> bytearray:
+    """Mark physical lines touched by a C comment or literal after line splicing."""
+    c_text, spliced_offsets = _spliced_c(c_lines)
+    marked = bytearray(len(c_lines) + 1)
+    line = 1
+    previous_end = 0
+    for match in _C_NON_CODE.finditer(c_text):
+        line += c_text.count("\n", previous_end, match.start())
+        first = line + bisect_right(spliced_offsets, match.start())
+        line += c_text.count("\n", match.start(), match.end())
+        last = line + bisect_left(spliced_offsets, match.end())
+        marked[first:last + 1] = b"\x01" * (last - first + 1)
+        previous_end = match.end()
+    return marked
+
+
 def _valid_calls(
     source_map: Sequence[Mapping[str, object]], receipt: Mapping[str, object], c_lines: Sequence[str],
 ) -> bool:
@@ -468,9 +493,7 @@ def _valid_calls(
 
     call_lines: dict[str, list[int]] = {callee: [] for callee in ranges_by_callee}
     if call_lines:
-        c_text = "\n".join(c_lines)
-        spliced_offsets = [match.start() - 2 * index for index, match in enumerate(_C_LINE_SPLICE.finditer(c_text))]
-        c_text = _C_LINE_SPLICE.sub("", c_text)
+        c_text, spliced_offsets = _spliced_c(c_lines)
         line_number = 1
         previous_offset = 0
         for match in _C_CALL_OR_NON_CODE.finditer(c_text):
@@ -532,8 +555,11 @@ def _c_function_origins(
     if not names:
         return [], {}
 
+    non_code = _c_non_code_lines(c_lines)
     headers: dict[tuple[str, str], tuple[int, str]] = {}
     for number, line in enumerate(c_lines, start=1):
+        if non_code[number]:
+            continue
         match = _C_FUNCTION_HEADER.fullmatch(line)
         if match is None or match["name"] not in names:
             continue
@@ -551,7 +577,7 @@ def _c_function_origins(
         end = definition[0] + 1
         while end <= len(c_lines) and (not c_lines[end - 1] or c_lines[end - 1].startswith("    ")):
             end += 1
-        if end > len(c_lines) or c_lines[end - 1] != "}":
+        if end > len(c_lines) or non_code[end] or c_lines[end - 1] != "}":
             raise ValueError(f"C definition does not have a closing line for {name}")
         function_ends[name] = end
 

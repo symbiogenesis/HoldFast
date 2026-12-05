@@ -1262,24 +1262,40 @@ public u32 Increment(u32 value) => value.WrappingAdd(1u32);
             ensure(status == 1 and result["code"] == "stale-input", str(result))
             source.write_bytes(authored)
 
-            changed_lines = c_lines.copy()
-            changed_lines[closing - 1] = "    }"
-            changed_c = ("\n".join(changed_lines) + "\n").encode("utf-8")
-            c_path.write_bytes(changed_c)
-            status, result = query(c_line=closing)
-            ensure(status == 1 and result["code"] == "stale-input", str(result))
-            rebound = copy.deepcopy(exported)
-            rebound_binding = cast("dict[str, object]", rebound["binding"])
-            for section in (rebound, rebound_binding, cast("dict[str, object]", rebound["receipt"])):
-                section["lowered_c_sha256"] = sha256_bytes(changed_c)
-            del rebound_binding["snapshot_sha256"]
-            rebound_binding["snapshot_sha256"] = json_digest(rebound)
-            snapshot_path.write_bytes(canonical_bytes(rebound))
-            status, result = query(c_line=closing, snapshot=rebound_binding["snapshot_sha256"])
-            ensure(
-                status == 1 and result["code"] == "malformed-snapshot"
-                and "closing line" in cast("str", result["message"]), str(result),
-            )
+            ensure(c_lines[prototype - 2] == c_lines[definition - 2] == c_lines[closing] == "", "missing C layout gaps")
+            for changes, message in (
+                ({closing: "    }"}, "closing line"),
+                ({prototype - 1: "/*", definition - 1: "*/"}, "C prototype and definition disagree"),
+                ({definition - 1: "/*", closing + 1: "*/"}, "C prototype and definition disagree"),
+                ({definition - 1: "// \\"}, "C prototype and definition disagree"),
+                ({closing - 1: "    /*", closing + 1: "*/"}, "closing line"),
+            ):
+                changed_lines = c_lines.copy()
+                for line, replacement in changes.items():
+                    changed_lines[line - 1] = replacement
+                changed_c = ("\n".join(changed_lines) + "\n").encode("utf-8")
+                c_path.write_bytes(changed_c)
+                status, result = query(c_line=closing)
+                ensure(status == 1 and result["code"] == "stale-input", str(result))
+                rebound = copy.deepcopy(exported)
+                rebound_binding = cast("dict[str, object]", rebound["binding"])
+                for section in (rebound, rebound_binding, cast("dict[str, object]", rebound["receipt"])):
+                    section["lowered_c_sha256"] = sha256_bytes(changed_c)
+                del rebound_binding["snapshot_sha256"]
+                rebound_binding["snapshot_sha256"] = json_digest(rebound)
+                snapshot_path.write_bytes(canonical_bytes(rebound))
+                for request_fields in (None, {"operation": "c-signatures"}, {"c_line": closing}):
+                    if request_fields is None:
+                        status, result = _invoke_lowering_cli(*arguments)
+                    else:
+                        status, result = query(**request_fields, snapshot=rebound_binding["snapshot_sha256"])
+                    ensure(
+                        status == 1 and result["code"] == "malformed-snapshot"
+                        and message in cast("str", result["message"]),
+                        f"inconsistent C function verdict for {changes}, {request_fields}: "
+                        f"{status}, {result.get('code')}, {result.get('message')}",
+                    )
+                snapshot_path.write_bytes(canonical_bytes(exported))
 
             c_path.write_bytes(c_bytes)
             for changes, message in (

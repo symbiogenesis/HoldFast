@@ -272,8 +272,10 @@ Each operation receipt's authored span must lie inside a mapped statement
 with the same declaration and emitted C line range. Each mapped runtime
 statement must lie within its owning emitted C function body. These checks
 apply to snapshot verification and every query, including maps for emitted
-implementation and disposal methods. The reader refuses inconsistent origins
-before returning a view.
+implementation and disposal methods. Function prototypes, definition headers
+and closing braces must occur in C code outside comments and literals. The
+reader accounts for backslash-newline splices when locating them. It refuses
+inconsistent origins before returning a view.
 Snapshot and C inputs each have a 4 MiB cap. Refused queries exit nonzero.
 The exported facts describe the C11/Clight lowering stage and carry the pending
 external producer identities for deployed evidence.
