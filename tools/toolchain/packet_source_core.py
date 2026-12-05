@@ -48,6 +48,7 @@ class PacketPipeline(TypedDict):
     header_program: dict[str, int]
     length_sites: list[JsonObject]
     length_program: dict[str, int]
+    expected_checksum_offset: int
     returned_view: ReturnedView
 
 
@@ -112,6 +113,8 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
     "binding_checksum_matches_reference",
     "binding_checksum_reads_present_bytes",
     "binding_copy_sites_present",
+    "binding_elaborated_execution",
+    "binding_elaborated_classifier",
 )
 
 _CANONICAL_RUNTIME_STEPS: Final[tuple[str, ...]] = (
@@ -916,6 +919,7 @@ def _extract_pipeline_and_exits(
         "header_program": header_program,
         "length_sites": length_sites,
         "length_program": length_program,
+        "expected_checksum_offset": cast("int", _expression_shape(predicate_inputs["expectedChecksum"]["index"])),
         "returned_view": returned_view,
     }, header_writes
 
@@ -1147,8 +1151,8 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
 
 From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List NArith.NArith.
 Import ListNotations.
-Require Import packet_authored_core.
-Import PacketAuthoredCore.
+Require Import packet_authored_core packet_source_correspondence packet_elaborated_execution.
+Import PacketAuthoredCore FirstSlice.HoldFast_HoldFast_FirstSlice.
 Open Scope nat_scope.
 
 Module PacketAuthoredBinding.
@@ -1175,6 +1179,8 @@ Definition extracted_length : AuthoredLength :=
 
 Definition extracted_checksum : AuthoredChecksum :=
   mkAuthoredChecksum {checksum['seed']} {checksum['start']} {checksum['limit']} {checksum['payload_offset']}.
+
+Definition extracted_expected_checksum_offset : nat := {core_report['expected_checksum_offset']}.
 
 Definition extracted_copy : AuthoredCopy :=
   mkAuthoredCopy [{'; '.join(f'({dst}, {pkt})' for dst, pkt in header_writes)}]
@@ -1371,34 +1377,47 @@ Theorem binding_copy_sites_present :
   Forall (fun site => fst site < snd site) extracted_copy_sites.
 Proof. split; [reflexivity | repeat constructor]. Qed.
 
+Module E := PacketElaboratedExecution.
+Module C := PacketSourceCorrespondence.
+
+Definition extracted_execution (dst pkt : E.span) :=
+  E.run (core_steps extracted_model) dst pkt (C.byte_literal 0) extracted_expected_checksum_offset.
+
+Theorem binding_elaborated_execution dst pkt :
+  extracted_execution dst pkt =
+  Some (holdfast_d54_PrepareAndValidatePacket dst pkt, holdfast_d54_PrepareAndValidatePacket_post_dst dst pkt).
+Proof.
+  unfold extracted_execution.
+  rewrite <- E.erase_steps_run, binding_erasure_canonical.
+  apply E.canonical_execution.
+Qed.
+
+Theorem binding_elaborated_classifier dst pkt :
+  holdfast_Span_CanRead E.byte dst = true -> holdfast_Span_CanWrite E.byte dst = true ->
+  holdfast_Span_CanRead E.byte pkt = true ->
+  option_map (fun outcome => C.observe (fst outcome)) (extracted_execution dst pkt) = Some (C.classify dst pkt).
+Proof.
+  intros dst_read dst_write pkt_read.
+  rewrite binding_elaborated_execution. cbn [option_map fst].
+  now rewrite (C.validator_exit_matches_classifier dst pkt dst_read dst_write pkt_read).
+Qed.
+
 End PacketAuthoredBinding.
 """
 
 
-def _replay_rocq_binding(binding_text: str) -> JsonObject:
-    layout_text = PACKET_SPAN_LAYOUT_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(layout_text)
-    if ledger := solver_ledger.ledger(layout_text):
-        raise ValueError(f"packet_span_layout.v must declare zero axioms, found {ledger}")
-    core_text = PACKET_AUTHORED_CORE_V.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(core_text)
-    if ledger := solver_ledger.ledger(core_text):
-        raise ValueError(f"packet_authored_core.v must declare zero axioms, found {ledger}")
-
-    solver_ledger.check_kernel_profile(binding_text)
-    if ledger := solver_ledger.ledger(binding_text):
-        raise ValueError(f"PacketAuthoredBinding.v must declare zero axioms, found {ledger}")
-
+def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
+    for filename, data in units:
+        source = data.decode("utf-8")
+        solver_ledger.check_kernel_profile(source)
+        if ledger := solver_ledger.ledger(source):
+            raise ValueError(f"{filename} must declare zero axioms, found {ledger}")
     theorem_refs = [
         *(f"PacketAuthoredCore.{name}" for name in PACKET_AUTHORED_CORE_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_AUTHORED_BINDING_THEOREMS),
     ]
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
-        [
-            ("packet_span_layout.v", layout_text.encode("utf-8")),
-            ("packet_authored_core.v", core_text.encode("utf-8")),
-            ("PacketAuthoredBinding.v", binding_text.encode("utf-8")),
-        ],
+        units,
         audit_imports=("packet_authored_core", "PacketAuthoredBinding"),
         theorem_refs=theorem_refs,
         module_name="PacketAuthoredBinding",
@@ -1755,9 +1774,19 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
     )
 
     binding_text = _render_binding_rocq(core_report)
+    proof_dir = root / "tools" / "rocq"
+    units = [
+        ("FirstSlice.v", checked.gallina.encode("utf-8")),
+        *((name, (proof_dir / name).read_bytes()) for name in (
+            "packet_source_correspondence.v", "packet_span_layout.v", "packet_authored_core.v",
+            "packet_elaborated_execution.v",
+        )),
+        ("PacketAuthoredBinding.v", binding_text.encode("utf-8")),
+    ]
+    unit_sha256 = {name: sha256_bytes(data) for name, data in units}
     rocq_report: JsonObject
     if replay_rocq:
-        rocq_report = _replay_rocq_binding(binding_text)
+        rocq_report = _replay_rocq_binding(units)
     else:
         rocq_report = {
             "rocq_verified": False,
@@ -1775,7 +1804,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
         "core": core_report,
         "pure_inline_proof_neighbor": pure_neighbor,
         "negative_controls": negative_controls,
-        "rocq": {**rocq_report, "binding_sha256": sha256_bytes(binding_text.encode("utf-8"))},
+        "rocq": {**rocq_report, "binding_sha256": unit_sha256["PacketAuthoredBinding.v"], "unit_sha256": unit_sha256},
     }
 
 

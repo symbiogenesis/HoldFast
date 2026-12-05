@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 import copy
+import re
+import tempfile
 from collections.abc import Mapping
 from dataclasses import replace
+from pathlib import Path
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
@@ -18,6 +21,7 @@ from toolchain import (
     solver_ledger,
 )
 from toolchain.elaborate_types import CheckedElaboration
+from toolchain.hashing import sha256_bytes
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -296,6 +300,16 @@ def _qualify_packet_source_core_case() -> None:
 
     core = cast("dict[str, object]", report["core"])
     package = cast("dict[str, str]", core["source_package"])
+    proof_units = ("packet_span_layout.v", "packet_authored_core.v", "packet_source_correspondence.v",
+                   "packet_elaborated_execution.v")
+    expected_units = {
+        "FirstSlice.v": package["elaboration_sha256"],
+        **{name: sha256_bytes((TOOLS / "rocq" / name).read_bytes()) for name in proof_units},
+        "PacketAuthoredBinding.v": binding_digest,
+    }
+    ensure(rocq["unit_sha256"] == expected_units == generated["unit_sha256"],
+           "packet execution evidence must bind the exact elaboration, proof dependencies and generated binding")
+    ensure(core["expected_checksum_offset"] == 2, "checksum comparison must use the authored declaration byte")
     binding = packet_source_core._render_binding_rocq(core)
     for key in ("source_sha256", "syntax_sha256", "elaboration_sha256", "lowered_c_sha256"):
         digest = package[key]
@@ -458,10 +472,40 @@ def _negative_controls_direct_case() -> None:
         ensure("differ from the checked return origins" in str(exc.exception), f"unexpected {name} message: {exc.exception}")
 
 
+def _elaborated_execution_refusals() -> None:
+    unit = "packet_elaborated_execution.v"
+    proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
+    start = proof.count("\n", 0, proof.index("Theorem canonical_execution")) + 1
+    end = proof.count("\n", 0, proof.index("Qed.", proof.index("Theorem canonical_execution"))) + 1
+    controls = (
+        ("view_from_dst p then dst else pkt", "view_from_dst p then pkt else dst"),
+        ("size (copy_packet_offset p)", "size (S (copy_packet_offset p))"),
+        ("if bad_header p pkt then Some (inl (holdfast_d2_ValidationError_BadMagicOrFlags tt), dst)",
+         "if bad_header p pkt then Some (inl (holdfast_d3_ValidationError_LengthOutOfBounds tt), dst)"),
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(directory, [
+            ("FirstSlice.v", first_slice.packet_gallina(ROOT)),
+            *((name, (TOOLS / "rocq" / name).read_bytes()) for name in
+              ("packet_span_layout.v", "packet_authored_core.v", "packet_source_correspondence.v")),
+            (unit, proof.encode("utf-8")),
+        ])
+        for old, new in controls:
+            ensure(proof.count(old) == 1, f"expected exactly one operation to perturb: {old}")
+            mutated = proof.replace(old, new)
+            failed = rocq_cache.compile_cached_unit(directory, "Changed.v", mutated.encode("utf-8"))
+            site = re.search(r'File "(?:\./)?Changed\.v", line (\d+)', failed.stderr)
+            ensure(failed.returncode > 0 and site is not None and start <= int(site[1]) <= end,
+                   f"{new} must fail at the elaborated execution equality: {failed.stderr[-1200:]}")
+
+
 def cases() -> list[Case]:
     return [
         Case("Q25at PacketAuthoredCore Rocq proofs (0 axioms under rocqchk)", _rocq_core_proofs_case, lane="toolchain"),
         Case("Q25at extract_authored_packet_core on examples/first_slice.hf", _extract_authored_core_case, lane="toolchain"),
         Case("Q25at qualify_packet_source_core end-to-end with PacketAuthoredBinding", _qualify_packet_source_core_case, lane="toolchain"),
         Case("Q25at packet source core negative refusal controls", _negative_controls_direct_case, lane="toolchain"),
+        Case("Q25at elaborated execution refuses changed view owner, copy source and error result",
+             _elaborated_execution_refusals, lane="toolchain"),
     ]
