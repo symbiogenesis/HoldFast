@@ -8,6 +8,9 @@ const MAX_CONSOLE_EXPRESSION_BYTES = 4096;
 const MAX_STATIC_STEPS = 4096;
 const MAX_EMITTED_GALLINA_BYTES = 262144;
 const MAX_NAT_VALUE = 10n ** 256n - 1n;
+const TYPED_LOCAL_DIAGNOSTIC =
+  "local declaration needs a binding keyword before its type. Write 'let T x = e;' for an immutable local. " +
+  "The wider HoldFast surface also accepts 'var T x = e;' for a mutable local";
 
 export const EXAMPLES = {
   squares: {
@@ -1034,7 +1037,7 @@ class PureParser {
           "syntax",
           startTok.site.line,
           startTok.site.column,
-          "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')"
+          TYPED_LOCAL_DIAGNOSTIC
         );
       }
       if (this.current.kind === "word" && this.current.text === "let") {
@@ -4172,7 +4175,7 @@ class MathParser {
         "syntax",
         this.current.site.line,
         this.current.site.column,
-        "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')"
+        TYPED_LOCAL_DIAGNOSTIC
       );
     }
     const lhs = this.parseExpression();
