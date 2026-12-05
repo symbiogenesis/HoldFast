@@ -797,10 +797,34 @@ if (!unchecked.ok || unchecked.sourceStatus !== "evaluation-preview" || unchecke
     unchecked.uncheckedClaims?.[0]?.name !== "EveryNatIsZero") {
   throw new Error("A browser sample was presented as a proof");
 }
-const quantified = await mod.browserApi("/api/evaluate", {
-  source: ordinarySource, expression: "forall (Nat n) => n == 0", valueType: "bool",
-});
-if (quantified.ok || quantified.error?.kind !== "unsupported") throw new Error("Browser evaluated an open quantifier");
+for (const expression of [
+  "forall (Nat n) => n == 0",
+  "forall (usize i) when i < items.Length => Valid(items[i])",
+  "exists (bool selected) when selected => selected",
+]) {
+  const quantified = await mod.browserApi("/api/evaluate", { source: ordinarySource, expression, valueType: "bool" });
+  if (quantified.ok || quantified.error?.kind !== "unsupported") {
+    throw new Error(`Expected proof-checking refusal for ${expression}: ${JSON.stringify(quantified)}`);
+  }
+}
+const guardedClaim = [
+  "module GuardedClaim;",
+  "public lemma SomeValue()",
+  "    ensures exists (Option<Nat> item) when item is Some(value) && value > 0 => value > 0",
+  "proof { }",
+].join("\n");
+const claimPreview = await mod.browserApi("/api/compile", { source: guardedClaim });
+if (!claimPreview.ok || claimPreview.sourceStatus !== "evaluation-preview" ||
+    claimPreview.uncheckedClaims?.[0]?.name !== "SomeValue") {
+  throw new Error(`Expected unchecked guarded claim: ${JSON.stringify(claimPreview)}`);
+}
+const claimTokens = mod.projectGrammarSemanticTokens(guardedClaim).tokens;
+for (const occurrence of guardedClaim.split("\n")[2].matchAll(/\b(item|value)\b/g)) {
+  const type = occurrence[0] === "item" ? "parameter" : "variable";
+  if (!claimTokens.some(token => token.line === 2 && token.character === occurrence.index && token.type === type)) {
+    throw new Error(`Missing ${type} token for ${occurrence[0]} at ${occurrence.index}`);
+  }
+}
 
 const parity = { examples: {} };
 for (const [key, example] of Object.entries(mod.EXAMPLES)) {
