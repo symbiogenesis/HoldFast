@@ -473,8 +473,8 @@ class _Elaborator:
                 if selected is None:
                     raise _error("name", f"unbound assignment target '{binding.name.text}'", binding.name.site)
                 mode = "const" if selected.static is not None or selected.required_static else "immutable binding"
-                raise _error("unsupported", f"cannot reassign {mode} '{binding.name.text}'. "
-                             "For reassignment, declare a 'var' in the wider HoldFast surface",
+                raise _error("unsupported", f"cannot reassign {mode} '{binding.name.text}' in the pure prototype. "
+                             "Declare a mutable local with 'var' in the wider HoldFast surface",
                              binding.name.site)
             if binding.name.text in extended:
                 raise _error("name", f"duplicate local binding '{binding.name.text}'", binding.name.site)

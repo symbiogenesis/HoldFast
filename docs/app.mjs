@@ -2056,7 +2056,7 @@ function checkPureBlock(
           "unsupported",
           stmt.site.line,
           stmt.site.column,
-          `cannot reassign immutable binding '${stmt.name.text}'. For reassignment, declare a 'var' in the wider HoldFast surface`
+          `cannot reassign immutable binding '${stmt.name.text}' in the pure prototype. Declare a mutable local with 'var' in the wider HoldFast surface`
         );
       }
       throw new HoldFastError(
