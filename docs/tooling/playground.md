@@ -108,7 +108,9 @@ Gallina. For broader supported mathematics, the browser evaluates expressions
 and previews the module with located, unchecked proof obligations. It can rule
 out some false assertions on closed values. Use the local compiler to check
 supported contracts, loans, natural usage grades and interface constraints,
-and to emit Gallina for Rocq replay. The local service checks the full buffer
+and to emit Gallina for Rocq replay. Use Local compiler mode for the
+[concise authoring forms](../language/surface-grammar.md#concise-syntax-refinements);
+Browser preview does not qualify their semantics. The local service checks the full buffer
 with Menhir and the mathematical elaborator, then shows the pure translation
 when available or the elaborated translation otherwise.
 [Mathematical elaborator](elaboration-prototype.md) ·
