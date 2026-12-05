@@ -22,6 +22,7 @@ from toolchain.ast import HoldFastError
 from toolchain.borrow_origins import ResultOutcome, ReturnPath
 from toolchain.elaborate_types import CheckedElaboration, RuntimeTyping, _parse_numeric_magnitude
 from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import json_digest
 
 type JsonObject = dict[str, object]
 type AstNode = dict[str, object]
@@ -320,37 +321,49 @@ def _erase_proof_ast(node: object) -> object:
     return node
 
 
-def _project_runtime_statements(stmts: Sequence[object]) -> list[JsonObject]:
-    projected: list[JsonObject] = []
-    for raw in stmts:
-        if not isinstance(raw, dict):
-            continue
-        skind = raw.get("kind")
-        if skind in _PROOF_STMT_KINDS:
-            _check_inline_proof_purity(raw)
-            continue
-        entry: JsonObject = {"kind": skind, "span": raw.get("span")}
-        if skind == "if":
-            then_b = raw.get("then")
-            else_b = raw.get("else")
-            entry["then"] = (
-                _project_runtime_statements(cast("Sequence[object]", then_b.get("statements", [])))
-                if isinstance(then_b, dict)
-                else []
-            )
-            entry["else"] = (
-                _project_runtime_statements(cast("Sequence[object]", else_b.get("statements", [])))
-                if isinstance(else_b, dict)
-                else []
-            )
-        elif skind in {"block", "foreach", "while"}:
-            body_b = raw.get("body") if skind != "block" else raw
-            if isinstance(body_b, dict):
-                entry["statements"] = _project_runtime_statements(
-                    cast("Sequence[object]", body_b.get("statements", []))
-                )
-        projected.append(entry)
-    return projected
+def _project_runtime_ast(node: object, *, skip_inline_proofs: bool) -> object:
+    """Keep executable syntax, excluding locations and specification clauses.
+
+    The authored projection may omit pure inline proofs; the projection of the
+    already erased tree must contain no such statements. In both cases operands,
+    guards, calls, types, borrow modes and control flow remain in the projection.
+    """
+    if isinstance(node, list):
+        projected: list[object] = []
+        for item in node:
+            if skip_inline_proofs and isinstance(item, dict) and item.get("kind") in _PROOF_STMT_KINDS:
+                _check_inline_proof_purity(item)
+                continue
+            projected.append(_project_runtime_ast(item, skip_inline_proofs=skip_inline_proofs))
+        return projected
+    if isinstance(node, dict):
+        if node.get("kind") in _PROOF_STMT_KINDS:
+            raise ValueError("unexpected inline proof in executable runtime projection")
+        return {
+            key: _project_runtime_ast(value, skip_inline_proofs=skip_inline_proofs)
+            for key, value in node.items() if key not in {"span", "contracts"}
+        }
+    return node
+
+
+def _runtime_projections(decls: Mapping[str, AstNode]) -> dict[str, AstNode]:
+    projections: dict[str, AstNode] = {}
+    for name in _HELPER_FUNCTIONS:
+        decl = decls.get(name)
+        if decl is None or decl.get("kind") != "function":
+            raise ValueError(f"missing required packet function {name!r}")
+        before = _project_runtime_ast(decl, skip_inline_proofs=True)
+        after = _project_runtime_ast(_erase_proof_ast(decl), skip_inline_proofs=False)
+        if before != after:
+            raise ValueError(f"proof erasure changed runtime projection for {name}")
+        projections[name] = cast("AstNode", after)
+    return projections
+
+
+def _match_runtime_projections(expected: Mapping[str, object], actual: Mapping[str, object]) -> None:
+    for name in _HELPER_FUNCTIONS:
+        if name not in expected or name not in actual or expected[name] != actual[name]:
+            raise ValueError(f"runtime projection differs for {name}")
 
 
 def _collect_inline_proofs(stmts: Sequence[object], fn_name: str, out: list[JsonObject]) -> None:
@@ -366,6 +379,8 @@ def _collect_inline_proofs(stmts: Sequence[object], fn_name: str, out: list[Json
                 "span": raw.get("span"),
             })
             continue
+        if skind == "block":
+            _collect_inline_proofs(cast("list[object]", raw["statements"]), fn_name, out)
         for key in ("then", "else", "body"):
             sub = raw.get(key)
             if isinstance(sub, dict) and isinstance(sub_stmts := sub.get("statements"), list):
@@ -1014,9 +1029,6 @@ def _extract_core_from_artifacts(
     pavp_decl = decls.get("PrepareAndValidatePacket")
     if pavp_decl is None or pavp_decl.get("kind") != "function":
         raise ValueError("missing required packet function 'PrepareAndValidatePacket'")
-    pavp_body = cast("AstNode", pavp_decl["body"])
-    pavp_stmts = cast("list[object]", pavp_body["statements"])
-
     inline_proofs: list[JsonObject] = []
     for fn_name in _HELPER_FUNCTIONS:
         fn_decl = decls.get(fn_name)
@@ -1026,11 +1038,10 @@ def _extract_core_from_artifacts(
         if isinstance(fn_body, dict) and isinstance(fn_stmts := fn_body.get("statements"), list):
             _collect_inline_proofs(fn_stmts, fn_name, inline_proofs)
 
-    before_proj = _project_runtime_statements(pavp_stmts)
-    erased_stmts = cast("list[object]", _erase_proof_ast(pavp_stmts))
-    after_proj = _project_runtime_statements(erased_stmts)
-    if before_proj != after_proj:
-        raise ValueError("proof-erased runtime AST projection differs from original runtime statements")
+    projections = _runtime_projections(decls)
+    runtime_projection_sha256 = {name: json_digest(projection) for name, projection in projections.items()}
+    pavp_body = cast("AstNode", projections["PrepareAndValidatePacket"]["body"])
+    pavp_stmts = cast("list[object]", pavp_body["statements"])
 
     pipeline, header_writes = _extract_pipeline_and_exits(pavp_decl, runtime=checked.runtime)
     helper_sites, copy_offsets = _check_payload_copy_helper(decls["CopyPacketToDst"])
@@ -1059,7 +1070,8 @@ def _extract_core_from_artifacts(
         "inline_proof_statements": inline_proofs,
         "module_proof_blocks": module_proofs,
         "proof_erasure_runtime_projection_identical": True,
-        "runtime_statement_count": len(after_proj),
+        "runtime_projection_sha256": runtime_projection_sha256,
+        "runtime_statement_count": len(pavp_stmts),
         "guarded_usize_add_sites": guard_sites,
         "effects": effects_by_fn,
         "loan_disposal_summary": loan_summary,
@@ -1129,6 +1141,11 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
     syntax_digest = int(cast("str", pkg["syntax_sha256"]), 16)
     elaboration_digest = int(cast("str", pkg["elaboration_sha256"]), 16)
     lowered_c_digest = int(cast("str", pkg["lowered_c_sha256"]), 16)
+    runtime_digests = cast("dict[str, str]", core_report["runtime_projection_sha256"])
+    runtime_definitions = "\n".join(
+        f"Definition extracted_{name}_runtime_sha256 : N := {int(runtime_digests[name], 16)}%N."
+        for name in _HELPER_FUNCTIONS
+    )
     framing = cast("dict[str, int]", core_report["framing_program"])
     framing_spans = [
         cast("list[int]", site["span"]) for site in cast("list[JsonObject]", core_report["framing_sites"])
@@ -1161,6 +1178,7 @@ Definition extracted_source_sha256 : N := {source_digest}%N.
 Definition extracted_syntax_sha256 : N := {syntax_digest}%N.
 Definition extracted_elaboration_sha256 : N := {elaboration_digest}%N.
 Definition extracted_lowered_c_sha256 : N := {lowered_c_digest}%N.
+{runtime_definitions}
 
 Definition extracted_framing : AuthoredFraming :=
   mkAuthoredFraming {framing['destination_minimum']} {framing['packet_minimum']}.
@@ -1696,6 +1714,7 @@ def _run_negative_controls(
          b"acc = acc ^ pkt[4 + i]; acc = acc ^ pkt[4 + i];", "exactly once per selected byte"),
     )
     declarations = _decl_map(parsed)
+    runtime_projections = _runtime_projections(declarations)
     with parser.cached_build(root) as compiled:
         for declaration, check, probes in (
             ("PrepareAndValidatePacket", _extract_pipeline_and_exits, controls),
@@ -1713,6 +1732,26 @@ def _run_negative_controls(
                     name, partial(check, _decl_map(candidate)[declaration]), (ValueError,), diagnostic,
                 ))
 
+        for declaration, expected, changed in (
+            ("WritePacket8", b"pkt[0] = b0;", b"pkt[0] = b1;"),
+            ("CopyPacketToDst", b"payloadView.CopyPrefix(pktPayload, payloadLen);",
+             b"payloadView.CopyPrefix(pktPayload, 0);"),
+            ("ComputePacketChecksum", b"if (i < payloadLen)", b"if (i <= payloadLen)"),
+            ("PrepareAndValidatePacket", b"if (magic != 0x56 ||", b"if (magic != 0x57 ||"),
+        ):
+            start, end = cast("list[int]", declarations[declaration]["span"])
+            original = source_bytes[start:end]
+            if original.count(expected) != 1:
+                raise ValueError(f"{declaration} runtime projection control needs one editable expression")
+            changed_source = source_bytes[:start] + original.replace(expected, changed, 1) + source_bytes[end:]
+            candidate = parser.parse_source(compiled, changed_source, surface=True)
+            changed_projections = _runtime_projections(_decl_map(candidate))
+            results.append(_expect_refusal(
+                f"changed_runtime_projection_{declaration}",
+                partial(_match_runtime_projections, runtime_projections, changed_projections),
+                (ValueError,), f"runtime projection differs for {declaration}",
+            ))
+
     return results
 
 
@@ -1722,11 +1761,19 @@ def _verify_pure_inline_proof_neighbor(
     clean_core: JsonObject,
 ) -> JsonObject:
     """Confirm inserting pure inline assert/proof steps preserves runtime projection and C11."""
-    pure_source = source_bytes.replace(
-        b"    dst.Fill(0, 8, 0x00);",
-        b"    dst.Fill(0, 8, 0x00);\n    assert dst[0] == 0x00;\n    proof {\n        assert dst[7] == 0x00;\n    }",
-        1,
-    )
+    pure_source = source_bytes
+    for site, instrumented in (
+        (b"    pkt[0] = b0;", b"    pkt[0] = b0;\n    assert pkt[0] == b0;"),
+        (b"    var payloadView = dst.Slice(4, payloadLen);",
+         b"    assert payloadLen <= 4usize;\n    var payloadView = dst.Slice(4, payloadLen);"),
+        (b"    var u8 acc = 0x5A ^ rawLen;",
+         b"    assert payloadLen <= 4usize;\n    proof { assert rawLen == rawLen; }\n    var u8 acc = 0x5A ^ rawLen;"),
+        (b"    dst.Fill(0, 8, 0x00);",
+         b"    dst.Fill(0, 8, 0x00);\n    assert dst[0] == 0x00;\n    proof {\n        assert dst[7] == 0x00;\n    }"),
+    ):
+        if pure_source.count(site) != 1:
+            raise ValueError("pure inline proof neighbor requires a unique insertion site")
+        pure_source = pure_source.replace(site, instrumented, 1)
     with parser.cached_build(root) as compiled:
         clean_parsed = parser.parse_source(compiled, source_bytes, surface=True)
         pure_parsed = parser.parse_source(compiled, pure_source, surface=True)
@@ -1742,12 +1789,20 @@ def _verify_pure_inline_proof_neighbor(
     pure_core = extract_authored_packet_core(root, pure_source)
     if pure_core["erased_runtime_steps"] != clean_core["erased_runtime_steps"]:
         raise ValueError("pure inline assert/proof insertion changed erased runtime steps")
-    if len(cast("list[object]", pure_core["inline_proof_statements"])) != 2:
-        raise ValueError("expected 2 extracted inline proof statements on instrumented neighbor")
+    _match_runtime_projections(
+        cast("Mapping[str, object]", clean_core["runtime_projection_sha256"]),
+        cast("Mapping[str, object]", pure_core["runtime_projection_sha256"]),
+    )
+    inline_proofs = cast("list[JsonObject]", pure_core["inline_proof_statements"])
+    declarations = [name for name in _HELPER_FUNCTIONS if any(proof["declaration"] == name for proof in inline_proofs)]
+    if len(inline_proofs) != 6 or tuple(declarations) != _HELPER_FUNCTIONS:
+        raise ValueError("expected six extracted inline proof statements across all four packet functions")
     return {
-        "inline_proof_count": len(cast("list[object]", pure_core["inline_proof_statements"])),
+        "inline_proof_count": len(inline_proofs),
+        "inline_proof_declarations": declarations,
         "erased_steps_identical": True,
         "normalized_c11_identical": True,
+        "runtime_projection_identical": True,
     }
 
 

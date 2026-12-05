@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
@@ -228,6 +229,13 @@ def _extract_authored_core_case() -> None:
         report.get("proof_erasure_runtime_projection_identical") is True,
         "proof-erased runtime AST projection must match original",
     )
+    runtime_digests = cast("dict[str, str]", report["runtime_projection_sha256"])
+    ensure(
+        set(runtime_digests) == {"WritePacket8", "CopyPacketToDst", "ComputePacketChecksum", "PrepareAndValidatePacket"}
+        and all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in runtime_digests.values())
+        and len(set(runtime_digests.values())) == 4,
+        f"expected full runtime projections for all four packet functions: {runtime_digests!r}",
+    )
 
     guards = cast("list[dict[str, object]]", report["guarded_usize_add_sites"])
     ensure(len(guards) == 3, f"expected 3 guarded usize addition sites, got {len(guards)}")
@@ -317,12 +325,23 @@ def _qualify_packet_source_core_case() -> None:
         last_digit = "1" if digest.endswith("0") else "0"
         changed = {**core, "source_package": {**package, key: digest[:-1] + last_digit}}
         ensure(packet_source_core._render_binding_rocq(changed) != binding, f"same-prefix {key} reused the binding")
+    runtime_digests = cast("dict[str, str]", core["runtime_projection_sha256"])
+    for name, digest in runtime_digests.items():
+        ensure(f"Definition extracted_{name}_runtime_sha256 : N := {int(digest, 16)}%N." in binding,
+               f"binding omits full runtime projection digest for {name}")
+        last_digit = "1" if digest.endswith("0") else "0"
+        changed = {**core, "runtime_projection_sha256": {**runtime_digests, name: digest[:-1] + last_digit}}
+        ensure(packet_source_core._render_binding_rocq(changed) != binding,
+               f"same-prefix runtime digest for {name} reused the binding")
 
     pure_neighbor = cast("dict[str, object]", report["pure_inline_proof_neighbor"])
     ensure(
         pure_neighbor.get("erased_steps_identical") is True
         and pure_neighbor.get("normalized_c11_identical") is True
-        and pure_neighbor.get("inline_proof_count") == 2,
+        and pure_neighbor.get("runtime_projection_identical") is True
+        and pure_neighbor.get("inline_proof_count") == 6
+        and pure_neighbor.get("inline_proof_declarations")
+        == ["WritePacket8", "CopyPacketToDst", "ComputePacketChecksum", "PrepareAndValidatePacket"],
         f"pure inline proof neighbor check failed: {pure_neighbor!r}",
     )
 
@@ -375,12 +394,44 @@ def _qualify_packet_source_core_case() -> None:
         "changed_checksum_read_offset",
         "changed_checksum_return",
         "extra_checksum_read",
+        "changed_runtime_projection_WritePacket8",
+        "changed_runtime_projection_CopyPacketToDst",
+        "changed_runtime_projection_ComputePacketChecksum",
+        "changed_runtime_projection_PrepareAndValidatePacket",
     }
     ensure(
         {cast("str", c["name"]) for c in neg} == expected_controls
         and all(c.get("refused") is True for c in neg),
         f"negative controls mismatch: {neg!r}",
     )
+
+
+def _runtime_projection_erasure_case() -> None:
+    source = parser.read_source(ROOT / packet_source_core.EXAMPLE_RELPATH)
+    with parser.cached_build(ROOT) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    declarations = packet_source_core._decl_map(parsed)
+    original = packet_source_core._runtime_projections(declarations)
+    writer = original["WritePacket8"]
+    statements = cast("list[dict[str, object]]", cast("dict[str, object]", writer["body"])["statements"])
+    first = statements[0]
+    ensure(first["kind"] == "assignment" and packet_source_core._expression_shape(first["target"]) == ("index", "pkt", 0)
+           and packet_source_core._expression_shape(first["value"]) == "b0"
+           and packet_source_core._node_text(first["operator"]) == "=",
+           f"runtime projection lost assignment operands: {first!r}")
+    ensure("span" not in first and "contracts" not in writer, "runtime projection retains location or contract metadata")
+
+    # Changing only a store operand in the eraser must fail even though the
+    # enclosing statement and function structure are identical.
+    erased = cast("dict[str, object]", packet_source_core._erase_proof_ast(declarations["WritePacket8"]))
+    erased_statements = cast("list[dict[str, object]]", cast("dict[str, object]", erased["body"])["statements"])
+    erased_statements[0]["value"] = erased_statements[1]["value"]
+    with patch.object(packet_source_core, "_erase_proof_ast", return_value=erased), raises(
+        ValueError, msg="erasure changed a runtime operand without changing the statement skeleton",
+    ) as failure:
+        packet_source_core._runtime_projections(declarations)
+    ensure("proof erasure changed runtime projection for WritePacket8" in str(failure.exception),
+           f"unexpected erasure refusal: {failure.exception}")
 
 
 def _negative_controls_direct_case() -> None:
@@ -505,6 +556,7 @@ def cases() -> list[Case]:
         Case("Q25at PacketAuthoredCore Rocq proofs (0 axioms under rocqchk)", _rocq_core_proofs_case, lane="toolchain"),
         Case("Q25at extract_authored_packet_core on examples/first_slice.hf", _extract_authored_core_case, lane="toolchain"),
         Case("Q25at qualify_packet_source_core end-to-end with PacketAuthoredBinding", _qualify_packet_source_core_case, lane="toolchain"),
+        Case("Q25at runtime syntax projection detects changes during erasure", _runtime_projection_erasure_case, lane="toolchain"),
         Case("Q25at packet source core negative refusal controls", _negative_controls_direct_case, lane="toolchain"),
         Case("Q25at elaborated execution refuses changed view owner, copy source and error result",
              _elaborated_execution_refusals, lane="toolchain"),
