@@ -644,44 +644,27 @@ Definition has_active_loan_for (p : loc_id) (loans : list LoanEntry) : bool :=
   existsb (fun ln => ln_active ln && Nat.eqb (ln_parent ln) p) loans.
 
 Definition restore_owners_for_loans
-    (owners : list (loc_id * OwnerMode)) (remaining_loans : list LoanEntry)
+    (owners : list (loc_id * OwnerMode)) (closed remaining_loans : list LoanEntry)
     : list (loc_id * OwnerMode) :=
   map (fun '(p, md) =>
-    if owner_mode_beq md OwnerSuspended && negb (has_active_loan_for p remaining_loans)
+    if owner_mode_beq md OwnerSuspended && negb (has_active_loan_for p remaining_loans) && has_active_loan_for p closed
     then (p, OwnerOwned)
     else (p, md)) owners.
 
-Lemma lookup_restore_owners_none_remaining : forall owners remaining_loans p md,
+Lemma lookup_restore_owner : forall owners closed remaining p md,
   lookup_owner owners p = Some md ->
-  has_active_loan_for p remaining_loans = false ->
-  (md = OwnerOwned \/ md = OwnerSuspended) ->
-  lookup_owner (restore_owners_for_loans owners remaining_loans) p = Some OwnerOwned.
+  lookup_owner (restore_owners_for_loans owners closed remaining) p =
+    Some (if owner_mode_beq md OwnerSuspended && negb (has_active_loan_for p remaining)
+             && has_active_loan_for p closed then OwnerOwned else md).
 Proof.
-  intros owners remaining_loans p md Hlook Hno Hmd.
-  unfold restore_owners_for_loans.
-  induction owners as [| [k m] rest IH]; cbn in *.
-  - discriminate.
-  - destruct (Nat.eqb p k) eqn:Hpk.
-    + apply Nat.eqb_eq in Hpk. subst. inversion Hlook; subst.
-      rewrite Hno. destruct Hmd as [-> | ->]; cbn; rewrite Nat.eqb_refl; reflexivity.
-    + destruct (owner_mode_beq m OwnerSuspended && negb (has_active_loan_for k remaining_loans));
-        cbn; rewrite Hpk; apply IH; exact Hlook.
-Qed.
-
-Lemma lookup_restore_owners_still_active : forall owners remaining_loans p,
-  lookup_owner owners p = Some OwnerSuspended ->
-  has_active_loan_for p remaining_loans = true ->
-  lookup_owner (restore_owners_for_loans owners remaining_loans) p = Some OwnerSuspended.
-Proof.
-  intros owners remaining_loans p Hlook Hact.
-  unfold restore_owners_for_loans.
-  induction owners as [| [k m] rest IH]; cbn in *.
-  - discriminate.
-  - destruct (Nat.eqb p k) eqn:Hpk.
-    + apply Nat.eqb_eq in Hpk. subst. inversion Hlook; subst.
-      rewrite Hact; cbn. rewrite Nat.eqb_refl. reflexivity.
-    + destruct (owner_mode_beq m OwnerSuspended && negb (has_active_loan_for k remaining_loans));
-        cbn; rewrite Hpk; apply IH; exact Hlook.
+  intros owners closed remaining p md Hlook.
+  induction owners as [|[k m] rest IH]; cbn in *; [discriminate|].
+  destruct (Nat.eqb p k) eqn:Hpk.
+  - apply Nat.eqb_eq in Hpk. subst. inversion Hlook; subst.
+    destruct (owner_mode_beq md OwnerSuspended && negb (has_active_loan_for k remaining)
+              && has_active_loan_for k closed); cbn; rewrite Nat.eqb_refl; reflexivity.
+  - destruct (owner_mode_beq m OwnerSuspended && negb (has_active_loan_for k remaining)
+              && has_active_loan_for k closed); cbn; rewrite Hpk; apply IH; exact Hlook.
 Qed.
 
 Definition close_non_escaping_loans (ex : ExitKind) (d : Delta) : option Delta :=
@@ -699,7 +682,7 @@ Definition close_non_escaping_loans (ex : ExitKind) (d : Delta) : option Delta :
   | Some duties' =>
       Some (mkDelta
         (d_init d)
-        (restore_owners_for_loans (d_owners d) surviving_loans)
+        (restore_owners_for_loans (d_owners d) local_loans surviving_loans)
         surviving_loans
         duties')
   end.
@@ -710,6 +693,7 @@ Definition NoActiveLocalLoans (d : Delta) : Prop :=
 Definition AllLocalParentsRestored (d_in d_out : Delta) : Prop :=
   forall ln,
     In ln (d_loans d_in) ->
+    ln_active ln = true ->
     ln_local ln = true ->
     has_active_loan_for (ln_parent ln) (d_loans d_out) = false ->
     lookup_owner (d_owners d_in) (ln_parent ln) = Some OwnerSuspended ->
@@ -752,16 +736,24 @@ Proof.
     rewrite length_map in Hcons. exact Hcons.
   - (* AllLocalParentsRestored *)
     unfold AllLocalParentsRestored; cbn.
-    intros ln _ _ Hno Hsusp.
-    eapply lookup_restore_owners_none_remaining; [exact Hsusp | exact Hno | right; reflexivity].
+    intros ln Hin Hact Hlocal Hno Hsusp.
+    rewrite (lookup_restore_owner _ _ _ _ _ Hsusp). unfold has_active_loan_for. rewrite Hno. cbn.
+    assert (Hclosed : has_active_loan_for (ln_parent ln) local_loans = true).
+    { apply existsb_exists. exists ln. split.
+      - apply filter_In. split; [exact Hin|rewrite Hact, Hlocal; reflexivity].
+      - rewrite Hact, Nat.eqb_refl. reflexivity. }
+    unfold local_loans, has_active_loan_for in Hclosed. rewrite Hclosed. reflexivity.
   - (* ExitReturnedLoan preserves shared returned loan and keeps parent suspended *)
     intros -> ln_ret Hin Hact Hnloc Hsh Hsusp.
     assert (Hin_surv : In ln_ret (filter (fun ln => ln_active ln && negb (ln_local ln) && ln_shared ln) (d_loans d))).
     { apply filter_In. split; [exact Hin | rewrite Hact, Hnloc, Hsh; reflexivity]. }
     split; [exact Hin_surv |].
-    apply lookup_restore_owners_still_active; [exact Hsusp |].
-    unfold has_active_loan_for. apply existsb_exists. exists ln_ret.
-    split; [exact Hin_surv | rewrite Hact, Nat.eqb_refl; reflexivity].
+    rewrite (lookup_restore_owner _ _ _ _ _ Hsusp).
+    assert (Hactive : has_active_loan_for (ln_parent ln_ret)
+      (filter (fun ln => ln_active ln && negb (ln_local ln) && ln_shared ln) (d_loans d)) = true).
+    { apply existsb_exists. exists ln_ret. split;
+        [exact Hin_surv | rewrite Hact, Nat.eqb_refl; reflexivity]. }
+    rewrite Hactive. reflexivity.
 Qed.
 
 (* ================================================================= *)
@@ -790,7 +782,7 @@ Inductive Cmd : Type :=
 | CErr (code : nat)
 | CBreak
 | CContinue
-| CReturnLoan (ln : LoanEntry)
+| CReturnLoan (lid : loan_id)
 | CWrite (l : loc_id) (v : Val)
 | CRead (l : loc_id)
 | CAcquireLoan (ln : LoanEntry)
@@ -822,6 +814,19 @@ Definition add_loan_entry (ln : LoanEntry) (d : Delta) : Delta :=
     (ln :: d_loans d)
     (ln_duty ln :: d_duties d).
 
+Definition can_acquire (ln : LoanEntry) (d : Delta) : bool :=
+  ln_active ln && ln_local ln &&
+  negb (existsb (fun old => Nat.eqb (ln_id ln) (ln_id old)) (d_loans d)) &&
+  negb (existsb (Nat.eqb (ln_duty ln)) (d_duties d)) &&
+  match lookup_owner (d_owners d) (ln_parent ln) with
+  | Some OwnerOwned => true
+  | Some OwnerSuspended =>
+      ln_shared ln && has_active_loan_for (ln_parent ln) (d_loans d) &&
+      forallb (fun old => negb (ln_active old && Nat.eqb (ln_parent old) (ln_parent ln))
+                          || ln_shared old) (d_loans d)
+  | _ => false
+  end.
+
 Fixpoint close_single_loan (lid : loan_id) (loans : list LoanEntry) : option (LoanEntry * list LoanEntry) :=
   match loans with
   | [] => None
@@ -841,13 +846,96 @@ Definition close_loan_in_delta (lid : loan_id) (d : Delta) : option Delta :=
       match remove_one_nat (ln_duty ln) (d_duties d) with
       | None => None
       | Some duties' =>
+          let p := ln_parent ln in
+          let owners := if has_active_loan_for p remaining then d_owners d
+                        else set_owner p OwnerOwned (d_owners d) in
           Some (mkDelta
             (d_init d)
-            (restore_owners_for_loans (d_owners d) remaining)
+            owners
             remaining
             duties')
       end
   end.
+
+(* [Returned shared loans](../../docs/language/core-design.md#loans-and-control-flow)
+   carry the selected live loan's duty across the call. Protect that token
+   while consuming the other local duties. *)
+Definition transfer_shared_loan (lid : loan_id) (d : Delta) : option (loc_id * Delta) :=
+  match close_single_loan lid (d_loans d) with
+  | Some (ln, remaining) =>
+      if ln_local ln && ln_shared ln then
+        match remove_one_nat (ln_duty ln) (d_duties d) with
+        | Some duties =>
+            let rest := mkDelta (d_init d) (d_owners d) remaining duties in
+            match close_non_escaping_loans ExitReturnedLoan rest with
+            | Some clean =>
+                let view := mkLoan lid (ln_parent ln) true false true (ln_duty ln) in
+                match close_single_loan lid (d_loans clean) with
+                | None => if existsb (Nat.eqb (ln_duty ln)) (d_duties clean) then None
+                          else Some (ln_parent ln, add_loan_entry view clean)
+                | Some _ => None
+                end
+            | None => None
+            end
+        | None => None
+        end
+      else None
+  | None => None
+  end.
+
+Theorem return_without_restoration_duty : forall lid d ln remaining,
+  close_single_loan lid (d_loans d) = Some (ln, remaining) ->
+  ~ In (ln_duty ln) (d_duties d) ->
+  transfer_shared_loan lid d = None.
+Proof.
+  intros lid d ln remaining Hloan Hmissing. unfold transfer_shared_loan.
+  rewrite Hloan. destruct (ln_local ln && ln_shared ln); [|reflexivity].
+  destruct (remove_one_nat (ln_duty ln) (d_duties d)) eqn:Hduty; [|reflexivity].
+  exfalso. apply Hmissing. exact (proj1 (remove_one_nat_spec _ _ _ Hduty)).
+Qed.
+
+Theorem transferred_loan_caller_close : forall lid input p returned,
+  transfer_shared_loan lid input = Some (p, returned) ->
+  exists token caller,
+    In token (d_duties input) /\
+    d_loans returned = mkLoan lid p true false true token :: d_loans caller /\
+    d_duties returned = token :: d_duties caller /\
+    ~ In token (d_duties caller) /\
+    lookup_owner (d_owners returned) p = Some OwnerSuspended /\
+    close_loan_in_delta lid returned = Some caller /\
+    close_loan_in_delta lid caller = None /\
+    d_init caller = d_init returned /\
+    lookup_owner (d_owners caller) p =
+      Some (if has_active_loan_for p (d_loans caller) then OwnerSuspended else OwnerOwned).
+Proof.
+  intros lid input p returned H.
+  unfold transfer_shared_loan in H.
+  destruct (close_single_loan lid (d_loans input)) as [[ln remaining]|]; [|discriminate].
+  destruct (ln_local ln && ln_shared ln); [|discriminate].
+  destruct (remove_one_nat (ln_duty ln) (d_duties input)) as [duties|] eqn:Hconsume; [|discriminate].
+  destruct (close_non_escaping_loans ExitReturnedLoan
+    (mkDelta (d_init input) (d_owners input) remaining duties)) as [clean|]; [|discriminate].
+  destruct (close_single_loan lid (d_loans clean)) as [other|] eqn:Hfresh; [discriminate|].
+  destruct (existsb (Nat.eqb (ln_duty ln)) (d_duties clean)) eqn:Htoken; [discriminate|].
+  inversion H; subst; clear H.
+  unfold close_loan_in_delta at 1. cbn. rewrite !Nat.eqb_refl. cbn.
+  eexists (ln_duty ln),
+    (mkDelta (d_init clean)
+      (if has_active_loan_for (ln_parent ln) (d_loans clean)
+       then set_owner (ln_parent ln) OwnerSuspended (d_owners clean)
+       else set_owner (ln_parent ln) OwnerOwned
+              (set_owner (ln_parent ln) OwnerSuspended (d_owners clean)))
+      (d_loans clean) (d_duties clean)).
+  repeat split; cbn.
+  - exact (proj1 (remove_one_nat_spec _ _ _ Hconsume)).
+  - intro Hin. assert (existsb (Nat.eqb (ln_duty ln)) (d_duties clean) = true).
+    { apply existsb_exists. exists (ln_duty ln). split; [exact Hin|apply Nat.eqb_refl]. }
+    congruence.
+  - apply lookup_set_owner_eq.
+  - rewrite Nat.eqb_refl. reflexivity.
+  - unfold close_loan_in_delta; cbn. rewrite Hfresh. reflexivity.
+  - unfold has_active_loan_for. destruct (existsb _ (d_loans clean)); apply lookup_set_owner_eq.
+Qed.
 
 (* Operational evaluator returning (result_val, exit_kind, store', delta', actual_footprint) *)
 Fixpoint eval_cmd (sig : Sigma) (st : Store) (d : Delta) (c : Cmd)
@@ -872,24 +960,18 @@ Fixpoint eval_cmd (sig : Sigma) (st : Store) (d : Delta) (c : Cmd)
       | Some d' => Some (VUnit, ExitContinue, st, d', eff_empty)
       | None => None
       end
-  | CReturnLoan ln =>
-      let d_with_ret :=
-        mkDelta
-          (d_init d)
-          (set_owner (ln_parent ln) OwnerSuspended (d_owners d))
-          (ln :: d_loans d)
-          (d_duties d) in
-      match close_non_escaping_loans ExitReturnedLoan d_with_ret with
-      | Some d' => Some (VUnit, ExitReturnedLoan, st, d', eff_empty)
+  | CReturnLoan lid =>
+      match transfer_shared_loan lid d with
+      | Some (_, d') => Some (VUnit, ExitReturnedLoan, st, d', eff_empty)
       | None => None
       end
   | CWrite l v =>
-      match v with
-      | VNat n =>
+      match lookup_owner (d_owners d) l, v with
+      | Some OwnerOwned, VNat n =>
           let st' := store_set l n st in
           let d' := mkDelta (set_init l Init (d_init d)) (d_owners d) (d_loans d) (d_duties d) in
           Some (VUnit, ExitNormal, st', d', eff_write l)
-      | _ => None
+      | _, _ => None
       end
   | CRead l =>
       match lookup_init (d_init d) l, store_get l st with
@@ -897,7 +979,7 @@ Fixpoint eval_cmd (sig : Sigma) (st : Store) (d : Delta) (c : Cmd)
       | _, _ => None
       end
   | CAcquireLoan ln =>
-      Some (VUnit, ExitNormal, st, add_loan_entry ln d, eff_empty)
+      if can_acquire ln d then Some (VUnit, ExitNormal, st, add_loan_entry ln d, eff_empty) else None
   | CCloseLoan lid =>
       match close_loan_in_delta lid d with
       | Some d' => Some (VUnit, ExitNormal, st, d', eff_empty)
@@ -952,18 +1034,14 @@ Inductive CmdJudg : Sigma -> Gamma -> Delta -> Cmd -> Ty -> ExitPred -> EffectFo
     close_non_escaping_loans ExitContinue d = Some d' ->
     Q ExitContinue d' ->
     CmdJudg sig gam d CContinue TyUnit Q eff_empty
-| CJ_ReturnLoan : forall sig gam d d' ln (Q : ExitPred),
-    ln_active ln = true ->
-    ln_local ln = false ->
-    ln_shared ln = true ->
-    close_non_escaping_loans ExitReturnedLoan
-      (mkDelta (d_init d) (set_owner (ln_parent ln) OwnerSuspended (d_owners d))
-        (ln :: d_loans d) (d_duties d)) = Some d' ->
+| CJ_ReturnLoan : forall sig gam d d' lid p (Q : ExitPred),
+    transfer_shared_loan lid d = Some (p, d') ->
     Q ExitReturnedLoan d' ->
-    CmdJudg sig gam d (CReturnLoan ln) (TyView (ln_parent ln)) Q eff_empty
+    CmdJudg sig gam d (CReturnLoan lid) (TyView p) Q eff_empty
 | CJ_Write : forall sig gam d l n (Q : ExitPred),
     CanDischarge AuthMemoryLoan (gam_auths gam) ->
     CanDischarge AuthEffect (gam_auths gam) ->
+    lookup_owner (d_owners d) l = Some OwnerOwned ->
     Q ExitNormal (mkDelta (set_init l Init (d_init d)) (d_owners d) (d_loans d) (d_duties d)) ->
     CmdJudg sig gam d (CWrite l (VNat n)) TyUnit Q (eff_write l)
 | CJ_Read : forall sig gam d l (Q : ExitPred),
@@ -972,6 +1050,7 @@ Inductive CmdJudg : Sigma -> Gamma -> Delta -> Cmd -> Ty -> ExitPred -> EffectFo
     Q ExitNormal d ->
     CmdJudg sig gam d (CRead l) TyNat Q (eff_read l)
 | CJ_AcquireLoan : forall sig gam d ln (Q : ExitPred),
+    can_acquire ln d = true ->
     Q ExitNormal (add_loan_entry ln d) ->
     CmdJudg sig gam d (CAcquireLoan ln) TyUnit Q eff_empty
 | CJ_CloseLoan : forall sig gam d d' lid (Q : ExitPred),
@@ -1051,6 +1130,7 @@ Qed.
 Theorem real_init_accepted : forall sig gam d0 st0 l n pid post_ok,
   CanDischarge AuthMemoryLoan (gam_auths gam) ->
   CanDischarge AuthEffect (gam_auths gam) ->
+  lookup_owner (d_owners d0) l = Some OwnerOwned ->
   let prog := CSeq (CWrite l (VNat n)) (CInlineProof pid post_ok) in
   exists st1 d1,
     eval_cmd sig st0 d0 prog = Some (VUnit, ExitNormal, st1, d1, eff_union (eff_write l) eff_empty) /\
@@ -1059,17 +1139,17 @@ Theorem real_init_accepted : forall sig gam d0 st0 l n pid post_ok,
       (fun ex d' => ex = ExitNormal /\ lookup_init (d_init d') l = Some Init)
       (eff_union (eff_write l) eff_empty).
 Proof.
-  intros sig gam d0 st0 l n pid post_ok Hmem Heff prog.
+  intros sig gam d0 st0 l n pid post_ok Hmem Heff Howner prog.
   eexists (store_set l n st0),
           (mkDelta (set_init l Init (d_init d0)) (d_owners d0) (d_loans d0) (d_duties d0)).
   split; [| split].
-  - cbn. reflexivity.
+  - cbn. rewrite Howner. reflexivity.
   - cbn. apply lookup_set_init_eq.
   - apply (CJ_Seq sig gam d0 (CWrite l (VNat n)) (CInlineProof pid post_ok) TyUnit TyUnit
       (eff_write l) eff_empty
       (fun ex d' => ex = ExitNormal /\ lookup_init (d_init d') l = Some Init)
       (fun ex d' => ex = ExitNormal /\ lookup_init (d_init d') l = Some Init)).
-    + apply CJ_Write; [exact Hmem | exact Heff |].
+    + apply CJ_Write; [exact Hmem | exact Heff | exact Howner |].
       cbn. split; [reflexivity | apply lookup_set_init_eq].
     + intros d1 [_ Hinit]. apply CJ_InlineProof. split; [reflexivity | exact Hinit].
     + intros ex d1 Hneq [Heq _]. congruence.
@@ -1119,11 +1199,11 @@ Proof.
   - rewrite H in Heval. inversion Heval; subst. split; [exact H0 | apply eff_sub_empty].
   - rewrite H in Heval. inversion Heval; subst. split; [exact H0 | apply eff_sub_empty].
   - rewrite H in Heval. inversion Heval; subst. split; [exact H0 | apply eff_sub_empty].
-  - rewrite H2 in Heval. inversion Heval; subst. split; [exact H3 | apply eff_sub_empty].
-  - inversion Heval; subst. split; [exact H1 | apply eff_sub_refl].
+  - rewrite H in Heval. inversion Heval; subst. split; [exact H0 | apply eff_sub_empty].
+  - rewrite H1 in Heval. inversion Heval; subst. split; [exact H2 | apply eff_sub_refl].
   - rewrite H0 in Heval. destruct (store_get l st); [| discriminate].
     inversion Heval; subst. split; [exact H1 | apply eff_sub_refl].
-  - inversion Heval; subst. split; [exact H | apply eff_sub_refl].
+  - rewrite H in Heval. inversion Heval; subst. split; [exact H0 | apply eff_sub_refl].
   - rewrite H in Heval. inversion Heval; subst. split; [exact H0 | apply eff_sub_refl].
   - rewrite H in Heval. inversion Heval; subst. split; [exact H2 | apply eff_sub_refl].
   - inversion Heval; subst. split; [exact H | apply eff_sub_refl].
@@ -1220,7 +1300,26 @@ Definition observes (outcome : Outcome) (sig : Sigma) (st : Store) (d : Delta) (
       store_get 3 st' = Some result_slot /\ lookup_init (d_init d') 3 = Some Init /\
       lookup_owner (d_owners d') 1 = Some dst_owner /\
       lookup_owner (d_owners d') 2 = Some OwnerOwned /\
-      d_loans d' = loans /\ d_duties d' = []
+      d_loans d' = loans /\
+      match outcome with
+      | ValidatedPacket =>
+          d_duties d' = [20] /\
+          eval_cmd sig st' d' (CWrite 1 (VNat 7)) = None /\
+          match eval_cmd sig st' d' (CCloseLoan 2) with
+          | Some (VUnit, ExitNormal, st_after, caller, _) =>
+              st_after = st' /\ d_duties caller = [] /\ d_loans caller = [] /\
+              lookup_owner (d_owners caller) 1 = Some OwnerOwned /\
+              eval_cmd sig st_after caller (CCloseLoan 2) = None /\
+              match eval_cmd sig st_after caller (CWrite 1 (VNat 7)) with
+              | Some (VUnit, ExitNormal, reused, _, _) =>
+                  store_get 1 reused = Some 7 /\ store_get 2 reused = Some 86 /\
+                  store_get 3 reused = Some 1
+              | _ => False
+              end
+          | _ => False
+          end
+      | _ => d_duties d' = []
+      end
   end.
 
 End PacketExitModel.
