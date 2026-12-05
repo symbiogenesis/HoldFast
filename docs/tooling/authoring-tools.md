@@ -13,7 +13,10 @@ require a complete supported syntax tree.
   line and attach documentation directly above its declaration.
 - Use one statement per line, with spaces around binary operators and after
   commas and control keywords. Omit space before call parentheses and inside groups.
-  Preserve return blocks and expression bodies as authored.
+  Preserve return blocks and expression bodies as authored. Prefer unsuffixed
+  literals where the [checked context](../language/first-release.md#contextual-inference)
+  uniquely determines their type. Keep explicit widths where they resolve
+  ambiguity or communicate a chosen representation.
 - Use PascalCase for public functions, constants and user-defined types and
   camelCase for parameters and locals. Naming is a suppressible lint. Formatters
   preserve all names, including primitive, lifetime, grade and foreign names.
