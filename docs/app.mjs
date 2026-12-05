@@ -3536,7 +3536,7 @@ class MathParser {
       }
       if (this.match("symbol", "->") || (this.match("symbol", "-") && this.match("symbol", ">"))) {
         const result = this.parseType(depth + 1);
-        if (this.current.text === "~>" || this.current.text === "effects") {
+        if (this.current.text === "~>") {
           const marker = this.current.site;
           throw new HoldFastError("unsupported", marker.line, marker.column,
             "callable effect rows require the native compiler");
@@ -3740,7 +3740,7 @@ class MathParser {
     while (
       (this.current.kind === "symbol" && this.current.text === "~>") ||
       (this.current.kind === "word" &&
-        ["where", "requires", "ensures", "restores", "decreases", "effects"].includes(this.current.text))
+        ["where", "requires", "ensures", "restores", "decreases"].includes(this.current.text))
     ) {
       const kw = this.advance();
       if (kw.text === "where") {
@@ -3748,7 +3748,7 @@ class MathParser {
         this.expect("symbol", ":");
         throw new HoldFastError("unsupported", kw.site.line, kw.site.column,
           "interface constraints require the native compiler");
-      } else if (kw.text === "effects" || kw.text === "~>") {
+      } else if (kw.text === "~>") {
         do {
           this.parseImplication();
           while (this.match("symbol", "|")) this.parseImplication();
