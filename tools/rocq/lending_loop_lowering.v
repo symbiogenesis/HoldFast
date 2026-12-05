@@ -779,8 +779,8 @@ Proof.
   intros ow fp. reflexivity.
 Qed.
 
-(* 13. Lowered C11 simulation agrees exactly with source semantics across
-       all lending-loop shapes and exit paths. *)
+(* 13. The C11 and source models agree for the lending filter, cursor walk,
+       and shared-view loop on every input to those models. *)
 Theorem lowered_c_lending_loops_agree_with_source :
   forall s start accept steps stop bx first second st early,
     c_lending_filter s start accept = src_lending_filter s start accept /\
