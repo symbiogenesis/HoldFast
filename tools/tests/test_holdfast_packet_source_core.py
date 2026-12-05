@@ -294,6 +294,16 @@ def _qualify_packet_source_core_case() -> None:
         f"binding digest or replay status differs in generation mode: {generated!r}",
     )
 
+    core = cast("dict[str, object]", report["core"])
+    package = cast("dict[str, str]", core["source_package"])
+    binding = packet_source_core._render_binding_rocq(core)
+    for key in ("source_sha256", "syntax_sha256", "elaboration_sha256", "lowered_c_sha256"):
+        digest = package[key]
+        ensure(f"Definition extracted_{key} : N := {int(digest, 16)}%N." in binding, f"binding omits full {key}")
+        last_digit = "1" if digest.endswith("0") else "0"
+        changed = {**core, "source_package": {**package, key: digest[:-1] + last_digit}}
+        ensure(packet_source_core._render_binding_rocq(changed) != binding, f"same-prefix {key} reused the binding")
+
     pure_neighbor = cast("dict[str, object]", report["pure_inline_proof_neighbor"])
     ensure(
         pure_neighbor.get("erased_steps_identical") is True
