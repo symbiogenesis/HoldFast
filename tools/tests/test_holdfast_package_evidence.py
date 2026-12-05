@@ -403,7 +403,7 @@ public u32 Step(u32 x)
             ensure(report["verdict"] == "trust-policy-violation" and report["kernel_replayed"] is True, str(report))
             changed_ledger = _as_dict(report["assumption_ledger"], "assumption ledger")
             introduced_assumptions = _as_list(changed_ledger["added_assumptions"], "added assumptions")
-            ensure(introduced_assumptions and all(
+            ensure(bool(introduced_assumptions) and all(
                 _as_dict(item, "new assumption")["public_declaration"] == "Dep.Step"
                 for item in introduced_assumptions
             ), str(introduced_assumptions))
