@@ -4192,9 +4192,10 @@ class MathParser {
     if (this.match("word", "forall") || this.match("word", "exists")) {
       const qKind = tok.text;
       const params = this.parseParameters();
+      const guard = this.match("word", "when") ? this.parseImplication() : null;
       this.expect("symbol", "=>");
       const body = this.parseExpression();
-      return { kind: "quantifier", qKind, params, body, site: tok.site };
+      return { kind: "quantifier", qKind, params, guard, body, site: tok.site };
     }
     if (this.isLambdaStart()) {
       return this.parseLambda();
@@ -4429,6 +4430,12 @@ class MathParser {
           memberSite: memberTok.site,
           site: memberTok.site,
         };
+        continue;
+      }
+      if (this.match("symbol", "[")) {
+        const index = this.parseExpression();
+        this.expect("symbol", "]");
+        target = { kind: "index", target, index, site: target.site };
         continue;
       }
       const typeArgs = this.tryGenericArguments();
@@ -4804,6 +4811,11 @@ export function projectGrammarSemanticTokens(sourceText) {
       }
       return;
     }
+    if (expr.kind === "index") {
+      walkExpr(expr.target, typeParams, valueParams, locals);
+      walkExpr(expr.index, typeParams, valueParams, locals);
+      return;
+    }
     if (expr.kind === "generic_application") {
       walkExpr(expr.target, typeParams, valueParams, locals);
       for (const tArg of expr.typeArgs) walkType(tArg, typeParams, valueParams, locals);
@@ -4849,12 +4861,15 @@ export function projectGrammarSemanticTokens(sourceText) {
     }
     if (expr.kind === "quantifier" || expr.kind === "lambda") {
       const innerParams = new Set(valueParams);
+      const innerLocals = new Map(locals);
       for (const p of expr.params || []) {
-        if (p.type) walkType(p.type, typeParams, innerParams, locals);
+        if (p.type) walkType(p.type, typeParams, innerParams, innerLocals);
         innerParams.add(p.name);
+        innerLocals.delete(p.name);
         recordToken(p.site, p.name, "parameter", { declaration: true, readonly: true });
       }
-      walkExpr(expr.body, typeParams, innerParams, locals);
+      if (expr.guard) walkCondition(expr.guard, typeParams, innerParams, innerLocals);
+      walkExpr(expr.body, typeParams, innerParams, innerLocals);
       return;
     }
     if (expr.kind === "match_expr") {
