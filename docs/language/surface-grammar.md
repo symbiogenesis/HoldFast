@@ -845,9 +845,10 @@ uses a single match arm for either case. The initial forms admit only
 nonbinding patterns, including wildcards whose discard is independently
 legal. Negation binds no names, evaluates the subject once, and does not
 discard or move it. An alternative uses the same scrutinee and tests
-alternatives in source order; coverage, reachability, guards, discards,
-loans, grades and branch obligations must be valid for every alternative
-individually. A shared arm is not a permission to join distinct resources
+alternatives in source order; coverage, reachability, discards, loans,
+grades and branch obligations must be valid for every alternative
+individually. Initially alternative arms require a copyable scrutinee
+and omit guards. A shared arm is not a permission to join distinct resources
 or to duplicate the subject. Binding patterns (including `as` binders)
 inside either form are refused.
 [Pattern test scope](#pattern-test-scope) ·
@@ -865,7 +866,10 @@ rules (including writes through an exclusive loan).
 **Unchanged-value contracts.** As the complete predicate of an `ensures` clause,
 `unchanged(dst.Base, dst.Length)` abbreviates
 `(dst.Base == old(dst.Base) && dst.Length == old(dst.Length))`.
-The nonempty argument list uses the authored order. Every argument must
+The name is contextual in this position; elsewhere it remains an ordinary
+identifier. Parenthesize an ordinary call to a callable named
+`unchanged` to distinguish it from the clause shorthand. The nonempty
+argument list uses the authored order. Every argument must
 be an admissible pure value expression of the same equality-capable type
 at entry and exit, and individually support the existing `old` checks.
 An exit-only variable, including `result`, cannot make its entry snapshot
@@ -911,8 +915,9 @@ witness, for example `assert exists (Nat n) => n + 1 == 2 by witness(1);`.
 For a single existential binder this checks the witness against the
 binder's type and discharges the body with capture-avoiding substitution
 of that witness; a wrong witness, unresolved proof or unsupported goal
-cannot become an assumption. The witness form is a justification, not
-a value-producing runtime operation.
+cannot become an assumption. The witness name is contextual in a direct `by witness(e)` justification
+(including a short declaration proof). Elsewhere it is an ordinary identifier;
+parenthesize an ordinary call to distinguish it from witness introduction.
 [Proof mode](reference.md#proof-mode)
 
 **Nested record updates.** `table with { First.Count = count }` updates
