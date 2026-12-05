@@ -68,7 +68,7 @@ a permitted discard, or a distinct name to bind the whole.
 | Union | `union Name { Case1(T x); Case2; }`; nullary cases omit `()` in declarations, patterns, and expressions | M |
 | Property | `public T Name => expression;` defines a total, effect-free, allocation-free property | M |
 | Interface and implementation | `interface ISized { ... }` (`This` implicit), `impl Nat : ISized { ... }`, used through `where T : ISized` | M |
-| Named effect set | `effects Name = calls(F) \| Other canceled by calls(Wrapper);` | M |
+| Named effect set | `effect Name = calls(F) \| Other canceled by calls(Wrapper);` | M |
 | Finite-state model | `machine Name invariant Property: EXPR { ... }` contains initialized `state` fields and named `transition` declarations | S · [Finite-state model checking](#finite-state-model-checking) |
 | Inductive and coinductive types | `inductive Name { Ctor(...); }`, `coinductive Name<T> { ... }` | S |
 
@@ -306,7 +306,7 @@ public Nat Groups(Nat count, Nat size)
 | Collection loop | `foreach (let x in xs)`, `foreach (in x in xs)`, `foreach (ref x in xs)` select value, shared-read, and exclusive element iteration | M (selected models), D ([represented iteration](first-release.md#ownership-libraries)) |
 | While loop | `while (c) invariant P decreases m { ... }` | M |
 | Scoped disposal | `using let h = init;` invokes `IDispose.Dispose(in h)` returning `Unit` on fallthrough, `return`, and `?` for the rest of the enclosing block (skipping disposal if `?` exits from `init`) | M |
-| Local effect confinement | `effects (!writes(x), !RawIO) { ... }` enforces tighter positive or negative (`!`) effect bounds over the block | M |
+| Local effect confinement | `effect (!writes(x), !RawIO) { ... }` enforces tighter positive or negative (`!`) effect bounds over the block | M |
 | `break`, `continue` | Leave or restart the innermost loop, closing local loans | M |
 | Assignment | `x = e;`, `x += e;` and the other compound forms, on `var` locals, fields and indexed elements | M |
 | Propagation | `e?` yields the payload of `Ok` or `Some`. On `Err` or `None`, it returns the failure from the enclosing function. | M |
@@ -549,7 +549,7 @@ grade-directed tools follow the [graded selection protocol](../extensions/graded
 | `async`, `scope`, `spawn`, `await`, `commit`, `on cancel` | [Structured tasks](../extensions/handlers-async.md) | S |
 | Cells, snapshots and local aliases | [Interior mutability](../extensions/interior-mutability.md) | D |
 | Descriptors, derivation and generated declarations | [Metaprogramming](../extensions/metaprogramming.md) | D |
-| `captures`, mode-crossing lattice, `mode m` / `effects E` 2LTT staging | [Modal and staged polymorphism](../extensions/modal-staged-polymorphism.md) | D |
+| `captures`, mode-crossing lattice, `mode m` / `effect E` 2LTT staging | [Modal and staged polymorphism](../extensions/modal-staged-polymorphism.md) | D |
 | `quotient`, AdapTT/Trocq transfer, `relational ensures`, `declassify`, session choreographies | [Quotients, IFC, and sessions](../extensions/quotients-relational-sessions.md) | D |
 | Linear resource/time credits in `Delta`, guarded `ITree`, bit-level layout lenses | [Credits, ITrees, and layouts](../extensions/credits-reactive-layouts.md) | D |
 | Slotted e-graph saturation and independent minimal-CIC dual checking | [Slotted e-graphs and kernel diversity](../extensions/proof-automation-kernel-diversity.md) | D |

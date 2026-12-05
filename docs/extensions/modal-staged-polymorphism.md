@@ -85,7 +85,7 @@ A staged template declares compile-time mode and effect parameters. This
 schematic signature uses an explicit set of modes and an effect upper bound.
 
 ```hf
-template fn Get<mode m in [In, Ref], effects E <= {reads(self)}>
+template fn Get<mode m in [In, Ref], effect E <= {reads(self)}>
   (m Buffer self, usize idx) -> m Element ~> E;
 ```
 

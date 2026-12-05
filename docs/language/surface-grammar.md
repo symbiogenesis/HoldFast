@@ -46,7 +46,7 @@ Grammar actions construct located syntax. Consumers check meaning and well-forme
 | Types and resources | Qualified and applied types, ownership, shared/exclusive loans and place-named lifetimes, ghost/tracked/scoped modifiers, function types with captures and effects, dependent binders and universe syntax |
 | Contracts | Requires, ensures, restores, effects (including negative `!` prohibitions and `canceled by` effect sets), unnamed and named (`invariant Clause: EXPR`) invariants, selective invariant opening (`open (ref target) lifts Clause, ... { ... }`), and decreasing measures. `where T : IBound` constrains a generic type parameter. `old` and `final` are ordinary calls. |
 | Expressions | Literal spellings (including multi-quote raw strings and interpolated format templates) and representation suffixes, qualified access, nested calls, indexing and ranges, explicit-placeholder pipelines (`\|>`, `$`), unary/arithmetic/comparison/logical operators, implication, pattern tests, explicit generic application, tuples, lambdas and named holes |
-| Control | Immutable/mutable and typed locals, required-static local constants, scoped `using` disposal (`using let \| var h = init;`), local effect confinement blocks (`effects (...) { ... }`), assignments, blocks, returns, if/else, bounded-loop syntax, exhaustive-match syntax, break/continue and explicit propagation |
+| Control | Immutable/mutable and typed locals, required-static local constants, scoped `using` disposal (`using let \| var h = init;`), local effect confinement blocks (`effect (...) { ... }`), assignments, blocks, returns, if/else, bounded-loop syntax, exhaustive-match syntax, break/continue and explicit propagation |
 | Grades | Domain carrier/zero/one/add/mul/admits/interpret/laws declarations and parameter use grades |
 | Effects and tasks | Effect operations and resumption bounds, deep/shallow handlers, return/operation clauses, resume/dispose/rehandle, async functions, structured task scopes (`scope (...) { ... }`)/spawn/await/commit and on-cancel cleanup |
 | Mathematical proofs | Definitions, theorem/lemma statements, proof blocks, assertions with optional `by` expression or block justifications, calculations, quantifiers, inductive/coinductive declarations and constructors, universes and typed holes |
@@ -66,8 +66,8 @@ Bounded, token-only lookahead distinguishes type-first local and callback
 annotations (qualified, applied or parenthesized type followed by a binder)
 from expressions. It preserves lexeme positions and pure-entry tokenization.
 
-`Type<u>` names a universe-indexed type, and `effect E` a generic effect
-parameter. `rehandle` shares the body and clause syntax of `handle`.
+`Type<u>` names a universe-indexed type.
+`rehandle` shares the body and clause syntax of `handle`.
 Inductive and coinductive constructors omit `()` when nullary and can specify
 result indices with `: TYPE`, as in `Nil : Vec<T, 0>;`.
 
@@ -206,9 +206,12 @@ effect as `Fn() -> Nat ~> Read` and group several as `Fn() -> Nat ~> (Read, Log)
 The parentheses keep commas in the effect list distinct from the surrounding
 parameter or type arguments.
 
-Use `effect Name { ... }` to declare a family of operations. Use
-`effects Name = ...;` to name a reusable set and `effects (...) { ... }` to
-confine effects inside a block. [Named sets and confinement](../effect-system/index.md#name-and-confine-effects)
+`effect Name { ... }` declares a family of operations. With an equals sign,
+`effect Name = ...;` names a reusable set. Inside a function,
+`effect (!RawIO) { ... }` confines the enclosed code. In a generic parameter
+list, `effect E` binds an effect parameter. The plural spelling `effects` is
+reserved so an old set declaration cannot be mistaken for a field declaration.
+[Named sets and confinement](../effect-system/index.md#name-and-confine-effects)
 
 Callable types reuse the telescope and put optional contracts after the effect bound.
 
