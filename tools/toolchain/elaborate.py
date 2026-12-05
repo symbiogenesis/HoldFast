@@ -1340,6 +1340,12 @@ class _Elaborator(
             return _PROP
         if kind == "ex_intro":
             return _term("ex", term.args[0], term.args[1])
+        if kind == "and":
+            for side in term.args:
+                self.unify(self.infer(side), _PROP)
+            return _PROP
+        if kind == "conj":
+            return _term("and", term.args[0], term.args[1])
         if kind in {"inl", "inr"}:
             return _term("sum", term.args[0], term.args[1])
         if kind == "if":

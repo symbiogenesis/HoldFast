@@ -160,14 +160,26 @@ class _StatementsMixin:
         operands = self._conjuncts(condition)
         return operands if len(operands) > 1 and any(op["kind"] == "is" for op in operands) else []
 
-    def _binding_implication(
-        self: _Elaborator, node: Node, environment: dict[str, _Binding], expected: _Term,
+    def _binding_guard(
+        self: _Elaborator, node: Node, condition: Node, consequent: Node,
+        environment: dict[str, _Binding], expected: _Term, *, fallback_truth: bool, prefer_bool: bool = False,
     ) -> _Term | None:
-        operands = self._conjuncts(self.node(node["left"]))
+        operands = self._conjuncts(condition)
         if not any(op["kind"] == "is" and self._pattern_names(self.node(op["pattern"])) for op in operands):
             return None
-        consequent = self.node(node["right"])
-        fallback: Node = {"kind": "bool", "span": node["span"], "value": True}
+        fallback: Node = {"kind": "bool", "span": node["span"], "value": fallback_truth}
+        if prefer_bool:
+            # Keep decidable guards as Boolean case splits for bounded span proofs.
+            conditional = self._guard_conditional(node, operands, consequent, fallback, environment)
+            saved = self.snapshot_metas()
+            try:
+                boolean = self._check_guard_value(conditional, environment, _BOOL)
+            except HoldFastError as error:
+                if error.kind not in {"type", "unsupported"}:
+                    raise
+                self.restore_metas(saved)
+            else:
+                return _apps(_constant("Eq"), _BOOL, boolean.term, _term("bool", value=1))
         if expected == _PROP:
             consequent = {"kind": "guard_proposition", "span": consequent["span"], "value": consequent}
             fallback = {"kind": "guard_proposition", "span": fallback["span"], "value": fallback}

@@ -34,6 +34,22 @@ public lemma HasTwo()
 public lemma HasThree()
     ensures exists (Nat n) => n == 3
     proof by witness(3);
+public lemma HasPredecessor()
+    ensures exists (Nat n) when n is Succ(previous) => previous == 2
+    proof by witness(3);
+public lemma HasSmallThree()
+    ensures exists (Nat n) when n < 4 => n == 3
+    proof by witness(3);
+public lemma Vacuous()
+    ensures forall (Nat n) when false => n == 42
+    proof { assert n == 42; }
+public lemma BoundedRead(in Span<byte> items)
+    requires items.CanRead
+    ensures forall (usize i) when i < items.Length => items[i] == items[i]
+    proof { assert items[i] == items[i]; }
+public lemma LogicalGuard<P : Prop>(P evidence)
+    ensures exists (Nat n) when P => P
+    proof by witness(0);
 public lemma TwiceCheck()
     ensures Twice(7) == 15
     proof { assert Twice(7) == 15; }
@@ -44,7 +60,7 @@ def _source_and_semantics() -> None:
     with parser.cached_build(ROOT) as compiled:
         syntax = parser.parse_source(compiled, SOURCE, surface=True)
         tree = _SurfaceSyntaxDecoder(SOURCE).decode(syntax)
-        definition, base, forward, has_two, has_three, _ = cast("list[Node]", tree["declarations"])
+        definition, base, forward, has_two, has_three, *_ = cast("list[Node]", tree["declarations"])
         body = cast("Node", definition["value"])
         ensure(body["kind"] == "block", "definition lost authored block")
         statements = cast("list[Node]", body["statements"])
@@ -122,6 +138,11 @@ def _source_and_semantics() -> None:
             "definition Nat Bad() { let flag = false; return flag; }",
             "lemma Bad() ensures exists (Nat x) => x == 2 proof by witness(3);",
             "lemma Bad() ensures exists (Nat x) => x == 2 proof by witness(true);",
+            "lemma Bad() ensures exists (Nat n) when n is Succ(p) => p == 0 proof by witness(0);",
+            "lemma Bad() ensures exists (Nat n) when n < 2 => n == 3 proof by witness(3);",
+            "lemma Bad() ensures exists (Nat n) when n is Succ(p) || true => p == 0 proof by witness(1);",
+            "lemma Bad(in Span<byte> s) requires s.CanRead "
+            "ensures forall (usize i) when i <= s.Length => s[i] == s[i] proof { assert s[i] == s[i]; }",
             "lemma Bad() ensures 0 == 0 proof by witness(0);",
             "lemma Base() ensures 0 == 0 proof { assert 0 == 0; } "
             "lemma Bad() ensures 0 == 1 proof by Base();",

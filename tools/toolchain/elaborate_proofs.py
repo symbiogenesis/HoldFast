@@ -1032,6 +1032,12 @@ class _ProofsMixin:
                     if u_w == _term("bool", value=1) and v_w == _term("bool", value=0):
                         return _apps(_constant("holdfast_false_elim"), goal, fact.term)
         goal_whnf = self.whnf(goal)
+        if goal_whnf.kind == "and":
+            left, right = goal_whnf.args
+            evidence = tuple(self._prove_proposition(side, environment, facts, node, allow_refl=allow_refl,
+                                                     include_env=include_env, split_depth=split_depth)
+                             for side in (left, right))
+            return _term("conj", left, right, *evidence)
         if goal_whnf.kind == "pi" and cast("int", goal_whnf.value) not in self.nullary_parameters:
             for fact in reversed(all_facts):
                 if self._try_unify(fact.type, goal):

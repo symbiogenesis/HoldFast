@@ -217,7 +217,12 @@ class DescriptorContractLints:
         if kind == "quantifier":
             bound = frozenset(self.elab.name(param["name"]) for param in self.elab.nodes(node["parameters"])
                               if param["name"] is not None)
-            self._visit(self.elab.node(node["value"]), scope.bind(bound, bound - self.stable_scalars), guard=guard)
+            nested = scope.bind(bound, bound - self.stable_scalars)
+            if node.get("guard") is not None:
+                condition = self.elab.node(node["guard"])
+                self._visit(condition, nested, guard=True)
+                nested = self._true_scope(condition, nested)
+            self._visit(self.elab.node(node["value"]), nested, guard=guard)
             return
         self._visit_old(node, scope)
 

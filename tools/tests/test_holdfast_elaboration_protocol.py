@@ -11,6 +11,7 @@ from tests.test_holdfast_elaborate import (
     Node,
     _assert,
     _binary,
+    _boolean,
     _contract,
     _Fixture,
     _function_type,
@@ -25,14 +26,18 @@ from toolchain.elaborate import elaborate
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 
 
-def _quantifier(word: str) -> Form:
+def _quantifier(word: str, guard: Form | None = None, body: Form | None = None) -> Form:
     def form(fixture: _Fixture) -> Node:
         start = fixture.offset
         fixture.write(word + " ")
         parameters = fixture.parameters((("value", _NAT),))
+        fields = {}
+        if guard is not None:
+            fixture.write(" when ")
+            fields["guard"] = guard(fixture)
         fixture.write(" => ")
-        value = _binary("==", _variable("value"), _variable("value"))(fixture)
-        return fixture.node("quantifier", start, quantifier=word, parameters=parameters, value=value)
+        value = (body or _binary("==", _variable("value"), _variable("value")))(fixture)
+        return fixture.node("quantifier", start, quantifier=word, parameters=parameters, value=value, **fields)
     return form
 
 
@@ -114,6 +119,35 @@ def _supported_and_unsupported_words() -> None:
     ensure(raised.exception.kind == "protocol", "a forged valid syntax word escaped source binding")
 
 
+def _guarded_quantifiers() -> None:
+    fixture = _Fixture("Guarded")
+    bound = _binary("<", _variable("value"), _natural(2))
+    fixture.theorem("Bound", (), _quantifier("forall", bound, bound), _assert(bound))
+    witness = _quantifier("exists", bound, _binary("==", _variable("value"), _natural(1)))
+    fixture.theorem("One", (), witness, _assert(witness, by=_natural(1)))
+    empty = _quantifier("forall", _boolean(False), _boolean(False))
+    fixture.theorem("Empty", (), empty, _assert(_boolean(False)))
+    source, response = fixture.response()
+    emitted = elaborate(source, response).gallina
+    ensure("@Corelib.Init.Logic.conj " in emitted, "guarded witness omits separate guard and body evidence")
+
+    declarations = cast("list[Node]", cast("Node", response["ast"])["declarations"])
+    quantified = cast("Node", cast("list[Node]", declarations[0]["contracts"])[0]["value"])
+    quantified.pop("guard")
+    with raises(HoldFastError, msg="decoder accepted an omitted source guard") as forged:
+        _SurfaceSyntaxDecoder(source).decode(response)
+    ensure(forged.exception.kind == "protocol", "guard corruption escaped source binding")
+    for guard, body, evidence in ((_boolean(False), _boolean(True), 0),
+                                  (bound, _boolean(True), 2), (bound, _boolean(False), 1),
+                                  (_natural(1), _boolean(True), 1)):
+        rejected = _Fixture("Rejected")
+        invalid = _quantifier("exists", guard, body)
+        rejected.theorem("WrongWitness", (), invalid, _assert(invalid, by=_natural(evidence)))
+        with raises(HoldFastError, msg="invalid guard or witness was accepted") as failure:
+            elaborate(*rejected.response())
+        ensure(failure.exception.kind == "type", "guarded witness lost its type diagnostic")
+
+
 def _type_constraint_binding() -> None:
     fixture = _Fixture("Constraints")
     fixture.definition(
@@ -168,6 +202,7 @@ def _trivia_boundaries() -> None:
 
 def cases() -> list[Case]:
     return [Case("mathematical-malformed-syntax-words", _malformed_words),
+            Case("guarded quantifiers bind source guards and require admissible witnesses", _guarded_quantifiers),
             Case("mathematical-word-semantics-and-source-binding", _supported_and_unsupported_words),
             Case("mathematical-type-constraint-source-binding", _type_constraint_binding),
             Case("long trivia preserves comment spans and nested comment limits", _trivia_boundaries)]

@@ -4578,10 +4578,8 @@ class _DeclarationsMixin:
                 out = "(@Corelib.Init.Specif.existT " + " ".join(go(value) for value in resolved.args) + ")"
             elif kind in {"projT1", "projT2"}:
                 out = f"(@Corelib.Init.Specif.{kind} " + " ".join(go(value) for value in resolved.args) + ")"
-            elif kind == "ex":
-                out = f"(@Corelib.Init.Logic.ex {go(resolved.args[0])} {go(resolved.args[1])})"
-            elif kind == "ex_intro":
-                out = "(@Corelib.Init.Logic.ex_intro " + " ".join(go(value) for value in resolved.args) + ")"
+            elif kind in {"ex", "ex_intro", "and", "conj"}:
+                out = f"(@Corelib.Init.Logic.{kind} " + " ".join(go(value) for value in resolved.args) + ")"
             elif kind == "sum":
                 out = f"(@Corelib.Init.Datatypes.sum {go(resolved.args[0])} {go(resolved.args[1])})"
             elif kind in {"inl", "inr"}:
