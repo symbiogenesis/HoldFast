@@ -328,8 +328,11 @@ for replay and an empty list when Rocq was skipped. The verifier regenerates
 the authored packet projection, erasure and refusal controls, and the generated
 Rocq binding digest from the pinned validator. It returns the matched audit as
 `packet_source_core` and checks that its reported kernel verdict agrees with
-the producer replay mode. Run `--live` for kernel replay, or verify a retained
-handoff using the verifier at its producer revision.
+the producer replay mode. When the live audit and first-slice receipt are both
+present, handoff creation and verification match the audit's source, syntax,
+Gallina and lowered C digests to the receipt's checked lowering provenance.
+This check also applies to portable bundles. Run `--live` for kernel replay,
+or verify a retained handoff using the verifier at its producer revision.
 The deployed-claims ledger requires the declared Q25ba and Q25bb keys with
 Boolean `false` values and their pinned descriptions. Unexpected client and
 claim keys fail verification even if the manifest digest matches.
