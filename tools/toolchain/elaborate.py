@@ -101,7 +101,7 @@ from toolchain.elaborate_types import (
 )
 from toolchain.elaborate_whnf import _WhnfMixin
 from toolchain.elaboration_trace import Recorder as UnfoldingRecorder
-from toolchain.package_navigation import Navigation
+from toolchain.package_navigation import Navigation, Site
 from toolchain.surface_syntax import scoped_using_projection
 
 FRONTEND_SOURCES = (
@@ -2755,6 +2755,12 @@ class _Elaborator(
                     and target.value in self.callable_effect_arities
                     and self._call_arity_matches(target.value, len(callee_gen_args), len(val_args))):
                 self._record_runtime_call_target(source_call, target.value)
+        if (source_call is not None and self.navigation is not None and callee_head.kind == "const"
+                and callee_gen_args and callee_head.value in self.navigation.bindings):
+            resolved = [self.resolve(arg) for arg in callee_gen_args]
+            if all(arg.kind == "const" and arg.value in {"Nat", "bool"} for arg in resolved):
+                self.navigation.instances[Site.at(self.module_name, source_call)] = (
+                    self.navigation.bindings[callee_head.value], tuple(str(arg.value) for arg in resolved))
         return _Binding(term, value_type)
 
     def _scalar_callback_contract(self, node: Node, domain: _Term) -> _FnContract:

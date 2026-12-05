@@ -198,6 +198,8 @@ def _locked_package_cross_module_and_impl() -> None:
         provider_src = (
             "module Measure.Core;\n"
             "public definition Nat ProviderOnlyIdentity(Nat independentlyNamedValue) => independentlyNamedValue;\n"
+            "public definition T Keep<T>(T value) => value;\n"
+            "public definition bool Kept() => Keep(true);\n"
             "public interface IMeasured {\n"
             "    Nat Measure(This value);\n"
             "}\n"
@@ -215,6 +217,8 @@ def _locked_package_cross_module_and_impl() -> None:
             "}\n"
             "public definition Nat Total(LocalBox b, Core.Weight w)\n"
             "    => LocalBox.Measure(b) + Core.Weight.Measure(w);\n"
+            "public definition T LocalIdentity<T>(T value) => value;\n"
+            "public definition (Nat, bool) Chosen() => (Core.Keep(LocalIdentity(17)), LocalIdentity<bool>(true));\n"
         )
         (provider_dir / "Core.hf").write_text(provider_src, encoding="utf-8")
         (client_dir / "App.hf").write_text(client_src, encoding="utf-8")
@@ -306,6 +310,47 @@ def _locked_package_cross_module_and_impl() -> None:
 
         status, checked, _ = invoke(client_path)
         ensure(status == 0 and checked == refs_resp, f"offline locked query changed references: {checked}")
+
+        keep = next(d for d in decls if d["module"] == "Measure.Core" and d["name"] == "Keep")
+        local = next(d for d in decls if d["module"] == "Scale.App" and d["name"] == "LocalIdentity")
+        outer = b"Core.Keep(LocalIdentity(17))"
+        inner = b"LocalIdentity(17)"
+        explicit = b"LocalIdentity<bool>(true)"
+        for call, target, argument, offset in (
+            (outer, keep, "Nat", client_bytes.index(outer)),
+            (inner, local, "Nat", client_bytes.index(b"17)")),
+            (outer, keep, "Nat", client_bytes.index(inner) + len(inner)),
+            (explicit, local, "bool", client_bytes.index(b"<bool>")),
+        ):
+            query_path.write_text(json.dumps(_req(exported, "specialization-at", offset=offset)), encoding="utf-8")
+            status, result, _ = invoke(client_path)
+            validate(math_inspection.SCHEMA_PATH, result)
+            first = client_bytes.index(call)
+            ensure(status == 0 and result["items"] == [{
+                "module": "Scale.App", "span": [first, first + len(call)], "target": target["id"],
+                "target_name": target["name"], "type_arguments": [argument],
+            }], f"unexpected specialization at {offset}: {result}")
+        dependency_call = (provider_dir / "Core.hf").read_bytes().index(b"Keep(true)")
+        ensure(dependency_call < client_bytes.index(outer), "fixture needs overlapping module offsets")
+        for offset in (dependency_call, client_bytes.index(explicit) + len(explicit), len(client_bytes)):
+            query_path.write_text(json.dumps(_req(exported, "specialization-at", offset=offset)), encoding="utf-8")
+            status, result, _ = invoke(client_path)
+            ensure(status == 0 and result["items"] == [], f"unrelated specialization at {offset}: {result}")
+
+        for defect, reason in (("out-of-bounds", "invalid-specialization-span"),
+                               ("duplicate", "duplicate-specialization-site")):
+            changed = snap.export()
+            elaboration = cast("dict[str, object]", changed["elaboration"])
+            specs = cast("list[dict[str, object]]", elaboration["specializations"])
+            site = next(spec for spec in specs if spec["module"] == "Scale.App")
+            if defect == "out-of-bounds":
+                site["span"] = [len(client_bytes), len(client_bytes) + 1]
+            else:
+                specs.append(site)
+            snapshot_path.write_text(json.dumps(changed), encoding="utf-8")
+            status, result, _ = invoke(client_path)
+            ensure(status == 1 and result.get("reason") == reason, f"accepted {defect} specialization: {result}")
+        snapshot_path.write_bytes(snap.publication)
 
         provider_decl = next(d for d in decls if d["name"] == "ProviderOnlyIdentity")
         client_decl = next(d for d in decls if d["name"] == "LocalBox")

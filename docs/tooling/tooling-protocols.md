@@ -238,6 +238,14 @@ The reader checks that every origin's source span falls inside its declaration
 span and that the recorded handle agrees with the enclosing declaration in
 the selected module. These checks also apply when verifying a bulk export.
 
+Use `specialization-at` with an authored UTF-8 byte `offset` to inspect the
+innermost recorded generic call in the selected module. The result contains
+the half-open call span, resolved declaration handle and concrete type
+arguments. The mathematical producer records calls whose type arguments
+resolve to `Nat` or `bool`, including inferred arguments, explicit arguments
+and inferred calls to qualified imports. Positions outside recorded calls
+return empty. The offline reader uses the same records as the bulk export.
+
 For a locked snapshot, add `--workspace WORKSPACE --lock LOCK` to the offline
 command to recheck package inputs and compare the resulting dependency digests
 with the publication. The workspace must contain `SOURCE` at its declared

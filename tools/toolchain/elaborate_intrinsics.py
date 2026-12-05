@@ -4328,19 +4328,13 @@ class _IntrinsicsMixin:
                     return self._elaborate_int_intrinsic(cname, call_args, environment, node)
             target = self._expression(self._unwrap_group(callee), environment)
             application = self.apply(target, call_args, environment, source_call=node)
-            target_head, type_arguments = self.spine(self.resolve(target.term))
+            target_head, _ = self.spine(self.resolve(target.term))
             if self.borrow_origin_observations is not None and target_head.kind == "const":
                 call_start = cast("list[int]", node["span"])[0]
                 if target_head.value == "holdfast_Result_Ok":
                     self.borrow_origin_constructors[call_start] = "Ok"
                 elif target_head.value == "holdfast_Result_Err":
                     self.borrow_origin_constructors[call_start] = "Err"
-            if (self.navigation is not None and target_head.kind == "const" and type_arguments
-                    and target_head.value in self.navigation.bindings):
-                resolved = [self.resolve(arg) for arg in type_arguments]
-                if all(arg.kind == "const" and arg.value in {"Nat", "bool"} for arg in resolved):
-                    self.navigation.instances[Site.at(self.module_name, node)] = (
-                        self.navigation.bindings[target_head.value], tuple(str(arg.value) for arg in resolved))
             if target_head.kind == "const" and str(target_head.value) in self.declaration_sites:
                 self.call_declarations[cast("list[int]", node["span"])[0]] = self.declaration_sites[str(target_head.value)]
             if (target_head.kind == "const" and str(target_head.value) in self.scalar_callables
