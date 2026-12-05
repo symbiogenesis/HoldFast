@@ -16,7 +16,7 @@ tracks prerequisites and qualification.
 | [Credits, ITrees, and layouts](credits-reactive-layouts.md) | Linear work credits, guarded interaction trees and packed CHERI field layouts |
 | [Slotted e-graphs and kernel diversity](proof-automation-kernel-diversity.md) | Equality saturation under binders and independent checking of minimal CIC |
 | [Unified source contract](unified-source-contract.md) | One HoldFast codebase for software, proofs, the machine model and hardware, and native self-hosting |
-| [Assurance profiles](assurance-profiles.md) | Proposed Safe, Contracted and Complete presets and evidence presentation beside declarations |
+| [Assurance profiles](assurance-profiles.md) | Safe, Contracted and Complete presets, the source evidence checked for locked mathematical packages, and the evidence required for deployed artifacts |
 | [Hosted application profile](../language/application-profile.md) | Host execution, foreign lifetimes, cancellation, durable recovery and adoption |
 | [Systems profile](../language/systems-profile.md) | Device, porting, exact cost and secret-observation claims beyond the initial substrate |
 | [Extension composition](full-language-review.md) | Combined client, proof obligations and runtime storage |

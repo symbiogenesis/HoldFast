@@ -8,9 +8,12 @@ canonical machine logic, arbitrary-context proof and [priced prerequisites](#re-
 
 ## Fixed consumers and common source boundary
 
-Use parser client P and held-out staging client S. Preserve initialization,
-results, reads, callbacks, failures and ownership restoration. Freeze emission
-before adapting S. [Clients](workflow-contract.md#clients-and-baseline-evidence) ·
+The parser client (P) fills a fixed destination and checks the ring descriptor
+copied into it. The held-out service client (S) copies from a disjoint source
+into private staging storage. Freeze the emission rules before adapting S.
+For each client, both compiler routes must preserve initialization, results,
+reads, callbacks, failures and ownership restoration.
+[Clients](workflow-contract.md#clients-and-baseline-evidence) ·
 [Independence](workflow-contract.md#freeze-and-independence)
 
 A common content-addressed source package, interpretation and representation fix

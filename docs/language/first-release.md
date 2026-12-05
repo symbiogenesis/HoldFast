@@ -9,7 +9,8 @@ for platform admission.
 
 ## Release boundary
 
-The first release supports one retained compiler route for a bounded,
+This contract defines what the first supported release must deliver. It
+requires one retained compiler route for a bounded,
 synchronous subset with explicit machine representations,
 records and finite tagged sums, generics, stable dependent lengths and states,
 exhaustive matching, `Option`/`Result`, bounded loops, shared and exclusive loans,
@@ -515,9 +516,11 @@ storage.
 
 ### Scoped cleanup and receiver calls
 
-A declaration such as `using let h = init;` invokes
-`IDispose.Dispose(in h) -> Unit` in reverse declaration order on exit from the
-enclosing block. The cleanup requires no dynamic allocation.
+`using let h = init;` keeps `h` in scope for the rest of the enclosing block.
+`using (let h = init) { ... }` limits it to the braced body. When control
+leaves the scope, each successfully initialized resource is passed to
+`IDispose.Dispose(in h) -> Unit` in reverse declaration order. The cleanup
+requires no dynamic allocation.
 [Scoped disposal](reference.md#statements-and-control-flow)
 
 For either spelling, the source loan graph demands each established resource
