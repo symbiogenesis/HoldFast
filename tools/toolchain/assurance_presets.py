@@ -553,6 +553,19 @@ def _empty_caller_domain(exp: _ExportedDecl, sites: frozenset[int]) -> int | Non
     return None
 
 
+def empty_public_caller_domains(
+    package: str, module: str, source: bytes, checked: CheckedElaboration,
+) -> dict[str, int]:
+    """Locate the first contradictory requirement of each affected public callable."""
+    if not checked.empty_caller_domains:
+        return {}
+    exports, _ = _collect_module_declarations(package, module, source, json.loads(checked.syntax)["ast"])
+    return {
+        exp.declaration: offset for exp in exports
+        if (offset := _empty_caller_domain(exp, checked.empty_caller_domains)) is not None
+    }
+
+
 def _collect_module_imports(ast: dict[str, object]) -> tuple[str, ...]:
     declarations = ast.get("declarations")
     if not isinstance(declarations, list):
