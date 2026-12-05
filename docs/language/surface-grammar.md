@@ -531,6 +531,24 @@ in both disjuncts. For independently well-scoped Boolean operands, `!A || B`
 gives the same truth value as `A ==> B`. Resolve names using the authored
 operator before applying the Boolean identity.
 
+#### Quantifier guards
+
+Both `forall` and `exists` accept an optional `when` after the parameter
+list. The parameters are in scope in the guard and the body. Check the body
+assuming the guard succeeded, including any bindings introduced on its
+[true path](#pattern-test-scope).
+
+For example, `ensures (forall (usize i) when 0 < i && i < items.Length => items[i - 1] <= items[i])`
+states that each adjacent pair is ordered. For a property of the elements
+alone, write `ensures items.Model.All(item => Valid(item))`.
+[Sequence models](first-release.md#sequence-models-and-iteration)
+
+A guarded `forall` holds if every value selected by the guard satisfies
+the body. It is true when the guard selects no values. A guarded `exists`
+requires a witness satisfying both the guard and the body, so it is false
+when the guard selects no values. For example,
+`assert exists (Nat n) when n < 3 => n == 2 by witness(2);`.
+
 ### Expression-local bindings
 
 An ordinary expression may bind a shared subexpression with
@@ -914,8 +932,9 @@ premises, termination, proof checking, obligations and replay remain
 unchanged. A proof assertion of an existential can directly supply a
 witness, for example `assert exists (Nat n) => n + 1 == 2 by witness(1);`.
 For a single existential binder this checks the witness against the
-binder's type and discharges the body with capture-avoiding substitution
-of that witness; a wrong witness, unresolved proof or unsupported goal
+binder's type and discharges the optional [guard](#quantifier-guards) and
+the body with capture-avoiding substitution of that witness. A wrong
+witness, unresolved proof or unsupported goal
 cannot become an assumption. The witness name is contextual in a direct
 `by witness(e)` justification
 (including a short declaration proof). Elsewhere it is an ordinary identifier;

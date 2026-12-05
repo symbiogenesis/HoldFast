@@ -7890,6 +7890,15 @@ explicit witnesses. The proof and contract controls replay the emitted
 terms through Rocq and refuse invalid witnesses and unavailable snapshots.
 Full production and client correspondence remain under [Q25gw](../../PLAN.md#q25gw).
 
+The [quantifier guards](../language/surface-grammar.md#quantifier-guards)
+replay universal bounds and existential witnesses, including empty selections
+and pattern bindings. Rocq replays the guarded packet postconditions against
+the independent classifier. The generated packet C differs only in its source
+digest, and the Gallina differs only in that digest and two source locations
+in lemma names. The paired-sort source also passes its 18,225 native cases.
+[Packet correspondence](../../tools/tests/test_holdfast_packet_outcome.py) ·
+[Paired sort](../../tools/tests/test_holdfast_paired_sort.py)
+
 [Output and elaboration controls](../../tools/tests/test_holdfast_elaborate.py) ·
 [Synchronous lowering controls](../../tools/tests/test_holdfast_sync_lowering.py) ·
 [Cleanup controls](../../tools/tests/test_holdfast_zena_concepts.py) ·

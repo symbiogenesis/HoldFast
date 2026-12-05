@@ -42,8 +42,8 @@ public bool Sort(ref Span<byte> keys, ref Span<byte> payloads)
     requires keys.CanRead && keys.CanWrite && payloads.CanRead && payloads.CanWrite
     requires keys.Disjoint(payloads)
     ensures result == (old(keys.Length) == old(payloads.Length) && old(keys.Length) <= 3usize)
-    ensures (forall (usize i) => (!result && i < keys.Length) ==> keys[i] == old(keys)[i])
-    ensures (forall (usize i) => (!result && i < payloads.Length) ==> payloads[i] == old(payloads)[i])
+    ensures (forall (usize i) when !result && i < keys.Length => keys[i] == old(keys)[i])
+    ensures (forall (usize i) when !result && i < payloads.Length => payloads[i] == old(payloads)[i])
 {
     if (keys.Length == payloads.Length && keys.Length <= 3usize)
     {

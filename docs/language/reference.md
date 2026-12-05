@@ -227,7 +227,7 @@ Operators run from weakest to strongest binding.
 
 | Level | Operators and forms | Associativity | Status |
 | --- | --- | --- | --- |
-| 1 | Lambdas `x => e`, quantifiers `forall (T x) => P`, `let ... in`, `if (c) a else b` | Extend right | M |
+| 1 | Lambdas `x => e`, quantifiers `forall (T x) [when G] => P` and `exists (T x) [when G] => P`, `let ... in`, `if (c) a else b` | Extend right | M |
 | 2 | Implication `==>`, equivalence `<==>` | Right | M |
 | 3 | `\|\|` | Left | P |
 | 4 | `&&` | Left | P |
@@ -482,7 +482,7 @@ public record Buffer<ghost Nat capacity>
 | `proof by e;` | Single-postcondition theorem or lemma proof, equivalent to asserting the sole postcondition with justification `e` | M |
 | `assert exists (T x) => P(x) by witness(e);` | Explicit existential introduction; check the witness type and prove the instantiated proposition `P(e)` | M (single binder) |
 | `assert P;`, `assert P by e;`, `assert P by (h1, h2, ...);`, `assert P by { ... }` | Intermediate fact, optionally justified by a lemma call, a multi-fact tuple of justifications, or a nested proof block | M |
-| `forall (T x) => P`, `exists (T x) => P` | Quantified propositions. Parenthesize a quantifier at the root of an ordinary contract clause. Theorem and lemma clauses accept it without parentheses. | M |
+| `forall (T x) [when G] => P`, `exists (T x) [when G] => P` | The optional [quantifier guard](surface-grammar.md#quantifier-guards) selects the values for which the body is checked. Parenthesize a quantifier at the root of an ordinary contract clause. Theorem and lemma clauses accept it without parentheses. | M |
 | Named hole `?name` | Each occurrence reports its available expected type or proposition and local context. An open goal blocks the build. [Mathematical diagnostics](../tooling/elaboration-prototype.md#named-goals) | M |
 
 See [concise syntax refinements](surface-grammar.md#concise-syntax-refinements)
