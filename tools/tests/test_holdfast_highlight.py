@@ -28,7 +28,7 @@ def _generated() -> None:
     ensure(qualification.check_generated(ROOT) == [], "shipped grammar/query drift")
     grammar = highlight.tree_sitter_grammar(ROOT)
     ensure("s_decl" not in grammar and "declaration:" in grammar, "canonical rule translation disappeared")
-    ensure('"record"' in grammar and '"effects"' in grammar and '"machine"' in grammar,
+    ensure('"record"' in grammar and '"effect"' in grammar and '"machine"' in grammar,
            "secondary grammar omitted wider syntax owners")
     ensure("seq(\"'\"" in grammar, "character delimiters drifted")
 
