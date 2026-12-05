@@ -3594,6 +3594,14 @@ is the default qualification profile, with no broader `--full` verdict.
 
 #### Q25at · Qualify checked synchronous frontend correspondence
 
+Rocq compares the packet validator and its three helpers before and after
+inserting six pure proof statements. Seven zero-axiom equalities cover the
+four function results and the three updated arguments for all inputs. Swapping
+the packet and destination in the post-state comparison makes the equality
+proof fail. The handoff binds the instrumented source, comparison units and
+kernel replay status. [Proof and refusal controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
+[Handoff checks](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 The bounded packet frontend audit retains location-independent executable
 syntax projections for the validator and three helpers. It compares the
 authored and proof-erased projections and binds all four digests in the
@@ -6566,6 +6574,13 @@ package bundles require a producer within this Gallina profile.
 <a id="q25as-prove-the-synchronous-core-interpretation-and-composition-laws"></a>
 
 ## Q25as · Prove the synchronous core interpretation and composition laws
+
+The core checker and Rocq semantics permit an owner to read an initialized
+location while a shared loan is active. An exclusive loan blocks the direct
+read until it closes. The refusal holds for every modeled location. All 13
+focused cases passed in WSL, including kernel replay of the 14 audited laws.
+[Core semantics](../../tools/rocq/sync_core.v) ·
+[Owner-read controls](../../tools/tests/test_holdfast_core_soundness.py)
 
 Returning a shared view transfers an active scoped loan and its existing duty.
 The Rocq caller consumes that duty once. The parent stays suspended if another

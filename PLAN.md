@@ -20,13 +20,14 @@ before the first metadata read, and returned-view authority.
 1. **While the shared inputs qualify**, prepare the validator-specific core and
    frontend checks ([Q25as](#q25as), [Q25at](#q25at)), review the foreign entry
    contract ([Q25ap](#q25ap)), and replay the packet evidence and frozen
-   copy-service baseline. VerifiedOS independently replayed development pin
-   `94a5d88` for both clients and bound the retained private tag-outcome
-   replay and frozen emitter inputs. Repeat emulator isolation after any input
+   copy-service baseline. VerifiedOS independently replayed both clients at
+   `3969cf3`, checked the portable packet handoff and bound the matching Q35
+   machine inputs. Repeat emulator isolation after any input
    revision. Use `inventory.blocking_dependencies` from the retained
    `holdfast-parser first-slice` result to track missing producers.
    Bind the compiler-backed packet receipt and protected-entry replay to the
    committed pilot revision before handing them to VerifiedOS. [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay)
+   [VerifiedOS replay at `3969cf3`](https://github.com/symbiogenesis/VerifiedOS/blob/7115814cb9c4cc637016c2dba1d18e4ddce967c0/PLAN.md#sequencing) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)
@@ -243,7 +244,7 @@ reason for withdrawal in its entry.
   - Prove [inline proof isolation](docs/language/core-design.md#inline-proofs-and-runtime-state) with initialization, ownership, loan and verdict duties in the judgment. Replay a caller with a real initializer and its proof-only neighbor. An independently checked postcondition of the initializer must confer no runtime write on the second caller.
   - The packet core replay checks that the proof-only neighbor erases to the same runtime program. An extra read or a changed branch condition refuses even when the modeled final store matches. [Erasure controls](docs/assurance/completion-log.md#q25as-prove-the-synchronous-core-interpretation-and-composition-laws)
   - The successful packet model transfers the shared loan's restoration duty to the caller. Connect the checked caller close and subsequent owner write to the concrete returned capability. [Caller restoration evidence](docs/assurance/completion-log.md#q25as-prove-the-synchronous-core-interpretation-and-composition-laws)
-  - Rocq audits 13 [core theorems](tools/rocq/sync_core.v) with zero axioms, covering phase separation, inline proof isolation, initialization, authority, effects, restoration, write frames, snapshot invalidation and substitution. The [packet controls](tools/tests/test_holdfast_core_soundness.py) replay the framing, protocol and returned-view exits. Concrete Sail and CHERI integration requires [Q25am](#q25am) and [Q25an](#q25an).
+  - Rocq audits 14 [core theorems](tools/rocq/sync_core.v) with zero axioms, covering phase separation, inline proof isolation, initialization, authority, effects, restoration, write frames, snapshot invalidation, substitution and refusal of direct owner reads during an exclusive loan. The [packet controls](tools/tests/test_holdfast_core_soundness.py) replay the framing, protocol and returned-view exits. Concrete Sail and CHERI integration requires [Q25am](#q25am) and [Q25an](#q25an).
 
 <a id="q25at"></a>
 
@@ -282,7 +283,7 @@ reason for withdrawal in its entry.
   - The authored core projects the four header writes and exact payload copy from eight source sites. Rocq checks the accepted destination against the reference bytes, including padding and the unchanged suffix, and proves the extent bounds. [Packet copy evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The authored core binds the successful return's slice and read-only conversion. Rocq checks that the view covers the copied payload from the destination at offset four, reads exactly the copied bytes, and exposes no bytes beyond its extent. Every rejected path returns no view. [Packet returned-view evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The projected packet instructions and the elaborated validator agree on the full return value and destination state. The five-exit classifier consumes this equality. Parsing, general erasure and target correspondence remain open. [Composed source proof](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
-  - The packet erasure audit compares executable syntax for the validator and all three helpers, including expression operands, arguments and control structure. It binds per-function digests and checks proof-only neighbors and same-shape runtime edits. This is bounded source evidence, not a verified parser or general erasure theorem. [Erasure evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - The packet erasure audit compares operands, arguments and control structure for the validator and its three helpers. For the neighbor with six inserted proof statements, Rocq proves equality of all four elaborated functions and all three mutable-argument post-states. Same-shape runtime edits refuse. Parser correspondence and general erasure remain open. [Erasure evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
 
 <a id="q25cd"></a>
 
