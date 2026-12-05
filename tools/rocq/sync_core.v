@@ -814,6 +814,17 @@ Definition add_loan_entry (ln : LoanEntry) (d : Delta) : Delta :=
     (ln :: d_loans d)
     (ln_duty ln :: d_duties d).
 
+Definition has_only_shared_loans_for (p : loc_id) (loans : list LoanEntry) : bool :=
+  has_active_loan_for p loans &&
+  forallb (fun ln => negb (ln_active ln && Nat.eqb (ln_parent ln) p) || ln_shared ln) loans.
+
+Definition owner_can_read (p : loc_id) (d : Delta) : bool :=
+  match lookup_owner (d_owners d) p with
+  | Some OwnerOwned | Some OwnerShared => true
+  | Some OwnerSuspended => has_only_shared_loans_for p (d_loans d)
+  | None => false
+  end.
+
 Definition can_acquire (ln : LoanEntry) (d : Delta) : bool :=
   ln_active ln && ln_local ln &&
   negb (existsb (fun old => Nat.eqb (ln_id ln) (ln_id old)) (d_loans d)) &&
@@ -821,9 +832,7 @@ Definition can_acquire (ln : LoanEntry) (d : Delta) : bool :=
   match lookup_owner (d_owners d) (ln_parent ln) with
   | Some OwnerOwned => true
   | Some OwnerSuspended =>
-      ln_shared ln && has_active_loan_for (ln_parent ln) (d_loans d) &&
-      forallb (fun old => negb (ln_active old && Nat.eqb (ln_parent old) (ln_parent ln))
-                          || ln_shared old) (d_loans d)
+      ln_shared ln && has_only_shared_loans_for (ln_parent ln) (d_loans d)
   | _ => false
   end.
 
@@ -974,9 +983,9 @@ Fixpoint eval_cmd (sig : Sigma) (st : Store) (d : Delta) (c : Cmd)
       | _, _ => None
       end
   | CRead l =>
-      match lookup_init (d_init d) l, store_get l st with
-      | Some Init, Some n => Some (VNat n, ExitNormal, st, d, eff_read l)
-      | _, _ => None
+      match owner_can_read l d, lookup_init (d_init d) l, store_get l st with
+      | true, Some Init, Some n => Some (VNat n, ExitNormal, st, d, eff_read l)
+      | _, _, _ => None
       end
   | CAcquireLoan ln =>
       if can_acquire ln d then Some (VUnit, ExitNormal, st, add_loan_entry ln d, eff_empty) else None
@@ -1007,6 +1016,14 @@ Fixpoint eval_cmd (sig : Sigma) (st : Store) (d : Delta) (c : Cmd)
   | CIf b c1 c2 =>
       if b then eval_cmd sig st d c1 else eval_cmd sig st d c2
   end.
+
+Lemma exclusive_loan_blocks_owner_read : forall sig st d lid parent duty,
+  eval_cmd sig st (add_loan_entry (mkLoan lid parent false true true duty) d) (CRead parent) = None.
+Proof.
+  intros. cbn [eval_cmd]. unfold owner_can_read. cbn [add_loan_entry d_owners ln_parent].
+  rewrite lookup_set_owner_eq. unfold has_only_shared_loans_for, has_active_loan_for.
+  cbn. rewrite Nat.eqb_refl. reflexivity.
+Qed.
 
 (* ================================================================= *)
 (* 8. Synchronous Core Judgment: Sigma ; Gamma ; Delta |- c : Exit(A, Q) ! E *)
@@ -1046,6 +1063,7 @@ Inductive CmdJudg : Sigma -> Gamma -> Delta -> Cmd -> Ty -> ExitPred -> EffectFo
     CmdJudg sig gam d (CWrite l (VNat n)) TyUnit Q (eff_write l)
 | CJ_Read : forall sig gam d l (Q : ExitPred),
     CanDischarge AuthMemoryLoan (gam_auths gam) ->
+    owner_can_read l d = true ->
     lookup_init (d_init d) l = Some Init ->
     Q ExitNormal d ->
     CmdJudg sig gam d (CRead l) TyNat Q (eff_read l)
@@ -1201,8 +1219,8 @@ Proof.
   - rewrite H in Heval. inversion Heval; subst. split; [exact H0 | apply eff_sub_empty].
   - rewrite H in Heval. inversion Heval; subst. split; [exact H0 | apply eff_sub_empty].
   - rewrite H1 in Heval. inversion Heval; subst. split; [exact H2 | apply eff_sub_refl].
-  - rewrite H0 in Heval. destruct (store_get l st); [| discriminate].
-    inversion Heval; subst. split; [exact H1 | apply eff_sub_refl].
+  - rewrite H0, H1 in Heval. destruct (store_get l st); [| discriminate].
+    inversion Heval; subst. split; [exact H2 | apply eff_sub_refl].
   - rewrite H in Heval. inversion Heval; subst. split; [exact H0 | apply eff_sub_refl].
   - rewrite H in Heval. inversion Heval; subst. split; [exact H0 | apply eff_sub_refl].
   - rewrite H in Heval. inversion Heval; subst. split; [exact H2 | apply eff_sub_refl].

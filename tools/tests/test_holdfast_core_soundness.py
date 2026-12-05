@@ -32,6 +32,7 @@ _SYNC_CORE_PROOFS = (
     "loan_restoration_all_exits",
     "return_without_restoration_duty",
     "transferred_loan_caller_close",
+    "exclusive_loan_blocks_owner_read",
     "write_frame_and_invalidation",
     "value_substitution_preserves_phase_and_typing",
     "cmd_judg_sound",
@@ -142,8 +143,41 @@ def _emitted_programs_rocq_replay() -> None:
     ensure(v1.emitted_gallina != v2.emitted_gallina, "distinct programs must compile distinctly")
     ensure(v2.emitted_gallina != v3.emitted_gallina, "distinct exits must compile distinctly")
 
-    verified_units = checker.verify_in_rocq([v1, v2, v3])
-    ensure(len(verified_units) == 4, f"expected sync_core + 3 compiled units, got {verified_units}")
+    readable = checker.verify_program(_owner_read_program())
+    ensure(readable.accepted, f"permitted owner reads failed: {readable.errors}")
+    verified_units = checker.verify_in_rocq([v1, v2, v3, readable])
+    ensure(len(verified_units) == 5, f"expected sync_core + 4 compiled units, got {verified_units}")
+
+
+def _owner_read_program() -> CoreProgram:
+    exclusive = CoreStep(label="copy_slice", kind="acquire_loan", loan_id=1, parent=1, duty_id=11)
+    shared = replace(exclusive, label="payload_view", loan_id=2, shared=True, duty_id=12)
+    close = CoreStep(label="close_copy", kind="close_loan", loan_id=1)
+    read = CoreStep(label="read_dst", kind="read", loc=1)
+    return CoreProgram(
+        name="PacketOwnerReads", initial_store={1: 9, 2: 8}, initial_init={1: "Init", 2: "Init"},
+        initial_owners={1: "OwnerOwned", 2: "OwnerShared"}, held_auths=("AuthMemoryLoan",), declared_reads=(1, 2),
+        steps=(exclusive, replace(read, label="read_pkt", loc=2), close, read,
+               shared, read, replace(close, label="close_view", loan_id=2)),
+    )
+
+
+def _owner_read_permissions() -> None:
+    checker = CoreSoundnessChecker()
+    program = _owner_read_program()
+    verdict = checker.verify_program(program)
+    ensure(verdict.accepted and verdict.final_store == program.initial_store,
+           f"permitted owner reads changed packet contents or failed: {verdict}")
+    exclusive, packet_read, close, read, *rest = program.steps
+    early = replace(program, steps=(exclusive, packet_read, read, close, *rest))
+    for neighbor in (
+        early,
+        replace(program, steps=(read,), initial_owners={1: "OwnerSuspended"}),
+        replace(program, steps=(read,), initial_owners={}),
+    ):
+        refused = checker.verify_program(neighbor)
+        ensure(refused.errors == ("read_dst: owner cannot read location 1",),
+               f"unavailable owner read missed the intended refusal: {refused}")
 
 
 def _returned_view_controls() -> None:
@@ -482,6 +516,7 @@ def cases() -> list[Case]:
         Case("returned shared duty transfer and refusal neighbors", _returned_view_controls, lane="toolchain"),
         Case("packet model exit observation refusals", _packet_validator_sync_core_observation_refusals, lane="toolchain"),
         Case("packet validator model observations and refusal checks", _packet_validator_sync_core_checks_without_rocq),
+        Case("direct packet owner reads respect active loans", _owner_read_permissions),
         Case("inline proof-only initializer refusal and proof erasure", _inline_proof_only_init_refusal),
         Case("hardware capability as security or memory-loan refusal", _hardware_cap_as_security_refusal),
         Case("leaked loan on Result error exit refusal", _leaked_loan_on_result_err_refusal),
