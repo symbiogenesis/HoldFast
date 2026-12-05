@@ -108,7 +108,7 @@ public union State<T> {
     Closed;
 }
 public u32 MutateAfterMatch(ref Words w, bool ok)
-    effects writes(w)
+    ~> writes(w)
 {
     let low = in w.Low;
     let outcome = if (ok) Ready(low) else Closed;
@@ -584,7 +584,7 @@ def _playground_loan_conflict_and_stale_hash() -> None:
         "    Closed;\n"
         "}\n"
         "public u32 MutateAfterMatch(ref Words w, bool ok)\n"
-        "    effects writes(w)\n"
+        "    ~> writes(w)\n"
         "{\n"
         "    let low = in w.Low;\n"
         "    let outcome = if (ok) Ready(low) else Closed;\n"

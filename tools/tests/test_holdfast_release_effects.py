@@ -42,7 +42,7 @@ def _omitted_export_bound_refused() -> None:
         source = (
             "module Pkg.MissingFn;\n"
             "private u32 Helper(ref u32 x) => x;\n"
-            "public u32 Exported(ref u32 x) effects reads(x) => Helper(ref x);\n"
+            "public u32 Exported(ref u32 x) ~> reads(x) => Helper(ref x);\n"
         )
         package = release_effects._write_package(
             workspace,
@@ -95,7 +95,7 @@ def _omitted_export_bound_refused() -> None:
             ensure("stale package lock: inputs for pkg@v1 changed" in str(edited.exception), str(edited.exception))
             ensure(bundle.read_bytes() == retained, "a stale input replaced the replayed bundle")
 
-        source_path.write_text(source.replace(" effects reads(x)", ""), encoding="utf-8", newline="\n")
+        source_path.write_text(source.replace(" ~> reads(x)", ""), encoding="utf-8", newline="\n")
         packages.lock_package(ROOT, workspace, "pkg", "v1", lock)
         with raises(HoldFastError) as raised:
             release_effects.check_locked_release_effects(
@@ -144,7 +144,7 @@ import Ops.API as Contracts;
 public record Handle(Nat Id);
 private interface ILocal { Nat Read(in This self); }
 private impl Handle : ILocal { public Nat Read(in Handle self) => self.Id; }
-public Nat Observe(in Handle h) effects reads(h) => h.Read();
+public Nat Observe(in Handle h) ~> reads(h) => h.Read();
 public impl Handle : Contracts.IMeasure {
     public definition Nat Value(in Handle self) => self.Id;
 }
@@ -176,13 +176,13 @@ public impl Handle : Contracts.IMeasure {
 def _helper_refactor_and_stale_lock() -> None:
     direct = """module Transfer.API;
 public bool Copy(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     destination = input;
     return true;
 }
-public bool ReadSpan(ref Span<byte> input) effects reads(input) => input.CanRead;
+public bool ReadSpan(ref Span<byte> input) ~> reads(input) => input.CanRead;
 """
     helpers = """module Transfer.Helpers;
 internal u32 Inspect(ref u32 value) => value;
@@ -195,21 +195,21 @@ internal bool InspectSpan(ref Span<byte> input) => input.CanRead;
     refactored = """module Transfer.API;
 import Transfer.Helpers as Local;
 public bool Copy(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     let observed = Local.Inspect(ref input);
     Local.Store(ref destination, observed);
     return true;
 }
-public bool ReadSpan(ref Span<byte> input) effects reads(input) => Local.InspectSpan(ref input);
+public bool ReadSpan(ref Span<byte> input) ~> reads(input) => Local.InspectSpan(ref input);
 """
     client = """module Client;
 import Transfer.API as API;
 public bool Observe(ref u32 input, ref u32 output)
-    effects reads(input), writes(output)
+    ~> reads(input), writes(output)
     => API.Copy(ref input, ref output);
-public bool ObserveSpan(ref Span<byte> input) effects reads(input) => API.ReadSpan(ref input);
+public bool ObserveSpan(ref Span<byte> input) ~> reads(input) => API.ReadSpan(ref input);
 """
     with TemporaryDirectory(prefix="holdfast-re-refactor-") as tmp:
         workspace = Path(tmp)
@@ -315,7 +315,7 @@ internal Unit Store(ref u32 destination, u32 value) {
     api = """module Transfer.API;
 import Transfer.Helpers as Local;
 public bool Copy(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     let observed = Local.Inspect(ref input);
@@ -326,7 +326,7 @@ public bool Copy(ref u32 input, ref u32 destination)
     client = """module Client;
 import Transfer.API as API;
 public bool Observe(ref u32 input, ref u32 output)
-    effects reads(input), writes(output)
+    ~> reads(input), writes(output)
     => API.Copy(ref input, ref output);
 """
     with TemporaryDirectory(prefix="holdfast-re-evolve-") as tmp:
@@ -393,7 +393,7 @@ def _alias_disambiguation_and_closed_boundaries() -> None:
         helpers_src = (
             "module Transfer.Helpers;\n"
             "import Transfer.Left as Source;\n"
-            "internal u32 Leaf() effects calls(Source.Step) => Source.Step();\n"
+            "internal u32 Leaf() ~> calls(Source.Step) => Source.Step();\n"
             "internal u32 Forward() => Leaf();\n"
         )
         provider = release_effects._write_package(
@@ -402,15 +402,15 @@ def _alias_disambiguation_and_closed_boundaries() -> None:
             "v1",
             {},
             {
-                "Transfer.Left": ("Left.hf", "module Transfer.Left;\npublic u32 Step() effects none => 1u32;\n"),
-                "Transfer.Right": ("Right.hf", "module Transfer.Right;\npublic u32 Step() effects none => 2u32;\n"),
+                "Transfer.Left": ("Left.hf", "module Transfer.Left;\npublic u32 Step() ~> none => 1u32;\n"),
+                "Transfer.Right": ("Right.hf", "module Transfer.Right;\npublic u32 Step() ~> none => 2u32;\n"),
                 "Transfer.Helpers": ("Helpers.hf", helpers_src),
                 "Transfer.API": (
                     "API.hf",
                     "module Transfer.API;\n"
                     "import Transfer.Left { Step as Allowed };\n"
                     "import Transfer.Helpers as Helpers;\n"
-                    "public u32 Run() effects calls(Allowed) => Helpers.Forward();\n",
+                    "public u32 Run() ~> calls(Allowed) => Helpers.Forward();\n",
                 ),
             },
         )
@@ -418,7 +418,7 @@ def _alias_disambiguation_and_closed_boundaries() -> None:
             "module Client;\n"
             "import Transfer.Left as Chosen;\n"
             "import Transfer.API as API;\n"
-            "public u32 Run() effects calls(Chosen.Step) => API.Run();\n"
+            "public u32 Run() ~> calls(Chosen.Step) => API.Run();\n"
         )
         consumer = release_effects._write_package(
             workspace,
@@ -459,7 +459,7 @@ def _alias_disambiguation_and_closed_boundaries() -> None:
         # Out-of-package access to internal helper must fail
         (consumer / "module.hf").write_text(
             "module Client;\nimport Transfer.Helpers as Local;\n"
-            "public u32 Run() effects none => Local.Forward();\n",
+            "public u32 Run() ~> none => Local.Forward();\n",
             encoding="utf-8",
         )
         packages.lock_package(ROOT, workspace, "client", "v1", lock)
@@ -490,11 +490,11 @@ def _alias_disambiguation_and_closed_boundaries() -> None:
 
 def _checked_runtime_call_targets() -> None:
     provider_src = """module Transfer.Left;
-public u32 Step(u32 value) effects none => value;
-public bool Guard() effects none => true;
+public u32 Step(u32 value) ~> none => value;
+public bool Guard() ~> none => true;
 public record Counter(u32 Value) {
-    public u32 Read() effects reads(this) => Value;
-    public Fn(u32 value) -> u32 Identity() effects none => value => value;
+    public u32 Read() ~> reads(this) => Value;
+    public Fn(u32 value) -> u32 Identity() ~> none => value => value;
 }
 """
     client_src = """module Client;
@@ -511,13 +511,13 @@ private Unit Clean() {
     using (let h = Handle(0)) { return; }
 }
 
-public u32 Indirect(Fn(u32 value) -> u32 Chosen, u32 value) effects calls(Chosen)
+public u32 Indirect(Fn(u32 value) -> u32 Chosen, u32 value) ~> calls(Chosen)
     requires Guard()
     => Chosen(value);
 
 private u32 Invoke(Fn(u32 value) -> u32 action) => action(3u32);
 private u32 Forward(Fn(u32 value) -> u32 unused, Fn(u32 value) -> u32 selected) => Invoke(selected);
-private u32 Logged(u32 value) effects calls(Chosen) => Chosen(value);
+private u32 Logged(u32 value) ~> calls(Chosen) => Chosen(value);
 private u32 UseNamed() => Forward(Chosen, Logged);
 private u32 WrapNamed() => Invoke(value => Logged(value));
 private u32 WrapParam(Fn(u32 n) -> u32 Chosen) => Invoke(value => Chosen(value));
@@ -526,22 +526,22 @@ private u32 WrapAlias() {
     let wrapped = (u32 value) => { return selected(value); };
     return wrapped(3u32);
 }
-public u32 IgnoreWrapped() effects !calls(Logged) => Forward(value => Logged(value), Chosen);
+public u32 IgnoreWrapped() ~> !calls(Logged) => Forward(value => Logged(value), Chosen);
 private u32 UseLocal() {
     let identity = (u32 value) => value;
     return Invoke(identity);
 }
-public u32 ThroughAlias() effects calls(Logged) => UseNamed();
+public u32 ThroughAlias() ~> calls(Logged) => UseNamed();
 
-public u32 Direct(u32 value) effects none
+public u32 Direct(u32 value) ~> none
     requires Guard()
 {
     assert Guard();
     return Chosen(value);
 }
 
-public u32 Method(Counter counter) effects none => counter.Read();
-public u32 Returned(Counter counter, u32 value) effects none {
+public u32 Method(Counter counter) ~> none => counter.Read();
+public u32 Returned(Counter counter, u32 value) ~> none {
     let identity = counter.Identity();
     return value;
 }
@@ -631,7 +631,7 @@ private Unit Store(ref u32 destination, u32 value) {
     return;
 }
 public bool CopyValue(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     let observed = Inspect(ref input);

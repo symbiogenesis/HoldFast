@@ -2102,7 +2102,7 @@ private byte CopyPeer(in byte source, ref byte target) {
 }
 
 public byte CopySelected(ref Span<byte> values, bool first)
-    effects writes(values)
+    ~> writes(values)
     requires values.CanRead && values.CanWrite
     requires values.Length == 4usize
 {

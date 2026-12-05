@@ -411,8 +411,8 @@ public Unit GenericUsing<T>(owned T item) where T : IDispose {
 
 def _interface_effects() -> None:
     source = b"""module DispatchEffects;
-public Nat Raw(Nat x) effects none => x;
-private Nat Logged(Nat x) effects calls(Raw) => Raw(x);
+public Nat Raw(Nat x) ~> none => x;
+private Nat Logged(Nat x) ~> calls(Raw) => Raw(x);
 public record Handle(Nat Id);
 public interface IRun { Nat Run(in This value); }
 public impl Handle : IRun { public Nat Run(in Handle value) => Logged(value.Id); }
@@ -422,8 +422,8 @@ public impl Handle : IDispose {
 }
 private Nat Forward(in Handle value) => value.Run();
 private Nat Cleanup(Nat x) { using let value = Handle(x); return x; }
-public Nat Caller(in Handle h) effects reads(h), calls(Raw) => Forward(in h);
-public Nat Scoped(Nat x) effects calls(Raw) => Cleanup(x);
+public Nat Caller(in Handle h) ~> reads(h), calls(Raw) => Forward(in h);
+public Nat Scoped(Nat x) ~> calls(Raw) => Cleanup(x);
 public interface IReset { Unit Reset(ref This value); }
 public impl Handle : IReset {
     public Unit Reset(ref Handle value) {
@@ -434,7 +434,7 @@ public impl Handle : IReset {
     }
 }
 private Unit Reset(ref Handle h) { h.Reset(); return; }
-public Unit Restored(ref Handle h) effects writes(h) { Reset(ref h); return; }
+public Unit Restored(ref Handle h) ~> writes(h) { Reset(ref h); return; }
 """
     with parser.cached_build(TOOLS.parent) as compiled:
         def check(program: bytes) -> None:
@@ -442,12 +442,12 @@ public Unit Restored(ref Handle h) effects writes(h) { Reset(ref h); return; }
 
         check(source)
         for before, after, message in (
-            (b"effects reads(h), calls(Raw)", b"effects reads(h)", "invokes 'Raw'"),
-            (b"Scoped(Nat x) effects calls(Raw)", b"Scoped(Nat x) effects none", "invokes 'Raw'"),
-            (b"effects reads(h), calls(Raw)", b"effects calls(Forward), reads(h), !calls(Raw)", "forbidden"),
-            (b"Scoped(Nat x) effects calls(Raw)", b"Scoped(Nat x) effects calls(Cleanup), !calls(Raw)", "forbidden"),
+            (b"~> reads(h), calls(Raw)", b"~> reads(h)", "invokes 'Raw'"),
+            (b"Scoped(Nat x) ~> calls(Raw)", b"Scoped(Nat x) ~> none", "invokes 'Raw'"),
+            (b"~> reads(h), calls(Raw)", b"~> calls(Forward), reads(h), !calls(Raw)", "forbidden"),
+            (b"Scoped(Nat x) ~> calls(Raw)", b"Scoped(Nat x) ~> calls(Cleanup), !calls(Raw)", "forbidden"),
             (b"return x; }", b"effects (!calls(Raw)) { return x; } }", "forbidden"),
-            (b"Restored(ref Handle h) effects writes(h)", b"Restored(ref Handle h) effects reads(h)", "mutates parameter 'h'"),
+            (b"Restored(ref Handle h) ~> writes(h)", b"Restored(ref Handle h) ~> reads(h)", "mutates parameter 'h'"),
         ):
             with raises(HoldFastError) as rejected:
                 check(source.replace(before, after))
@@ -455,19 +455,19 @@ public Unit Restored(ref Handle h) effects writes(h) { Reset(ref h); return; }
         generic = b"\npublic Nat Generic<T>(in T v) where T : IRun => v.Run();"
         check(source + generic)
         with raises(HoldFastError) as unknown:
-            check(source + generic.replace(b"where T : IRun", b"where T : IRun effects none"))
+            check(source + generic.replace(b"where T : IRun", b"where T : IRun ~> none"))
         ensure("checked closed footprint" in unknown.exception.message, f"opaque dispatch bound: {unknown.exception}")
         untracked_impl = source.split(b"private Nat Forward", 1)[0].replace(
-            b"private Nat Logged(Nat x) effects calls(Raw)", b"public Nat Logged(Nat x)",
+            b"private Nat Logged(Nat x) ~> calls(Raw)", b"public Nat Logged(Nat x)",
         )
         dev = b"public Nat Dev(in Handle h) => h.Run();"
         check(untracked_impl + dev)
         with raises(HoldFastError) as missing:
-            check(untracked_impl + dev.replace(b"=>", b"effects reads(h) =>"))
+            check(untracked_impl + dev.replace(b"=>", b"~> reads(h) =>"))
         ensure("checked closed footprint" in missing.exception.message, f"unchecked impl was treated as pure: {missing.exception}")
         client = b"""module DispatchClient;
 import DispatchEffects as API;
-public Nat Inspect(in API.Handle h) effects reads(h), calls(API.Raw) => h.Run();
+public Nat Inspect(in API.Handle h) ~> reads(h), calls(API.Raw) => h.Run();
 """
         modules = [(program, parser.parse_source(compiled, program, surface=True)) for program in (source, client)]
         module_names = frozenset({"DispatchEffects", "DispatchClient"})

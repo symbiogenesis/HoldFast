@@ -19,7 +19,7 @@ public Nat ReadCell(Nat initial) {
     return observed;
 }
 
-private Nat RecordEvent(Nat n) effects none => n;
+private Nat RecordEvent(Nat n) ~> none => n;
 private Nat ForwardEvent(Nat n) => RecordEvent(n);
 public effects Event = calls(RecordEvent);
-public Nat Select(Nat n) effects !Event => n;
+public Nat Select(Nat n) ~> !Event => n;

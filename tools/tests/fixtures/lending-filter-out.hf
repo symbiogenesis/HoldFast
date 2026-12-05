@@ -7,7 +7,7 @@ public Result<ByteView<'owner>, bool> FirstNonZeroAndIndex<region 'owner>(
     ref<'owner> Span<byte> buf,
     out usize selectedIndex
 )
-    effects writes(buf, selectedIndex)
+    ~> writes(buf, selectedIndex)
     requires buf.CanRead && buf.CanWrite
 {
     let len = buf.Length;

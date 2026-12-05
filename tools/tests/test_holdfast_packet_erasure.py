@@ -70,21 +70,21 @@ def _inline_packet_proofs() -> None:
 
 def _proof_resource_boundary() -> None:
     declarations = b"""module Trial.Phases;
-private bool Init(out u8 slot) effects writes(slot) { slot = 7u8; return true; }
-private bool Bump(ref u8 slot) effects writes(slot) { slot = 1u8; return true; }
-private u8 Read(in u8 slot) effects reads(slot) => slot;
+private bool Init(out u8 slot) ~> writes(slot) { slot = 7u8; return true; }
+private bool Bump(ref u8 slot) ~> writes(slot) { slot = 1u8; return true; }
+private u8 Read(in u8 slot) ~> reads(slot) => slot;
 """
-    readonly = b"""public u8 Observe(in u8 slot) effects none {
+    readonly = b"""public u8 Observe(in u8 slot) ~> none {
     proof { let seen = Read(in slot); assert seen == slot; }
     proof { let same = slot; assert same == slot; }
     return 0u8;
 }
-public Unit Produce(out u8 slot) effects writes(slot) {
+public Unit Produce(out u8 slot) ~> writes(slot) {
     slot = 7u8;
     assert slot == 7u8;
     return;
 }
-public u8 AfterRead(ref u8 slot) effects writes(slot) {
+public u8 AfterRead(ref u8 slot) ~> writes(slot) {
     let writable = ref slot;
     writable = 9u8;
     return slot;

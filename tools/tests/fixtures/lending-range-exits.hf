@@ -4,7 +4,7 @@ module LendingRangeExits;
 public record ByteView<region 'owner>(in<'owner> Span<byte> Bytes);
 
 public Result<ByteView<'owner>, bool> MarkUntilNonZero<region 'owner>(ref<'owner> Span<byte> buf, usize start, bool accept)
-    effects writes(buf)
+    ~> writes(buf)
     requires buf.CanRead && buf.CanWrite && start <= buf.Length
 {
     let len = buf.Length;

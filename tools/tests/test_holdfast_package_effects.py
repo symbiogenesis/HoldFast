@@ -24,13 +24,13 @@ INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
 DIRECT = """module Transfer.API;
 public bool Copy(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     destination = input;
     return true;
 }
-public bool ReadSpan(ref Span<byte> input) effects reads(input) => input.CanRead;
+public bool ReadSpan(ref Span<byte> input) ~> reads(input) => input.CanRead;
 """
 HELPERS = """module Transfer.Helpers;
 internal u32 Inspect(ref u32 value) => value;
@@ -43,21 +43,21 @@ internal bool InspectSpan(ref Span<byte> input) => input.CanRead;
 REFACTORED = """module Transfer.API;
 import Transfer.Helpers as Local;
 public bool Copy(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     let observed = Local.Inspect(ref input);
     Local.Store(ref destination, observed);
     return true;
 }
-public bool ReadSpan(ref Span<byte> input) effects reads(input) => Local.InspectSpan(ref input);
+public bool ReadSpan(ref Span<byte> input) ~> reads(input) => Local.InspectSpan(ref input);
 """
 CLIENT = """module Client;
 import Transfer.API as API;
 public bool Observe(ref u32 input, ref u32 output)
-    effects reads(input), writes(output)
+    ~> reads(input), writes(output)
     => API.Copy(ref input, ref output);
-public bool ObserveSpan(ref Span<byte> input) effects reads(input) => API.ReadSpan(ref input);
+public bool ObserveSpan(ref Span<byte> input) ~> reads(input) => API.ReadSpan(ref input);
 """
 
 
@@ -156,7 +156,7 @@ def _locked_refactor() -> None:
             refactored = output.read_bytes()
             client.write_text("""module Client;
 import Transfer.Helpers as Local;
-public u32 Observe(ref u32 input) effects reads(input) => Local.Inspect(ref input);
+public u32 Observe(ref u32 input) ~> reads(input) => Local.Inspect(ref input);
 """, encoding="utf-8")
             refuse("Client", "cannot access private declaration 'Local.Inspect'")
             batch.verify_all()
@@ -176,24 +176,24 @@ def _locked_named_effects() -> None:
             encoding="utf-8")
         for name, value in (("Left", 1), ("Right", 2)):
             (provider / f"{name}.hf").write_text(
-                f"module Transfer.{name};\npublic u32 Step() effects none => {value}u32;\n", encoding="utf-8")
+                f"module Transfer.{name};\npublic u32 Step() ~> none => {value}u32;\n", encoding="utf-8")
         helpers = provider / "Helpers.hf"
         sources = """module Transfer.Helpers;
 import Transfer.Left as Source;
-internal u32 Leaf() effects calls(Source.Step) => Source.Step();
+internal u32 Leaf() ~> calls(Source.Step) => Source.Step();
 internal u32 Forward() => Leaf();
 """
         helpers.write_text(sources, encoding="utf-8")
         (provider / "module.hf").write_text("""module Transfer.API;
 import Transfer.Left { Step as Allowed };
 import Transfer.Helpers as Helpers;
-public u32 Run() effects calls(Allowed) => Helpers.Forward();
+public u32 Run() ~> calls(Allowed) => Helpers.Forward();
 """, encoding="utf-8")
         client = consumer / "module.hf"
         source = """module Client;
 import Transfer.Left as Chosen;
 import Transfer.API as API;
-public u32 Run() effects calls(Chosen.Step) => API.Run();
+public u32 Run() ~> calls(Chosen.Step) => API.Run();
 """
         client.write_text(source, encoding="utf-8")
         lock = workspace / "lock.json"
@@ -223,12 +223,12 @@ public u32 Run() effects calls(Chosen.Step) => API.Run();
             ensure("needs explicit effects" in missing.exception.message,
                    f"the call missed the closed inference boundary: {missing.exception}")
 
-        initializer = """internal Unit Initialize(out u32 output) effects writes(output) {
+        initializer = """internal Unit Initialize(out u32 output) ~> writes(output) {
     output = 9u32;
     return;
 }
 """
-        call = """public Unit Fill(out u32 output) effects writes(output) {
+        call = """public Unit Fill(out u32 output) ~> writes(output) {
     Helpers.Initialize(out output);
     return;
 }
@@ -237,7 +237,7 @@ public u32 Run() effects calls(Chosen.Step) => API.Run();
         api.write_text(api.read_text(encoding="utf-8") + call, encoding="utf-8")
         helpers.write_text(sources + initializer, encoding="utf-8")
         build()
-        helpers.write_text(sources + initializer.replace("effects writes(output)", "effects none"), encoding="utf-8")
+        helpers.write_text(sources + initializer.replace("~> writes(output)", "~> none"), encoding="utf-8")
         with raises(HoldFastError) as missing_write:
             build()
         ensure("module 'Transfer.Helpers': callable mutates parameter 'output'" in missing_write.exception.message,
@@ -247,15 +247,15 @@ public u32 Run() effects calls(Chosen.Step) => API.Run();
 def _record_method_effect_targets() -> None:
     fields = b"""module FieldEffects;
 public record Runner(Fn(u32 value) -> u32 Apply) {
-    public u32 Run() effects reads(this), calls(Apply) => Apply(0u32);
-    public u32 Forward() effects reads(this), calls(Apply) => this.Run();
+    public u32 Run() ~> reads(this), calls(Apply) => Apply(0u32);
+    public u32 Forward() ~> reads(this), calls(Apply) => this.Run();
 }
 """
     parameters = b"""module ParameterEffects;
 public record Runner(u32 Value) {
-    public u32 Run(u32 seed, Fn(u32 value) -> u32 callback) effects calls(callback) => callback(seed);
+    public u32 Run(u32 seed, Fn(u32 value) -> u32 callback) ~> calls(callback) => callback(seed);
 }
-public u32 Forward(Runner runner, Fn(u32 value) -> u32 action) effects calls(action) => runner.Run(0u32, action);
+public u32 Forward(Runner runner, Fn(u32 value) -> u32 action) ~> calls(action) => runner.Run(0u32, action);
 """
     with parser.cached_build(ROOT) as compiled:
         def check(source: bytes) -> None:
@@ -263,7 +263,7 @@ public u32 Forward(Runner runner, Fn(u32 value) -> u32 action) effects calls(act
 
         check(fields)
         with raises(HoldFastError) as field:
-            check(fields + b"public u32 Invoke(Runner runner) effects none => runner.Run();\n")
+            check(fields + b"public u32 Invoke(Runner runner) ~> none => runner.Run();\n")
         ensure("transitively invokes 'runner.Apply'" in field.exception.message,
                f"a projected callable missed its effect diagnostic: {field.exception}")
 
@@ -276,17 +276,17 @@ public u32 Forward(Runner runner, Fn(u32 value) -> u32 action) effects calls(act
         with raises(HoldFastError) as partial:
             check(parameters + b"""
 public definition Fn(Fn(u32 value) -> u32 callback) -> u32 Partial(Runner runner)
-    effects none => runner.Run(0u32);
+    ~> none => runner.Run(0u32);
 """)
         ensure("partial application" in partial.exception.message,
                f"an unapplied method callback missed the closed signature refusal: {partial.exception}")
 
         factory = b"""module ReturnedEffects;
 public record Runner(Fn(u32 value) -> u32 Callback) {
-    public Fn(u32 value) -> u32 Get() effects reads(this) => Callback;
+    public Fn(u32 value) -> u32 Get() ~> reads(this) => Callback;
 }
 """
-        for effects in (b"", b" effects none"):
+        for effects in (b"", b" ~> none"):
             with raises(HoldFastError) as returned:
                 check(factory + b"private u32 Invoke(Runner runner)" + effects + b" => (runner.Get())(0u32);\n")
             ensure("invocation of a returned callable" in returned.exception.message,
@@ -315,7 +315,7 @@ private byte Forward(ref Counter counter, in byte delta, Fn(byte input) -> byte 
     return counter.Run(0u8, action);
 }
 public byte Use(ref Counter counter, in byte delta, Fn(byte input) -> byte action)
-    effects writes(counter), reads(delta), calls(action)
+    ~> writes(counter), reads(delta), calls(action)
     => Forward(ref counter, in delta, action);
 """
     with TemporaryDirectory() as temporary:
@@ -363,15 +363,15 @@ def _locked_record_receiver_read() -> None:
         client = _write(workspace, "client", "v1", {"provider": "v1"}, "Client") / "module.hf"
         source = """module Provider;
 public record Counter(u32 Value) {
-    public u32 Peek() effects reads(this) => Value;
-    public u32 DefaultValue() effects none => 0u32;
-    public bool Observe() effects reads(this)
+    public u32 Peek() ~> reads(this) => Value;
+    public u32 DefaultValue() ~> none => 0u32;
+    public bool Observe() ~> reads(this)
         ensures result == true
     {
         this.Peek();
         return true;
     }
-    public bool Ignore() effects none {
+    public bool Ignore() ~> none {
         this.DefaultValue();
         return true;
     }
@@ -380,9 +380,9 @@ public record Counter(u32 Value) {
         provider.write_text(source, encoding="utf-8")
         client_source = """module Client;
 import Provider as API;
-public bool Inspect(in API.Counter counter) effects reads(counter) => counter.Observe();
+public bool Inspect(in API.Counter counter) ~> reads(counter) => counter.Observe();
 public record Watcher(API.Counter Counter) {
-    public bool Check() effects reads(this) {
+    public bool Check() ~> reads(this) {
         this.Counter.Observe();
         return true;
     }
@@ -414,7 +414,7 @@ Print Assumptions observed.
             (provider, source, "Observe", "Provider"),
             (client, client_source, "Check", "Client"),
         ):
-            lacking_bound = original.replace(f"{method_name}() effects reads(this)", f"{method_name}() effects none")
+            lacking_bound = original.replace(f"{method_name}() ~> reads(this)", f"{method_name}() ~> none")
             path.write_text(lacking_bound, encoding="utf-8")
             with raises(HoldFastError) as missing_read:
                 build()
@@ -537,7 +537,7 @@ def _forwarded_loan_reads() -> None:
 private Nat Ignore(in Nat a, ref Nat b) => 0;
 private Nat ByValue(Nat value) => 1;
 private Nat Forward(in Nat a, ref Nat b) => Ignore(in a, ref b);
-public Nat Run(in Nat a, ref Nat b) effects none {
+public Nat Run(in Nat a, ref Nat b) ~> none {
     effects (!reads(a, b)) { return Forward(in a, ref b); }
 }
 """
@@ -562,7 +562,7 @@ public record Counter(Nat Value) {
     private Nat Default() => 7;
 }
 private Nat Forward(in Counter counter) => counter.Default();
-public Nat Run(ref Counter counter) effects none {
+public Nat Run(ref Counter counter) ~> none {
     effects (!reads(counter)) {
         counter.Default();
         return Forward(in counter);

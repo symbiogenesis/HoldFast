@@ -442,7 +442,7 @@ def _function_type(parameters: tuple[Parameter, ...], result: Form,
         output = result(fixture)
         effect_nodes: list[Node] = []
         if effects:
-            fixture.write(" effects(")
+            fixture.write(" ~> (")
             effect_nodes = fixture.forms(effects)
             fixture.write(")")
         clauses: list[Node] = []
@@ -6824,7 +6824,7 @@ def _move_arg(value: Form) -> Form:
 def _effects_clause(*items: Form) -> Form:
     def form(fixture: _Fixture) -> Node:
         start = fixture.offset
-        fixture.write("effects ")
+        fixture.write("~> ")
         values = fixture.forms(items)
         return fixture.node("effects", start, values=values)
 

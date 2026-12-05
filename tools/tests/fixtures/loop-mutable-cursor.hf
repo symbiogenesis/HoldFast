@@ -5,7 +5,7 @@ public record InnerBox(byte Leaf, byte Tag);
 public record OuterBox(InnerBox Inner, byte Flag);
 
 public byte WalkMutableCursor(ref OuterBox cur, usize steps, bool stop)
-    effects writes(cur)
+    ~> writes(cur)
 {
     var cursor = ref cur.Inner.Leaf;
     var i = 0usize;
@@ -23,7 +23,7 @@ public byte WalkMutableCursor(ref OuterBox cur, usize steps, bool stop)
 }
 
 public byte WriteAfterWalk(ref OuterBox cur, usize steps, bool stop)
-    effects writes(cur)
+    ~> writes(cur)
 {
     let observed = WalkMutableCursor(ref cur, steps, stop);
     cur.Inner = InnerBox(cur.Inner.Leaf, 72u8);

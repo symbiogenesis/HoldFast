@@ -4,7 +4,7 @@ module LendingFilterReturn;
 public record ByteView<region 'owner>(in<'owner> Span<byte> Bytes);
 
 public Result<ByteView<'owner>, bool> FirstNonZeroAndMark<region 'owner>(ref<'owner> Span<byte> buf)
-    effects writes(buf)
+    ~> writes(buf)
     requires buf.CanRead && buf.CanWrite
 {
     let len = buf.Length;

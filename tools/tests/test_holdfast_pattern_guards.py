@@ -257,7 +257,7 @@ public Nat GuardFacts(Nat ver, Nat expected)
 }
 
 public Unit Adjust(ref Nat total, Nat tag, Nat expected)
-    effects writes(total)
+    ~> writes(total)
     ensures tag == expected ==> total == old(total) + 10
     ensures (tag == expected) == false && tag > 5 ==> total == old(total) + 5
     ensures (tag == expected) == false && (tag > 5) == false ==> total == old(total) + 1
@@ -350,7 +350,7 @@ public lemma MotiveMatchSound()
 def _elaboration_refusals() -> None:
     prefix = """module PinGuardNeg;
 public union Option<T> { Some(T Value); None; }
-public Nat Mutate(ref Nat x) effects writes(x) => x;
+public Nat Mutate(ref Nat x) ~> writes(x) => x;
 """
     cases = (
         ("non-exhaustive-guarded-last",
@@ -390,10 +390,10 @@ public Nat Mutate(ref Nat x) effects writes(x) => x;
          "public Nat F(Unit x) => match (x) { == () => 1 };",
          "type"),
         ("mutating-pin-expression",
-         "public Nat F(Nat x, ref Nat state) effects writes(state) => match (x) { == Mutate(ref state) => 1, _ => 0 };",
+         "public Nat F(Nat x, ref Nat state) ~> writes(state) => match (x) { == Mutate(ref state) => 1, _ => 0 };",
          "unsupported"),
         ("mutating-guard-expression",
-         "public Nat F(Nat x, ref Nat state) effects writes(state) => match (x) { v when Mutate(ref state) == v => 1, _ => 0 };",
+         "public Nat F(Nat x, ref Nat state) ~> writes(state) => match (x) { v when Mutate(ref state) == v => 1, _ => 0 };",
          "unsupported"),
     )
     with parser.cached_build(ROOT) as compiled:

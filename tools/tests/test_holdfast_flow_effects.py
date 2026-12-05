@@ -118,16 +118,16 @@ def _protocol_unit_cases() -> None:
 def _effect_sets_cancellation_and_replay(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = b"""module FlowSetsReplay;
 
-public Nat RawPrint(Nat code) effects none => code;
-public Nat RawNet(Nat code) effects none => code + 1;
+public Nat RawPrint(Nat code) ~> none => code;
+public Nat RawNet(Nat code) ~> none => code + 1;
 
 public Nat SafeLog(Nat code)
-    effects calls(RawPrint)
+    ~> calls(RawPrint)
     ensures result == code
     => RawPrint(code);
 
 public Nat LeakyHelper(Nat code)
-    effects calls(RawPrint)
+    ~> calls(RawPrint)
     => RawPrint(code);
 
 public Nat Untracked(Nat code) => code;
@@ -138,20 +138,20 @@ public effects RiskyIO = PrintEff | NetEff;
 
 private Nat ForwardSafe(Nat code) => SafeLog(code);
 public Nat SafeThroughHelper(Nat code)
-    effects calls(ForwardSafe), !PrintEff
+    ~> calls(ForwardSafe), !PrintEff
     => ForwardSafe(code);
 
 public Nat SafeHandler(Nat x)
-    effects calls(SafeLog), !PrintEff
+    ~> calls(SafeLog), !PrintEff
     ensures result == x
     => SafeLog(x);
 
 public Nat SafeUnionHandler(Nat x)
-    effects calls(SafeLog), !RiskyIO
+    ~> calls(SafeLog), !RiskyIO
     ensures result == x
     => SafeLog(x);
 private Nat CallInside(Nat x) { effects (calls(RawPrint)) { return RawPrint(x); } }
-public Nat CoversCall(Nat x) effects calls(RawPrint) => CallInside(x);
+public Nat CoversCall(Nat x) ~> calls(RawPrint) => CallInside(x);
 """
     with parser.cached_build(ROOT) as compiled:
         formatted = mathematical_authoring.format_syntax(compiled, source)
@@ -169,17 +169,17 @@ public Nat CoversCall(Nat x) effects calls(RawPrint) => CallInside(x);
     _replay_gallina("FlowSetsReplay", res.gallina, consumers, len(exports), batch=batch)
 
     prefix = """module NegSets;
-public Nat RawPrint(Nat x) effects none => x;
-public Nat RawNet(Nat x) effects none => x + 1;
-public Nat SafeLog(Nat x) effects calls(RawPrint) => RawPrint(x);
-public Nat LeakyHelper(Nat x) effects calls(RawPrint) => RawPrint(x);
+public Nat RawPrint(Nat x) ~> none => x;
+public Nat RawNet(Nat x) ~> none => x + 1;
+public Nat SafeLog(Nat x) ~> calls(RawPrint) => RawPrint(x);
+public Nat LeakyHelper(Nat x) ~> calls(RawPrint) => RawPrint(x);
 public Nat Untracked(Nat x) => x;
 public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
 public effects NetEff = calls(RawNet);
 public effects RiskyIO = PrintEff | NetEff;
 private Nat ViaRaw(Nat x) => RawPrint(x);
 private Nat ViaHelper(Nat x) => ViaRaw(x);
-private Nat Invoke(Fn(Nat n) -> Nat action, Nat x) effects calls(action) => action(x);
+private Nat Invoke(Fn(Nat n) -> Nat action, Nat x) ~> calls(action) => action(x);
 private Nat ViaCallback(Nat x) => Invoke(RawPrint, x);
 private Nat ViaWrapper(Nat x) => Invoke(value => RawPrint(value), x);
 private Nat CallInside(Nat x) { effects (calls(RawPrint)) { return RawPrint(x); } }
@@ -189,20 +189,20 @@ private Nat Mixed(bool safe, Nat x) {
 }
 """
     negatives = (
-        ("direct-forbidden", "public Nat Bad(Nat x) effects calls(RawPrint), !PrintEff => RawPrint(x);", "type"),
-        ("direct-forbidden-only", "public Nat Bad(Nat x) effects !PrintEff => RawPrint(x);", "type"),
-        ("transitive-forbidden", "public Nat Bad(Nat x) effects calls(LeakyHelper), !PrintEff => LeakyHelper(x);", "type"),
-        ("union-cancel-isolation", "public Nat Bad(Nat x) effects calls(RawNet), !RiskyIO => RawNet(x);", "type"),
-        ("contradictory-calls", "public Nat Bad(Nat x) effects calls(RawPrint), !calls(RawPrint) => RawPrint(x);", "type"),
-        ("negated-none", "public Nat Bad(Nat x) effects !none => x;", "type"),
-        ("untracked-under-forbid", "public Nat Bad(Nat x) effects calls(Untracked), !PrintEff => Untracked(x);", "type"),
-        ("inferred-helper", "public Nat Bad(Nat x) effects !PrintEff => ViaHelper(x);", "type"),
-        ("inferred-callback", "public Nat Bad(Nat x) effects !PrintEff => ViaCallback(x);", "type"),
-        ("forwarded-forbidden", "public Nat Bad(Nat x) effects !PrintEff => ViaWrapper(x);", "type"),
-        ("local-bound-retained", "public Nat Bad(Nat x) effects none => CallInside(x);", "type"),
+        ("direct-forbidden", "public Nat Bad(Nat x) ~> calls(RawPrint), !PrintEff => RawPrint(x);", "type"),
+        ("direct-forbidden-only", "public Nat Bad(Nat x) ~> !PrintEff => RawPrint(x);", "type"),
+        ("transitive-forbidden", "public Nat Bad(Nat x) ~> calls(LeakyHelper), !PrintEff => LeakyHelper(x);", "type"),
+        ("union-cancel-isolation", "public Nat Bad(Nat x) ~> calls(RawNet), !RiskyIO => RawNet(x);", "type"),
+        ("contradictory-calls", "public Nat Bad(Nat x) ~> calls(RawPrint), !calls(RawPrint) => RawPrint(x);", "type"),
+        ("negated-none", "public Nat Bad(Nat x) ~> !none => x;", "type"),
+        ("untracked-under-forbid", "public Nat Bad(Nat x) ~> calls(Untracked), !PrintEff => Untracked(x);", "type"),
+        ("inferred-helper", "public Nat Bad(Nat x) ~> !PrintEff => ViaHelper(x);", "type"),
+        ("inferred-callback", "public Nat Bad(Nat x) ~> !PrintEff => ViaCallback(x);", "type"),
+        ("forwarded-forbidden", "public Nat Bad(Nat x) ~> !PrintEff => ViaWrapper(x);", "type"),
+        ("local-bound-retained", "public Nat Bad(Nat x) ~> none => CallInside(x);", "type"),
         ("confined-callback", "private Nat Bad(Fn(Nat n) -> Nat cb) { effects (none) { return cb(4); } }", "type"),
-        ("one-uncanceled-path", "public Nat Bad(bool safe, Nat x) effects calls(Mixed), !PrintEff => Mixed(safe, x);", "type"),
-        ("inferred-in-block", "public Nat Bad(Nat x) effects none { effects (!PrintEff) { return ViaHelper(x); } }", "type"),
+        ("one-uncanceled-path", "public Nat Bad(bool safe, Nat x) ~> calls(Mixed), !PrintEff => Mixed(safe, x);", "type"),
+        ("inferred-in-block", "public Nat Bad(Nat x) ~> none { effects (!PrintEff) { return ViaHelper(x); } }", "type"),
     )
     with parser.cached_build(ROOT) as compiled:
         for label, tail, expected_kind in negatives:
@@ -215,12 +215,12 @@ private Nat Mixed(bool safe, Nat x) {
 def _local_effects_blocks_and_replay(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = b"""module FlowBlocksReplay;
 
-public Nat RawPrint(Nat code) effects none => code;
-public Nat SafeLog(Nat code) effects calls(RawPrint) => RawPrint(code);
+public Nat RawPrint(Nat code) ~> none => code;
+public Nat SafeLog(Nat code) ~> calls(RawPrint) => RawPrint(code);
 public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
 
 public Nat PreserveFrame(ref Nat x, Nat delta)
-    effects writes(x), calls(SafeLog)
+    ~> writes(x), calls(SafeLog)
     ensures result == old(x) + delta
 {
     let saved = x;
@@ -233,13 +233,13 @@ public Nat PreserveFrame(ref Nat x, Nat delta)
     return x;
 }
 
-public Unit Replace(ref Nat x, Nat value) effects writes(x), !reads(x) {
+public Unit Replace(ref Nat x, Nat value) ~> writes(x), !reads(x) {
     effects (!reads(x)) { x = value; }
     return;
 }
 
 public Nat ReturningScope(ref Nat x)
-    effects reads(x), !calls(RawPrint)
+    ~> reads(x), !calls(RawPrint)
     ensures result == x + 1
 {
     effects (!writes(x)) {
@@ -263,39 +263,39 @@ public Nat ReturningScope(ref Nat x)
     _replay_gallina("FlowBlocksReplay", res.gallina, consumers, len(exports), batch=batch)
 
     prefix = """module NegBlocks;
-public Nat RawPrint(Nat x) effects none => x;
-public Nat SafeLog(Nat x) effects calls(RawPrint) => RawPrint(x);
+public Nat RawPrint(Nat x) ~> none => x;
+public Nat SafeLog(Nat x) ~> calls(RawPrint) => RawPrint(x);
 public effects PrintEff = calls(RawPrint) canceled by calls(SafeLog);
 """
     negatives = (
         (
             "write-and-restore-in-no-writes",
-            "public Nat Bad(ref Nat x) effects writes(x) { let s = x; effects (!writes(x)) { x = 0; x = s; } return x; }",
+            "public Nat Bad(ref Nat x) ~> writes(x) { let s = x; effects (!writes(x)) { x = 0; x = s; } return x; }",
             "type",
         ),
         (
             "read-in-no-reads",
-            "public Nat Bad(in Nat x) effects reads(x) { var Nat y = 0; effects (!reads(x)) { y = x + 1; } return y; }",
+            "public Nat Bad(in Nat x) ~> reads(x) { var Nat y = 0; effects (!reads(x)) { y = x + 1; } return y; }",
             "type",
         ),
         (
             "forbidden-call-in-block",
-            "public Nat Bad(Nat x) effects calls(RawPrint) { var Nat y = 0; effects (!calls(RawPrint)) { y = RawPrint(x); } return y; }",
+            "public Nat Bad(Nat x) ~> calls(RawPrint) { var Nat y = 0; effects (!calls(RawPrint)) { y = RawPrint(x); } return y; }",
             "type",
         ),
         (
             "compound-assignment-reads-the-old-value",
-            "public Unit Bad(ref Nat x) effects writes(x) { effects (!reads(x)) { x += 1; } return; }",
+            "public Unit Bad(ref Nat x) ~> writes(x) { effects (!reads(x)) { x += 1; } return; }",
             "type",
         ),
         (
             "widen-enclosing-bound",
-            "public Nat Bad(Nat x) effects none { var Nat y = 0; effects (calls(RawPrint)) { y = RawPrint(x); } return y; }",
+            "public Nat Bad(Nat x) ~> none { var Nat y = 0; effects (calls(RawPrint)) { y = RawPrint(x); } return y; }",
             "type",
         ),
         (
             "forbid-write-on-function",
-            "public Nat Bad(ref Nat x) effects !writes(x) { x = x + 1; return x; }",
+            "public Nat Bad(ref Nat x) ~> !writes(x) { x = x + 1; return x; }",
             "type",
         ),
     )
@@ -313,9 +313,9 @@ def _package_policy_and_replay(*, batch: rocq_cache.BatchChecker | None = None) 
         raw_dir = _write(workspace, "rawio", "v1", {}, "Raw.Policy")
         app_dir = _write(workspace, "app", "v1", {"rawio": "v1"}, "App.Main")
         (raw_dir / "module.hf").write_text("""module Raw.Policy;
-public u32 RawWrite(u32 v) effects none => v;
+public u32 RawWrite(u32 v) ~> none => v;
 public u32 SafeWrite(u32 v)
-    effects calls(RawWrite)
+    ~> calls(RawWrite)
     ensures result == v
     => RawWrite(v);
 public effects RawIO = calls(RawWrite) canceled by calls(SafeWrite);
@@ -338,18 +338,18 @@ internal u32 HiddenWrite(u32 v) => IO.RawWrite(v);
         safe_app = """module App.Main;
 import Raw.Policy as IO;
 public u32 Run(u32 v)
-    effects calls(IO.SafeWrite)
+    ~> calls(IO.SafeWrite)
     => IO.SafeWrite(v);
 public record Writer(u32 Value) {
     private u32 Read() => Value;
-    public u32 DefaultValue() effects none => 0u32;
-    public u32 Write(u32 v) effects calls(IO.SafeWrite) => IO.SafeWrite(v);
+    public u32 DefaultValue() ~> none => 0u32;
+    public u32 Write(u32 v) ~> calls(IO.SafeWrite) => IO.SafeWrite(v);
 }
 private record Hidden(u32 Value) {
     private u32 Read() => Value;
-    public u32 Inspect() effects none => 7u32;
+    public u32 Inspect() ~> none => 7u32;
 }
-public Hidden Make() effects none => Hidden(7u32);
+public Hidden Make() ~> none => Hidden(7u32);
 """
         app_file.write_text(safe_app, encoding="utf-8")
         lock, bundle = workspace / "lock.json", workspace / "bundle.json"
@@ -366,7 +366,7 @@ public Hidden Make() effects none => Hidden(7u32);
         client = consumer / "module.hf"
         client_source = b"""module Consumer;
 import App.Main as App;
-public u32 Read() effects none {
+public u32 Read() ~> none {
     let value = App.Make();
     return value.Inspect();
 }
@@ -404,7 +404,7 @@ public u32 Read() effects none {
         # Calling unencapsulated RawWrite violates policy.forbid_effects.
         app_file.write_text("""module App.Main;
 import Raw.Policy as IO;
-public u32 Run(u32 v) effects calls(IO.RawWrite) => IO.RawWrite(v);
+public u32 Run(u32 v) ~> calls(IO.RawWrite) => IO.RawWrite(v);
 """, encoding="utf-8")
         with raises(HoldFastError, msg="policy allowed forbidden RawWrite") as refused:
             lock_and_build()
@@ -423,14 +423,14 @@ public u32 Run(u32 v) => IO.SafeWrite(v);
 
         for candidate, diagnostic in (
             (safe_app.replace("import Raw.Policy as IO;", "import Raw.Policy as IO;\nimport App.Helpers as Helpers;")
-             .replace("effects calls(IO.SafeWrite)\n    => IO.SafeWrite(v);", "effects none\n    => Helpers.HiddenWrite(v);"),
+             .replace("~> calls(IO.SafeWrite)\n    => IO.SafeWrite(v);", "~> none\n    => Helpers.HiddenWrite(v);"),
              "public callable 'Run' transitively invokes 'RawWrite'"),
-            (safe_app.replace("DefaultValue() effects none", "DefaultValue()"),
+            (safe_app.replace("DefaultValue() ~> none", "DefaultValue()"),
              "explicit effects clause on public callable 'Writer.DefaultValue'"),
-            (safe_app.replace("Inspect() effects none", "Inspect()"),
+            (safe_app.replace("Inspect() ~> none", "Inspect()"),
              "explicit effects clause on public callable 'Hidden.Inspect'"),
-            (safe_app.replace("Write(u32 v) effects calls(IO.SafeWrite) => IO.SafeWrite(v)",
-                              "Write(u32 v) effects calls(IO.RawWrite) => IO.RawWrite(v)"),
+            (safe_app.replace("Write(u32 v) ~> calls(IO.SafeWrite) => IO.SafeWrite(v)",
+                              "Write(u32 v) ~> calls(IO.RawWrite) => IO.RawWrite(v)"),
              "public callable 'Writer.Write' transitively invokes 'RawWrite'"),
         ):
             app_file.write_text(candidate, encoding="utf-8")
@@ -454,7 +454,7 @@ public effects RawPrint = calls(Print);
 public Nat Check(Nat value)
     requires value > 0
     ensures result > 0
-    effects !RawPrint
+    ~> !RawPrint
     => value;
 """
     new_src = b"""module Audit;
@@ -462,7 +462,7 @@ public effects RawPrint = calls(Print) canceled by calls(SafeLog);
 public Nat Check(Nat value)
     requires value > 2
     ensures result >= 0
-    effects calls(SafeLog)
+    ~> calls(SafeLog)
     => value;
 """
     with tempfile.TemporaryDirectory() as temporary:

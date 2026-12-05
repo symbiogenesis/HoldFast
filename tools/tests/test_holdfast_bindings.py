@@ -149,12 +149,12 @@ def _assist_dont_coerce_bridges() -> None:
            "null-conditional assist did not offer explicit propagation and local match forms")
     effects_source = b"module M;\npublic Nat ReadCount() { return 0; }\n"
     with_effects = assist_effects_clause(effects_source, 2, 24, ("Write(log)", "Read(counter)", "Read(counter)"))
-    ensure(with_effects == b"module M;\npublic Nat ReadCount() effects(Read(counter), Write(log)) { return 0; }\n",
-           "effects assist did not insert a closed, deduplicated effects(...) clause before the body")
+    ensure(with_effects == b"module M;\npublic Nat ReadCount() ~> Read(counter), Write(log) { return 0; }\n",
+           "effects assist did not insert a closed, deduplicated effect bound before the body")
     arrow_source = b"module M;\npublic Nat ReadCount() => 0;\n"
     ensure(assist_effects_clause(arrow_source, 2, 24, ())
-           == b"module M;\npublic Nat ReadCount() effects() => 0;\n",
-           "effects assist did not support empty effects() before =>")
+           == b"module M;\npublic Nat ReadCount() ~> none => 0;\n",
+           "effects assist did not insert an explicit empty bound before =>")
     ensure(suggest_numeric_conversion("int", "long", "x") == "long.From(x)",
            "infallibly wider signed conversion did not suggest long.From(x)")
     ensure(suggest_numeric_conversion("byte", "uint", "b") == "uint.From(b)",

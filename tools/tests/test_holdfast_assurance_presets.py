@@ -312,10 +312,10 @@ def _presets_safe_contracted_complete_with_replay() -> None:
             {
                 "Core.Math": """module Core.Math;
 public definition u32 Identity(u32 x)
-    effects none
+    ~> none
     ensures result == x
     => x;
-public definition u32 Helper(u32 x) effects none => x;
+public definition u32 Helper(u32 x) ~> none => x;
 """,
             },
         )
@@ -328,14 +328,14 @@ public definition u32 Helper(u32 x) effects none => x;
                 "App": """module App;
 import Core.Math as Core;
 public u32 UseCore(u32 x)
-    effects calls(Core.Identity)
+    ~> calls(Core.Identity)
     ensures result == x
 {
     let r = Core.Identity(x);
     return r;
 }
 public u32 Ordinary(u32 x)
-    effects calls(Core.Helper)
+    ~> calls(Core.Helper)
     => Core.Helper(x);
 """,
             },
@@ -388,11 +388,11 @@ public u32 Ordinary(u32 x)
             {
                 "Core.Math": """module Core.Math;
 public definition u32 Identity(u32 x)
-    effects none
+    ~> none
     ensures result == x
     => x;
 public definition u32 Helper(u32 x)
-    effects none
+    ~> none
     ensures result == x
     => x;
 """,
@@ -407,14 +407,14 @@ public definition u32 Helper(u32 x)
                 "App": """module App;
 import Core.Math as Core;
 public u32 UseCore(u32 x)
-    effects calls(Core.Identity)
+    ~> calls(Core.Identity)
     ensures result == x
 {
     let r = Core.Identity(x);
     return r;
 }
 public u32 Ordinary(u32 x)
-    effects calls(Core.Helper)
+    ~> calls(Core.Helper)
     ensures result == x
 {
     let r = Core.Helper(x);
@@ -443,7 +443,7 @@ definition Nat Private(Nat n)
     requires n >= 4
     => n;
 public definition Nat Identity(Nat n)
-    effects none
+    ~> none
     requires n >= 4
     ensures result == n
     ensures n < 2 ==> result == n
@@ -459,7 +459,7 @@ public definition Nat Identity(Nat n)
         report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, complete, replay=True)
         ensure(report.status == "accepted", f"guard vacuity or a private requirement blocked release: {report.violations}")
 
-        contradictory = source.replace("    effects none\n", "    effects none\n    requires n < 4\n")
+        contradictory = source.replace("    ~> none\n", "    ~> none\n    requires n < 4\n")
         _write_pkg(workspace, "domains", "v2", {}, {"Domains": contradictory})
         _lock_root(workspace, "domains", "v2", lock)
         report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, safe, replay=True)
@@ -495,7 +495,7 @@ def _all_four_statuses_and_evidence_formatting() -> None:
             {
                 "Hal": """module Hal;
 public definition u32 ReadClock(u32 seed)
-    effects none
+    ~> none
     ensures result == seed
     => seed;
 """,
@@ -511,11 +511,11 @@ public definition u32 ReadClock(u32 seed)
                 "Svc": """module Svc;
 import Hal as H;
 public u32 PureId(u32 x)
-    effects none
+    ~> none
     ensures result == x
     => x;
 public Result<u32, bool> ValidatePos(u32 x)
-    effects none
+    ~> none
     ensures match (result) { Ok(v) => v > 0u32, Err(_) => true, }
 {
     if (x > 0u32) {
@@ -524,7 +524,7 @@ public Result<u32, bool> ValidatePos(u32 x)
     return Err(false);
 }
 public u32 SampleClock(u32 x)
-    effects calls(H.ReadClock)
+    ~> calls(H.ReadClock)
     ensures result == x
 {
     let r = H.ReadClock(x);
@@ -628,7 +628,7 @@ public u32 BoundedSum(u32 a, u32 b)
             {
                 "ContractMod": """module ContractMod;
 public definition u32 Id(u32 x)
-    effects none
+    ~> none
     ensures result == x
     => x;
 """,
@@ -653,7 +653,7 @@ public definition u32 Id(u32 x)
             "contractpkg",
             "v1",
             {},
-            {"ContractMod": "module ContractMod;\npublic u32 Id(u32 x) effects none => x;\n"},
+            {"ContractMod": "module ContractMod;\npublic u32 Id(u32 x) ~> none => x;\n"},
         )
         _lock_root(ws, "contractpkg", "v1", lock)
         explicit_safe = assurance_presets.evaluate_package_assurance(
@@ -670,7 +670,7 @@ public definition u32 Id(u32 x)
             {
                 "HoleMod": """module HoleMod;
 public u32 WithHole(u32 x)
-    effects none
+    ~> none
     ensures result == x
     => ?missing;
 """,
@@ -692,7 +692,7 @@ public u32 WithHole(u32 x)
             {
                 "AssertMod": """module AssertMod;
 public u32 BadAssert(u32 x)
-    effects none
+    ~> none
     ensures result != x
 {
     assert x != x;
@@ -715,7 +715,7 @@ public u32 BadAssert(u32 x)
             "safetypkg",
             "v1",
             {},
-            {"Safety": "module Safety;\npublic u8 Add(u8 a, u8 b) effects none => a + b;\n"},
+            {"Safety": "module Safety;\npublic u8 Add(u8 a, u8 b) ~> none => a + b;\n"},
         )
         _lock_root(ws, "safetypkg", "v1", lock)
         rep_safety = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, scratch)
@@ -738,7 +738,7 @@ internal u32 InternalSolver(u32 a, u32 b)
     ensures result <= 20u32
     => a + b;
 public definition u32 Id(u32 x)
-    effects none
+    ~> none
     ensures result == x
     => x;
 """,
@@ -753,7 +753,7 @@ public definition u32 Id(u32 x)
                 "TopAx": """module TopAx;
 import LeafAx as L;
 public u32 Run(u32 x)
-    effects calls(L.Id)
+    ~> calls(L.Id)
     ensures result == x
     => L.Id(x);
 """,
@@ -774,7 +774,7 @@ public u32 Run(u32 x)
             "hiddenpkg",
             "v1",
             {},
-            {"Hidden": "module Hidden;\npublic u32 F(u32 x) effects none ensures result == x => x;\n"},
+            {"Hidden": "module Hidden;\npublic u32 F(u32 x) ~> none ensures result == x => x;\n"},
             extra_inputs={"assumptions.json": hidden_input},
         )
         _lock_root(ws, "hiddenpkg", "v1", lock)
@@ -790,7 +790,7 @@ public u32 Run(u32 x)
             {
                 "OptMod": """module OptMod;
 public u32 Fast(u32 x)
-    effects none
+    ~> none
     ensures result == x
     => x;
 """,
@@ -863,7 +863,7 @@ public u32 Fast(u32 x)
             "optpkg",
             "v1",
             {},
-            {"OptMod": "module OptMod;\npublic u32 Fast(u32 x) effects none => x;\n"},
+            {"OptMod": "module OptMod;\npublic u32 Fast(u32 x) ~> none => x;\n"},
         )
         _lock_root(ws, "optpkg", "v1", lock)
         rep_after = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, safe_pol)
@@ -879,7 +879,7 @@ def _q25bq_invariant_and_evidence_endpoint_refusals() -> None:
         source = """module Handles;
 public record Handle(Nat Id, bool Open) invariant Open;
 
-public Handle OpenHandle(Nat id) effects none => Handle(id, true);
+public Handle OpenHandle(Nat id) ~> none => Handle(id, true);
 """
         _write_pkg(ws, "handles", "v1", {}, {"Handles": source})
         _lock_root(ws, "handles", "v1", lock)
@@ -919,12 +919,12 @@ def _q25bp_mixed_assurance_linking() -> None:
             {
                 "Lib": """module Lib;
 public u32 GuardedCopy(u32 x)
-    effects none
+    ~> none
     requires x > 0u32
     ensures result == x
     => x;
 public Result<u32, bool> ValidateNonZero(u32 x)
-    effects none
+    ~> none
     ensures match (result) { Ok(v) => v > 0u32, Err(_) => true, }
 {
     if (x > 0u32) {
@@ -943,7 +943,7 @@ public Result<u32, bool> ValidateNonZero(u32 x)
             {
                 "Caller": """module Caller;
 import Lib as L;
-public u32 CallValidated(u32 x) effects calls(L.ValidateNonZero, L.GuardedCopy) {
+public u32 CallValidated(u32 x) ~> calls(L.ValidateNonZero, L.GuardedCopy) {
     match (L.ValidateNonZero(x)) {
         Ok(v) => {
             if (v > 0u32) {
@@ -976,7 +976,7 @@ public u32 CallValidated(u32 x) effects calls(L.ValidateNonZero, L.GuardedCopy) 
             "safe-provider",
             "v1",
             {},
-            {"SafeLib": "module SafeLib;\npublic u32 RawStep(u32 x) effects none => x;\n"},
+            {"SafeLib": "module SafeLib;\npublic u32 RawStep(u32 x) ~> none => x;\n"},
             extra_inputs={"assurance.toml": b'preset = "safe"\n'},
         )
         _write_pkg(
@@ -988,7 +988,7 @@ public u32 CallValidated(u32 x) effects calls(L.ValidateNonZero, L.GuardedCopy) 
                 "StrongClient": """module StrongClient;
 import SafeLib as S;
 public u32 Invented(u32 x)
-    effects calls(S.RawStep)
+    ~> calls(S.RawStep)
     ensures result == x
     => S.RawStep(x);
 """,
@@ -1009,7 +1009,7 @@ public u32 Invented(u32 x)
                 "StrongClient": """module StrongClient;
 import SafeLib as S;
 public u32 Forward(u32 x)
-    effects calls(S.RawStep)
+    ~> calls(S.RawStep)
     => S.RawStep(x);
 """,
             },
@@ -1027,7 +1027,7 @@ public u32 Forward(u32 x)
             "ffi",
             "v1",
             {},
-            {"Ffi": "module Ffi;\npublic definition u32 ReadPort(u32 p) effects none ensures result == p => p;\n"},
+            {"Ffi": "module Ffi;\npublic definition u32 ReadPort(u32 p) ~> none ensures result == p => p;\n"},
             extra_inputs={"assumptions.json": foreign_v1},
         )
         _write_pkg(
@@ -1035,14 +1035,14 @@ public u32 Forward(u32 x)
             "mid",
             "v1",
             {"ffi": "v1"},
-            {"Mid": "module Mid;\nimport Ffi as F;\npublic definition u32 Proxy(u32 p) effects calls(F.ReadPort) ensures result == p => F.ReadPort(p);\n"},
+            {"Mid": "module Mid;\nimport Ffi as F;\npublic definition u32 Proxy(u32 p) ~> calls(F.ReadPort) ensures result == p => F.ReadPort(p);\n"},
         )
         _write_pkg(
             ws,
             "top",
             "v1",
             {"mid": "v1"},
-            {"Top": "module Top;\nimport Mid as M;\npublic u32 Entry(u32 p) effects calls(M.Proxy) ensures result == p { let r = M.Proxy(p); return r; }\n"},
+            {"Top": "module Top;\nimport Mid as M;\npublic u32 Entry(u32 p) ~> calls(M.Proxy) ensures result == p { let r = M.Proxy(p); return r; }\n"},
         )
         _lock_root(ws, "top", "v1", lock)
         pol_env = assurance_presets.parse_policy({
@@ -1071,7 +1071,7 @@ public u32 Forward(u32 x)
             "ffi",
             "v1",
             {},
-            {"Ffi": "module Ffi;\npublic definition u32 ReadPort(u32 p) effects none ensures result == p => p;\n"},
+            {"Ffi": "module Ffi;\npublic definition u32 ReadPort(u32 p) ~> none ensures result == p => p;\n"},
             extra_inputs={"assumptions.json": foreign_v2},
         )
         _lock_root(ws, "top", "v1", lock)
@@ -1089,14 +1089,14 @@ def _scoped_assumptions_follow_private_helpers() -> None:
         _write_pkg(
             workspace, "device", "v1", {},
             {"Device": """module Device;
-definition u32 ReadPort(u32 x) effects none => x;
-definition u32 LocalRead(u32 x) effects calls(ReadPort) => ReadPort(x);
+definition u32 ReadPort(u32 x) ~> none => x;
+definition u32 LocalRead(u32 x) ~> calls(ReadPort) => ReadPort(x);
 public definition u32 ReadThrough(u32 x)
-    effects calls(LocalRead)
+    ~> calls(LocalRead)
     ensures result == x
     => LocalRead(x);
-public definition u32 Unrelated(u32 x) effects none ensures result == x => x;
-public definition u32 Shadow(u32 ReadPort) effects none ensures result == ReadPort => ReadPort;
+public definition u32 Unrelated(u32 x) ~> none ensures result == x => x;
+public definition u32 Shadow(u32 ReadPort) ~> none ensures result == ReadPort => ReadPort;
 """},
             extra_inputs={"assumptions.json": json.dumps({"assumptions": [{
                 "name": "DeviceAbi", "provenance": "spec/device-bridge", "declarations": ["Device.ReadPort"],
@@ -1104,7 +1104,7 @@ public definition u32 Shadow(u32 ReadPort) effects none ensures result == ReadPo
         )
         _write_pkg(
             workspace, "pure", "v1", {},
-            {"Pure": "module Pure;\npublic definition u32 ReadPort(u32 x) effects none ensures result == x => x;\n"},
+            {"Pure": "module Pure;\npublic definition u32 ReadPort(u32 x) ~> none ensures result == x => x;\n"},
         )
         _write_pkg(
             workspace, "client", "v1", {"device": "v1", "pure": "v1"},
@@ -1112,10 +1112,10 @@ public definition u32 Shadow(u32 ReadPort) effects none ensures result == ReadPo
 import Device as D;
 import Pure as P;
 public u32 ThroughDevice(u32 x)
-    effects calls(D.ReadThrough)
+    ~> calls(D.ReadThrough)
     ensures result == x
     => D.ReadThrough(x);
-public u32 ThroughPure(u32 x) effects calls(P.ReadPort) ensures result == x => P.ReadPort(x);
+public u32 ThroughPure(u32 x) ~> calls(P.ReadPort) ensures result == x => P.ReadPort(x);
 """},
         )
         lock = workspace / "lock.json"
@@ -1146,12 +1146,12 @@ def _verify_published_proof_inventory() -> None:
     with TemporaryDirectory() as tmp:
         workspace = Path(tmp)
         _write_pkg(workspace, "provider", "v1", {}, {"Library": """module Library;
-public definition u32 Used(u32 x) effects none ensures result == x => x;
-public u32 Unused(u32 x) effects none ensures result == x => x;
+public definition u32 Used(u32 x) ~> none ensures result == x => x;
+public u32 Unused(u32 x) ~> none ensures result == x => x;
 """})
         _write_pkg(workspace, "client", "v1", {"provider": "v1"}, {"Client": """module Client;
 import Library as Lib;
-public u32 Call(u32 x) effects calls(Lib.Used) ensures result == x
+public u32 Call(u32 x) ~> calls(Lib.Used) ensures result == x
 {
     let r = Lib.Used(x);
     return r;

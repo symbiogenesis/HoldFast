@@ -2,7 +2,7 @@
 module BranchViewLastUse;
 
 public byte ObserveAndWrite(ref Span<byte> values, usize i, bool readFirst)
-    effects writes(values)
+    ~> writes(values)
     requires values.CanRead && values.CanWrite
     requires values.Length == 4usize
     requires i < 4usize

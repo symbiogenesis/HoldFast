@@ -49,7 +49,7 @@ def _private_refactor_compatible() -> None:
             """module Transfer.API;
 private record InternalState(u32 Tag, u32 Value);
 public bool Copy(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     let state = InternalState(1u32, input);
@@ -86,7 +86,7 @@ internal Unit Store(ref u32 destination, u32 value) {
             """module Transfer.API;
 import Transfer.Helpers as Local;
 public bool Copy(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     let observed = Local.Inspect(ref input);
@@ -102,7 +102,7 @@ public bool Copy(ref u32 input, ref u32 destination)
         frozen_client = b"""module FrozenClient;
 import Transfer.API as API;
 public bool Observe(ref u32 input, ref u32 output)
-    effects reads(input), writes(output)
+    ~> reads(input), writes(output)
     => API.Copy(ref input, ref output);
 """
         rocq_check = """
@@ -167,11 +167,11 @@ def _locked_client_identity() -> None:
         for workspace, body in ((baseline, "P.Validate()"), (candidate, "false")):
             provider = _write(workspace, "provider", "v1", {}, "Provider")
             (provider / "module.hf").write_text(
-                "module Provider;\npublic bool Validate() effects none => true;\n", encoding="utf-8",
+                "module Provider;\npublic bool Validate() ~> none => true;\n", encoding="utf-8",
             )
             client_path = _write(workspace, "client", "v1", {"provider": "v1"}, "Client") / "module.hf"
             client_path.write_text(
-                f"module Client;\nimport Provider as P;\npublic bool Observe() effects none => {body};\n",
+                f"module Client;\nimport Provider as P;\npublic bool Observe() ~> none => {body};\n",
                 encoding="utf-8",
             )
             _format_and_lock(workspace, "client", "v1", workspace / "lock.json", [client_path])
@@ -424,7 +424,7 @@ def _weakened_ensures_breaks_opaque_client() -> None:
         (b_prov / "module.hf").write_text(
             """module Provider.API;
 public bool Validate(u32 x)
-    effects none
+    ~> none
     ensures result == true
 {
     return true;
@@ -439,7 +439,7 @@ public bool Validate(u32 x)
         (c_prov / "module.hf").write_text(
             """module Provider.API;
 public bool Validate(u32 x)
-    effects none
+    ~> none
     ensures result == true || result == false
 {
     return true;
@@ -452,7 +452,7 @@ public bool Validate(u32 x)
 
         frozen_client = b"""module Client;
 import Provider.API as API;
-public bool Observe(u32 x) effects none => API.Validate(x);
+public bool Observe(u32 x) ~> none => API.Validate(x);
 public theorem ClientGuarantee(u32 x)
     ensures API.Validate(x) == true
     proof
@@ -484,7 +484,7 @@ Print Assumptions client_validates.
 
         unused_caller = b"""module Client;
 import Provider.API as API;
-public bool Observe(u32 x) effects none => API.Validate(x);
+public bool Observe(u32 x) ~> none => API.Validate(x);
 """
         unrelated = package_evidence.compare_locked_packages(
             ROOT, base_dir, b_lock, cand_dir, c_lock, client_source=unused_caller,
@@ -544,7 +544,7 @@ def _validator_bounded_domain_witnesses_and_vacuity() -> None:
             (val / "module.hf").write_text(
                 f"""module Validator;
 public bool CheckPacket(in Span<byte> pkt, ref Span<byte> dst)
-    effects reads(pkt), writes(dst)
+    ~> reads(pkt), writes(dst)
     {req_line}
     requires dst.CanRead && dst.CanWrite && dst.Length >= 8usize && dst.Disjoint(pkt)
     ensures result == true
@@ -695,7 +695,7 @@ def _widened_effects_and_removed_prohibition() -> None:
         (b_pkg / "module.hf").write_text(
             """module Store.API;
 public u32 Update(ref u32 x, in u32 y)
-    effects reads(y), !writes(x)
+    ~> reads(y), !writes(x)
     ensures result == y
 {
     return y;
@@ -710,7 +710,7 @@ public u32 Update(ref u32 x, in u32 y)
         (c_pkg / "module.hf").write_text(
             """module Store.API;
 public u32 Update(ref u32 x, in u32 y)
-    effects reads(y), writes(x)
+    ~> reads(y), writes(x)
     ensures result == y
 {
     x = y;

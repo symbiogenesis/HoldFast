@@ -6,7 +6,7 @@ public record Pair(byte Count, byte Frame);
 public in<'a> byte SelectFirst<region 'a, region 'b>(
     in<'a> byte first, in<'b> byte second, ref Pair state, usize steps, bool early
 )
-    effects reads(first, second), writes(state)
+    ~> reads(first, second), writes(state)
 {
     let _unused = second;
     var i = 0usize;

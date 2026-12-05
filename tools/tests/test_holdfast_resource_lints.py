@@ -73,7 +73,7 @@ def _effect_and_mode_findings() -> None:
         ("HOLDFAST118", source.index(b"none")): "'none' adds nothing to this effect bound",
         ("HOLDFAST119", source.index(b"destination) { return; }")):
             "effect allowance 'writes(destination)' is unused by the checked body",
-        ("HOLDFAST122", source.index(b"input) effects")): "parameter 'input' can use a shared 'in' loan",
+        ("HOLDFAST122", source.index(b"input) ~>")): "parameter 'input' can use a shared 'in' loan",
         ("HOLDFAST122", source.index(b"loan = ref")): "local 'loan' can use a shared 'in' loan",
         ("HOLDFAST123", source.index(b"destination, u32 value")):
             "parameter 'destination' is fully initialized before any use and can use 'out'",

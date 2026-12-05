@@ -183,7 +183,7 @@ def _build_cap_gate_ast(cap_lit: str) -> tuple[bytes, Node]:
     contracts: list[Node] = []
     b.write(" ")
     eff_start = b.offset
-    b.write("effects ")
+    b.write("~> ")
     w_start = b.offset
     w_name = b.name("writes")
     b.write("(")
