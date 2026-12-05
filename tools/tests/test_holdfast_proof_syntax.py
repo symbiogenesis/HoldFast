@@ -80,7 +80,7 @@ def _source_and_semantics() -> None:
                "formatting the new forms was not idempotent")
 
         forged = copy.deepcopy(syntax)
-        bad_tree = cast("Node", forged["ast"])
+        bad_tree = cast("Node", cast("object", forged["ast"]))
         bad_declarations = cast("list[Node]", bad_tree["declarations"])
         bad_proof = cast("Node", bad_declarations[2]["body"])
         bad_proof["kind"] = "witness"
@@ -94,7 +94,7 @@ def _source_and_semantics() -> None:
         )
         ordinary_syntax = parser.parse_source(compiled, ordinary_name, surface=True)
         elaborate.elaborate(ordinary_name, ordinary_syntax)
-        ordinary_tree = cast("Node", copy.deepcopy(ordinary_syntax)["ast"])
+        ordinary_tree = cast("Node", cast("object", copy.deepcopy(ordinary_syntax)["ast"]))
         grouped_proof = cast("Node", cast("list[Node]", ordinary_tree["declarations"])[1]["body"])
         group = cast("Node", grouped_proof["value"])
         call = cast("Node", group["value"])

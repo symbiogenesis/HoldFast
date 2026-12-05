@@ -1298,10 +1298,10 @@ class _SurfaceSyntaxDecoder:
             raise self.error("protocol", "syntax node has no kind", node)
         if kind == "unchanged" and not allow_unchanged:
             raise self.error("protocol", "unchanged must be the complete ensures predicate", node)
-        if allow_unchanged and kind == "call" and isinstance(callee := node.get("callee"), dict):
-            if (callee.get("kind") == "name" and isinstance(name := callee.get("name"), dict)
-                    and name.get("text") == "unchanged"):
-                raise self.error("protocol", "complete unchanged call requires the contextual ensures predicate", node)
+        if (allow_unchanged and kind == "call" and isinstance(callee := node.get("callee"), dict)
+                and callee.get("kind") == "name" and isinstance(name := callee.get("name"), dict)
+                and name.get("text") == "unchanged"):
+            raise self.error("protocol", "complete unchanged call requires the contextual ensures predicate", node)
         if self.synchronous_controls:
             if kind in {"handle", "rehandle", "resume", "dispose", "scope"}:
                 self._token(node, span[0], kind.encode("ascii"))

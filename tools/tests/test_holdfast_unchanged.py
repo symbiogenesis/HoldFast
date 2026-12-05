@@ -33,7 +33,7 @@ def _equivalence(*, batch: rocq_cache.BatchChecker) -> None:
     with parser.cached_build(ROOT) as compiled:
         tree = parser.parse_source(compiled, _SOURCE, surface=True)
         snapshot = copy.deepcopy(tree)
-        raw = cast("Node", tree["ast"])
+        raw = cast("Node", cast("object", tree["ast"]))
         clause = next(node for node in syntax_nodes(raw) if node["kind"] == "unchanged")
         values = cast("list[Node]", clause["values"])
         ensure([_SOURCE[slice(*cast("list[int]", item["span"]))] for item in values]
@@ -51,7 +51,7 @@ def _equivalence(*, batch: rocq_cache.BatchChecker) -> None:
 
         for corrupt in ([], values[::-1], values[:1]):
             bad = copy.deepcopy(tree)
-            bad_clause = next(node for node in syntax_nodes(cast("Node", bad["ast"])) if node["kind"] == "unchanged")
+            bad_clause = next(node for node in syntax_nodes(cast("Node", cast("object", bad["ast"]))) if node["kind"] == "unchanged")
             bad_clause["values"] = corrupt
             with raises(HoldFastError, msg="forged unchanged argument list accepted") as raised:
                 _SurfaceSyntaxDecoder(_SOURCE).decode(bad)

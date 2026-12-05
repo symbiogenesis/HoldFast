@@ -1622,8 +1622,7 @@ class _PatternsMixin:
                 if pattern["kind"] == "or_pattern":
                     if arm.get("guard") is not None:
                         raise self.fail("unsupported", "guarded alternative patterns require once-only guard checking", arm)
-                    for alternative in self.nodes(pattern["patterns"]):
-                        expanded.append({**arm, "pattern": alternative})
+                    expanded.extend({**arm, "pattern": alternative} for alternative in self.nodes(pattern["patterns"]))
                 else:
                     expanded.append(arm)
             cases = expanded
