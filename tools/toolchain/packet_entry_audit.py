@@ -38,6 +38,8 @@ from toolchain.hashing import file_sha256, sha256_bytes
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 PACKET_ENTRY_EXCLUSION_V: Final = TOOLS_DIR / "rocq" / "packet_entry_exclusion.v"
+PACKET_ENTRY_BRIDGE_V: Final = TOOLS_DIR / "rocq" / "packet_entry_bridge.v"
+PACKET_SPAN_LAYOUT_V: Final = TOOLS_DIR / "rocq" / "packet_span_layout.v"
 STB_LOCAL: Final = 0
 FALLBACK_SAIL_SIMULATOR: Final = Path("/root/build/verifiedos-model/c_emulator/sail_riscv_sim")
 FALLBACK_SAIL_PROFILE: Final = Path("/root/build/verifiedos-model/config/verifiedos.json")
@@ -52,6 +54,22 @@ PACKET_ENTRY_EXCLUSION_THEOREMS: Final[tuple[str, ...]] = (
     "guard_refuses_overlapping_arguments",
     "valid_short_or_overlap_reaches_raw",
     "cold_branch_out_of_profile_detected",
+)
+
+PACKET_ENTRY_BRIDGE_THEOREMS: Final[tuple[str, ...]] = (
+    "guard_reach_raw_establishes_entry",
+    "guard_reach_raw_metadata_and_backing",
+    "missing_packet_initialization_not_established",
+    "arena_address_bound_not_established",
+    "valid_short_guard_enters_layout",
+    "guard_without_metadata_does_not_establish_entry",
+)
+
+PACKET_ENTRY_BRIDGE_PREMISES: Final[tuple[str, ...]] = (
+    "decoded_tag_seal_and_permissions",
+    "36_bit_address_bounds",
+    "initialized_descriptor_fields",
+    "represented_destination_and_packet_spans",
 )
 
 SCALAR_ENTRY_ROWS: Final[tuple[dialect.Row, ...]] = (
@@ -766,6 +784,40 @@ def _run_sail_case(
     return records, processes[0]
 
 
+def entry_bridge_proof_audit(root: Path, *, replay_rocq: bool) -> dict[str, object]:
+    """Bind the abstract guard-to-layout proof, independent of machine tools."""
+    units = []
+    for source_path in (PACKET_ENTRY_EXCLUSION_V, PACKET_SPAN_LAYOUT_V, PACKET_ENTRY_BRIDGE_V):
+        path = root / "tools" / "rocq" / source_path.name
+        raw = path.read_bytes()
+        source_text = raw.decode("utf-8")
+        solver_ledger.check_kernel_profile(source_text)
+        if ledger := solver_ledger.ledger(source_text):
+            raise ValueError(f"{path.name} must declare zero axioms, found {ledger}")
+        units.append((path.name, raw))
+    axioms: list[str] = []
+    if replay_rocq:
+        reported_axioms, _, _ = rocq_cache.verify_gallina_units(
+            units,
+            audit_imports=("packet_entry_bridge",),
+            theorem_refs=[f"PacketEntryBridge.{name}" for name in PACKET_ENTRY_BRIDGE_THEOREMS],
+            module_name="PacketEntryBridge",
+            audit_filename="AuditPacketEntryBridge.v",
+            prefix="holdfast-packet-entry-bridge-rocq-",
+        )
+        axioms = list(reported_axioms)
+        if axioms:
+            raise ValueError(f"rocqchk reported axioms in PacketEntryBridge: {axioms}")
+    return {
+        "rocq_verified": replay_rocq,
+        "axioms": axioms,
+        "theorems": list(PACKET_ENTRY_BRIDGE_THEOREMS),
+        "unit_sha256": {name: sha256_bytes(raw) for name, raw in units},
+        "premises": list(PACKET_ENTRY_BRIDGE_PREMISES),
+        "deployed_claims_closed": False,
+    }
+
+
 def audit_packet_entry(
     root: Path,
     *,
@@ -796,6 +848,7 @@ def audit_packet_entry(
             raise ValueError(f"rocqchk reported axioms in PacketEntryExclusion: {axioms}")
         rocq_verified = True
 
+    entry_bridge = entry_bridge_proof_audit(root, replay_rocq=replay_rocq)
     ccomp = first_slice._resolve_ccomp(ccomp_path)
     sail = _resolve_sail(simulator_path, profile_path)
     sail_executed = sail is not None
@@ -911,6 +964,7 @@ def audit_packet_entry(
         "rocq_verified": rocq_verified,
         "axioms": axioms,
         "theorems": list(PACKET_ENTRY_EXCLUSION_THEOREMS),
+        "entry_bridge": entry_bridge,
         "cases": case_reports,
         "raw_entry_exclusion": {
             "guard_binding": "STB_GLOBAL",

@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import tempfile
 from contextlib import redirect_stdout
+from hashlib import sha256
 from pathlib import Path
 from typing import cast
 
@@ -55,6 +56,51 @@ def _rocq_packet_entry_exclusion_case() -> None:
         prefix="holdfast-packet-entry-test-rocq-",
     )
     ensure(axioms == [], f"expected 0 axioms under rocqchk, got {axioms!r}")
+
+
+def _entry_bridge_proof_audit_case() -> None:
+    expected_theorems = [
+        "guard_reach_raw_establishes_entry",
+        "guard_reach_raw_metadata_and_backing",
+        "missing_packet_initialization_not_established",
+        "arena_address_bound_not_established",
+        "valid_short_guard_enters_layout",
+        "guard_without_metadata_does_not_establish_entry",
+    ]
+    expected_units = ("packet_entry_exclusion.v", "packet_span_layout.v", "packet_entry_bridge.v")
+    expected_premises = [
+        "decoded_tag_seal_and_permissions",
+        "36_bit_address_bounds",
+        "initialized_descriptor_fields",
+        "represented_destination_and_packet_spans",
+    ]
+    offline = packet_entry_audit.entry_bridge_proof_audit(ROOT, replay_rocq=False)
+    ensure(offline == {
+        "rocq_verified": False,
+        "axioms": [],
+        "theorems": expected_theorems,
+        "unit_sha256": {name: sha256((TOOLS / "rocq" / name).read_bytes()).hexdigest() for name in expected_units},
+        "premises": expected_premises,
+        "deployed_claims_closed": False,
+    }, f"abstract guard-to-layout inventory changed: {offline!r}")
+    replayed = packet_entry_audit.entry_bridge_proof_audit(ROOT, replay_rocq=True)
+    ensure(replayed == {**offline, "rocq_verified": True}, f"bridge replay mismatch: {replayed!r}")
+    with tempfile.TemporaryDirectory(prefix="holdfast-entry-bridge-test-") as tmp:
+        root = Path(tmp)
+        proof_dir = root / "tools" / "rocq"
+        proof_dir.mkdir(parents=True)
+        for name in expected_units:
+            (proof_dir / name).write_bytes((TOOLS / "rocq" / name).read_bytes())
+        ensure(packet_entry_audit.entry_bridge_proof_audit(root, replay_rocq=False) == offline,
+               "relocated proof closure must bind the same evidence")
+        bridge = proof_dir / "packet_entry_bridge.v"
+        original = bridge.read_bytes()
+        bridge.write_bytes(original + b"\n(* changed bytes *)\n")
+        changed = packet_entry_audit.entry_bridge_proof_audit(root, replay_rocq=False)
+        ensure(changed["unit_sha256"] != offline["unit_sha256"], "changed proof bytes must change identity")
+        bridge.write_bytes(original + b"\nAxiom fake_bridge : False.\n")
+        with raises(ValueError, msg="proof source with an axiom must refuse"):
+            packet_entry_audit.entry_bridge_proof_audit(root, replay_rocq=False)
 
 
 def _adversarial_guard_matrix_and_elf_case() -> None:
@@ -174,6 +220,9 @@ def _end_to_end_audit_with_rocq_and_sail_case() -> None:
     ensure(report["rocq_verified"] is True, "expected rocq_verified=True")
     ensure(report["axioms"] == [], f"expected 0 axioms, got {report['axioms']!r}")
     ensure(report["production_admission"] is False, "expected production_admission=False")
+    bridge = cast("dict[str, object]", report["entry_bridge"])
+    ensure(bridge == packet_entry_audit.entry_bridge_proof_audit(ROOT, replay_rocq=True),
+           "end-to-end entry report must bind the checked abstract bridge")
     ensure(
         tuple(cast("list[str]", report["theorems"])) == packet_entry_audit.PACKET_ENTRY_EXCLUSION_THEOREMS,
         "theorem list mismatch",
@@ -242,6 +291,8 @@ def cases() -> list[Case]:
     return [
         Case("Q25ap/Q25aq Rocq packet_entry_exclusion proofs (0 axioms under rocqchk)",
              _rocq_packet_entry_exclusion_case, lane="toolchain"),
+        Case("Q25ap guard-to-layout Rocq bridge and exact proof closure",
+             _entry_bridge_proof_audit_case, lane="toolchain"),
         Case("Q25ap 10-case protected-entry matrix and ELF guard encoding verification",
              _adversarial_guard_matrix_and_elf_case, lane="any"),
         Case("Q25ap raw-entry .globl export refusal control",
