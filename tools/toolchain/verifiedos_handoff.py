@@ -44,7 +44,10 @@ _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
 _TARGET_TOOLS: Final = ("ccomp", "simulator", "profile")
 _FRONTEND_EXAMPLES: Final = (first_slice.EXAMPLE, "examples/copy_service.hf", "examples/word_count.hf")
 _PACKET_SOURCE_CORE: Final = "tools/toolchain/packet_source_core.py"
-_PACKET_SOURCE_CORE_PROOF: Final = "tools/rocq/packet_authored_core.v"
+_PACKET_COMPOSITION_PROOFS: Final = (
+    first_slice.PACKET_LAYOUT, first_slice.PACKET_SOURCE_PROOF.source,
+    "tools/rocq/packet_authored_core.v", "tools/rocq/packet_elaborated_execution.v",
+)
 _FRONTEND_EQUIVALENCE_PAIRS: Final = ("width_boundaries_and_range", "first_slice_contextual_literals")
 _FRONTEND_PARTIAL_WORD_OPERATORS: Final = ("%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-")
 _FRONTEND_NEGATIVE_CONTROLS: Final = (
@@ -660,6 +663,21 @@ def _recorded_packet_source_core(producers: Mapping[str, Mapping[str, object]]) 
     return None
 
 
+def _check_packet_proof_units(report: Mapping[str, object], source_closure: Mapping[str, str]) -> None:
+    core = cast("Mapping[str, object]", report["core"])
+    package = cast("Mapping[str, object]", core["source_package"])
+    audit = cast("Mapping[str, object]", report["rocq"])
+    expected = {
+        "FirstSlice.v": package.get("elaboration_sha256"),
+        "PacketAuthoredBinding.v": audit.get("binding_sha256"),
+        **{Path(path).name: source_closure.get(path) for path in _PACKET_COMPOSITION_PROOFS},
+    }
+    if any(not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest) for digest in expected.values()):
+        raise ValueError("handoff Q25at packet composition is missing a pinned or generated proof unit")
+    if audit.get("unit_sha256") != expected:
+        raise ValueError("handoff Q25at packet composition proof units differ from the committed or generated sources")
+
+
 def _packet_foundation_live_check() -> dict[str, object]:
     inventory = first_slice.build_foundation_inventory()
     return {
@@ -1202,9 +1220,12 @@ def build_verifiedos_handoff(
         or _compute_source_closure(resolved_root, git_revision) != source_closure
     ):
         raise ValueError("HoldFast source closure changed during handoff checks")
+    source_core = _recorded_packet_source_core(local_producers)
+    if source_core is not None:
+        _check_packet_proof_units(source_core, source_closure)
     if run_live_checks and packet_receipt_path is not None:
         rebound = _bind_packet_replay(
-            resolved_root, packet_receipt_path, source_closure, source_core=_recorded_packet_source_core(local_producers),
+            resolved_root, packet_receipt_path, source_closure, source_core=source_core,
         )
         if rebound != packet_replay:
             raise ValueError("VerifiedOS packet replay changed during live handoff checks")
@@ -1435,10 +1456,8 @@ def _verify_packet_source_core(
         return
     if "packet_source_core" not in live_check:
         raise ValueError("handoff manifest Q25at omits packet source-core coverage")
-    if _PACKET_SOURCE_CORE_PROOF not in source_closure:
-        raise ValueError("handoff manifest Q25at packet source-core proof is unpinned")
-
     expected = _packet_source_core_coverage(packet_source_core.qualify_packet_source_core(root, replay_rocq=False))
+    _check_packet_proof_units(expected, source_closure)
     core = cast("dict[str, object]", expected["core"])
     package = cast("dict[str, object]", core["source_package"])
     if package["source_sha256"] != source_closure.get(first_slice.EXAMPLE):
