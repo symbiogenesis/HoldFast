@@ -383,6 +383,37 @@ public u32 Step(u32 x)
         rec_ledger = _as_dict(recovered["assumption_ledger"], "recovered assumption_ledger")
         ensure(rec_ledger["added_assumptions"] == [], f"recovered ledger still reports assumptions: {rec_ledger}")
 
+        unrelated_export = trusted_source + "\npublic Nat Extra() => 1;\n"
+        changed_step = unrelated_export.replace(
+            "    ensures result < 10u32", "    ensures result < 10u32\n    ensures true", 1,
+        )
+        for source, unchanged_signature in ((unrelated_export, True), (changed_step, False)):
+            dep_source.write_text(source, encoding="utf-8")
+            _format_and_lock(cand_dir, "client", "v1", c_lock, [dep_source])
+            report = package_evidence.compare_locked_packages(
+                ROOT, base_dir, b_lock, cand_dir, c_lock, client_module="Client",
+            )
+            diff = _as_dict(report["contract_diff"], "contract diff")
+            ensure(diff["public_contract_changed"] is True, "the unrelated public addition was not observed")
+            ensure("Dep.Extra" in _as_dict(diff["added_public"], "public additions"), str(diff))
+            ensure(
+                ("Dep.Step" not in _as_dict(diff["changed_public"], "public changes")) is unchanged_signature,
+                str(diff),
+            )
+            ensure(report["verdict"] == "trust-policy-violation" and report["kernel_replayed"] is True, str(report))
+            changed_ledger = _as_dict(report["assumption_ledger"], "assumption ledger")
+            introduced_assumptions = _as_list(changed_ledger["added_assumptions"], "added assumptions")
+            ensure(introduced_assumptions and all(
+                _as_dict(item, "new assumption")["public_declaration"] == "Dep.Step"
+                for item in introduced_assumptions
+            ), str(introduced_assumptions))
+            ensure(changed_ledger["unchanged_signature_trust_expanded"] is unchanged_signature, str(changed_ledger))
+            ensure(
+                ("unchanged-signature-trust-expanded" in _as_list(report["risk_flags"], "risk flags"))
+                is unchanged_signature,
+                str(report["risk_flags"]),
+            )
+
 
 def _weakened_ensures_breaks_opaque_client() -> None:
     with TemporaryDirectory() as tmp:
