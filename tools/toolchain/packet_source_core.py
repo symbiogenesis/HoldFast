@@ -174,6 +174,13 @@ _HELPER_FUNCTIONS: Final[tuple[str, ...]] = (
     "PrepareAndValidatePacket",
 )
 
+_ERASURE_EXPORTS: Final = (
+    "holdfast_d10_WritePacket8", "holdfast_d10_WritePacket8_post_pkt",
+    "holdfast_d46_CopyPacketToDst", "holdfast_d46_CopyPacketToDst_post_dst",
+    "holdfast_d53_ComputePacketChecksum",
+    "holdfast_d54_PrepareAndValidatePacket", "holdfast_d54_PrepareAndValidatePacket_post_dst",
+)
+
 _EXPECTED_GUARD_EXPRESSIONS: Final[dict[str, tuple[str, ...]]] = {
     "ComputePacketChecksum": ("(4UL + i)",),
     "PrepareAndValidatePacket": ("(4UL + payloadLen)",),
@@ -1755,12 +1762,38 @@ def _run_negative_controls(
     return results
 
 
+def _packet_erasure_units(clean: str, instrumented: str) -> list[tuple[str, bytes]]:
+    units = [("HoldFastPrelude.v", rocq_cache.prelude_source())]
+    for filename, elaboration in (("PacketOriginal.v", clean), ("PacketInstrumented.v", instrumented)):
+        shared = rocq_cache.with_shared_prelude(elaboration)
+        if shared is None:
+            raise ValueError("packet erasure comparison requires the exact generated HoldFast prelude")
+        units.append((filename, shared.encode("utf-8")))
+    comparison = [
+        "Require PacketOriginal PacketInstrumented.",
+        "Module Original := PacketOriginal.HoldFast_HoldFast_FirstSlice.",
+        "Module Instrumented := PacketInstrumented.HoldFast_HoldFast_FirstSlice.",
+        *(f"Definition equal_{name} : @Original.{name} = @Instrumented.{name} := eq_refl."
+          for name in _ERASURE_EXPORTS),
+        "Definition swapped_destination_claim : Prop := forall dst pkt,",
+        "  Original.holdfast_d54_PrepareAndValidatePacket_post_dst dst pkt =",
+        "  Instrumented.holdfast_d54_PrepareAndValidatePacket_post_dst pkt dst.",
+        "Fail Definition accept_swapped_destination : swapped_destination_claim := fun dst pkt => eq_refl.",
+    ]
+    units.append(("PacketProofErasure.v", ("\n".join(comparison) + "\n").encode("utf-8")))
+    return units
+
+
 def _verify_pure_inline_proof_neighbor(
     root: Path,
     source_bytes: bytes,
     clean_core: JsonObject,
+    clean_checked: CheckedElaboration,
+    clean_c: str,
+    *,
+    replay_rocq: bool,
 ) -> JsonObject:
-    """Confirm inserting pure inline assert/proof steps preserves runtime projection and C11."""
+    """Check the instrumented source at its executable syntax, C11 and Gallina endpoints."""
     pure_source = source_bytes
     for site, instrumented in (
         (b"    pkt[0] = b0;", b"    pkt[0] = b0;\n    assert pkt[0] == b0;"),
@@ -1775,18 +1808,16 @@ def _verify_pure_inline_proof_neighbor(
             raise ValueError("pure inline proof neighbor requires a unique insertion site")
         pure_source = pure_source.replace(site, instrumented, 1)
     with parser.cached_build(root) as compiled:
-        clean_parsed = parser.parse_source(compiled, source_bytes, surface=True)
         pure_parsed = parser.parse_source(compiled, pure_source, surface=True)
-    clean_checked = first_slice._elaborate_packet(source_bytes, clean_parsed)
     pure_checked = first_slice._elaborate_packet(pure_source, pure_parsed)
-    clean_c, _ = first_slice.lower_to_c(source_bytes, clean_parsed, checked=clean_checked)
-    pure_c, _ = first_slice.lower_to_c(pure_source, pure_parsed, checked=pure_checked)
+    observations: list[JsonObject] = []
+    pure_c, _ = first_slice.lower_to_c(pure_source, pure_parsed, checked=pure_checked, observations=observations)
     clean_norm = clean_c.replace(clean_checked.source_sha256, "<SRC>")
     pure_norm = pure_c.replace(pure_checked.source_sha256, "<SRC>")
     if clean_norm != pure_norm:
         raise ValueError("pure inline assert/proof insertion changed lowered C11")
 
-    pure_core = extract_authored_packet_core(root, pure_source)
+    pure_core = _extract_core_from_artifacts(pure_source, pure_parsed, pure_checked, pure_c, observations)
     if pure_core["erased_runtime_steps"] != clean_core["erased_runtime_steps"]:
         raise ValueError("pure inline assert/proof insertion changed erased runtime steps")
     _match_runtime_projections(
@@ -1797,12 +1828,26 @@ def _verify_pure_inline_proof_neighbor(
     declarations = [name for name in _HELPER_FUNCTIONS if any(proof["declaration"] == name for proof in inline_proofs)]
     if len(inline_proofs) != 6 or tuple(declarations) != _HELPER_FUNCTIONS:
         raise ValueError("expected six extracted inline proof statements across all four packet functions")
+    units = _packet_erasure_units(clean_checked.gallina, pure_checked.gallina)
+    theorems = [f"equal_{name}" for name in _ERASURE_EXPORTS]
+    if replay_rocq:
+        axioms, _, _ = rocq_cache.verify_gallina_units(
+            units, audit_imports=("PacketProofErasure",), theorem_refs=theorems,
+            module_name="PacketProofErasure", prefix="holdfast-packet-proof-erasure-",
+        )
+        if axioms:
+            raise ValueError(f"packet proof erasure equality has unexpected axioms: {axioms}")
     return {
         "inline_proof_count": len(inline_proofs),
         "inline_proof_declarations": declarations,
         "erased_steps_identical": True,
         "normalized_c11_identical": True,
         "runtime_projection_identical": True,
+        "rocq_verified": replay_rocq,
+        "source_package": pure_core["source_package"],
+        "theorems": theorems,
+        "refusal_control": "swapped_destination_arguments",
+        "unit_sha256": {name: sha256_bytes(data) for name, data in units},
     }
 
 
@@ -1823,7 +1868,9 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
         source_bytes, parsed, checked, lowered_c, observations
     )
 
-    pure_neighbor = _verify_pure_inline_proof_neighbor(root, source_bytes, core_report)
+    pure_neighbor = _verify_pure_inline_proof_neighbor(
+        root, source_bytes, core_report, checked, lowered_c, replay_rocq=replay_rocq,
+    )
     negative_controls = _run_negative_controls(
         root, source_bytes, parsed, checked, lowered_c, observations
     )

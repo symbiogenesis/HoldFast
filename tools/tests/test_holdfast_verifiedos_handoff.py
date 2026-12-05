@@ -1051,6 +1051,8 @@ def _frontend_coverage_binding() -> None:
                 "runtime_projection_identical": True,
                 "normalized_c11_identical": True,
                 "erased_steps_identical": True,
+                "unit_sha256": {"PacketProofErasure.v": "d" * 64},
+                "theorems": ["equal_holdfast_d54_PrepareAndValidatePacket_post_dst"],
             },
             "negative_controls": [{"name": "checksum_payload_offset", "refused": True}],
         }
@@ -1059,6 +1061,10 @@ def _frontend_coverage_binding() -> None:
             ensure(path == root, f"packet source core used the wrong checkout: {path}")
             return {
                 **core_report,
+                "pure_inline_proof_neighbor": {
+                    **cast("dict[str, object]", core_report["pure_inline_proof_neighbor"]),
+                    "rocq_verified": replay_rocq,
+                },
                 "rocq": {
                     "rocq_verified": replay_rocq,
                     "axioms": [],
@@ -1147,6 +1153,12 @@ def _frontend_coverage_binding() -> None:
                     "runtime_projection_identical": False,
                 }},
                 {key: value for key, value in bound.items() if key != "pure_inline_proof_neighbor"},
+                *(
+                    {**bound, "pure_inline_proof_neighbor": {
+                        **cast("dict[str, object]", bound["pure_inline_proof_neighbor"]), key: value,
+                    }}
+                    for key, value in (("rocq_verified", False), ("unit_sha256", {}), ("theorems", []))
+                ),
                 {**bound, "core": {key: value for key, value in core.items() if key != "runtime_projection_sha256"}},
                 {**bound, "core": {**core, "proof_erasure_runtime_projection_identical": False}},
                 *(

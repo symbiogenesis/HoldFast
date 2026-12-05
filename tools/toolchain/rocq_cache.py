@@ -395,25 +395,19 @@ def materialize_prelude(directory: Path, *, compiler: Sequence[str] | None = Non
     materialize_units(directory, [(f"{_PRELUDE_UNIT}.v", prelude_source())], compiler=compiler)
 
 
-def use_cached_prelude(
-    gallina: str,
-    directory: Path,
-    *,
-    compiler: Sequence[str] | None = None,
-) -> tuple[str, bool]:
-    """Replace an inline ``_PRELUDE`` in ``gallina`` with a cached ``HoldFastPrelude.vo`` import."""
+def with_shared_prelude(gallina: str) -> str | None:
+    """Replace the exact inline prelude with an import of the same declarations."""
     prelude = elaborate_types._PRELUDE
     idx = gallina.find(prelude)
     if idx == -1:
-        return gallina, False
+        return None
     mod_pos = gallina.rfind("\nModule ", 0, idx)
     if mod_pos != -1:
         insert_at = mod_pos + 1
     elif gallina.startswith("Module "):
         insert_at = 0
     else:
-        return gallina, False
-    materialize_prelude(directory, compiler=compiler)
+        return None
     prefix = (
         gallina[:insert_at]
         + f"Require Import {_PRELUDE_UNIT}.\n"
@@ -421,7 +415,21 @@ def use_cached_prelude(
         + gallina[insert_at:idx]
     )
     suffix = gallina[idx + len(prelude):]
-    return f"{prefix}{_PRELUDE_IMPORTS}{suffix}", True
+    return f"{prefix}{_PRELUDE_IMPORTS}{suffix}"
+
+
+def use_cached_prelude(
+    gallina: str,
+    directory: Path,
+    *,
+    compiler: Sequence[str] | None = None,
+) -> tuple[str, bool]:
+    """Replace an inline prelude with a cached import when present."""
+    shared = with_shared_prelude(gallina)
+    if shared is None:
+        return gallina, False
+    materialize_prelude(directory, compiler=compiler)
+    return shared, True
 
 
 _SCRUBBED_CHECKER_ENV_VARS: frozenset[str] = frozenset({
