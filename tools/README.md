@@ -396,8 +396,8 @@ Run `python tools/run.py holdfast-parser qualify-copy-service` to check the
 HoldFast implementation. The qualifier binds the parsed `HasLiveRequestId`
 scan to the [ring membership theorem](rocq/copy_service_laws.v). For a valid
 ring, the IDs read from occupied metadata slots agree with membership in the
-logical queue. Native controls exercise a duplicate after wire-index wrap
-and reuse of an ID whose bytes remain in a consumed slot. The
+logical queue. Native controls exercise a duplicate after wire-index wrap,
+then restore stale metadata in a consumed slot and check ID reuse. The
 `source_example.live_id_binding` report names the theorems, hashes the
 generated proof and ring laws, and records whether Rocq replay ran.
 [Source](../examples/copy_service.hf) · [Qualifier](toolchain/copy_service_trial.py)

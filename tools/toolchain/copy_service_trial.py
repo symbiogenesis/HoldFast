@@ -52,6 +52,7 @@ COPY_SERVICE_THEOREMS: Final[tuple[str, ...]] = (
     "occupancy_empty_vs_full_distinct",
     "represented_live_id_scan_exact",
     "represented_live_id_scan_membership",
+    "wrapped_live_id_scan_witness",
     "reclaim_refused_while_readers_active",
     "fifo_submit_take_order",
     "staged_snapshot_immune_to_source_mutation",
