@@ -56,5 +56,5 @@ public Nat Leftover(Nat count, Nat size)
     }
 }
 
-/// Division and remainder share multiplication's left-to-right precedence.
+/// Groups as ((count / 3) % 4) * 2 because division, remainder, and multiplication associate to the left.
 public Nat Grouped(Nat count) => count / 3 % 4 * 2;

@@ -70,9 +70,9 @@ public bool CopyValue(ref u32 input, ref u32 destination)
 }
 ```
 
-Public runtime functions publish a bound. A record can supply a shared
-default for its runtime methods, such as `~> reads(this)`. A method's own
-clause takes precedence. Eligible private helpers, private methods, and
+In a release package, every exported runtime function publishes a bound.
+A record can supply a shared default for its runtime methods, such as
+`~> reads(this)`. A method's own clause takes precedence. Eligible private helpers, private methods, and
 `internal` helpers in the same locked package can use inferred footprints.
 
 Calling a callback parameter `visit` contributes `calls(visit)`. A helper
@@ -122,15 +122,16 @@ manifest policy, including `forbid_calls`, `forbid_effects`, and
 
 ## Try the native checker
 
-Start the [local Playground](../tooling/playground.md#scope-and-launch), select
-**Local compiler**, paste either complete module above, and select **Compile**.
-In `CopyValue`, remove `reads(input),` from the bound and compile again. The
-checker reports the uncovered read of `input` through `Inspect`. Browser mode
-supports pure examples. Use the native checker for these runtime effect bounds.
+Start the local Playground and open the URL it prints. The **Local compiler**
+label confirms you are using the native checker. Paste the complete
+`EffectCopy` module above and select **Compile**. Remove `reads(input),` from
+`CopyValue`'s bound and compile again. The checker reports the uncovered read
+of `input` through `Inspect`. [Local Playground setup](../tooling/playground.md#scope-and-launch)
 
-In `UseReviewedStep`, add `RawStep` to the function's `calls(...)` bound and
-replace the call inside the block with `RawStep(code)`. The local prohibition
-still rejects that direct call.
+Load the complete `EffectConfinement` module and compile it. In
+`UseReviewedStep`, change the bound to `~> calls(ReviewedStep, RawStep)` and
+replace `ReviewedStep(code)` inside the block with `RawStep(code)`. The
+`!RawCalls` prohibition still rejects that direct call.
 
 To try the same check from the repository root, save the first module as
 `effect-copy.hf` and run the first command. The second command runs the
