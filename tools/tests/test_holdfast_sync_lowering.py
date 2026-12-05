@@ -13,6 +13,8 @@ from toolchain import (
     elaborate,
     first_slice,
     parser,
+    rocq_cache,
+    solver_ledger,
     sync_lowering,
 )
 from toolchain.ast import HoldFastError
@@ -408,6 +410,61 @@ int main(void) {
     result = sync_lowering.verify_lowered_c(lowered, driver_c)
     expected = "exact 2 1 10 1\noverflow 2 0 7 1\nprior overflow 2 0 7 1\n"
     ensure(result["stdout"] == expected, f"interpolation evaluation mismatch: {result['stdout']!r}")
+
+
+def _text_builder_decimal_bytes() -> None:
+    source = b"""module DecimalBytes;
+
+public TextBuilder<3> Render(byte value, bool prefix)
+{
+    var TextBuilder<3> tb = TextBuilder.Empty();
+    if (prefix) {
+        tb.Write($"!");
+        return tb.Write($"{value:d}");
+    }
+    return tb.Write($"{value}");
+}
+"""
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    driver = r"""
+#include <stdio.h>
+int main(void) {
+    for (unsigned int value = 0; value < 256; ++value) {
+        for (int prefix = 0; prefix <= 1; ++prefix) {
+            struct holdfast_text_builder tb;
+            Render(&tb, (unsigned char)value, prefix);
+            printf("%d %lu %02x%02x%02x\n", tb.fits, tb.written,
+                   (unsigned int)tb.bytes[0], (unsigned int)tb.bytes[1], (unsigned int)tb.bytes[2]);
+        }
+    }
+    return 0;
+}
+"""
+    expected_lines = []
+    proofs = []
+    [render] = [name for name in solver_ledger.math_exports(checked.gallina) if name.endswith("_Render")]
+    module = elaborate.gallina_module_name("DecimalBytes")
+    for value in range(256):
+        for prefixed in (False, True):
+            prefix = b"!" if prefixed else b""
+            data = prefix + str(value).encode("ascii")
+            fits = len(data) <= 3
+            written = data if fits else prefix
+            expected_lines.append(f"{int(fits)} {len(written)} {written.hex():0<6}")
+            if value in (0, 9, 10, 99, 100, 255):
+                seq = "(holdfast_Seq_Empty nat)"
+                for byte in reversed(written):
+                    seq = f"(holdfast_Seq_Cons nat {byte} {seq})"
+                name = f"decimal_{value}_{int(prefixed)}"
+                proofs.append(
+                    f"Example {name} : {module}.{render} (holdfast_mk_int 0 (holdfast_nat_to_bits 8 {value})) "
+                    f"{str(prefixed).lower()} = holdfast_text_builder 3 {str(fits).lower()} {seq} := eq_refl.\n"
+                    f"Print Assumptions {name}.\n"
+                )
+    result = sync_lowering.verify_lowered_c(lowered, driver)
+    ensure(result["stdout"] == "\n".join(expected_lines) + "\n", "lowered decimal bytes or rollback differ")
+    rocq_cache.replay_gallina("ByteDigits", checked.gallina, "".join(proofs), expected_reports=len(proofs))
 
 
 def _text_builder_interpolation_shadowing() -> None:
@@ -873,6 +930,7 @@ def cases() -> list[Case]:
         Case("Q25az proof erasure byte-identity and erased_proof source_map", _proof_erasure_byte_identity_case, lane="toolchain"),
         Case("lowered text interpolation preserves the backing on exhaustion", _text_builder_interpolation_rollback, lane="toolchain"),
         Case("lowered text interpolation evaluates holes on capacity refusal", _text_builder_interpolation_hole_effects, lane="toolchain"),
+        Case("checked and lowered symbolic byte decimals agree on digits and capacity", _text_builder_decimal_bytes, lane="toolchain"),
         Case("lowered interpolation preserves checked bindings around shadowing", _text_builder_interpolation_shadowing, lane="toolchain"),
         Case("Q25az represented WordCount TextBuilder<3> client", _wordcount_client_case, lane="toolchain"),
         Case("Q25az represented Slots<u32, 4> relocation client", _slots_relocation_client_case, lane="toolchain"),

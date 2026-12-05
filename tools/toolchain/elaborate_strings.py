@@ -11,6 +11,7 @@ from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
     _NAT,
+    _U8,
     MAX_STRING_BYTES,
     Node,
     _app,
@@ -27,6 +28,25 @@ if TYPE_CHECKING:
 
 
 class _StringsMixin:
+    def _decimal_byte(self: _Elaborator, byte: _Term) -> _Term:
+        """Build one to three ASCII digits using the represented byte's natural value."""
+        value = self.fresh(_NAT)
+        ten = _term("nat", value=10)
+        hundred = _term("nat", value=100)
+        zero_code = _term("nat", value=48)
+        tens = _apps(_constant("/"), value, ten)
+        ones_digit = _apps(_constant("+"), zero_code, _apps(_constant("%"), value, ten))
+        tens_digit = _apps(_constant("+"), zero_code, _apps(_constant("%"), tens, ten))
+        hundreds_digit = _apps(_constant("+"), zero_code, _apps(_constant("/"), value, hundred))
+
+        one = self._build_seq_term(_NAT, [ones_digit])
+        two = _apps(_constant("Seq_Cons"), _NAT, tens_digit, one)
+        three = _apps(_constant("Seq_Cons"), _NAT, hundreds_digit, two)
+        seq = _app(_constant("Seq"), _NAT)
+        digits = _term("if", seq, _apps(_constant("<"), value, ten), one,
+                       _term("if", seq, _apps(_constant("<"), value, hundred), two, three))
+        return _app(self.wrap("lam", [value], digits), _app(_constant("int_to_nat_u8"), byte))
+
     def _decode_escaped_segment(self: _Elaborator, segment: str, node: Node) -> bytes:
         escapes = {"\\": "\\", '"': '"', "'": "'", "n": "\n", "r": "\r", "t": "\t", "0": "\0"}
         chars: list[str] = []
@@ -274,6 +294,9 @@ class _StringsMixin:
                             raise self.fail("type", f"format specifier '{spec}' requires a non-negative value", hole_ast)
                         fmt = ("0" + spec[1:] + spec[0]) if len(spec) == 2 else spec
                         append_bytes(format(n_val, fmt).encode("ascii"))
+                    elif hole_type == _U8 and spec in {"", "d"}:
+                        count_bytes(1)
+                        chunk_terms.append(self._decimal_byte(hole_binding.term))
                     elif spec.lower() in {"x", "x2", "x4", "x8"} and (hole_int_spec is None or not hole_int_spec.signed):
                         op = "nat_hex_bytes" if hole_int_spec is None else f"int_hex_bytes_{hole_int_spec.name}"
                         minimum = int(spec[1:] or "1")
@@ -282,9 +305,9 @@ class _StringsMixin:
                         count_bytes(minimum)
                         chunk_terms.append(encoded)
                     else:
+                        type_name = hole_int_spec.name if hole_int_spec is not None else "Nat"
                         raise self.fail(
-                            "type",
-                            "symbolic Nat hole requires a fixed-width hex specifier (x2, x4, x8) or concrete value",
+                            "type", f"format '{spec or 'd'}' needs a concrete value for a {type_name} hole",
                             template_arg,
                         )
                 elif hole_type == _BOOL:

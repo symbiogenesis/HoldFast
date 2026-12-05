@@ -406,7 +406,8 @@ yield located refusals.
   variants are available where defined by the primitive. [Primitive semantics](../language/first-release.md#primitive-semantics)
 - Regular and raw UTF-8 literals lower to byte vectors of at most 256 bytes.
   `TextBuilder<capacity>` supports the format specifiers `:x2`,
-  `:x4`, `:x8`, `:d` and `:b`. When used with a byte
+  `:x4`, `:x8`, `:d` and `:b`. A symbolic `byte` or `u8` with the
+  default or `:d` format contributes one to three decimal digits. When used with a byte
   vector, the caller proves `ValidUtf8(bytes.Model)`. Interpolation holes
   evaluate once from left to right under the builder loan before the capacity
   check. Exhaustion sets `Fits` false and preserves prior bytes.
