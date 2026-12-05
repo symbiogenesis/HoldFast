@@ -897,7 +897,8 @@ def _entry_bridge_coverage_binding() -> None:
 
         def audit(path: Path, *, ccomp_path: Path | None, replay_rocq: bool,
                   simulator_path: Path | None, profile_path: Path | None) -> dict[str, object]:
-            ensure(ccomp_path is None, str(ccomp_path))
+            ensure((ccomp_path, simulator_path, profile_path) == (None, None, None),
+                   "the abstract bridge audit received an explicit target tool")
             return {
                 "production_admission": False,
                 "ccomp_used": False,
@@ -981,6 +982,7 @@ def _entry_target_tools() -> None:
 
         def audit(path: Path, *, ccomp_path: Path | None, replay_rocq: bool,
                   simulator_path: Path | None, profile_path: Path | None) -> dict[str, object]:
+            ensure(path == root, "entry audit ran against a different checkout")
             return {
                 "production_admission": False, "raw_entry_exclusion": {"raw_binding": "STB_LOCAL"},
                 "cold_branch_control": {"scanner_refused": True}, "rocq_verified": replay_rocq, "axioms": [],
@@ -1023,6 +1025,7 @@ def _entry_target_tools() -> None:
 
             def precomputed(spec: verifiedos_handoff.ProducerSpec, root: Path, *,
                             ccomp_path: Path | None, replay_rocq: bool) -> dict[str, object]:
+                ensure(root == receipt.parent and not replay_rocq, "wrong precomputed checkout or replay mode")
                 ensure(spec.item == "Q25ap" and ccomp_path == selected["ccomp"], "wrong precomputed check")
                 return cached
 
