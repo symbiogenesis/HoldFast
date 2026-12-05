@@ -20,13 +20,14 @@ before the first metadata read, and returned-view authority.
 1. **While the shared inputs qualify**, prepare the validator-specific core and
    frontend checks ([Q25as](#q25as), [Q25at](#q25at)), review the foreign entry
    contract ([Q25ap](#q25ap)), and replay the packet evidence and frozen
-   copy-service baseline. VerifiedOS independently replayed development pin
-   `94a5d88` for both clients and bound the retained private tag-outcome
-   replay and frozen emitter inputs. Repeat emulator isolation after any input
+   copy-service baseline. VerifiedOS independently replayed both clients at
+   `3969cf3`, checked the portable packet handoff and bound the matching Q35
+   machine inputs. Repeat emulator isolation after any input
    revision. Use `inventory.blocking_dependencies` from the retained
    `holdfast-parser first-slice` result to track missing producers.
    Bind the compiler-backed packet receipt and protected-entry replay to the
    committed pilot revision before handing them to VerifiedOS. [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay)
+   [VerifiedOS replay at `3969cf3`](https://github.com/symbiogenesis/VerifiedOS/blob/7115814cb9c4cc637016c2dba1d18e4ddce967c0/PLAN.md#sequencing) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)
