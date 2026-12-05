@@ -318,7 +318,7 @@ def _rehearse_package_evidence_and_rollback(root: Path, *, replay_rocq: bool) ->
     frozen_client = b"""module FrozenClient;
 import Provider.API as API;
 public bool Observe(ref u32 input, ref u32 output)
-    effects reads(input), writes(output)
+    ~> reads(input), writes(output)
     => API.Copy(ref input, ref output);
 public theorem ClientGuarantee(u32 x)
     ensures API.Validate(x) == true
@@ -334,7 +334,7 @@ Print Assumptions client_validates.
     baseline_src = """module Provider.API;
 private record InternalState(u32 Tag, u32 Value);
 public bool Copy(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     let state = InternalState(1u32, input);
@@ -342,7 +342,7 @@ public bool Copy(ref u32 input, ref u32 destination)
     return true;
 }
 public bool Validate(u32 x)
-    effects none
+    ~> none
     ensures result == true
 {
     return true;
@@ -356,7 +356,7 @@ internal Unit Store(ref u32 destination, u32 value) {
     return;
 }
 internal bool AlwaysOk(u32 x)
-    effects none
+    ~> none
     ensures result == true
 {
     return true;
@@ -365,7 +365,7 @@ internal bool AlwaysOk(u32 x)
     compatible_api_src = """module Provider.API;
 import Provider.Helpers as Local;
 public bool Copy(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     let observed = Local.Inspect(ref input);
@@ -373,7 +373,7 @@ public bool Copy(ref u32 input, ref u32 destination)
     return true;
 }
 public bool Validate(u32 x)
-    effects none
+    ~> none
     ensures result == true
 {
     let _ok = Local.AlwaysOk(x);
@@ -382,14 +382,14 @@ public bool Validate(u32 x)
 """
     breaking_api_src = """module Provider.API;
 public bool Copy(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     destination = input;
     return true;
 }
 public bool Validate(u32 x)
-    effects none
+    ~> none
     ensures result == true || result == false
 {
     return true;

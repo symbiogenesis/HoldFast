@@ -64,7 +64,7 @@ _VIEWS_HF: Final = """module LoanTrial.Views;
 public record ByteView<region 'owner>(in<'owner> Span<byte> Bytes);
 
 public Result<ByteView<'owner>, bool> InspectOrReset<region 'owner>(ref<'owner> Span<byte> values, usize i)
-    effects writes(values)
+    ~> writes(values)
     requires values.CanRead && values.CanWrite
     requires values.Length == 4usize
 {
@@ -79,7 +79,7 @@ public Result<ByteView<'owner>, bool> InspectOrReset<region 'owner>(ref<'owner> 
 public Result<ByteView<'owner>, bool> SelectView<region 'owner>(
     in<'owner> Span<byte> left, in<'owner> Span<byte> right, bool swap
 )
-    effects reads(left, right)
+    ~> reads(left, right)
     requires left.CanRead && right.CanRead
     requires left.Length >= 1usize && right.Length >= 1usize
 {
@@ -112,7 +112,7 @@ import LoanTrial.Views as Views;
 public Result<Views.ByteView<'owner>, bool> ForwardView<region 'owner>(
     in<'owner> Span<byte> primary, in<'owner> Span<byte> backup, bool swap
 )
-    effects reads(primary, backup), calls(Views.SelectView)
+    ~> reads(primary, backup), calls(Views.SelectView)
     requires primary.CanRead && backup.CanRead
     requires primary.Length >= 1usize && backup.Length >= 1usize
 {
@@ -126,7 +126,7 @@ import LoanTrial.Views as Views;
 import LoanTrial.Forward as Forward;
 
 public byte ObserveSwapped<region 'owner>(in<'owner> Span<byte> a, in<'owner> Span<byte> b, bool swap)
-    effects reads(a, b), calls(Forward.ForwardView, Views.ReadViewOrZero)
+    ~> reads(a, b), calls(Forward.ForwardView, Views.ReadViewOrZero)
     requires a.CanRead && b.CanRead
     requires a.Length >= 1usize && b.Length >= 1usize
 {
@@ -138,7 +138,7 @@ public byte ObserveSwapped<region 'owner>(in<'owner> Span<byte> a, in<'owner> Sp
 }
 
 public byte ObserveAliased<region 'owner>(in<'owner> Span<byte> shared, bool swap)
-    effects reads(shared), calls(Forward.ForwardView, Views.ReadViewOrZero)
+    ~> reads(shared), calls(Forward.ForwardView, Views.ReadViewOrZero)
     requires shared.CanRead && shared.Length >= 1usize
 {
     let res = Forward.ForwardView(in shared, in shared, swap);

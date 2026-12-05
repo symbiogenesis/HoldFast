@@ -158,7 +158,7 @@ public const Span<byte> MultiRaw = """
     """;
 public Result<usize, CapacityError> WriteHeader<ghost Nat capacity>(
     ref TextBuilder<capacity> builder, ref Span<byte> scratch, usize id, byte tag)
-    effects writes(builder), writes(scratch)
+    ~> writes(builder), writes(scratch)
 {
     let first = builder.Write($"packet[{id}]={{tag:{tag:x2}}}")?;
     let second = scratch.Write(template: $"id={Identity<usize>(id)}")?;
@@ -207,7 +207,7 @@ public Nat Increment(Nat value,) => value + 1;
 public Nat Checked(Nat value,)
     requires Allowed(value)
     ensures Good(result)
-    effects Inspect(item => item)
+    ~> Inspect(item => item)
     => Increment(value,);
 public Nat Grouped(Nat value)
     requires (let copy = value in Good(copy))
@@ -237,7 +237,7 @@ public Unit StructuralPatterns() {
         (left, right) => left,
         (Some(item)) => item,
     };
-    let Fn() -> usize effects(Choose) score = () => Score();
+    let Fn() -> usize ~> Choose score = () => Score();
 }
 public Unit InvalidMeaning() => move owner;
 """, ("lambda", "lambda_parameter", "expression_body", "generic_parameter",
@@ -248,7 +248,7 @@ module BinderComposition;
 alias Family<T : Type<u>, U, ghost Nat extent, region 'scope, effect E, captures C,
     grade q : NatExact> =
     Fn<region 'call, grade uses : NatExact>(scoped in<'call> T item @ uses) -> Vec<U, extent>
-    captures C effects(E) with { requires Repeatable(C, uses); };
+    captures C ~> E with { requires Repeatable(C, uses); };
 public Unit Bind<T, ghost Nat n, region 'input, captures Env, grade allowance : NatExact>(
     scoped in<'input> Vec<T, n> input, in Fn(T) -> T captures Env mapper) {
     let Vec<T, n> direct @ NatExact(n) = input;
@@ -504,14 +504,14 @@ public type[ResultType(value)] Select(type[InputType()] value) {
     Fixture("alias-and-effect-family-contracts", """// café: aliases and effect families own laws independently of their members.
 module FamilyContracts;
 alias Borrowed<T, region 'r> requires Stable(T) requires Available(T) = ref<'r> T;
-alias Reusable<T, grade q : NatExact> requires Admits(T, q) effects reads(T) =
-    Fn(T value @ q) -> T effects(Read)
+alias Reusable<T, grade q : NatExact> requires Admits(T, q) ~> reads(T) =
+    Fn(T value @ q) -> T ~> Read
         with { requires Open(value); restores Closed(value); };
 alias Plain<T> = T;
 effect Exchange<T, grade q : NatExact>
     requires ExchangeLaw(T, q)
     invariant Closed(this)
-    effects calls(Storage)
+    ~> calls(Storage)
 {
     owned T Replace(owned T replacement @ q) resumes(0..1)
         requires ReplacementReady(replacement)
@@ -604,7 +604,7 @@ public async Unit Invalid(tracked Permit permit, ref Buffer source) {
 module DomainDictionaries;
 domain Product<A : GradeDomain, B : GradeDomain>
     requires Compatible(A, B)
-    effects calls(A.interpret, B.interpret)
+    ~> calls(A.interpret, B.interpret)
 {
     carrier (A.carrier, B.carrier);
     zero (A.zero, B.zero);
@@ -614,7 +614,7 @@ domain Product<A : GradeDomain, B : GradeDomain>
         with { requires CompatibleValues(left, right); } => PairAdd(left, right);
     mul ProductMultiply;
     admits ProductAdmits;
-    interpret Fn((A.carrier, B.carrier) demand) -> Nat effects(Read) => InterpretPair(demand);
+    interpret Fn((A.carrier, B.carrier) demand) -> Nat ~> Read => InterpretPair(demand);
     laws ProductLaws(A.laws, B.laws);
 }
 domain Legacy {
@@ -666,9 +666,9 @@ module GenericCallableAnnotations;
 public Unit Bind<T, grade q : NatExact>() {
     let Box<Fn(Nat n) -> Vec<T, n>> direct @ q = source;
     let Result<owned Box<FnOnce<region 'r>(scoped ref<'r> T item @ q) -> T
-        captures Environment effects(Read)
+        captures Environment ~> Read
         with { requires Valid(item); restores Closed(item); }>, Error> nested = source;
-    let callback = (Box<FnMut(T item) -> Unit effects(Write)
+    let callback = (Box<FnMut(T item) -> Unit ~> Write
         with { restores Closed(item); }> box @ q, Nat index) => box;
     let Box<Fn() -> (Fn(T) -> T)> higher = source;
     let Index<(Fn(Nat sample) -> Nat => sample), (left <==> right)> computed = source;
@@ -712,17 +712,17 @@ interface Kinded<T : Type<u>> {
     type Build : (Fn(Type<u>) -> Type<u>) requires Formed(T);
 }
 union Factories<T> {
-    Bare(Fn() -> T callback) : Fn() -> T effects(Read) requires Available(callback);
-    Grouped : (Fn() -> T effects(Read)) effects writes(Storage);
+    Bare(Fn() -> T callback) : Fn() -> T ~> Read requires Available(callback);
+    Grouped : (Fn() -> T ~> Read) ~> writes(Storage);
 }
 public Unit RequiresType()
-    requires (type (Fn() -> bool effects(Read)))
-    effects writes(Storage);
+    requires (type (Fn() -> bool ~> Read))
+    ~> writes(Storage);
 """, ("generic_parameter", "group_type", "function_type", "constructor", "type_expression", "effects")),
     Fixture("effect-arrow-bounds", """module EffectArrows;
 alias Empty = Fn() -> Nat ~> none;
 alias Multiple = Fn() -> Nat ~> (Read, Write);
-alias Product = Fn() -> Nat effects((Read, Write));
+alias Product = Fn() -> Nat ~> ((Read, Write));
 alias Nested = Pair<Fn() -> Nat ~> Read, Write>;
 public Unit Copy<T>(in T src, ref T dst) requires Ready<T>
     ~> reads(src), writes(dst), !RawIO
@@ -735,7 +735,7 @@ module CallableValues;
 universe u;
 public Unit Use<T : Type<u>, captures C, grade q : NatExact>(in Cell<T> cell) {
     let update = FnMut<region 'r>(scoped ref<'r> T slot @ q) -> Unit
-        captures C effects(Write)
+        captures C ~> Write
         with { requires Valid(slot); restores Closed(final(slot)); }
         => { Mutate(ref slot); return; };
     cell.WithWrite(update);
@@ -806,7 +806,7 @@ public effect Exchange<T, ghost Nat n> {
         requires Available(replacement)
         ensures Returned(result)
         restores Closed(result)
-        effects writes(replacement);
+        ~> writes(replacement);
     ref<'input> T Borrow(ref Buffer<T, n> input) resumes(1)
         requires Nonempty(input) restores Preserved(input, final(result));
     Unit Observe() requires ObserverReady();
@@ -831,7 +831,7 @@ public record BoundedBuffer<T, ghost Nat capacity>
     private Slots<T, capacity> slots;
     public Unit RelocateInto<ghost Nat targetCapacity>(ref BoundedBuffer<T, targetCapacity> destination)
         requires capacity <= targetCapacity && destination.length == 0usize
-        effects writes(this), writes(destination)
+        ~> writes(this), writes(destination)
         ensures destination.length == old(this.length) && this.length == 0usize
     {
         open (ref this, ref destination) lifts InitializedPrefix, VacantSuffix {
@@ -957,12 +957,12 @@ public impl<T, grade q : NatExact> Box<T, q> : IDuplicate
     public (Box<T, q>, Box<T, q>) Split(owned Box<T, q> box)
         ensures SplitLaw(old(box), result);
 }
-private impl (Fn() -> Nat effects(Read)) : ICallable requires Reusable(Read) {}
+private impl (Fn() -> Nat ~> Read) : ICallable requires Reusable(Read) {}
 """, ("impl", "generic_parameter", "type_constraint", "contract", "function", "tuple_type")),
     Fixture("locally-quantified-callable-contracts", """// café: callback and enclosing contracts remain distinct.
 module ScopedCallbacks;
 alias Update<T, captures C> = Fn<region 'loan, grade q : NatExact>(
-    scoped ref<'loan> T value @ q) -> Unit captures C effects(Write)
+    scoped ref<'loan> T value @ q) -> Unit captures C ~> Write
     with { requires Valid(value); restores Valid(final(value)); };
 public Unit Apply<T>(in Fn<region 'local>(scoped ref<'local> T selected) -> Unit
     with { requires CallbackReady(selected); restores CallbackClosed(selected); } callback)
@@ -985,7 +985,7 @@ public async Nat Bad(ref BorrowCell<byte> cell, tracked Permit permit) {
     Fixture("dependent-callable-telescopes", """// café: positions below count original UTF-8 bytes.
 module CallableTypes;
 alias Dependent<captures C, grade q : NatExact> =
-    Fn(Nat n, in Span<byte, n> bytes @ q) -> Vec<byte, n> captures C effects(Read);
+    Fn(Nat n, in Span<byte, n> bytes @ q) -> Vec<byte, n> captures C ~> Read;
 alias Unnamed = Fn(byte) -> byte;
 alias Consuming = FnOnce(owned Buffer storage, tracked Permit permit) -> (owned Buffer, tracked Permit);
 alias Higher = Fn(in Fn(Nat width) -> Vec<byte, width> build, Nat count) -> (Vec<byte, count>, Unit);
@@ -1072,7 +1072,7 @@ public union Initialized<ghost Nat n> {
     Rejected(owned Buffer<byte, n, Empty> buffer, tracked PreparationClosed receipt);
 }
 public Result<ref<'workspace.bytes> byte, Error> Select(ref Workspace workspace)
-    effects writes(workspace.bytes), writes(workspace.audit)
+    ~> writes(workspace.bytes), writes(workspace.audit)
     restores result is Ok(slot) ==> workspace.bytes.Model == old(workspace.bytes.Model).Update(0, final(slot))
 {
     let ref Span<byte> parent = ref workspace.bytes;
@@ -1201,10 +1201,10 @@ public record Log<T, ghost Nat capacity> {
     Fixture("function-types-grades-and-contracts", """module Maps;
 public Result<ref<'table> Value, Error> Find<ghost Nat n, captures C, grade q : NatExact>(
     ref Table<Key, Value, n> table,
-    in Fn(byte) -> byte captures C effects(Choose) transform @ q)
+    in Fn(byte) -> byte captures C ~> Choose transform @ q)
     requires Duplicable(C)
     requires n > 0
-    effects reads(C), writes(table)
+    ~> reads(C), writes(table)
     ensures result is Ok(slot) ==> slot == old(table.Model).Get(0)
     restores result is Ok(slot) ==> table.Model == old(table.Model).Set(0, final(slot));
 public Unit Use(owned Packet packet, tracked Permit permit, scoped ref byte selected);
@@ -1288,7 +1288,7 @@ public effect State<T> {
     T Get();
     Unit Put(T value);
 }
-public Nat Run<effect E>(in Fn() -> Nat effects(E) body) {
+public Nat Run<effect E>(in Fn() -> Nat ~> E body) {
     return body();
 }
 """, ("effect", "generic_parameter", "function_type")),
@@ -1317,7 +1317,7 @@ public usize Pick(in Fn() -> usize body) {
     Fixture("structured-tasks-and-cleanup", """module Tasks;
 public async Delivery<n> Accept<ghost Nat n>(
     owned Packet<n> packet, in Counter counter, tracked Permit<n> allowance)
-    effects reads(packet), calls(Forward, counter.Add)
+    ~> reads(packet), calls(Forward, counter.Add)
 {
     await Forward(in packet);
     let receipt = commit counter.Add(move allowance, packet.Length);
@@ -1538,7 +1538,7 @@ module FlowEffectsSyntax;
 public effects RawPrint = calls(Print);
 public effects RawIO = RawPrint | calls(ReadFile, WriteFile) canceled by calls(SafeLog);
 public Unit Run(ref Nat x)
-    effects !RawIO, !writes(x)
+    ~> !RawIO, !writes(x)
 {
     effects (!writes(x), !calls(RawPrint)) {
         let copy = x;
@@ -1770,7 +1770,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
      + b"Family()" + b")" * 257 + b"] local = value; }", "limit"),
     ("alias-missing-law", b"module M; alias A<T> requires = T;", "syntax"),
     ("alias-law-after-definition", b"module M; alias A = T requires Law(T);", "syntax"),
-    ("alias-missing-effect", b"module M; alias A effects = T;", "syntax"),
+    ("alias-missing-effect", b"module M; alias A ~> = T;", "syntax"),
     ("effect-family-missing-law", b"module M; effect E<T> requires { Nat Get(); }", "syntax"),
     ("effect-family-missing-invariant", b"module M; effect E invariant { Nat Get(); }", "syntax"),
     ("effect-family-law-semicolon", b"module M; effect E requires Ready(); { Nat Get(); }", "syntax"),
@@ -1849,7 +1849,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
      + b"Box<" * 257 + b"T" + b">" * 257 + b">() -> T => value; }", "limit"),
     ("effect-missing-precondition", b"module M; effect E { Nat Get() requires; }", "syntax"),
     ("effect-missing-restoration", b"module M; effect E { Nat Get() resumes(1) restores; }", "syntax"),
-    ("effect-missing-effects", b"module M; effect E { Nat Get() effects; }", "syntax"),
+    ("effect-missing-effects", b"module M; effect E { Nat Get() ~>; }", "syntax"),
     ("effect-missing-contract-terminator", b"module M; effect E { Nat Get() ensures Ready(result) }", "syntax"),
     ("effect-resumes-after-contract", b"module M; effect E { Nat Get() requires Ready() resumes(1); }", "syntax"),
     ("container-missing-law", b"module M; interface Repeatable<T> requires {}", "syntax"),
@@ -1878,7 +1878,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("field-grade-after-initializer", b"module M; record Box { Nat Value = 0 @ q; }", "syntax"),
     ("impl-incomplete-telescope", b"module M; impl<T,,> T : Dup {}", "syntax"),
     ("impl-incomplete-contract", b"module M; impl<T> T : Dup requires {}", "syntax"),
-    ("impl-ungrouped-callable", b"module M; impl Fn() -> Nat effects(Read) : ICallable requires Reusable(Read) {}", "syntax"),
+    ("impl-ungrouped-callable", b"module M; impl Fn() -> Nat ~> Read : ICallable requires Reusable(Read) {}", "syntax"),
     ("callable-incomplete-telescope", b"module M; alias F = Fn<region>() -> Nat;", "syntax"),
     ("callable-incomplete-law-block", b"module M; alias F = Fn() -> Nat with { requires Ready() };", "syntax"),
     ("effect-arrow-empty-declaration", b"module M; Unit F() ~> ;", "syntax"),
@@ -1971,7 +1971,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("let-else-missing-body", b"module M; Unit F() { let Some(x) = source else; }", "syntax"),
     ("property-async-modifier", b"module M; record S { public async usize Length => 0usize; }", "syntax"),
     ("property-const-modifier", b"module M; record S { public const usize Length => 0usize; }", "syntax"),
-    ("property-effects-clause", b"module M; record S { public usize Length effects reads(this) => 0usize; }", "syntax"),
+    ("property-effects-clause", b"module M; record S { public usize Length ~> reads(this) => 0usize; }", "syntax"),
     ("property-missing-body", b"module M; record S { public usize Length => ; }", "syntax"),
     ("named-invariant-missing-name", b"module M; record S invariant : Valid(this) {}", "syntax"),
     ("named-invariant-missing-value", b"module M; record S invariant Clause: {}", "syntax"),
@@ -3036,7 +3036,7 @@ def _family_contract_roles(source: bytes, result: dict[str, Json]) -> None:
     clauses = [_object(value, "alias contract") for value in _sequence(reusable.get("contracts"), "alias contracts")]
     if [clause.get("role", clause.get("kind")) for clause in clauses] != ["requires", "effects"]:
         raise ValueError("surface alias lost its generic law or declaration effect")
-    _exact_span(source, clauses[1], b"effects reads(T)")
+    _exact_span(source, clauses[1], b"~> reads(T)")
     callable_type = _object(reusable.get("type"), "constrained callable alias")
     if callable_type.get("kind") != "function_type" or _texts(callable_type.get("effects")) != ["Read"]:
         raise ValueError("surface alias absorbed its callable's effect bound")
@@ -3050,7 +3050,7 @@ def _family_contract_roles(source: bytes, result: dict[str, Json]) -> None:
                for value in _sequence(effect.get("contracts"), "effect family contracts")]
     if [clause.get("role", clause.get("kind")) for clause in clauses] != ["requires", "invariant", "effects"]:
         raise ValueError("surface effect family laws leaked into operation contracts")
-    for clause, spelling in zip(clauses, (b"requires ExchangeLaw(T, q)", b"invariant Closed(this)", b"effects calls(Storage)"), strict=True):
+    for clause, spelling in zip(clauses, (b"requires ExchangeLaw(T, q)", b"invariant Closed(this)", b"~> calls(Storage)"), strict=True):
         _exact_span(source, clause, spelling)
     replacement = _named(effect, "effect_operation", "Replace")
     _contract_roles(replacement, ["requires", "ensures", "restores"])
@@ -3227,7 +3227,7 @@ def _domain_dictionary_roles(source: bytes, result: dict[str, Json]) -> None:
     if [value.get("kind") for value in contracts] != ["contract", "effects"] or contracts[0].get("role") != "requires":
         raise ValueError("surface domain law/effect ownership differs")
     _exact_span(source, contracts[0], b"requires Compatible(A, B)")
-    _exact_span(source, contracts[1], b"effects calls(A.interpret, B.interpret)")
+    _exact_span(source, contracts[1], b"~> calls(A.interpret, B.interpret)")
     entries: dict[str, dict[str, Json]] = {}
     for value in _sequence(product.get("entries"), "domain entries"):
         entry = _object(value, "domain entry")
@@ -3480,7 +3480,7 @@ def _callable_kind_effect_roles(source: bytes, result: dict[str, Json]) -> None:
     if (precondition.get("role") != "requires" or expression.get("kind") != "type_expression"
             or effects.get("kind") != "effects" or _texts(effects) != ["writes", "Storage"]):
         raise ValueError("surface type expression confused callable and declaration effects")
-    _exact_span(source, precondition, b"requires (type (Fn() -> bool effects(Read)))")
+    _exact_span(source, precondition, b"requires (type (Fn() -> bool ~> Read))")
     grouped_type = _object(expression.get("type"), "precondition's grouped callable")
     if _texts(_object(grouped_type.get("type"), "precondition signature").get("effects")) != ["Read"]:
         raise ValueError("surface precondition lost the injected callable's own effects")
@@ -3699,7 +3699,7 @@ def _effect_resource_roles(source: bytes, result: dict[str, Json]) -> None:
             for value in contracts] != ["requires", "ensures", "restores", "effects"]:
         raise ValueError("surface effect resource contracts lost their ordered roles")
     for clause, spelling in zip(contracts, (b"requires Available(replacement)", b"ensures Returned(result)",
-                                            b"restores Closed(result)", b"effects writes(replacement)"), strict=True):
+                                            b"restores Closed(result)", b"~> writes(replacement)"), strict=True):
         _exact_span(source, _object(clause, "effect contract"), spelling)
     observer = _named(effect, "effect_operation", "Observe")
     if observer.get("resumes") is not None or _texts(observer.get("contracts")) != ["ObserverReady"]:

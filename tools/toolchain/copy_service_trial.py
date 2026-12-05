@@ -84,7 +84,7 @@ PENDING_EXTERNAL_PRODUCERS: Final[dict[str, str]] = {
 }
 
 _ANNOTATION_RE: Final = re.compile(
-    r"\b(?:requires|ensures|effects|invariant|assert|proof|theorem|lemma)\b"
+    r"\b(?:requires|ensures|effects|invariant|assert|proof|theorem|lemma)\b|~>"
 )
 
 _EXPECTED_FAULT_EXITS: Final[dict[str, int]] = {
@@ -1122,7 +1122,7 @@ def _baseline_limits_hf(*, faulty_dep: bool = False) -> str:
     return f"""module CopyService.Limits;
 
 public u32 PayloadLimitForOp(u32 op)
-    effects none
+    ~> none
     ensures result <= 4096u32
 {{
     if (op == 0u32 || op == 1u32) {{
@@ -1135,7 +1135,7 @@ public u32 PayloadLimitForOp(u32 op)
 }}
 
 public u32 BoundedStep(u32 x)
-    effects none
+    ~> none
     requires x < 10u32
     ensures result < 10u32
 {{
@@ -1151,7 +1151,7 @@ import CopyService.Limits as Limits;
 private record InternalQueue(u32 Generation, u32 Produced, u32 Consumed);
 
 public u32 PayloadLimit(u32 op)
-    effects none
+    ~> none
     ensures result <= 4096u32
 {
     let lim = Limits.PayloadLimitForOp(op);
@@ -1162,7 +1162,7 @@ public u32 PayloadLimit(u32 op)
 }
 
 public u32 CheckLimitStep(u32 x)
-    effects none
+    ~> none
     requires x < 10u32
     ensures result < 10u32
 {
@@ -1174,7 +1174,7 @@ public u32 CheckLimitStep(u32 x)
 }
 
 public u32 StagePrefixWord(u32 op, u32 len, u32 srcWord)
-    effects none
+    ~> none
     requires op == 3u32 && len <= 64u32
     ensures result == srcWord
 {
@@ -1187,7 +1187,7 @@ public bool StageCopyByte(
     u32 len,
     in Span<byte> src,
     ref Span<byte> dst)
-    effects reads(src), writes(dst)
+    ~> reads(src), writes(dst)
     requires op == 3u32 && len <= 64u32
     requires src.CanRead && dst.CanRead && dst.CanWrite && dst.Disjoint(src)
     requires src.Length >= 1usize && dst.Length >= 2usize
@@ -1206,7 +1206,7 @@ def _refactored_slot_table_hf() -> str:
 internal record InternalSlotRow(u32 SlotIdx, u32 RequestId, u32 Length);
 
 internal u32 WrapSlot(u32 wireIdx)
-    effects none
+    ~> none
     ensures result < 64u32
 {
     let raw = wireIdx & 63u32;
@@ -1231,7 +1231,7 @@ import CopyService.Limits as Limits;
 import CopyService.SlotTable as SlotTbl;
 
 public u32 PayloadLimit(u32 op)
-    effects none
+    ~> none
     ensures result <= 4096u32
 {
     let lim = Limits.PayloadLimitForOp(op);
@@ -1242,7 +1242,7 @@ public u32 PayloadLimit(u32 op)
 }
 
 public u32 CheckLimitStep(u32 x)
-    effects none
+    ~> none
     requires x < 10u32
     ensures result < 10u32
 {
@@ -1254,7 +1254,7 @@ public u32 CheckLimitStep(u32 x)
 }
 
 public u32 StagePrefixWord(u32 op, u32 len, u32 srcWord)
-    effects none
+    ~> none
     requires op == 3u32 && len <= 64u32
     ensures result == srcWord
 {
@@ -1270,7 +1270,7 @@ public bool StageCopyByte(
     u32 len,
     in Span<byte> src,
     ref Span<byte> dst)
-    effects reads(src), writes(dst)
+    ~> reads(src), writes(dst)
     requires op == 3u32 && len <= 64u32
     requires src.CanRead && dst.CanRead && dst.CanWrite && dst.Disjoint(src)
     requires src.Length >= 1usize && dst.Length >= 2usize
@@ -1288,7 +1288,7 @@ def _weakened_service_hf() -> str:
 import CopyService.Limits as Limits;
 
 public u32 PayloadLimit(u32 op)
-    effects none
+    ~> none
     ensures result <= 4096u32
 {
     let lim = Limits.PayloadLimitForOp(op);
@@ -1299,7 +1299,7 @@ public u32 PayloadLimit(u32 op)
 }
 
 public u32 CheckLimitStep(u32 x)
-    effects none
+    ~> none
     requires x < 10u32
     ensures result < 10u32
 {
@@ -1311,7 +1311,7 @@ public u32 CheckLimitStep(u32 x)
 }
 
 public u32 StagePrefixWord(u32 op, u32 len, u32 srcWord)
-    effects none
+    ~> none
     requires op == 3u32 && len <= 64u32
     ensures result == result
 {
@@ -1323,7 +1323,7 @@ public bool StageCopyByte(
     u32 len,
     in Span<byte> src,
     ref Span<byte> dst)
-    effects reads(src), writes(dst)
+    ~> reads(src), writes(dst)
     requires op == 3u32 && len <= 64u32
     requires src.CanRead && dst.CanRead && dst.CanWrite && dst.Disjoint(src)
     requires src.Length >= 1usize && dst.Length >= 2usize
@@ -1340,7 +1340,7 @@ def _tightened_service_hf() -> str:
 import CopyService.Limits as Limits;
 
 public u32 PayloadLimit(u32 op)
-    effects none
+    ~> none
     ensures result <= 4096u32
 {
     let lim = Limits.PayloadLimitForOp(op);
@@ -1351,7 +1351,7 @@ public u32 PayloadLimit(u32 op)
 }
 
 public u32 CheckLimitStep(u32 x)
-    effects none
+    ~> none
     requires x < 10u32
     ensures result < 10u32
 {
@@ -1363,7 +1363,7 @@ public u32 CheckLimitStep(u32 x)
 }
 
 public u32 StagePrefixWord(u32 op, u32 len, u32 srcWord)
-    effects none
+    ~> none
     requires op == 3u32 && len <= 63u32
     ensures result == srcWord
 {
@@ -1375,7 +1375,7 @@ public bool StageCopyByte(
     u32 len,
     in Span<byte> src,
     ref Span<byte> dst)
-    effects reads(src), writes(dst)
+    ~> reads(src), writes(dst)
     requires op == 3u32 && len <= 63u32
     requires src.CanRead && dst.CanRead && dst.CanWrite && dst.Disjoint(src)
     requires src.Length >= 1usize && dst.Length >= 2usize
@@ -1393,7 +1393,7 @@ def run_package_evolution_protocol(root: Path, *, replay_rocq: bool = True) -> d
 import CopyService.API as Svc;
 
 public u32 ObserveStageWord(u32 word)
-    effects none
+    ~> none
     ensures result == word
 {
     return Svc.StagePrefixWord(3u32, 64u32, word);
@@ -1407,7 +1407,7 @@ public theorem ClientPreservesSnapshot(u32 word)
     }
 
 public u32 ForwardStep(u32 x)
-    effects none
+    ~> none
     requires x < 10u32
     ensures result < 10u32
 {
@@ -1432,7 +1432,7 @@ Print Assumptions frozen_client_preserves_prefix.
     overlapping_probe_src = b"""module OverlappingProbe;
 import CopyService.API as Svc;
 public bool BadOverlap()
-    effects none
+    ~> none
 {
     var arena = Span.AllocZeroed(0x1000usize, 8usize);
     let src = arena.Slice(0usize, 2usize);
@@ -1479,7 +1479,7 @@ public bool BadOverlap()
                 """module CopyService.Client;
 import CopyService.API as Svc;
 public u32 UseStep(u32 x)
-    effects none
+    ~> none
     requires x < 10u32
     ensures result < 10u32
 {
@@ -1491,7 +1491,7 @@ public u32 UseStep(u32 x)
 }
 
 public u32 ObserveStageWord(u32 word)
-    effects none
+    ~> none
     => Svc.StagePrefixWord(3u32, 63u32, word);
 """,
                 encoding="utf-8",

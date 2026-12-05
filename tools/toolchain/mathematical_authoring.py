@@ -141,7 +141,7 @@ class Document:
                     breaks = 1
                 if roles.get(token.start) == "contract":
                     indent += 1
-                if value == b"~>" and (row := effect_rows.get(token.start)) is not None:
+                if (row := effect_rows.get(token.start)) is not None:
                     effect_end = _end(row)
                     expr_end = expression_ends.get(token.start)
                     column = len(result[result.rfind(b"\n") + 1:].decode("utf-8"))
@@ -155,7 +155,7 @@ class Document:
                 elif token.start < effect_end:
                     indent = depth + 2
                 callable_entries = callable_rows.get(token.start)
-                if callable_entries is not None and self._follows_effect_arrow(index):
+                if callable_entries is not None:
                     column = len(result[result.rfind(b"\n") + 1:].decode("utf-8"))
                     if not self._fits_on_line(index, _end(callable_entries[-1]), column + 1, roles):
                         continuations.update((_start(entry), 1) for entry in callable_entries[1:])
@@ -177,15 +177,6 @@ class Document:
                 depth += 1
         result.extend(b"\n")
         return bytes(result)
-
-    def _follows_effect_arrow(self, index: int) -> bool:
-        for value in (b"(", b"~>"):
-            index -= 1
-            while index >= 0 and self.layout_tokens[index].is_comment:
-                index -= 1
-            if index < 0 or self.layout_tokens[index].spelling != value:
-                return False
-        return True
 
     def _fits_on_line(self, index: int, end: int, width: int, roles: dict[int, str]) -> bool:
         previous = None

@@ -61,7 +61,7 @@ public Result<ByteView<'owner>, bool> FilterRangeWithOut<region 'owner>(
     bool accept,
     out usize selectedIndex
 )
-    effects writes(buf, selectedIndex)
+    ~> writes(buf, selectedIndex)
     requires buf.CanRead && buf.CanWrite && start <= buf.Length
     ensures buf.CanRead && buf.CanWrite && buf.Length == old(buf.Length)
 {
@@ -96,7 +96,7 @@ public byte ReuseAfterFilter(
     usize start,
     out usize selectedIndex
 )
-    effects writes(buf, selectedIndex)
+    ~> writes(buf, selectedIndex)
     requires buf.CanRead && buf.CanWrite && buf.Length >= 1usize && start <= buf.Length
 {
     let outcome = FilterRangeWithOut(ref buf, start, true, out selectedIndex);
@@ -115,7 +115,7 @@ public byte ReuseAfterFilter(
 }
 
 public byte WalkMutableCursor(ref OuterBox cur, usize steps, bool stop)
-    effects writes(cur)
+    ~> writes(cur)
 {
     var cursor = ref cur.Inner.Leaf;
     var i = 0usize;
@@ -133,7 +133,7 @@ public byte WalkMutableCursor(ref OuterBox cur, usize steps, bool stop)
 }
 
 public byte WriteAfterWalk(ref OuterBox cur, usize steps, bool stop)
-    effects writes(cur)
+    ~> writes(cur)
 {
     let observed = WalkMutableCursor(ref cur, steps, stop);
     cur.Inner = InnerBox(cur.Inner.Leaf, 72u8);
@@ -147,7 +147,7 @@ public in<'a> byte SelectFirstShared<region 'a, region 'b>(
     usize steps,
     bool early
 )
-    effects reads(first, second), writes(state)
+    ~> reads(first, second), writes(state)
 {
     let _unused = second;
     var i = 0usize;

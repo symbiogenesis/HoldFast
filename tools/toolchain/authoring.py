@@ -381,7 +381,7 @@ def assist_null_conditional(receiver: str, member: str) -> tuple[str, str]:
 
 
 def assist_effects_clause(source: bytes, line: int, column: int, effects: tuple[str, ...]) -> bytes:
-    """Insert an explicit closed effects(...) clause at a checked signature boundary."""
+    """Insert an explicit effect bound at a checked signature boundary."""
     cleaned: list[str] = []
     for eff in effects:
         item = eff.strip()
@@ -394,8 +394,8 @@ def assist_effects_clause(source: bytes, line: int, column: int, effects: tuple[
         offset = snapshot.position_byte_offset(position["line"], position["character"])
     except ValueError as error:
         raise syntax.HoldFastError("lint-preview", line, column, "effects insertion site is outside source") from error
-    ordered = tuple(sorted(set(cleaned)))
-    clause = f"effects({', '.join(ordered)}) ".encode("ascii")
+    bound = ", ".join(sorted(set(cleaned))) or "none"
+    clause = f"~> {bound} ".encode("ascii")
     return source[:offset] + clause + source[offset:]
 
 

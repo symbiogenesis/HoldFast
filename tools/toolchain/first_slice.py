@@ -383,7 +383,7 @@ public definition Span<byte> BadRestores(/*error*/ref Span<byte> dst)
         "restore-then-return-view",
         """module HoldFast.FirstSlice.NegRestoreThenReturnView;
 public Span<byte> BadReturnRestoredView(ref Span<byte> dst)
-    effects writes(dst)
+    ~> writes(dst)
     requires dst.CanRead && dst.CanWrite && dst.Length >= 8usize
 {
     let roView = dst.Slice(0usize, 4usize).ReadOnly();
@@ -409,7 +409,7 @@ public Span<byte> BadFabricate(usize addr)
         "missing-write-effect",
         """module HoldFast.FirstSlice.NegMissingWriteEffect;
 public Unit BadWriteEffect(ref Span<byte> dst, in Span<byte> pkt)
-    /*error*/effects reads(dst), reads(pkt)
+    /*error*/~> reads(dst), reads(pkt)
     requires dst.CanRead && dst.CanWrite && dst.Length >= 1usize
 {
     dst[0usize] = 0x00u8;
@@ -1250,7 +1250,7 @@ def _capacity_fixture(capacity_literal: str) -> bytes:
     text = f"""module HoldFast.FirstSlice.CapGate;
 
 public Span<byte> PrepareSliceHeader(ref Span<byte> dst)
-    effects writes(dst)
+    ~> writes(dst)
     requires dst.CanRead
     requires dst.CanWrite
     requires dst.Length >= 8usize
