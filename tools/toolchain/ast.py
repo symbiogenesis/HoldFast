@@ -45,13 +45,13 @@ _BLOCK_COMMENT_DELIMITER = re.compile(rb"/\*|\*/")
 
 
 def unsupported_message(spelling: str) -> str:
-    """Explain requested ownership modes without claiming to check their laws."""
+    """Explain why the pure prototype rejects a wider-surface keyword."""
     mode = {"in": "a shared read loan", "ref": "an initialized exclusive loan",
             "out": "an exclusive initialization loan", "owned": "consuming ownership",
             "move": "an explicit ownership transfer"}.get(spelling)
     if spelling == "var":
-        return ("'var' declares a mutable binding; let and unmarked type-first bindings are immutable. "
-                "Local reassignment requires the wider HoldFast surface; the pure prototype does not support mutation")
+        return ("'var' declares a mutable binding and requires the wider HoldFast surface. "
+                "Use 'let' for an immutable local in the pure prototype")
     if mode is None:
         return f"'{spelling}' is outside the pure prototype"
     return (f"'{spelling}' requests {mode}; the pure Nat/bool prototype cannot check "

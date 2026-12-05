@@ -58,7 +58,7 @@ let pure_unsupported word =
     | "move" -> Some "an explicit ownership transfer" | _ -> None
   in
   match word, mode with
-  | "var", _ -> "'var' declares a mutable binding; let and unmarked type-first bindings are immutable. Local reassignment requires the wider HoldFast surface; the pure prototype does not support mutation"
+  | "var", _ -> "'var' declares a mutable binding and requires the wider HoldFast surface. Use 'let' for an immutable local in the pure prototype"
   | _, Some requested -> "'" ^ word ^ "' requests " ^ requested ^ "; the pure Nat/bool prototype cannot check ownership, borrowing or resource lifetimes"
   | _ -> "'" ^ word ^ "' is outside the pure prototype"
 (* Skip whitespace and comments from [index] without advancing [lexbuf]. *)

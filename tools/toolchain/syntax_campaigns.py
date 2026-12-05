@@ -408,9 +408,8 @@ def _pure_unsupported_message(word: str) -> str:
     }
     if word == "var":
         return (
-            "'var' declares a mutable binding; let and unmarked type-first bindings are "
-            "immutable. Local reassignment requires the wider HoldFast surface; the pure "
-            "prototype does not support mutation"
+            "'var' declares a mutable binding and requires the wider HoldFast surface. "
+            "Use 'let' for an immutable local in the pure prototype"
         )
     if word in modes:
         return (
