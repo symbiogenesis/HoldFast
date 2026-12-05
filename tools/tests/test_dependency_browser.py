@@ -71,6 +71,27 @@ def _browser_sanitizer() -> None:
                "candidate replaced a notice or propagated the obsolete editor sanitizer")
 
 
+def _verified_esbuild_cache() -> None:
+    package = "win32-arm64"
+    body = b"pinned build tool archive"
+    digest = hashlib.sha256(body).hexdigest()
+    with tempfile.TemporaryDirectory() as temporary, patch.dict(site_monaco._ESBUILD_SHA256, {package: digest}):
+        root = Path(temporary)
+        with patch.object(site_monaco.urllib.request, "urlopen", return_value=io.BytesIO(body)) as download:
+            archive = site_monaco._esbuild_archive(root, root, package)
+            ensure(archive.read_bytes() == body, "the pinned esbuild download did not reach the build")
+            archive.unlink()
+            site_monaco._esbuild_archive(root, root, package)
+            ensure(archive.read_bytes() == body and download.call_count == 1,
+                   "a second build must reuse the verified archive")
+        cached = root / "out" / "monaco" / archive.name
+        cached.write_bytes(b"invalid cache")
+        with patch.object(site_monaco.urllib.request, "urlopen", return_value=io.BytesIO(b"wrong download")), \
+                raises(ValueError):
+            site_monaco._esbuild_archive(root, root, package)
+        ensure(cached.read_bytes() == b"invalid cache", "a failed download was published in the cache")
+
+
 def _maintainer_advisory_fills_database_gap() -> None:
     advisory = "GHSA-hrxw-jjj6-2g2j"
     published = [{
@@ -168,6 +189,7 @@ def cases() -> list[Case]:
     return [
         Case("npm archives require registry SRI and preserve recorded bytes", _checked_archive),
         Case("the verified browser build swaps the embedded sanitizer", _browser_sanitizer),
+        Case("Pages and Monaco share only verified esbuild archives", _verified_esbuild_cache),
         Case("the npm audit independently checks maintainer advisories", _maintainer_advisory_fills_database_gap),
         Case("the npm audit falls back to rendered maintainer advisories", _rendered_advisory_fallback),
         Case("the browser smoke bootstraps the candidate's locked environment", _cold_browser_smoke),

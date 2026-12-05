@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Prepare and verify the shared, same-origin Monaco editor bundle."""
+"""Prepare the verified Monaco bundle and minify first-party Pages assets with esbuild."""
 
 import hashlib
 import json
 import platform
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -144,10 +145,7 @@ def _build(directory: Path, monaco: Path, esbuild: Path, executable_name: str,
     # Keep the contributions used by the [HoldFast browser editor](../../docs/tooling/playground.md#browser-behavior).
     entry.write_text("// HoldFast bundle of Monaco standalone editor contributions.\n" + anchor + contributions,
                      encoding="utf-8", newline="\n")
-    executable = directory / Path(executable_name).name
-    with tarfile.open(esbuild, "r:gz") as archive:
-        executable.write_bytes(_read_member(archive, executable_name))
-    executable.chmod(0o755)
+    executable = _extract_esbuild(directory, esbuild, executable_name)
     command = [str(executable), f"editor=./{_EDITOR_ENTRY}",
                "worker=./package/esm/vs/editor/common/services/editorWebWorkerMain.js",
                "--bundle", "--format=esm", "--minify", "--target=es2022",
@@ -161,9 +159,52 @@ def _esbuild_platform() -> tuple[str, str]:
     architecture = {"amd64": "x64", "x86_64": "x64", "arm64": "arm64", "aarch64": "arm64"}
     package = f"{sys.platform}-{architecture.get(platform.machine().lower(), '')}"
     if package not in _ESBUILD_SHA256:
-        raise ValueError("Monaco preparation requires a Linux or Windows x64 or ARM64 host")
+        raise ValueError("esbuild requires a Linux or Windows x64 or ARM64 host")
     executable = "package/esbuild.exe" if sys.platform == "win32" else "package/bin/esbuild"
     return package, executable
+
+
+def _esbuild_archive(root: Path, directory: Path, package: str) -> Path:
+    """Use a verified private copy so simultaneous builds can share the download."""
+    filename = f"esbuild-{package}-{ESBUILD_VERSION}.tgz"
+    cached = root / "out" / "monaco" / filename
+    archive = directory / filename
+    expected = _ESBUILD_SHA256[package]
+    if cached.is_file() and cached.stat().st_size <= _ARCHIVE_LIMIT:
+        shutil.copyfile(cached, archive)
+        if file_sha256(archive) == expected:
+            return archive
+    _download(f"{_REGISTRY}/@esbuild/{package}/-/{package}-{ESBUILD_VERSION}.tgz", archive, expected)
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    with atomic_path(cached) as pending:
+        shutil.copyfile(archive, pending)
+    return archive
+
+
+def _extract_esbuild(directory: Path, archive_path: Path, member: str) -> Path:
+    executable = directory / Path(member).name
+    with tarfile.open(archive_path, "r:gz") as archive:
+        executable.write_bytes(_read_member(archive, member))
+    executable.chmod(0o755)
+    return executable
+
+
+def minify_assets(root: Path, assets: dict[str, bytes]) -> dict[str, bytes]:
+    """Transform each stylesheet and ES module individually to preserve relative URLs."""
+    package, member = _esbuild_platform()
+    output = {}
+    with tempfile.TemporaryDirectory(prefix="holdfast-esbuild-") as temporary:
+        directory = Path(temporary)
+        archive = _esbuild_archive(root, directory, package)
+        executable = _extract_esbuild(directory, archive, member)
+        for name, body in assets.items():
+            loader = {"js": "js", "mjs": "js", "css": "css"}[Path(name).suffix[1:]]
+            command = [str(executable), f"--sourcefile={name}", f"--loader={loader}", "--target=es2022", "--minify"]
+            if loader == "js":
+                command.append("--format=esm")
+            done = subprocess.run(command, cwd=directory, check=True, timeout=120, input=body, stdout=subprocess.PIPE)
+            output[name] = b"/* SPDX-License-Identifier: Apache-2.0 */\n" + done.stdout
+    return output
 
 
 def _write_bundle(path: Path, files: dict[str, bytes]) -> None:
@@ -186,9 +227,8 @@ def prepare(root: Path) -> Path:
     with tempfile.TemporaryDirectory(prefix="prepare-", dir=target.parent) as temporary:
         work = Path(temporary)
         monaco = work / "monaco.tgz"
-        esbuild = work / "esbuild.tgz"
+        esbuild = _esbuild_archive(root, work, package)
         _download(f"{_REGISTRY}/monaco-editor/-/monaco-editor-{MONACO_VERSION}.tgz", monaco, _MONACO_SHA256)
-        _download(f"{_REGISTRY}/@esbuild/{package}/-/{package}-{ESBUILD_VERSION}.tgz", esbuild, _ESBUILD_SHA256[package])
         archives = {name: work / f"{name}.tgz" for name in _LICENSE_ARCHIVES}
         for name, (url, expected) in _LICENSE_ARCHIVES.items():
             _download(url, archives[name], expected)
