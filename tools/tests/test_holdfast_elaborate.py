@@ -5488,11 +5488,14 @@ def _out_arg(value: Form) -> Form:
     return form
 
 
-def _out_var(name: str) -> Form:
+def _out_var(name: str, *, immutable: bool = False) -> Form:
     def form(fixture: _Fixture) -> Node:
         start = fixture.offset
-        fixture.write("out var ")
-        return fixture.node("out_variable", start, name=fixture.name(name))
+        fixture.write("out let " if immutable else "out var ")
+        node = fixture.node("out_variable", start, name=fixture.name(name))
+        if immutable:
+            node["immutable"] = True
+        return node
 
     return form
 
@@ -5764,7 +5767,7 @@ def _out_loan_parameters_and_initialization_tracking() -> None:
         _NAT,
         (),
         _block_stmts(
-            _expr_stmt(_call("DelegateOut", _natural(10), _out_var("a"), _out_var("b"), labels=(None, "a", "b"))),
+            _expr_stmt(_call("DelegateOut", _natural(10), _out_var("a"), _out_var("b", immutable=True), labels=(None, "a", "b"))),
             _assign_stmt(_variable("a"), "+=", _natural(1)),
             _return_stmt(_binary("+", _variable("a"), _variable("b"))),
         ),
@@ -5776,6 +5779,8 @@ def _out_loan_parameters_and_initialization_tracking() -> None:
 
     for statements, category, diagnostic in (
         ((_expr_stmt(_call("Init", _out_var("x"), _out_var("x"))),), "name", "already bound"),
+        ((_expr_stmt(_call("Init", _out_var("x", immutable=True), _out_var("y"))),
+          _assign_stmt(_variable("x"), "=", _natural(3))), "type", "immutable"),
         ((_var_stmt("x", _natural(0)), _expr_stmt(_call("Init", _out_var("x"), _out_var("y")))), "name", "already bound"),
         ((_expr_stmt(_call("Input", _out_var("x"), _variable("x"))),), "name", "unknown or forward name 'x'"),
         ((_expr_stmt(_call("Input", _out_var("x"), _out_var("y"))),), "type", "requires an 'out' parameter"),

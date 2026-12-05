@@ -1613,6 +1613,20 @@ class _PatternsMixin:
                 ]
             )
         cases = self.nodes(node["cases"])
+        if any(self.node(arm["pattern"])["kind"] == "or_pattern" for arm in cases):
+            if self._is_non_copyable_type(scrutinee.type) or self._result_paths("", scrutinee.type):
+                raise self.fail("unsupported", "alternative patterns require a copyable scrutinee without verdict obligations", node)
+            expanded: list[Node] = []
+            for arm in cases:
+                pattern = self.node(arm["pattern"])
+                if pattern["kind"] == "or_pattern":
+                    if arm.get("guard") is not None:
+                        raise self.fail("unsupported", "guarded alternative patterns require once-only guard checking", arm)
+                    for alternative in self.nodes(pattern["patterns"]):
+                        expanded.append({**arm, "pattern": alternative})
+                else:
+                    expanded.append(arm)
+            cases = expanded
         shared_in = self._is_shared_in_borrow_source(value_node, scrutinee.term)
         is_ghost = self._is_ghost_scrutinee(scrutinee.term)
         allow_aliasing = (

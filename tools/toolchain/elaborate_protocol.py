@@ -1296,6 +1296,11 @@ class _SurfaceSyntaxDecoder:
             if not isinstance(grade, dict) or not isinstance(grade.get("kind"), str):
                 raise self.error("protocol", "optional grade must be null or a located syntax node", node)
             self._span(grade.get("span"), span)
+        if kind == "using_block":
+            binding, body = node["binding"], node["body"]
+            if (not isinstance(binding, dict) or binding.get("kind") not in {"let", "let_pattern"}
+                    or not isinstance(body, dict) or body.get("kind") != "block"):
+                raise self.error("protocol", "scoped using requires a let binding and block body", node)
         self._ordinary_envelope(node, span)
         if kind == "unary":
             op = node["operator"]

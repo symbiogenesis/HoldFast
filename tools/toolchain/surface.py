@@ -25,6 +25,20 @@ class Fixture:
 
 
 POSITIVE: tuple[Fixture, ...] = (
+    Fixture("runtime-syntax-conveniences", """// café: check authored UTF-8 byte spans.
+module RuntimeSyntax;
+record Inner(Nat Count);
+record Outer(Inner First, Nat Count);
+union Status { Ready; Failed; Complete; }
+public bool IsReady(Status value) => value is not Failed;
+public Nat StatusCode(Status value) => match (value) { Ready or Complete => 1, Failed => 0 };
+public Unit Test(out Nat x) { x = 1; }
+public Outer Update(Outer input) {
+    Test(out let count);
+    using (let h = Open()?) { Inspect(in h); }
+    return input with { First.Count = count, Count = 2 };
+}
+""", ("not_pattern", "or_pattern", "out_variable", "using_block", "field_update")),
     Fixture("expressions-patterns-updates-guards-and-properties", """// café: conditional expressions, labeled patterns, updates, guards and properties.
 module Ergonomics;
 public record Counter<T>(usize Count, usize Limit, owned Buffer<T, Count> Storage)
@@ -1600,6 +1614,11 @@ public bool CheckRanges(Nat a, Nat b, Nat c, Nat d, Nat x, Nat y, Nat z, ref Tex
 
 
 NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
+    ("negated-pattern-binding", b"module M; bool F(T x) => x is not Some(value);", "syntax"),
+    ("alternative-pattern-binding", b"module M; Nat F(T x) => match (x) { Some(v) or None => 0 };", "syntax"),
+    ("alternative-pattern-binding-nested", b"module M; Nat F(T x) => match (x) { Some((1, v)) or None => 0 };", "syntax"),
+    ("malformed-alternative", b"module M; Nat F(T x) => match (x) { None or => 0 };", "syntax"),
+    ("malformed-scoped-using", b"module M; Unit F() { using (let h = Open()) return; }", "syntax"),
     ("legacy-definition-body", b"module M; definition Nat F() = 0;", "syntax"),
     ("combined-definition-bodies", b"module M; definition Nat F() = => 0;", "syntax"),
     ("legacy-expression-arms", b"module M; Nat F() => match (x) { case _ => 0; };", "syntax"),
@@ -5151,7 +5170,35 @@ def _chained_comparison_roles(source: bytes, result: dict[str, Json]) -> None:
             raise ValueError("ascending comparison chain kind or operand count differs")
 
 
+def _runtime_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
+    tree = result.get("ast")
+    negation = next(node for node in nodes(tree) if node.get("kind") == "not_pattern")
+    _exact_span(source, negation, b"not Failed")
+    inner = _object(negation.get("pattern"), "negated pattern")
+    if inner.get("kind") != "constructor_pattern" or _texts(inner.get("name")) != ["Failed"]:
+        raise ValueError("negated pattern lost its constructor child")
+    alternatives = next(node for node in nodes(tree) if node.get("kind") == "or_pattern")
+    _exact_span(source, alternatives, b"Ready or Complete")
+    if _texts(alternatives.get("patterns")) != ["Ready", "Complete"]:
+        raise ValueError("alternative patterns lost their ordered constructor children")
+    output = next(node for node in nodes(tree) if node.get("kind") == "out_variable")
+    _exact_span(source, output, b"out let count")
+    if output.get("immutable") is not True or _texts(output.get("name")) != ["count"]:
+        raise ValueError("immutable output lost its binding role")
+    cleanup = next(node for node in nodes(tree) if node.get("kind") == "using_block")
+    _exact_span(source, cleanup, b"using (let h = Open()?) { Inspect(in h); }")
+    binding = _object(cleanup.get("binding"), "using block binding")
+    body = _object(cleanup.get("body"), "using block body")
+    if binding.get("kind") != "let" or body.get("kind") != "block":
+        raise ValueError("scoped using changed its binding/body roles")
+    update = next(node for node in nodes(tree) if node.get("kind") == "field_update")
+    if _texts(update.get("name")) != ["First.Count"]:
+        raise ValueError("nested update lost its qualified field path")
+    _exact_span(source, update, b"First.Count = count")
+
+
 _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
+    "runtime-syntax-conveniences": "_runtime_syntax_roles",
     "expressions-patterns-updates-guards-and-properties": "_ergonomic_expression_and_property_roles",
     "familiar-generic-calls-and-expression-arms": "_familiar_call_roles",
     "bounded-collection-iteration": "_collection_iteration_roles",

@@ -1746,7 +1746,10 @@ class _StatementsMixin:
         if val.get("kind") == "out_variable":
             vname = self.name(val["name"])
             self.bind_local(updated, vname, new_binding)
-            self.mutable_locals.add(vname)
+            if val.get("immutable") is True:
+                self.mutable_locals.discard(vname)
+            else:
+                self.mutable_locals.add(vname)
             return True
         if val.get("kind") == "name" and isinstance(val.get("name"), dict):
             vname = cast("str", cast("Node", val["name"]).get("text"))
@@ -1831,11 +1834,11 @@ class _StatementsMixin:
             if outputs:
                 result = self.expression(expr_node, updated, standalone_call=True)
                 if self.whnf(result.type) != _UNIT:
-                    raise self.fail("type", "a standalone 'out var' call must return Unit", expr_node)
+                    raise self.fail("type", "a standalone inline 'out' local call must return Unit", expr_node)
                 self._consume_call_updates(updated, statement)
                 for target in outputs:
                     if self.name(target["name"]) not in updated:
-                        raise self.fail("type", "'out var' requires an 'out' parameter", target)
+                        raise self.fail("type", "inline 'out' local requires an 'out' parameter", target)
                 return updated
             path = self._dotted_member_path(callee)
             if path is None and callee["kind"] == "generic_application":
@@ -4645,6 +4648,10 @@ class _StatementsMixin:
         facts: tuple[_Binding, ...] = (),
         site_node: Node,
     ) -> _Binding:
+        pat_node = self.node(is_node["pattern"])
+        if pat_node["kind"] == "not_pattern":
+            is_node = {**is_node, "pattern": self.node(pat_node["pattern"])}
+            then_node, else_node = else_node, then_node
         visited_arms: set[int] = set()
         if expression_branches:
             synthetic: Node = {
@@ -4784,6 +4791,9 @@ class _StatementsMixin:
     def _is_expression(self: _Elaborator, node: Node, environment: dict[str, _Binding]) -> _Binding:
         self.site = node
         pat_node = self.node(node["pattern"])
+        negate = pat_node["kind"] == "not_pattern"
+        if negate:
+            pat_node = self.node(pat_node["pattern"])
         synthetic: Node = {
             "kind": "match_expression",
             "span": node["span"],
@@ -4794,13 +4804,13 @@ class _StatementsMixin:
                     "kind": "expression_case",
                     "span": pat_node["span"],
                     "pattern": pat_node,
-                    "value": {"kind": "bool", "span": pat_node["span"], "value": True},
+                    "value": {"kind": "bool", "span": pat_node["span"], "value": not negate},
                 },
                 {
                     "kind": "expression_case",
                     "span": node["span"],
                     "pattern": {"kind": "wildcard_pattern", "span": pat_node["span"]},
-                    "value": {"kind": "bool", "span": node["span"], "value": False},
+                    "value": {"kind": "bool", "span": node["span"], "value": negate},
                 },
             ],
         }
