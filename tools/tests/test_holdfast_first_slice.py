@@ -946,11 +946,11 @@ def _packet_frontend_correspondence() -> None:
     root = TOOLS.parent
     provenance, _, _ = holdfast_first_slice._reconstruct_lowering(root, compiler_available=False)
     ensure(
-        provenance["gallina_sha256"] == "2f66806949bf37b6ebcce2c95108fbca3643606ee1349f2841e8435d071bf55f",
+        provenance["gallina_sha256"] == "77b98b16ba873b0c6f2388d9c69798d2fa0ab7c416e7d7db4ada5dba177e48c9",
         f"unexpected FirstSlice.v SHA-256: {provenance['gallina_sha256']}",
     )
     ensure(
-        provenance["lowered_c_sha256"] == "a5fbcd76f0438ba7051022bc52ee400bf2d2b29dab12535e388a1237c5c7d1d9",
+        provenance["lowered_c_sha256"] == "e55caccd8be0e39cbb592300179b80a57f2e40b5eea9d466cc418408cea02036",
         f"unexpected first_slice.c SHA-256: {provenance['lowered_c_sha256']}",
     )
     signatures = cast("list[dict[str, object]]", provenance["executable_signatures"])
