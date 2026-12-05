@@ -332,7 +332,8 @@ let identifier state lexbuf =
   | "ghost" -> GHOST | "tracked" -> TRACKED | "scoped" -> SCOPED
   | "region" -> REGION | "captures" -> CAPTURES | "grade" -> GRADE | "domain" -> DOMAIN
   | "requires" -> REQUIRES | "ensures" -> ENSURES | "restores" -> RESTORES
-  | "where" -> WHERE | "effects" -> EFFECTS | "invariant" -> INVARIANT
+  | "where" -> WHERE | "invariant" -> INVARIANT
+  | "effects" -> refuse "syntax" lexbuf "use 'effect' for named sets and confinement blocks, or '~>' for a signature bound"
   | "decreases" -> DECREASES | "progress" -> PROGRESS
   | "view" -> VIEW | "grows" -> GROWS | "type" -> TYPE
   | "operation" -> refuse "syntax" lexbuf "abstract callable declarations omit 'operation'"
