@@ -40,6 +40,7 @@ def main(argv: list[str] | None = None) -> int:
                 root, args.output, args.tree_sitter, args.textmate_package, args.oniguruma_package, args.node)
             result = highlight_qualification.qualify(root, args.tree_sitter, args.textmate_package,
                                                      args.oniguruma_package, args.node)
+            output.parent.mkdir(parents=True, exist_ok=True)
             with atomic_path(output) as pending:
                 pending.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="")
                 highlight_qualification.recheck_input_bindings(

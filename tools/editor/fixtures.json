@@ -104,6 +104,15 @@
     {"name": "raw-delimiter-edit", "source": "module Edit; public Text Value() => \"\"\"raw\"\"\";", "needle": "raw\"\"\"", "replacement": "raw\"\"", "error": true},
     {"name": "interpolation-expression-edit", "source": "module Edit; public Format Value(Nat x) => $\"value {x + 1}\";", "needle": "x + 1", "replacement": "x + 2", "error": false},
     {"name": "new-block", "source": "module Edit; public Nat Value() => 1;", "needle": "=> 1;", "replacement": "{ return 1; }", "error": false},
-    {"name": "unterminated-string-repair", "source": "module Edit; public Text Value() => \"hello", "needle": "hello", "replacement": "hello\";", "error": false}
+    {"name": "unterminated-string-repair", "source": "module Edit; public Text Value() => \"hello", "needle": "hello", "replacement": "hello\";", "error": false},
+    {"name": "negated-pattern", "source": "module Edit; public bool Test(Choice x) => x is not None;", "needle": "not None", "replacement": "not", "error": true, "restore": true},
+    {"name": "alternative-pattern", "source": "module Edit; public bool Test(Choice x) => match (x) { Ready or Failed => true, };", "needle": "or Failed", "replacement": "or", "error": true, "restore": true},
+    {"name": "immutable-output", "source": "module Edit; public Unit Test() { Init(out let low); }", "needle": "let low", "replacement": "let", "error": true, "restore": true},
+    {"name": "unchanged-postcondition", "source": "module Edit; public Unit Test(ref Pair p) ensures unchanged(p.First, p.Second) { return; }", "needle": "p.Second)", "replacement": "p.Second", "error": true, "restore": true},
+    {"name": "definition-block", "source": "module Edit; public definition Nat Test(Nat x) { let y = x + 1; return y; }", "needle": "y; }", "replacement": "y }", "error": true, "restore": true},
+    {"name": "short-proof", "source": "module Edit; public lemma Test() ensures 0 == 0 proof by Refl();", "needle": "by Refl()", "replacement": "by", "error": true, "restore": true},
+    {"name": "explicit-witness", "source": "module Edit; public lemma Test() ensures exists (Nat n) => n == 0 proof by witness(0);", "needle": "witness(0)", "replacement": "witness(0", "error": true, "restore": true},
+    {"name": "nested-record-update", "source": "module Edit; public Pair Test(Pair p) => p with { First.Count = 1 };", "needle": "First.Count", "replacement": "First.", "error": true, "restore": true},
+    {"name": "scoped-disposal", "source": "module Edit; public Unit Test() { using (let h = Open()) { Work(in h); } }", "needle": "Open())", "replacement": "Open()", "error": true, "restore": true}
   ]
 }

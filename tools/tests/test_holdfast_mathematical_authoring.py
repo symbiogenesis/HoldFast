@@ -272,11 +272,36 @@ def _accepted_corpus() -> None:
                     raise AssertionError(f"{fixture.name}: {error}") from error
 
 
+def _concise_editor_formatting() -> None:
+    fixtures = json.loads((ROOT / "tools/editor/fixtures.json").read_text(encoding="utf-8"))
+    repairs = [case for case in fixtures["edits"] if case.get("restore")]
+    expected = {"negated-pattern", "alternative-pattern", "immutable-output", "unchanged-postcondition",
+                "definition-block", "short-proof", "explicit-witness", "nested-record-update", "scoped-disposal"}
+    ensure(expected <= {case["name"] for case in repairs}, "concise edit and repair coverage is incomplete")
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp) / "edit.hf"
+        for case in repairs:
+            source = case["source"].encode()
+            broken = source.replace(case["needle"].encode(), case["replacement"].encode(), 1)
+            path.write_bytes(broken)
+            code, _, err = _invoke(["fmt", str(path), "--syntax-only"])
+            ensure(code == 1 and path.read_bytes() == broken, f"{case['name']}: formatted incomplete edit: {err}")
+            path.write_bytes(source)
+            code, _, err = _invoke(["fmt", str(path), "--syntax-only"])
+            formatted = path.read_bytes()
+            ensure(code == 0 and b"".join(formatted.split()) == b"".join(source.split()),
+                   f"{case['name']}: formatting changed authored spelling: {err}")
+            code, _, err = _invoke(["fmt", str(path), "--syntax-only", "--check"])
+            ensure(code == 0 and path.read_bytes() == formatted, f"{case['name']}: unstable repair layout: {err}")
+
+
 def cases() -> list[Case]:
     return [Case("reject detached mathematical lexical ranges", _protocol),
             Case("mathematical source rewrite refuses concurrent edit", _edit_race),
             Case("mathematical canonical bytes, diagnostics and preview lifecycle", _native, lane="toolchain"),
             Case("compact and wrapped effect bounds preserve syntax and comments", _effect_layout, lane="toolchain"),
+            Case("concise syntax retains spelling on repair and refuses incomplete edits", _concise_editor_formatting,
+                 lane="toolchain"),
             Case("ref descriptor redundancy reports only implied conjuncts", _ref_contract_redundancy, lane="guest"),
             Case("mathematical canonical and original proofs replay", _proofs, slow=True, lane="toolchain"),
             Case("format and recheck the accepted mathematical replay corpus", _accepted_corpus,
