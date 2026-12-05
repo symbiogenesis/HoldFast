@@ -126,7 +126,7 @@ public lemma TruthTable()
 """),
         ("symbolic-span-suffix", """module SuffixReplay;
 Unit FillPrefix(ref Span<byte> dst, usize count)
-    effects writes(dst)
+    ~> writes(dst)
     requires dst.CanRead && dst.CanWrite && dst.Length >= 6usize
     ensures (forall (usize i) => (i >= 6usize && i < dst.Length && i < old(dst.Length))
              ==> dst[i] == old(dst)[i])
@@ -143,7 +143,7 @@ bool Quotient(i8 x, i8 d) requires d >= 2i8 requires x / d <= x => true;
 bool Safe(i8 x, i8 d) requires x >= 0i8 requires d >= 2i8 => Quotient(x, d);
 """),
         ("evaluate-unused-and-repeated-arguments-once", """module ArgumentOrder;
-Nat ReadAndAdvance(ref Nat cursor) effects writes(cursor) { cursor = cursor + 1; return cursor; }
+Nat ReadAndAdvance(ref Nat cursor) ~> writes(cursor) { cursor = cursor + 1; return cursor; }
 definition Nat Ignore(Nat value) => 0;
 definition Nat Twice(Nat value) => value + value;
 Nat Observe() {
@@ -227,7 +227,7 @@ definition Nat Forward(Fn(Nat n) -> Nat g, Nat x) => Apply(g, x);
 Nat Caller(Fn(Nat n) -> Nat cb, Nat x) => Apply(cb, x);
 Nat Successor(Nat x) => x + 1;
 Nat Named(Nat x) => Forward(Successor, x);
-public Nat Inline(Nat x) effects none => Forward(n => n + 2, x);
+public Nat Inline(Nat x) ~> none => Forward(n => n + 2, x);
 public Nat Allowed(Fn(Nat n) -> Nat cb, Nat x) ~> calls(cb) => Caller(cb, x);
 lemma Value() ensures Named(2) == 3 proof { assert Named(2) == 3; }
 """),
@@ -297,7 +297,7 @@ definition Vec<Nat,Count> One() => VCons(7, VNil<Nat>());
 lemma Correct() ensures Answer == 42 proof { assert Answer == 42; }
 """),
         ("compositional-static-and-runtime-calls", """module StaticCallsReplay;
-public const Nat Square(Nat value) effects none => value * value;
+public const Nat Square(Nat value) ~> none => value * value;
 const Nat Limit = Square(4);
 Nat Scale(const Nat factor, Nat value) {
     const Nat multiplier = Square(factor);
@@ -719,7 +719,7 @@ public lemma CharIntAndSeqProofs()
         ("fallible-byte-builder-restores-on-error", """module FallibleBuilder;
 union BuildFailure { Rejected; }
 public Result<byte, BuildFailure> TryStore(ref Span<byte> dst, byte value, bool reject)
-    effects writes(dst)
+    ~> writes(dst)
     requires dst.CanRead && dst.CanWrite && dst.Length >= 1usize
     ensures (result is Err(_)) ==> dst[0] == old(dst[0])
     ensures (result is Ok(_)) ==> dst[0] == value
@@ -984,21 +984,21 @@ public union Ticket {
     Issued(owned Token Item);
 }
 public Nat ConsumeToken(owned Token tok)
-    effects none
+    ~> none
     ensures result == tok.Id + tok.Quota
 {
     let moved = move tok;
     return moved.Id + moved.Quota;
 }
 public Token RebrandToken(owned Token tok, Nat newId)
-    effects none
+    ~> none
     ensures result.Id == newId
     ensures result.Quota == tok.Quota
 {
     return move tok with { Id = newId };
 }
 public Nat InspectEnvelopeAndAdjust(in Envelope env, ref u32 counter, in Seq<u32> items)
-    effects reads(env, items), writes(counter)
+    ~> reads(env, items), writes(counter)
     requires env.Tag <= 10u32 && counter <= 100u32
     ensures counter == old(counter) + env.Tag
     ensures result == items.Count
@@ -1012,7 +1012,7 @@ public u32 HelperEffect(u32 x)
     return x + 1u32;
 }
 public u32 CallerWithEffects(in u32 base, Fn(u32) -> u32 cb)
-    effects reads(base), calls(HelperEffect, cb)
+    ~> reads(base), calls(HelperEffect, cb)
     requires base <= 10u32
 {
     let stepped = HelperEffect(base);
@@ -1032,14 +1032,14 @@ public Nat RoundTripOwned()
          "public Unit Touch(ref Nat value) "
          "restores value == old(value) { return (); }", "unsupported"),
         ("unrestored-fallible-write", "Result<byte, Unit> Bad(ref Span<byte> dst, byte value) "
-         "effects writes(dst) requires dst.CanRead && dst.CanWrite && dst.Length >= 1usize "
+         "~> writes(dst) requires dst.CanRead && dst.CanWrite && dst.Length >= 1usize "
          "ensures (result is Err(_)) ==> dst[0] == old(dst[0]) { dst[0] = value; return Err(()); }", "type"),
         ("format-boolean-byte-limit", 'definition TextBuilder<300> B() => TextBuilder<300>.Empty().Write($"'
          + "{false}" * 52 + '");', "limit"),
         ("format-vector-byte-limit", 'definition Vec<Nat,5> Tag() => "hello"; '
          'definition TextBuilder<300> B() => TextBuilder<300>.Empty().Write($"' + "{Tag()}" * 52 + '");', "limit"),
         ("overlapping-symbolic-suffix",
-         "Unit FillPrefix(ref Span<byte> dst, usize count) effects writes(dst) "
+         "Unit FillPrefix(ref Span<byte> dst, usize count) ~> writes(dst) "
          "requires dst.CanRead && dst.CanWrite && dst.Length >= 6usize requires count <= 4usize "
          "ensures (forall (usize i) => (i >= 5usize && i < dst.Length && i < old(dst.Length)) "
          "==> dst[i] == old(dst)[i]) { dst.Fill(2usize, count, 9u8); }", "type"),
@@ -1064,7 +1064,7 @@ public Nat RoundTripOwned()
         ("quantified-call-precondition", "Nat Guard(Nat x) requires (exists (Nat k) => k + 1 == 0) => x; "
          "Nat Wrong() => Guard(7);", "type"),
         ("untracked-public-callback-forwarding", "definition Nat Apply(Fn(Nat n) -> Nat f, Nat x) => f(x); "
-         "public Nat Caller(Fn(Nat n) -> Nat renamed, Nat x) effects none => Apply(renamed, x);", "type"),
+         "public Nat Caller(Fn(Nat n) -> Nat renamed, Nat x) ~> none => Apply(renamed, x);", "type"),
         ("untracked-named-callback", "definition Nat Apply(Fn(Nat n) -> Nat f, Nat x) => f(x); "
          "public Nat Open(Nat x) => x; Nat Caller() => Apply(Open, 0);", "unsupported"),
         ("returned-callback-invocation", "definition Fn(Nat n) -> Nat Identity(Fn(Nat n) -> Nat f) => f; "
@@ -1072,7 +1072,7 @@ public Nat RoundTripOwned()
         ("untracked-public-const-function", "public const Nat Square(Nat x) => x * x; "
          "Nat Caller(Nat x) => Square(x);", "unsupported"),
         ("callback-precondition-erasure", "u8 Inc(u8 x) requires x < 255u8 => x + 1u8; "
-         "u8 Apply(Fn(u8 x) -> u8 f, u8 x) effects calls(f) => f(x); u8 Wrong() => Apply(Inc, 255u8);", "type"),
+         "u8 Apply(Fn(u8 x) -> u8 f, u8 x) ~> calls(f) => f(x); u8 Wrong() => Apply(Inc, 255u8);", "type"),
         ("recursive-call-precondition", "definition u8 Go(Nat n, u8 x) requires x < 255u8 decreases n => "
          "match (n) { 0 => x + 1u8, Succ(k) => Go(k, 255u8) };", "type"),
         ("wrong-call-domain", "definition Nat Identity(Nat x) => x; "
@@ -1345,11 +1345,11 @@ public Nat RoundTripOwned()
         ("move-borrowed-in-parameter",
          "public u32 Wrong(in u32 x) { return move x; }", "type"),
         ("effects-missing-read",
-         "public u32 Wrong(in u32 x) effects none { return x; }", "type"),
+         "public u32 Wrong(in u32 x) ~> none { return x; }", "type"),
         ("effects-missing-write",
-         "public Unit Wrong(ref u32 x) effects none { x = 1u32; return; }", "type"),
+         "public Unit Wrong(ref u32 x) ~> none { x = 1u32; return; }", "type"),
         ("effects-missing-call",
-         "public u32 Helper(u32 x) { return x; } public u32 Wrong(u32 x) effects none { return Helper(x); }", "type"),
+         "public u32 Helper(u32 x) { return x; } public u32 Wrong(u32 x) ~> none { return Helper(x); }", "type"),
         ("propagation-earlier-sibling-effect-order",
          "public union Option<T> { None; Some(T Value); } "
          "public bool Tick(ref Nat count) { count = count + 1; return true; } "
@@ -1576,7 +1576,7 @@ definition Vec<Nat, length> Keep(
 ) => samples;
 
 Nat SampleAndMark(ref Span<byte> bytes, Fin<2> selected)
-    effects writes(bytes)
+    ~> writes(bytes)
     requires bytes.CanRead && bytes.CanWrite
     requires 3usize <= bytes.Length
 {
@@ -1630,7 +1630,7 @@ definition Nat ChooseOnly(Vec<Nat, 1> samples) => Choose(Only, samples);
 definition Nat ChooseLast(Vec<Nat, 2> samples) => Choose(Last, samples);
 
 Nat SampleAndMark(ref Span<byte> bytes, bool first)
-    effects writes(bytes)
+    ~> writes(bytes)
     requires bytes.CanRead && bytes.CanWrite
     requires 3usize <= bytes.Length
 {
@@ -1801,7 +1801,7 @@ definition usize Last(u32 slot) => LargestFactor * usize.From(slot);
         ("signed-negative-sub-overflow", "definition i32 Sub(i32 x) requires x >= 0i32 => x - -1i32;", "subtraction on 'i32'"),
     )
     static_effects = ("module StaticEffects; public Nat Base() => 5; "
-                      "public Nat Dynamic() effects calls(Base) => Base(); ")
+                      "public Nat Dynamic() ~> calls(Base) => Base(); ")
     pattern_implication = Fixture("pattern-implication-scope", b"""module PatternImplication;
 public Nat Lift(Nat value)
     ensures result is Succ(previous) ==> previous == value
@@ -1877,7 +1877,7 @@ Nat Use(Nat extent, Vec<Nat,extent> input) {
                     + b"x" * 65 + b'";', "limit", refusal_contains="64 vector slots"),
             Fixture("static-checked-generic-callback", b"""module StaticCallback;
 definition T Apply<T>(Fn(T v) -> T f, T x) => f(x);
-public Nat Inc(Nat x) effects none => x + 1;
+public Nat Inc(Nat x) ~> none => x + 1;
 public const Vec<Nat,1> Table = VCons(Apply(Inc, 4), VNil<Nat>());
 lemma First() ensures At(Table, FZero<0>()) == 5 proof { assert At(Table, FZero<0>()) == 5; }
 """),

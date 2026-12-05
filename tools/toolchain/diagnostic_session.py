@@ -1824,7 +1824,7 @@ def _qualify_release_fixture(root: Path, *, replay_rocq: bool) -> dict[str, obje
         b"    Rejected;\n"
         b"}\n"
         b"public u32 MutateWorkspaceAfterReady(ref Workspace ws, bool ok)\n"
-        b"    effects writes(ws)\n"
+        b"    ~> writes(ws)\n"
         b"{\n"
         b"    let wsView = in ws.Low;\n"
         b"    let outcome = if (ok) Ready(wsView) else Rejected;\n"
@@ -2182,7 +2182,7 @@ def qualify_extension_diagnostics(root: Path, *, replay_rocq: bool = True) -> di
                "assert expected == 8", "Eq", trace=("9", "8"))
     check_edit("open_value", b"expected == 9", b"observed == initial", "unknown-goal",
                "assert observed == initial", "Eq")
-    suffix = b"public Nat Select(Nat n) effects !Event => n;"
+    suffix = b"public Nat Select(Nat n) ~> !Event => n;"
     control = b"public async Nat Select(Nat n) { return n; }"
     check_edit("unsupported_async", suffix, control, "unsupported-feature", "Select", "modifier")
     sync = DiagnosticSession(synchronous_controls=True)

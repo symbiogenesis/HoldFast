@@ -721,7 +721,7 @@ private bool Forward(ref Span<byte> buffer, in Span<byte> data, ref Service.Ring
 
 public bool Receive(ref Service.RingHeader header, ref Span<byte> slots, in Span<byte> data,
     ref Span<byte> buffer, usize capacity, ref usize length, ref u32 id)
-    effects reads(data), writes(header, slots, buffer, length, id)
+    ~> reads(data), writes(header, slots, buffer, length, id)
     => Forward(ref buffer, in data, ref header, ref slots, ref id, capacity, ref length);
 """
     client = _write_package(workspace, "copy-client", "v1", {"copy-service": "v1"},
@@ -791,7 +791,7 @@ public bool Receive(ref Service.RingHeader header, ref Span<byte> slots, in Span
                                  replay_rocq=replay_rocq)
 
     refusals: dict[str, str] = {}
-    bound = "effects reads(data), writes(header, slots, buffer, length, id)"
+    bound = "~> reads(data), writes(header, slots, buffer, length, id)"
     for name, replacement, error in (
         ("omitted", "", "requires an explicit effects clause on public callable 'Receive'"),
         ("narrowed", bound.replace(", buffer", ""), "mutates parameter 'buffer'"),
@@ -879,13 +879,13 @@ def qualify_release_effects(root: Path, *, replay_rocq: bool = True) -> dict[str
 
     direct_api = """module Transfer.API;
 public bool Copy(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     destination = input;
     return true;
 }
-public bool ReadSpan(ref Span<byte> input) effects reads(input) => input.CanRead;
+public bool ReadSpan(ref Span<byte> input) ~> reads(input) => input.CanRead;
 """
     helpers_src = """module Transfer.Helpers;
 internal u32 Inspect(ref u32 value) => value;
@@ -898,21 +898,21 @@ internal bool InspectSpan(ref Span<byte> input) => input.CanRead;
     refactored_api = """module Transfer.API;
 import Transfer.Helpers as Local;
 public bool Copy(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     let observed = Local.Inspect(ref input);
     Local.Store(ref destination, observed);
     return true;
 }
-public bool ReadSpan(ref Span<byte> input) effects reads(input) => Local.InspectSpan(ref input);
+public bool ReadSpan(ref Span<byte> input) ~> reads(input) => Local.InspectSpan(ref input);
 """
     client_src = """module Client;
 import Transfer.API as API;
 public bool Observe(ref u32 input, ref u32 output)
-    effects reads(input), writes(output)
+    ~> reads(input), writes(output)
     => API.Copy(ref input, ref output);
-public bool ObserveSpan(ref Span<byte> input) effects reads(input) => API.ReadSpan(ref input);
+public bool ObserveSpan(ref Span<byte> input) ~> reads(input) => API.ReadSpan(ref input);
 """
 
     with tempfile.TemporaryDirectory(prefix="holdfast-release-effects-qual-") as tmp:
@@ -1079,7 +1079,7 @@ public bool Observe(ref u32 input, ref u32 output)
         client_path.write_text(
             """module Client;
 import Transfer.Helpers as Local;
-public u32 Observe(ref u32 input) effects reads(input) => Local.Inspect(ref input);
+public u32 Observe(ref u32 input) ~> reads(input) => Local.Inspect(ref input);
 """,
             encoding="utf-8",
         )
@@ -1103,13 +1103,13 @@ public u32 Observe(ref u32 input) effects reads(input) => Local.Inspect(ref inpu
             "v1",
             {},
             {
-                "Transfer.Left": ("Left.hf", "module Transfer.Left;\npublic u32 Step() effects none => 1u32;\n"),
-                "Transfer.Right": ("Right.hf", "module Transfer.Right;\npublic u32 Step() effects none => 2u32;\n"),
+                "Transfer.Left": ("Left.hf", "module Transfer.Left;\npublic u32 Step() ~> none => 1u32;\n"),
+                "Transfer.Right": ("Right.hf", "module Transfer.Right;\npublic u32 Step() ~> none => 2u32;\n"),
                 "Transfer.Helpers": (
                     "Helpers.hf",
                     "module Transfer.Helpers;\n"
                     "import Transfer.Left as Source;\n"
-                    "internal u32 Leaf() effects calls(Source.Step) => Source.Step();\n"
+                    "internal u32 Leaf() ~> calls(Source.Step) => Source.Step();\n"
                     "internal u32 Forward() => Leaf();\n",
                 ),
                 "Transfer.API": (
@@ -1117,7 +1117,7 @@ public u32 Observe(ref u32 input) effects reads(input) => Local.Inspect(ref inpu
                     "module Transfer.API;\n"
                     "import Transfer.Left { Step as Allowed };\n"
                     "import Transfer.Helpers as Helpers;\n"
-                    "public u32 Run() effects calls(Allowed) => Helpers.Forward();\n",
+                    "public u32 Run() ~> calls(Allowed) => Helpers.Forward();\n",
                 ),
             },
         )
@@ -1132,7 +1132,7 @@ public u32 Observe(ref u32 input) effects reads(input) => Local.Inspect(ref inpu
                     "module Client;\n"
                     "import Transfer.Left as Chosen;\n"
                     "import Transfer.API as API;\n"
-                    "public u32 Run() effects calls(Chosen.Step) => API.Run();\n",
+                    "public u32 Run() ~> calls(Chosen.Step) => API.Run();\n",
                 ),
             },
         )
@@ -1196,7 +1196,7 @@ private Unit Store(ref u32 destination, u32 value) {
     return;
 }
 public bool CopyValue(ref u32 input, ref u32 destination)
-    effects reads(input), writes(destination)
+    ~> reads(input), writes(destination)
     ensures result == true
 {
     let observed = Inspect(ref input);
