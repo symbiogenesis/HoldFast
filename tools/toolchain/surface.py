@@ -1987,7 +1987,7 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("distinct-missing-equal", b"module M; public distinct Port u16;", "syntax"),
     ("distinct-const-modifier", b"module M; public const distinct Port = u16;", "syntax"),
     ("using-empty-header", b"module M; Unit F() { using () {} }", "syntax"),
-    ("using-paren-block-removed", b"module M; Unit F() { using (let h = Open()) { Read(in h); } }", "syntax"),
+    ("using-paren-var-refused", b"module M; Unit F() { using (var h = Open()) { Read(in h); } }", "syntax"),
     ("pipe-missing-rhs", b"module M; Nat F(Nat x) => x |> ;", "syntax"),
     ("match-guard-missing-expression", b"module M; Nat F(Option<Nat> x) => match (x) { Some(v) when => v, None => 0 };", "syntax"),
     ("when-as-identifier", b"module M; Nat F(Nat when) => when;", "syntax"),
