@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Behavioral tests for locked HoldFast package evidence and compatibility verdicts."""
 
+import json
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -413,6 +414,74 @@ public u32 Step(u32 x)
                 is unchanged_signature,
                 str(report["risk_flags"]),
             )
+
+
+def _compare_locked_foreign_premises() -> None:
+    with TemporaryDirectory() as tmp:
+        baseline, candidate = Path(tmp) / "before", Path(tmp) / "after"
+        for workspace in (baseline, candidate):
+            driver = _write(workspace, "driver", "v1", {}, "Driver")
+            adapter = _write(workspace, "adapter", "v1", {"driver": "v1"}, "Adapter")
+            client = _write(workspace, "client", "v1", {"adapter": "v1"}, "Client")
+            (driver / "module.hf").write_text("module Driver;\npublic definition Nat Read() => 7;\n", encoding="utf-8")
+            (adapter / "module.hf").write_text(
+                "module Adapter;\nimport Driver as D;\npublic definition Nat Sample() => D.Read();\n", encoding="utf-8",
+            )
+            (client / "module.hf").write_text(
+                "module Client;\nimport Adapter as A;\npublic definition Nat Use() => A.Sample();\n", encoding="utf-8",
+            )
+            manifest = driver / packages.MANIFEST
+            manifest.write_text(manifest.read_text(encoding="utf-8").replace('"target.cfg"', '"assumptions.json"'), encoding="utf-8")
+
+        def set_premises(workspace: Path, *premises: dict[str, object]) -> None:
+            (workspace / "driver/v1/assumptions.json").write_text(json.dumps({"assumptions": premises}), encoding="utf-8")
+            packages.lock_package(ROOT, workspace, "client", "v1", workspace / "client.lock")
+
+        def compare(before: Path, after: Path) -> dict[str, object]:
+            return package_evidence.compare_locked_packages(
+                ROOT, before, before / "client.lock", after, after / "client.lock", client_module="Client",
+            )
+
+        premise: dict[str, object] = {"name": "DeviceClock", "provenance": "device-abi-v1", "kind": "environment"}
+        set_premises(baseline)
+        set_premises(candidate, dict(premise, declarations=["Read"]))
+        expanded = compare(baseline, candidate)
+        ledger = _as_dict(expanded["assumption_ledger"], "assumption ledger")
+        ensure(expanded["verdict"] == "trust-policy-violation" and ledger["unchanged_signature_trust_expanded"] is True,
+               str(expanded))
+        replay = _as_dict(expanded["client_replay"], "frozen replay")
+        ensure(expanded["kernel_replayed"] is True and replay["baseline_client_replayed"] is True
+               and replay["candidate_client_replayed"] is True and replay["added_kernel_assumptions"] == [], str(replay))
+        [entry] = _as_list(ledger["added_assumptions"], "introduced premise")
+        ensure(isinstance(entry, dict) and entry.items() >= premise.items() and entry["public_declaration"] == "Driver.Read"
+               and entry["dependency_path"] == ["client", "adapter", "driver"], str(entry))
+        ensure("device-abi-v1" in package_evidence.format_human(expanded), str(expanded))
+
+        set_premises(baseline, dict(premise, declarations=["Driver.Read"]))
+        equivalent = compare(baseline, candidate)
+        ensure(equivalent["verdict"] == "compatible-source-verified", str(equivalent))
+        set_premises(candidate, dict(premise, declarations=["Read"], provenance="device-abi-v2"))
+        replaced = compare(baseline, candidate)
+        ledger = _as_dict(replaced["assumption_ledger"], "replaced ledger")
+        [added] = _as_list(ledger["added_assumptions"], "introduced premise")
+        [removed] = _as_list(ledger["removed_assumptions"], "withdrawn premise")
+        ensure(replaced["verdict"] == "trust-policy-violation" and _as_dict(added, "new")["provenance"] == "device-abi-v2"
+               and _as_dict(removed, "old")["provenance"] == "device-abi-v1", str(replaced))
+        review = package_evidence.format_human(replaced)
+        ensure("device-abi-v1" in review and "device-abi-v2" in review and "client -> adapter -> driver" in review, review)
+
+        set_premises(candidate, premise)
+        wider = compare(baseline, candidate)
+        ensure(wider["verdict"] == "trust-policy-violation", str(wider))
+        narrower = compare(candidate, baseline)
+        ensure(narrower["verdict"] == "compatible-source-verified", str(narrower))
+        for invalid, expected in (
+            (dict(premise, declarations=["Adapter.Sample"]), "unknown declaration"),
+            (dict(premise, provenance=""), "lacks provenance"),
+        ):
+            set_premises(candidate, invalid)
+            refused = compare(baseline, candidate)
+            ensure(refused["verdict"] == "refused-stale-or-invalid" and expected in str(refused["refusal_reasons"]), str(refused))
 
 
 def _weakened_ensures_breaks_opaque_client() -> None:
@@ -875,6 +944,8 @@ def cases() -> list[Case]:
              _locked_client_identity, lane="toolchain"),
         Case("unchanged signature transitive assumption fails trust policy then recovers",
              _transitive_assumption_policy_violation_and_recovery, lane="toolchain"),
+        Case("frozen package comparison checks locked foreign premise scope and provenance",
+             _compare_locked_foreign_premises, lane="toolchain"),
         Case("weakened public ensures breaks frozen opaque client proof",
              _weakened_ensures_breaks_opaque_client, lane="toolchain"),
         Case("validator bounded domain witnesses detect tightening and vacuous domains",

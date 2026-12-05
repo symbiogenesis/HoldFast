@@ -385,10 +385,11 @@ def _assumption_subject(
 
 
 def _collect_assumptions(
+    workspace: Path,
     closure: packages.Closure,
     outputs: dict[str, CheckedElaboration],
 ) -> tuple[list[Object], list[str]]:
-    """Collect transitive solver and unledgered assumption entries attributed across the DAG."""
+    """Collect locked premise declarations and solver obligations from the package closure."""
     owners = _module_owners(closure)
     dep_paths = _package_dependency_paths(closure)
     instance_mod_lookup: dict[tuple[str, str], tuple[str, str]] = {}
@@ -397,8 +398,36 @@ def _collect_assumptions(
         if scope is not None:
             instance_mod_lookup[scope.instance, mod_name.encode("ascii").hex()] = (pkg_name, mod_name)
 
+    _, declared, errors = assurance_presets._load_package_metadata(workspace, closure.lock)
     entries: list[Object] = []
-    errors: list[str] = []
+    declarations: dict[Site, assurance_presets._SourceDecl] = {}
+    public: set[Site] = set()
+    for mod_name, pkg_name in owners.items():
+        if any(item.declarations for item in declared[pkg_name]):
+            exports, module_declarations = assurance_presets._collect_module_declarations(
+                pkg_name, mod_name, closure.sources[mod_name], json.loads(outputs[mod_name].syntax)["ast"],
+            )
+            public.update(exp.name_site for exp in exports)
+            declarations.update(module_declarations)
+    selectors = assurance_presets._assumption_selectors(owners, declarations)
+    for pkg_name, items in declared.items():
+        for item in items:
+            sites = assurance_presets._assumption_sites(pkg_name, item, selectors.get(pkg_name, {}), errors)
+            if item.declarations and not sites:
+                continue
+            for site in sorted(sites) or [None]:
+                name = declarations[site].declaration if site else None
+                entries.append({
+                    "package": pkg_name,
+                    "module": site.module if site else None,
+                    "export": name,
+                    "public_declaration": f"{site.module}.{name}" if site and site in public else None,
+                    "kind": item.kind,
+                    "name": item.name,
+                    "provenance": item.provenance,
+                    "reason": f"{item.kind} assumption '{item.name}' from {item.provenance}",
+                    "dependency_path": dep_paths[pkg_name],
+                })
     seen_axioms: set[str] = set()
 
     for mod_name in closure.sources:
@@ -459,8 +488,12 @@ def _collect_assumptions(
     return entries, errors
 
 
-def _assumption_key(entry: Mapping[str, object]) -> tuple[object, ...]:
+def _assumption_key(entry: Mapping[str, object], *, package_wide: bool = False) -> tuple[object, ...]:
+    if "kind" in entry:
+        return ("declared", entry["package"], entry["kind"], entry["name"], entry["provenance"],
+                None if package_wide else entry["module"], None if package_wide else entry["export"])
     return (
+        "solver",
         entry.get("package"),
         entry.get("module"),
         entry.get("normalized_export"),
@@ -468,6 +501,16 @@ def _assumption_key(entry: Mapping[str, object]) -> tuple[object, ...]:
         entry.get("subject_sha256"),
         entry.get("unledgered"),
     )
+
+
+def _new_assumptions(current: Sequence[Object], previous: Sequence[Object]) -> list[Object]:
+    previous_keys = {_assumption_key(item) for item in previous}
+    added: dict[tuple[object, ...], Object] = {}
+    for item in current:
+        key = _assumption_key(item)
+        if key not in previous_keys and _assumption_key(item, package_wide=True) not in previous_keys:
+            added[key] = item
+    return list(added.values())
 
 
 def _parse_print_assumptions(output: str, allowed_raw: set[str]) -> tuple[list[str], list[str]]:
@@ -1146,12 +1189,10 @@ def compare_locked_packages(
             cast("Mapping[str, Object]", diff_summary["modules"]), b_outputs, c_outputs, replay=replay_rocq,
         )
 
-    b_assumptions, b_ledger_errs = _collect_assumptions(b_closure, b_outputs)
-    c_assumptions, c_ledger_errs = _collect_assumptions(c_closure, c_outputs)
-    b_keys = {_assumption_key(item) for item in b_assumptions}
-    c_keys = {_assumption_key(item) for item in c_assumptions}
-    added_assumptions = [item for item in c_assumptions if _assumption_key(item) not in b_keys]
-    removed_assumptions = [item for item in b_assumptions if _assumption_key(item) not in c_keys]
+    b_assumptions, b_ledger_errs = _collect_assumptions(baseline_ws, b_closure, b_outputs)
+    c_assumptions, c_ledger_errs = _collect_assumptions(candidate_ws, c_closure, c_outputs)
+    added_assumptions = _new_assumptions(c_assumptions, b_assumptions)
+    removed_assumptions = _new_assumptions(b_assumptions, c_assumptions)
     added_or_changed_public = {
         *cast("Mapping[str, object]", diff_summary["added_public"]),
         *cast("Mapping[str, object]", diff_summary["changed_public"]),
@@ -1166,31 +1207,20 @@ def compare_locked_packages(
     trust_violations: list[Object] = []
     for item in added_assumptions:
         path_str = " -> ".join(cast("list[str]", item["dependency_path"]))
+        owner = f"package '{item['package']}'"
+        if item.get("module") is not None:
+            owner += f" ({item['module']}.{item.get('normalized_export', item['export'])})"
         trust_violations.append({
-            "package": item["package"],
-            "module": item["module"],
-            "export": item["export"],
-            "axiom": item["axiom"],
-            "reason": item["reason"],
-            "subject_sha256": item["subject_sha256"],
-            "public_declaration": item["public_declaration"],
-            "dependency_path": item["dependency_path"],
-            "summary": (
-                f"package '{item['package']}' ({item['module']}.{item['normalized_export']}) "
-                f"introduced assumption via {path_str}: {item['reason']}"
-            ),
+            **item,
+            "summary": f"{owner} introduced assumption via {path_str}: {item['reason']}",
         })
     if added_assumptions:
         risk_flags.add("trust-expanded")
     if unchanged_signature_trust_expanded:
         risk_flags.add("unchanged-signature-trust-expanded")
 
-    refusal_reasons: list[str] = []
-    if c_ledger_errs or b_ledger_errs:
-        refusal_reasons.extend(
-            f"unledgered or prohibited Gallina assumption: {err}"
-            for err in (*b_ledger_errs, *c_ledger_errs)
-        )
+    refusal_reasons = [f"baseline assumption ledger: {err}" for err in b_ledger_errs]
+    refusal_reasons.extend(f"candidate assumption ledger: {err}" for err in c_ledger_errs)
 
     client_requested = client_source is not None or client_module is not None or client_rocq_check is not None
     if client_requested and client_source is None:
@@ -1490,17 +1520,19 @@ def format_human(report: Mapping[str, object]) -> str:
         lines.extend(f"  - {item}" for item in incomplete)
 
     trust = cast("list[Mapping[str, object]]", report.get("trust_violations", []))
-    if trust:
-        lines.append(
-            "Trust policy violations"
-            + (" (unchanged signature trust expanded):" if ledger.get("unchanged_signature_trust_expanded") else ":")
-        )
-        for item in trust:
+    removed = cast("list[Mapping[str, object]]", ledger.get("removed_assumptions", []))
+    trust_heading = "Trust policy violations"
+    if ledger.get("unchanged_signature_trust_expanded"):
+        trust_heading += " (unchanged signature trust expanded)"
+    for heading, items in ((trust_heading, trust), ("Removed assumptions", removed)):
+        if items:
+            lines.append(heading + ":")
+        for item in items:
             path = " -> ".join(cast("list[str]", item.get("dependency_path", [])))
-            lines.append(
-                f"  - {item.get('package')}/{item.get('module')}.{item.get('export')} "
-                f"via [{path}]: {item.get('reason')}"
-            )
+            owner = str(item["package"])
+            if item.get("module") is not None:
+                owner += f"/{item['module']}.{item['export']}"
+            lines.append(f"  - {owner} via [{path}]: {item.get('reason')}")
 
     if diff.get("shared_modules") or diff.get("added_modules") or diff.get("removed_modules"):
         lines.append(

@@ -659,15 +659,18 @@ def _load_package_metadata(
         for rel_path in sorted(files_map):
             if rel_path not in _ASSUMPTION_INPUT_NAMES:
                 continue
-            input_path = base / rel_path
-            if rel_path.endswith(".toml"):
-                data = tomllib.loads(input_path.read_text(encoding="utf-8"))
-            else:
-                parsed_json = json.loads(input_path.read_text(encoding="utf-8"))
-                if not isinstance(parsed_json, dict):
-                    errors.append(f"package '{pkg_name}' input '{rel_path}' must be a JSON object")
-                    continue
-                data = parsed_json
+            try:
+                raw = packages._read(packages._path(base, rel_path), packages.MAX_INPUT_BYTES)
+                if hashlib.sha256(raw).hexdigest() != files_map[rel_path]:
+                    raise ValueError("input digest differs from the lock")
+                source = raw.decode("utf-8")
+                data = tomllib.loads(source) if rel_path.endswith(".toml") else json.loads(source)
+            except (ValueError, OSError) as error:
+                errors.append(f"package '{pkg_name}' input '{rel_path}': {error}")
+                continue
+            if not isinstance(data, dict):
+                errors.append(f"package '{pkg_name}' input '{rel_path}' must be a JSON object")
+                continue
             if "preset" in data:
                 p_val = data["preset"]
                 if not isinstance(p_val, str) or p_val not in _VALID_PRESETS:
@@ -710,6 +713,31 @@ def _load_package_metadata(
                 )
         pkg_assumptions[pkg_name] = tuple(declared_list)
     return pkg_presets, pkg_assumptions, errors
+
+
+def _assumption_selectors(
+    module_to_pkg: Mapping[str, str], declarations: Mapping[Site, _SourceDecl],
+) -> dict[str, dict[str, set[Site]]]:
+    selectors: dict[str, dict[str, set[Site]]] = {}
+    for site, declaration in declarations.items():
+        name = declaration.declaration
+        package_selectors = selectors.setdefault(module_to_pkg[site.module], {})
+        for selector in (name, name.rsplit(".", 1)[-1], f"{site.module}.{name}"):
+            package_selectors.setdefault(selector, set()).add(site)
+    return selectors
+
+
+def _assumption_sites(
+    pkg_name: str, item: _DeclaredAssumption, selectors: Mapping[str, set[Site]], errors: list[str],
+) -> frozenset[Site]:
+    sites: set[Site] = set()
+    for selector in item.declarations:
+        matches = selectors.get(selector)
+        if matches is None:
+            errors.append(f"assumption '{item.name}' in '{pkg_name}' names unknown declaration '{selector}'")
+        else:
+            sites.update(matches)
+    return frozenset(sites)
 
 
 def _dependency_paths(
@@ -1110,12 +1138,7 @@ def evaluate_package_assurance(
 
     # Validate package-declared external/environment assumptions and internal solver axioms.
     before_assumption_checks = len(violations)
-    selectors: dict[str, dict[str, set[Site]]] = {}
-    for site, declaration in declarations.items():
-        name = declaration.declaration
-        package_selectors = selectors.setdefault(module_to_pkg[site.module], {})
-        for selector in (name, name.rsplit(".", 1)[-1], f"{site.module}.{name}"):
-            package_selectors.setdefault(selector, set()).add(site)
+    selectors = _assumption_selectors(module_to_pkg, declarations)
     approved_pkg_assumptions: dict[str, list[tuple[str, frozenset[Site]]]] = {}
     for pkg_name, declared_items in sorted(pkg_assumptions.items()):
         paths_from_root = _dependency_paths(root_pkg, pkg_name, pkg_deps)
@@ -1142,15 +1165,9 @@ def evaluate_package_assurance(
                     f"(provenance '{item.provenance}') via {path_desc}"
                 )
                 continue
-            sites: set[Site] = set()
-            for selector in item.declarations:
-                matches = selectors.get(pkg_name, {}).get(selector)
-                if matches is not None:
-                    sites.update(matches)
-                else:
-                    violations.append(f"assumption '{item.name}' in '{pkg_name}' names unknown declaration '{selector}'")
+            sites = _assumption_sites(pkg_name, item, selectors.get(pkg_name, {}), violations)
             if not item.declarations or sites:
-                approved_pkg_assumptions.setdefault(pkg_name, []).append((item.name, frozenset(sites)))
+                approved_pkg_assumptions.setdefault(pkg_name, []).append((item.name, sites))
 
     for owner_pkg, solver_entries in sorted(internal_solver_axioms.items()):
         paths_from_root = _dependency_paths(root_pkg, owner_pkg, pkg_deps)
