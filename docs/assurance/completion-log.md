@@ -1821,6 +1821,17 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+VerifiedOS independently replayed HoldFast `3476540` on 2026-12-05. The
+packet, frozen copy-service and Q35 manifest digests match the consumer pin.
+All 45 retained members match their recorded lengths and digests before and
+after decoding. The packet replay matches `7281618` on 14 development ELFs,
+34 calls and three protected-entry cases. The fixed-package reader matched
+3,248 executable bytes at three placements. The consumer also retained 25
+handoff refusal controls and a portable bundle verification. The installed
+entry, exact-image admission and three deployed packet claims remain open.
+[Consumer pin](https://github.com/symbiogenesis/VerifiedOS/blob/26fcd245e70f17bcaafe9fd1f4e90ebf9c910334/tools/holdfast-pin.json) ·
+[Packet replay and package evidence](https://github.com/symbiogenesis/VerifiedOS/blob/26fcd245e70f17bcaafe9fd1f4e90ebf9c910334/PLAN.md#sequencing)
+
 Live handoff generation and verification bind the guard-to-layout entry bridge
 to its three committed Rocq sources, premise and theorem inventories, and
 kernel replay status. Offline verification reconstructs that coverage without
@@ -1830,6 +1841,13 @@ even with a recomputed manifest digest. The packet source-core binding also
 refuses changed or missing executable projection digests for any of the four
 functions and changed proof-only neighbor observations. All 11 host handoff
 cases pass; the native live case has its own qualification.
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
+The protected-entry audit records the actual compiler, simulator and profile
+identities and rechecks their bytes after execution. The live handoff checks
+them against its selected tools and attached packet receipt. The verifier
+refuses changes to the identities or execution modes, including in a manifest
+with a recomputed digest. [Entry audit](../../tools/toolchain/packet_entry_audit.py) ·
 [Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
 
 The handoff binds all six Rocq inputs to the packet composition proof.
@@ -3598,6 +3616,13 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The generated packet binding connects the four validator guards to their
+source bytes. A bounded Rocq parser checks each guard header against the
+predicate projected from the parsed validator. The standalone source-core
+report and live handoff retain the checked theorem alongside the existing
+packet execution and erasure proofs. [Authored core](../../tools/rocq/packet_authored_core.v) ·
+[Source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 Rocq compares the packet validator and its three helpers before and after
 inserting six pure proof statements. Seven zero-axiom equalities cover the
