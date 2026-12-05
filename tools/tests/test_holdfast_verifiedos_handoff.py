@@ -1123,7 +1123,7 @@ def _check_frontend_receipt_attachment(
         for field in lowering:
             package_field = "elaboration_sha256" if field == "gallina_sha256" else field
             refusal = f"packet source-core {package_field} differs from first-slice qualification"
-            changed = {"lowering_provenance": {**lowering, field: "0" * 64}}
+            changed: dict[str, object] = {"lowering_provenance": {**lowering, field: "0" * 64}}
             _write_manifest(receipt, changed)
             _expect_refusal(build, refusal)
 
