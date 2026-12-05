@@ -848,7 +848,8 @@ discard or move it. An alternative uses the same scrutinee and tests
 alternatives in source order; coverage, reachability, discards, loans,
 grades and branch obligations must be valid for every alternative
 individually. Initially alternative arms require a copyable scrutinee
-and omit guards. A shared arm is not a permission to join distinct resources
+and omit guards; the scrutinee cannot carry a pending result-verdict
+obligation. A shared arm is not a permission to join distinct resources
 or to duplicate the subject. Binding patterns (including `as` binders)
 inside either form are refused.
 [Pattern test scope](#pattern-test-scope) ·
@@ -915,7 +916,8 @@ witness, for example `assert exists (Nat n) => n + 1 == 2 by witness(1);`.
 For a single existential binder this checks the witness against the
 binder's type and discharges the body with capture-avoiding substitution
 of that witness; a wrong witness, unresolved proof or unsupported goal
-cannot become an assumption. The witness name is contextual in a direct `by witness(e)` justification
+cannot become an assumption. The witness name is contextual in a direct
+`by witness(e)` justification
 (including a short declaration proof). Elsewhere it is an ordinary identifier;
 parenthesize an ordinary call to distinguish it from witness introduction.
 [Proof mode](reference.md#proof-mode)
@@ -948,6 +950,14 @@ representation. Keep explicit widths for unresolved or deliberately
 represented values. This uses existing inference, not new default widths,
 numeric conversions or relaxed bounds.
 [Contextual inference](first-release.md#contextual-inference)
+
+The schema-2 parser retains the authored forms: `not_pattern` contains a
+pattern; `or_pattern` contains alternatives; `out_variable` has an
+`immutable: true` field for `out let`; `using_block` contains its binding
+and body; dotted field-update names retain the full path span. A contextual
+`unchanged` node contains its values; a block definition retains its block;
+`proof_by` and `witness` contain the authored justification value.
+Lowering these forms does not rewrite the authenticated source envelope.
 
 The parser qualification must retain exact authored tokens and source spans.
 Semantic consumers compare each shorter form with its existing equivalent,

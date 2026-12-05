@@ -420,7 +420,7 @@ applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.m
 - [ ] **Q25gw · Qualify concise syntax refinements on their semantic consumers** · 48 h, range 24–72 · I
   - **Owner** `frontend`
   - **Start** Use the [concise syntax contract](docs/language/surface-grammar.md#concise-syntax-refinements) and the existing explicit forms as semantic oracles.
-  - **Check** Compare located parsing, checked elaboration and proof replay for negated and alternative patterns, immutable output locals, unchanged-value postconditions, pure definition blocks, short proofs, explicit witnesses, nested record updates and scoped disposal. Include nonbinding, overlapping-path, uninitialized-output, invalid-witness and cleanup-exit refusals. Compare applicable lowering, grade, loan and effect evidence with the explicit forms, and verify source-preserving formatting and editor recovery. Qualify contextual literals under [Q25as](#q25as) and [Q25at](#q25at).
+  - **Check** Compare located parsing, checked elaboration and proof replay for negated and alternative patterns, immutable output locals, unchanged-value postconditions, pure definition blocks, short proofs, explicit witnesses, nested record updates and scoped disposal. Include nonbinding, overlapping-path, uninitialized-output, invalid-witness and cleanup-exit refusals. Compare applicable lowering, grade, loan and effect evidence with the explicit forms, and verify source-preserving formatting and editor recovery. Qualify contextual literals under [Q25as](#q25as) and [Q25at](#q25at). [Partial evidence](docs/assurance/completion-log.md#q25gw-qualify-concise-syntax-refinements-on-their-semantic-consumers)
 
 <a id="q25eg"></a>
 
