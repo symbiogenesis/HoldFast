@@ -1843,6 +1843,13 @@ functions and changed proof-only neighbor observations. All 11 host handoff
 cases pass; the native live case has its own qualification.
 [Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
 
+The protected-entry audit records the actual compiler, simulator and profile
+identities and rechecks their bytes after execution. The live handoff checks
+them against its selected tools and attached packet receipt. The verifier
+refuses changes to the identities or execution modes, including in a manifest
+with a recomputed digest. [Entry audit](../../tools/toolchain/packet_entry_audit.py) ·
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 The handoff binds all six Rocq inputs to the packet composition proof.
 Generation and offline verification compare the tracked units with the pinned
 checkout and the two generated units with the validator and binding digests.
@@ -3609,6 +3616,13 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The generated packet binding connects the four validator guards to their
+source bytes. A bounded Rocq parser checks each guard header against the
+predicate projected from the parsed validator. The standalone source-core
+report and live handoff retain the checked theorem alongside the existing
+packet execution and erasure proofs. [Authored core](../../tools/rocq/packet_authored_core.v) ·
+[Source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 Rocq compares the packet validator and its three helpers before and after
 inserting six pure proof statements. Seven zero-axiom equalities cover the

@@ -95,12 +95,17 @@ also checks the validator digest against the retained first-slice qualification.
 The binding also records the four executable syntax projection digests, checked
 before and after erasing pure inline proofs. For the neighbor with six added
 proof statements, Rocq checks equality of all four elaborated functions and
-their three mutable-argument post-states. The handoff reconstructs the
+their three mutable-argument post-states. In the generated binding, a bounded
+Rocq parser reads the bytes of the four validator guard headers and checks
+their predicates against the projected syntax. The handoff reconstructs the
 comparison units and checks the recorded replay status. Q25ap records the
 [abstract entry bridge](../../tools/rocq/packet_entry_bridge.v) proof units,
 explicit premises, theorem inventory and replay verdict. Verification matches
 all three proof source digests to the committed closure and reconstructs the
-bridge's coverage without fresh kernel execution.
+bridge's coverage without fresh kernel execution. The live entry audit records
+the compiler, Sail simulator and model profile it actually used. Handoff
+creation checks these identities against the selected tools and any attached
+packet receipt. Offline verification checks the identities and execution modes.
 The producer entries identify whether Rocq ran. Whole-frontend correspondence
 through parsing and erasure remains due.
 Q25ba's live producer entry records its inventory of prerequisites and pending

@@ -277,6 +277,9 @@ suffix and the view's exact payload observations. The live handoff retains this 
 identifies the validator, classifier, layout proof, authored core, execution
 proof and generated binding used together in replay. The verifier reconstructs
 this inventory even when checking the binding offline.
+The generated binding also checks the framing, header, length and checksum
+guard predicates against a Rocq parse of their source bytes. The result is
+recorded in `rocq.predicate_syntax_theorems`.
 `core.runtime_projection_sha256` records the four executable syntax projection
 digests, also recorded in the generated binding. The proof-only neighbor adds
 six pure inline proof statements across all four functions. Its runtime
@@ -286,8 +289,10 @@ elaboration. The verifier reconstructs the comparison units and checks the
 recorded replay mode. Four same-shape changes to runtime expressions refuse.
 The live handoff also retains the abstract guard-to-layout bridge audit under
 `local_producers.Q25ap.live_check.entry_bridge`, with its three proof source
-digests and explicit entry premises. This is distinct from the installed
-machine and caller evidence still required for descriptor validity.
+digests and explicit entry premises. The same live entry records the paths
+and hashes of the compiler, simulator and model profile used by the audit in
+`target_tools`. They must agree with `verifiedos_tools` and with the attached
+packet receipt. The installed caller still owes the descriptor-validity proof.
 
 Use the retained `holdfast-first-slice/qualification.json` under the guest
 build directory for this checkout. Keep its associated output directory and
