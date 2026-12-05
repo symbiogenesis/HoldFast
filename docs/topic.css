@@ -1,299 +1,296 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 .topic-page {
-    background:
-        radial-gradient(ellipse at top left, rgba(143, 174, 255, 0.13), transparent 38rem),
-        radial-gradient(ellipse at top right, rgba(110, 224, 184, 0.09), transparent 34rem),
-        var(--page);
+    background: radial-gradient(ellipse at top left,rgba(143,174,255,.13),transparent 38rem),radial-gradient(ellipse at top right,rgba(110,224,184,.09),transparent 34rem),var(--page)
 }
 
 .topic-header {
     border-bottom: 1px solid var(--line);
-    background: rgba(11, 15, 23, 0.82);
+    background: rgba(11,15,23,.82)
 }
 
-.topic-header-inner,
-.topic-main {
+.topic-header-inner,.topic-main {
     max-width: 64rem;
     margin-inline: auto;
-    padding-inline: clamp(1rem, 4vw, 2.5rem);
+    padding-inline: clamp(1rem,4vw,2.5rem)
 }
 
-.topic-header-inner,
-.topic-nav,
-.topic-actions {
+.topic-header-inner {
+    gap: .75rem 1.25rem
+}
+
+.topic-actions,.topic-header-inner,.topic-nav {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem 1.25rem;
+    align-items: center
+}
+
+.topic-actions {
+    gap: .75rem 1.25rem
 }
 
 .topic-header-inner {
     justify-content: space-between;
-    padding-block: 0.875rem;
+    padding-block: .875rem
 }
 
 .topic-nav {
-    gap: 0.25rem;
+    gap: .25rem
 }
 
 .topic-nav .nav-item {
-    font-size: 0.875rem;
+    font-size: .875rem
 }
 
 .topic-main {
-    padding-block: clamp(1.5rem, 5vw, 3.5rem) clamp(2.5rem, 7vw, 5rem);
+    padding-block: clamp(1.5rem,5vw,3.5rem) clamp(2.5rem,7vw,5rem);
     font-size: 1rem;
-    line-height: 1.65;
+    line-height: 1.65
 }
 
 .topic-intro {
-    padding: clamp(1.25rem, 4vw, 2.5rem);
+    padding: clamp(1.25rem,4vw,2.5rem)
 }
 
 .topic-main h1 {
     margin: 0;
-    font-size: clamp(2.25rem, 6vw, 4rem);
+    font-size: clamp(2.25rem,6vw,4rem);
     line-height: 1.05;
-    letter-spacing: -0.045em;
-    text-wrap: balance;
+    letter-spacing: -.045em;
+    text-wrap: balance
 }
 
 .topic-lead {
     margin-block: 1rem 1.5rem;
-    font-size: clamp(1.125rem, 2.5vw, 1.375rem);
-    max-width: 58ch;
+    font-size: clamp(1.125rem,2.5vw,1.375rem);
+    max-width: 58ch
 }
 
-.topic-main p,
-.topic-main dl,
-.topic-main ul,
-.topic-main ol {
+.topic-main dl,.topic-main ol,.topic-main p,.topic-main ul {
     max-width: 72ch;
-    color: var(--muted);
+    color: var(--muted)
 }
 
-.topic-content > p {
+.topic-content>p {
     max-width: none;
-    padding-inline: clamp(1.125rem, 2.5vw, 1.5rem);
+    padding-inline: clamp(1.125rem,2.5vw,1.5rem)
 }
 
 .topic-main article {
-    overflow-wrap: anywhere;
+    overflow-wrap: anywhere
 }
 
 .topic-main [id] {
-    scroll-margin-top: 1.25rem;
+    scroll-margin-top: 1.25rem
 }
 
 .topic-toc {
     margin: 1.5rem 0;
     padding: 1rem 1.25rem;
     border: 1px solid var(--line);
-    border-radius: 0.625rem;
-    background: var(--panel);
+    border-radius: .625rem;
+    background: var(--panel)
 }
 
 .topic-main .topic-toc h2 {
-    font-size: 1.125rem;
+    font-size: 1.125rem
 }
 
 .topic-toc ul {
     margin: 0;
     max-width: none;
     columns: 16rem 2;
-    column-gap: 2rem;
+    column-gap: 2rem
 }
 
 .topic-toc li {
-    break-inside: avoid;
+    break-inside: avoid
 }
 
 .topic-main h2 {
-    margin: 0 0 0.65rem;
-    font-size: clamp(1.5rem, 4vw, 2rem);
+    margin: 0 0 .65rem;
+    font-size: clamp(1.5rem,4vw,2rem);
     line-height: 1.2;
-    letter-spacing: -0.025em;
+    letter-spacing: -.025em
 }
 
-.topic-content > h2 {
-    margin-top: clamp(2rem, 6vw, 3.5rem);
-    padding-top: clamp(1.5rem, 4vw, 2.25rem);
-    border-top: 1px solid var(--line);
+.topic-content>h2 {
+    margin-top: clamp(2rem,6vw,3.5rem);
+    padding-top: clamp(1.5rem,4vw,2.25rem);
+    border-top: 1px solid var(--line)
 }
 
-.topic-content :is(h3, h4, h5, h6) {
-    margin: 1.75rem 0 0.5rem;
-    line-height: 1.35;
+.topic-content :is(h3,h4,h5,h6) {
+    margin: 1.75rem 0 .5rem;
+    line-height: 1.35
 }
 
 .topic-content h3 {
-    font-size: 1.25rem;
+    font-size: 1.25rem
 }
 
-.topic-content :is(h4, h5, h6) {
-    font-size: 1rem;
+.topic-content :is(h4,h5,h6) {
+    font-size: 1rem
 }
 
-.topic-content :is(ul, ol) {
-    padding-inline-start: 1.5rem;
+.topic-content :is(ul,ol) {
+    padding-inline-start: 1.5rem
 }
 
-.topic-content li + li {
-    margin-top: 0.375rem;
+.topic-content li+li {
+    margin-top: .375rem
 }
 
 .topic-content li::marker {
-    color: var(--accent);
+    color: var(--accent)
 }
 
-.topic-content li > p {
-    margin-block: 0.5rem;
+.topic-content li>p {
+    margin-block: .5rem
 }
 
-.topic-content :is(strong, th) {
-    color: var(--text);
+.topic-content :is(strong,th) {
+    color: var(--text)
 }
 
 .topic-content blockquote {
     max-width: 72ch;
     margin: 1.25rem 0;
-    padding: 0.75rem 1rem;
+    padding: .75rem 1rem;
     border-inline-start: 3px solid var(--accent);
-    border-radius: 0 0.5rem 0.5rem 0;
-    background: var(--panel);
+    border-radius: 0 .5rem .5rem 0;
+    background: var(--panel)
 }
 
-.topic-content blockquote > :first-child {
-    margin-block-start: 0;
+.topic-content blockquote>:first-child {
+    margin-block-start: 0
 }
 
-.topic-content blockquote > :last-child {
-    margin-block-end: 0;
+.topic-content blockquote>:last-child {
+    margin-block-end: 0
 }
 
 .topic-content img {
     max-width: 100%;
-    height: auto;
+    height: auto
 }
 
 .topic-content hr {
     margin-block: 2rem;
     border: 0;
-    border-top: 1px solid var(--line);
+    border-top: 1px solid var(--line)
 }
 
 .topic-table {
     margin-block: 1.25rem;
     overflow-x: auto;
     border: 1px solid var(--line);
-    border-radius: 0.625rem;
-    background: var(--panel);
+    border-radius: .625rem;
+    background: var(--panel)
 }
 
 .topic-table:focus-visible {
     outline: 2px solid var(--accent);
-    outline-offset: 2px;
+    outline-offset: 2px
 }
 
 .topic-table table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 0.9375rem;
-    color: var(--muted);
+    font-size: .9375rem;
+    color: var(--muted)
 }
 
-.topic-table :is(th, td) {
-    padding: 0.65rem 0.875rem;
+.topic-table :is(th,td) {
+    padding: .65rem .875rem;
     border-bottom: 1px solid var(--line);
     text-align: start;
-    vertical-align: top;
+    vertical-align: top
 }
 
 .topic-table th {
-    background: var(--panel-elevated);
+    background: var(--panel-elevated)
 }
 
 .topic-table tbody tr:last-child td {
-    border-bottom: 0;
+    border-bottom: 0
 }
 
 .topic-main dt {
-    margin-top: 0.875rem;
-    color: var(--text);
-    font-weight: 600;
+    margin-top: .875rem
 }
 
 .topic-main dd {
-    margin: 0.25rem 0 0;
+    margin: .25rem 0 0
 }
 
 .topic-main code {
     font-family: var(--mono);
-    font-size: 0.9375em;
-    color: var(--mint);
+    font-size: .9375em;
+    color: var(--mint)
+}
+
+.topic-code,.topic-main pre {
+    border: 1px solid var(--line);
+    border-radius: .625rem;
+    background: linear-gradient(160deg,var(--panel),var(--editor))
 }
 
 .topic-code {
-    margin: 1.25rem 0;
-    border: 1px solid var(--line);
-    border-radius: 0.625rem;
-    background: linear-gradient(160deg, var(--panel), var(--editor));
+    margin: 1.25rem 0
 }
 
 .topic-code figcaption {
-    padding: 0.48rem 1rem;
+    padding: .48rem 1rem;
     border-bottom: 1px solid var(--line);
-    border-radius: 0.625rem 0.625rem 0 0;
+    border-radius: .625rem .625rem 0 0;
     background: var(--panel-elevated);
     color: var(--muted);
-    font: 0.8125rem/1.5 var(--mono);
+    font: .8125rem/1.5 var(--mono)
 }
 
 .topic-main pre {
     padding: 1rem;
     overflow-x: auto;
-    border: 1px solid var(--line);
-    border-radius: 0.625rem;
-    background: linear-gradient(160deg, var(--panel), var(--editor));
-    overflow-wrap: normal;
+    overflow-wrap: normal
 }
 
 .topic-code pre {
     margin: 0;
     border: 0;
-    background: transparent;
+    background: 0 0
 }
 
 .topic-main pre code {
-    font-size: 0.875rem;
+    font-size: .875rem;
+    color: var(--text)
+}
+
+.topic-action,.topic-main dt {
     color: var(--text);
+    font-weight: 600
 }
 
 .topic-action {
-    padding: 0.55rem 0.9rem;
-    border: 1px solid rgba(143, 174, 255, 0.38);
-    border-radius: 0.5rem;
-    background: linear-gradient(120deg, rgba(143, 174, 255, 0.22), rgba(110, 224, 184, 0.12));
-    color: var(--text);
-    font-weight: 600;
+    padding: .55rem .9rem;
+    border: 1px solid rgba(143,174,255,.38);
+    border-radius: .5rem;
+    background: linear-gradient(120deg,rgba(143,174,255,.22),rgba(110,224,184,.12))
 }
 
 .topic-action:hover {
     border-color: var(--accent);
     color: #fff;
-    text-decoration: none;
+    text-decoration: none
 }
 
 .topic-source {
     margin-top: 3rem;
     padding-top: 1rem;
     border-top: 1px solid var(--line);
-    font-size: 0.875rem;
+    font-size: .875rem
 }
 
-.topic-actions a:not(.topic-action),
-.topic-lead a,
-.topic-content a {
+.topic-actions a:not(.topic-action),.topic-content a,.topic-lead a {
     text-decoration: underline;
-    text-underline-offset: 0.16em;
+    text-underline-offset: .16em
 }
