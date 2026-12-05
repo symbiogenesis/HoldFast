@@ -25,6 +25,7 @@ _CORE_AUDITED = (
     "fold_step_preserves_locations",
     "core_fix_agrees_with_counted_fold",
     "core_fix_returns_counted_value_with_repeated_accumulator",
+    "erased_fix_agrees_with_counted_fold",
 )
 
 
