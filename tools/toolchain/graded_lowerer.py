@@ -797,7 +797,8 @@ class _CoreLowerer:
         for case in cases:
             pattern = cast("Node", case["pattern"])
             alternatives = cast("list[Node]", pattern["patterns"]) if pattern["kind"] == "or_pattern" else [pattern]
-            for alternative in alternatives:
+            for branch_pattern in alternatives:
+                alternative = branch_pattern
                 while alternative["kind"] == "group_pattern":
                     alternative = cast("Node", alternative["pattern"])
                 key = self._closed_pattern_key(ty, alternative)

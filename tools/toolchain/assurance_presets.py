@@ -662,7 +662,8 @@ def _load_package_metadata(
             try:
                 raw = packages._read(packages._path(base, rel_path), packages.MAX_INPUT_BYTES)
                 if hashlib.sha256(raw).hexdigest() != files_map[rel_path]:
-                    raise ValueError("input digest differs from the lock")
+                    errors.append(f"package '{pkg_name}' input '{rel_path}': input digest differs from the lock")
+                    continue
                 source = raw.decode("utf-8")
                 data = tomllib.loads(source) if rel_path.endswith(".toml") else json.loads(source)
             except (ValueError, OSError) as error:

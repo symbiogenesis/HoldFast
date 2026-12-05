@@ -72,7 +72,8 @@ public bool Spans(in Span<byte> a, in Span<byte> b) { return a.Disjoint(b); }
     checked = elaborate.elaborate(source, tree)
     lowered = sync_lowering.lower_module(source, tree, checked=checked)
     receipts = lowered.receipt["operation_receipts"]
-    assert isinstance(receipts, list), "missing operation receipts"
+    if not isinstance(receipts, list):
+        raise TypeError("missing operation receipts")
     expected_symbols = {
         "Words": "holdfast_slots_u32_disjoint",
         "Bytes": "holdfast_slots_u8_disjoint",
