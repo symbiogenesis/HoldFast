@@ -37,9 +37,11 @@ access. Executable costs need evidence at the compiled representation.
 | `@ NatBound(1)` | At most one use (affine). |
 | `@ NatBound(2)` | Zero, one or two uses. |
 
-A call scales argument demand by the callee's declared grade. Here `n + n` uses
-`n` twice and `x` permits two uses. The caller needs four even though the body
-uses `x` once. Changing `NatBound(4)` to `NatBound(3)` fails.
+A call scales the argument's demand by the parameter's declared grade.
+Here `n + n` uses `n` twice. The lambda may use its parameter `x` up to twice,
+so the checker charges the caller for up to four uses of `n`. The lambda
+body uses `x` once, but the call is checked against its declared bound of two.
+Changing `NatBound(4)` to `NatBound(3)` fails.
 
 ```hf
 public definition Nat ScalePublishedBound(Nat n @ NatBound(4)) =>

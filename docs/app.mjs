@@ -8,6 +8,9 @@ const MAX_CONSOLE_EXPRESSION_BYTES = 4096;
 const MAX_STATIC_STEPS = 4096;
 const MAX_EMITTED_GALLINA_BYTES = 262144;
 const MAX_NAT_VALUE = 10n ** 256n - 1n;
+const TYPED_LOCAL_DIAGNOSTIC =
+  "local declaration needs a binding keyword before its type. Write 'let T x = e;' for an immutable local. " +
+  "The wider HoldFast surface also accepts 'var T x = e;' for a mutable local";
 
 export const EXAMPLES = {
   squares: {
@@ -141,7 +144,7 @@ public Nat Main() => Remaining(total: 12, used: 5);
 `,
   },
   division: {
-    summary: "Zero-guarded integer division and remainder with left-associative precedence.",
+    summary: "Check the group size before dividing. Use division to count complete groups and remainder to count leftover items.",
     expression: "Groups(count: 17, size: 5)",
     valueType: "Nat",
     suggestions: [
@@ -199,7 +202,7 @@ public Nat Main() => Groups(count: 17, size: 5);
 `,
   },
   constants: {
-    summary: "Compile-time const parameters folded statically alongside runtime inputs.",
+    summary: "Compute the multiplier from a const parameter, then apply it to a runtime sample.",
     expression: "Process(5)",
     valueType: "Nat",
     suggestions: [
@@ -270,7 +273,7 @@ public const Nat Base = 1_000;
 /// Parameter names document each value at a call site.
 public Nat Combine(Nat left, Nat right) => left + right;
 
-/// Adds 24 to Base using a named-argument call to Combine.
+/// Adds eight to Base with Combine, then adds sixteen to the result.
 public Nat Total()
 {
     let Nat amount = Combine(left: Base, right: 8);
@@ -676,8 +679,8 @@ function unsupportedMessage(spelling) {
   };
   if (spelling === "var") {
     return (
-      "'var' declares a mutable binding; let and unmarked type-first bindings are immutable. " +
-      "Local reassignment requires the wider HoldFast surface; the pure prototype does not support mutation"
+      "'var' declares a mutable binding and requires the wider HoldFast surface. " +
+      "Use 'let' for an immutable local in the pure prototype"
     );
   }
   if (modes[spelling]) {
@@ -1034,7 +1037,7 @@ class PureParser {
           "syntax",
           startTok.site.line,
           startTok.site.column,
-          "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')"
+          TYPED_LOCAL_DIAGNOSTIC
         );
       }
       if (this.current.kind === "word" && this.current.text === "let") {
@@ -2053,7 +2056,7 @@ function checkPureBlock(
           "unsupported",
           stmt.site.line,
           stmt.site.column,
-          `cannot reassign immutable binding '${stmt.name.text}'; let, parameter, const and unmarked type-first bindings are immutable`
+          `cannot reassign immutable binding '${stmt.name.text}'. For reassignment, declare a 'var' in the wider HoldFast surface`
         );
       }
       throw new HoldFastError(
@@ -4172,7 +4175,7 @@ class MathParser {
         "syntax",
         this.current.site.line,
         this.current.site.column,
-        "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')"
+        TYPED_LOCAL_DIAGNOSTIC
       );
     }
     const lhs = this.parseExpression();
@@ -7574,7 +7577,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("edited-source").hidden = text === EXAMPLES[state.exampleName].source;
     state.version++;
     invalidateServices();
-    clearCompilation("Source changed. Compile again to generate Gallina for this source.");
+    clearCompilation("Source changed. Compile again to check this version.");
     clearEvaluation();
     if (state.undoSource && state.undoSource.after !== text) {
       state.undoSource = null;

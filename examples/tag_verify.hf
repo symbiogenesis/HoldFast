@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Fixed-length constant-time authentication-tag comparison and secret buffer zeroization.
+// Compare every byte of two equal-length tags and clear a scratch span in a separate pass.
+// [Trace and erasure requirements](../docs/language/systems-profile.md#secret-processing-client).
 module Examples.TagVerify;
 
 public bool VerifyTag(in Span<byte> expected, in Span<byte> submitted)

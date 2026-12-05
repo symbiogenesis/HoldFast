@@ -62,10 +62,11 @@ The full module also shows equality proofs and indexed types.
 
 ## The specification gap
 
-The intended result for input `3` is `3`. Open the [local Playground](#kernel-replay),
-replace the editor contents with the complete `LoopContracts` module above, and
-select **Compile**. In **Console**, enter `Nat(CountUpTo(3usize))`, set **Result type**
-to `Nat`, and select **Run** to get `3`.
+The intended result for input `3` is `3`. Start the local Playground and open
+the URL it prints. Replace the editor contents with the complete `LoopContracts`
+module above and select **Compile**. In **Console**, enter `Nat(CountUpTo(3usize))`,
+set **Result type** to `Nat`, and select **Run** to get `3`.
+[Local Playground setup](../tooling/playground.md#scope-and-launch)
 
 Keep the module declaration and replace `CountUpTo` with the version below.
 Select **Compile** again. The weaker postcondition requires the result to be at
@@ -126,7 +127,7 @@ public lemma SameValue()
 
 The elaborator translates supported HoldFast programs and proofs to Gallina,
 Rocq's language. The kernel checks that the proof term has the theorem's type.
-[Rocq reference manual](https://rocq-prover.org/doc/v9.0/refman/index.html)
+[Rocq 9.3.0 reference manual](https://rocq-prover.org/doc/V9.3.0/refman/)
 
 From the repository root, launch the native Playground and open the printed
 loopback URL. Use `python3` on Linux.

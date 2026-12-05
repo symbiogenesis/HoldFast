@@ -42,8 +42,9 @@ HoldFast exposes shared and exclusive access, familiar from Rust's `&T` and
 
 ## Example of borrowing two elements of the same vector
 
-`ReadAfterClear` lends the source row for reading and the target row exclusively.
-Because `ClearPeer` empties the target first, the loans must cover different rows.
+`ReadAfterClear` lends one row to `ClearPeer` for reading and another for
+writing. If both arguments referred to the same row, clearing the target would
+also empty the source before the read.
 
 ```hf
 module NestedIndexedInvalidation;
@@ -102,8 +103,9 @@ public u32 SumInitializedBounds()
 }
 ```
 
-`out var` creates two locals. The call sets `low` to 11 and `high` to 12, giving
-the postcondition's sum of 23. Remove `high = low + 1;` and the native checker
+`out var low` and `out var high` each declare a local that becomes available
+after the call. The call sets `low` to 11 and `high` to 12, giving the
+postcondition's sum of 23. Remove `high = low + 1;` and the native checker
 refuses the return with `high` uninitialized.
 [Initialization example in the source module](../../examples/dependent.hf)
 
