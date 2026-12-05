@@ -111,9 +111,6 @@ The tracked tree distributes HoldFast's harness and authored fixture records. LL
 executables, shared libraries and upstream source stay with the external tool
 installation.
 
-<a id="independent-gallina-source-map-reader"></a>
-<a id="boolean-web-execution-engine"></a>
-
 ## JavaScript linter
 
 The [repository gate](tools/toolchain/javascript.py) runs the standalone
@@ -122,6 +119,9 @@ It verifies the Windows or Linux archive and executable before use. Oxlint is
 MIT, copyright VoidZero Inc., contributors and Boshen. The binaries are cached
 for development and CI and are outside the repository and published site.
 [Upstream license](https://github.com/oxc-project/oxc/blob/oxlint_v1.95.0/LICENSE)
+
+<a id="independent-gallina-source-map-reader"></a>
+<a id="boolean-web-execution-engine"></a>
 
 ## Independent Node.js runtime
 
@@ -142,7 +142,7 @@ separate notices for bundled dependencies.
 
 ## CI environment setup and audits
 
-The static, Pages and dependency audit workflows use the shared
+The static checks, Pages build, dependency audit and graded-core benchmark use the shared
 [tool setup action](.github/actions/setup-toolchain/action.yml). It invokes
 `actions/setup-python` v7.1.0 at `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0`.
 The action is MIT, copyright 2018 GitHub, Inc. and contributors. Its upstream
@@ -387,6 +387,8 @@ harness.
 [Dape license](https://github.com/svaante/dape/blob/1d45904b40bfdbdbe0e29546a13d7859a478f710/LICENSE) ·
 [DAP license](https://github.com/microsoft/debug-adapter-protocol/blob/33b31f1f5243fc56bb531af1846974c383fe6877/License.txt)
 
+## References evaluated for reuse
+
 [CoqEAL and Trocq](docs/assurance/verification-strategy.md#existing-tooling-and-implementation-owners)
 and QCheck are unselected candidates. A concrete consumer must qualify the
 selected release and dependency licenses before incorporation. The [Plinth/Plutus paper](docs/assurance/verification-strategy.md#compilation-and-executable-models)
@@ -394,15 +396,16 @@ is a compiler-architecture reference only. No software source is taken from its
 artifact, and the paper's publication licence supplies no software grant.
 
 Under the [acceleration licensing screening](docs/assurance/verification-strategy.md#where-time-might-be-saved),
-permissive unselected candidates evaluated for future qualification include
-`LLM4Rocq/rocq-mcp` and `rocq-skills` (Apache-2.0), `ufmg-smite/carcara`
-(Apache-2.0), `bytecodealliance/wasmtime` VeriISLE and `regalloc2` (Apache-2.0
+candidates for future qualification include `rocq-skills` (Apache-2.0),
+`bytecodealliance/wasmtime` VeriISLE and `regalloc2` (Apache-2.0
 with LLVM Exception), `katamaran-project/katamaran` (BSD-2-Clause),
 `iris/diaframe` (BSD-3-Clause), `logsem/cerisier` (BSD-3-Clause, subject to
-`extra/` exclusions), GPL-free builds of `cvc5/cvc5` and `cvc5/ethos`
-(BSD-3-Clause without CLN/GLPK), and `mit-plv/bedrock2` and `mit-plv/kami`
-(MIT). None is yet incorporated; each requires pinned-revision qualification and
-dependency review before adoption. Reciprocal or non-commercial upstreams—including
+`extra/` exclusions), and `mit-plv/bedrock2` and `mit-plv/kami` (MIT).
+Each requires pinned-revision qualification and dependency review before
+adoption. The [WSL trials](#q25fp-and-q25fe-local-wsl-development-tools)
+record the builds and terms for local use of `rocq-mcp`, Carcara, cvc5 and Ethos.
+
+Reciprocal or non-commercial upstreams—including
 `smtcoq/smtcoq` (CeCILL-C), `mit-plv/koika` (LGPL-2.1),
 `NUS-Program-Verification/AutoRocq` (GPL-3.0), and Chamois-CompCert
 (CompCert non-commercial)—are excluded from incorporation and serve as clean-room
