@@ -26,6 +26,7 @@ from typing import Final, cast
 
 from toolchain import (
     compiler_diff,
+    copy_live_id_binding,
     elaborate,
     first_slice,
     gallina_module_name,
@@ -49,6 +50,8 @@ COPY_CLIENT_C: Final = Path("tools/tests/fixtures/q25bb-copy-client.c")
 COPY_SERVICE_THEOREMS: Final[tuple[str, ...]] = (
     "occupancy_wrap_exact",
     "occupancy_empty_vs_full_distinct",
+    "represented_live_id_scan_exact",
+    "represented_live_id_scan_membership",
     "reclaim_refused_while_readers_active",
     "fifo_submit_take_order",
     "staged_snapshot_immune_to_source_mutation",
@@ -1692,21 +1695,31 @@ def qualify_copy_service(
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"examples/copy_service.hf relies on solver axioms: {ledger}")
 
+    binding = copy_live_id_binding.render_binding(parsed)
+    solver_ledger.check_kernel_profile(binding)
+    if binding_ledger := solver_ledger.ledger(binding):
+        raise ValueError(f"live ID source binding declares solver axioms: {binding_ledger}")
+    binding_bytes = binding.encode("utf-8")
+    binding_refs = [f"CopyLiveIdBinding.{name}" for name in copy_live_id_binding.BINDING_THEOREMS]
     source_replay_axioms: list[str] = []
     if replay_rocq:
         rocq_mod = gallina_module_name(checked.module)
         exports = solver_ledger.math_exports(checked.gallina)
         rep_ax, _, _ = rocq_cache.verify_gallina_units(
-            [("CopyService.v", checked.gallina.encode("utf-8"))],
-            audit_imports=("CopyService",),
-            theorem_refs=[f"{rocq_mod}.{exp}" for exp in exports],
+            [
+                ("CopyService.v", checked.gallina.encode("utf-8")),
+                ("copy_service_laws.v", laws_bytes),
+                ("CopyLiveIdBinding.v", binding_bytes),
+            ],
+            audit_imports=("CopyService", "CopyLiveIdBinding"),
+            theorem_refs=[*(f"{rocq_mod}.{exp}" for exp in exports), *binding_refs],
             module_name=rocq_mod,
             audit_filename="AuditCopyService.v",
             prefix="holdfast-copy-svc-",
         )
         source_replay_axioms = list(rep_ax)
         if source_replay_axioms:
-            raise ValueError(f"rocqchk reported axioms in examples/copy_service.hf: {source_replay_axioms}")
+            raise ValueError(f"rocqchk reported axioms in copy-service source replay: {source_replay_axioms}")
 
     lowered = sync_lowering.lower_module(hf_bytes, parsed, checked=checked)
     c_exec = run_frozen_c_client(root, lowered, ccomp_path=ccomp_path)
@@ -1824,6 +1837,12 @@ def qualify_copy_service(
             "solver_ledger": [],
             "rocq_replayed": replay_rocq,
             "rocq_axioms": source_replay_axioms,
+            "live_id_binding": {
+                "binding_sha256": sha256_bytes(binding_bytes),
+                "laws_sha256": sha256_bytes(laws_bytes),
+                "theorems": binding_refs,
+                "rocq_replayed": replay_rocq,
+            },
             "lowered_receipt": lowered.receipt,
         },
         "frozen_c_client": c_exec,
