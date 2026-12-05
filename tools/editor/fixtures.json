@@ -59,6 +59,16 @@
       ]
     },
     {
+      "name": "concise-syntax-refinements",
+      "source": "module Concise;\npublic definition Nat Calculate(Nat x) { let doubled = x + x; return doubled; }\npublic lemma Zero() ensures 0 == 0 proof by Refl();\npublic lemma ExistsZero() ensures exists (Nat n) => n == 0 proof { assert exists (Nat n) => n == 0 by witness(0); }\npublic bool Check(Option<Nat> value) => value is not None;\npublic bool Either(Choice choice) => match (choice) { None or Invalid => false, Valid => true, };\npublic Pair Update(Pair pair) => pair with { First.Count = 1 };\npublic Unit Read(ref Pair pair) ensures unchanged(pair.First, pair.Second) { Init(out let low); using (let handle = Open()) { Work(in handle); } }\n",
+      "scopes": [
+        {"text": "witness", "scope": "keyword.control.holdfast"},
+        {"text": "not", "scope": "keyword.control.holdfast"},
+        {"text": "or", "scope": "keyword.control.holdfast"},
+        {"text": "unchanged", "scope": "keyword.control.holdfast"}
+      ]
+    },
+    {
       "name": "contextual-shared-name",
       "source": "module Contextual;\npublic record Data(Nat shared);\n",
       "scopes": [
