@@ -25,6 +25,7 @@ from toolchain import (
     first_slice,
     frontend_correspondence,
     packet_bundle,
+    packet_entry_audit,
     packet_protected,
     packet_source_core,
     rocq_cache,
@@ -44,6 +45,10 @@ _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
 _TARGET_TOOLS: Final = ("ccomp", "simulator", "profile")
 _FRONTEND_EXAMPLES: Final = (first_slice.EXAMPLE, "examples/copy_service.hf", "examples/word_count.hf")
 _PACKET_SOURCE_CORE: Final = "tools/toolchain/packet_source_core.py"
+_PACKET_ENTRY_BRIDGE: Final = "tools/rocq/packet_entry_bridge.v"
+_PACKET_ENTRY_PROOFS: Final = (
+    "tools/rocq/packet_entry_exclusion.v", first_slice.PACKET_LAYOUT, _PACKET_ENTRY_BRIDGE,
+)
 _PACKET_COMPOSITION_PROOFS: Final = (
     first_slice.PACKET_LAYOUT, first_slice.PACKET_SOURCE_PROOF.source,
     "tools/rocq/packet_authored_core.v", "tools/rocq/packet_elaborated_execution.v",
@@ -678,6 +683,26 @@ def _check_packet_proof_units(report: Mapping[str, object], source_closure: Mapp
         raise ValueError("handoff Q25at packet composition proof units differ from the committed or generated sources")
 
 
+def _verify_entry_bridge(
+    root: Path, live_check: Mapping[str, object], source_closure: Mapping[str, str], *, replay_rocq: bool,
+) -> None:
+    if _PACKET_ENTRY_BRIDGE not in source_closure:
+        if "entry_bridge" in live_check:
+            raise ValueError("handoff Q25ap has unexpected packet entry bridge")
+        return
+    if "entry_bridge" not in live_check:
+        raise ValueError("handoff Q25ap omits packet entry bridge")
+    expected = packet_entry_audit.entry_bridge_proof_audit(root, replay_rocq=False)
+    pinned = {Path(path).name: source_closure.get(path) for path in _PACKET_ENTRY_PROOFS}
+    if expected.get("unit_sha256") != pinned:
+        raise ValueError("handoff Q25ap entry bridge proof units differ from the committed sources")
+    expected["rocq_verified"] = replay_rocq
+    if canonical_bytes(live_check["entry_bridge"]) != canonical_bytes(expected):
+        raise ValueError("handoff Q25ap packet entry bridge coverage differs from replay")
+    if live_check.get("rocq_verified") is not replay_rocq:
+        raise ValueError("handoff Q25ap has inconsistent Rocq replay status")
+
+
 def _packet_foundation_live_check() -> dict[str, object]:
     inventory = first_slice.build_foundation_inventory()
     return {
@@ -898,6 +923,7 @@ def _run_producer_live_check(
             "ccomp_used": bool(res.get("ccomp_used")),
             "rocq_verified": bool(res.get("rocq_verified")),
             "sail_executed": bool(res.get("sail_executed")),
+            **({"entry_bridge": res["entry_bridge"]} if "entry_bridge" in res else {}),
             "siblings": sibling_results,
         }
     if spec.item == "Q25bf":
@@ -1223,6 +1249,9 @@ def build_verifiedos_handoff(
     source_core = _recorded_packet_source_core(local_producers)
     if source_core is not None:
         _check_packet_proof_units(source_core, source_closure)
+    entry_live = local_producers["Q25ap"]["live_check"]
+    if isinstance(entry_live, Mapping):
+        _verify_entry_bridge(resolved_root, entry_live, source_closure, replay_rocq=replay_rocq)
     if run_live_checks and packet_receipt_path is not None:
         rebound = _bind_packet_replay(
             resolved_root, packet_receipt_path, source_closure, source_core=source_core,
@@ -1543,6 +1572,8 @@ def _verify_local_producers(
                 _verify_frontend_coverage(live_check, source_closure, replay_rocq=replay_rocq)
             if item == "Q25at":
                 _verify_packet_source_core(root, live_check, source_closure, replay_rocq=replay_rocq)
+            if item == "Q25ap":
+                _verify_entry_bridge(root, live_check, source_closure, replay_rocq=replay_rocq)
             if item == "Q25em" and live_check["accepted"] and not replay_rocq:
                 raise ValueError("release effect qualification requires Rocq replay")
             if item == "Q25ba":

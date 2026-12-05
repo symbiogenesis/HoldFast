@@ -25,6 +25,7 @@ from toolchain import (
     first_slice,
     frontend_correspondence,
     hashing,
+    packet_entry_audit,
     packet_protected,
     packet_source_core,
     verifiedos_handoff,
@@ -867,6 +868,95 @@ def _packet_core_coverage_binding() -> None:
             ensure(verify(failed)["status"] == "matched", "a declined packet core qualification was refused")
 
 
+def _entry_bridge_coverage_binding() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-entry-") as temporary:
+        root = Path(temporary).resolve()
+        output = root / "handoff.json"
+        module = "tools/toolchain/packet_entry_audit.py"
+        proof_units = (
+            "packet_entry_exclusion.v", "packet_span_layout.v", "packet_entry_bridge.v",
+        )
+        paths = (module, *(f"tools/rocq/{unit}" for unit in proof_units))
+        for relative in paths:
+            source = root / relative
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text(f"fixture for {relative}\n", encoding="utf-8")
+        _pin_sources(root, "sha1", *paths)
+        unit_sha256 = {unit: file_sha256(root / "tools/rocq" / unit) for unit in proof_units}
+
+        def bridge(path: Path, *, replay_rocq: bool) -> dict[str, object]:
+            ensure(path == root, f"wrong entry bridge checkout: {path}")
+            return {
+                "rocq_verified": replay_rocq,
+                "axioms": [],
+                "theorems": ["guard_reach_raw_establishes_entry", "guard_reach_raw_metadata_and_backing"],
+                "unit_sha256": dict(unit_sha256),
+                "premises": ["initialized_descriptor_fields", "represented_destination_and_packet_spans"],
+                "deployed_claims_closed": False,
+            }
+
+        def audit(path: Path, *, ccomp_path: Path | None, replay_rocq: bool) -> dict[str, object]:
+            ensure(ccomp_path is None, str(ccomp_path))
+            return {
+                "production_admission": False,
+                "raw_entry_exclusion": {"raw_binding": "STB_LOCAL"},
+                "cold_branch_control": {"scanner_refused": True},
+                "rocq_verified": replay_rocq,
+                "axioms": [],
+                "entry_bridge": bridge(path, replay_rocq=replay_rocq),
+            }
+
+        with (
+            patch.object(packet_entry_audit, "audit_packet_entry", side_effect=audit),
+            patch.object(packet_entry_audit, "entry_bridge_proof_audit", side_effect=bridge, create=True) as proof,
+        ):
+            for replay_rocq in (False, True):
+                manifest = verifiedos_handoff.build_verifiedos_handoff(
+                    root, run_live_checks=True, replay_rocq=replay_rocq,
+                )
+                producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
+                baseline = cast("dict[str, object]", producers["Q25ap"]["live_check"])
+                coverage = cast("dict[str, object]", baseline["entry_bridge"])
+
+                def verify(live: dict[str, object]) -> dict[str, object]:
+                    producers["Q25ap"]["live_check"] = live
+                    _write_manifest(output, _resign(manifest))
+                    return verifiedos_handoff.verify_verifiedos_handoff(root, output)
+
+                ensure(verify(baseline)["status"] == "matched", "entry bridge coverage was refused")
+                ensure(coverage == bridge(root, replay_rocq=replay_rocq), str(coverage))
+                for field, changed in (
+                    ("deployed_claims_closed", True),
+                    ("rocq_verified", not replay_rocq),
+                    ("axioms", ["unexpected_axiom"]),
+                    ("theorems", []),
+                    ("premises", []),
+                    ("unit_sha256", {**unit_sha256, "packet_span_layout.v": "0" * 64}),
+                    ("unit_sha256", {unit: digest for unit, digest in unit_sha256.items()
+                                     if unit != "packet_entry_bridge.v"}),
+                ):
+                    _expect_refusal(
+                        partial(verify, {**baseline, "entry_bridge": {**coverage, field: changed}}),
+                        "Q25ap packet entry bridge coverage differs from replay",
+                    )
+                _expect_refusal(
+                    partial(verify, {key: value for key, value in baseline.items() if key != "entry_bridge"}),
+                    "Q25ap omits packet entry bridge",
+                )
+                _expect_refusal(partial(verify, {**baseline, "rocq_verified": not replay_rocq}),
+                                "Q25ap has inconsistent Rocq replay status")
+                with patch.dict(unit_sha256, {"packet_entry_bridge.v": "0" * 64}):
+                    _expect_refusal(partial(verify, baseline),
+                                    "Q25ap entry bridge proof units differ from the committed sources")
+                    _expect_refusal(
+                        partial(verifiedos_handoff.build_verifiedos_handoff, root, run_live_checks=True,
+                                replay_rocq=replay_rocq),
+                        "Q25ap entry bridge proof units differ from the committed sources",
+                    )
+            ensure(all(call.kwargs == {"replay_rocq": False} for call in proof.call_args_list),
+                   "handoff binding attempted a fresh entry bridge kernel replay")
+
+
 def _frontend_coverage_binding() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-frontend-") as temporary:
         root = Path(temporary).resolve()
@@ -927,6 +1017,13 @@ def _frontend_coverage_binding() -> None:
                     "elaboration_sha256": "2" * 64,
                     "lowered_c_sha256": "3" * 64,
                 },
+                "runtime_projection_sha256": {
+                    "WritePacket8": "4" * 64,
+                    "CopyPacketToDst": "5" * 64,
+                    "ComputePacketChecksum": "6" * 64,
+                    "PrepareAndValidatePacket": "7" * 64,
+                },
+                "proof_erasure_runtime_projection_identical": True,
                 "scrub_calls": [{"span": [7, 8], "target": "dst", "offset": 0, "length": 8, "fill": 0}],
                 "copy_program": {
                     "header_writes": [[0, 0], [1, 1], [2, 2], [3, 3]],
@@ -948,6 +1045,10 @@ def _frontend_coverage_binding() -> None:
                 "length_program": {"byte_offset": 1, "payload_limit": 4, "packet_offset": 4, "destination_offset": 4},
                 "length_sites": [{"operation": "packet extent", "span": [3, 4]}],
                 "checksum_sites": [{"role": "payload_read"}],
+            },
+            "pure_inline_proof_neighbor": {
+                "runtime_projection_identical": True,
+                "c11_byte_identical": True,
             },
             "negative_controls": [{"name": "checksum_payload_offset", "refused": True}],
         }
@@ -1019,6 +1120,7 @@ def _frontend_coverage_binding() -> None:
             audit = cast("dict[str, object]", bound["rocq"])
             binding_theorems = cast("list[str]", audit["binding_theorems"])
             core = cast("dict[str, object]", bound["core"])
+            runtime_projection = cast("dict[str, str]", core["runtime_projection_sha256"])
             scrub, = cast("list[dict[str, object]]", core["scrub_calls"])
             copy_program = cast("dict[str, object]", core["copy_program"])
             returned_view = cast("dict[str, object]", core["returned_view"])
@@ -1038,6 +1140,20 @@ def _frontend_coverage_binding() -> None:
             for forged in (
                 {**bound, "deployed_claims_closed": 0},
                 {**bound, "negative_controls": []},
+                {**bound, "pure_inline_proof_neighbor": {"runtime_projection_identical": False,
+                                                        "c11_byte_identical": True}},
+                {key: value for key, value in bound.items() if key != "pure_inline_proof_neighbor"},
+                {**bound, "core": {key: value for key, value in core.items() if key != "runtime_projection_sha256"}},
+                {**bound, "core": {**core, "proof_erasure_runtime_projection_identical": False}},
+                *(
+                    {**bound, "core": {**core, "runtime_projection_sha256": {**runtime_projection, name: "0" * 64}}}
+                    for name in runtime_projection
+                ),
+                {**bound, "core": {
+                    **core, "runtime_projection_sha256": {
+                        name: digest for name, digest in runtime_projection.items() if name != "ComputePacketChecksum"
+                    },
+                }},
                 {**bound, "core": {**core, "checksum_sites": []}},
                 {**bound, "core": {**core, "framing_program": {**framing, "destination_minimum": 7}}},
                 {**bound, "core": {**core, "framing_sites": framing_sites[:-1]}},
@@ -1498,6 +1614,7 @@ def _portable_handoff_bundle() -> None:
 def cases() -> list[Case]:
     return [
         Case("Q25ar packet core live coverage binding", _packet_core_coverage_binding),
+        Case("Q25ar packet entry bridge live coverage binding", _entry_bridge_coverage_binding),
         Case("Q25ar frontend live coverage binding", _frontend_coverage_binding),
         Case("Q25ar packet foundation inventory live coverage binding", _packet_foundation_coverage_binding),
         Case(
