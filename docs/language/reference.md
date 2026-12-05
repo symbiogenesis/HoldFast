@@ -119,12 +119,13 @@ public impl Nat : ISized
     Nat Size(in Nat value) => value;
 }
 
-public Nat Total<T>(T first, T second) where T : ISized
+public Nat Total<T>(in T first, in T second) where T : ISized
     => T.Size(in first) + T.Size(in second);
 ```
 
 Call interface methods through the implementing type or a receiver.
-`Size` borrows its argument, allowing non-copyable `T`.
+`Total` borrows both inputs and lends each to `Size`, so callers can retain
+ownership even when `T` contains owned fields.
 [Interface resolution](first-release.md#interface-constraints-and-dispatch)
 
 ### Finite-state model checking
@@ -231,7 +232,7 @@ Operators run from weakest to strongest binding.
 | 2 | Implication `==>`, equivalence `<==>` | Right | M |
 | 3 | `\|\|` | Left | P |
 | 4 | `&&` | Left | P |
-| 5 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `e is Pattern` | Monotonic chains (`==`, `<`, `<=`, `>`, `>=`); none (`!=`, `is`) | P (`is`: M) |
+| 5 | `==`, `!=`, `<`, `<=`, `>`, `>=`, `e is Pattern` | Monotonic chains (`==`, `<`, `<=`, `>`, `>=`); none (`!=`, `is`) | P (single comparison), M (chains and `is`) |
 | 6 | `lhs \|> rhs` | Left | M |
 | 7 | Range `a..b` | None | M |
 | 8 | Bitwise `\|` | Left | M |
@@ -265,7 +266,7 @@ all naturals. Closed evaluation remains subject to elaborator resource limits.
 
 | Form | Meaning | Status |
 | --- | --- | --- |
-| Labeled call `Copy(in source, target: ref dst)` | A positional prefix followed by labels matching parameter names in declaration order (unnamed callable parameters accept no labels) | M (named functions and methods) |
+| Labeled call `Copy(in source, target: ref dst)` | A positional prefix followed by labels matching parameter names in declaration order (unnamed callable parameters accept no labels) | P (named pure functions), M (including loan arguments and methods) |
 | Member call `x.Method(a)` | Supplies the declaration's receiver loan; other arguments repeat their modes | M |
 | Conditional `if (c) a else b` | Mandatory `else`; the same join as a two-arm match | M |
 | Match expression | `match (e) { Pattern [when cond] => value, ... }`, exhaustive, optional final comma; `== expr` pins an outer value and `Pattern as name` binds whole plus parts | M |
@@ -300,7 +301,7 @@ public Nat Groups(Nat count, Nat size)
 | Construct | Syntax | Status |
 | --- | --- | --- |
 | Block and return | `{ ...; return e; }`; an expression body checks as one return | P |
-| Conditional statement | `if (c) { ... } else { ... }` | P |
+| Conditional statement | `if (c) { ... } else { ... }` | P (final statement, both branches return), M |
 | Match statement | `match (e) { Pattern [when cond] => { ... }, ... }`, exhaustive; `== expr` pins an outer value and `Pattern as name` binds whole plus parts | M |
 | Range loop | `foreach (let i in low..high) invariant P { ... }` | M |
 | Collection loop | `foreach (let x in xs)`, `foreach (in x in xs)`, `foreach (ref x in xs)` select value, shared-read, and exclusive element iteration | M (selected models), D ([represented iteration](first-release.md#ownership-libraries)) |
@@ -364,7 +365,7 @@ public Nat CountTo(Nat limit)
 
 | Construct | Meaning | Status |
 | --- | --- | --- |
-| Value parameter `T x` | Passes a value where its resource rules permit copying. An unconstrained type parameter may contain owned fields. Use `owned T` and an explicit `move` for a generic transfer. | P |
+| Value parameter `T x` | Passes a value where its resource rules permit copying. An unconstrained type parameter may contain owned fields. Use `owned T` and an explicit `move` for a generic transfer. | P (`Nat` and `bool`), M |
 | `owned T x` / `move x` | Consuming transfer; the moved-from binding is unusable | M |
 | `in T x` / `in place` | Shared-read loan | M |
 | `ref T x` / `ref place` | Initialized exclusive loan | M |
@@ -420,9 +421,13 @@ public Result<PacketView<'input>, ParseError> ParsePrefix(in Span<byte> input)
 | `~> reads(a), writes(b), calls(f)` | Closed upper bound on reads, writes and calls, including transitive callees and captures; supports named effect sets, `\|` unions, `canceled by` encapsulation, and `!` prohibitions | M |
 | `open (ref this, ref d) lifts A, B { ... }` | Opens only the listed invariant conjuncts. Unlifted conjuncts stay in force. The block re-establishes the lifted ones at its closing brace and forbids early exits. | M |
 
-The `ref` view mode preserves base, length and permissions. Contracts state
-content facts only. Every preset requires proof of exported `requires` and
-`ensures`. Effects union reads, writes and named calls and charge the bound
+Lending a span by `ref` preserves its base, length and permissions. A contract
+can describe how its contents change. Under every assurance preset, callers
+establish each exported `requires` clause, and the implementation establishes
+each `ensures` clause for inputs satisfying those requirements.
+[Exported contracts](../extensions/assurance-profiles.md#exported-contracts-and-scratch-claims)
+
+Effects union reads, writes and named calls and charge the bound
 at each call, mapping callee parameters to actual places. Passing a named
 loan or receiver to a checked helper that never accesses it contributes no
 read. Assigning a fresh value to a scalar place counts as a write. A compound
@@ -434,7 +439,7 @@ Private helpers and methods can infer receiver, parameter
 and callback effects. Package-internal helpers carry their checked footprints
 across sibling modules. [Package effect contracts](first-release.md#package-effect-contracts)
 
-The `Ok(slot)` pattern introduces `slot` separately in the consequent of each
+In the following example, each `Ok(slot)` test binds `slot` in the consequent of its own
 clause. [Pattern test scope](surface-grammar.md#pattern-test-scope)
 
 **Design example** (a returned exclusive loan with `restores` and `final`):
