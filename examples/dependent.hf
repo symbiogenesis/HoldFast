@@ -340,7 +340,7 @@ public lemma SampleSeqProperties()
     }
 
 public usize CountUpTo(usize limit)
-    requires limit <= 8usize
+    requires limit <= 8
     ensures result == limit
 {
     var i = 0usize;
@@ -348,7 +348,7 @@ public usize CountUpTo(usize limit)
         invariant i <= limit
         decreases limit - i
     {
-        i += 1usize;
+        i += 1;
     }
     return i;
 }
