@@ -568,12 +568,18 @@ if (!effectHtml.includes('<span class="tok-operator">~&gt;</span>') ||
     !effectHtml.endsWith('<span class="tok-angle">&gt;</span>')) {
   throw new Error("Effect arrow split the surrounding generic argument list");
 }
-for (const marker of ["~>", "effects"]) {
-  const source = effectSource.replace("~> none", marker + " reads(a), !RawIO | Log");
-  const preview = await mod.browserApi("/api/evaluate", { source, expression: "F()", valueType: "Nat" });
-  const missing = await mod.browserApi("/api/compile", { source: effectSource.replace("~> none", marker) });
-  if (!preview.ok || preview.value !== "1" || missing.ok) {
-    throw new Error("Effect contract parsing lost its body or accepted an empty bound");
+const boundedSource = effectSource.replace("~> none", "~> reads(a), !RawIO | Log");
+const preview = await mod.browserApi("/api/evaluate", { source: boundedSource, expression: "F()", valueType: "Nat" });
+if (!preview.ok || preview.value !== "1") throw new Error("Effect contract parsing lost its body");
+for (const source of [
+  effectSource.replace("~> none", "~>"),
+  boundedSource.replace("~>", "effects"),
+  boundedSource.replace("~>", "effect:"),
+  "module Effect; public Nat Apply(Fn() -> Nat effects(Read) f) => 1;",
+]) {
+  const refusal = await mod.browserApi("/api/compile", { source });
+  if (refusal.ok || refusal.error.kind !== "syntax") {
+    throw new Error(`Expected a syntax error for ${source}`);
   }
 }
 const typedEffects = await mod.browserApi("/api/compile", {

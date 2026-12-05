@@ -204,10 +204,11 @@ checker infer their effects. [Package effect contracts](first-release.md#package
 A callable type puts `~>` after its result and optional captures. Write one
 effect as `Fn() -> Nat ~> Read` and group several as `Fn() -> Nat ~> (Read, Log)`.
 The parentheses keep commas in the effect list distinct from the surrounding
-parameter or type arguments. The earlier declaration spelling `effects reads(src)`
-and callable spelling `effects(Read)` are also accepted. A named set starts with
-`effects Name =`, a confinement block with `effects (...)`, and an effect family
-with `effect Name`.
+parameter or type arguments.
+
+Use `effect Name { ... }` to declare a family of operations. Use
+`effects Name = ...;` to name a reusable set and `effects (...) { ... }` to
+confine effects inside a block. [Named sets and confinement](../effect-system/index.md#name-and-confine-effects)
 
 Callable types reuse the telescope and put optional contracts after the effect bound.
 

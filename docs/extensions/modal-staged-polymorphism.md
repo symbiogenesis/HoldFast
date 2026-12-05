@@ -86,7 +86,7 @@ schematic signature uses an explicit set of modes and an effect upper bound.
 
 ```hf
 template fn Get<mode m in [In, Ref], effects E <= {reads(self)}>
-  (m Buffer self, usize idx) -> m Element effects E;
+  (m Buffer self, usize idx) -> m Element ~> E;
 ```
 
 - **Stage discipline:** Stage variables (`SMVar`, `SEVar`) exist strictly in
