@@ -248,7 +248,7 @@ reason for withdrawal in its entry.
 
 <a id="q25at"></a>
 
-- [ ] **Q25at · Qualify checked synchronous frontend correspondence** · 64 h, range 40–88 · I
+- [ ] **Q25at · Qualify checked synchronous frontend correspondence** · 58 h, range 36–80 · I
   - **Owner** `core-frontend`
   - **Start** Use the [core-law interfaces](#q25as) and existing checked parser and elaborator, including mathematical elaboration, owned loans and effects.
   - **Check** Implement and independently qualify correspondence between the exact `SourcePackage`, its interpreted core and frontend erasure. Check resolution, reconstruction and arithmetic, loan, capture and effect derivations. For every partial word operation in the qualified subset, bind the guard proof to its source span, checked operand representation and emitted primitive. Report unknown facts and exhausted analysis budgets. Publish the checked validator subset as soon as it passes. For release qualification, compare inferred and explicit clients at the same interpretation and artifact endpoint, covering literal boundaries, ambiguous instances and unstable indices. [Contextual inference](docs/language/first-release.md#contextual-inference).
@@ -284,6 +284,7 @@ reason for withdrawal in its entry.
   - The authored core binds the successful return's slice and read-only conversion. Rocq checks that the view covers the copied payload from the destination at offset four, reads exactly the copied bytes, and exposes no bytes beyond its extent. Every rejected path returns no view. [Packet returned-view evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The projected packet instructions and the elaborated validator agree on the full return value and destination state. The five-exit classifier consumes this equality. Parsing, general erasure and target correspondence remain open. [Composed source proof](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The packet erasure audit compares operands, arguments and control structure for the validator and its three helpers. For the neighbor with six inserted proof statements, Rocq proves equality of all four elaborated functions and all three mutable-argument post-states. Same-shape runtime edits refuse. Parser correspondence and general erasure remain open. [Erasure evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - Rocq parses the four byte reads and the length conversion that feed the packet guards. Their names and offsets must agree with the validator projection. Whole-file parsing remains open. [Guard input evidence](docs/assurance/completion-log.md#q25hg-qualify-parsing-of-the-packet-guard-input-bindings)
 
 <a id="q25cd"></a>
 
@@ -305,7 +306,7 @@ reason for withdrawal in its entry.
 
 <a id="q25aw"></a>
 
-- [ ] **Q25aw · Qualify represented scalar and text library behavior** · 38 h, range 28–48 · I
+- [ ] **Q25aw · Qualify represented scalar and text library behavior** · 34 h, range 25–43 · I
   - **Owner** `runtime-primitives`
   - **Start** Use the [accepted validator](#q25ba), [checked frontend](#q25at), [concrete resource interfaces](#q25an) and fixed target and ABI.
   - **Check** Publish representations and laws for the existing integer, UTF-8, raw-string, `TextBuilder` and `Format` definitions for [general lowering](#q25az). Join its per-operation receipts for runtime acceptance. Verify alias identity, arithmetic and conversions, malformed text, exact fit and exhaustion, instance selection, receiver-loan conflicts and static/runtime agreement. [Primitive semantics](docs/language/first-release.md#primitive-semantics) and [bytes and text](docs/language/first-release.md#bytes-and-text).
@@ -317,10 +318,11 @@ reason for withdrawal in its entry.
   - Lowered interpolation evaluates each hole once in source order, including after capacity exhaustion, and preserves the builder's bytes and length on refusal. [Hole evaluation evidence](docs/assurance/completion-log.md#q25gn-qualify-interpolation-hole-evaluation-on-capacity-refusal)
   - C11 interpolation follows checked resolution when a local scalar shadows a module string constant. The replay checks the raw UTF-8 prefix, exact fit and capacity refusal. [Binding evidence](docs/assurance/completion-log.md#q25gt-qualify-checked-name-resolution-in-lowered-text-interpolation)
   - Symbolic bytes use default or explicit decimal formatting. Checked terms and compiled output agree at digit-count and capacity boundaries. [Decimal interpolation evidence](docs/assurance/completion-log.md#q25hb-qualify-symbolic-byte-decimal-interpolation-across-proof-and-c11)
+  - Binary byte formatting preserves the builder on exhaustion and agrees with the checked text at every digit-count boundary. [Binary interpolation evidence](docs/assurance/completion-log.md#q25hi-qualify-symbolic-binary-byte-interpolation-across-proof-and-c11)
 
 <a id="q25ay"></a>
 
-- [ ] **Q25ay · Qualify represented sequence and ownership libraries** · 84 h, range 56–112 · I
+- [ ] **Q25ay · Qualify represented sequence and ownership libraries** · 78 h, range 52–104 · I
   - **Owner** `runtime-ownership`
   - **Start** Use the [accepted validator](#q25ba) and published [primitive](#q25aw), [concrete resource](#q25an) and [core-law](#q25as) interfaces.
   - **Check** Reuse `Seq`, `Slots`, iterators and selective invariant lifting. Publish represented laws and generic clients covering initialized and vacant ranges, restoration on every exit, bounded iteration and tag-preserving copy into vacant slots followed by ownership transfer. At capacities 4 and 10⁹, require equal obligation counts and the same proof and certificate structure after substituting the capacity literal. Reject per-element unfolding or certificates. Replay both within the declared time and output budgets. Join [general lowering](#q25az) receipts per operation for runtime acceptance. [Ownership libraries](docs/language/first-release.md#ownership-libraries) and [capacity qualification](docs/language/first-release.md#qualification).
@@ -328,7 +330,8 @@ reason for withdrawal in its entry.
   - Replay [the element-loan and relocation pair](docs/language/first-release.md#ownership-libraries) against the represented slots. Identify both access sites when a live element loan blocks the move, and preserve the value copied before relocation in the accepted case.
   - The [streaming checksum example](docs/language/first-release.md#sequence-models-and-iteration) checks history erasure and native chunk partitions against an independent oracle. Its general partition law replays on the Rocq model. [Sequence-library evidence](docs/assurance/completion-log.md#q25ay-qualify-represented-sequence-and-ownership-libraries)
   - The [bounded paired sort](docs/language/first-release.md#bounded-paired-sort) exercises sortedness and pair preservation with duplicate keys. A key-only sort passes the ordering check and fails the pair check. [Sequence-library evidence](docs/assurance/completion-log.md#q25ay-qualify-represented-sequence-and-ownership-libraries)
-  - `tools/rocq/runtime_ownership.v` (`RuntimeOwnership`, 13 zero-axiom theorems under Rocq 9.3.0 + `rocqchk`), `tools/toolchain/runtime_ownership.py` (`holdfast-parser check-ownership`, `4usize` vs `1_000_000_000usize` capacity-invariance gate with 17 obligations, 231 work steps, 0 reduction steps, 263,346 Gallina bytes, and 1.605 s Rocq 9.3.0 + `rocqchk` replay, element-loan/relocation pair, `-O0`/`-O2` C11 oracle, and 3 caught fault-injection controls `transfer_without_copy`, `oob_slot_write`, `unvacated_source`), and [Ownership runtime controls](tools/tests/test_holdfast_runtime_ownership.py) pass locally; external [Q25ba](#q25ba), [Q25an](#q25an), and [Q25ao](#q25ao) remain open. [Partial evidence](docs/assurance/completion-log.md#q25ay-qualify-represented-sequence-and-ownership-libraries).
+  - Lowered slot and span disjointness agrees with the half-open range model for empty, touching and high-address extents. Slot receipts identify the emitted specialization and its disjointness theorem. [Extent qualification](docs/assurance/completion-log.md#q25hf-qualify-represented-slot-and-span-disjointness)
+  - The ownership producer audits 14 theorems without axioms and compares the proof structure at capacities 4 and 10⁹. Its element-loan and relocation cases include C11 execution and three fault controls. Represented release qualification still requires [Q25ba](#q25ba), [Q25an](#q25an) and [Q25ao](#q25ao). [Ownership controls](tools/tests/test_holdfast_runtime_ownership.py) · [Capacity and relocation evidence](docs/assurance/completion-log.md#q25ay-qualify-represented-sequence-and-ownership-libraries)
 
 <a id="q25az"></a>
 
@@ -419,15 +422,17 @@ applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.m
 
 <a id="q25gw"></a>
 
-- [ ] **Q25gw · Qualify concise syntax refinements on their semantic consumers** · 40 h, range 20–60 · I
+- [ ] **Q25gw · Qualify concise syntax refinements on their semantic consumers** · 26 h, range 13–39 · I
   - **Owner** `frontend`
   - **Start** Use the [concise syntax contract](docs/language/surface-grammar.md#concise-syntax-refinements) and the existing explicit forms as semantic oracles.
   - **Check** Compare located parsing, checked elaboration and proof replay for negated and alternative patterns, immutable output locals, unchanged-value postconditions, pure definition blocks, short proofs, explicit witnesses, nested record updates and scoped disposal. Include nonbinding, overlapping-path, uninitialized-output, invalid-witness and cleanup-exit refusals. Compare applicable lowering, grade, loan and effect evidence with the explicit forms, and verify source-preserving formatting and editor recovery. Qualify contextual literals under [Q25as](#q25as) and [Q25at](#q25at). [Partial evidence](docs/assurance/completion-log.md#q25gw-qualify-concise-syntax-refinements-on-their-semantic-consumers)
   - Nine concise-form edits produce a parser refusal and a recoverable editor tree. Restoring each token recovers the fresh tree and source-preserving formatting. [Editor recovery evidence](docs/assurance/completion-log.md#q25gx-qualify-concise-syntax-formatting-and-incremental-editor-repairs)
+  - Negated tests and alternative patterns on Booleans and two-tag enums replay with the same graded demand as their expanded forms. [Graded pattern evidence](docs/assurance/completion-log.md#q25hd-qualify-graded-closed-patterns-on-booleans-and-two-tag-enums)
+  - Scoped disposal keeps captured loans live through cleanup on early return and propagation. Explicit and concise cleanup agree on all five exit paths of the two-resource fixture. [Cleanup evidence](docs/assurance/completion-log.md#q25hh-qualify-scoped-disposal-loan-demands-on-returning-and-propagating-exits)
 
 <a id="q25eg"></a>
 
-- [ ] **Q25eg · Compare locked package guarantees and transitive assumptions** · 36 h, range 18–54 · I
+- [ ] **Q25eg · Compare locked package guarantees and transitive assumptions** · 28 h, range 14–42 · I
   - **Owner** `package-evidence`
   - **Start** Use the locked interfaces and checked evidence of the two release clients and the [authored contract comparison](docs/assurance/completion-log.md#q25ec-compare-authored-public-contracts-and-effect-clauses).
   - **Check** Review public types, caller domains, outcomes, permissions, resource limits, progress and leakage to the extent each interface promises them. Show old and new assumption owners and dependency paths, including an unchanged signature with changed trust. Replay a frozen client against both releases and report the strongest compatibility verdict justified at the claimed endpoint. [Workflow contract](docs/assurance/workflow-contract.md#reviewing-a-public-contract-change)
@@ -443,6 +448,7 @@ applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.m
   - The [retained caller trial](docs/tooling/elaboration-prototype.md#retained-caller-proof-trial) cold-replays one saved caller proof with two separately locked providers. The source-level report binds the unchanged contract, caller unit and each provider. Exact native realization remains part of the artifact comparison.
   - The host-native trial binds both provider source locks and reuses the same frozen copy-service caller object across both private layouts. Once the [exact-artifact endpoint](#q25aq) is available, hold both the caller proof and object fixed across two purecap provider links. Check the public ABI and resolved destinations, and admit each image independently. [Host-native evidence](docs/assurance/completion-log.md#q25fm-bind-the-retained-native-caller-to-locked-provider-layouts) · [Compiled caller acceptance](docs/assurance/workflow-contract.md#reusing-a-compiled-caller)
   - A locked comparison reports a provably empty public caller domain at the declaration that owns the contradictory precondition. An unreachable private helper or postcondition antecedent leaves the public domain intact. [Caller-domain evidence](docs/assurance/completion-log.md#q25ha-qualify-public-caller-domain-vacuity-in-locked-package-comparisons)
+  - Locked comparisons report declared foreign premises, their provenance, declaration scope and transitive owner paths on both sides of an upgrade. [Foreign assumption evidence](docs/assurance/completion-log.md#q25he-compare-declared-foreign-assumptions-across-locked-package-releases)
 
 ### Language extensions
 
@@ -736,7 +742,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - **Owner:** `holdfast-compiler-services`. **Start:** Qualified frontend/diagnostic producers; backend for lowering views. **Check:** Meet the [inspection contract](docs/tooling/tooling-protocols.md#compiler-inspection-api) with versioned schemas, bounded snapshots/queries, origins, source reconstruction and stale-handle/input refusal in an independent consumer. Shared identities and producer semantics are charged once here and at their existing producers.
   - The pure producer supplies schema-7 source, token, trivia and syntax-tree snapshots bound to the interpreter identity. It records lexical scopes, memberships and structured identifier and expression types for bounded queries. [Partial evidence](docs/assurance/completion-log.md#q25ch-publish-qualified-compiler-inspection-services) retains wider views and their producer prerequisites.
   - The standalone reader consumes the existing pure producer. Wider views require their own qualified producers.
-  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 16 h, range 10–22 · I
+  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 12 h, range 8–16 · I
     - Retain qualified wider-language/import/generated/proof/lowering producers and all Q25ch acceptance duties beyond the independently consumed pure snapshots.
     - `holdfast-parser inspect-math` exports bounded mathematical snapshots with locked multi-module resolution and `open-goals` obligation views. Its offline reader finds a generated proof's source operation and declaration from the exact standalone or locked-module Gallina output. [Generated-origin evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - The offline mathematical reader rechecks workspace and lock identities against the retained package snapshot. Stale imports, mismatched locks, unrelated source paths and foreign handles refuse. [Locked query evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
@@ -753,6 +759,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
     - Every recorded call requires a distinct emitted C token. The offline reader refuses duplicate authored sites and reuse of one C token for two nested receivers. [Call site evidence](docs/assurance/completion-log.md#q25gq-qualify-distinct-emitted-call-sites-in-retained-lowering-inspection)
     - Offline signature and function queries require headers in emitted C code. [Function header evidence](docs/assurance/completion-log.md#q25gu-qualify-emitted-function-headers-in-retained-lowering-inspection)
     - The offline expansion reader checks source spans and declaration ownership in the selected module. Combined handle and position queries respect both selectors. [Expansion lookup evidence](docs/assurance/completion-log.md#q25gy-qualify-module-scoped-mathematical-expansion-inspection)
+    - Offline inspection resolves nested and imported generic calls to their declarations and inferred or explicit scalar type arguments. [Specialization evidence](docs/assurance/completion-log.md#q25hc-qualify-offline-inspection-of-scalar-generic-call-specializations)
 
 <a id="q25ci"></a>
 
