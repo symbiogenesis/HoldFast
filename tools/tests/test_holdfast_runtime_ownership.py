@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import elaborate, parser, rocq_cache, runtime_ownership, solver_ledger
+from toolchain import elaborate, parser, rocq_cache, runtime_ownership, solver_ledger, sync_lowering
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -60,6 +60,62 @@ def _capacity_invariance_and_negative_control() -> None:
     ensure("proof structure" in str(raised.exception), f"unexpected mismatch message: {raised.exception}")
 
 
+def _lowered_extent_decisions() -> None:
+    source = b"""module ExtentDecisions;
+public bool Words(in Slots<u32, 2> a, in Slots<u32, 4> b) { return Slots.Disjoint(a, b); }
+public bool Bytes(in Slots<byte, 2> a, in Slots<byte, 4> b) { return Slots.Disjoint(a, b); }
+public bool Empty(in Slots<byte, 0> a, in Slots<byte, 4> b) { return Slots.Disjoint(a, b); }
+public bool Spans(in Span<byte> a, in Span<byte> b) { return a.Disjoint(b); }
+"""
+    with parser.cached_build(ROOT) as compiled:
+        tree = parser.parse_source(compiled, source, surface=True)
+    checked = elaborate.elaborate(source, tree)
+    lowered = sync_lowering.lower_module(source, tree, checked=checked)
+    receipts = lowered.receipt["operation_receipts"]
+    assert isinstance(receipts, list), "missing operation receipts"
+    expected_symbols = {
+        "Words": "holdfast_slots_u32_disjoint",
+        "Bytes": "holdfast_slots_u8_disjoint",
+        "Empty": "holdfast_slots_u8_disjoint",
+    }
+    observed = {
+        row["declaration"]: row["c_symbol"] for row in receipts
+        if row["rocq_theorem"] == "RuntimeOwnership.slots_disjoint_test_exact"
+    }
+    ensure(observed == expected_symbols, f"unexpected slot disjointness receipts: {observed}")
+    # Exercise only the descriptor predicate, including a last slot at usize.Max.
+    bases = (0, 1, 2, 3, 4, 2**64 - 5, 2**64 - 4, 2**64 - 3, 2**64 - 2, 2**64 - 1)
+    driver = """
+#include <stdio.h>
+int main(void) {
+    const unsigned long bases[] = {BASES};
+    for (unsigned int i = 0; i < sizeof(bases) / sizeof(*bases); ++i) {
+        for (unsigned int j = 0; j < sizeof(bases) / sizeof(*bases); ++j) {
+            unsigned long a = bases[i], b = bases[j];
+            struct holdfast_slots_u32 w1 = holdfast_slots_u32_init(a, 2, 0, 0);
+            struct holdfast_slots_u32 w2 = holdfast_slots_u32_init(b, 4, 0, 0);
+            struct holdfast_slots_u8 b1 = holdfast_slots_u8_init(a, 2, 0, 0);
+            struct holdfast_slots_u8 b2 = holdfast_slots_u8_init(b, 4, 0, 0);
+            struct holdfast_slots_u8 empty = holdfast_slots_u8_init(a, 0, 0, 0);
+            struct holdfast_span_byte s1 = {a, a, 2, 1, 1, 0}, s2 = {b, b, 4, 1, 1, 0};
+            int span = Spans(0, &s1, &s2);
+            s1.length = 0;
+            printf("%d %d %d %d %d %d\\n", Words(&w1, &w2), Bytes(&b1, &b2), Empty(&empty, &b2),
+                   span, Spans(0, &s1, &s2), Spans(0, &s2, &s1));
+        }
+    }
+    return 0;
+}
+""".replace("BASES", ", ".join(f"{base}UL" for base in bases))
+    expected = []
+    for a in bases:
+        for b in bases:
+            disjoint = int(set(range(a, a + 2)).isdisjoint(range(b, b + 4)))
+            expected.append(f"{disjoint} {disjoint} 1 {disjoint} 1 1")
+    result = sync_lowering.verify_lowered_c(lowered, driver)
+    ensure(result["stdout"] == "\n".join(expected) + "\n", "lowered disjointness differs from slot membership")
+
+
 def _qualify_ownership_and_faults() -> None:
     report = runtime_ownership.qualify_ownership(ROOT, verify_rocq=True)
     ensure(report["accepted"] is True, f"ownership qualification failed: {report}")
@@ -79,6 +135,7 @@ def cases() -> list[Case]:
     return [
         Case("ownership representation catalog, freestanding preamble, and Rocq profile", _host_catalog_and_preamble_check),
         Case("Rocq RuntimeOwnership proofs under minimal CIC and rocqchk", _rocq_runtime_ownership_proofs, lane="toolchain"),
+        Case("lowered slot and span disjointness across empty, touching and top extents", _lowered_extent_decisions, lane="toolchain"),
         Case("Q25ay Slots capacity-invariance structural check and mismatch refusal", _capacity_invariance_and_negative_control, lane="toolchain"),
         Case("Q25ay Slots relocation pair, capacity gate, C11 oracle, and fault controls", _qualify_ownership_and_faults, lane="toolchain"),
     ]

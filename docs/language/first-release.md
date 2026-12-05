@@ -476,6 +476,14 @@ whole receiver while those clauses are open.
 
 ### Relocation and storage reuse
 
+`Slots.Disjoint` compares the buffers' full capacity extents as half-open
+ranges. An empty extent is disjoint from every
+extent, including one that contains its base. For two nonempty extents, the
+one with the lower base must end at or before the other base. The C11
+predicate compares their base distance with the lower extent's capacity, so
+the decision also works at the last `usize` address.
+[Slot law](../../tools/rocq/runtime_ownership.v) · [Lowered slot and span cases](../../tools/tests/test_holdfast_runtime_ownership.py)
+
 Relocating an initialized prefix between `Slots<T, capacity>` buffers takes
 two steps within one checked method.
 

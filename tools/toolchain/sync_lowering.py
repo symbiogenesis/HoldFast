@@ -482,7 +482,7 @@ static inline void holdfast_span_invalidate(
 
 static inline int holdfast_span_disjoint(
     const struct holdfast_span_byte *a, const struct holdfast_span_byte *b) {
-    return (a->base + a->length <= b->base) || (b->base + b->length <= a->base);
+    return holdfast_extents_disjoint(a->base, a->length, b->base, b->length);
 }
 
 static inline void holdfast_span_copy_prefix(
@@ -913,7 +913,7 @@ static inline struct holdfast_slots_{mangle} holdfast_slots_{mangle}_init(
 
 static inline int holdfast_slots_{mangle}_disjoint(
     const struct holdfast_slots_{mangle} *a, const struct holdfast_slots_{mangle} *b) {{
-    return (a->base + a->capacity <= b->base) || (b->base + b->capacity <= a->base);
+    return holdfast_extents_disjoint(a->base, a->capacity, b->base, b->capacity);
 }}
 
 static inline void holdfast_slots_{mangle}_read_out(
@@ -2569,7 +2569,7 @@ class _FunctionLowerer:
             op, sym, thm = law.holdfast_op, law.c_symbol, law.rocq_theorem
         elif law_key in runtime_ownership.OWNERSHIP_REPRESENTATIONS:
             olaw = runtime_ownership.OWNERSHIP_REPRESENTATIONS[law_key]
-            op, sym, thm = olaw.holdfast_op, olaw.c_symbol, olaw.rocq_theorem
+            op, sym, thm = olaw.holdfast_op, override_sym or olaw.c_symbol, olaw.rocq_theorem
         else:
             op = override_op or law_key
             sym = override_sym or law_key
@@ -3100,9 +3100,10 @@ class _FunctionLowerer:
                 st = self._expr_type(args[0])
                 elem = st.args[0] if st.args else _TypeRef("u32")
                 self.owner._c_type(st)
+                symbol = f"holdfast_slots_{elem.mangle}_disjoint"
                 if pending_ops is not None:
-                    pending_ops.append((node, "Slots.Disjoint", None))
-                return f"holdfast_slots_{elem.mangle}_disjoint({s0}, {s1})"
+                    pending_ops.append((node, "Slots.Disjoint", symbol))
+                return f"{symbol}({s0}, {s1})"
 
             if rpath == "Slots" and mname == "Read":
                 s_ptr = self._ptr_expr(args[0])
@@ -3182,9 +3183,10 @@ class _FunctionLowerer:
                         return tmp
                     return f"holdfast_slots_{elem.mangle}_read({s_ptr}, {idx_c})"
                 if mname == "Disjoint":
+                    symbol = f"holdfast_slots_{elem.mangle}_disjoint"
                     if pending_ops is not None:
-                        pending_ops.append((node, "Slots.Disjoint", None))
-                    return f"holdfast_slots_{elem.mangle}_disjoint({s_ptr}, {self._ptr_expr(args[0])})"
+                        pending_ops.append((node, "Slots.Disjoint", symbol))
+                    return f"{symbol}({s_ptr}, {self._ptr_expr(args[0])})"
             im = self._resolve_impl_method_for_call(recv_t, mname, len(args))
             if im is not None:
                 return self._lower_two_phase_receiver_call(
@@ -4443,6 +4445,8 @@ class _FunctionLowerer:
             decl_lines.append(f"    {c_elem} {sname}_rep[{cap}];")
         for c_ty, vname in self.local_decls:
             decl_lines.append(f"    {c_ty} {vname};")
+        if self.needs_backing:
+            decl_lines.append(f"    (void){self.backing_name};")
         all_body = [*decl_lines, *([""] if decl_lines and self.body_lines else []), *self.body_lines]
         self.body_start_offset = 1 + len(decl_lines) + (1 if decl_lines and self.body_lines else 0)
         self.rendered_lines = [f"{self.prototype} {{", *all_body, "}"]
