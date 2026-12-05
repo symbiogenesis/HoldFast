@@ -1096,9 +1096,14 @@ def evaluate_package_assurance(
         )
 
     # Validate package-declared external/environment assumptions and internal solver axioms.
-    # Record approved conditional assumptions per (pkg, decl_filter_or_None).
     before_assumption_checks = len(violations)
-    approved_pkg_assumptions: dict[str, list[tuple[str, tuple[str, ...]]]] = {}
+    selectors: dict[str, dict[str, set[Site]]] = {}
+    for site, declaration in declarations.items():
+        name = declaration.declaration
+        package_selectors = selectors.setdefault(module_to_pkg[site.module], {})
+        for selector in (name, name.rsplit(".", 1)[-1], f"{site.module}.{name}"):
+            package_selectors.setdefault(selector, set()).add(site)
+    approved_pkg_assumptions: dict[str, list[tuple[str, frozenset[Site]]]] = {}
     for pkg_name, declared_items in sorted(pkg_assumptions.items()):
         paths_from_root = _dependency_paths(root_pkg, pkg_name, pkg_deps)
         path_desc = paths_from_root[0] if paths_from_root else pkg_name
@@ -1124,7 +1129,15 @@ def evaluate_package_assurance(
                     f"(provenance '{item.provenance}') via {path_desc}"
                 )
                 continue
-            approved_pkg_assumptions.setdefault(pkg_name, []).append((item.name, item.declarations))
+            sites: set[Site] = set()
+            for selector in item.declarations:
+                matches = selectors.get(pkg_name, {}).get(selector)
+                if matches:
+                    sites.update(matches)
+                else:
+                    violations.append(f"assumption '{item.name}' in '{pkg_name}' names unknown declaration '{selector}'")
+            if not item.declarations or sites:
+                approved_pkg_assumptions.setdefault(pkg_name, []).append((item.name, frozenset(sites)))
 
     for owner_pkg, solver_entries in sorted(internal_solver_axioms.items()):
         paths_from_root = _dependency_paths(root_pkg, owner_pkg, pkg_deps)
@@ -1150,7 +1163,7 @@ def evaluate_package_assurance(
                     "is outside approved_environment and external_assumptions"
                 )
                 continue
-            approved_pkg_assumptions.setdefault(owner_pkg, []).append((entry.axiom, ()))
+            approved_pkg_assumptions.setdefault(owner_pkg, []).append((entry.axiom, frozenset()))
 
     trust_error = next(iter(violations[before_assumption_checks:]), None)
     if metadata_errors:
@@ -1186,7 +1199,6 @@ def evaluate_package_assurance(
     def propagated_assumptions(exp: _ExportedDecl) -> tuple[tuple[str, ...], tuple[str, ...]]:
         found_assumptions: list[str] = []
         found_paths: list[str] = []
-        reached: dict[str, set[str]] = {}
         seen: set[Site] = set()
         pending = [exp.name_site]
         while pending:
@@ -1194,15 +1206,11 @@ def evaluate_package_assurance(
             if site in seen:
                 continue
             seen.add(site)
-            name = declarations[site].declaration
-            names = reached.setdefault(module_to_pkg[site.module], set())
-            names.update((name, name.rsplit(".", 1)[-1], f"{site.module}.{name}"))
             pending.extend(dependencies.get(site, ()))
         imported_packages = {module_to_pkg[m] for m in reachable_mods[exp.module] if m in module_to_pkg}
-        for dep_pkg in sorted(imported_packages | reached.keys()):
-            reached_names = reached.get(dep_pkg, set())
-            for assumption_name, decl_filter in approved_pkg_assumptions.get(dep_pkg, ()):
-                if decl_filter and reached_names.isdisjoint(decl_filter):
+        for dep_pkg in sorted(imported_packages | {module_to_pkg[site.module] for site in seen}):
+            for assumption_name, sites in approved_pkg_assumptions.get(dep_pkg, ()):
+                if sites and seen.isdisjoint(sites):
                     continue
                 if assumption_name not in found_assumptions:
                     found_assumptions.append(assumption_name)

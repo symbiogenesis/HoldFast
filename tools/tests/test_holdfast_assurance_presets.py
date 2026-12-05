@@ -1141,6 +1141,21 @@ public u32 ThroughPure(u32 x) ~> calls(P.ReadPort) ensures result == x => P.Read
             ensure(assurance_presets.licenses_optimization(claim, claim.binding_sha256),
                    f"established declaration lost its optimization license: {claim}")
 
+        metadata = workspace / "device/v1/assumptions.json"
+        for selectors in (["Device.OldReadPort"], ["Device.ReadPort", "Pure.ReadPort"]):
+            metadata.write_text(json.dumps({"assumptions": [{
+                "name": "DeviceAbi", "provenance": "spec/device-bridge",
+                "declarations": selectors,
+            }]}), encoding="utf-8")
+            _lock_root(workspace, "client", "v1", lock)
+            refused = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, policy, replay=True)
+            reason = f"assumption 'DeviceAbi' in 'device' names unknown declaration '{selectors[-1]}'"
+            ensure(refused.status == "refused" and reason in refused.violations,
+                   f"unresolved assumption selector passed: {refused.violations}")
+            claim = _find_claim(refused, "Client", "ThroughDevice", "ensures")
+            ensure(claim.status == "unestablished" and claim.reason == reason,
+                   f"unresolved selector left a usable client claim: {claim}")
+
 
 def _verify_published_proof_inventory() -> None:
     with TemporaryDirectory() as tmp:

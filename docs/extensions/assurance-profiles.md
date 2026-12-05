@@ -183,6 +183,10 @@ includes exported claims outside the caller's exercised surface.
 
 In the locked mathematical build, declaration-scoped assumptions follow
 resolved source references through private helpers and qualified imports.
+Each declaration selector must match a declaration in the package that owns
+the assumption. A short name covers every matching declaration there. An
+unknown selector refuses assurance for the closure, including when another
+selector in the same assumption still matches.
 Unresolved reference forms retain conservative attribution within the reachable
 modules. Package-wide assumptions follow the import closure.
 
