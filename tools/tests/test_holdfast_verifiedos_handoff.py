@@ -909,7 +909,12 @@ def _frontend_coverage_binding() -> None:
             "accepted": True,
             "deployed_claims_closed": False,
             "core": {
-                "source_package": {"source_sha256": example_sources[examples[0]]},
+                "source_package": {
+                    "source_sha256": example_sources[examples[0]],
+                    "syntax_sha256": "1" * 64,
+                    "elaboration_sha256": "2" * 64,
+                    "lowered_c_sha256": "3" * 64,
+                },
                 "scrub_calls": [{"span": [7, 8], "target": "dst", "offset": 0, "length": 8, "fill": 0}],
                 "copy_program": {
                     "header_writes": [[0, 0], [1, 1], [2, 2], [3, 3]],
@@ -960,6 +965,9 @@ def _frontend_coverage_binding() -> None:
             replay_manifest = verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True, replay_rocq=True)
         ensure([call.kwargs for call in qualify.call_args_list] == [{"replay_rocq": False}, {"replay_rocq": True}],
                str(qualify.call_args_list))
+
+        _check_frontend_receipt_attachment(root, output, examples[0], example_sources[examples[0]], report, qualify_core)
+
         producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
         replay_producers = cast("dict[str, dict[str, object]]", replay_manifest["local_producers"])
         baseline = cast("dict[str, object]", producers["Q25at"]["live_check"])
@@ -1056,6 +1064,78 @@ def _frontend_coverage_binding() -> None:
                 "ran": True, "check": "frontend-qualification", "accepted": False, "rocq_verified": False,
             }
             ensure(verify(replay_manifest, failed)["status"] == "matched", "declined frontend qualification was refused")
+
+
+def _check_frontend_receipt_attachment(
+    root: Path, output: Path, source: str, source_digest: str, frontend_report: dict[str, object],
+    qualify_core: Callable[..., dict[str, object]],
+) -> None:
+    receipt = root / "qualification.json"
+    bundle = root / "portable"
+    tools: dict[str, dict[str, str]] = {}
+    for name in ("ccomp", "simulator", "profile"):
+        path = root / name
+        path.write_text(name, encoding="utf-8")
+        tools[name] = {"path": str(path), "sha256": file_sha256(path)}
+    execution = {"files": tools, "compcert_available": True}
+    lowering = {
+        "source_sha256": source_digest,
+        "syntax_sha256": "1" * 64,
+        "gallina_sha256": "2" * 64,
+        "lowered_c_sha256": "3" * 64,
+    }
+
+    def bind(_root: Path, path: Path, *, ccomp_path: Path | None = None) -> dict[str, object]:
+        if path == bundle / "packet":
+            ensure(ccomp_path == root / "ccomp", "portable verification did not receive the selected compiler")
+            path /= "qualification.json"
+        return {
+            "receipt": str(path), "receipt_sha256": file_sha256(path), "inputs": {source: source_digest},
+            "execution_inputs": execution, "protected_component_sha256": "c" * 64, "source_proof_audit": {},
+        }
+
+    def export(path: Path, _binding: dict[str, object], target: Path) -> None:
+        target.mkdir()
+        shutil.copyfile(path, target / "qualification.json")
+
+    def build() -> dict[str, object]:
+        return verifiedos_handoff.build_verifiedos_handoff(
+            root, output_path=output, packet_receipt_path=receipt, run_live_checks=True, replay_rocq=True,
+        )
+
+    _write_manifest(receipt, {"lowering_provenance": lowering})
+    with (
+        patch.object(frontend_correspondence, "qualify_frontend_correspondence", return_value=frontend_report),
+        patch.object(packet_source_core, "qualify_packet_source_core", side_effect=qualify_core),
+        patch.object(first_slice, "verify_bindings", side_effect=bind),
+        patch.object(first_slice, "export_bundle", side_effect=export),
+        patch.object(first_slice, "_execution_inputs", return_value=execution),
+    ):
+        manifest = build()
+        verified = verifiedos_handoff.verify_verifiedos_handoff(root, output, export_bundle=bundle)
+        ensure(verified["status"] == "matched", "matching packet source package was refused")
+        receipt.unlink()
+        consumer_ccomp = root / "ccomp"
+        relocated = verifiedos_handoff.verify_verifiedos_handoff(root, bundle, ccomp_path=consumer_ccomp)
+        ensure(relocated["status"] == "matched", "matching bundled packet source package was refused")
+
+        bundled_receipt = bundle / "packet" / "qualification.json"
+        for field in lowering:
+            package_field = "elaboration_sha256" if field == "gallina_sha256" else field
+            refusal = f"packet source-core {package_field} differs from first-slice qualification"
+            changed = {"lowering_provenance": {**lowering, field: "0" * 64}}
+            _write_manifest(receipt, changed)
+            _expect_refusal(build, refusal)
+
+            _write_manifest(bundled_receipt, changed)
+            replay = cast("dict[str, object]", manifest["packet_replay"])
+            updated = {**manifest, "packet_replay": {**replay, "receipt_sha256": file_sha256(receipt)}}
+            _write_manifest(output, _resign(updated))
+            _write_manifest(bundle / "handoff.json", _resign(updated))
+            _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(root, output), refusal)
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(root, bundle, ccomp_path=consumer_ccomp), refusal,
+            )
 
 
 def _packet_foundation_coverage_binding() -> None:

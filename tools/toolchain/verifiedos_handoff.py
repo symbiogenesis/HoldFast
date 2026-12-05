@@ -432,7 +432,8 @@ def _tool_identity(label: str, path: Path | None) -> dict[str, str] | None:
 
 def _bind_packet_replay(
     root: Path, receipt_path: Path, source_closure: Mapping[str, str],
-    *, bundle: Path | None = None, ccomp_path: Path | None = None,
+    *, source_core: Mapping[str, object] | None = None,
+    bundle: Path | None = None, ccomp_path: Path | None = None,
 ) -> _PacketReplay:
     binding = (first_slice.verify_bindings(root, receipt_path) if bundle is None
                else first_slice.verify_bindings(root, bundle / "packet", ccomp_path=ccomp_path))
@@ -447,12 +448,32 @@ def _bind_packet_replay(
     component_digest = binding["protected_component_sha256"]
     if not isinstance(component_digest, str):
         raise TypeError("VerifiedOS packet replay is missing the checked protected component digest")
+    if source_core is not None:
+        _check_packet_source_package(source_core, binding)
     return _PacketReplay({
         "receipt": str(receipt_path),
         "receipt_sha256": binding["receipt_sha256"],
         "source_proof_audit": binding["source_proof_audit"],
         "proof_replayed": False,
     }, {name: files[name] for name in _TARGET_TOOLS}, component_digest)
+
+
+def _check_packet_source_package(source_core: Mapping[str, object], binding: Mapping[str, object]) -> None:
+    _, receipt = packet_bundle.read_report(
+        Path(cast("str", binding["receipt"])), first_slice.RECEIPT_BYTES, cast("str", binding["receipt_sha256"]),
+    )
+    lowering = cast("Mapping[str, object]", receipt["lowering_provenance"])
+    core = cast("Mapping[str, object]", source_core["core"])
+    package = cast("Mapping[str, object]", core["source_package"])
+    for package_field, lowering_field in (
+        ("source_sha256", "source_sha256"),
+        ("syntax_sha256", "syntax_sha256"),
+        ("elaboration_sha256", "gallina_sha256"),
+        ("lowered_c_sha256", "lowered_c_sha256"),
+    ):
+        digest = package.get(package_field)
+        if not isinstance(digest, str) or _SHA256_RE.fullmatch(digest) is None or digest != lowering.get(lowering_field):
+            raise ValueError(f"packet source-core {package_field} differs from first-slice qualification")
 
 
 def _q25bb_deployed_claim_descriptions() -> dict[str, str]:
@@ -630,6 +651,13 @@ def _packet_source_core_coverage(report: Mapping[str, object]) -> dict[str, obje
         **report,
         "rocq": {key: value for key, value in rocq.items() if key not in {"compile_ms", "rocqchk_ms"}},
     }
+
+
+def _recorded_packet_source_core(producers: Mapping[str, Mapping[str, object]]) -> Mapping[str, object] | None:
+    frontend_live = producers["Q25at"]["live_check"]
+    if isinstance(frontend_live, Mapping):
+        return cast("Mapping[str, object] | None", frontend_live.get("packet_source_core"))
+    return None
 
 
 def _packet_foundation_live_check() -> dict[str, object]:
@@ -1174,9 +1202,12 @@ def build_verifiedos_handoff(
         or _compute_source_closure(resolved_root, git_revision) != source_closure
     ):
         raise ValueError("HoldFast source closure changed during handoff checks")
-    if (run_live_checks and packet_receipt_path is not None
-            and _bind_packet_replay(resolved_root, packet_receipt_path, source_closure) != packet_replay):
-        raise ValueError("VerifiedOS packet replay changed during live handoff checks")
+    if run_live_checks and packet_receipt_path is not None:
+        rebound = _bind_packet_replay(
+            resolved_root, packet_receipt_path, source_closure, source_core=_recorded_packet_source_core(local_producers),
+        )
+        if rebound != packet_replay:
+            raise ValueError("VerifiedOS packet replay changed during live handoff checks")
     protected_entry = None
     if protected_entry_path is not None and packet_replay is not None:
         protected_entry_path = protected_entry_path.resolve(strict=True)
@@ -1325,7 +1356,8 @@ def _verify_verifiedos_tools(manifest: Mapping[str, object], *,
 
 def _verify_packet_replay(
     root: Path, recorded: object, tools: ToolIdentities, source_closure: Mapping[str, str],
-    *, bundle: Path | None = None, ccomp_path: Path | None = None,
+    *, source_core: Mapping[str, object] | None,
+    bundle: Path | None = None, ccomp_path: Path | None = None,
 ) -> _PacketReplay | None:
     if recorded is None:
         return None
@@ -1335,7 +1367,8 @@ def _verify_packet_replay(
             or not isinstance(digest := recorded["receipt_sha256"], str) or _SHA256_RE.fullmatch(digest) is None
             or recorded["proof_replayed"] is not False):
         raise ValueError("handoff manifest packet replay identity is malformed")
-    replay = _bind_packet_replay(root, Path(receipt), source_closure, bundle=bundle, ccomp_path=ccomp_path)
+    replay = _bind_packet_replay(root, Path(receipt), source_closure, source_core=source_core,
+                                 bundle=bundle, ccomp_path=ccomp_path)
     if json_digest(replay.manifest_entry["source_proof_audit"]) != json_digest(recorded["source_proof_audit"]):
         raise ValueError("handoff manifest packet replay source proof audit changed")
     if replay.manifest_entry != recorded or replay.tools != tools:
@@ -1583,8 +1616,9 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path, *, ccomp_path: Pa
 
     if "packet_replay" not in manifest:
         raise ValueError("handoff manifest omits packet_replay")
+    source_core = _recorded_packet_source_core(producers)
     packet_replay = _verify_packet_replay(resolved_root, manifest["packet_replay"], tools, actual_closure,
-                                          bundle=bundle, ccomp_path=ccomp_path)
+                                          source_core=source_core, bundle=bundle, ccomp_path=ccomp_path)
     if packet_replay is None and (bundle is not None or export_bundle is not None):
         raise ValueError("portable packet handoff requires a compiler-backed packet receipt")
     protected_entry = None
@@ -1601,8 +1635,6 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path, *, ccomp_path: Pa
             if protected_entry is not None:
                 packet_protected.export_bundle(protected_entry, pending / "protected")
             (pending / "handoff.json").write_bytes(raw)
-    frontend_live = producers["Q25at"]["live_check"]
-    source_core = frontend_live.get("packet_source_core") if isinstance(frontend_live, Mapping) else None
     return {
         "schema": SCHEMA_VERSION,
         "scope": SCOPE,
