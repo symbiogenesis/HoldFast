@@ -6567,6 +6567,13 @@ package bundles require a producer within this Gallina profile.
 
 ## Q25as · Prove the synchronous core interpretation and composition laws
 
+The core checker and Rocq semantics permit an owner to read an initialized
+location while a shared loan is active. An exclusive loan blocks the direct
+read until it closes. The refusal holds for every modeled location. All 13
+focused cases passed in WSL, including kernel replay of the 14 audited laws.
+[Core semantics](../../tools/rocq/sync_core.v) ·
+[Owner-read controls](../../tools/tests/test_holdfast_core_soundness.py)
+
 Returning a shared view transfers an active scoped loan and its existing duty.
 The Rocq caller consumes that duty once. The parent stays suspended if another
 loan into it remains active. On both successful packet paths the caller's early
