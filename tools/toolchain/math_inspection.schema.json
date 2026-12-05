@@ -967,6 +967,9 @@
                     "$ref": "#/$defs/type_at_item"
                   },
                   {
+                    "$ref": "#/$defs/specialization"
+                  },
+                  {
                     "$ref": "#/$defs/concrete"
                   },
                   {

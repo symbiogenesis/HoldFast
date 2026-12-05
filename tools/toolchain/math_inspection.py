@@ -34,6 +34,7 @@ SUPPORTED_OPERATIONS = frozenset({
     "token-at",
     "explain-obligation",
     "inspect-expansion",
+    "specialization-at",
     "generated-origin",
     "effects-of",
     "assumptions",
@@ -1631,9 +1632,18 @@ def _verify_snapshot_handles(data: Mapping[str, object], source: bytes) -> str |
             owners[start, end] = _enclosing_declaration(declarations, primary_module, start, end)
         if decl_ref != owners[start, end]:
             return "invalid-origin-owner"
+    specialization_sites: set[tuple[str, int, int]] = set()
     for spec in cast("list[dict[str, object]]", elaboration["specializations"]):
         if spec["target"] not in decl_ids:
             return "foreign-or-unknown-handle"
+        module = cast("str", spec["module"])
+        first, last = cast("list[int]", spec["span"])
+        if first >= last or (module == primary_module and
+                             not all(_is_valid_offset(source, offset) for offset in (first, last))):
+            return "invalid-specialization-span"
+        if (module, first, last) in specialization_sites:
+            return "duplicate-specialization-site"
+        specialization_sites.add((module, first, last))
     analysis = cast("Mapping[str, object]", data["analysis"])
     for eff in cast("list[dict[str, object]]", analysis["effects"]):
         if eff["declaration"] not in decl_ids:
@@ -1892,7 +1902,7 @@ def _execute_offline_query(
     if operation == "symbols":
         allowed_optional |= {"kind", "module"}
     required = {"schema", "snapshot", "operation"}
-    if operation in {"symbol-at", "type-at", "token-at"}:
+    if operation in {"symbol-at", "type-at", "token-at", "specialization-at"}:
         required.add("offset")
     elif operation == "generated-origin":
         required.add("generated_offset")
@@ -2074,6 +2084,19 @@ def _execute_offline_query(
                     items = _declaration_expansions(origins, decl_by_id[enclosing], primary_module)
         if decl_arg is not None:
             items = _declaration_expansions(items, decl_by_id[decl_arg], primary_module)
+    elif operation == "specialization-at":
+        offset = check_offset(request["offset"])
+        if offset is None:
+            return refuse("invalid-offset", "query offset is outside source or splits UTF-8/CRLF", operation)
+        matches = (
+            spec for spec in cast("list[dict[str, object]]", elaboration["specializations"])
+            if spec["module"] == primary_module
+            and cast("list[int]", spec["span"])[0] <= offset < cast("list[int]", spec["span"])[1]
+        )
+        innermost = min(matches, key=lambda spec: cast("list[int]", spec["span"])[1] - cast("list[int]", spec["span"])[0],
+                        default=None)
+        if innermost is not None:
+            items = [innermost]
     elif operation == "generated-origin":
         if gallina is None:
             return refuse("missing-gallina", "generated-origin requires the exact Gallina bytes", operation)
