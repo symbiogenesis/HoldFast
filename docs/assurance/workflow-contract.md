@@ -90,6 +90,11 @@ each side. A witness given as an expected refusal must be refused by both
 versions. Admission by either version fails the expectation and blocks a
 compatibility verdict.
 
+The comparison reports the first contradictory entry requirement for each
+affected public callable, with its declaration, source location and release.
+A private helper's empty domain and an impossible postcondition antecedent
+remain available as authoring diagnostics.
+
 Exercise both kinds of change across two clients.
 
 - Keep the valid short-packet input and test two changes to the validator's

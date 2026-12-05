@@ -686,6 +686,50 @@ public definition bool Flag(bool code) => code;
         ensure(dom_vac["vacuous_domain"] is True, f"vacuous_domain flag missing: {dom_vac}")
 
 
+def _vacuity_binds_public_caller_requirements() -> None:
+    with TemporaryDirectory() as tmp:
+        workspace = Path(tmp)
+        lock = workspace / "domains.lock"
+        path = _write(workspace, "domains", "v1", {}, "Domains") / "module.hf"
+        source = """module Domains;
+// The public domain admits n ≥ 4.
+definition Nat Private(Nat n)
+    requires n < 4
+    requires n >= 4
+    => n;
+public definition Nat Public(Nat n)
+    requires n >= 4
+    ensures n < 2 ==> result == n
+    => n;
+"""
+        path.write_text(source, encoding="utf-8")
+        _format_and_lock(workspace, "domains", "v1", lock, [path])
+        witness = package_evidence.DomainWitness("four", "Domains", "Public", "4")
+        accepted = package_evidence.compare_locked_packages(
+            ROOT, workspace, lock, workspace, lock, domain_witnesses=[witness],
+        )
+        domain = _as_dict(accepted["domain_checks"], "domain checks")
+        ensure(accepted["verdict"] == "compatible-source-verified" and accepted["kernel_replayed"] is True
+               and domain["vacuous_domain_findings"] == [], str(accepted))
+
+        tightened = workspace / "tightened"
+        bad_lock = tightened / "domains.lock"
+        bad_path = _write(tightened, "domains", "v1", {}, "Domains") / "module.hf"
+        bad_path.write_text(source.replace("    ensures n < 2", "    requires n < 4\n    ensures n < 2"), encoding="utf-8")
+        _format_and_lock(tightened, "domains", "v1", bad_lock, [bad_path])
+        refused = package_evidence.compare_locked_packages(
+            ROOT, workspace, lock, tightened, bad_lock, domain_witnesses=[witness],
+        )
+        domain = _as_dict(refused["domain_checks"], "domain checks")
+        findings = _as_list(domain["vacuous_domain_findings"], "empty domains")
+        ensure(refused["verdict"] == "refused-stale-or-invalid" and len(findings) == 1, str(refused))
+        finding = _as_dict(findings[0], "public caller domain")
+        ensure((finding["side"], finding["module"], finding["declaration"]) == ("candidate", "Domains", "Public"),
+               str(finding))
+        line = bad_path.read_text(encoding="utf-8").splitlines()[cast("int", finding["line"]) - 1]
+        ensure(line[cast("int", finding["column"]) - 1:].startswith("n < 4"), f"{line!r}: {finding}")
+
+
 def _widened_effects_and_removed_prohibition() -> None:
     with TemporaryDirectory() as tmp:
         base_dir = Path(tmp) / "baseline"
@@ -835,6 +879,7 @@ def cases() -> list[Case]:
              _weakened_ensures_breaks_opaque_client, lane="toolchain"),
         Case("validator bounded domain witnesses detect tightening and vacuous domains",
              _validator_bounded_domain_witnesses_and_vacuity, lane="toolchain"),
+        Case("vacuity binds the public caller's requirements", _vacuity_binds_public_caller_requirements, lane="toolchain"),
         Case("widened effects and removed prohibition fail compatibility with risk flags",
              _widened_effects_and_removed_prohibition, lane="toolchain"),
         Case("stale package lock is refused before compatibility credit",

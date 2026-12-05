@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import cast
 
 from toolchain import (
+    assurance_presets,
     contract_diff,
     elaborate,
     packages,
@@ -21,7 +22,7 @@ from toolchain import (
     solver_ledger,
     theorem_matching,
 )
-from toolchain.ast import HoldFastError
+from toolchain.ast import HoldFastError, position
 from toolchain.elaborate_types import CheckedElaboration, GallinaOrigin, Node, PackageScope
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.package_navigation import Navigation, Site
@@ -790,23 +791,20 @@ def _detect_vacuous_domains(
     findings: list[Object] = []
     owners = _module_owners(closure)
     for mod_name, checked in outputs.items():
-        source_text = closure.sources[mod_name].decode("utf-8", errors="replace")
-        for (code, offset), message in sorted(checked.semantic_lints.items()):
-            if code != "HOLDFAST116":
-                continue
-            if "caller domain empty" not in message and "antecedent is impossible" not in message:
-                continue
-            prefix = source_text[:offset]
-            line = prefix.count("\n") + 1
-            col = offset - prefix.rfind("\n")
+        source = closure.sources[mod_name]
+        package = owners[mod_name]
+        empty_domains = assurance_presets.empty_public_caller_domains(package, mod_name, source, checked)
+        for declaration, offset in empty_domains.items():
+            site = position(source[:offset].decode("utf-8"))
             findings.append({
                 "side": side,
-                "package": owners.get(mod_name, "<unknown>"),
+                "package": package,
                 "module": mod_name,
-                "code": code,
-                "line": line,
-                "column": col,
-                "message": message,
+                "declaration": declaration,
+                "code": "HOLDFAST116",
+                "line": site.line,
+                "column": site.column,
+                "message": f"this requirement makes the caller domain empty for '{declaration}'",
             })
     return findings
 
