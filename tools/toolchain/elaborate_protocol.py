@@ -994,21 +994,20 @@ class _SurfaceSyntaxDecoder:
             if values:
                 cursor = self._list(node, span, cursor, values, b"<", b">")
         elif kind == "function_type":
-            if node["captures"]:
-                return
             cursor = self._token(node, cursor, cast("str", node["mode"]).encode())
             cursor = self._generics(node, span, cursor)
             cursor = self._list(node, span, cursor, node["parameters"])
             cursor = self._token(node, cursor, b"->")
             cursor = self._child(node, span, cursor, node["result"])
+            if (captures := node["captures"]) is not None:
+                if not isinstance(captures, dict) or captures.get("kind") != "capture":
+                    raise self.error("protocol", "callable captures require a capture node", node)
+                cursor = self._child(node, span, cursor, captures)
             effects = node["effects"]
             if not isinstance(effects, list):
                 raise self.error("protocol", "callable effects require a child list", node)
-            intro = trivia_end(self.source, cursor, block_comments=True)
-            if self.source.startswith(b"~>", intro, span[1]):
+            if effects:
                 cursor = self._token(node, cursor, b"~>")
-                if not effects:
-                    raise self.error("protocol", "effect arrow requires a bound", node)
                 first = trivia_end(self.source, cursor, block_comments=True)
                 if self.source.startswith(b"(", first):
                     cursor = self._list(node, span, cursor, effects)
@@ -1016,9 +1015,6 @@ class _SurfaceSyntaxDecoder:
                     cursor = self._child(node, span, cursor, effects[0])
                 else:
                     raise self.error("protocol", "ungrouped callable effect must be a named type", node)
-            elif effects:
-                cursor = self._token(node, cursor, b"effects")
-                cursor = self._list(node, span, cursor, effects)
             if node["contracts"]:
                 clauses = node["contracts"]
                 if not isinstance(clauses, list) or any(
@@ -1114,7 +1110,7 @@ class _SurfaceSyntaxDecoder:
             values = node["values"]
             if not isinstance(values, list) or not values:
                 raise self.error("protocol", "effects clause requires a non-empty list", node)
-            cursor = self._token(node, cursor, b"~>" if self.source.startswith(b"~>", cursor) else b"effects")
+            cursor = self._token(node, cursor, b"~>")
             for index, value in enumerate(values):
                 if index:
                     cursor = self._token(node, cursor, b",")

@@ -665,8 +665,7 @@ s_function_mode:
 s_capture_type:
   CAPTURES capture=s_path { make "capture" $startpos $endpos [("name", capture)] [] }
 s_type_effects:
-  EFFECTS s_open_paren effects=comma_list(s_type) RPAREN { effects }
-| EFFECT_ARROW value=s_named_type(s_qualified_name(s_type_identifier)) { [value] }
+  EFFECT_ARROW value=s_named_type(s_qualified_name(s_type_identifier)) { [value] }
 | EFFECT_ARROW s_open_paren effects=comma_nonempty_list(s_type) RPAREN { effects }
 s_effect_canceled:
   CANCELED BY value=s_contract_expression { value }
@@ -702,10 +701,8 @@ s_constraint_bound:
   value=s_named_type(s_qualified_name(s_type_identifier)) { value }
 s_contract:
   value=s_obligation { value }
-| s_effect_introducer values=separated_nonempty_list(COMMA, s_contract_expression)
+| EFFECT_ARROW values=separated_nonempty_list(COMMA, s_contract_expression)
     { make "effects" $startpos $endpos [("values", array values)] values }
-%inline s_effect_introducer:
-  EFFECTS | EFFECT_ARROW { () }
 s_obligation:
   role=s_contract_role value=s_contract_expression
     { let value = if role = "ensures" then ensures_predicate $startpos(value) value else value in
