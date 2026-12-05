@@ -2932,7 +2932,6 @@ export const HOLDFAST_GRAMMAR = Object.freeze({
     "distinct",
     "domain",
     "effect",
-    "effects",
     "else",
     "ensures",
     "exists",
@@ -3045,7 +3044,7 @@ export const HOLDFAST_GRAMMAR = Object.freeze({
     "usize",
   ]),
   constants: Object.freeze(["true", "false"]),
-  retiredKeywords: Object.freeze(["case", "null", "operation", "struct", "trait", "void"]),
+  retiredKeywords: Object.freeze(["case", "effects", "null", "operation", "struct", "trait", "void"]),
   multiOperators: Object.freeze([
     "<==>",
     "==>",
@@ -3390,6 +3389,10 @@ function tokenizeMathSource(sourceText, { allowSemicolon = true, hole = null } =
     const wordMatch = /^[A-Za-z_][A-Za-z0-9_]*/.exec(rest);
     if (wordMatch) {
       const word = wordMatch[0];
+      if (word === "effects") {
+        throw new HoldFastError("syntax", line, column,
+          "use 'effect' for named sets and confinement blocks, or '~>' for a signature bound");
+      }
       tokens.push({ kind: "word", text: word, site: { line, column } });
       index += word.length;
       column += word.length;
@@ -3799,6 +3802,10 @@ class MathParser {
           `expected 'public' or 'private' declaration, found '${this.current.text}'`
         );
       }
+      if (this.current.kind === "word" && this.current.text === "effect") {
+        throw new HoldFastError("unsupported", this.current.site.line, this.current.site.column,
+          "effect declarations require the native compiler");
+      }
       if (this.match("word", "alias") || this.match("word", "type")) {
         const nameTok = this.expect("word", null, "type alias name");
         const generics = this.parseGenericParameters();
@@ -4002,6 +4009,10 @@ class MathParser {
 
   parseStatement() {
     const tok = this.current;
+    if (tok.kind === "word" && tok.text === "effect") {
+      throw new HoldFastError("unsupported", tok.site.line, tok.site.column,
+        "effect confinement requires the native compiler");
+    }
     if (this.match("word", "return")) {
       if (this.match("symbol", ";")) {
         return { kind: "return", value: { kind: "unit", site: tok.site }, site: tok.site };

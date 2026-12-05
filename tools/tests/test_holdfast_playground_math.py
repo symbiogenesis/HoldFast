@@ -576,18 +576,24 @@ for (const source of [
   boundedSource.replace("~>", "effects"),
   boundedSource.replace("~>", "effect:"),
   "module Effect; public Nat Apply(Fn() -> Nat effects(Read) f) => 1;",
+  "module Effect; public effects Raw = calls(Print);",
+  "module Effect; public Nat F() { effects (!Raw) { return 1; } }",
+  "module Effect; public Nat effects(Nat x) => x;",
 ]) {
   const refusal = await mod.browserApi("/api/compile", { source });
   if (refusal.ok || refusal.error.kind !== "syntax") {
     throw new Error(`Expected a syntax error for ${source}`);
   }
 }
-const typedEffects = await mod.browserApi("/api/compile", {
-  source: "module Effect; public Nat Apply(Fn() -> Nat ~> Read f) => 1;",
-});
-if (typedEffects.ok || typedEffects.error.kind !== "unsupported" ||
-    !typedEffects.error.message.includes("native compiler")) {
-  throw new Error("Browser preview lost the native boundary for callable effects");
+for (const source of [
+  "module Effect; public Nat Apply(Fn() -> Nat ~> Read f) => 1;",
+  "module Effect; public effect Raw = calls(Print);",
+  "module Effect; public Nat F() { effect (!Raw) { return 1; } }",
+]) {
+  const refusal = await mod.browserApi("/api/compile", { source });
+  if (refusal.ok || refusal.error.kind !== "unsupported" || !refusal.error.message.includes("native compiler")) {
+    throw new Error(`Expected a native-only effect construct for ${source}`);
+  }
 }
 for (const expectedClass of [
   "tok-comment",

@@ -3,8 +3,8 @@
   "positive_recovery": {},
   "negative_parse_groups": [
     {
-      "reason": "Tree-sitter's contextual keyword lexer can recover reserved words and retired void as names in positions where the compiler's lexer refuses them.",
-      "cases": ["by-remains-reserved", "lifts-remains-reserved", "open-is-reserved", "handle-keyword-parameter-refused", "void-retired", "when-as-identifier"]
+      "reason": "Tree-sitter's contextual lexer can recover reserved and retired words as names, including a retired named effect set as a field.",
+      "cases": ["by-remains-reserved", "lifts-remains-reserved", "open-is-reserved", "handle-keyword-parameter-refused", "void-retired", "when-as-identifier", "retired-plural-effect-set", "retired-plural-effect-identifier"]
     },
     {
       "reason": "Compiler declaration actions enforce modifier ordering, multiplicity and applicability, constant initialization and proof-signature restrictions; highlighting retains their token structure.",

@@ -47,7 +47,7 @@ _KEYWORDS = frozenset({
     "i8", "i16", "i32", "i64", "byte", "Prop", "record", "distinct", "union", "using",
     "interface", "impl", "import", "alias", "namespace", "as", "owned", "move", "in", "ref",
     "out", "ghost", "tracked", "scoped", "region", "captures", "grade", "domain", "requires",
-    "ensures", "restores", "where", "effects", "invariant", "decreases", "progress", "view",
+    "ensures", "restores", "where", "invariant", "decreases", "progress", "view",
     "grows", "type", "proof", "effect", "resumes", "handle", "shallow", "with", "resume",
     "dispose", "rehandle", "await", "scope", "open", "lifts", "spawn", "commit", "on",
     "cancel", "canceled", "foreach", "while", "match", "break", "continue", "definition",

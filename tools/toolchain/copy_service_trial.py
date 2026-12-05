@@ -84,7 +84,7 @@ PENDING_EXTERNAL_PRODUCERS: Final[dict[str, str]] = {
 }
 
 _ANNOTATION_RE: Final = re.compile(
-    r"\b(?:requires|ensures|effects|invariant|assert|proof|theorem|lemma)\b|~>"
+    r"\b(?:requires|ensures|effect|invariant|assert|proof|theorem|lemma)\b|~>"
 )
 
 _EXPECTED_FAULT_EXITS: Final[dict[str, int]] = {
