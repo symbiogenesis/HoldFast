@@ -113,7 +113,7 @@
                     <p id="intro-copy" class="intro-copy">
                         HoldFast is a systems programming language with ownership, borrowing, and mathematical proofs.
                         Edit an example, then select <strong>Run</strong> in the Console to evaluate an expression.
-                        Select <strong>Compile</strong> to see Gallina. <a href="#verification">See what each mode checks.</a>
+                        Select <strong>Compile</strong> to see Gallina for the default example. <a href="#verification">See what each mode checks.</a>
                     </p>
                     <div class="quick-picks" aria-label="Quick example loaders">
                         <span class="quick-label">Load an example</span>
@@ -416,7 +416,7 @@
                         </div>
                     </div>
                     <p id="gallina-description" class="panel-description">Gallina is the language Rocq reads. <a href="./tooling/playground/#scope-and-launch">Set up the local compiler</a> or <a href="./tooling/elaboration-prototype/#commands-and-acceptance">replay emitted proofs with Rocq</a>.</p>
-                    <div id="compile-summary" class="output-summary" role="status">Select Compile to generate Gallina.</div>
+                    <div id="compile-summary" class="output-summary" role="status">Select Compile to check the current source.</div>
                     <pre id="gallina-output" class="gallina-code" tabindex="0" aria-label="Generated Gallina"></pre>
                 </section>
 
@@ -720,7 +720,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
             <dl class="check-modes">
                 <div>
                     <dt>Browser</dt>
-                    <dd>Typecheck pure <code>Nat</code> and <code>bool</code> modules and generate Gallina. Larger mathematical examples can evaluate sample expressions and list unchecked proof obligations.</dd>
+                    <dd>Typecheck pure <code>Nat</code> and <code>bool</code> modules and generate Gallina. For the broader mathematical examples, evaluate sample expressions in the Console and use Compile to list unchecked proof obligations.</dd>
                 </div>
                 <div>
                     <dt>Local compiler</dt>

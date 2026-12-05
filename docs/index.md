@@ -22,15 +22,17 @@ In **Console**, enter `Square(7)`, choose **Result type** `Nat`, and select
 **Run**. The result is `49`. Select **Compile** to see the Gallina translation
 of the current module.
 
-## What each mode checks
+<a id="what-each-mode-checks"></a>
+
+## Checking source and replaying proofs
 
 - **Browser** checks pure `Nat` and `bool` modules and translates them to
   Gallina. Broader mathematical examples can evaluate expressions and show
   unchecked proof obligations in the preview.
 - **Local compiler** checks supported loans, usage grades, contracts, and
   dependent mathematics. See the [local Playground setup](tooling/playground.md#scope-and-launch).
-- **Rocq replay** checks the emitted proof terms and lets you audit their
-  assumptions. See the [replay commands](tooling/elaboration-prototype.md#commands-and-acceptance).
+- **Rocq replay** is a separate command-line step. It checks the emitted proof
+  terms and lets you audit their assumptions. See the [replay commands](tooling/elaboration-prototype.md#commands-and-acceptance).
 
 ## Learn the language
 
