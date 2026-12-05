@@ -3510,6 +3510,13 @@ is the default qualification profile, with no broader `--full` verdict.
 
 #### Q25at · Qualify checked synchronous frontend correspondence
 
+The generated Rocq binding records the full SHA-256 digests of the authored
+source, parsed syntax, elaborated Gallina and lowered C. Changing the final
+digit of any digest changes the binding even when its first eight digits
+agree. All four focused WSL cases passed, including zero-axiom kernel replay
+and the digest regression. Whole-frontend correspondence remains due.
+[Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
+
 The authored packet return projects the source spans for the destination slice
 and its read-only conversion. The generated Rocq binding checks offset four,
 the checked payload length as the extent, and read-only destination authority.
