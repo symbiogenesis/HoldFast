@@ -321,9 +321,9 @@ implementing an exported interface, because the frontend cannot publish their bo
 across packages. A private spelling on the instance or method still allows
 dispatch through the exported interface. Helpers implementing private
 interfaces can use their checked local footprints.
-Named effect sets (`effects Name = calls(F) | ... canceled by calls(Wrapper);`),
+Named effect sets (`effect Name = calls(F) | ... canceled by calls(Wrapper);`),
 negative prohibitions (`!reads(...)`, `!writes(...)`, `!calls(...)`, `!EffectSet`),
-and local confinement blocks (`effects (...) { ... }`) let modules encapsulate
+and local confinement blocks (`effect (...) { ... }`) let modules encapsulate
 raw primitives behind vetted wrappers without disabling closed package checks.
 An optional `[policy]` table in `holdfast-package.toml` (`forbid_calls`,
 `forbid_effects`, `require_explicit_effects`) is bound into the lockfile and

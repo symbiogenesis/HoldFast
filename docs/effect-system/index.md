@@ -85,9 +85,9 @@ invoker adds no invocation effect.
 
 ## Name and confine effects
 
-Declare reusable groups with `effects Name = ...` and combine them with `|`.
-Use `!` to forbid a read, write, call, or named set. An
-`effects (...)` block applies tighter bounds to part of a function.
+Name a set with `effect Name = ...;` and combine sets with `|`.
+Inside a function, `effect (...) { ... }` limits the enclosed code.
+Use `!` to forbid a read, write, call, or named set.
 
 Here `RawCalls` names calls to `RawStep`, and `canceled by` exempts paths
 through `ReviewedStep` from that prohibition. Both functions return their
@@ -99,11 +99,11 @@ module EffectConfinement;
 public Nat RawStep(Nat code) ~> none => code;
 public Nat ReviewedStep(Nat code) ~> calls(RawStep) => RawStep(code);
 
-effects RawCalls = calls(RawStep) canceled by calls(ReviewedStep);
+effect RawCalls = calls(RawStep) canceled by calls(ReviewedStep);
 
 public Nat UseReviewedStep(Nat code) ~> calls(ReviewedStep)
 {
-    effects (!RawCalls)
+    effect (!RawCalls)
     {
         return ReviewedStep(code);
     }
