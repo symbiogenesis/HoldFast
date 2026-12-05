@@ -198,7 +198,9 @@ def _single_template_specializations_and_refusals() -> None:
         mode_arg="ref",
         effects_arg=EffectRow(frozenset({"reads", "writes"})),
     )
-    ensure(v_map.accepted, "MapSlice<ref, {reads, writes}> must specialize cleanly")
+    ensure(v_map.accepted and v_map.receipt is not None
+           and v_map.receipt.monomorphic_signature.endswith(" ~> reads, writes"),
+           "MapSlice<ref, {reads, writes}> lost its specialized effect bound")
 
     bad_unconstrained = StagedTemplate(
         name="BadWrite",

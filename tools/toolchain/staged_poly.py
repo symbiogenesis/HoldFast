@@ -171,8 +171,8 @@ class StagingSpecializer:
             return verdict
 
         eff_list = tuple(sorted(effects_arg.effects))
-        eff_clause = f"effects {', '.join(eff_list)}" if eff_list else "pure"
-        sig = f"fn {template.name}__{mode_arg}({mode_arg} self) -> {mode_arg} Elem {eff_clause}"
+        bound = ", ".join(eff_list) or "none"
+        sig = f"fn {template.name}__{mode_arg}({mode_arg} self) -> {mode_arg} Elem ~> {bound}"
         digest = _sha256_payload({
             "template": template.name,
             "allowed_modes": template.allowed_modes,
