@@ -157,7 +157,7 @@ let rec is_range = function
 %token <string> IDENT DECIMAL
 %token PRIVATE INTERNAL ASYNC RECORD UNION INTERFACE IMPL IMPORT ALIAS NAMESPACE AS
 %token OWNED MOVE IN REF OUT GHOST TRACKED SCOPED SHARED REGION CAPTURES GRADE DOMAIN
-%token REQUIRES ENSURES RESTORES WHERE EFFECTS INVARIANT DECREASES PROGRESS
+%token REQUIRES ENSURES RESTORES WHERE INVARIANT DECREASES PROGRESS
 %token DISTINCT USING
 %token VIEW GROWS TYPE PROOF
 %token EFFECT RESUMES HANDLE SHALLOW WITH RESUME DISPOSE REHANDLE
@@ -407,7 +407,7 @@ s_decl:
   LBRACE operations=list(s_effect_operation) RBRACE
     { make "effect" $startpos $endpos [("name", effect_name); ("generics", array generics);
         ("contracts", array contracts); ("operations", array operations)] (generics @ contracts @ operations) }
-| EFFECTS effect_name=s_identifier EQUAL value=s_contract_expression canceled=option(s_effect_canceled) SEMICOLON
+| EFFECT effect_name=s_identifier EQUAL value=s_contract_expression canceled=option(s_effect_canceled) SEMICOLON
     { make "effect_set" $startpos $endpos
         [("name", effect_name); ("value", value.syntax); ("canceled_by", optional canceled)]
         (value :: children canceled) }
@@ -796,7 +796,7 @@ s_nonempty_simple_statement:
 | OPEN values=s_resource_list clauses=s_lifts body=s_block
     { make "open_invariant" $startpos $endpos [("resources", array values); ("lifts", Array clauses);
         ("body", body.syntax)] (body :: values) }
-| EFFECTS s_open_paren values=separated_nonempty_list(COMMA, s_contract_expression) RPAREN body=s_block
+| EFFECT s_open_paren values=separated_nonempty_list(COMMA, s_contract_expression) RPAREN body=s_block
     { make "effects_block" $startpos $endpos
         [("values", array values); ("body", body.syntax)] (body :: values) }
 | parts=s_match_head cases=nonempty_list(s_match_case) RBRACE
