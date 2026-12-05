@@ -144,6 +144,11 @@ carry no completed hours.
 | Q25gt | I | 6 | 4–8 | n/a | n/a |
 | Q25gu | I | 6 | 4–8 | n/a | n/a |
 | Q25gv | I | 6 | 4–8 | n/a | n/a |
+| Q25gx | I | 8 | 4–12 | n/a | n/a |
+| Q25gy | I | 4 | 2–6 | n/a | n/a |
+| Q25gz | I | 4 | 2–6 | n/a | n/a |
+| Q25ha | I | 4 | 2–6 | n/a | n/a |
+| Q25hb | I | 6 | 4–8 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -7931,3 +7936,83 @@ in lemma names. The paired-sort source also passes its 18,225 native cases.
 [Nested updates](../../tools/tests/test_holdfast_nested_updates.py) ·
 [Unchanged contracts](../../tools/tests/test_holdfast_unchanged.py) ·
 [Proof forms](../../tools/tests/test_holdfast_proof_syntax.py)
+
+<a id="q25gx-qualify-concise-syntax-formatting-and-incremental-editor-repairs"></a>
+
+## Q25gx · Qualify concise syntax formatting and incremental editor repairs
+
+Landed on 2026-12-05. This part of Q25gw carries 8 h (4–12), actual n/a.
+Q25gw retains 40 h (20–60).
+
+The nine edits cover patterns, output locals, unchanged-value clauses, pure
+blocks, short proofs, witnesses, record updates and disposal. Menhir rejects
+each incomplete source and Tree-sitter reports a recovery node. Applying the
+inverse edit restores every node and byte range of the fresh parse. The
+formatter preserves the incomplete file and stabilizes on the repaired source.
+The pinned editor qualification passed its 468 shared cases and the nine edit
+round trips. Six default formatter cases passed in WSL.
+[Editor qualification](../tooling/highlighting.md#executable-qualification) ·
+[Formatter cases](../../tools/tests/test_holdfast_mathematical_authoring.py)
+
+<a id="q25gy-qualify-module-scoped-mathematical-expansion-inspection"></a>
+
+## Q25gy · Qualify module-scoped mathematical expansion inspection
+
+Landed on 2026-12-05. This part of Q25dt carries 4 h (2–6), actual n/a.
+Q25dt retains 16 h (10–22).
+
+Five native inspection cases passed in WSL. A locked reader finds a record,
+constructor and projection, and returns no result for an imported declaration
+with overlapping offsets. Combined queries check the handle and half-open
+position. Bulk verification and generated Gallina queries reject swapped or
+missing owner handles and source spans outside their declaration.
+[Generated origins](../tooling/tooling-protocols.md#mathematical-generated-origins) ·
+[Offline cases](../../tools/tests/test_holdfast_math_inspection.py)
+
+<a id="q25gz-qualify-declaration-selector-ownership-for-scoped-package-assumptions"></a>
+
+## Q25gz · Qualify declaration selector ownership for scoped package assumptions
+
+Landed on 2026-12-05. This part of Q25bp carries 4 h (2–6), actual n/a.
+Q25bp retains 28 h (18–38).
+
+The assurance evaluator binds selectors to declaration sites before following
+references to their public callers. It rejects stale and foreign selectors,
+including a stale selector listed alongside a valid one. Private helpers and
+same-named declarations exercise qualified and short selectors. All ten
+focused assurance cases passed in WSL.
+[Mixed assurance](../extensions/assurance-profiles.md#composition-across-mixed-assurance) ·
+[Assurance cases](../../tools/tests/test_holdfast_assurance_presets.py)
+
+<a id="q25ha-qualify-public-caller-domain-vacuity-in-locked-package-comparisons"></a>
+
+## Q25ha · Qualify public caller-domain vacuity in locked package comparisons
+
+Landed on 2026-12-05. This part of Q25eg carries 4 h (2–6), actual n/a.
+Q25eg retains 36 h (18–54).
+
+Comparison uses checked public preconditions to locate a provably empty
+caller domain. A kernel-replayed positive witness still passes when a private
+helper has an empty domain or an assertion antecedent cannot hold. A
+contradictory public requirement identifies its callable, including with
+preceding Unicode source text. All ten focused package comparison cases
+passed in WSL.
+[Package comparison](workflow-contract.md#reviewing-a-public-contract-change) ·
+[Comparison cases](../../tools/tests/test_holdfast_package_evidence.py)
+
+<a id="q25hb-qualify-symbolic-byte-decimal-interpolation-across-proof-and-c11"></a>
+
+## Q25hb · Qualify symbolic byte decimal interpolation across proof and C11
+
+Landed on 2026-12-05. This part of Q25aw carries 6 h (4–8), actual n/a.
+Q25aw retains 38 h (28–48).
+
+Both decimal forms elaborate a symbolic byte into a sequence of ASCII digits.
+A C11 driver reported the status, length and bytes for all 256 values with
+and without a prefix at `-O0` and `-O2`. The test compared each result with
+Python's decimal spelling and the expected capacity outcome. At capacity three, the
+prefixed form keeps its original byte when a three-digit append would overflow.
+Rocq and `rocqchk` replayed twelve boundary equations with zero assumptions.
+All twelve focused synchronous lowering cases passed in WSL.
+[Text semantics](../language/first-release.md#bytes-and-text) ·
+[Interpolation cases](../../tools/tests/test_holdfast_sync_lowering.py)
