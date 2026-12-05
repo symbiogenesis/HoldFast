@@ -28,6 +28,7 @@ RUNTIME_OWNERSHIP_THEOREMS: Final[tuple[str, ...]] = (
     "seq_take_skip_reconstruct",
     "seq_take_succ_at",
     "slots_alloc_vacant_wf",
+    "slots_disjoint_test_exact",
     "slots_read_live_prefix",
     "slots_write_vacant_extends_live",
     "copy_representation_preserves_vacant_and_establishes_rep_eq",
@@ -91,7 +92,7 @@ OWNERSHIP_REPRESENTATIONS: Final[dict[str, OwnershipLaw]] = {
         "Slots.Disjoint",
         "int",
         "holdfast_slots_u32_disjoint",
-        "RuntimeOwnership.transfer_type_moves_ownership_and_vacates_source",
+        "RuntimeOwnership.slots_disjoint_test_exact",
     ),
     "Slots.CopyRepresentation": OwnershipLaw(
         "Slots.CopyRepresentation",
@@ -155,9 +156,16 @@ static inline struct holdfast_slots_u32 holdfast_slots_u32_init(
     return s;
 }
 
+static inline int holdfast_extents_disjoint(unsigned long a, unsigned long a_len,
+                                           unsigned long b, unsigned long b_len) {
+    if (a_len == 0UL || b_len == 0UL) return 1;
+    if (a <= b) return a_len <= b - a;
+    return b_len <= a - b;
+}
+
 static inline int holdfast_slots_u32_disjoint(
     const struct holdfast_slots_u32 *a, const struct holdfast_slots_u32 *b) {
-    return (a->base + a->capacity <= b->base) || (b->base + b->capacity <= a->base);
+    return holdfast_extents_disjoint(a->base, a->capacity, b->base, b->capacity);
 }
 
 static inline unsigned int holdfast_slots_u32_read(

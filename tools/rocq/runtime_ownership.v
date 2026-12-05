@@ -95,7 +95,21 @@ Definition slots_wf (s : SlotsState) : Prop :=
   sl_rep s = sl_model s.
 
 Definition slots_disjoint (a b : SlotsState) : Prop :=
+  sl_cap a = 0 \/ sl_cap b = 0 \/
   sl_base a + sl_cap a <= sl_base b \/ sl_base b + sl_cap b <= sl_base a.
+
+Definition slots_disjoint_test (a b : SlotsState) : bool :=
+  if (sl_cap a =? 0) || (sl_cap b =? 0) then true
+  else if sl_base a <=? sl_base b then sl_cap a <=? sl_base b - sl_base a
+  else sl_cap b <=? sl_base a - sl_base b.
+
+Theorem slots_disjoint_test_exact : forall a b,
+  slots_disjoint_test a b = true <-> slots_disjoint a b.
+Proof.
+  intros a b. unfold slots_disjoint_test, slots_disjoint.
+  destruct (N.eqb_spec (sl_cap a) 0), (N.eqb_spec (sl_cap b) 0); simpl; try tauto.
+  destruct (N.leb_spec (sl_base a) (sl_base b)); rewrite N.leb_le; lia.
+Qed.
 
 Definition slots_alloc_vacant (base cap : N) : SlotsState :=
   mkSlots base cap 0 true true true [] [] None 0.
@@ -455,7 +469,7 @@ Proof.
   pose proof (transfer_type_moves_ownership_and_vacates_source
     src2 dst0 2
     (mkSlots base_dst cap 0 true true true ([] ++ seq_take (sl_rep src2) 2) [] (Some base_src) 2)
-    Hwf2 Hdwf0 (or_introl Hdisj) eq_refl eq_refl eq_refl eq_refl ltac:(simpl; lia) Hcopy_ok)
+    Hwf2 Hdwf0 (or_intror (or_intror (or_introl Hdisj))) eq_refl eq_refl eq_refl eq_refl ltac:(simpl; lia) Hcopy_ok)
     as [src' [dst' [Htr [_ [_ [Hsl [Hsm [Hdl Hdm]]]]]]]].
   assert (Hcaps : sl_cap src' = cap /\ sl_cap dst' = cap).
   { pose proof Htr as Htr'.

@@ -149,6 +149,13 @@ carry no completed hours.
 | Q25gz | I | 4 | 2–6 | n/a | n/a |
 | Q25ha | I | 4 | 2–6 | n/a | n/a |
 | Q25hb | I | 6 | 4–8 | n/a | n/a |
+| Q25hc | I | 4 | 2–6 | n/a | n/a |
+| Q25hd | I | 8 | 4–12 | n/a | n/a |
+| Q25he | I | 8 | 4–12 | n/a | n/a |
+| Q25hf | I | 6 | 4–8 | n/a | n/a |
+| Q25hg | I | 6 | 4–8 | n/a | n/a |
+| Q25hh | I | 6 | 3–9 | n/a | n/a |
+| Q25hi | I | 4 | 3–5 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -8039,5 +8046,120 @@ Python's decimal spelling and the expected capacity outcome. At capacity three, 
 prefixed form keeps its original byte when a three-digit append would overflow.
 Rocq and `rocqchk` replayed twelve boundary equations with zero assumptions.
 All twelve focused synchronous lowering cases passed in WSL.
+[Text semantics](../language/first-release.md#bytes-and-text) ·
+[Interpolation cases](../../tools/tests/test_holdfast_sync_lowering.py)
+
+<a id="q25hc-qualify-offline-inspection-of-scalar-generic-call-specializations"></a>
+
+## Q25hc · Qualify offline inspection of scalar generic call specializations
+
+Landed on 2026-12-05. This part of Q25dt carries 4 h (2–6), actual n/a.
+Q25dt retains 12 h (8–16).
+
+At a byte offset in the selected module, the offline reader returns the
+innermost recorded generic call, its resolved declaration and its `Nat` or
+`bool` type arguments. The five WSL inspection cases include inferred and
+explicit arguments, qualified imports, nested calls and overlapping offsets
+in different modules. Duplicate sites and invalid primary source ranges refuse.
+[Inspection contract](../tooling/tooling-protocols.md#mathematical-generated-origins) ·
+[Inspection cases](../../tools/tests/test_holdfast_math_inspection.py)
+
+<a id="q25hd-qualify-graded-closed-patterns-on-booleans-and-two-tag-enums"></a>
+
+## Q25hd · Qualify graded closed patterns on Booleans and two-tag enums
+
+Landed on 2026-12-05. This part of Q25gw carries 8 h (4–12), actual n/a.
+Q25gw retained 32 h (16–48) after this slice.
+
+Graded replay consumes the scrutinee once for a negated test and checks the
+shared arm of a closed alternative over either tag. The concise and expanded
+fixtures yield identical usage certificates after accounting for source
+identity. Rocq replay checked both tag orientations and three result
+statements. Five invalid programs exercised grade and pattern refusals.
+The graded pattern case and eight surrounding modal cases passed in WSL.
+[Concise syntax](../language/surface-grammar.md#concise-syntax-refinements) ·
+[Graded replay](../../tools/tests/test_holdfast_graded_patterns.py)
+
+<a id="q25he-compare-declared-foreign-assumptions-across-locked-package-releases"></a>
+
+## Q25he · Compare declared foreign assumptions across locked package releases
+
+Landed on 2026-12-05. This part of Q25eg carries 8 h (4–12), actual n/a.
+Q25eg retains 28 h (14–42).
+
+The comparison reads declared assumptions from both locked releases. The
+same caller replays in Rocq through a three-package dependency chain.
+Adding an environment premise, changing its provenance or widening its
+declaration scope exposes a trust change. Equivalent and narrower scopes
+pass. A selector naming another package's declaration and a missing
+provenance refuse. Eleven comparison and ten assurance cases passed in WSL.
+[Upgrade review](workflow-contract.md#reviewing-a-public-contract-change) ·
+[Comparison cases](../../tools/tests/test_holdfast_package_evidence.py)
+
+<a id="q25hf-qualify-represented-slot-and-span-disjointness"></a>
+
+## Q25hf · Qualify represented slot and span disjointness
+
+Landed on 2026-12-05. This part of Q25ay carries 6 h (4–8), actual n/a.
+Q25ay retains 78 h (52–104).
+
+The lowered predicate handles empty ranges and uses the distance between
+ordered bases to decide overlap. Rocq and `rocqchk` checked the slot decision
+against the range law without assumptions. At 100 pairs of base addresses,
+including the last `usize` value, a native driver compared lowered span,
+word-slot and byte-slot calls against an independent set-membership oracle
+at `-O0` and `-O2`. It also checked empty extents on either side for spans.
+The slot receipts identify the specialized C helper and the decision theorem.
+Five ownership and twelve synchronous lowering cases passed in WSL.
+[Relocation contract](../language/first-release.md#relocation-and-storage-reuse) ·
+[Ownership proofs](../../tools/rocq/runtime_ownership.v) ·
+[Native comparisons](../../tools/tests/test_holdfast_runtime_ownership.py)
+
+<a id="q25hg-qualify-parsing-of-the-packet-guard-input-bindings"></a>
+
+## Q25hg · Qualify parsing of the packet guard input bindings
+
+Landed on 2026-12-05. This part of Q25at carries 6 h (4–8), actual n/a.
+Q25at retains 58 h (36–80).
+
+The packet source checker replays the exact bytes of the four header reads
+and the length conversion in Rocq. The parsed names and indices must match
+the inputs used by the execution proof. The kernel accepts an equivalent
+hexadecimal index. A changed source index, binding name or projected offset
+fails the check. The source-core producer passed with zero axioms and all
+eight focused cases passed in WSL.
+[Packet source checker](../../tools/toolchain/packet_source_core.py) ·
+[Source correspondence cases](../../tools/tests/test_holdfast_packet_source_core.py)
+
+<a id="q25hh-qualify-scoped-disposal-loan-demands-on-returning-and-propagating-exits"></a>
+
+## Q25hh · Qualify scoped disposal loan demands on returning and propagating exits
+
+Landed on 2026-12-05. This part of Q25gw carries 6 h (3–9), actual n/a.
+Q25gw retains 26 h (13–39).
+
+The loan checker keeps each successfully initialized resource's captured
+loan live until its disposer runs. The scoped and explicit forms agree on
+the checked Gallina terms and cleanup order when either initializer fails,
+the body propagates failure, or the function returns early or normally.
+The controls locate a conflicting owner write and reject an excluded
+transitive cleanup effect. Eight scoped-disposal and related cases and
+44 loan cases passed in WSL.
+[Scoped cleanup](../language/first-release.md#scoped-cleanup-and-receiver-calls) ·
+[Cleanup cases](../../tools/tests/test_holdfast_zena_concepts.py)
+
+<a id="q25hi-qualify-symbolic-binary-byte-interpolation-across-proof-and-c11"></a>
+
+## Q25hi · Qualify symbolic binary byte interpolation across proof and C11
+
+Landed on 2026-12-05. This part of Q25aw carries 4 h (3–5), actual n/a.
+Q25aw retains 34 h (25–43).
+
+At `-O0` and `-O2`, compiled `:b` output agreed with Python binary formatting
+for all 256 byte values, with and without an existing prefix. Rocq and
+`rocqchk` replayed 32 binary equations at digit-count and capacity
+boundaries, including the preserved prefix after refusal. All thirteen
+synchronous lowering cases passed in WSL, including the twelve earlier
+decimal equations and rejection of the unsupported `:b2` specifier.
 [Text semantics](../language/first-release.md#bytes-and-text) ·
 [Interpolation cases](../../tools/tests/test_holdfast_sync_lowering.py)
