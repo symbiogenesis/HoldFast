@@ -3208,8 +3208,8 @@ class _IntrinsicsMixin:
                 arg_val_node = self._unwrap_group(self.node(arg_node["value"]))
                 if arg_val_node["kind"] == "out_variable":
                     if not is_out_param:
-                        raise self.fail("type", "'out var' requires an 'out' parameter", arg_val_node)
-                    raise self.fail("unsupported", "'out var' requires a checked callee output value", arg_val_node)
+                        raise self.fail("type", "inline 'out' local requires an 'out' parameter", arg_val_node)
+                    raise self.fail("unsupported", "inline 'out' local requires a checked callee output value", arg_val_node)
                 arg_mod = (
                     cast("Node", arg_val_node["operator"]).get("text")
                     if (
@@ -3907,12 +3907,12 @@ class _IntrinsicsMixin:
                 target = self.node(arg["value"])
                 if target["kind"] == "out_variable":
                     if not standalone_call:
-                        raise self.fail("type", "'out var' requires a standalone call statement", target)
+                        raise self.fail("type", "inline 'out' local requires a standalone call statement", target)
                     name = self.name(target["name"])
                     if name == "_":
-                        raise self.fail("name", "'out var' requires a named output local", target)
+                        raise self.fail("name", "inline 'out' local requires a named output local", target)
                     if name in environment or name in declared:
-                        raise self.fail("name", f"'out var' requires a fresh local name; '{name}' is already bound", target)
+                        raise self.fail("name", f"inline 'out' local requires a fresh local name; '{name}' is already bound", target)
                     declared.add(name)
             if callee["kind"] == "generic_application":
                 base_callee = self.node(callee["value"])

@@ -150,13 +150,14 @@ def _resolve_body_call_targets(
     targets: list[JsonObject] = []
     seen: set[tuple[str, str]] = set()
     for node in nodes(cast("parser.Json", decl["body"])):
-        if node.get("kind") not in {"call", "using"}:
+        if node.get("kind") not in {"call", "using", "using_block"}:
             continue
         call = cast("Node", cast("object", node))
-        resolved = checked_targets.get(runtime_site(call))
+        cleanup_site = {**call, "kind": "using"} if call["kind"] == "using_block" else call
+        resolved = checked_targets.get(runtime_site(cleanup_site))
         if resolved is None:
             continue
-        if call["kind"] == "using":
+        if call["kind"] in {"using", "using_block"}:
             visible = "using"
         else:
             callee = elab._unwrap_group(cast("Node", call["callee"]))

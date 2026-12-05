@@ -93,7 +93,7 @@ _FIELDS: dict[str, set[str]] = {
     "foreach_collection": {"name", "type", "mode", "collection", "contracts", "body"},
     "while": {"condition", "contracts", "body"},
     "break": set(), "continue": set(),
-    "using": {"binding"},
+    "using": {"binding"}, "using_block": {"binding", "body"},
     "open_invariant": {"resources", "lifts", "body"},
     "if": {"condition", "then", "else"},
     "match": {"value", "motive", "cases"}, "case": {"pattern", "statements"},
@@ -106,6 +106,7 @@ _FIELDS: dict[str, set[str]] = {
     "nat_pattern": {"value", "suffix"}, "constructor_pattern": {"name", "arguments"},
     "pin_pattern": {"value"},
     "as_pattern": {"pattern", "name"},
+    "not_pattern": {"pattern"}, "or_pattern": {"patterns"},
     "labeled_pattern": {"label", "pattern"},
     "quantifier": {"quantifier", "parameters", "value"},
     "contract": {"role", "value"},
@@ -124,6 +125,7 @@ for _fields in _FIELDS.values():
 _OPTIONAL_FIELDS = {
     "parameter": {"const"},
     "lambda_parameter": {"const"},
+    "out_variable": {"immutable"},
     "contract": {"name"},
     "import": {"modifiers", "alias", "items"},
     "binding_pattern": {"grade"},
@@ -143,7 +145,6 @@ _FIXED_ENVELOPES: dict[str, tuple[bytes | str, ...]] = {
     "continue": (b"continue", b";"),
     "name": ("name",),
     "hole": ("name",),
-    "out_variable": (b"out", b"var", "name"),
     "unary": ("operator", "value"),
     "field_update": ("name", b"=", "value"),
     "member": ("value", b".", "name"),
@@ -156,6 +157,7 @@ _FIXED_ENVELOPES: dict[str, tuple[bytes | str, ...]] = {
     "pipe": ("left", b"|>", "right"),
     "pipe_placeholder": (b"$",),
     "using": (b"using", "binding", b";"),
+    "using_block": (b"using", b"(", "binding", b")", "body"),
     "pin_pattern": (b"==", "value"),
 }
 
@@ -165,6 +167,26 @@ _PATTERN_KINDS = {
     "nat_pattern", "constructor_pattern", "pin_pattern", "as_pattern",
 }
 _PATTERN_ARGUMENT_KINDS = _PATTERN_KINDS | {"labeled_pattern"}
+
+
+def _closed_pattern(value: object) -> bool:
+    if not isinstance(value, dict) or value.get("kind") not in _PATTERN_ARGUMENT_KINDS:
+        return False
+    if value["kind"] in {"binding_pattern", "as_pattern"}:
+        return False
+    pending = [(value, 0)]
+    while pending:
+        pattern, depth = pending.pop()
+        if depth > MAX_DEPTH or pattern.get("kind") in {"binding_pattern", "as_pattern"}:
+            return False
+        for key in ("pattern", "patterns", "arguments"):
+            children = pattern.get(key)
+            if isinstance(children, dict):
+                pending.append((children, depth + 1))
+            elif isinstance(children, list):
+                pending.extend((child, depth + 1) for child in children if isinstance(child, dict))
+    return True
+
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*")
 _HOLE_OR_LIFETIME = re.compile(r"[?'][A-Za-z_][A-Za-z_0-9]*")
 _NAME_TOKEN = re.compile(
@@ -334,6 +356,12 @@ class _SurfaceSyntaxDecoder:
                     cursor = self._token(node, cursor, part)
                 else:
                     cursor = self._child(node, span, cursor, node[part])
+        elif kind == "out_variable":
+            if "immutable" in node and node["immutable"] is not True:
+                raise self.error("protocol", "out let requires immutable=true", node)
+            cursor = self._token(node, cursor, b"out")
+            cursor = self._token(node, cursor, b"let" if node.get("immutable") else b"var")
+            cursor = self._child(node, span, cursor, node["name"])
         elif kind in {"definition", "function", "alias", "theorem", "lemma", "record", "distinct", "union", "inductive", "domain", "property"}:
             contracts = node.get("contracts")
             if node.get("cancel"):
@@ -786,7 +814,7 @@ class _SurfaceSyntaxDecoder:
                         cursor = after + 1
                 cursor = self._token(node, cursor, b"}")
         elif kind == "case":
-            if not isinstance(node["pattern"], dict) or node["pattern"].get("kind") not in _PATTERN_KINDS:
+            if not isinstance(node["pattern"], dict) or node["pattern"].get("kind") not in (_PATTERN_KINDS | {"or_pattern"}):
                 raise self.error("protocol", "match arm requires a pattern node", node)
             cursor = self._child(node, span, cursor, node["pattern"])
             if "guard" in node:
@@ -796,7 +824,7 @@ class _SurfaceSyntaxDecoder:
             self._sequence_envelope(node, span, "statements", cursor)
             return
         elif kind == "expression_case":
-            if not isinstance(node["pattern"], dict) or node["pattern"].get("kind") not in _PATTERN_KINDS:
+            if not isinstance(node["pattern"], dict) or node["pattern"].get("kind") not in (_PATTERN_KINDS | {"or_pattern"}):
                 raise self.error("protocol", "match arm requires a pattern node", node)
             cursor = self._child(node, span, cursor, node["pattern"])
             if "guard" in node:
@@ -885,8 +913,22 @@ class _SurfaceSyntaxDecoder:
             for op, rhs in zip(operators, operands[1:], strict=True):
                 cursor = self._child(node, span, cursor, op)
                 cursor = self._child(node, span, cursor, rhs)
+        elif kind == "not_pattern":
+            if not _closed_pattern(node["pattern"]):
+                raise self.error("protocol", "negated patterns must not introduce bindings", node)
+            cursor = self._token(node, cursor, b"not")
+            cursor = self._child(node, span, cursor, node["pattern"])
+        elif kind == "or_pattern":
+            patterns = node["patterns"]
+            if (not isinstance(patterns, list) or len(patterns) < 2
+                    or any(not _closed_pattern(pattern) for pattern in patterns)):
+                raise self.error("protocol", "alternative patterns require at least two nonbinding alternatives", node)
+            for index, pattern in enumerate(patterns):
+                if index:
+                    cursor = self._token(node, cursor, b"or")
+                cursor = self._child(node, span, cursor, pattern)
         elif kind == "is":
-            if not isinstance(node["pattern"], dict) or node["pattern"].get("kind") not in _PATTERN_KINDS:
+            if not isinstance(node["pattern"], dict) or node["pattern"].get("kind") not in (_PATTERN_KINDS | {"not_pattern"}):
                 raise self.error("protocol", "is expression requires a pattern child", node)
             cursor = self._child(node, span, cursor, node["value"])
             cursor = self._token(node, cursor, b"is")
@@ -1254,6 +1296,11 @@ class _SurfaceSyntaxDecoder:
             if not isinstance(grade, dict) or not isinstance(grade.get("kind"), str):
                 raise self.error("protocol", "optional grade must be null or a located syntax node", node)
             self._span(grade.get("span"), span)
+        if kind == "using_block":
+            binding, body = node["binding"], node["body"]
+            if (not isinstance(binding, dict) or binding.get("kind") not in {"let", "let_pattern"}
+                    or not isinstance(body, dict) or body.get("kind") != "block"):
+                raise self.error("protocol", "scoped using requires a let binding and block body", node)
         self._ordinary_envelope(node, span)
         if kind == "unary":
             op = node["operator"]

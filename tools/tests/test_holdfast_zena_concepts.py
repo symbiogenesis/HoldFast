@@ -314,8 +314,7 @@ public Nat BasicUsing(Nat id) {
 
 public Nat SequentialUsing(Nat id) {
     var Nat acc = 0;
-    {
-        using let a = OpenHandle(id);
+    using (let a = OpenHandle(id)) {
         using let b = OpenHandle(id + 1);
         acc = ReadHandle(in a) + ReadHandle(in b);
     }
@@ -323,8 +322,7 @@ public Nat SequentialUsing(Nat id) {
 }
 
 public Nat EarlyReturnUsing(Nat id, bool flag) {
-    {
-        using let h = OpenHandle(id);
+    using (let h = OpenHandle(id)) {
         if (flag) {
             return ReadHandle(in h);
         }
@@ -336,8 +334,9 @@ public Nat EarlyReturnUsing(Nat id, bool flag) {
 """
     source_with_opt = source + b"""
 public Option<Nat> PropagateInInit(Option<Nat> maybe) {
-    using let h = OpenHandle(maybe?);
-    return Some(ReadHandle(in h));
+    using (let h = OpenHandle(maybe?)) {
+        return Some(ReadHandle(in h));
+    }
 }
 
 public Option<Nat> PropagateInBody(Nat id, Option<Nat> maybe) {

@@ -101,6 +101,7 @@ from toolchain.elaborate_types import (
 from toolchain.elaborate_whnf import _WhnfMixin
 from toolchain.elaboration_trace import Recorder as UnfoldingRecorder
 from toolchain.package_navigation import Navigation
+from toolchain.surface_syntax import scoped_using_projection
 
 FRONTEND_SOURCES = (
     "__init__.py", "ast.py", "authoring.py", "compiler_trace.py", "concrete.py", "documentation.py", "facts.py", "remarks.py",
@@ -2643,7 +2644,7 @@ class _Elaborator(
                     if self.in_post_env_theorem:
                         upd_term = self._simplify_term_with_facts(upd_term, environment)
                 elif t_node["kind"] == "out_variable":
-                    raise self.fail("unsupported", "'out var' requires a checked callee output value", t_node)
+                    raise self.fail("unsupported", "inline 'out' local requires a checked callee output value", t_node)
                 else:
                     upd_term = self.fresh(t_dom)
                 post_loan_terms[idx] = upd_term
@@ -3490,7 +3491,7 @@ def _prepare_module(source: bytes, parsed: object, *, synchronous_controls: bool
     protocol = _SurfaceSyntaxDecoder(source, synchronous_controls=synchronous_controls)
     try:
         snapshot = _detach_parsed(parsed)
-        root = protocol.decode(snapshot)
+        root = scoped_using_projection(protocol.decode(snapshot))
         elaborator = _Elaborator(protocol)
         return _PreparedModule(elaborator.name(root["name"]), snapshot, root, elaborator)
     except RecursionError as error:

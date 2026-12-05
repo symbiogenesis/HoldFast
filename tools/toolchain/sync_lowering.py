@@ -46,6 +46,7 @@ from toolchain.elaborate_types import (
 )
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
+from toolchain.surface_syntax import scoped_using_projection
 
 _INT_WIDTH_NAMES: Final[frozenset[str]] = frozenset(_INT_SPECS.keys())
 _FLOAT_TYPE_NAMES: Final[frozenset[str]] = frozenset({"f32", "f64", "float", "double"})
@@ -2414,7 +2415,7 @@ class _FunctionLowerer:
             return
         kind = str(node.get("kind", ""))
         if kind == "out_variable":
-            raise self._refuse("'out var' must be a direct call argument", node)
+            raise self._refuse("inline 'out' local must be a direct call argument", node)
         if kind == "call":
             call_site = cast("list[int]", node["span"])[0]
             callee_params: list[dict[str, object]] = []
@@ -2435,7 +2436,7 @@ class _FunctionLowerer:
                     elif idx < len(callee_params):
                         tref = self.owner._parse_type_node(callee_params[idx]["type"])
                     else:
-                        raise self._refuse(f"out var '{vname}' lacks runtime type", arg)
+                        raise self._refuse(f"inline out local '{vname}' lacks runtime type", arg)
                     self._claim_local(vname, tref, arg)
                 else:
                     self._scan_expr_locals(arg)
@@ -3710,6 +3711,22 @@ class _FunctionLowerer:
         pk = str(pat.get("kind", ""))
         if pk in {"wildcard_pattern", "unit_pattern"}:
             return
+        if pk in {"not_pattern", "or_pattern"}:
+            alternatives = (
+                [cast("dict[str, object]", pat["pattern"])] if pk == "not_pattern"
+                else cast("list[dict[str, object]]", pat["patterns"])
+            )
+            conditions: list[str] = []
+            for alternative in alternatives:
+                alternative_conds: list[str] = []
+                alternative_binds: list[str] = []
+                self._compile_pattern(alternative, scrut_c, expected, alternative_conds, alternative_binds)
+                if alternative_binds:
+                    raise self._refuse("alternative or negated pattern introduces a binding", alternative)
+                conditions.append("(" + (" && ".join(alternative_conds) if alternative_conds else "1") + ")")
+            combined = "(" + " || ".join(conditions) + ")"
+            conds.append("!" + combined if pk == "not_pattern" else combined)
+            return
         if pk == "group_pattern":
             self._compile_pattern(cast("dict[str, object]", pat["pattern"]), scrut_c, expected, conds, binds)
             return
@@ -4447,7 +4464,7 @@ def lower_module(
     ast_root = cast("dict[str, object]", envelope.get("ast", envelope))
     if ast_root.get("kind") != "surface_file":
         raise ValueError(f"expected surface_file AST root, got {ast_root.get('kind')!r}")
-    return _ModuleLowerer(source, ast_root, checked).lower()
+    return _ModuleLowerer(source, scoped_using_projection(ast_root), checked).lower()
 
 
 def lookup_source_for_c_line(

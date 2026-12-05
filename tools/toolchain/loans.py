@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Literal, cast
 
 from toolchain import regions
+from toolchain.surface_syntax import scoped_using_projection
 
 type Mode = Literal["shared", "exclusive", "shared_mut"]
 type AccessKind = Literal["read", "write", "move"]
@@ -2615,7 +2616,7 @@ def _op_text(value: object) -> str:
 
 
 def _checks_constructor(pattern: object) -> bool:
-    while isinstance(pattern, dict) and pattern.get("kind") in {"group_pattern", "as_pattern"}:
+    while isinstance(pattern, dict) and pattern.get("kind") in {"group_pattern", "as_pattern", "not_pattern"}:
         pattern = pattern.get("pattern")
     return isinstance(pattern, dict) and _ast_node(pattern).get("kind") == "constructor_pattern"
 
@@ -3683,10 +3684,10 @@ class _FunctionLowerer:
         if pkind == "pin_pattern":
             current, _ = self._lower_expr(current, _ast_node(pattern["value"]))
             return current
-        if pkind in {"group_pattern", "labeled_pattern", "as_pattern"}:
+        if pkind in {"group_pattern", "labeled_pattern", "as_pattern", "not_pattern"}:
             inner = pattern.get("pattern")
             return self._lower_pattern_pins(current, _ast_node(inner)) if inner is not None else current
-        if pkind == "tuple_pattern":
+        if pkind in {"tuple_pattern", "or_pattern"}:
             items = pattern.get("elements") if "elements" in pattern else pattern.get("patterns", [])
             for item in _ast_nodes(items):
                 current = self._lower_pattern_pins(current, item)
@@ -5157,7 +5158,7 @@ def lower_function(
     proved_facts: ProvedFacts | Mapping[str, object] | None = None,
 ) -> LoweredFunction:
     """Lower a parsed schema-2 function, method or definition into a loan Graph."""
-    root = _unwrap_ast_root(ast)
+    root = scoped_using_projection(_unwrap_ast_root(ast))
     kind = root.get("kind")
     if kind in {"function", "method", "definition"}:
         fname = _id_text(root["name"])
@@ -5203,7 +5204,7 @@ def lower_module(
     proved_facts: ProvedFacts | Mapping[str, object] | None = None,
 ) -> tuple[LoweredFunction, ...]:
     """Lower all functions, methods and definitions with bodies in a schema-2 module."""
-    root = _unwrap_ast_root(ast)
+    root = scoped_using_projection(_unwrap_ast_root(ast))
     if root.get("kind") not in {"surface_file", "module", "file"}:
         return (lower_function(root, proved_facts=proved_facts),)
     declarations = _ast_nodes(root.get("declarations", []))

@@ -106,6 +106,16 @@ let build_as_pattern first last pattern binder grade =
     make "as_pattern" first last
       ([("pattern", pattern.syntax); ("name", binder)] @ grade_fields grade)
       (pattern :: children grade)
+let rec has_pattern_binder = function
+  | Object (("kind", String ("binding_pattern" | "as_pattern")) :: _) -> true
+  | Object fields ->
+      List.exists (fun (key, value) ->
+        List.mem key ["pattern"; "patterns"; "arguments"] && has_pattern_binder value) fields
+  | Array values -> List.exists has_pattern_binder values
+  | _ -> false
+let require_closed_patterns first patterns =
+  if List.exists (fun p -> has_pattern_binder p.syntax) patterns then
+    refuse_syntax first "negated and alternative patterns cannot introduce bindings"
 let rec is_range = function
   | Object (("kind", String "range") :: _) -> true
   | Object (("kind", String "group") :: ("span", _) :: ("value", value) :: _) -> is_range value
@@ -124,7 +134,7 @@ let rec is_range = function
 %token AWAIT SCOPE OPEN LIFTS SPAWN COMMIT ON CANCEL CANCELED VAR FOREACH WHILE MATCH BREAK CONTINUE
 %token DEFINITION THEOREM LEMMA INDUCTIVE COINDUCTIVE UNIVERSE FORALL EXISTS ASSERT BY
 %token MACHINE HARDWARE STATE REGISTER TRANSITION RULE WHEN NEXT SCHEDULE CYCLE
-%token FN FNMUT FNONCE IS CARRIER ZERO ONE ADD MUL ADMITS INTERPRET LAWS
+%token FN FNMUT FNONCE IS PATTERN_NOT PATTERN_OR CARRIER ZERO ONE ADD MUL ADMITS INTERPRET LAWS
 %token LBRACKET RBRACKET DOT COLON AT QUESTION RANGE ARROW EFFECT_ARROW FATARROW IMPLIES IFF PIPE DOLLAR
 %token MINUS SLASH PERCENT LT GT GE NE AND OR NOT AMP BAR CARET TILDE
 %token PLUS_ASSIGN MINUS_ASSIGN STAR_ASSIGN SLASH_ASSIGN MOD_ASSIGN
@@ -731,6 +741,9 @@ s_nonempty_simple_statement:
     { make "scope" $startpos $endpos [("resources", array values); ("body", body.syntax)] (body :: values) }
 | USING binding=s_using_binding SEMICOLON
     { make "using" $startpos $endpos [("binding", binding.syntax)] [binding] }
+| USING s_open_paren binding=s_using_block_binding RPAREN body=s_block
+    { make "using_block" $startpos $endpos
+        [("binding", binding.syntax); ("body", body.syntax)] [binding; body] }
 | OPEN values=s_resource_list clauses=s_lifts body=s_block
     { make "open_invariant" $startpos $endpos [("resources", array values); ("lifts", Array clauses);
         ("body", body.syntax)] (body :: values) }
@@ -786,6 +799,10 @@ s_using_binding:
   kind=s_using_kind initialized=s_local_initializer
     { let suffix, fields, parts = initialized in
       make (kind ^ suffix) $startpos $endpos fields parts }
+s_using_block_binding:
+  LET initialized=s_local_initializer
+    { let suffix, fields, parts = initialized in
+      make ("let" ^ suffix) $startpos $endpos fields parts }
 s_else_tail:
   value=s_value_definition ELSE otherwise=s_block { value, otherwise }
 /* The statement or expression supplies the surrounding keyword, terminator and span. */
@@ -806,7 +823,16 @@ s_assignment:
 | MINUS_ASSIGN { name $startpos $endpos "-=" } | STAR_ASSIGN { name $startpos $endpos "*=" }
 | SLASH_ASSIGN { name $startpos $endpos "/=" } | MOD_ASSIGN { name $startpos $endpos "%=" }
 s_match_arm_head:
-  pattern=s_pattern guard=option(s_match_guard) FATARROW { pattern, guard }
+  pattern=s_arm_pattern guard=option(s_match_guard) FATARROW { pattern, guard }
+s_arm_pattern:
+  first=s_pattern rest=list(s_alternative_pattern)
+    { match rest with
+      | [] -> first
+      | _ -> let patterns = first :: rest in
+          require_closed_patterns $startpos patterns;
+          make "or_pattern" $startpos $endpos [("patterns", array patterns)] patterns }
+s_alternative_pattern:
+  PATTERN_OR pattern=s_pattern { pattern }
 s_match_case:
   arm=s_match_arm_head statement=s_statement_with(s_nonempty_simple_statement) option(COMMA)
     { let pattern, guard = arm in
@@ -965,14 +991,19 @@ s_comparison:
   value=s_pipe { value }
 | left=s_pipe tail=nonempty_list(s_comparison_tail)
     { build_comparison $startpos $endpos left tail }
-| value=s_pipe IS pattern=s_pattern
+| value=s_pipe IS pattern=s_is_pattern
     { make "is" $startpos $endpos [("value", value.syntax); ("pattern", pattern.syntax)] [value; pattern] }
 s_lead_comparison:
   value=s_lead_pipe { value }
 | left=s_lead_pipe tail=nonempty_list(s_comparison_tail)
     { build_comparison $startpos $endpos left tail }
-| value=s_lead_pipe IS pattern=s_pattern
+| value=s_lead_pipe IS pattern=s_is_pattern
     { make "is" $startpos $endpos [("value", value.syntax); ("pattern", pattern.syntax)] [value; pattern] }
+s_is_pattern:
+  pattern=s_pattern { pattern }
+| PATTERN_NOT pattern=s_pattern
+    { require_closed_patterns $startpos [pattern];
+      make "not_pattern" $startpos $endpos [("pattern", pattern.syntax)] [pattern] }
 s_comparison_tail:
   op=comparison_operator right=s_pipe { op, right }
 s_pipe:
@@ -1056,7 +1087,7 @@ s_next_place:
 | value=s_next_place LBRACKET index=s_expression RBRACKET
     { make "index" $startpos $endpos [("value", value.syntax); ("index", index.syntax)] [value; index] }
 s_field_update:
-  field_name=s_identifier value=s_value_definition
+  field_name=s_path value=s_value_definition
     { make "field_update" $startpos $endpos [("name", field_name); ("value", value.syntax)] [value] }
 s_expr_unary_operator:
   MINUS { name $startpos $endpos "-" } | value=negation_operator { value }
@@ -1085,6 +1116,8 @@ s_argument_value:
   value=s_expression { value }
 | OUT VAR binder=s_identifier
     { make "out_variable" $startpos $endpos [("name", binder)] [] }
+| OUT LET binder=s_identifier
+    { make "out_variable" $startpos $endpos [("name", binder); ("immutable", Boolean true)] [] }
 s_atom:
   value=s_nonparen_atom | value=s_paren_atom(s_parameter_open) { value }
 s_lead_atom:

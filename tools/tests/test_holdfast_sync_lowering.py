@@ -15,6 +15,7 @@ from toolchain import (
     parser,
     sync_lowering,
 )
+from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import CheckedElaboration
 
 INDEPENDENT_CASES = True
@@ -138,8 +139,7 @@ public Result<u32, ArithmeticError> UsingExits(Span<byte> log, u32 mode, u32 a, 
     logMut.Fill(0usize, 4usize, 0x00u8);
     {
         using let h1 = LogHandle(0xA1u8, log, 0usize);
-        {
-            using let h2 = LogHandle(0xB2u8, log, 1usize);
+        using (let h2 = LogHandle(0xB2u8, log, 1usize)) {
             if (mode == 1u32) {
                 return Ok(77u32);
             }
@@ -217,6 +217,47 @@ int main(void) {
     idx_norm_h2 = lowered.c_source.find("hf_dispose_LogHandle(backing, &h2);")
     idx_norm_h1 = lowered.c_source.find("hf_dispose_LogHandle(backing, &h1);")
     ensure(0 < idx_norm_h2 < idx_norm_h1, "Dispose must be emitted in reverse declaration order (h2 before h1)")
+
+
+def _closed_pattern_conveniences() -> None:
+    source = b"""module ClosedPatterns;
+public union Status { Ready; Complete; Failed; }
+private u32 Choose(Status status) => match (status) {
+    Ready or Complete => 1u32,
+    Failed => 2u32,
+};
+private u32 Negate(Status status) {
+    if (status is not Failed) { return 3u32; }
+    else { return 4u32; }
+}
+private bool NotFailed(Status status) => status is not Failed;
+public bool ExprCheck() => NotFailed(Ready) && !NotFailed(Failed);
+private Unit Init(out u32 value) { value = 10u32; }
+public u32 Evaluate()
+    ensures result == 23u32
+{
+    Init(out let count);
+    return count + Choose(Ready) + Choose(Complete) + Choose(Failed)
+        + Negate(Ready) + Negate(Complete) + Negate(Failed) - 1u32;
+}
+"""
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    driver = """#include <stdio.h>
+int main(void) { printf("%u:%d\\n", Evaluate(), ExprCheck()); return 0; }
+"""
+    report = sync_lowering.verify_lowered_c(lowered, driver)
+    ensure(report["stdout"] == "23:1\n", f"closed pattern/output local behavior: {report['stdout']!r}")
+    with parser.cached_build(ROOT) as compiled:
+        for invalid, expected in (
+            (source.replace(b"Ready or Complete", b"other or Complete"), "cannot introduce bindings"),
+            (source.replace(b"status is not Failed", b"status is not other"), "cannot introduce bindings"),
+            (source.replace(b"Ready or Complete =>", b"Ready or Complete when true =>"), "once-only guard"),
+            (source.replace(b"return count +", b"count = 11u32; return count +"), "immutable"),
+        ):
+            with raises(HoldFastError, msg="invalid closed pattern or immutable output succeeded") as raised:
+                elaborate.elaborate(invalid, parser.parse_source(compiled, invalid, surface=True))
+            ensure(expected in raised.exception.message, f"wrong refusal: {raised.exception}")
 
 
 def _proof_erasure_byte_identity_case() -> None:
@@ -828,6 +869,7 @@ public u32 SiblingDup(bool flag)
 def cases() -> list[Case]:
     return [
         Case("Q25az multi-feature synchronous C11 client (-O0 and -O2)", _multi_feature_client_case, lane="toolchain"),
+        Case("closed patterns and immutable output lower with explicit behavior", _closed_pattern_conveniences, lane="toolchain"),
         Case("Q25az proof erasure byte-identity and erased_proof source_map", _proof_erasure_byte_identity_case, lane="toolchain"),
         Case("lowered text interpolation preserves the backing on exhaustion", _text_builder_interpolation_rollback, lane="toolchain"),
         Case("lowered text interpolation evaluates holes on capacity refusal", _text_builder_interpolation_hole_effects, lane="toolchain"),

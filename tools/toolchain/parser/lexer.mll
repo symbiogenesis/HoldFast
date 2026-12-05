@@ -350,6 +350,7 @@ let identifier state lexbuf =
   | "transition" -> TRANSITION | "rule" -> RULE | "when" -> WHEN
   | "next" -> NEXT | "schedule" -> SCHEDULE | "cycle" -> CYCLE
   | "Fn" -> FN | "FnMut" -> FNMUT | "FnOnce" -> FNONCE | "is" -> IS
+  | "not" -> PATTERN_NOT | "or" -> PATTERN_OR
   | "carrier" -> CARRIER | "zero" -> ZERO | "one" -> ONE | "add" -> ADD | "mul" -> MUL
   | "admits" -> ADMITS | "interpret" -> INTERPRET | "laws" -> LAWS
   | _ ->

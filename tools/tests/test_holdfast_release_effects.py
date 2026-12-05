@@ -508,8 +508,7 @@ public impl Handle : IDispose {
     public Unit Dispose(in Handle value) => ();
 }
 private Unit Clean() {
-    using let h = Handle(0);
-    return;
+    using (let h = Handle(0)) { return; }
 }
 
 public u32 Indirect(Fn(u32 value) -> u32 Chosen, u32 value) effects calls(Chosen)
