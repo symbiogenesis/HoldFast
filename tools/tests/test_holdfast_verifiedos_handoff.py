@@ -895,10 +895,15 @@ def _entry_bridge_coverage_binding() -> None:
                 "deployed_claims_closed": False,
             }
 
-        def audit(path: Path, *, ccomp_path: Path | None, replay_rocq: bool) -> dict[str, object]:
+        def audit(path: Path, *, ccomp_path: Path | None, replay_rocq: bool,
+                  simulator_path: Path | None, profile_path: Path | None) -> dict[str, object]:
             ensure(ccomp_path is None, str(ccomp_path))
             return {
                 "production_admission": False,
+                "ccomp_used": False,
+                "ccomp_producer": None,
+                "sail_executed": False,
+                "sail_producers": None,
                 "raw_entry_exclusion": {"raw_binding": "STB_LOCAL"},
                 "cold_branch_control": {"scanner_refused": True},
                 "rocq_verified": replay_rocq,
@@ -956,6 +961,80 @@ def _entry_bridge_coverage_binding() -> None:
                     )
             ensure(all(call.kwargs == {"replay_rocq": False} for call in proof.call_args_list),
                    "handoff binding attempted a fresh entry bridge kernel replay")
+
+
+def _entry_target_tools() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-entry-tools-") as temporary:
+        root = Path(temporary).resolve()
+        module = "tools/toolchain/packet_entry_audit.py"
+        (root / module).parent.mkdir(parents=True)
+        (root / module).write_text("# packet entry fixture\n", encoding="utf-8")
+        _pin_sources(root, "sha1", module)
+        output = root / "handoff.json"
+        selected = {role: root / role for role in ("ccomp", "simulator", "profile")}
+        ambient = root / "ambient-simulator"
+        for path in (*selected.values(), ambient):
+            path.write_bytes(path.name.encode("ascii"))
+
+        def identity(path: Path) -> dict[str, str]:
+            return {"path": str(path), "sha256": file_sha256(path)}
+
+        def audit(path: Path, *, ccomp_path: Path | None, replay_rocq: bool,
+                  simulator_path: Path | None, profile_path: Path | None) -> dict[str, object]:
+            return {
+                "production_admission": False, "raw_entry_exclusion": {"raw_binding": "STB_LOCAL"},
+                "cold_branch_control": {"scanner_refused": True}, "rocq_verified": replay_rocq, "axioms": [],
+                "ccomp_used": ccomp_path is not None, "ccomp_producer": identity(ccomp_path) if ccomp_path else None,
+                "sail_executed": True, "sail_producers": {
+                    "simulator": identity(simulator_path or ambient), "profile": identity(profile_path or selected["profile"]),
+                },
+            }
+
+        build = partial(verifiedos_handoff.build_verifiedos_handoff, root, run_live_checks=True, output_path=output)
+        with patch.object(packet_entry_audit, "audit_packet_entry", side_effect=audit):
+            discovered = build(profile_path=selected["profile"])
+            ensure(discovered["verifiedos_tools"] == {
+                "ccomp": None, "simulator": identity(ambient), "profile": identity(selected["profile"]),
+            }, "ambient Sail selection was lost")
+            manifest = build(ccomp_path=selected["ccomp"], simulator_path=selected["simulator"],
+                             profile_path=selected["profile"])
+            expected = {role: identity(path) for role, path in selected.items()}
+            ensure(manifest["verifiedos_tools"] == expected, "entry audit used different target tools")
+            verified = verifiedos_handoff.verify_verifiedos_handoff(root, output)
+            ensure(verified["verifiedos_tools"] == expected, "verified target tool selection changed")
+
+            producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
+            baseline = cast("dict[str, object]", producers["Q25ap"]["live_check"])
+            for bad in (
+                {**baseline, "target_tools": {**expected, "simulator": identity(ambient)}},
+                {**baseline, "target_tools": {**expected, "profile": None}},
+                {key: value for key, value in baseline.items() if key != "target_tools"},
+                {**baseline, "ccomp_used": False}, {**baseline, "sail_executed": 1},
+            ):
+                producers["Q25ap"]["live_check"] = bad
+                _write_manifest(output, _resign(manifest))
+                _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(root, output),
+                                "Q25ap target tool")
+
+            receipt = root / "qualification.json"
+            receipt.write_bytes(b"qualified packet")
+            packet = verifiedos_handoff._PacketReplay({}, dict(expected), "a" * 64)
+            cached = dict(baseline)
+
+            def precomputed(spec: verifiedos_handoff.ProducerSpec, root: Path, *,
+                            ccomp_path: Path | None, replay_rocq: bool) -> dict[str, object]:
+                ensure(spec.item == "Q25ap" and ccomp_path == selected["ccomp"], "wrong precomputed check")
+                return cached
+
+            with (
+                patch.object(verifiedos_handoff, "_bind_packet_replay", return_value=packet),
+                patch.object(verifiedos_handoff, "_run_producer_live_check", precomputed),
+            ):
+                ensure(build(packet_receipt_path=receipt)["verifiedos_tools"] == expected,
+                       "receipt-backed handoff refused the matching precomputed entry audit")
+                cached["target_tools"] = {**expected, "simulator": identity(ambient)}
+                _expect_refusal(lambda: build(packet_receipt_path=receipt),
+                                "Q25ap target tools differ from the selected VerifiedOS tools")
 
 
 def _frontend_coverage_binding() -> None:
@@ -1631,6 +1710,7 @@ def cases() -> list[Case]:
     return [
         Case("Q25ar packet core live coverage binding", _packet_core_coverage_binding),
         Case("Q25ar packet entry bridge live coverage binding", _entry_bridge_coverage_binding),
+        Case("Q25ar packet entry uses and binds the selected target tools", _entry_target_tools),
         Case("Q25ar frontend live coverage binding", _frontend_coverage_binding),
         Case("Q25ar packet foundation inventory live coverage binding", _packet_foundation_coverage_binding),
         Case(

@@ -720,6 +720,8 @@ def _run_producer_live_check(
     *,
     ccomp_path: Path | None,
     replay_rocq: bool,
+    simulator_path: Path | None = None,
+    profile_path: Path | None = None,
 ) -> dict[str, object]:
     if spec.item == "Q25ba":
         return _packet_foundation_live_check()
@@ -907,7 +909,9 @@ def _run_producer_live_check(
     if spec.item == "Q25ap":
         res = cast("dict[str, object]", _call_attr(
             module, "audit_packet_entry", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq,
+            simulator_path=simulator_path, profile_path=profile_path,
         ))
+        sail = cast("Mapping[str, object]", res["sail_producers"] or {})
         raw_excl = cast("dict[str, object]", res.get("raw_entry_exclusion", {}))
         cold = cast("dict[str, object]", res.get("cold_branch_control", {}))
         axioms = cast("list[object]", res.get("axioms", ()))
@@ -920,9 +924,11 @@ def _run_producer_live_check(
         return {
             "ran": True,
             "accepted": accepted,
-            "ccomp_used": bool(res.get("ccomp_used")),
+            "ccomp_used": res["ccomp_used"],
             "rocq_verified": bool(res.get("rocq_verified")),
-            "sail_executed": bool(res.get("sail_executed")),
+            "sail_executed": res["sail_executed"],
+            "target_tools": {"ccomp": res["ccomp_producer"], "simulator": sail.get("simulator"),
+                             "profile": sail.get("profile")},
             **({"entry_bridge": res["entry_bridge"]} if "entry_bridge" in res else {}),
             "siblings": sibling_results,
         }
@@ -1135,6 +1141,8 @@ def _collect_local_producers(
     root: Path,
     *,
     ccomp_path: Path | None,
+    simulator_path: Path | None,
+    profile_path: Path | None,
     run_live_checks: bool,
     replay_rocq: bool,
 ) -> dict[str, dict[str, object]]:
@@ -1154,6 +1162,14 @@ def _collect_local_producers(
 
     live_checks: dict[str, dict[str, object] | None] = {}
     if run_live_checks:
+        def run(spec: ProducerSpec) -> dict[str, object]:
+            # The [consumer](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/vos/holdfast_pin_replay.py)
+            # supplies precomputed checks for the configured toolchain using the default call signature.
+            if spec.item == "Q25ap" and (simulator_path is not None or profile_path is not None):
+                return _run_producer_live_check(spec, root, ccomp_path=ccomp_path, replay_rocq=replay_rocq,
+                                                simulator_path=simulator_path, profile_path=profile_path)
+            return _run_producer_live_check(spec, root, ccomp_path=ccomp_path, replay_rocq=replay_rocq)
+
         present_specs = [spec for spec, present, _, _ in metadata if present]
         # Q25au (diagnostic_session.qualify_diagnostic_session) temporarily patches module-level
         # elaborate hooks (`elaborate.elaborate`, `MAX_WORK`), so run it outside the thread pool.
@@ -1164,13 +1180,7 @@ def _collect_local_producers(
         if workers > 1 and len(parallel_specs) > 1:
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 futures: dict[str, Future[dict[str, object]]] = {
-                    spec.item: pool.submit(
-                        _run_producer_live_check,
-                        spec,
-                        root,
-                        ccomp_path=ccomp_path,
-                        replay_rocq=replay_rocq,
-                    )
+                    spec.item: pool.submit(run, spec)
                     for spec in parallel_specs
                 }
                 for item, future in futures.items():
@@ -1178,12 +1188,7 @@ def _collect_local_producers(
         else:
             serial_specs = present_specs
         for spec in serial_specs:
-            live_checks[spec.item] = _run_producer_live_check(
-                spec,
-                root,
-                ccomp_path=ccomp_path,
-                replay_rocq=replay_rocq,
-            )
+            live_checks[spec.item] = run(spec)
 
     ledger: dict[str, dict[str, object]] = {}
     for spec, present, module_sha256, sibling_hashes in metadata:
@@ -1238,6 +1243,8 @@ def build_verifiedos_handoff(
     local_producers = _collect_local_producers(
         resolved_root,
         ccomp_path=None if compiler is None else Path(compiler["path"]),
+        simulator_path=simulator_path,
+        profile_path=profile_path,
         run_live_checks=run_live_checks,
         replay_rocq=replay_rocq,
     )
@@ -1251,6 +1258,11 @@ def build_verifiedos_handoff(
         _check_packet_proof_units(source_core, source_closure)
     entry_live = local_producers["Q25ap"]["live_check"]
     if isinstance(entry_live, Mapping):
+        actual_tools = _verify_verifiedos_tools(entry_live.get("target_tools"))
+        if any(tool is not None and tool != actual_tools[name] for name, tool in verifiedos_tools.items()):
+            raise ValueError("handoff Q25ap target tools differ from the selected VerifiedOS tools")
+        verifiedos_tools = actual_tools
+        _verify_entry_tool_modes(entry_live, verifiedos_tools)
         _verify_entry_bridge(resolved_root, entry_live, source_closure, replay_rocq=replay_rocq)
     if run_live_checks and packet_receipt_path is not None:
         rebound = _bind_packet_replay(
@@ -1367,9 +1379,8 @@ def _verify_blocking_dependencies(manifest: Mapping[str, object]) -> dict[str, s
     return dict(expected)
 
 
-def _verify_verifiedos_tools(manifest: Mapping[str, object], *,
+def _verify_verifiedos_tools(raw_tools: object, *,
                             local_files: Mapping[str, dict[str, str]] | None = None) -> ToolIdentities:
-    raw_tools = manifest.get("verifiedos_tools")
     if not isinstance(raw_tools, Mapping) or set(raw_tools) != set(_TARGET_TOOLS):
         raise ValueError("handoff manifest verifiedos_tools structure is malformed")
     verified: ToolIdentities = {}
@@ -1402,6 +1413,14 @@ def _verify_verifiedos_tools(manifest: Mapping[str, object], *,
             )
         verified[tool_name] = {"path": path_raw, "sha256": digest}
     return verified
+
+
+def _verify_entry_tool_modes(live_check: Mapping[str, object], tools: ToolIdentities) -> None:
+    if (live_check.get("target_tools") != tools
+            or live_check.get("ccomp_used") is not (tools["ccomp"] is not None)
+            or live_check.get("sail_executed") is not (tools["simulator"] is not None)
+            or live_check.get("sail_executed") is not (tools["profile"] is not None)):
+        raise ValueError("handoff Q25ap target tool identities or execution modes differ from the VerifiedOS tools")
 
 
 def _verify_packet_replay(
@@ -1653,8 +1672,11 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path, *, ccomp_path: Pa
 
     local_files = (cast("dict[str, dict[str, str]]", first_slice._execution_inputs(ccomp_path)["files"])
                    if bundle is not None else None)
-    tools = _verify_verifiedos_tools(manifest, local_files=local_files)
+    tools = _verify_verifiedos_tools(manifest.get("verifiedos_tools"), local_files=local_files)
     producers = _verify_local_producers(resolved_root, manifest, actual_closure)
+    entry_live = producers["Q25ap"]["live_check"]
+    if isinstance(entry_live, Mapping):
+        _verify_entry_tool_modes(entry_live, tools)
 
     recorded_digest = manifest.get("manifest_sha256")
     if not isinstance(recorded_digest, str) or _SHA256_RE.fullmatch(recorded_digest) is None:
