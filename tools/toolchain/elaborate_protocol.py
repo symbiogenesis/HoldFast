@@ -109,6 +109,7 @@ _FIELDS: dict[str, set[str]] = {
     "labeled_pattern": {"label", "pattern"},
     "quantifier": {"quantifier", "parameters", "value"},
     "contract": {"role", "value"},
+    "unchanged": {"values"},
     "type_constraint": {"parameter", "bounds"},
     "effects": {"values"},
     "effect_set": {"name", "value", "canceled_by", "modifiers"},
@@ -994,6 +995,12 @@ class _SurfaceSyntaxDecoder:
                 cursor = self._child(node, span, cursor, node["name"])
                 cursor = self._token(node, cursor, b":")
             cursor = self._child(node, span, cursor, node["value"])
+        elif kind == "unchanged":
+            if (not isinstance(node["values"], list) or not node["values"]
+                    or any(not isinstance(value, dict) or "kind" not in value for value in node["values"])):
+                raise self.error("protocol", "unchanged requires a nonempty expression list", node)
+            cursor = self._token(node, cursor, b"unchanged")
+            cursor = self._list(node, span, cursor, node["values"])
         elif kind == "type_constraint":
             parameter = node["parameter"]
             spelling = parameter.get("text") if isinstance(parameter, dict) else None
@@ -1181,7 +1188,7 @@ class _SurfaceSyntaxDecoder:
         if self.source[cursor:cursor + len(closing)] != closing or cursor + len(closing) != span[1]:
             raise self.error("protocol", f"{role} leave trailing source tokens uncovered", node)
 
-    def visit(self, raw: object, parent: tuple[int, int], depth: int = 0) -> None:
+    def visit(self, raw: object, parent: tuple[int, int], depth: int = 0, *, allow_unchanged: bool = False) -> None:
         if depth > MAX_DEPTH or self.remaining <= 0:
             raise self.error("limit", "surface syntax exceeds elaboration bounds")
         self.remaining -= 1
@@ -1216,6 +1223,12 @@ class _SurfaceSyntaxDecoder:
         kind = node.get("kind")
         if not isinstance(kind, str):
             raise self.error("protocol", "syntax node has no kind", node)
+        if kind == "unchanged" and not allow_unchanged:
+            raise self.error("protocol", "unchanged must be the complete ensures predicate", node)
+        if allow_unchanged and kind == "call" and isinstance(callee := node.get("callee"), dict):
+            if (callee.get("kind") == "name" and isinstance(name := callee.get("name"), dict)
+                    and name.get("text") == "unchanged"):
+                raise self.error("protocol", "complete unchanged call requires the contextual ensures predicate", node)
         if self.synchronous_controls:
             if kind in {"handle", "rehandle", "resume", "dispose", "scope"}:
                 self._token(node, span[0], kind.encode("ascii"))
@@ -1385,7 +1398,8 @@ class _SurfaceSyntaxDecoder:
                 raise self.error("protocol", "inferred lambda parameter has an annotation span", node)
         for key, value in node.items():
             if key not in {"span", "kind"}:
-                self.visit(value, span, depth + 1)
+                self.visit(value, span, depth + 1,
+                           allow_unchanged=kind == "contract" and key == "value" and node["role"] == "ensures")
 
     def decode(self, response: object) -> Node:
         if (not isinstance(response, dict) or set(response) != {"schema", "source_sha256", "ast"}

@@ -45,6 +45,20 @@ let binary first last operator left right =
 let name_text = function
   | Object (("text", String text) :: _) -> text
   | _ -> ""
+let ensures_predicate first value =
+  (* Only a complete, unqualified call in ensures is the contextual form. *)
+  match value.syntax with
+  | Object (("kind", String "call") :: ("span", span) :: fields) ->
+      (match List.assoc_opt "callee" fields, List.assoc_opt "arguments" fields with
+       | Some (Object (("kind", String "name") :: _ :: ("name", callee) :: _)), Some (Array args)
+           when name_text callee = "unchanged" ->
+           if args = [] then refuse_syntax first "unchanged requires at least one expression";
+           let values = List.map (function
+             | Object arg when List.assoc_opt "label" arg = Some Null -> List.assoc "value" arg
+             | _ -> refuse_syntax first "unchanged does not accept labeled arguments") args in
+           { value with syntax = Object [("kind", String "unchanged"); ("span", span); ("values", Array values)] }
+       | _ -> value)
+  | _ -> value
 let build_comparison first last left tail =
   match tail with
   | [(op, right)] -> binary first last op left right
@@ -453,7 +467,8 @@ s_theorem_precontract_role:
   REQUIRES { "requires" } | DECREASES { "decreases" }
 s_theorem_ensures:
   ENSURES value=s_expression
-    { make "contract" $startpos $endpos [("role", String "ensures"); ("value", value.syntax)] [value] }
+    { let value = ensures_predicate $startpos(value) value in
+      make "contract" $startpos $endpos [("role", String "ensures"); ("value", value.syntax)] [value] }
 s_theorem_body:
   SEMICOLON { None } | PROOF body=s_block { Some body }
 s_storage_kind:
@@ -647,7 +662,8 @@ s_contract:
   EFFECTS | EFFECT_ARROW { () }
 s_obligation:
   role=s_contract_role value=s_contract_expression
-    { make "contract" $startpos $endpos [("role", String role); ("value", value.syntax)] [value] }
+    { let value = if role = "ensures" then ensures_predicate $startpos(value) value else value in
+      make "contract" $startpos $endpos [("role", String role); ("value", value.syntax)] [value] }
 | INVARIANT value=s_contract_expression
     { make "contract" $startpos $endpos [("role", String "invariant"); ("value", value.syntax)] [value] }
 | INVARIANT clause=s_identifier COLON value=s_contract_expression

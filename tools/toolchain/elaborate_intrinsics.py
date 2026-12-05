@@ -4249,7 +4249,7 @@ class _IntrinsicsMixin:
                         f"nullary union constructor '{cname}' must be written bare without '()' (write '{cname}')",
                         node,
                     )
-                if cname == "old" and "old" not in environment and not gen_args:
+                if cname == "old" and ("old" not in environment or node.get("implicit_snapshot")) and not gen_args:
                     if len(call_args) != 1:
                         raise self.fail("type", f"'old(...)' expects 1 argument, got {len(call_args)}", node)
                     self.node(call_args[0], "argument")

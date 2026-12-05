@@ -48,7 +48,8 @@ class DescriptorContractLints:
             self._visit(self.elab.node(clause["value"]), _Scope(frozenset({"result"})))
 
     def _old_argument(self, node: Node, scope: _Scope) -> Node | None:
-        if node["kind"] != "call" or "old" in self.elab.entry_env or "old" in scope.shadowed:
+        if node["kind"] != "call" or (not node.get("implicit_snapshot")
+                                      and ("old" in self.elab.entry_env or "old" in scope.shadowed)):
             return None
         callee = self.elab._unwrap_group(self.elab.node(node["callee"]))
         if callee["kind"] != "name" or self.elab.name(callee["name"]) != "old":

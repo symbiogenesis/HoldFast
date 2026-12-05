@@ -32,6 +32,7 @@ from toolchain.elaborate_protocol import (
     _IDENTIFIER,
     _OPERATORS,
     _SurfaceSyntaxDecoder,
+    syntax_nodes,
 )
 from toolchain.elaborate_solver import _SolverMixin
 from toolchain.elaborate_statements import _StatementsMixin
@@ -3486,11 +3487,50 @@ class _PreparedModule:
     elaborator: _Elaborator
 
 
+def _expand_unchanged_contracts(root: Node, protocol: _SurfaceSyntaxDecoder) -> Node:
+    # Keep the authenticated, located syntax snapshot separate from synthesized
+    # equality and snapshot operations used by semantic checking.
+    if not any(node["kind"] == "unchanged" for node in syntax_nodes(root)):
+        return root
+    expanded = copy.deepcopy(root)
+    for clause in syntax_nodes(expanded):
+        value = clause.get("value")
+        if clause["kind"] != "contract" or not isinstance(value, dict) or value.get("kind") != "unchanged":
+            continue
+        values = cast("list[Node]", value["values"])
+        if len(values) >= MAX_DEPTH:
+            raise protocol.error("limit", "unchanged conjunction exceeds the elaboration depth bound", value)
+        start, _ = cast("list[int]", value["span"])
+        keyword_span = [start, start + len("unchanged")]
+        equalities: list[Node] = []
+        for expression in values:
+            snapshot: Node = {
+                "kind": "call", "span": expression["span"], "implicit_snapshot": True,
+                "callee": {"kind": "name", "span": keyword_span,
+                           "name": {"text": "old", "span": keyword_span}},
+                "arguments": [{"kind": "argument", "span": expression["span"],
+                               "label": None, "value": expression}],
+            }
+            equalities.append({
+                "kind": "binary", "span": expression["span"],
+                "operator": {"text": "==", "span": keyword_span},
+                "left": expression, "right": snapshot,
+            })
+        predicate = equalities[0]
+        for equality in equalities[1:]:
+            predicate = {"kind": "binary", "span": value["span"],
+                         "operator": {"text": "&&", "span": keyword_span},
+                         "left": predicate, "right": equality}
+        clause["value"] = predicate
+    return expanded
+
+
 def _prepare_module(source: bytes, parsed: object, *, synchronous_controls: bool = False) -> _PreparedModule:
     protocol = _SurfaceSyntaxDecoder(source, synchronous_controls=synchronous_controls)
     try:
         snapshot = _detach_parsed(parsed)
         root = protocol.decode(snapshot)
+        root = _expand_unchanged_contracts(root, protocol)
         elaborator = _Elaborator(protocol)
         return _PreparedModule(elaborator.name(root["name"]), snapshot, root, elaborator)
     except RecursionError as error:
