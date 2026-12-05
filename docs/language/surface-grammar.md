@@ -82,12 +82,11 @@ public Nat Increment(Nat x)
 public inductive Natural { Zero; Succ(Natural predecessor); }
 public coinductive Stream<T> { More(T head, Stream<T> tail); }
 public lemma Reflexive(Nat n)
-    requires n >= 0
-    ensures forall (Nat x) => x == x
-    proof { assert n == n; assert n == n by Reflexive(n); ?step; }
+    ensures n == n
+    proof { assert n == n; }
 public theorem Witness() ensures exists (Nat n) => n == 0;
-public machine Counter {
-    state Nat value = 0;
+public machine Counter invariant Bounded: value <= 10 {
+    state u8 value = 0;
     transition Step() when (value < 10) { next value = value + 1; }
 }
 public hardware RegisterCounter {
@@ -98,7 +97,9 @@ public hardware RegisterCounter {
 }
 ```
 
-Proof holes and theorem signatures require checking after parsing. The
+`Reflexive` includes its proof. The declaration of `Witness` gives only a
+statement, so parsing it supplies no proof. The finite-state checker can
+explore `Counter` from zero through ten. The
 [whole-file fixture](../../tools/tests/fixtures/surface.hf) combines dependent
 data, contracts, loans and task cleanup. Independent fixtures cover every row.
 
@@ -204,7 +205,8 @@ checker infer their effects. [Package effect contracts](first-release.md#package
 A callable type puts `~>` after its result and optional captures. Write one
 effect as `Fn() -> Nat ~> Read` and group several as `Fn() -> Nat ~> (Read, Log)`.
 The parentheses keep commas in the effect list distinct from the surrounding
-parameter or type arguments.
+parameter or type arguments. `Fn() -> Unit` takes no arguments.
+`Fn(Unit) -> Unit` takes one, whose value is `()`.
 
 `effect Name { ... }` declares a family of operations. With an equals sign,
 `effect Name = ...;` names a reusable set. Inside a function,
@@ -989,9 +991,22 @@ preserves authored spellings rather than rewriting either direction.
 
 ### Required-static constants
 
-Three placements: `const T F(...)` (static-capable + runtime-callable), `T F(const U input, V value)` (static param `input`, runtime `value`), `const T Name = EXPR;` (compile-time initialized value)—no separate `const`-only function kind or `const(expr)`. Constant-compatible functions check pure bodies symbolically (static args make evaluator locals static; existing pure functions stay eligible; unsupported effects/resources/mutation/opaque calls fail even in dead branches). `const` params enforce static args at all calls (positional, labeled, generic, partial, higher-order; unmarked runtime/ghost binders never promote via dead branches/inlining; forwarding preserves `const`; specialization computes static locals while retaining runtime CBV order without proving backend erasure). Both Menhir schemas and Python preserve optional Boolean `const` on functions/params (no invented/repeated flags; math callable types/lambdas/substitution preserve it).
+`const` has three uses.
 
-```hf
+- On a function, it marks a pure body for symbolic checking and compile-time
+  evaluation. The function also accepts runtime calls. Ordinary pure functions remain
+  eligible when called with static arguments.
+- On a parameter, it requires a static argument at every call, including
+  labeled, generic, partial and higher-order calls. A function can forward
+  that parameter to another static parameter.
+- On a value declaration, it requires an explicit type and an initializer
+  that can be evaluated at compile time. Use the resulting value by name.
+  For example, `Limit` can index `Vec<Nat, Limit>`. Writing `Limit()`
+  would attempt to call a value.
+
+```holdfast-check
+module StaticExample;
+
 public const Nat Square(Nat value) => value * value;
 public const Nat Limit = Square(4);
 public Nat Scale(const Nat factor, Nat value) {
@@ -1001,11 +1016,43 @@ public Nat Scale(const Nat factor, Nat value) {
 public Nat Runtime(Nat value) => Scale(factor: Limit, value: value);
 ```
 
-`Square(value)` works at runtime; `Scale` refuses unmarked runtime `factor`. [Static table evaluator](../tooling/elaboration-prototype.md#frozen-static-tables) also freezes bounded vectors and string literal bytes (image placement governs static storage init vs local copy).
+`Runtime` supplies the static value `Limit` to `Scale`, so `multiplier`
+evaluates to 256 while `value` is still a runtime input. Passing that same
+runtime input as `factor` would fail. Runtime arguments retain their
+call-by-value evaluation order. Erasure from the executable requires its
+own evidence.
 
-`const T Name = EXPR;` requires an explicit type (module/container/local) and denotes a value (`Limit` indexes `Vec<Nat, Limit>`; `Limit()` is invalid; `Fn()` and `Fn(Unit)` remain distinct arities). Initializers accept earlier constants and pure calls on static args (refusing surrounding runtime/let/var/unmarked ghost/generic refs even in dead branches, forward refs, and cycles; bounded work/reduction/numeric/output limits with no runtime fallback, host-width reliance, implicit conversion/ownership/`Dup`/erasure/proof, or `ghost` promotion). Pure prototype evaluates `Nat`/`bool`; math prototype adds `Unit`, `char`, represented words, and bounded static vectors without parsing emitted Gallina or host `eval`. Both parsers preserve declaration order (`declarations` `constant` nodes and `constant_local` with `name`, `type`, `value`); editor navigation/hover/symbols expose constants without evaluating them, omitting redundant hints and invalidating snapshots on bad initializers.
+Constant declarations at module, container or local scope can refer to
+earlier constants and pure calls with static arguments. A reference to a
+surrounding runtime local or unmarked ghost or generic parameter fails,
+even in a dead branch. Forward references, cycles, mutation, unsupported
+effects or resources, and opaque calls also fail. Locals inside a pure call
+with static arguments are available during that evaluation.
 
-Acceptance: independent literal/arithmetic/comparison/constant/pure-call/local-eval tests across pure and math routes (incl. dependent indices); refusals for wrong types, runtime/erased inputs, dead forbidden deps, forward/cyclic refs, reassignment/calls, missing type/init, bad spans, exhaustion, UTF-8/mixed-newline edits; compositional tests for dual runtime/static calls, static-factor specialization, forwarding, labeled calls, dependent/HO preservation, symbolic checking/closed eval, token mutations, and overlay signatures/navigation (strict conflict-free Menhir; no literal folding alone proves folding theorems, correspondence, or backend admission).
+The evaluator checks work, reduction, numeric and output limits. Exhaustion
+fails the static check. The evaluator works on typed expressions independently
+of the host's word width, without host `eval` or parsing emitted Gallina.
+Evaluation grants no ownership, duplication, implicit conversion or proof.
+The pure prototype evaluates `Nat` and `bool`. The
+mathematical prototype also evaluates `Unit`, `char`, represented words and
+bounded static vectors. Its [static table evaluator](../tooling/elaboration-prototype.md#frozen-static-tables)
+can freeze string literal bytes. Image placement determines whether a table
+initializes static storage or is copied into a local value.
+
+Both Menhir schemas preserve declaration order and the optional Boolean
+`const` flag on functions and parameters. A `constant` or `constant_local`
+node carries the name, type and initializer. Mathematical callable types,
+lambdas and substitutions preserve static parameter requirements. Editor
+navigation, hover and symbol queries use the checked declarations and
+invalidate stale snapshots after an invalid edit.
+
+Qualification covers both static and runtime calls, specialization,
+forwarding, dependent indices and higher-order calls. Refusal cases include
+ill-typed or missing initializers, reassignment, invalid static dependencies
+and resource exhaustion. Editor tests check signatures, navigation and source
+spans after token, UTF-8 and mixed-newline edits.
+[Pure evaluation](../tooling/pure-prototype.md#source-fragment) ·
+[Parser qualification](../tooling/parser.md)
 
 ### Native qualification
 
