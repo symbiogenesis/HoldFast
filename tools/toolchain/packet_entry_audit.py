@@ -851,6 +851,13 @@ def audit_packet_entry(
     entry_bridge = entry_bridge_proof_audit(root, replay_rocq=replay_rocq)
     ccomp = first_slice._resolve_ccomp(ccomp_path)
     sail = _resolve_sail(simulator_path, profile_path)
+    target_paths = {"ccomp": ccomp, "simulator": sail[0] if sail else None, "profile": sail[1] if sail else None}
+
+    def target_inputs() -> dict[str, dict[str, str]]:
+        return {role: {"path": str(path), "sha256": file_sha256(path)}
+                for role, path in target_paths.items() if path is not None}
+
+    inputs = target_inputs()
     sail_executed = sail is not None
     allowed_rows = SCALAR_COMPILER_ROWS if ccomp is not None else SCALAR_ENTRY_ROWS
 
@@ -946,21 +953,17 @@ def audit_packet_entry(
                 raise ValueError("cold-branch mutation altered the passing Sail execution trace")
             cold_sail_trace_matches = True
 
+    if inputs != target_inputs():
+        raise ValueError("packet entry target tools changed during the audit")
     return {
         "schema": 1,
         "item": "Q25ap",
         "related_items": ["Q25ap", "Q25aq"],
         "production_admission": False,
         "sail_executed": sail_executed,
-        "sail_producers": (
-            {
-                "simulator": {"path": str(sail[0]), "sha256": file_sha256(sail[0])},
-                "profile": {"path": str(sail[1]), "sha256": file_sha256(sail[1])},
-            }
-            if sail is not None
-            else None
-        ),
+        "sail_producers": {role: inputs[role] for role in ("simulator", "profile")} if sail else None,
         "ccomp_used": ccomp_used,
+        "ccomp_producer": inputs.get("ccomp"),
         "rocq_verified": rocq_verified,
         "axioms": axioms,
         "theorems": list(PACKET_ENTRY_EXCLUSION_THEOREMS),
