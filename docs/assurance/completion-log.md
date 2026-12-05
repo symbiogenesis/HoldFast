@@ -1705,6 +1705,18 @@ Landed: Tier A. Full review of consuming `owned`/`move` elaboration, general `in
 
 #### Q25ap · Establish contextual security preservation for the release closure
 
+The abstract development guard and abstract foreign-entry layout now share a
+checked bridge. Given a decoded four-object guard acceptance, bounded 36-bit
+object ends, initialized descriptor fields and represented spans, the bridge
+derives the protected entry predicate, readable descriptor fields and in-bounds
+backing accesses. Six exports replay with zero axioms, including a valid short
+packet entering with the required layout and an accepted abstract guard whose
+uninitialized metadata fails the layout premise. The actual machine decoding,
+caller initialization, representation and installed-entry preservation remain
+due. The seven focused native audit cases pass without skips.
+[Entry bridge](../../tools/rocq/packet_entry_bridge.v) ·
+[Audit controls](../../tools/tests/test_holdfast_packet_entry_audit.py)
+
 The packet proof relates a logical span to bytes at a common arena origin.
 When the cursor and logical base agree and the span fits the arena, logical
 disjointness is equivalent to physical byte disjointness. The concrete controls
@@ -1803,6 +1815,17 @@ and exact-image admission remain open (`production_admission: false`).
 <a id="q25ar-integrate-and-recheck-prerequisite-producer-receipts"></a>
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
+
+Live handoff generation and verification bind the guard-to-layout entry bridge
+to its three committed Rocq sources, premise and theorem inventories, and
+kernel replay status. Offline verification reconstructs that coverage without
+rerunning the kernel. Controls refuse omitted or substituted proof units,
+altered premises, assumed axioms, changed replay status and overclaimed closure
+even with a recomputed manifest digest. The packet source-core binding also
+refuses changed or missing executable projection digests for any of the four
+functions and changed proof-only neighbor observations. All 11 host handoff
+cases pass; the native live case has its own qualification.
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
 
 The handoff binds all six Rocq inputs to the packet composition proof.
 Generation and offline verification compare the tracked units with the pinned
@@ -3559,6 +3582,17 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The bounded packet frontend audit retains location-independent executable
+syntax projections for the validator and three helpers. It compares the
+authored and proof-erased projections and binds all four digests in the
+generated Rocq unit. Inserting six pure inline proof statements across the four
+functions preserves the projections and normalized C11. Four same-shape edits
+to runtime expressions and an altered eraser refuse. All six focused native
+cases pass without skips, including the existing zero-axiom Rocq replay.
+Whole-frontend parsing, general erasure and deployed correspondence remain
+open.
+[Source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 The packet binding interprets the projected program over the elaborator's
 represented words and spans. Rocq checks the full return value and destination
