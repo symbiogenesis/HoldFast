@@ -92,7 +92,14 @@ in the composed packet proof. Four come from the committed tree. The generated
 validator must match the package's elaborated Gallina, and the generated binding
 must match the reconstructed binding. Attaching the compiler-backed receipt
 also checks the validator digest against the retained first-slice qualification.
-Both producer entries identify whether Rocq ran. Whole-frontend correspondence
+The binding also records the four executable syntax projection digests, checked
+before and after erasing pure inline proofs. The handoff reconstructs those
+digests and the proof-only neighbor's observations. Q25ap records the
+[abstract entry bridge](../../tools/rocq/packet_entry_bridge.v) proof units,
+explicit premises, theorem inventory and replay verdict. Verification matches
+all three proof source digests to the committed closure and reconstructs the
+bridge's coverage without fresh kernel execution.
+The producer entries identify whether Rocq ran. Whole-frontend correspondence
 through parsing and erasure remains due.
 Q25ba's live producer entry records its inventory of prerequisites and pending
 claims. Attach a separate compiler-backed first-slice replay with

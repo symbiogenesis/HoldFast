@@ -277,6 +277,15 @@ suffix and the view's exact payload observations. The live handoff retains this 
 identifies the validator, classifier, layout proof, authored core, execution
 proof and generated binding used together in replay. The verifier reconstructs
 this inventory even when checking the binding offline.
+`core.runtime_projection_sha256` records the four executable syntax projection
+digests, also recorded in the generated binding. The proof-only neighbor adds
+six pure inline proof statements across all four functions. Its runtime
+projection and normalized C11 remain identical; four same-shape changes to
+runtime expressions refuse. The verifier reconstructs this coverage, too.
+The live handoff also retains the abstract guard-to-layout bridge audit under
+`local_producers.Q25ap.live_check.entry_bridge`, with its three proof source
+digests and explicit entry premises. This is distinct from the installed
+machine and caller evidence still required for descriptor validity.
 
 Use the retained `holdfast-first-slice/qualification.json` under the guest
 build directory for this checkout. Keep its associated output directory and

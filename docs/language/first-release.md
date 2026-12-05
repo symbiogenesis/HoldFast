@@ -628,6 +628,15 @@ The installed linkage must restrict untrusted callers to the checked entry
 and keep the raw entry unreachable to them.
 [Packet span layout](../../tools/rocq/packet_span_layout.v)
 
+The [guard-to-layout bridge](../../tools/rocq/packet_entry_bridge.v) derives
+the protected entry predicate and metadata and backing access laws from
+acceptance by the abstract entry guard, given decoded capability fields,
+36-bit bounded object ends, initialized descriptor bytes and represented
+spans. Guard acceptance alone is insufficient: an accepted guard with
+uninitialized metadata does not satisfy the entry predicate. Machine
+decoding, initialization, span representation and installed linkage must
+still be established at the admitted image.
+
 The layout proof derives all six pairwise object separations from the three
 ordered guard comparisons when each object end stays within the modeled
 36-bit address limit. The bound makes the guard's 64-bit end calculation
@@ -728,6 +737,16 @@ of the full result and the destination after the call. This includes the view
 on success and the destination on each refusal. With the validator's entry
 permissions, the independent classifier identifies the outcome and copied count.
 [Execution proof](../../tools/rocq/packet_elaborated_execution.v)
+
+The packet source-core audit compares a location-independent executable syntax
+projection before and after proof erasure for all four packet functions. It
+retains operators, operands, types, borrow modes, calls and control structure,
+while excluding specification clauses and pure inline proof statements. The
+generated binding records each function's projection digest. A neighboring
+source adds six pure proof statements across the four functions and preserves
+the projection and normalized C11; same-shape runtime expression changes are
+refused independently in each function. This checks the bounded packet
+projection, not parser correctness or arbitrary erasure correspondence.
 
 `python tools/run.py holdfast-parser first-slice-bindings <receipt.json>`
 checks a schema-2 receipt against the checkout and its tools. It regenerates
