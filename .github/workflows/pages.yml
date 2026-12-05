@@ -37,7 +37,7 @@ jobs:
         run: python tools/run.py holdfast-site --prepare-monaco
 
       - name: Build the Playground and documentation
-        run: python tools/run.py holdfast-site --output out/site --require-monaco
+        run: python tools/run.py holdfast-site --output out/site --require-monaco --minify
 
       - name: Upload generated Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

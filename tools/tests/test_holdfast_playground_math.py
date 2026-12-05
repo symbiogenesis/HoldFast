@@ -510,9 +510,9 @@ def _playground_formatting_example_assets() -> None:
     ensure("\n      pages:" not in build and "uses: $/.github/actions/setup-toolchain" in build,
            "GitHub Pages build must use shared tool setup with no Pages permission")
     preparation = build.find("python tools/run.py holdfast-site --prepare-monaco")
-    generation = build.find("python tools/run.py holdfast-site --output out/site --require-monaco")
+    generation = build.find("python tools/run.py holdfast-site --output out/site --require-monaco --minify")
     ensure(0 <= preparation < generation < build.find("actions/upload-pages-artifact@"),
-           "GitHub Pages build must prepare and require the pinned Monaco bundle before upload")
+           "GitHub Pages build must require the pinned Monaco bundle and minify the site before upload")
     ensure("PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}" in build
            and "artifact_name: ${{ env.PAGES_ARTIFACT }}" in build
            and "\n          name: ${{ env.PAGES_ARTIFACT }}" in build
