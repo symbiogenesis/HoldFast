@@ -197,6 +197,7 @@ def _locked_package_cross_module_and_impl() -> None:
 
         provider_src = (
             "module Measure.Core;\n"
+            "public definition Nat ProviderOnlyIdentity(Nat independentlyNamedValue) => independentlyNamedValue;\n"
             "public interface IMeasured {\n"
             "    Nat Measure(This value);\n"
             "}\n"
@@ -306,6 +307,32 @@ def _locked_package_cross_module_and_impl() -> None:
         status, checked, _ = invoke(client_path)
         ensure(status == 0 and checked == refs_resp, f"offline locked query changed references: {checked}")
 
+        provider_decl = next(d for d in decls if d["name"] == "ProviderOnlyIdentity")
+        client_decl = next(d for d in decls if d["name"] == "LocalBox")
+        first, last = cast("list[int]", client_decl["span"])
+        provider_first, provider_last = cast("list[int]", provider_decl["span"])
+        ensure(provider_first <= first < last <= provider_last, "fixture needs overlapping module coordinates")
+        for decl, offset, expected_count in (
+            (client_decl, first, 3), (client_decl, last, 0), (client_decl, source_start, 0),
+            (provider_decl, first, 0), (provider_decl, None, 0),
+        ):
+            expansion = _req(exported, "inspect-expansion", declaration=decl["id"])
+            if offset is not None:
+                expansion["offset"] = offset
+            query_path.write_text(json.dumps(expansion), encoding="utf-8")
+            status, result, _ = invoke(client_path)
+            returned = cast("list[dict[str, object]]", result["items"])
+            ensure(status == 0 and result["status"] == "checked" and len(returned) == expected_count
+                   and all(item["declaration"] == client_decl["id"] and item["source_span"] == [first, last]
+                           for item in returned),
+                   f"unexpected expansion for {decl['name']} at {offset}: {returned}")
+            if returned:
+                symbols = [cast("str", item["gallina"]).split()[1] for item in returned]
+                suffixes = ("_LocalBox", "_LocalBox_ctor", "_LocalBox_Count")
+                ensure(all(symbol.endswith(suffix) for symbol, suffix in zip(symbols, suffixes, strict=True)),
+                       f"missing record, constructor or projection expansion: {symbols}")
+
+        query_path.write_text(json.dumps(_req(exported, "references", symbol=iface_method["id"])), encoding="utf-8")
         unrelated = workspace / "same-bytes.hf"
         unrelated.write_bytes(client_bytes)
         status, _, error = invoke(unrelated)
@@ -340,6 +367,7 @@ def _locked_package_cross_module_and_impl() -> None:
 def _generated_origin_offline() -> None:
     source = (
         "module InspectProof;\r\n"
+        "public definition Nat Other() => 0;\r\n"
         "/* 😀 */ public definition u32 Add() => /* 🧭 */ 1u32 + 2u32;\r\n"
     ).encode()
     with TemporaryDirectory() as tmp:
@@ -353,7 +381,7 @@ def _generated_origin_offline() -> None:
     operation = b"1u32 + 2u32"
     start = source.index(operation)
     end = start + len(operation)
-    declaration_start = source.index(b"public definition")
+    declaration_start = source.index(b"public definition u32 Add")
     declaration_end = source.index(b";", start) + 1
     theorem = gallina.index(f"Lemma holdfast_word_{start}_{end}_0 ".encode())
     proof = gallina.index(b"\nProof.", theorem) + 1
@@ -392,6 +420,25 @@ def _generated_origin_offline() -> None:
             validate(math_inspection.SCHEMA_PATH, refusal)
             ensure(refusal["status"] == "refused" and refusal["reason"] == reason,
                    f"generated-origin lookup failed to refuse {reason}: {refusal}")
+
+        tampered = copy.deepcopy(exported)
+        origins = cast("list[dict[str, object]]", cast("dict[str, object]", tampered["elaboration"])["origins"])
+        word = next(item for item in origins if item["stage"] == "word-equation")
+        owner = word["declaration"]
+        decls = cast("list[dict[str, object]]", cast("dict[str, object]", exported["resolved"])["declarations"])
+        other = next(decl["id"] for decl in decls if decl["name"] == "Other")
+        ensure(owner is not None, "word-equation fixture requires an authored owner")
+        for edits, reason in (({"declaration": other}, "invalid-origin-owner"),
+                              ({"declaration": None}, "invalid-origin-owner"),
+                              ({"declaration": owner, "source_span": [0, 1]}, "invalid-origin-span")):
+            word.update(edits)
+            publication = json.dumps(tampered).encode()
+            for response in (
+                math_inspection.verify_and_query_snapshot(publication, source),
+                math_inspection.verify_and_query_snapshot(publication, source, gallina=gallina, request=req),
+            ):
+                ensure(response["status"] == "refused" and response["reason"] == reason and response["items"] == [],
+                       f"offline reader accepted an inconsistent authored origin: {response}")
 
 
 def _open_typed_holes_snapshot() -> None:
