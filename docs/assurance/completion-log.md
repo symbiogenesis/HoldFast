@@ -2832,6 +2832,15 @@ and exact-image admission remain pending.
 
 #### Q25bb · Run the independent package and developer-value trial
 
+For every valid ring and metadata buffer representing its queue, the
+[authored request-ID scan](../../examples/copy_service.hf) returns true
+exactly when the requested ID occurs in that queue. The
+[source binding](../../tools/toolchain/copy_live_id_binding.py) connects the
+scan to the [Rocq ring laws](../../tools/rocq/copy_service_laws.v).
+The native controls check duplicate refusal across the 255-to-0 wire-index
+wrap and successful reuse while the old ID bytes remain in a consumed slot.
+[Qualification command](../../tools/README.md#copy-service-trial-replay)
+
 The [copy-service acceptance manifest](../../examples/copy_service.cases.toml)
 runs native C11 observations, cold Rocq replay, and an overlapping-span
 control that must fail at the declared source diagnostic. The runner supports

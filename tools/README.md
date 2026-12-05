@@ -85,7 +85,7 @@ or a command for its options.
 | `python tools/run.py holdfast-parser check-primitives [--no-rocq] [--output FILE]` | guest | Qualify represented scalar, UTF-8, `TextBuilder<cap>`, `IFormat<T>`, and `WordCount` laws ([primitive semantics](../docs/language/first-release.md#primitive-semantics)) |
 | `python tools/run.py holdfast-parser check-ownership [--no-rocq] [--output FILE]` | guest | Qualify represented sequence, `Slots<T, capacity>`, bounded iteration, capacity-invariance, and relocation laws ([ownership libraries](../docs/language/first-release.md#ownership-libraries)) |
 | `python tools/run.py holdfast-parser lower-sync SOURCE [--output FILE] [--receipt FILE] [--ccomp FILE]` | guest | Lower a checked synchronous module to freestanding C11/Clight with `source_map` and schema-1 per-operation receipts ([Q25az](../PLAN.md#q25az)) |
-| `python tools/run.py holdfast-parser qualify-copy-service [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25bb](../PLAN.md#q25bb) `examples/copy_service.hf`, 12 Rocq `CopyServiceLaws`, frozen C11/CompCert ABI client, 4 fault controls, and locked package evolution |
+| `python tools/run.py holdfast-parser qualify-copy-service [--ccomp FILE] [--no-rocq]` | guest | Qualify the [Q25bb](../PLAN.md#q25bb) copy-service source, ring laws, live request-ID lookup, C11/CompCert ABI replay, fault controls, and locked package evolution |
 | `python tools/run.py holdfast-parser check-two-phase-lowering [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25cd](../PLAN.md#q25cd) two-phase receiver borrowing with 8 Rocq `TwoPhaseLowering` theorems, 4 negative controls, and C11/CompCert execution |
 | `python tools/run.py holdfast-parser check-release-effects [WORKSPACE LOCK [--receipt FILE] [--bundle FILE]] [--no-rocq]` | guest | Run the built-in release effect trial, recheck correspondence for a [locked package](../docs/language/first-release.md#package-effect-contracts), or publish the replayed Gallina and receipt together |
 | `python tools/run.py holdfast-parser emit-sync-dwarf SOURCE --output DIR [--ccomp FILE]` | guest | Emit and verify an ELF64 RISC-V DWARF v4 sidecar and manifest for general synchronous lowering ([Q25cq](../PLAN.md#q25cq)) |
@@ -392,8 +392,18 @@ python3 tools/run.py holdfast-parser verifiedos-handoff --verify /path/to/verifi
 
 ### Copy-service trial replay
 
-Run this opt-in check in Linux or WSL with a native C compiler on PATH.
-Supply the local VerifiedOS Git directory and prepared C header.
+Run `python tools/run.py holdfast-parser qualify-copy-service` to check the
+HoldFast implementation. The qualifier binds the parsed `HasLiveRequestId`
+scan to the [ring membership theorem](rocq/copy_service_laws.v). For a valid
+ring, the IDs read from occupied metadata slots agree with membership in the
+logical queue. Native controls exercise a duplicate after wire-index wrap
+and reuse of an ID whose bytes remain in a consumed slot. The
+`source_example.live_id_binding` report names the theorems, hashes the
+generated proof and ring laws, and records whether Rocq replay ran.
+[Source](../examples/copy_service.hf) · [Qualifier](toolchain/copy_service_trial.py)
+
+To replay the frozen VerifiedOS baseline in Linux or WSL, supply the local
+VerifiedOS Git directory and prepared C header and use a native C compiler on PATH.
 [Frozen preparation recipe](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/README.md#standalone-source-preparation)
 
 ```console
