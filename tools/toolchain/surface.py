@@ -1355,6 +1355,14 @@ public lemma Reflexive(Nat n)
     }
 public theorem Witness() ensures exists (Nat n) => n == 0;
 """, ("universe", "definition", "inductive", "coinductive", "lemma", "theorem", "quantifier", "assert", "hole")),
+    Fixture("guarded-quantifiers", """module GuardedQuantifiers;
+public Unit Inspect(Slice<Nat> items, bool enabled)
+    ensures (forall (usize i) when i < items.Length => Valid(items[i]))
+    ensures (exists (bool flag) when flag => enabled)
+    ensures (forall (Nat x) => x == x)
+{}
+public theorem Present() ensures exists (Option<Nat> item) when item is Some(n) && n > 0 => n >= 1;
+""", ("quantifier", "index", "binary", "is")),
     Fixture("represented-numeric-patterns", """module Patterns;
 public bool IsLow(byte value) {
     match (value) {
@@ -1679,6 +1687,8 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("redundant-pattern-let", b"module M; Unit F() { let (let left, let right) = pair; }", "syntax"),
     ("contract-let-needs-grouping", b"module M; Nat F() requires let x = 1 in x == 1 => 1;", "syntax"),
     ("contract-quantifier-needs-grouping", b"module M; Nat F() requires forall (Nat n) => n == n => 1;", "syntax"),
+    ("quantifier-missing-guard", b"module M; theorem F() ensures forall (Nat n) when => true;", "syntax"),
+    ("quantifier-missing-arrow", b"module M; theorem F() ensures exists (bool flag) when flag;", "syntax"),
     ("lambda-probe-comment-depth", b"module M; Nat F() => (" + b"/*" * 257 + b"*/" * 257 + b"x) => x;", "limit"),
     ("lambda-probe-delimiter-depth", b"module M; Nat F() => (" + b"(" * 257 + b"x" + b")" * 257 + b") => x;", "limit"),
     ("ghost-generic-missing-name", b"module M; alias A<ghost Nat> = Nat;", "syntax"),
@@ -5091,6 +5101,24 @@ def _flow_effects_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
         raise ValueError("effects_block AST structure differs")
 
 
+def _guarded_quantifier_roles(source: bytes, result: dict[str, Json]) -> None:
+    quantified = [node for node in nodes(result.get("ast")) if node.get("kind") == "quantifier"]
+    cases = (
+        ("forall", b"i < items.Length", b"Valid(items[i])"),
+        ("exists", b"flag", b"enabled"),
+        ("forall", None, b"x == x"),
+        ("exists", b"item is Some(n) && n > 0", b"n >= 1"),
+    )
+    after = 0
+    for node, (kind, guard, body) in zip(quantified, cases, strict=True):
+        if node.get("quantifier") != kind or ("guard" in node) != (guard is not None):
+            raise ValueError("quantifier changed kind or guard presence")
+        if guard is not None:
+            after = source.index(b" when ", after) + len(b" when ")
+            after = _exact_span(source, _object(node.get("guard"), "quantifier guard"), guard, after=after)
+        after = _exact_span(source, _object(node.get("value"), "quantifier body"), body, after=after)
+
+
 def _pin_and_guard_syntax_roles(source: bytes, result: dict[str, Json]) -> None:
     tree = result.get("ast")
     decode = _named(tree, "function", "Decode")
@@ -5248,6 +5276,7 @@ _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
     "graded-patterns-shared-ref-and-gats": "_graded_borrow_and_gat_roles",
     "zena-distinct-pipeline-and-using": "_zena_syntax_roles",
     "flow-effects-sets-cancellation-and-blocks": "_flow_effects_syntax_roles",
+    "guarded-quantifiers": "_guarded_quantifier_roles",
     "pin-patterns-and-match-guards": "_pin_and_guard_syntax_roles",
     "as-patterns-whole-and-parts": "_as_pattern_syntax_roles",
     "chained-relational-comparisons": "_chained_comparison_roles",
