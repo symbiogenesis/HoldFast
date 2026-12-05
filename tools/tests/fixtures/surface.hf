@@ -33,7 +33,7 @@ public union Delivery<ghost Nat n>
 }
 
 public Unit Fill<ghost Nat count>(ref Span<byte, count> target, byte value)
-    effects writes(target)
+    ~> writes(target)
     ensures target.Model.All(x => x == value)
 {
     foreach (let index in 0..target.Length)
@@ -59,7 +59,7 @@ public Unit Visit<Source, Target>(ref Target target, in Source source)
     requires source.Model.All(x => x > 0)
     requires source.Model.Any(x => x == 1) && source.Model.Contains(1)
     ensures target.Model.Take(1).Skip(0).Slice(0, 1).Count <= target.Model.Count
-    effects reads(source), writes(target)
+    ~> reads(source), writes(target)
 {
     foreach (let byte value in source)
         invariant source.Model.All(x => x > 0)
@@ -89,7 +89,7 @@ public const Span<byte> HeaderBanner = """
 
 public Result<usize, CapacityError> FormatPacketHeader<ghost Nat capacity>(
     ref TextBuilder<capacity> builder, usize packetId, byte tag)
-    effects writes(builder)
+    ~> writes(builder)
 {
     let bannerBytes = Format.Write(ref builder, $"header={{")?;
     let bodyBytes = Format.Write(ref builder, $"id={packetId},tag={tag:x2}}}")?;
@@ -103,7 +103,7 @@ public effect Choose
 
 public async Delivery<n> Accept<ghost Nat n>(
     owned Packet<n> packet, tracked Permit<n> allowance)
-    effects reads(packet), calls(Forward, Counter.Add)
+    ~> reads(packet), calls(Forward, Counter.Add)
 {
     await Forward(in packet);
     let receipt = commit Counter.Add(move allowance, packet.Length);
@@ -172,7 +172,7 @@ public Unit ConsumeReady<ghost Nat n>(Initialization<n> outcome)
 // Returned loans state the obligation that holds when the loan ends.
 public Result<ref<'workspace.bytes> byte, Error> First(ref Workspace workspace)
     requires workspace.bytes.Length > 0
-    effects writes(workspace.bytes)
+    ~> writes(workspace.bytes)
     restores result is Ok(slot) ==>
         workspace.bytes.Model == old(workspace.bytes.Model).Update(0, final(slot))
 {
@@ -246,7 +246,7 @@ public definition owned Buffer<T, packet.Length> TakeStorage<T>(owned Sized<T> p
     };
 
 public Result<ref<'workspace.bytes> byte, Error> ForwardSlot(ref Workspace workspace)
-    effects writes(workspace.bytes)
+    ~> writes(workspace.bytes)
     restores result is Ok(slot) ==>
         workspace.bytes.Model == old(workspace.bytes.Model).Update(0, final(slot))
 {
@@ -287,7 +287,7 @@ public record BoundedBuffer<T, ghost Nat capacity>
     public Unit RelocateInto<ghost Nat targetCapacity>(
         ref BoundedBuffer<T, targetCapacity> destination)
         requires capacity <= targetCapacity && destination.length == 0usize
-        effects writes(this), writes(destination)
+        ~> writes(this), writes(destination)
         ensures destination.Model == old(this.Model) && this.length == 0usize
     {
         open (ref this, ref destination) lifts InitializedPrefix, VacantSuffix
@@ -312,7 +312,7 @@ public effect Exchange<T> requires Representable(T) invariant Closed(Storage)
         requires Available(replacement)
         ensures Returned(result)
         restores Closed(result)
-        effects writes(Storage);
+        ~> writes(Storage);
 }
 
 // The inner handler forwards Choose by calling it on the outer capability.
@@ -390,7 +390,7 @@ public union ResourceOutcome<T : Type<u>> requires Representable(T)
 public Unit UpdateCell<T : Type<u>>(ref LocalCell<T> cell)
 {
     let update = FnMut<region 'loan>(scoped ref<'loan> T value @ NatExact(1)) -> Unit
-        effects(Write)
+        ~> Write
         with
         {
             requires Open(value);
@@ -460,7 +460,7 @@ public Nat ClampIncrement(Nat value, Nat limit)
     => if (value < limit) value + 1 else limit;
 
 public Result<ref<'workspace.bytes> byte, Error> UnwrapSlot(ref Workspace workspace)
-    effects writes(workspace.bytes)
+    ~> writes(workspace.bytes)
 {
     let Ok(slot) = workspace.TryFirst() else
     {

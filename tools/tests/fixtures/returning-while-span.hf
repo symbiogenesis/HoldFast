@@ -2,7 +2,7 @@
 module ReturningWhileSpan;
 
 public byte WritePrefix(ref Span<byte> buf, usize steps, bool early)
-    effects writes(buf)
+    ~> writes(buf)
     requires buf.CanRead && buf.CanWrite && steps <= buf.Length
 {
     let len = buf.Length;
@@ -25,7 +25,7 @@ public byte WritePrefix(ref Span<byte> buf, usize steps, bool early)
 }
 
 public byte WriteAfterPrefix(ref Span<byte> buf, usize steps, bool early)
-    effects writes(buf), calls(WritePrefix)
+    ~> writes(buf), calls(WritePrefix)
     requires buf.CanRead && buf.CanWrite && steps <= buf.Length && buf.Length > 0usize
 {
     let observed = WritePrefix(ref buf, steps, early);

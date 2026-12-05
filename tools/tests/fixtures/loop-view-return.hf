@@ -4,7 +4,7 @@ module LoopViewReturn;
 public record ByteView<region 'owner>(in<'owner> Span<byte> Bytes);
 
 public Result<ByteView<'owner>, bool> InspectAndFill<region 'owner>(ref<'owner> Span<byte> values, usize n)
-    effects writes(values)
+    ~> writes(values)
     requires values.CanRead && values.CanWrite
     requires values.Length == 4usize
 {

@@ -44,10 +44,10 @@ def _copy_service_check_arithmetic() -> None:
 def _guarded_compound_word_replay() -> None:
     source = b"""module GuardedCompoundWordReplay;
 
-private usize Identity(usize v) effects none => v;
+private usize Identity(usize v) ~> none => v;
 
 public usize GuardedOffsets(u32 x, bool pickSecond)
-    effects none
+    ~> none
 {
     let off = usize.From(x) * 16usize;
     let other = usize.From(x) * 4096usize;
@@ -92,7 +92,7 @@ def _negative_compound_word_controls() -> None:
     overflowing_guard = b"""module OverflowingCompoundGuard;
 
 public usize BadOverflowingGuard(u32 x)
-    effects none
+    ~> none
 {
     let off = usize.From(x) * 4294967297usize;
     if (off > 18446744073709551612usize) {
@@ -104,7 +104,7 @@ public usize BadOverflowingGuard(u32 x)
     unguarded_addition = b"""module UnguardedCompoundAdd;
 
 public usize BadUnguarded(u32 x)
-    effects none
+    ~> none
 {
     let off = usize.From(x) * 4294967297usize;
     return off + 4usize;
@@ -113,7 +113,7 @@ public usize BadUnguarded(u32 x)
     insufficient_abstract_guard = b"""module InsufficientAbstractGuard;
 
 public usize BadAbstractGuard(u32 x)
-    effects none
+    ~> none
 {
     let off = usize.From(x) * 16usize;
     if (off > 18446744073709551612usize) {

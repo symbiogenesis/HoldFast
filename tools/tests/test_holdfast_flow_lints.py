@@ -71,7 +71,7 @@ private Option<Nat> ForwardOption(Option<Nat> original)
 }
 
 private Unit Initialize(ref byte value)
-    effects writes(value)
+    ~> writes(value)
 {
     value = 1byte;
     return;

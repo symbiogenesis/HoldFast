@@ -244,13 +244,13 @@ def _release_package_effect_bounds() -> None:
 
         module = "examples/packages/scale/v1/Calibration.hf"
         source = producer / module
-        exported = b"\npublic u32 Sample(u32 value) effects none => value;\n"
+        exported = b"\npublic u32 Sample(u32 value) ~> none => value;\n"
         source.write_bytes(source.read_bytes() + exported)
         release_closure.build_release_closure(producer, bundle, replay_rocq=False)
         verified = release_closure.verify_release_closure(producer, bundle, replay_rocq=False)
         ensure(verified["package_claim_replay"] is False, "diagnostic build claimed proof replay")
 
-        unbounded = source.read_bytes().replace(exported, exported.replace(b" effects none", b""))
+        unbounded = source.read_bytes().replace(exported, exported.replace(b" ~> none", b""))
         source.write_bytes(unbounded)
         with raises(HoldFastError) as missing:
             release_closure.build_release_closure(producer, Path(directory) / "refused", replay_rocq=False)

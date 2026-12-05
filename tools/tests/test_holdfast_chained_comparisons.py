@@ -218,7 +218,7 @@ public lemma BasicChainSounds()
     }
 
 public Nat Bump(ref Nat count)
-    effects writes(count)
+    ~> writes(count)
     ensures count == old(count) + 1
     ensures result == old(count) + 1
 {
@@ -227,7 +227,7 @@ public Nat Bump(ref Nat count)
 }
 
 public bool SingleEvalMid(ref Nat count)
-    effects writes(count)
+    ~> writes(count)
     ensures count == old(count) + 1
     ensures result == (count < 10)
 {
@@ -235,7 +235,7 @@ public bool SingleEvalMid(ref Nat count)
 }
 
 public Nat SingleEvalIf(ref Nat count)
-    effects writes(count)
+    ~> writes(count)
     ensures count == old(count) + 1
 {
     if (0 <= Bump(ref count) < 10)
@@ -320,7 +320,7 @@ public lemma PropagateMidSound()
 public bool ApplyPurePred(Fn(Nat) -> bool pred, Nat x) => pred(x);
 
 public bool CallbackChain(Nat x)
-    effects(calls(ApplyPurePred))
+    ~> calls(ApplyPurePred)
     => ApplyPurePred(v => 0 <= v < 10, x);
 
 public lemma CallbackChainSound()
@@ -349,7 +349,7 @@ def _elaboration_refusals() -> None:
     prefix = """module ChainedNeg;
 public union Option<T> { Some(T Value); None; }
 public record Packet(Nat Head, Nat Tail);
-public Nat Bump(ref Nat count) effects writes(count) { count += 1; return count; }
+public Nat Bump(ref Nat count) ~> writes(count) { count += 1; return count; }
 """
     cases = (
         ("non-monotonic-lt-gt", "public bool F(Nat a, Nat b, Nat c) => a < b > c;", "syntax"),
@@ -366,7 +366,7 @@ public Nat Bump(ref Nat count) effects writes(count) { count += 1; return count;
         ("ordering-on-record", "public bool F(Packet a, Packet b, Packet c) => a < b < c;", "type"),
         (
             "short-circuit-mutation-third-operand",
-            "public bool F(Nat i, ref Nat count) effects writes(count) => 0 <= i < Bump(ref count);",
+            "public bool F(Nat i, ref Nat count) ~> writes(count) => 0 <= i < Bump(ref count);",
             "unsupported",
         ),
     )

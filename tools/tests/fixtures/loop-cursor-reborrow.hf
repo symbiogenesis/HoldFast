@@ -7,7 +7,7 @@ public Result<ByteView<'owner>, bool> ScanMarkAndReturnView<region 'owner>(
     ref<'owner> Span<byte> buf,
     byte target
 )
-    effects writes(buf)
+    ~> writes(buf)
     requires buf.CanRead && buf.CanWrite
 {
     let len = buf.Length;
@@ -29,7 +29,7 @@ public Result<ByteView<'owner>, bool> ForeachCursorMutReturn<region 'owner>(
     ref<'owner> Span<byte> buf,
     byte target
 )
-    effects writes(buf)
+    ~> writes(buf)
     requires buf.CanRead && buf.CanWrite
 {
     let len = buf.Length;

@@ -157,8 +157,6 @@ def _effect_layout() -> None:
          b"public definition Nat Zero() ~> none => 0;"),
         (b"public Nat Peek(Nat n) ~> reads(n) requires true => n;",
          b"public Nat Peek(Nat n)\n    ~> reads(n)\n    requires true\n=> n;"),
-        (b"public Nat Peek(Nat n) effects reads(n) => n;",
-         b"public Nat Peek(Nat n)\n    effects reads(n)\n=> n;"),
         (b"public Nat Apply(Fn()->Nat~>(Read,Write) f)~>none=>0;",
          b"public Nat Apply(Fn() -> Nat ~> (Read, Write) f) ~> none => 0;"),
         (b"public Nat Apply(Fn() -> Nat ~> (ReadRecordsFromPersistentStorage, "
@@ -180,6 +178,8 @@ def _effect_layout() -> None:
             actual = mathematical_authoring.format_syntax(compiled, b"module Layout; " + declaration)
             ensure(actual == expected and mathematical_authoring.format_syntax(compiled, actual) == expected,
                    f"effect layout differs: {actual!r}")
+        with raises(HoldFastError, msg="formatting accepted the retired effects clause"):
+            mathematical_authoring.format_syntax(compiled, b"module M; public Nat Peek(Nat n) effects reads(n) => n;")
         with raises(HoldFastError, msg="formatting accepted an effect clause without a bound"):
             mathematical_authoring.format_syntax(compiled, b"module M; public Nat F() ~> => 0;")
 
@@ -189,7 +189,7 @@ def _ref_contract_redundancy() -> None:
 
 /// Writes one byte through a mutable view.
 public Unit WriteByte(ref Span<byte> pkt, byte value)
-    effects writes(pkt)
+    ~> writes(pkt)
     requires pkt.CanRead && pkt.CanWrite && pkt.Length >= 8
     ensures pkt.Base == old(pkt.Base)
         && pkt.Length == old(pkt.Length)

@@ -2,7 +2,7 @@
 module LendingSpanIteration;
 
 public Nat RewriteElements(ref Span<byte> values)
-    effects writes(values)
+    ~> writes(values)
     requires values.CanRead && values.CanWrite
 {
     var visits = 0;

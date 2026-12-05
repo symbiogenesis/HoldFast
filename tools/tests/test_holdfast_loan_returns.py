@@ -168,7 +168,7 @@ def _branch_view_last_use(*, batch: rocq_cache.BatchChecker | None = None) -> No
         return observed;""")
         copy = source.replace(
             b"ref Span<byte> values, usize i", b"ref Span<byte> values, ref Span<byte> dest, usize i",
-        ).replace(b"effects writes(values)", b"effects writes(values, dest)").replace(
+        ).replace(b"~> writes(values)", b"~> writes(values, dest)").replace(
             b"    requires i < 4usize",
             b"    requires i < 4usize\n    requires dest.CanRead && dest.CanWrite\n"
             b"    requires dest.Length == 1usize\n    requires values.Disjoint(dest)",
@@ -338,7 +338,7 @@ def _correlated_view_return(*, batch: rocq_cache.BatchChecker | None = None) -> 
 public record ByteView<region 'owner>(in<'owner> Span<byte> Bytes);
 
 public ByteView<'owner> PatchOther<region 'owner>(ref<'owner> Span<byte> values, bool first)
-    effects writes(values)
+    ~> writes(values)
     requires values.CanRead && values.CanWrite
     requires values.Length == 4usize
 {
@@ -2478,12 +2478,12 @@ def _compound_receiver_view(*, batch: rocq_cache.BatchChecker | None = None) -> 
 
         provider = source.split(b"public byte UpdateWithRetainedAudit", 1)[0].replace(
             b"public Unit Update(ref this.Payload, in byte delta) {",
-            b"public Unit Update(ref this.Payload, in byte delta) effects reads(this, delta), writes(this) {",
+            b"public Unit Update(ref this.Payload, in byte delta) ~> reads(this, delta), writes(this) {",
         )
         client = b"""module CompoundReceiverClient;
 import CompoundReceiverView as API;
 public byte Observe(ref API.Buffer buf)
-    effects reads(buf), writes(buf), calls(API.Buffer.Update)
+    ~> reads(buf), writes(buf), calls(API.Buffer.Update)
 {
     let in byte audit = in buf.Audit;
     buf.Update(in audit);
