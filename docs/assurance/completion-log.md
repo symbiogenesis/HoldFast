@@ -1821,6 +1821,17 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+VerifiedOS independently replayed HoldFast `3476540` on 2026-12-05. The
+packet, frozen copy-service and Q35 manifest digests match the consumer pin.
+All 45 retained members match their recorded lengths and digests before and
+after decoding. The packet replay matches `7281618` on 14 development ELFs,
+34 calls and three protected-entry cases. The fixed-package reader matched
+3,248 executable bytes at three placements. The consumer also retained 25
+handoff refusal controls and a portable bundle verification. The installed
+entry, exact-image admission and three deployed packet claims remain open.
+[Consumer pin](https://github.com/symbiogenesis/VerifiedOS/blob/26fcd245e70f17bcaafe9fd1f4e90ebf9c910334/tools/holdfast-pin.json) ·
+[Packet replay and package evidence](https://github.com/symbiogenesis/VerifiedOS/blob/26fcd245e70f17bcaafe9fd1f4e90ebf9c910334/PLAN.md#sequencing)
+
 Live handoff generation and verification bind the guard-to-layout entry bridge
 to its three committed Rocq sources, premise and theorem inventories, and
 kernel replay status. Offline verification reconstructs that coverage without

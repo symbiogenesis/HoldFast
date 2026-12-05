@@ -21,13 +21,13 @@ before the first metadata read, and returned-view authority.
    frontend checks ([Q25as](#q25as), [Q25at](#q25at)), review the foreign entry
    contract ([Q25ap](#q25ap)), and replay the packet evidence and frozen
    copy-service baseline. VerifiedOS independently replayed both clients at
-   `3969cf3`, checked the portable packet handoff and bound the matching Q35
+   `3476540`, checked the portable packet handoff and bound the matching Q35
    machine inputs. Repeat emulator isolation after any input
    revision. Use `inventory.blocking_dependencies` from the retained
    `holdfast-parser first-slice` result to track missing producers.
    Bind the compiler-backed packet receipt and protected-entry replay to the
    committed pilot revision before handing them to VerifiedOS. [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay)
-   [VerifiedOS replay at `3969cf3`](https://github.com/symbiogenesis/VerifiedOS/blob/7115814cb9c4cc637016c2dba1d18e4ddce967c0/PLAN.md#sequencing) ·
+   [VerifiedOS replay at `3476540`](https://github.com/symbiogenesis/VerifiedOS/blob/26fcd245e70f17bcaafe9fd1f4e90ebf9c910334/PLAN.md#sequencing) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)
@@ -228,7 +228,7 @@ reason for withdrawal in its entry.
   - Handoff verification checks the Q25at live qualification's committed example digests, equivalence pairs, guarded operations, proof erasure, refusal cases and Rocq theorem inventory for the selected replay mode. Authored-source correspondence remains open. [Frontend coverage evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - `tools/toolchain/verifiedos_handoff.py` (`holdfast-parser verifiedos-handoff`) builds and strictly verifies a schema-1 content-addressed VerifiedOS readiness handoff manifest covering all 39 landed HoldFast producer specs (adding `Q25ap`, `Q25bf`, `Q25bh`, `Q25bp`, `Q25bs`, `Q25bx`, `Q25dd`, `Q25ek`, `Q25eq`, `Q25fe`, `Q25fg`, `Q25fp`, and `packet_source_core.py` under `Q25at`, alongside closed `Q25au`, `Q25bj`, `Q25cg`, `Q25cx`, `Q25cy`, `Q25ep`, `Q25fd` and local-qualified `Q25bg`, `Q25bi`, `Q25bl`), full tracked source/Rocq closures, optional target tool hashes, explicit external blockers, and strict refusal of host-for-deployed or premature admission flags (`production_admission`, `artifact_accepted`, `full_machine_refinement_closed` remain `false`). `first_slice.default_verifiedos_ccomp()` and readiness defaults now select VerifiedOS's Q39 qualified `qual-v2-1` `ccomp` (`72f7895dafb...`), and Q39-backed `first-slice` (`84` exports, 0 axioms, 19 refusals, 7 perturbed controls), `packet-protected-entry`, and live 39-producer `verifiedos-handoff --live --ccomp` + `--verify` pass while external `Q35*`/`Q39`/`M7.1`/`Q25am`–`Q25aq` receipts and deployed claims remain open. [Phase-2 handoff evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - VerifiedOS independently checked development pin `6b58087`. The packet replay matches `fed50ab` on 14 development ELFs, 34 calls and three protected-entry outcomes, and binds the authored magic and flags comparisons and read bounds. The standalone packet package checks the scalar profile and protected entry at three placements. Hosted Q35o, Q35q, Q35n, Q39 and Q43 verdicts, Q35p and Q35b machine evidence, M7.1 installation and admission, and all deployed packet claims remain open. [Producer replay checks](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
-  - The active VerifiedOS development pin `94a5d88` matches `e7a3387` on all 14 packet ELFs, 34 call observations and three protected-entry cases. The retained audit binds all four source-package digests to first-slice qualification and checks 52 zero-axiom theorems and 47 refusals. The standalone package retains the same RX and composed ELF bytes. Hosted qualification, installed entry and all three deployed packet claims remain due. [Producer replay checks](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
+  - At VerifiedOS development pin `3476540`, the 14 packet ELFs, 34 calls and three protected-entry outcomes match `7281618`. The fixed package binds 3,248 executable bytes at three placements. Installation still requires the measured switcher, import sentry, caller authority derivation and exact-image admission. [Producer replay checks](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
 
 <a id="language-core-proposals"></a>
 
