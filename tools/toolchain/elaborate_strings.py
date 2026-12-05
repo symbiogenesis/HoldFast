@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """String literal decoding, interpolated template holes, and TextBuilder.Write elaboration for HoldFast."""
 
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain.ast import (
     HoldFastError,
@@ -28,23 +28,23 @@ if TYPE_CHECKING:
 
 
 class _StringsMixin:
-    def _decimal_byte(self: _Elaborator, byte: _Term) -> _Term:
-        """Build one to three ASCII digits using the represented byte's natural value."""
+    def _byte_digits(self: _Elaborator, byte: _Term, radix: Literal[2, 10]) -> _Term:
+        """Render a byte in base two or ten, retaining the units digit even for zero."""
         value = self.fresh(_NAT)
-        ten = _term("nat", value=10)
-        hundred = _term("nat", value=100)
+        base = _term("nat", value=radix)
         zero_code = _term("nat", value=48)
-        tens = _apps(_constant("/"), value, ten)
-        ones_digit = _apps(_constant("+"), zero_code, _apps(_constant("%"), value, ten))
-        tens_digit = _apps(_constant("+"), zero_code, _apps(_constant("%"), tens, ten))
-        hundreds_digit = _apps(_constant("+"), zero_code, _apps(_constant("/"), value, hundred))
-
-        one = self._build_seq_term(_NAT, [ones_digit])
-        two = _apps(_constant("Seq_Cons"), _NAT, tens_digit, one)
-        three = _apps(_constant("Seq_Cons"), _NAT, hundreds_digit, two)
-        seq = _app(_constant("Seq"), _NAT)
-        digits = _term("if", seq, _apps(_constant("<"), value, ten), one,
-                       _term("if", seq, _apps(_constant("<"), value, hundred), two, three))
+        units = _apps(_constant("+"), zero_code, _apps(_constant("%"), value, base))
+        digits = self._build_seq_term(_NAT, [units])
+        empty = self._build_seq_term(_NAT, [])
+        place = radix
+        while place <= 255:
+            weight = _term("nat", value=place)
+            quotient = _apps(_constant("/"), value, weight)
+            code = _apps(_constant("+"), zero_code, _apps(_constant("%"), quotient, base))
+            prefix = _term("if", _app(_constant("Seq"), _NAT), _apps(_constant("<"), value, weight),
+                           empty, self._build_seq_term(_NAT, [code]))
+            digits = _apps(_constant("Seq_Append"), _NAT, prefix, digits)
+            place *= radix
         return _app(self.wrap("lam", [value], digits), _app(_constant("int_to_nat_u8"), byte))
 
     def _decode_escaped_segment(self: _Elaborator, segment: str, node: Node) -> bytes:
@@ -294,9 +294,9 @@ class _StringsMixin:
                             raise self.fail("type", f"format specifier '{spec}' requires a non-negative value", hole_ast)
                         fmt = ("0" + spec[1:] + spec[0]) if len(spec) == 2 else spec
                         append_bytes(format(n_val, fmt).encode("ascii"))
-                    elif hole_type == _U8 and spec in {"", "d"}:
+                    elif hole_type == _U8 and spec in {"", "d", "b"}:
                         count_bytes(1)
-                        chunk_terms.append(self._decimal_byte(hole_binding.term))
+                        chunk_terms.append(self._byte_digits(hole_binding.term, 2 if spec == "b" else 10))
                     elif spec.lower() in {"x", "x2", "x4", "x8"} and (hole_int_spec is None or not hole_int_spec.signed):
                         op = "nat_hex_bytes" if hole_int_spec is None else f"int_hex_bytes_{hole_int_spec.name}"
                         minimum = int(spec[1:] or "1")

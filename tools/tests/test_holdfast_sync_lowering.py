@@ -412,19 +412,20 @@ int main(void) {
     ensure(result["stdout"] == expected, f"interpolation evaluation mismatch: {result['stdout']!r}")
 
 
-def _text_builder_decimal_bytes() -> None:
-    source = b"""module DecimalBytes;
+def _text_builder_byte_digits(spec: str, capacity: int, boundaries: tuple[int, ...]) -> None:
+    default_hole = "{value}" if spec == "d" else "{value:b}"
+    source = f"""module ByteDigits;
 
-public TextBuilder<3> Render(byte value, bool prefix)
-{
-    var TextBuilder<3> tb = TextBuilder.Empty();
-    if (prefix) {
+public TextBuilder<{capacity}> Render(byte value, bool prefix)
+{{
+    var TextBuilder<{capacity}> tb = TextBuilder.Empty();
+    if (prefix) {{
         tb.Write($"!");
-        return tb.Write($"{value:d}");
-    }
-    return tb.Write($"{value}");
-}
-"""
+        return tb.Write($"{{value:{spec}}}");
+    }}
+    return tb.Write($"{default_hole}");
+}}
+""".encode("ascii")
     parsed, checked = _parse_and_elaborate(source)
     lowered = sync_lowering.lower_module(source, parsed, checked=checked)
     driver = r"""
@@ -434,8 +435,9 @@ int main(void) {
         for (int prefix = 0; prefix <= 1; ++prefix) {
             struct holdfast_text_builder tb;
             Render(&tb, (unsigned char)value, prefix);
-            printf("%d %lu %02x%02x%02x\n", tb.fits, tb.written,
-                   (unsigned int)tb.bytes[0], (unsigned int)tb.bytes[1], (unsigned int)tb.bytes[2]);
+            printf("%d %lu ", tb.fits, tb.written);
+            for (unsigned long i = 0; i < tb.capacity; ++i) printf("%02x", (unsigned int)tb.bytes[i]);
+            putchar('\n');
         }
     }
     return 0;
@@ -444,27 +446,44 @@ int main(void) {
     expected_lines = []
     proofs = []
     [render] = [name for name in solver_ledger.math_exports(checked.gallina) if name.endswith("_Render")]
-    module = elaborate.gallina_module_name("DecimalBytes")
+    module = elaborate.gallina_module_name("ByteDigits")
     for value in range(256):
         for prefixed in (False, True):
             prefix = b"!" if prefixed else b""
-            data = prefix + str(value).encode("ascii")
-            fits = len(data) <= 3
+            data = prefix + format(value, spec).encode("ascii")
+            fits = len(data) <= capacity
             written = data if fits else prefix
-            expected_lines.append(f"{int(fits)} {len(written)} {written.hex():0<6}")
-            if value in (0, 9, 10, 99, 100, 255):
+            expected_lines.append(f"{int(fits)} {len(written)} {written.hex().ljust(2 * capacity, '0')}")
+            if value in boundaries:
                 seq = "(holdfast_Seq_Empty nat)"
                 for byte in reversed(written):
                     seq = f"(holdfast_Seq_Cons nat {byte} {seq})"
-                name = f"decimal_{value}_{int(prefixed)}"
+                name = f"digits_{value}_{int(prefixed)}"
                 proofs.append(
                     f"Example {name} : {module}.{render} (holdfast_mk_int 0 (holdfast_nat_to_bits 8 {value})) "
-                    f"{str(prefixed).lower()} = holdfast_text_builder 3 {str(fits).lower()} {seq} := eq_refl.\n"
+                    f"{str(prefixed).lower()} = holdfast_text_builder {capacity} {str(fits).lower()} {seq} := eq_refl.\n"
                     f"Print Assumptions {name}.\n"
                 )
     result = sync_lowering.verify_lowered_c(lowered, driver)
-    ensure(result["stdout"] == "\n".join(expected_lines) + "\n", "lowered decimal bytes or rollback differ")
-    rocq_cache.replay_gallina("ByteDigits", checked.gallina, "".join(proofs), expected_reports=len(proofs))
+    ensure(result["stdout"] == "\n".join(expected_lines) + "\n", f"lowered {spec} bytes or rollback differ")
+    rocq_cache.replay_gallina("ByteDigitReplay", checked.gallina, "".join(proofs), expected_reports=len(proofs))
+
+
+def _text_builder_decimal_bytes() -> None:
+    _text_builder_byte_digits("d", 3, (0, 9, 10, 99, 100, 255))
+
+
+def _text_builder_binary_bytes() -> None:
+    _text_builder_byte_digits("b", 8, (0, 1, 2, 3, 4, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 255))
+    invalid = b"""module BadFormat;
+public TextBuilder<8> Show(byte value) {
+    var TextBuilder<8> tb = TextBuilder.Empty();
+    return tb.Write($"{value:b2}");
+}
+"""
+    with raises(HoldFastError, msg="unrecognized binary width specifier was accepted") as raised:
+        _parse_and_elaborate(invalid)
+    ensure("unsupported format specifier 'b2'" in raised.exception.message, str(raised.exception))
 
 
 def _text_builder_interpolation_shadowing() -> None:
@@ -931,6 +950,7 @@ def cases() -> list[Case]:
         Case("lowered text interpolation preserves the backing on exhaustion", _text_builder_interpolation_rollback, lane="toolchain"),
         Case("lowered text interpolation evaluates holes on capacity refusal", _text_builder_interpolation_hole_effects, lane="toolchain"),
         Case("checked and lowered symbolic byte decimals agree on digits and capacity", _text_builder_decimal_bytes, lane="toolchain"),
+        Case("checked and lowered symbolic byte binaries agree on digits and capacity", _text_builder_binary_bytes, lane="toolchain"),
         Case("lowered interpolation preserves checked bindings around shadowing", _text_builder_interpolation_shadowing, lane="toolchain"),
         Case("Q25az represented WordCount TextBuilder<3> client", _wordcount_client_case, lane="toolchain"),
         Case("Q25az represented Slots<u32, 4> relocation client", _slots_relocation_client_case, lane="toolchain"),
