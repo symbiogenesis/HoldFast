@@ -91,7 +91,7 @@ def _checked_grammar_sources_and_assumptions() -> None:
     mly_text = (root / "tools/toolchain/parser/parser.mly").read_text(encoding="utf-8")
     template = checked.CHECKED_GRAMMAR_TEMPLATE
     pure_mly, token_stub = checked._emit_checked_grammar_sources(mly_text, template)
-    grammar_digest = "07bfb0efc1acf43cb5ed30dc21668634501dfebaeb8d1f2e8548d5a22c46da4f"
+    grammar_digest = "fc963be708d3e3fc27f5bda64b9c20d8a10317bc2d6fb60c62ba6c378244c651"
     stub_digest = "334aff365c6e84cca6e59a7bd0b12a1d6037ba946b8780738b5569fecce0366c"
     ensure(checked._sha256(pure_mly.encode()) == grammar_digest, "emitted checked grammar changed")
     ensure(checked._sha256(token_stub.encode()) == stub_digest, "emitted OCaml lexer token stub changed")
@@ -267,7 +267,7 @@ def _binary_source_offset_boundary() -> None:
         checked.parse_checked(pad_to_limit(invalid))
     error = raised.exception
     ensure((error.kind, error.line, error.column) == ("syntax", 2, invalid.index(b"Nat value") + 1)
-           and "local declaration requires" in error.message,
+           and "Write 'let T x = e;' for an immutable local" in error.message,
            "checked parser changed the located grammar refusal near the source boundary")
 
 

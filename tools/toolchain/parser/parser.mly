@@ -16,7 +16,7 @@ let apply_type_prefixes last prefixes value =
     prefixes value
 let refuse_syntax first message = raise (Refusal ("syntax", first.Lexing.pos_cnum, message))
 let refuse_bare_local first =
-  refuse_syntax first "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')"
+  refuse_syntax first "local declaration needs a binding keyword before its type. Write 'let T x = e;' for an immutable local. The wider HoldFast surface also accepts 'var T x = e;' for a mutable local"
 let with_declaration_modifiers first last modifiers value =
   match value.syntax with
   | Object ((("kind", String kind) as tag) :: ("span", _) :: fields) ->

@@ -868,7 +868,9 @@ class IndependentPureAstOracle:
                 "syntax",
                 ann.line,
                 ann.column,
-                "local declaration requires 'let' or 'var' before its type (write 'let T x = e;' or 'var T x = e;')",
+                "local declaration needs a binding keyword before its type. "
+                "Write 'let T x = e;' for an immutable local. "
+                "The wider HoldFast surface also accepts 'var T x = e;' for a mutable local",
             )
         if cur.terminal == "IDENT":
             bname = self._expect("IDENT")

@@ -161,7 +161,7 @@ def _independent_oracle_and_refusal_controls() -> None:
             "syntax",
             3,
             3,
-            "local declaration requires 'let' or 'var' before its type",
+            "Write 'let T x = e;' for an immutable local",
         ),
         (
             b"module M;\npublic const const Nat K = 1;\n",
