@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 _WHNF_TERMINAL_KINDS = frozenset({
     "var", "sort", "pi", "lam", "meta",
     "int", "bool", "char", "unit",
-    "prod", "pair", "sigT", "existT", "ex", "ex_intro",
+    "prod", "pair", "sigT", "existT", "ex", "ex_intro", "and", "conj",
     "sum", "inl", "inr", "fix", "raw",
 })
 _WHNF_BINARY_OPERATORS = _OPERATORS | {"eq_nat", "eq_bool", "ne_nat", "ne_bool"}

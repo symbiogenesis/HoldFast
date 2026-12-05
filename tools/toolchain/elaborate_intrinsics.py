@@ -1666,8 +1666,10 @@ class _IntrinsicsMixin:
                 node, operands, literal, {**literal, "value": False}, environment,
             )
             return self._check_guard_value(guarded, environment, _BOOL)
-        if operator == "==>" and (guarded_implication := self._binding_implication(node, environment, _BOOL)) is not None:
-            return _Binding(guarded_implication, _BOOL)
+        if operator == "==>":
+            guarded = self._binding_guard(node, left_node, right_node, environment, _BOOL, fallback_truth=True)
+            if guarded is not None:
+                return _Binding(guarded, _BOOL)
         if operator in {"&&", "||", "==>", "<==>"}:
             left_b = _Binding(self.check(left_node, _BOOL, environment), _BOOL)
             short_circuit(self, right_node, operator, left_b.term, environment)
@@ -4377,6 +4379,24 @@ class _IntrinsicsMixin:
             )
         raise self.fail("unsupported", f"expression '{kind}' requires the full frontend")
 
+    def _guarded_proposition(
+        self: _Elaborator, node: Node, guard: Node, body: Node, environment: dict[str, _Binding],
+        *, universal: bool, promote_bool: bool,
+    ) -> _Term:
+        guarded = self._binding_guard(node, guard, body, environment, _PROP, fallback_truth=universal,
+                                      prefer_bool=node["kind"] == "quantifier" and promote_bool)
+        if guarded is not None:
+            return guarded
+        premise = self._elaborate_proposition(guard, environment, promote_bool=promote_bool)
+        facts = self._fact_bool_terms((_Binding(_term("unit"), premise),), environment) if promote_bool else []
+        start = len(self.active_facts)
+        self.active_facts.extend(facts)
+        try:
+            conclusion = self._elaborate_proposition(body, environment, promote_bool=promote_bool)
+        finally:
+            del self.active_facts[start:]
+        return self.pi(premise, conclusion) if universal else _term("and", premise, conclusion)
+
     def _elaborate_proposition(
         self: _Elaborator,
         node: Node,
@@ -4412,26 +4432,17 @@ class _IntrinsicsMixin:
                 self.unify(self.infer(left.type), _SORT)
                 return _apps(_constant("Eq"), left.type, left.term, right)
             if operator == "==>":
-                if (guarded_implication := self._binding_implication(node, environment, _PROP)) is not None:
-                    return guarded_implication
-                domain = self._elaborate_proposition(self.node(node["left"]), environment, promote_bool=promote_bool)
-                if not promote_bool:
-                    return self.pi(
-                        domain,
-                        self._elaborate_proposition(self.node(node["right"]), environment, promote_bool=False),
-                    )
-                dom_facts = self._fact_bool_terms((_Binding(_term("unit"), domain),), environment)
-                self.active_facts.extend(dom_facts)
-                try:
-                    codomain = self._elaborate_proposition(self.node(node["right"]), environment, promote_bool=True)
-                finally:
-                    for _ in dom_facts:
-                        self.active_facts.pop()
-                return self.pi(domain, codomain)
+                return self._guarded_proposition(node, self.node(node["left"]), self.node(node["right"]),
+                                                 environment, universal=True, promote_bool=promote_bool)
         if node["kind"] == "quantifier":
             quant = node["quantifier"]
             variables, extended = self.telescope([], self.nodes(node["parameters"]), environment)
-            body = self._elaborate_proposition(self.node(node["value"]), extended, promote_bool=promote_bool)
+            value = self.node(node["value"])
+            if node.get("guard") is None:
+                body = self._elaborate_proposition(value, extended, promote_bool=promote_bool)
+            else:
+                body = self._guarded_proposition(node, self.node(node["guard"]), value, extended,
+                                                 universal=quant == "forall", promote_bool=promote_bool)
             if quant == "forall":
                 return self.wrap("pi", variables, body)
             result = body

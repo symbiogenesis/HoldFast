@@ -137,6 +137,7 @@ _OPTIONAL_FIELDS = {
     "foreach_collection": {"grade"},
     "case": {"guard"},
     "expression_case": {"guard"},
+    "quantifier": {"guard"},
 }
 
 # Bytes are literal source tokens; strings are fields containing located children.
@@ -1053,6 +1054,9 @@ class _SurfaceSyntaxDecoder:
         elif kind == "quantifier":
             cursor = self._token(node, cursor, cast("str", node["quantifier"]).encode())
             cursor = self._list(node, span, cursor, node["parameters"])
+            if "guard" in node:
+                cursor = self._token(node, cursor, b"when")
+                cursor = self._child(node, span, cursor, node["guard"])
             cursor = self._token(node, cursor, b"=>")
             cursor = self._child(node, span, cursor, node["value"])
         elif kind == "contract":
