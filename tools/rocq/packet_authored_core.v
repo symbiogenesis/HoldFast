@@ -913,6 +913,7 @@ Inductive expr :=
 | NameRef (name : string)
 | Literal (value : nat)
 | Member (receiver : expr) (name : string)
+| Index (receiver offset : expr)
 | Call (callee argument : expr)
 | Negate (arg : expr)
 | Binary (op : string) (lhs rhs : expr).
@@ -957,7 +958,8 @@ Fixpoint digits (base total : nat) (s : string) : option nat :=
 
 Definition atom (word : string) : option expr :=
   match word with
-  | "dst" | "pkt" | "magic" | "flags" | "payloadLen" | "actualChecksum" | "expectedChecksum" =>
+  | "dst" | "pkt" | "magic" | "flags" | "rawLen" | "usize"
+  | "payloadLen" | "actualChecksum" | "expectedChecksum" =>
     Some (NameRef word)
   | EmptyString | "0x" => None
   | String "0"%char (String "x"%char rest) => option_map Literal (digits 16 0 rest)
@@ -967,9 +969,15 @@ Definition atom (word : string) : option expr :=
 Definition postfix (base : expr) (ts : list string) : option (expr * list string) :=
   match ts with
   | "." :: "Length" :: rest => Some (Member base "Length", rest)
-  | "." :: "Disjoint" :: "(" :: arg :: ")" :: rest =>
-    match atom arg with
-    | Some (NameRef name) => Some (Call (Member base "Disjoint") (NameRef name), rest)
+  | "." :: member :: "(" :: arg :: ")" :: rest =>
+    match member, atom arg with
+    | "From", Some (NameRef name) | "Disjoint", Some (NameRef name) =>
+      Some (Call (Member base member) (NameRef name), rest)
+    | _, _ => None
+    end
+  | "[" :: index :: "]" :: rest =>
+    match atom index with
+    | Some (Literal n) => Some (Index base (Literal n), rest)
     | _ => None
     end
   | _ => Some (base, ts)
@@ -1012,23 +1020,31 @@ Fixpoint expression (fuel min_prec : nat) (ts : list string) {struct fuel}
   | _, _ => None
   end.
 
-(* Both source intervals beside the condition are part of the checked header.
-   A shortened condition cannot leave tokens behind before the block. *)
-Definition header (origin start stop limit : N) (bytes : list nat) : option expr :=
+(* Check the source intervals on both sides of the projected expression. *)
+Definition source_expression (origin start stop limit : N) (bytes : list nat)
+    : option (list string * expr * list string) :=
   if (origin <? start)%N && (start <? stop)%N && (stop <? limit)%N &&
      N.eqb (limit - origin) (N.of_nat (List.length bytes)) then
   let chars := map ascii_of_nat bytes in
   let prefix := tokens (firstn (N.to_nat (start - origin)) chars) [] in
   let predicate := tokens (firstn (N.to_nat (stop - start)) (skipn (N.to_nat (start - origin)) chars)) [] in
   let suffix := tokens (skipn (N.to_nat (stop - origin)) chars) [] in
-  match prefix, suffix with
-  | ["if"; "("], [")"] =>
-    match expression (S (List.length predicate)) 0 predicate with
-    | Some (parsed, []) => Some parsed
-    | _ => None
-    end
-  | _, _ => None
+  match expression (S (List.length predicate)) 0 predicate with
+  | Some (parsed, []) => Some (prefix, parsed, suffix)
+  | _ => None
   end else None.
+
+Definition header (origin start stop limit : N) (bytes : list nat) : option expr :=
+  match source_expression origin start stop limit bytes with
+  | Some (["if"; "("], parsed, [")"]) => Some parsed
+  | _ => None
+  end.
+
+Definition local_binding (origin start stop limit : N) (bytes : list nat) : option (string * expr) :=
+  match source_expression origin start stop limit bytes with
+  | Some (["let"; name; "="], parsed, [";"]) => Some (name, parsed)
+  | _ => None
+  end.
 
 End GuardSyntax.
 

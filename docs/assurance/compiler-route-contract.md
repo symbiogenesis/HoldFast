@@ -97,8 +97,12 @@ before and after erasing pure inline proofs. For the neighbor with six added
 proof statements, Rocq checks equality of all four elaborated functions and
 their three mutable-argument post-states. In the generated binding, a bounded
 Rocq parser reads the bytes of the four validator guard headers and checks
-their predicates against the projected syntax. The handoff reconstructs the
-comparison units and checks the recorded replay status. Q25ap records the
+their predicates against the projected syntax. It also parses the four
+packet byte bindings and the widening of the length byte to `usize`. It
+checks the local names, the indices used by the execution proof, and the
+widening operand from the complete statement and initializer spans.
+The handoff reconstructs the comparison units and checks the recorded replay
+status. Q25ap records the
 [abstract entry bridge](../../tools/rocq/packet_entry_bridge.v) proof units,
 explicit premises, theorem inventory and replay verdict. Verification matches
 all three proof source digests to the committed closure and reconstructs the
