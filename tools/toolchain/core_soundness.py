@@ -263,6 +263,10 @@ class CoreSoundnessChecker:
         compiled_units: list[tuple[str, str, str, ExitKind, str, str]] = []
         returnable_ids: set[int] = set()
 
+        def has_only_shared_loans(parent: int) -> bool:
+            active = [ln for ln in loans if ln.active and ln.parent == parent]
+            return bool(active) and all(ln.shared for ln in active)
+
         def close_local_loans_and_duties() -> None:
             nonlocal loans
             for ln in loans:
@@ -385,6 +389,12 @@ class CoreSoundnessChecker:
                             f"{step.label}: missing AuthMemoryLoan authority for read of location {step.loc}"
                         )
                         continue
+                    owner = owners.get(step.loc)
+                    if owner not in ("OwnerOwned", "OwnerShared") and not (
+                        owner == "OwnerSuspended" and has_only_shared_loans(step.loc)
+                    ):
+                        errors.append(f"{step.label}: owner cannot read location {step.loc}")
+                        continue
                     if init_map.get(step.loc, "Uninit") != "Init":
                         errors.append(f"{step.label}: cannot read Uninit location {step.loc}")
                         continue
@@ -396,6 +406,7 @@ class CoreSoundnessChecker:
                     tac = (
                         "apply SyncCore.CJ_Read; "
                         "[(exact (proj1 (SyncCore.can_discharge_reflect SyncCore.AuthMemoryLoan (SyncCore.gam_auths prog_gam)) eq_refl)) "
+                        "| reflexivity "
                         "| reflexivity "
                         "| cbn; split; reflexivity]."
                     )
@@ -471,10 +482,9 @@ class CoreSoundnessChecker:
                     if not step.local and not step.shared:
                         errors.append(f"{step.label}: non-local escaping loan {step.loan_id} must be shared")
                         continue
-                    siblings = [ln for ln in loans if ln.parent == step.parent]
-                    may_share = step.shared and bool(siblings) and all(ln.shared for ln in siblings)
                     if not (owners.get(step.parent) == "OwnerOwned"
-                            or (owners.get(step.parent) == "OwnerSuspended" and may_share)):
+                            or (owners.get(step.parent) == "OwnerSuspended"
+                                and step.shared and has_only_shared_loans(step.parent))):
                         errors.append(f"{step.label}: unavailable parent owner {step.parent} for loan {step.loan_id}")
                         continue
                     if not step.local:
