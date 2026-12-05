@@ -722,6 +722,13 @@ classifier's first payload read one byte forward fails that proof.
 [Packet source checker](../../tools/toolchain/packet_source_core.py) ·
 [Classifier correspondence](../../tools/rocq/packet_source_correspondence.v)
 
+The generated binding executes the projected instructions on the same span and
+word types as the elaborated validator. For all input spans, Rocq checks equality
+of the full result and the destination after the call. This includes the view
+on success and the destination on each refusal. With the validator's entry
+permissions, the independent classifier identifies the outcome and copied count.
+[Execution proof](../../tools/rocq/packet_elaborated_execution.v)
+
 `python tools/run.py holdfast-parser first-slice-bindings <receipt.json>`
 checks a schema-2 receipt against the checkout and its tools. It regenerates
 Gallina and C, reassembles controls, derives verdicts and error locations from

@@ -1804,6 +1804,14 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+The handoff binds all six Rocq inputs to the packet composition proof.
+Generation and offline verification compare the tracked units with the pinned
+checkout and the two generated units with the validator and binding digests.
+The focused controls substitute each unit independently. Attaching a
+compiler-backed receipt also compares the elaboration digest with the retained
+validator, including after portable bundle export.
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py#_frontend_coverage_binding)
+
 Partial delivery on 2026-11-09 under the
 [first-slice qualification contract](../language/first-release.md#first-slice-qualification):
 [first_slice.py](../../tools/toolchain/first_slice.py) publishes schema-2
@@ -3552,6 +3560,16 @@ is the default qualification profile, with no broader `--full` verdict.
 
 #### Q25at · Qualify checked synchronous frontend correspondence
 
+The packet binding interprets the projected program over the elaborator's
+represented words and spans. Rocq checks the full return value and destination
+after the call against the elaborated validator for every pair of spans. The
+successful return includes the read-only destination view. Under the entry
+permissions, the independent classifier gives the same one of five exits and
+the same copied count. The audit joins the projection, generated validator and
+classifier in one kernel replay with zero axioms.
+[Execution proof](../../tools/rocq/packet_elaborated_execution.v) ·
+[Source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
+
 The generated Rocq binding records the full SHA-256 digests of the authored
 source, parsed syntax, elaborated Gallina and lowered C. Changing the final
 digit of any digest changes the binding even when its first eight digits
@@ -4472,6 +4490,19 @@ also refuses the build. The locked upgrade and package policy suites pass on WSL
 
 ## Q25be · Qualify the six graded-foundation law packages
 
+The checked source projection distinguishes one recursive call whose result
+is read twice from two calls that produce the same value. For any depth and
+seed, Rocq relates the erased core's return to the authored structural fold.
+For `ReuseAccumulator`, each iteration accounts for one predecessor read and
+two accumulator reads, with one seed read in the base and one per iteration.
+Changing a step read or duplicating the recursive call refuses. The
+`check-graded-erasure` producer audits five source-bound theorems with zero
+assumptions. `FoldOnce` retains its value comparison. Represented target costs
+remain open.
+[Source projection](../../tools/toolchain/graded_fold_source.py) ·
+[Erased core proof](../../tools/rocq/graded_core_cbv_fold.v) ·
+[Authored fold controls](../../tools/tests/test_holdfast_graded_fold_source.py)
+
 The strict natural fold replay proves the captured demand recurrence from
 the base and every evaluated step, with separate predecessor and accumulator
 uses. It checks zero iterations, a discarded accumulator, a repeated
@@ -4479,8 +4510,8 @@ accumulator read and failed allowances. The model sequences the scrutinee's
 effects once and preserves argument failure. The core evaluator agrees on
 returned values for the embedded arithmetic fold. The ordinary mathematical
 frontend emits corresponding structural recursion that Rocq proves equal
-at every depth and seed. Source-level usage admission and represented
-execution correspondence remain open. The mathematical emitter substitutes
+at every depth and seed. This value comparison supplies only the result
+equality. The mathematical emitter substitutes
 the reused local binder into both occurrences.
 [Fold proof](../../tools/rocq/graded_cbv_fold.v) ·
 [Core evaluator replay](../../tools/tests/test_holdfast_graded_fold.py) ·
@@ -6491,8 +6522,17 @@ package bundles require a producer within this Gallina profile.
 
 ## Q25as · Prove the synchronous core interpretation and composition laws
 
-`tools/rocq/sync_core.v` (`SyncCore`) proves 11 zero-axiom theorems under
-`rocqchk` and the minimal-CIC kernel profile (`phase_separation_proof_erasure`,
+Returning a shared view transfers an active scoped loan and its existing duty.
+The Rocq caller consumes that duty once. The parent stays suspended if another
+loan into it remains active. On both successful packet paths the caller's early
+write fails, its close succeeds, a second close fails, and its subsequent
+destination write preserves the packet and result bytes. These are laws of the
+scalar-location core model. The concrete capability proof remains with Q25an.
+[Core semantics](../../tools/rocq/sync_core.v) ·
+[Caller and packet controls](../../tools/tests/test_holdfast_core_soundness.py)
+
+`tools/rocq/sync_core.v` (`SyncCore`) also proves the following theorems under
+`rocqchk` and the minimal-CIC kernel profile with zero axioms (`phase_separation_proof_erasure`,
 `inline_proof_isolation`, `real_init_accepted`, `proof_only_init_refused`,
 `kinded_authority_separation`, `effect_composition_sound`,
 `loan_restoration_all_exits`, `write_frame_and_invalidation`,

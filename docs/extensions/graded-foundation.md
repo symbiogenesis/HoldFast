@@ -282,9 +282,12 @@ checks `base demand + n * step demand`. It checks predecessor and accumulator
 reads in separate step rows. The source argument's effects and failure are
 sequenced before the fold. The published call-by-name recursion result supplies
 the separation of step binders. HoldFast's Rocq proof accounts for reads under
-its call-by-value evaluation. A separate theorem agrees with the core
-evaluator on returned values. Authored structural recursion is also compared
-at the value endpoint.
+its call-by-value evaluation. For the supported structural fold, the source
+projection distinguishes a local binding of the recursive result from a
+second recursive call. The counted fold and the erased core evaluator agree
+on the result at every depth. In `ReuseAccumulator`, each step reads the
+predecessor once and the bound accumulator twice. The seed is read once in
+the base and once per step.
 [ICFP recursion paper](https://icfp26.sigplan.org/details/icfp-2026-icfp-papers/5/On-Recursion-in-Graded-Modal-Type-Theory) ·
 [CBV fold proof](../../tools/rocq/graded_cbv_fold.v) ·
 [Core evaluator agreement](../../tools/rocq/graded_core_cbv_fold.v) ·

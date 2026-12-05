@@ -873,14 +873,26 @@ def _frontend_coverage_binding() -> None:
         output = root / "handoff.json"
         frontend = "tools/toolchain/frontend_correspondence.py"
         source_core = "tools/toolchain/packet_source_core.py"
-        source_core_proof = "tools/rocq/packet_authored_core.v"
+        proof_units = (
+            "packet_span_layout.v", "packet_source_correspondence.v",
+            "packet_authored_core.v", "packet_elaborated_execution.v",
+        )
         examples = ("examples/first_slice.hf", "examples/copy_service.hf", "examples/word_count.hf")
-        sources = (frontend, source_core, source_core_proof, *examples)
+        sources = (frontend, source_core, *examples)
         for relative in sources:
             source = root / relative
             source.parent.mkdir(parents=True, exist_ok=True)
             source.write_bytes((ROOT / relative).read_bytes())
-        _pin_sources(root, "sha1", *sources)
+        proof_dir = root / "tools/rocq"
+        proof_dir.mkdir()
+        for unit in proof_units:
+            (proof_dir / unit).write_text(f"(* fixture for {unit} *)\n", encoding="utf-8")
+        _pin_sources(root, "sha1", *sources, *(f"tools/rocq/{unit}" for unit in proof_units))
+        unit_sha256 = {
+            **{unit: file_sha256(proof_dir / unit) for unit in proof_units},
+            "FirstSlice.v": "2" * 64,
+            "PacketAuthoredBinding.v": "a" * 64,
+        }
         example_sources = {path: file_sha256(root / path) for path in examples}
         pairs = ["width_boundaries_and_range", "first_slice_contextual_literals"]
         operators = ["%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-"]
@@ -948,9 +960,11 @@ def _frontend_coverage_binding() -> None:
                     "rocq_verified": replay_rocq,
                     "axioms": [],
                     "binding_sha256": "a" * 64,
+                    "unit_sha256": dict(unit_sha256),
                     "binding_theorems": [
                         "binding_protocol_error_scrub_extent", "binding_accepted_destination_matches_reference",
                         "binding_returned_view_reads_payload", "binding_rejected_returns_no_view",
+                        "binding_elaborated_execution", "binding_elaborated_classifier",
                     ],
                     **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
                 },
@@ -965,6 +979,21 @@ def _frontend_coverage_binding() -> None:
             replay_manifest = verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True, replay_rocq=True)
         ensure([call.kwargs for call in qualify.call_args_list] == [{"replay_rocq": False}, {"replay_rocq": True}],
                str(qualify.call_args_list))
+
+        # Both producers could agree on a stale file, so check their inputs against the pinned sources.
+        for unit in unit_sha256:
+            with (
+                patch.dict(unit_sha256, {unit: "0" * 64}),
+                patch.object(frontend_correspondence, "qualify_frontend_correspondence", return_value=report),
+                patch.object(packet_source_core, "qualify_packet_source_core", side_effect=qualify_core),
+            ):
+                refusal = "packet composition proof units differ"
+                _expect_refusal(
+                    lambda: verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True, replay_rocq=True),
+                    refusal,
+                )
+                _write_manifest(output, replay_manifest)
+                _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(root, output), refusal)
 
         _check_frontend_receipt_attachment(root, output, examples[0], example_sources[examples[0]], report, qualify_core)
 
@@ -999,9 +1028,11 @@ def _frontend_coverage_binding() -> None:
             length = cast("dict[str, int]", core["length_program"])
             ensure(audit == {
                 "rocq_verified": True, "axioms": [], "binding_sha256": "a" * 64,
+                "unit_sha256": unit_sha256,
                 "binding_theorems": [
                     "binding_protocol_error_scrub_extent", "binding_accepted_destination_matches_reference",
                     "binding_returned_view_reads_payload", "binding_rejected_returns_no_view",
+                    "binding_elaborated_execution", "binding_elaborated_classifier",
                 ],
             }, str(audit))
             for forged in (
@@ -1033,6 +1064,9 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "rocq": {**audit, "binding_theorems": binding_theorems[1:]}},
                 {**bound, "rocq": {**audit, "binding_theorems": binding_theorems[:-1]}},
                 {**bound, "rocq": {**audit, "binding_sha256": "b" * 64}},
+                {**bound, "rocq": {
+                    **audit, "unit_sha256": {name: digest for name, digest in unit_sha256.items() if name != "FirstSlice.v"},
+                }},
                 {**bound, "rocq": {**audit, "rocq_verified": False}},
             ):
                 _expect_refusal(
