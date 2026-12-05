@@ -175,6 +175,186 @@ Proof.
       * intros [Hhd | Htl]; [contradiction | exact Htl].
 Qed.
 
+(* [Copy-service source](../../examples/copy_service.hf) reads four little-endian
+   bytes per ID. Only occupied slots describe the logical queue. *)
+Definition scan_occupancy (produced consumed : N) : N :=
+  let raw := N.land ((produced + 2^32 - consumed) mod 2^32) 255 in
+  if raw <=? 255 then raw else 0.
+
+Definition scan_slot_index (wire : N) : N :=
+  let raw := N.land wire 63 in
+  if raw <? CAPACITY then raw else 0.
+
+Definition scan_meta_offset (consumed i : N) : N :=
+  scan_slot_index (N.land ((consumed + i) mod 2^32) 255) * 16.
+
+Definition scan_meta_byte (meta : list N) (off : N) : N :=
+  nth (N.to_nat off) meta 0.
+
+Definition scan_read_u32 (meta : list N) (off : N) : N :=
+  N.lor (N.lor (scan_meta_byte meta off) (N.shiftl (scan_meta_byte meta (off + 1)) 8))
+        (N.lor (N.shiftl (scan_meta_byte meta (off + 2)) 16)
+               (N.shiftl (scan_meta_byte meta (off + 3)) 24)).
+
+Definition scan_state_live (code : N) : bool :=
+  if code =? 1 then true else if code =? 2 then true else if code =? 3 then true
+  else if code =? 4 then true else if code =? 5 then true else false.
+
+Fixpoint scan_live_id_steps (remaining : nat) (consumed i : N) (meta : list N)
+    (request_id : N) (found : bool) : bool :=
+  match remaining with
+  | O => found
+  | S rest =>
+      let off := scan_meta_offset consumed i in
+      let found' := if off <=? 1008 then
+          if scan_state_live (scan_meta_byte meta (off + 12)) then
+            if scan_read_u32 meta off =? request_id then true else found
+          else found
+        else found in
+      scan_live_id_steps rest consumed (i + 1) meta request_id found'
+  end.
+
+Definition represented_live_id_scan (produced consumed : N) (meta : list N)
+    (request_id : N) : bool :=
+  let occ := scan_occupancy produced consumed in
+  if CAPACITY <? occ then true
+  else scan_live_id_steps (N.to_nat occ) consumed 0 meta request_id false.
+
+Definition live_row_represents (meta : list N) (position : N) (item : StagedItem) : Prop :=
+  let off := (position mod CAPACITY) * 16 in
+  let b0 := scan_meta_byte meta off in
+  let b1 := scan_meta_byte meta (off + 1) in
+  let b2 := scan_meta_byte meta (off + 2) in
+  let b3 := scan_meta_byte meta (off + 3) in
+  1 <= scan_meta_byte meta (off + 12) <= 5 /\
+  b0 < 256 /\ b1 < 256 /\ b2 < 256 /\ b3 < 256 /\
+  it_id item = b0 + 256 * b1 + 65536 * b2 + 16777216 * b3.
+
+Fixpoint live_rows_represent (meta : list N) (position : N) (queue : list StagedItem) : Prop :=
+  match queue with
+  | [] => True
+  | item :: rest =>
+      live_row_represents meta position item /\ live_rows_represent meta (position + 1) rest
+  end.
+
+Definition live_id_metadata_represents (r : RingState) (meta : list N) : Prop :=
+  (1024 <= length meta)%nat /\ live_rows_represent meta (rg_cons r) (rg_queue r).
+
+Lemma mod_multiple_low x k n :
+  k * n <> 0 -> (x mod (k * n)) mod n = x mod n.
+Proof.
+  intro H. pose proof (N.div_mod x (k * n) H) as E.
+  replace x with (x mod (k * n) + (k * (x / (k * n))) * n) at 2 by nia.
+  now rewrite N.Div0.mod_add.
+Qed.
+
+Lemma scan_occupancy_exact produced consumed :
+  consumed < INDEX_SPAN -> scan_occupancy produced consumed = ring_occupancy produced consumed.
+Proof.
+  intro H. unfold scan_occupancy, ring_occupancy, INDEX_SPAN in *.
+  change 255 with (N.ones 8). rewrite !N.land_ones. change (N.ones 8) with 255.
+  change (2^32) with (16777216 * 256). change (2^8) with 256.
+  rewrite mod_multiple_low by discriminate.
+  replace (produced + 16777216 * 256 - consumed)
+    with (produced + 256 - consumed + 16777215 * 256) by lia.
+  rewrite N.Div0.mod_add.
+  assert (Hraw : ((produced + 256 - consumed) mod 256 <=? 255) = true).
+  { apply N.leb_le. pose proof (N.mod_lt (produced + 256 - consumed) 256 ltac:(discriminate)). lia. }
+  now rewrite Hraw.
+Qed.
+
+Lemma scan_meta_offset_exact consumed i :
+  scan_meta_offset consumed i = ((consumed + i) mod CAPACITY) * 16.
+Proof.
+  unfold scan_meta_offset, scan_slot_index, CAPACITY.
+  change 255 with (N.ones 8). change 63 with (N.ones 6). rewrite !N.land_ones.
+  change (2^32) with (16777216 * 256). change (2^8) with 256. change (2^6) with 64.
+  rewrite mod_multiple_low by discriminate.
+  change 256 with (4 * 64). rewrite mod_multiple_low by discriminate.
+  now rewrite (proj2 (N.ltb_lt _ _) (N.mod_lt (consumed + i) 64 ltac:(discriminate))).
+Qed.
+
+Lemma lor_shifted_byte low high shift :
+  low < 2^shift -> N.lor low (N.shiftl high shift) = low + high * 2^shift.
+Proof.
+  intro Hlow.
+  assert (Hbits : N.land low (N.shiftl high shift) = 0).
+  { apply N.bits_inj_0. intro bit. rewrite N.land_spec.
+    destruct (N.lt_ge_cases bit shift) as [Hlt | Hge].
+    - rewrite N.shiftl_spec_low by exact Hlt. now rewrite Bool.andb_false_r.
+    - replace low with (low mod 2^shift) by (apply N.mod_small; exact Hlow).
+      now rewrite N.mod_pow2_bits_high by exact Hge. }
+  rewrite <- N.lxor_lor by exact Hbits.
+  rewrite <- N.add_nocarry_lxor by exact Hbits.
+  now rewrite N.shiftl_mul_pow2.
+Qed.
+
+Lemma live_row_scan_exact meta consumed i item :
+  live_row_represents meta (consumed + i) item ->
+  let off := scan_meta_offset consumed i in
+  (off <=? 1008) = true /\ scan_state_live (scan_meta_byte meta (off + 12)) = true /\
+  scan_read_u32 meta off = it_id item.
+Proof.
+  rewrite scan_meta_offset_exact. unfold live_row_represents.
+  set (off := ((consumed + i) mod CAPACITY) * 16).
+  intros [Hcode [H0 [H1 [H2 [H3 Hid]]]]]. split.
+  - apply N.leb_le. unfold off, CAPACITY. pose proof (N.mod_lt (consumed + i) 64 ltac:(discriminate)). lia.
+  - split.
+    + unfold scan_state_live. remember (scan_meta_byte meta (off + 12)) as code.
+      assert (code = 1 \/ code = 2 \/ code = 3 \/ code = 4 \/ code = 5) by lia.
+      destruct H as [-> | [-> | [-> | [-> | ->]]]]; reflexivity.
+    + unfold scan_read_u32. rewrite N.lor_assoc.
+      rewrite (lor_shifted_byte _ _ 8) by exact H0.
+      rewrite (lor_shifted_byte _ _ 16) by (change (2^8) with 256; change (2^16) with 65536; lia).
+      rewrite (lor_shifted_byte _ _ 24) by
+        (change (2^8) with 256; change (2^16) with 65536; change (2^24) with 16777216; lia).
+      rewrite Hid. change (2^8) with 256. change (2^16) with 65536. change (2^24) with 16777216. lia.
+Qed.
+
+Lemma scan_live_id_steps_exact q consumed i meta request_id found :
+  live_rows_represent meta (consumed + i) q ->
+  scan_live_id_steps (length q) consumed i meta request_id found =
+  (found || has_live_id q request_id)%bool.
+Proof.
+  revert i found. induction q as [|item rest IH]; intros i found Hrows.
+  - cbn. now rewrite Bool.orb_false_r.
+  - destruct Hrows as [Hitem Hrest].
+    destruct (live_row_scan_exact _ _ _ _ Hitem) as [Hoff [Hstate Hid]].
+    cbn [length scan_live_id_steps has_live_id]. rewrite Hoff, Hstate, Hid, IH.
+    + destruct (it_id item =? request_id), found; reflexivity.
+    + now rewrite <- N.add_assoc in Hrest.
+Qed.
+
+Theorem represented_live_id_scan_exact r meta request_id :
+  ring_wf r -> live_id_metadata_represents r meta ->
+  represented_live_id_scan (rg_prod r) (rg_cons r) meta request_id =
+  has_live_id (rg_queue r) request_id.
+Proof.
+  intros [_ [Hcons [Hlength [Hcap _]]]] [_ Hrows].
+  unfold represented_live_id_scan. rewrite scan_occupancy_exact by exact Hcons.
+  rewrite (proj2 (N.ltb_ge _ _) Hcap), <- Hlength, Nat2N.id.
+  rewrite scan_live_id_steps_exact; [reflexivity | now rewrite N.add_0_r].
+Qed.
+
+Corollary represented_live_id_scan_membership r meta request_id :
+  ring_wf r -> live_id_metadata_represents r meta ->
+  (represented_live_id_scan (rg_prod r) (rg_cons r) meta request_id = true <->
+   In request_id (map it_id (rg_queue r))).
+Proof. intros Hwf Hrep. rewrite represented_live_id_scan_exact by assumption. apply has_live_id_spec. Qed.
+
+Example wrapped_live_id_scan_witness :
+  let row := fun b0 b1 b2 b3 state =>
+      [b0; b1; b2; b3] ++ repeat 0 8 ++ [state; 0; 0; 0] in
+  let meta := row 1 2 3 4 3 ++ row 9 0 0 0 2 ++ repeat 0 (61 * 16) ++ row 7 0 0 0 3 in
+  let r := mkRing 1 1 255 [mkItem 7 0 []; mkItem 0x04030201 0 []] in
+  ring_wf r /\ live_id_metadata_represents r meta /\
+  represented_live_id_scan 1 255 meta 7 = true /\
+  represented_live_id_scan 1 255 meta 0x04030201 = true /\
+  represented_live_id_scan 1 255 meta 9 = false.
+Proof.
+  vm_compute. repeat split; repeat constructor; simpl; intuition discriminate.
+Qed.
+
 Definition init_generation (r : RingState) (gen : N) : bool * RingState :=
   if (gen =? 0) || negb (ring_occupancy (rg_prod r) (rg_cons r) =? 0)
   then (false, r)
