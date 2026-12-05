@@ -95,4 +95,40 @@ Example core_fix_returns_counted_value_with_repeated_accumulator :
     (@embed_fold NatExactJoin trial_binders (fun _ => 0) 2 trial_base trial_step 2) = Some (RNat 22).
 Proof. reflexivity. Qed.
 
+Lemma erased_nat_slots_agree : forall D slots location subject,
+  @eval_ecidx D (map EVNat slots) (embed_index location subject) =
+  @eval_cidx D (map RNat slots) (embed_index location subject).
+Proof.
+  intros D slots location subject. induction subject as [x|n|l IHl r IHr].
+  - cbn [embed_index eval_ecidx eval_cidx]. rewrite !nth_error_map.
+    now destruct (nth_error slots (location x)).
+  - reflexivity.
+  - cbn [embed_index eval_ecidx eval_cidx]. now rewrite IHl, IHr.
+Qed.
+
+Theorem erased_fix_agrees_with_counted_fold :
+  forall D env slots binders location values allowance base step depth fuel,
+  @matches_index_locations D (map RNat slots) location values base ->
+  (forall name, In name (index_names step) -> name <> accumulator binders ->
+    name <> predecessor binders -> @value_matches_location D (map RNat slots) location values name) ->
+  @eval_ecterm D (S (S fuel)) (map EVNat slots)
+    (erase_cterm env (embed_fold binders location allowance base step depth)) =
+    Some (EVNat (fst (evaluate_fold binders values base step depth))).
+Proof.
+  intros D env slots binders location values allowance base step depth fuel base_ok step_ok.
+  cbn [embed_fold erase_cterm eval_ecterm eval_ecidx option_map].
+  rewrite erased_nat_slots_agree, (evaluate_embedded_index _ _ _ _ base base_ok).
+  unfold evaluate_fold. destruct (evaluate_index values base) as [initial base_reads].
+  induction depth as [|depth IH]; [reflexivity |].
+  cbn [evaluate_steps]. destruct (evaluate_steps binders values step depth initial) as [prev reads].
+  cbn in IH |- *. rewrite IH.
+  change (EVNat prev :: EVNat depth :: map EVNat slots) with
+    (map (@EVNat D) (prev :: depth :: slots)).
+  rewrite erased_nat_slots_agree.
+  cbn [map].
+  rewrite (evaluate_embedded_index _ _ _ _ step
+    (fold_step_preserves_locations _ _ binders _ _ step depth prev step_ok)).
+  now destruct (evaluate_index (step_values binders values depth prev) step).
+Qed.
+
 End GradedCoreCbvFold.
