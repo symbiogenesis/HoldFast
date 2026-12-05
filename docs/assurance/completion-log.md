@@ -2460,6 +2460,32 @@ admission, and all three deployed packet claims remain due.
 [Standalone packet package](https://github.com/symbiogenesis/VerifiedOS/blob/9c30a2ece6f7059cb644a480f4b1e72726713376/docs/implementation/retained-evidence/holdfast-packet-package-4ded1d7-20261204/manifest.json) ·
 [Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/9c30a2ece6f7059cb644a480f4b1e72726713376/docs/implementation/retained-evidence/holdfast-q35-4ded1d7-20261204/manifest.json)
 
+VerifiedOS independently replayed HoldFast `e7a3387` on 2026-12-04. The
+local audit checked all 49 members of the five retained manifests, including
+stored and decoded compressed members. The three active replay manifest
+digests match the VerifiedOS pin and all 752 source-closure paths match the
+committed HoldFast blobs. The 39-producer handoff matches `4ded1d7` on all 14
+packet ELFs, 34 call observations and three protected-entry cases. All 25
+handoff controls with recomputed digests refused. The source-core replay
+checks 52 zero-axiom theorems and 47 source refusals. It binds the read-only
+destination view at byte four, with the extent and bytes of the copied
+payload, and the absence of a view on all four error paths.
+[VerifiedOS pin](https://github.com/symbiogenesis/VerifiedOS/blob/3c83532f938b70cf1d3810307994b6254d0ec009/tools/holdfast-pin.json) ·
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/3c83532f938b70cf1d3810307994b6254d0ec009/docs/implementation/retained-evidence/holdfast-q25ba-e7a3387-20261204/manifest.json)
+
+The standalone packet package binds the protected-entry report and checks
+the guard and scalar profile at three placements. Its RX and composed ELF
+digests match `4ded1d7`. The Q35 handoff binds nine producer contracts and
+37 paired HoldFast input blobs. Its retained private replay has 1,079 closed
+declarations and 31 classified floating-point axioms. All 29 focused emitter
+and tag-outcome checks passed and both substitution controls refused. Hosted
+Q35o, Q35q, Q35n-ii, Q39 and Q43 verdicts, qualified Q35p and Q35b-ii machine
+inputs, installed M7.1 entry and exact-image admission remain due. The packet
+still needs deployed proofs of descriptor validity before metadata reads,
+the functional result and returned-view authority.
+[Standalone packet package](https://github.com/symbiogenesis/VerifiedOS/blob/2fb998e8bf3dd617ac68dd85125e079e59e007a6/docs/implementation/retained-evidence/holdfast-packet-package-e7a3387-20261204/manifest.json) ·
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/3c83532f938b70cf1d3810307994b6254d0ec009/docs/implementation/retained-evidence/holdfast-q35-e7a3387-20261204/manifest.json)
+
 The producer verifier rejects unexpected Q25ba and Q25bb deployed-claim keys
 and additional client entries. The manifest controls recompute the outer
 digest after adding claims, changing scrub or copy sites, or removing their
@@ -2992,6 +3018,17 @@ qualified per-case cycles, installed per-class storage peaks and exact-image
 admission remain due before adaptation.
 [Qualified standalone copy service](https://github.com/symbiogenesis/VerifiedOS/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/retained-evidence/m71d-qualified-copy-20261204/manifest.json) ·
 [Trial acceptance](workflow-contract.md#first-release-qualification-and-adoption)
+
+At `e7a3387`, the local audit matched all 16 copy-service manifest members
+and the six client inputs at both pinned HoldFast revisions. The independent
+replay reproduces the nine frozen preparation outputs and matches `4ded1d7`
+on all 16 development ELFs and normalized Sail traces and all five
+native-to-target exits. Both fixed placements retain 5,436 service RX bytes
+and eight public ABI offsets. The purecap adapter footprint replay catches
+all five compiled fault controls. Authenticated installed wiring, qualified
+per-case cycles, installed per-class storage peaks and exact-image admission
+remain due.
+[VerifiedOS copy-service replay](https://github.com/symbiogenesis/VerifiedOS/blob/3c83532f938b70cf1d3810307994b6254d0ec009/docs/implementation/retained-evidence/holdfast-q25bb-pin-e7a3387-20261204/manifest.json)
 
 The frozen native baseline at `498127d6` also replays locally with the bound
 prepared header and GCC 15.2. The target ABI declarations pass strict C17
@@ -7384,6 +7421,12 @@ At `4ded1d7`, both Stage 0 manifest members, the bound packet handoff and
 four committed HoldFast inputs match their digests. The Stage 0 report is
 byte-identical to the report at `9e354ed`.
 [Stage 0 replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/9c30a2ece6f7059cb644a480f4b1e72726713376/docs/implementation/retained-evidence/holdfast-native-ir-4ded1d7-20261204/manifest.json)
+
+At `e7a3387`, both Stage 0 manifest members, the bound packet handoff, four
+HoldFast source inputs and three VerifiedOS target inputs match their
+digests. The Stage 0 report matches `4ded1d7` byte for byte. A checked IR
+interpretation and the qualified Q35p and Q35b machine inputs remain due.
+[Stage 0 replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/2fb998e8bf3dd617ac68dd85125e079e59e007a6/docs/implementation/retained-evidence/holdfast-native-ir-e7a3387-20261204/manifest.json)
 
 <a id="q25gd-qualify-operation-receipt-origins-in-retained-lowering-inspection"></a>
 
