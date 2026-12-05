@@ -768,6 +768,45 @@ class _CoreLowerer:
             return second, first
         return first, second
 
+    def _closed_pattern_key(self, ty: IRTy, pattern: Node) -> bool:
+        """Identify one of the two values represented by a graded Boolean or enum."""
+        if pattern["kind"] == "group_pattern":
+            return self._closed_pattern_key(ty, cast("Node", pattern["pattern"]))
+        if isinstance(ty, IRBool) and pattern["kind"] == "bool_pattern":
+            return cast("bool", pattern["value"])
+        if isinstance(ty, IRSum) and pattern["kind"] == "constructor_pattern":
+            spec = self.union_specs.get(ty.nominal_name or "")
+            if spec is not None and not any(fields for _, fields in spec.ctors) and not pattern["arguments"]:
+                name = _name(pattern["name"])
+                for index, (constructor, _) in enumerate(spec.ctors):
+                    if constructor == name:
+                        return index == 0
+        raise self.protocol.error("unsupported", "graded closed patterns require a Boolean literal or a two-tag enum constructor", pattern)
+
+    def _graded_match_cases(self, ty: IRTy, node: Node) -> list[Node]:
+        cases = cast("list[Node]", node["cases"])
+        for case in cases:
+            if case.get("guard") is not None:
+                raise self.protocol.error("unsupported", "guarded matches are outside graded replay", case)
+        if not any(cast("Node", case["pattern"])["kind"] == "or_pattern" for case in cases):
+            return cases
+        # [Closed alternatives](../../docs/language/surface-grammar.md#concise-syntax-refinements)
+        # share a branch only when each constituent is independently reachable.
+        seen: set[bool] = set()
+        expanded: list[Node] = []
+        for case in cases:
+            pattern = cast("Node", case["pattern"])
+            alternatives = cast("list[Node]", pattern["patterns"]) if pattern["kind"] == "or_pattern" else [pattern]
+            for alternative in alternatives:
+                while alternative["kind"] == "group_pattern":
+                    alternative = cast("Node", alternative["pattern"])
+                key = self._closed_pattern_key(ty, alternative)
+                if key in seen:
+                    raise self.protocol.error("grade", "unreachable graded pattern alternative", alternative)
+                seen.add(key)
+                expanded.append({**case, "pattern": alternative})
+        return expanded
+
     def _ensure_inductive(self, iname: str) -> _InductiveSpec:
         if iname in self.inductive_specs:
             return self.inductive_specs[iname]
@@ -874,7 +913,7 @@ class _CoreLowerer:
             uid, _, scrut_ty = env[_name(scrut_node)]
             if not isinstance(scrut_ty, IRSum):
                 raise self.protocol.error("grade", "sum index case expects a sum type", scrut_node)
-            cases = cast("list[Node]", node["cases"])
+            cases = self._graded_match_cases(scrut_ty, node)
             if len(cases) != 2:
                 raise self.protocol.error("grade", "sum index case expects 2 branches", node)
             l_case, r_case = self._ordered_sum_cases(scrut_ty, cases)
@@ -1066,6 +1105,27 @@ class _CoreLowerer:
             return IRNatVal(IRIdxLit(_nat_val(node)))
         if kind == "bool":
             return IRBoolVal(cast("bool", node["value"]))
+        if kind == "unary" and _name(node["operator"]) == "!":
+            operand = self._lower_expr(cast("Node", node["value"]), env, gvars)
+            return IRIf(operand, IRBoolVal(False), IRBoolVal(True))
+        if kind == "is":
+            operand = self._lower_expr(cast("Node", node["value"]), env, gvars)
+            analyzer = _IRAnalyzer(self.domain)
+            analyzer.env_types.update((uid, ty) for uid, _, ty in env.values())
+            ty, _, _ = analyzer.infer(operand)
+            pattern = cast("Node", node["pattern"])
+            negated = pattern["kind"] == "not_pattern"
+            inner = cast("Node", pattern["pattern"]) if negated else pattern
+            first = self._closed_pattern_key(ty, inner)
+            on_first, on_second = IRBoolVal(first), IRBoolVal(not first)
+            if isinstance(ty, IRBool):
+                test: IRTerm = IRIf(operand, on_first, on_second)
+            else:
+                span = tuple(_span(inner))
+                test = IRMatchSum(self._fresh_uid(), self._fresh_uid(), "_", "_", span, span,
+                                  _gone(self.domain), _gzero(self.domain), self._fresh_uid(), IRBool(),
+                                  operand, on_first, on_second, tuple(_span(node)))
+            return IRIf(test, IRBoolVal(False), IRBoolVal(True)) if negated else test
         if kind == "type_expression":
             return IRTypeVal(self._lower_type(cast("Node", node["type"]), env, gvars))
         if kind == "name":
@@ -1679,7 +1739,7 @@ class _CoreLowerer:
             an.env_types[uid] = ty
         scrut_ty, _, _ = an.infer(scrut_term)
         motive_node = cast("Node | None", node.get("motive"))
-        cases = cast("list[Node]", node["cases"])
+        cases = self._graded_match_cases(scrut_ty, node)
         muid = self._fresh_uid()
         mot_var = _name(motive_node["name"]) if motive_node is not None else f"_whole_{muid}"
         kappa_g = _gzero(self.domain)
@@ -1736,9 +1796,11 @@ class _CoreLowerer:
                 # [motive specialization](../../docs/extensions/graded-foundation.md#dependent-data-and-elimination).
                 motive_ty = an._spec_sum_subj(IRVar(muid), motive_ty, scrut_term.uid)
             l_env = dict(env)
-            l_env[xname] = (xuid, "val", scrut_ty.lhs)
             r_env = dict(env)
-            r_env[yname] = (yuid, "val", scrut_ty.rhs)
+            if xpat["kind"] == "binding_pattern":
+                l_env[xname] = (xuid, "val", scrut_ty.lhs)
+            if ypat["kind"] == "binding_pattern":
+                r_env[yname] = (yuid, "val", scrut_ty.rhs)
             l_expected = (an._spec_sum_subj(IRInl(scrut_ty.rhs, IRVar(xuid)), motive_ty, muid)
                           if motive_ty is not None else None)
             lb = self._lower_expr(cast("Node", lcase["value"]), l_env, gvars, expected_ty=l_expected)
