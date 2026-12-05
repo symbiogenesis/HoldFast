@@ -61,6 +61,16 @@ owned directly by a public declaration. Trust expansion on an unchanged
 public declaration remains visible when the same comparison adds or changes
 other public declarations.
 
+The ledger also compares the foreign, environmental and project assumptions
+declared in locked package inputs. It records each assumption's kind, name,
+provenance, owning package, dependency path and declaration scope. A new
+premise, a change of provenance or a broader scope counts as expanded trust,
+even when the frozen caller replays against both releases. Narrowing a
+package-wide premise to a declaration preserves its prior coverage there.
+Selectors resolve against declarations in the owning package. An unresolved
+selector or malformed assumption input refuses the comparison.
+[Assurance policy](../extensions/assurance-profiles.md)
+
 Prove [prior caller obligations](#what-a-caller-can-prove-from-the-public-contract) at the claimed endpoint. Discharge new premises from prior
 assumptions with checked evidence or leave them open. Apply [API evolution rules](../language/first-release.md#public-api-evolution) to intentional
 changes. Independent review checks for weaker behavior even when compatibility checks pass.
