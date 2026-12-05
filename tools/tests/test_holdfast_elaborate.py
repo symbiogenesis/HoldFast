@@ -7084,7 +7084,7 @@ def _private_helper_effect_inference() -> None:
 
     def confined_call(fixture: _Fixture) -> Node:
         start = fixture.offset
-        fixture.write("effects (")
+        fixture.write("effect (")
         allowed = _variable("none")(fixture)
         fixture.write(") ")
         body = _block_stmts(_return_stmt(_call("Recur", _variable("k"))))(fixture)
@@ -7102,7 +7102,7 @@ def _private_helper_effect_inference() -> None:
         if authored:
             _refuses(f, "type", "recursive call requires 'Source'")
         else:
-            _refuses(f, "unsupported", "recursive call inside an effects block needs explicit effects")
+            _refuses(f, "unsupported", "recursive call inside an effect block needs explicit effects")
 
     for allowed in (True, False):
         f = _Fixture("PrivateKnownCall")

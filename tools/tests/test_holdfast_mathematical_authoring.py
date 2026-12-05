@@ -169,8 +169,8 @@ def _effect_layout() -> None:
          b"        writes(longOutputBufferName, anotherLongOutputBufferName),\n        !RawIO\n{\n    return ();\n}"),
         (b"public Nat Peek(Nat n) ~> reads(n), // retains ordering\n !RawIO => n;",
          b"public Nat Peek(Nat n)\n    ~> reads(n), // retains ordering\n        !RawIO\n=> n;"),
-        (b"effects Quiet = Read; public Nat F() { effects (!RawIO) { return 0; } }",
-         b"effects Quiet = Read;\n\npublic Nat F()\n{\n    effects (!RawIO)\n    {\n        return 0;\n    }\n}"),
+        (b"effect Quiet = Read; public Nat F() { effect (!RawIO) { return 0; } }",
+         b"effect Quiet = Read;\n\npublic Nat F()\n{\n    effect (!RawIO)\n    {\n        return 0;\n    }\n}"),
     )
     with parser.cached_build(ROOT) as compiled:
         for declaration, layout in cases:

@@ -446,7 +446,7 @@ public Unit Restored(ref Handle h) ~> writes(h) { Reset(ref h); return; }
             (b"Scoped(Nat x) ~> calls(Raw)", b"Scoped(Nat x) ~> none", "invokes 'Raw'"),
             (b"~> reads(h), calls(Raw)", b"~> calls(Forward), reads(h), !calls(Raw)", "forbidden"),
             (b"Scoped(Nat x) ~> calls(Raw)", b"Scoped(Nat x) ~> calls(Cleanup), !calls(Raw)", "forbidden"),
-            (b"return x; }", b"effects (!calls(Raw)) { return x; } }", "forbidden"),
+            (b"return x; }", b"effect (!calls(Raw)) { return x; } }", "forbidden"),
             (b"Restored(ref Handle h) ~> writes(h)", b"Restored(ref Handle h) ~> reads(h)", "mutates parameter 'h'"),
         ):
             with raises(HoldFastError) as rejected:
