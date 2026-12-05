@@ -4934,56 +4934,8 @@ class _StatementsMixin:
         else:
             base = self.expression(base_node, environment)
         self._check_value_copy(base_node, base.type)
-        base_type = self.whnf(base.type)
-        head, type_args = self.spine(base_type)
-        if head.kind != "const" or not isinstance(head.value, str) or head.value not in self.records_by_type:
-            raise self.fail("type", "record update 'with { ... }' requires a record value", base_node)
-        record_info = self.records_by_type[head.value]
-        field_index_by_name = {rf.name: idx for idx, rf in enumerate(record_info.fields)}
-        updates = self.nodes(node["updates"])
-        update_by_index: dict[int, Node] = {}
-        last_index = -1
-        last_name = ""
-        for update_node in updates:
-            self.node(update_node, "field_update")
-            fname = self.name(update_node["name"])
-            if fname not in field_index_by_name:
-                raise self.fail("name", f"record '{record_info.name}' has no field '{fname}'", update_node)
-            fidx = field_index_by_name[fname]
-            if fidx in update_by_index:
-                raise self.fail("name", f"duplicate field '{fname}' in record update", update_node)
-            if fidx < last_index:
-                raise self.fail(
-                    "name",
-                    f"record update fields must appear in declaration order; '{fname}' cannot follow '{last_name}'",
-                    update_node,
-                )
-            update_by_index[fidx] = update_node
-            last_index = fidx
-            last_name = fname
-        if not record_info.fields:
-            raise self.fail("type", f"record '{record_info.name}' has no fields to update", node)
-        final_fields: list[_Term] = []
-        for idx, rf in enumerate(record_info.fields):
-            ftype = self._instantiate_record_type(record_info, type_args, rf.type)
-            for j in range(idx):
-                ftype = self.substitute(ftype, cast("int", record_info.fields[j].var.value), final_fields[j])
-            if idx in update_by_index:
-                u_node = update_by_index[idx]
-                final_fields.append(self.check(self.node(u_node["value"]), ftype, environment))
-            else:
-                old_ftype = self._instantiate_record_field_type(record_info, type_args, idx, base.term)
-                if not self._try_unify(old_ftype, ftype):
-                    raise self.fail(
-                        "type",
-                        f"record update changes an index that field '{rf.name}' depends on; update '{rf.name}' as well",
-                        node,
-                    )
-                final_fields.append(_apps(_constant(rf.proj_const), *type_args, base.term))
-        result_term = _apps(_constant(record_info.ctor_const), *type_args, *final_fields)
-        result_type = _apps(_constant(record_info.type_const), *type_args)
-        if expected is not None:
-            self.unify(result_type, expected)
+        updates = [(tuple(self.name(update["name"]).split(".")), update)
+                   for update in self.nodes(node["updates"])]
         base_unwrapped = self._unwrap_group(base_node)
         if (
             base_unwrapped["kind"] == "unary"
@@ -4998,8 +4950,87 @@ class _StatementsMixin:
             if base_name is not None and base_name == assign_target
             else set()
         )
+        result = self._update_record_fields(
+            base, updates, environment, node, base_node, exclude_clauses=excluded,
+            nested=any(len(path) > 1 for path, _ in updates),
+        )
+        if expected is not None:
+            self.unify(result.type, expected)
+        return result
+
+    def _update_record_fields(
+        self: _Elaborator,
+        base: _Binding,
+        updates: list[tuple[tuple[str, ...], Node]],
+        environment: dict[str, _Binding],
+        node: Node,
+        base_node: Node,
+        *,
+        nested: bool,
+        exclude_clauses: set[str] | None = None,
+    ) -> _Binding:
+        self.tick()
+        base_type = self.whnf(base.type)
+        head, type_args = self.spine(base_type)
+        if head.kind != "const" or not isinstance(head.value, str) or head.value not in self.records_by_type:
+            raise self.fail("type", "record update 'with { ... }' requires a record value", base_node)
+        record_info = self.records_by_type[head.value]
+        if nested and (record_info.is_distinct or self._is_non_copyable_type(base_type)):
+            raise self.fail("type", "nested record updates require copyable records", base_node)
+        field_index_by_name = {rf.name: idx for idx, rf in enumerate(record_info.fields)}
+        update_by_index: dict[int, list[tuple[tuple[str, ...], Node]]] = {}
+        last_index = -1
+        last_name = ""
+        for path, update_node in updates:
+            self.node(update_node, "field_update")
+            fname, *tail = path
+            if fname not in field_index_by_name:
+                raise self.fail("name", f"record '{record_info.name}' has no field '{fname}'", update_node)
+            fidx = field_index_by_name[fname]
+            previous = update_by_index.get(fidx, [])
+            if previous and (not tail or not previous[0][0]):
+                detail = "overlapping" if tail or previous[0][0] else "duplicate"
+                raise self.fail("name", f"{detail} field '{fname}' in record update", update_node)
+            if fidx < last_index:
+                raise self.fail(
+                    "name",
+                    f"record update fields must appear in declaration order; '{fname}' cannot follow '{last_name}'",
+                    update_node,
+                )
+            update_by_index.setdefault(fidx, []).append((tuple(tail), update_node))
+            last_index = fidx
+            last_name = fname
+        if not record_info.fields:
+            raise self.fail("type", f"record '{record_info.name}' has no fields to update", node)
+        final_fields: list[_Term] = []
+        for idx, rf in enumerate(record_info.fields):
+            ftype = self._instantiate_record_type(record_info, type_args, rf.type)
+            for j in range(idx):
+                ftype = self.substitute(ftype, cast("int", record_info.fields[j].var.value), final_fields[j])
+            entries = update_by_index.get(idx, [])
+            if entries and not entries[0][0]:
+                final_fields.append(self.check(self.node(entries[0][1]["value"]), ftype, environment))
+                continue
+            old_ftype = self._instantiate_record_field_type(record_info, type_args, idx, base.term)
+            if not self._try_unify(old_ftype, ftype):
+                raise self.fail(
+                    "type",
+                    f"record update changes an index that field '{rf.name}' depends on; update '{rf.name}' as well",
+                    node,
+                )
+            old_field = _apps(_constant(rf.proj_const), *type_args, base.term)
+            if not entries:
+                final_fields.append(old_field)
+                continue
+            updated = self._update_record_fields(
+                _Binding(old_field, old_ftype), entries, environment, node, entries[0][1], nested=True,
+            )
+            self.unify(updated.type, ftype)
+            final_fields.append(updated.term)
+        result_term = _apps(_constant(record_info.ctor_const), *type_args, *final_fields)
+        result_type = _apps(_constant(record_info.type_const), *type_args)
         self._check_record_invariants(
-            record_info, type_args, result_term, environment, node, exclude_clauses=excluded
+            record_info, type_args, result_term, environment, node, exclude_clauses=exclude_clauses
         )
         return _Binding(result_term, result_type)
 
