@@ -8,8 +8,9 @@ JSON syntax for separate resolution, typing and elaboration.
 
 ## Bounded increment
 
-Entries parse complete files, leaving duplicate declarations and `true + 1`
-for semantic checks. Unsupported keywords, invalid UTF-8, incomplete input
+Both parser entry points consume a complete file. Parsing can succeed for
+duplicate declarations or `true + 1`. The compiler checks names and types
+after parsing. Unsupported keywords, invalid UTF-8, incomplete input
 and resource exhaustion yield located refusals. Surface expression generics
 use a bounded token-only probe.
 [Angle-argument rule](../language/surface-grammar.md#bindings-match-arms-and-generic-calls)
@@ -59,14 +60,15 @@ outdated, or damaged entry is rebuilt. The receipt records only `built` syntax
 tooling; a cache hit supplies no qualification or kernel verdict.
 Editing parser qualification fixtures alone reuses the executable generation.
 
-Builders wait up to 120 seconds for the cache lock. Publish completed
-generations with an atomic pointer, preserving the previous pointer on failure.
+Builders wait up to 120 seconds for the cache lock. A successful build
+atomically updates the pointer to the current generation. A failed build
+leaves the previous pointer in place.
 Independent OS-lock leases let CLI readers share immutable generations and
 keep a running playground's parser available after a grammar edit.
 
-Keep the current generation and leased older generations. Reclaim obsolete,
-unused or interrupted entries on lookup or lease release. Reader crashes
-release OS locks for cleanup. Explicit `holdfast-parser build` and qualification
+The cache keeps the current generation and any older generation still in use.
+It reclaims unused older generations and interrupted entries on lookup or lease
+release. A reader crash releases its OS lock. Explicit `holdfast-parser build` and qualification
 build fresh outside the cache and retain their evidence.
 
 ## Generated syntax campaigns
