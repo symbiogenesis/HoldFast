@@ -337,13 +337,14 @@ public Result<ValidatedPacket<'dst>, ValidationError> PrepareAndValidatePacket<r
     ensures ((result is Ok(_)) && dst.Length >= 8 && pkt.Length >= 4 && usize.From(pkt[1]) <= 4
         && 4 + usize.From(pkt[1]) <= dst.Length) ==>
         result == Ok(ValidatedPacket(usize.From(pkt[1]), in dst.Slice(4, usize.From(pkt[1])).ReadOnly()))
-    ensures (forall (usize i) =>
-        if ((result is Ok(ValidatedPacket(copied, _))) && copied <= 4
-            && i >= 4 && i < 4 + copied && i < dst.Length && i < pkt.Length) dst[i] == pkt[i] else true)
-    ensures (forall (usize i) =>
-        if ((result is Ok(ValidatedPacket(copied, _))) && copied <= 4
-            && i >= 4 + copied && i >= 4 && i < 8 && i < dst.Length) dst[i] == 0x00 else true)
-    ensures (forall (usize i) => (i >= 8 && i < dst.Length && i < old(dst.Length)) ==> dst[i] == old(dst)[i])
+    ensures (forall (usize i) when result is Ok(ValidatedPacket(copied, _)) && copied <= 4
+        && i >= 4 && i < 4 + copied && i < dst.Length && i < pkt.Length
+        => dst[i] == pkt[i])
+    ensures (forall (usize i) when result is Ok(ValidatedPacket(copied, _)) && copied <= 4
+        && i >= 4 + copied && i >= 4 && i < 8 && i < dst.Length
+        => dst[i] == 0x00)
+    ensures (forall (usize i) when i >= 8 && i < dst.Length && i < old(dst.Length)
+        => dst[i] == old(dst)[i])
     ensures PacketOutcome(result) == SpecPacketOutcome(in old(dst), in pkt)
 {
     if (dst.Length < 8 || pkt.Length < 4 || !dst.Disjoint(pkt))

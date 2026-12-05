@@ -1625,7 +1625,7 @@ def _freeze_obligations(root: Path) -> tuple[list[dict[str, object]], list[dict[
         {
             "obligation_id": "first_slice.quantified_frame_forall",
             "source_path": FIRST_SLICE_HF.as_posix(),
-            "source_line": _locate_line(first_text, "ensures (forall (usize i) =>", str(FIRST_SLICE_HF)),
+            "source_line": _locate_line(first_text, "ensures (forall (usize i) when i >= 8", str(FIRST_SLICE_HF)),
             "source_sha256": first_sha,
             "out_of_fragment_reason": "quantified_universal_span_invariant",
             "status": "out_of_fragment",
