@@ -297,15 +297,26 @@ def qualify(root: Path, engine: Path, textmate: Path, oniguruma: Path, node: Pat
             before, after = stage / "before.hf", stage / "after.hf"
             before.write_bytes(data)
             after.write_bytes(updated)
-            incremental_result = _tree_sitter_parse(engine, grammar, before, [f"{first} {len(needle.encode())} {replacement}"])
+            edit = f"{first} {len(needle.encode())} {replacement}"
+            incremental_result = _tree_sitter_parse(engine, grammar, before, [edit])
             fresh_result = _tree_sitter_parse(engine, grammar, after)
             expected_error = cast("bool", item["error"])
             _check_canonical_syntax(compiled, updated.decode(), expected_error)
             if (_parse_tree_text(incremental_result) != _parse_tree_text(fresh_result)
                     or _has_recovery_markers(fresh_result) != expected_error):
                 raise ValueError(f"incremental/fresh tree or expected recovery differs: {name}")
-            incremental.append({"name": name, "fresh_agrees": True, "error": expected_error,
-                                "tree_sha256": hashlib.sha256(_parse_tree_text(fresh_result).encode()).hexdigest()})
+            observation: dict[str, object] = {"name": name, "fresh_agrees": True, "error": expected_error,
+                                              "tree_sha256": hashlib.sha256(_parse_tree_text(fresh_result).encode()).hexdigest()}
+            if item.get("restore"):
+                _check_canonical_syntax(compiled, source, False)
+                repair = f"{first} {len(replacement.encode())} {needle}"
+                repaired = _tree_sitter_parse(engine, grammar, before, [edit, repair])
+                original = _tree_sitter_parse(engine, grammar, before)
+                if (_has_recovery_markers(repaired) or _has_recovery_markers(original)
+                        or _parse_tree_text(repaired) != _parse_tree_text(original)):
+                    raise ValueError(f"repair failed to restore the complete original tree: {name}")
+                observation["restored_tree_sha256"] = hashlib.sha256(_parse_tree_text(original).encode()).hexdigest()
+            incremental.append(observation)
         tm_fixtures = stage / "textmate-fixtures.json"
         tm_fixtures.write_text(json.dumps(fixtures["positive"] + fixtures["negative"] + fixtures["editor_recovery"] + tm_shared), encoding="utf-8")
         tm_result = _run_consumer([str(node), str(assets / "textmate/qualify.mjs"),

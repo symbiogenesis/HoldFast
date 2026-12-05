@@ -62,6 +62,13 @@ nested comments, raw delimiters, escaped characters, dependent generic syntax,
 Unicode, nested interpolation braces and lifetime apostrophes. Edit fixtures compare
 complete incremental and fresh Tree-sitter trees, including byte ranges, for
 valid changes, incomplete comments/generics/raw strings and repairs.
+Nine [concise syntax fixtures](../language/surface-grammar.md#concise-syntax-refinements)
+each remove a required token. Menhir refuses the incomplete source and
+Tree-sitter exposes a recovery node. Reversing the edit on the same incremental
+tree restores the full tree and ranges of a fresh parse. The mathematical
+formatter also refuses each incomplete edit, preserves its bytes on disk, and
+formats the repaired source to a stable layout with the authored spelling.
+[Formatter cases](../../tools/tests/test_holdfast_mathematical_authoring.py)
 
 Resource bounds are 65,536 UTF-8 source bytes, two seconds per Tree-sitter parse,
 60 seconds per consumer process and 100 milliseconds per TextMate line. Scanner
