@@ -30,6 +30,8 @@ _SYNC_CORE_PROOFS = (
     "kinded_authority_separation",
     "effect_composition_sound",
     "loan_restoration_all_exits",
+    "return_without_restoration_duty",
+    "transferred_loan_caller_close",
     "write_frame_and_invalidation",
     "value_substitution_preserves_phase_and_typing",
     "cmd_judg_sound",
@@ -90,8 +92,9 @@ def _emitted_programs_rocq_replay() -> None:
     )
     returned_view = CoreProgram(
         name="ReturnedSharedView",
-        initial_store={3: 88},
-        initial_init={3: "Init"},
+        initial_store={3: 88, 4: 11, 5: 77},
+        initial_init={3: "Init", 4: "Init", 5: "Init"},
+        initial_owners={3: "OwnerOwned", 4: "OwnerOwned", 5: "OwnerSuspended"},
         held_auths=("AuthMemoryLoan", "AuthEffect"),
         required_init_locs=(3,),
         expected_exit="ExitReturnedLoan",
@@ -100,7 +103,7 @@ def _emitted_programs_rocq_replay() -> None:
                 label="local_scratch",
                 kind="acquire_loan",
                 loan_id=2,
-                parent=3,
+                parent=4,
                 shared=False,
                 local=True,
                 duty_id=88,
@@ -132,7 +135,8 @@ def _emitted_programs_rocq_replay() -> None:
         f"all_exit_restore failed: {v2.errors}",
     )
     ensure(
-        v3.accepted and v3.active_loans == (3,) and not v3.remaining_duties and v3.final_owners[3] == "OwnerSuspended",
+        v3.accepted and v3.active_loans == (3,) and v3.remaining_duties == (89,)
+        and v3.final_owners == {3: "OwnerSuspended", 4: "OwnerOwned", 5: "OwnerSuspended"},
         f"returned_view failed: {v3.errors}",
     )
     ensure(v1.emitted_gallina != v2.emitted_gallina, "distinct programs must compile distinctly")
@@ -140,6 +144,35 @@ def _emitted_programs_rocq_replay() -> None:
 
     verified_units = checker.verify_in_rocq([v1, v2, v3])
     ensure(len(verified_units) == 4, f"expected sync_core + 3 compiled units, got {verified_units}")
+
+
+def _returned_view_controls() -> None:
+    checker = CoreSoundnessChecker()
+    program = packet_validator_core_programs()["success_returned_view"]
+    view, ret = program.steps[-2:]
+    sibling = replace(view, label="temporary_shared", loan_id=8, local=True, duty_id=80)
+    shared = replace(program, steps=(view, sibling, ret), required_init_locs=(1, 2))
+    accepted = checker.verify_program(shared)
+    ensure(
+        accepted.accepted and accepted.remaining_duties == (view.duty_id,)
+        and accepted.active_loans == (view.loan_id,) and accepted.final_owners[1] == "OwnerSuspended",
+        f"shared sibling cleanup lost the returned view or its duty: {accepted}",
+    )
+    checker.verify_in_rocq([accepted])
+
+    close = CoreStep(label="end_shared", kind="close_loan", loan_id=view.loan_id)
+    write = CoreStep(label="early_parent_use", kind="write", loc=1, value=7)
+    for steps, reason in (
+        ((replace(ret, skip_cleanup=True),), "requires an active shared escaping loan"),
+        ((view, replace(sibling, duty_id=view.duty_id), ret), "duplicate active restoration duty"),
+        ((view, replace(sibling, shared=False), ret), "unavailable parent owner"),
+        ((view, write, ret), "without exclusive access"),
+        ((view, close, ret), "requires an active shared escaping loan"),
+        ((view, close, replace(sibling, loan_id=view.loan_id), ret), "requires an active shared escaping loan"),
+    ):
+        verdict = checker.verify_program(replace(shared, steps=steps))
+        ensure(not verdict.accepted and any(reason in error for error in verdict.errors),
+               f"returned-loan neighbor missed {reason}: {verdict}")
 
 
 def _inline_proof_only_init_refusal() -> None:
@@ -446,6 +479,7 @@ def cases() -> list[Case]:
         Case("Rocq SyncCore proofs under minimal CIC and rocqchk", _rocq_sync_core_proofs, lane="toolchain"),
         Case("compiled SyncCore Gallina replay in Rocq and rocqchk", _emitted_programs_rocq_replay, lane="toolchain"),
         Case("packet-validator-sync-core-exits-and-negatives", _packet_validator_sync_core_exits, lane="toolchain"),
+        Case("returned shared duty transfer and refusal neighbors", _returned_view_controls, lane="toolchain"),
         Case("packet model exit observation refusals", _packet_validator_sync_core_observation_refusals, lane="toolchain"),
         Case("packet validator model observations and refusal checks", _packet_validator_sync_core_checks_without_rocq),
         Case("inline proof-only initializer refusal and proof erasure", _inline_proof_only_init_refusal),

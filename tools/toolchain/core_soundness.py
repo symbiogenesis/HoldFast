@@ -244,7 +244,6 @@ class CoreSoundnessChecker:
             if program.initial_owners is not None
             else dict.fromkeys(sorted(set(store) | set(init_map)), cast("OwnerMode", "OwnerOwned"))
         )
-        initial_delta = _render_delta(init_map, owners, (), ())
         loans: list[_LoanState] = []
         duties: list[int] = []
         current_facts: dict[int, int] = dict(store)
@@ -262,28 +261,17 @@ class CoreSoundnessChecker:
         error_code: int | None = None
         exited = False
         compiled_units: list[tuple[str, str, str, ExitKind, str, str]] = []
-        returned_loan_for_emit: _LoanState | None = None
+        returnable_ids: set[int] = set()
 
-        def close_local_loans_and_duties(kind: ExitKind, ret_loan_id: int | None) -> None:
-            nonlocal loans, duties, returned_loan_for_emit
-            remaining: list[_LoanState] = []
+        def close_local_loans_and_duties() -> None:
+            nonlocal loans
             for ln in loans:
-                if not ln.active:
-                    continue
-                if ln.local:
-                    if ln.duty_id not in duties:
-                        errors.append(f"missing linear restoration duty {ln.duty_id} for local loan {ln.loan_id}")
-                    else:
-                        duties.remove(ln.duty_id)
-                elif kind == "ExitReturnedLoan" and ln.shared and (ret_loan_id is None or ln.loan_id == ret_loan_id):
-                    returned_loan_for_emit = ln
-                    remaining.append(ln)
-            loans = remaining
-            for parent_loc, mode in list(owners.items()):
-                if mode == "OwnerSuspended" and not any(
-                    ln.active and ln.parent == parent_loc for ln in loans
-                ):
-                    owners[parent_loc] = "OwnerOwned"
+                if ln.duty_id not in duties:
+                    errors.append(f"missing linear restoration duty {ln.duty_id} for local loan {ln.loan_id}")
+                else:
+                    duties.remove(ln.duty_id)
+                owners[ln.parent] = "OwnerOwned"
+            loans = []
 
         def run_steps(steps: tuple[CoreStep, ...]) -> None:
             nonlocal exit_kind, error_code, exited, loans, duties
@@ -300,9 +288,7 @@ class CoreSoundnessChecker:
                     continue
 
                 if step.kind == "inline_proof":
-                    # [Inline proofs](../../docs/language/core-design.md#inline-proofs-and-runtime-state)
-                    # preserve the last emitted state. The return materializes its staged view.
-                    d_term = compiled_units[-1][2] if compiled_units else initial_delta
+                    d_term = _render_delta(init_map, owners, loans, duties)
                     tac = "apply SyncCore.CJ_InlineProof; cbn; split; reflexivity."
                     compiled_units.append((
                         f"(SyncCore.CInlineProof {step.proof_id} {_render_bool(step.post_ok)})",
@@ -355,9 +341,10 @@ class CoreSoundnessChecker:
                             f"{step.label}: missing AuthEffect authority for write to location {step.loc}"
                         )
                         continue
-                    if owners.get(step.loc, "OwnerOwned") == "OwnerSuspended":
+                    if owners.get(step.loc) != "OwnerOwned":
                         errors.append(
-                            f"{step.label}: cannot write location {step.loc} while parent owner is suspended"
+                            f"{step.label}: cannot write location {step.loc} without exclusive access "
+                            f"(parent is {owners.get(step.loc, 'absent').removeprefix('Owner').lower()})"
                         )
                         continue
                     if step.loc not in decl_writes:
@@ -367,7 +354,6 @@ class CoreSoundnessChecker:
                         continue
                     store[step.loc] = step.value
                     init_map[step.loc] = "Init"
-                    owners.setdefault(step.loc, "OwnerOwned")
                     current_facts[step.loc] = step.value
                     actual_writes.append(step.loc)
                     d_term = _render_delta(init_map, owners, loans, duties)
@@ -375,6 +361,7 @@ class CoreSoundnessChecker:
                         "apply SyncCore.CJ_Write; "
                         "[(exact (proj1 (SyncCore.can_discharge_reflect SyncCore.AuthMemoryLoan (SyncCore.gam_auths prog_gam)) eq_refl)) "
                         "| (exact (proj1 (SyncCore.can_discharge_reflect SyncCore.AuthEffect (SyncCore.gam_auths prog_gam)) eq_refl)) "
+                        "| reflexivity "
                         "| cbn; split; reflexivity]."
                     )
                     compiled_units.append((
@@ -478,34 +465,37 @@ class CoreSoundnessChecker:
                     if any(ln.active and ln.loan_id == step.loan_id for ln in loans):
                         errors.append(f"{step.label}: duplicate active loan id {step.loan_id}")
                         continue
-                    if step.local:
-                        ln = _LoanState(step.loan_id, step.parent, step.shared, True, True, step.duty_id)
-                        loans.insert(0, ln)
-                        duties.insert(0, step.duty_id)
-                        owners[step.parent] = "OwnerSuspended"
-                        ln_term = (
-                            f"(SyncCore.mkLoan {ln.loan_id} {ln.parent} {_render_bool(ln.shared)} "
-                            f"true true {ln.duty_id})"
-                        )
-                        d_term = _render_delta(init_map, owners, loans, duties)
-                        compiled_units.append((
-                            f"(SyncCore.CAcquireLoan {ln_term})",
-                            "SyncCore.eff_empty",
-                            d_term,
-                            "ExitNormal",
-                            "apply SyncCore.CJ_AcquireLoan; cbn; split; reflexivity.",
-                            "SyncCore.TyUnit",
-                        ))
-                    else:
-                        if not step.shared:
-                            errors.append(
-                                f"{step.label}: non-local escaping loan {step.loan_id} must be shared"
-                            )
-                            continue
-                        # Escaping shared view is materialized at ExitReturnedLoan via CReturnLoan.
-                        ln = _LoanState(step.loan_id, step.parent, True, False, True, step.duty_id)
-                        loans.insert(0, ln)
-                        owners[step.parent] = "OwnerSuspended"
+                    if step.duty_id in duties:
+                        errors.append(f"{step.label}: duplicate active restoration duty {step.duty_id}")
+                        continue
+                    if not step.local and not step.shared:
+                        errors.append(f"{step.label}: non-local escaping loan {step.loan_id} must be shared")
+                        continue
+                    siblings = [ln for ln in loans if ln.parent == step.parent]
+                    may_share = step.shared and bool(siblings) and all(ln.shared for ln in siblings)
+                    if not (owners.get(step.parent) == "OwnerOwned"
+                            or (owners.get(step.parent) == "OwnerSuspended" and may_share)):
+                        errors.append(f"{step.label}: unavailable parent owner {step.parent} for loan {step.loan_id}")
+                        continue
+                    if not step.local:
+                        returnable_ids.add(step.loan_id)
+                    ln = _LoanState(step.loan_id, step.parent, step.shared, True, True, step.duty_id)
+                    loans.insert(0, ln)
+                    duties.insert(0, step.duty_id)
+                    owners[step.parent] = "OwnerSuspended"
+                    ln_term = (
+                        f"(SyncCore.mkLoan {ln.loan_id} {ln.parent} {_render_bool(ln.shared)} "
+                        f"true true {ln.duty_id})"
+                    )
+                    d_term = _render_delta(init_map, owners, loans, duties)
+                    compiled_units.append((
+                        f"(SyncCore.CAcquireLoan {ln_term})",
+                        "SyncCore.eff_empty",
+                        d_term,
+                        "ExitNormal",
+                        "apply SyncCore.CJ_AcquireLoan; [reflexivity | cbn; split; reflexivity].",
+                        "SyncCore.TyUnit",
+                    ))
                     continue
 
                 if step.kind == "close_loan":
@@ -517,6 +507,7 @@ class CoreSoundnessChecker:
                         errors.append(f"{step.label}: cannot close unknown or inactive loan {step.loan_id}")
                         continue
                     closed = loans.pop(found_idx)
+                    returnable_ids.discard(closed.loan_id)
                     if closed.duty_id not in duties:
                         errors.append(
                             f"{step.label}: restoration duty {closed.duty_id} already consumed or missing"
@@ -550,7 +541,7 @@ class CoreSoundnessChecker:
                         errors.append(
                             f"{step.label}: leaked local loan(s) {active_local} / duties {duties} on {step.exit_kind}"
                         )
-                    continue
+                        continue
 
                 if step.exit_kind == "ExitReturnedLoan":
                     target_ret = next(
@@ -558,7 +549,7 @@ class CoreSoundnessChecker:
                             ln
                             for ln in loans
                             if ln.active
-                            and not ln.local
+                            and ln.loan_id in returnable_ids
                             and ln.shared
                             and (step.returned_loan_id is None or ln.loan_id == step.returned_loan_id)
                         ),
@@ -567,21 +558,19 @@ class CoreSoundnessChecker:
                     if target_ret is None:
                         errors.append(f"{step.label}: ExitReturnedLoan requires an active shared escaping loan")
                         continue
-                    # Remove target_ret so CReturnLoan inserts it once, closes local loans and keeps the parent OwnerSuspended.
-                    loans = [ln for ln in loans if ln.loan_id != target_ret.loan_id]
-                    close_local_loans_and_duties("ExitReturnedLoan", target_ret.loan_id)
-                    loans = [target_ret, *loans]
+                    loans.remove(target_ret)
+                    duties.remove(target_ret.duty_id)
+                    close_local_loans_and_duties()
+                    loans = [replace(target_ret, local=False)]
+                    duties.insert(0, target_ret.duty_id)
                     owners[target_ret.parent] = "OwnerSuspended"
-                    ln_term = (
-                        f"(SyncCore.mkLoan {target_ret.loan_id} {target_ret.parent} true false true {target_ret.duty_id})"
-                    )
                     d_term = _render_delta(init_map, owners, loans, duties)
                     tac = (
                         f"apply SyncCore.CJ_ReturnLoan with (d' := {d_term}); "
-                        f"[reflexivity | reflexivity | reflexivity | reflexivity | cbn; split; reflexivity]."
+                        "[reflexivity | cbn; split; reflexivity]."
                     )
                     compiled_units.append((
-                        f"(SyncCore.CReturnLoan {ln_term})",
+                        f"(SyncCore.CReturnLoan {target_ret.loan_id})",
                         "SyncCore.eff_empty",
                         d_term,
                         "ExitReturnedLoan",
@@ -589,7 +578,7 @@ class CoreSoundnessChecker:
                         f"(SyncCore.TyView {target_ret.parent})",
                     ))
                 elif step.exit_kind in ("ExitResultErr", "ExitBreak", "ExitContinue"):
-                    close_local_loans_and_duties(step.exit_kind, None)
+                    close_local_loans_and_duties()
                     d_term = _render_delta(init_map, owners, loans, duties)
                     if step.exit_kind == "ExitResultErr":
                         error_code = step.exit_code
@@ -1263,7 +1252,7 @@ def qualify_packet_core(*, replay_rocq: bool = True) -> dict[str, object]:
                 or verdict.error_code != code or verdict.final_store != {1: dst_byte, 2: 0x56, 3: 1 if code is None else code}
                 or verdict.final_owners != {1: owner, 2: "OwnerOwned", 3: "OwnerOwned"}
                 or verdict.active_loans != ((2,) if code is None else ())
-                or verdict.final_init.get(3) != "Init" or verdict.remaining_duties):
+                or verdict.final_init.get(3) != "Init" or verdict.remaining_duties != ((20,) if code is None else ())):
             raise ValueError(f"packet core case {case} does not establish the expected exit observations")
 
     erasure_ok, message = checker.check_proof_erasure_equivalence(
