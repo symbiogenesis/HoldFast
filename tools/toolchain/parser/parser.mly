@@ -877,7 +877,7 @@ s_assignment:
 | MINUS_ASSIGN { name $startpos $endpos "-=" } | STAR_ASSIGN { name $startpos $endpos "*=" }
 | SLASH_ASSIGN { name $startpos $endpos "/=" } | MOD_ASSIGN { name $startpos $endpos "%=" }
 s_match_arm_head:
-  pattern=s_arm_pattern guard=option(s_match_guard) FATARROW { pattern, guard }
+  pattern=s_arm_pattern guard=option(s_expression_guard) FATARROW { pattern, guard }
 s_arm_pattern:
   first=s_pattern rest=list(s_alternative_pattern)
     { match rest with
@@ -904,7 +904,7 @@ s_match_expression_case:
       make "expression_case" $startpos $endpos
         ([("pattern", pattern.syntax); ("value", value.syntax)] @ optional_field "guard" guard)
         (pattern :: value :: children guard) }
-s_match_guard:
+s_expression_guard:
   WHEN value=s_contract_expression { value }
 /* Sharing the header avoids competing empty case-list reductions while sharing
    scrutinee/motive parsing across empty, statement, and expression matches. */
@@ -979,8 +979,12 @@ s_statement_expression:
     { make "type_expression" $startpos $endpos [("type", value.syntax)] [value] }
 | signature=s_function_type body=s_arrow_body
     { make "typed_lambda" $startpos $endpos [("signature", signature.syntax); ("body", body.syntax)] [signature; body] }
-| quantifier=s_quantifier_kind s_parameter_open parameters=comma_nonempty_list(s_parameter) RPAREN FATARROW value=s_expression
-    { make "quantifier" $startpos $endpos [("quantifier", String quantifier); ("parameters", array parameters); ("value", value.syntax)] (value :: parameters) }
+| quantifier=s_quantifier_kind s_parameter_open parameters=comma_nonempty_list(s_parameter) RPAREN
+  guard=option(s_expression_guard) FATARROW value=s_expression
+    { make "quantifier" $startpos $endpos
+        ([("quantifier", String quantifier); ("parameters", array parameters); ("value", value.syntax)]
+         @ optional_field "guard" guard)
+        (value :: parameters @ children guard) }
 | LAMBDA_OPEN parameters=comma_list(s_lambda_parameter) RPAREN body=s_arrow_body
     { make "lambda" $startpos $endpos [("parameters", array parameters); ("body", body.syntax)] (body :: parameters) }
 | parameter_name=s_value_identifier body=s_arrow_body
