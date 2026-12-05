@@ -142,6 +142,8 @@ carry no completed hours.
 | Q25gr | I | 8 | 4–12 | n/a | n/a |
 | Q25gs | I | 6 | 4–8 | n/a | n/a |
 | Q25gt | I | 6 | 4–8 | n/a | n/a |
+| Q25gu | I | 6 | 4–8 | n/a | n/a |
+| Q25gv | I | 6 | 4–8 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -7716,3 +7718,34 @@ including C11 execution at `-O0` and `-O2`. Release representation and
 target qualification remain under Q25aw.
 [Text contract](../language/first-release.md#bytes-and-text) ·
 [Interpolation controls](../../tools/tests/test_holdfast_sync_lowering.py)
+
+<a id="q25gu-qualify-emitted-function-headers-in-retained-lowering-inspection"></a>
+
+## Q25gu · Qualify emitted function headers in retained lowering inspection
+
+Landed on 2026-12-04. This part of Q25dt carries 6 h (4–8), actual n/a.
+Q25dt retains 20 h (12–28).
+
+The offline reader checks that each runtime function's prototype, definition
+header and closing brace occur in emitted C code. Controls rebind the C and
+snapshot digests after hiding these lines in block comments or a continued
+line comment. Verification and queries refuse. All eleven focused WSL cases
+passed. Target-image inspection and wider producers remain under Q25dt.
+[Inspection contract](../tooling/tooling-protocols.md#retained-lowering-snapshots) ·
+[Offline controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+
+<a id="q25gv-qualify-trust-expansion-under-unrelated-public-contract-changes"></a>
+
+## Q25gv · Qualify trust expansion under unrelated public contract changes
+
+Landed on 2026-12-04. This part of Q25eg carries 6 h (4–8), actual n/a.
+Q25eg retains 40 h (20–60).
+
+The package comparison binds new solver assumptions to the declaration that
+owns them. Adding an unrelated export leaves trust expansion visible for the
+unchanged declaration. Changing the affected declaration itself still reports
+the new assumption and its dependency path. Both cases replay the frozen caller
+with Rocq and `rocqchk`. All nine focused WSL cases passed. Exact-image
+comparison remains under Q25eg.
+[Package comparison contract](workflow-contract.md#reviewing-a-public-contract-change) ·
+[Package evidence controls](../../tools/tests/test_holdfast_package_evidence.py)
