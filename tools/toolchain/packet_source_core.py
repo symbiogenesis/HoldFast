@@ -1121,10 +1121,10 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
     ]
 
     pkg = cast("Mapping[str, object]", core_report["source_package"])
-    src_digest_nat = int(cast("str", pkg["source_sha256"])[:8], 16)
-    syn_digest_nat = int(cast("str", pkg["syntax_sha256"])[:8], 16)
-    elab_digest_nat = int(cast("str", pkg["elaboration_sha256"])[:8], 16)
-    c_digest_nat = int(cast("str", pkg["lowered_c_sha256"])[:8], 16)
+    source_digest = int(cast("str", pkg["source_sha256"]), 16)
+    syntax_digest = int(cast("str", pkg["syntax_sha256"]), 16)
+    elaboration_digest = int(cast("str", pkg["elaboration_sha256"]), 16)
+    lowered_c_digest = int(cast("str", pkg["lowered_c_sha256"]), 16)
     framing = cast("dict[str, int]", core_report["framing_program"])
     framing_spans = [
         cast("list[int]", site["span"]) for site in cast("list[JsonObject]", core_report["framing_sites"])
@@ -1153,10 +1153,10 @@ Open Scope nat_scope.
 
 Module PacketAuthoredBinding.
 
-Definition extracted_source_sha256_tag : nat := {src_digest_nat}.
-Definition extracted_syntax_sha256_tag : nat := {syn_digest_nat}.
-Definition extracted_elaboration_sha256_tag : nat := {elab_digest_nat}.
-Definition extracted_lowered_c_sha256_tag : nat := {c_digest_nat}.
+Definition extracted_source_sha256 : N := {source_digest}%N.
+Definition extracted_syntax_sha256 : N := {syntax_digest}%N.
+Definition extracted_elaboration_sha256 : N := {elaboration_digest}%N.
+Definition extracted_lowered_c_sha256 : N := {lowered_c_digest}%N.
 
 Definition extracted_framing : AuthoredFraming :=
   mkAuthoredFraming {framing['destination_minimum']} {framing['packet_minimum']}.
