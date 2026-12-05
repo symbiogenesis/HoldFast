@@ -61,8 +61,8 @@ a permitted discard, or a distinct name to bind the whole.
 | Constant | `const T Name = expression;` at module or local scope, evaluated during compilation ([required-static constants](surface-grammar.md#required-static-constants)) | P |
 | Function | Type-first `T Name(T1 a, T2 b) { ... }` or `=> expression;` | P |
 | Constant-compatible function and static parameter | `const T Name(...)`; `T Name(const U config, V value)` | P |
-| Mathematical definition | `definition T Name(...) => expression;`, with no runtime representation implied | M |
-| Theorem and lemma | `theorem Name(...) ensures P proof { ... }`; `lemma` likewise | M |
+| Mathematical definition | `definition T Name(...) => expression;`, with no runtime representation implied; a pure block of immutable bindings ending in `return expression;` is equivalent | M |
+| Theorem and lemma | `theorem Name(...) ensures P proof { ... }`; `lemma` likewise. For a single postcondition, `proof by e;` supplies its justification. | M |
 | Record | `record Name(T1 Field1, ...)` with optional `invariant` clauses and a member body (`record Name { ... }` without primary parameters) | M (primary params/props/methods) |
 | Distinct wrapper | `distinct Name = T` with optional generics, `invariant` clauses, `Name(val)` construction/destructuring, `.Value`, and properties/methods; zero-wrapper runtime representation | M |
 | Union | `union Name { Case1(T x); Case2; }`; nullary cases omit `()` in declarations, patterns, and expressions | M |
@@ -269,8 +269,10 @@ all naturals. Closed evaluation remains subject to elaborator resource limits.
 | Member call `x.Method(a)` | Supplies the declaration's receiver loan; other arguments repeat their modes | M |
 | Conditional `if (c) a else b` | Mandatory `else`; the same join as a two-arm match | M |
 | Match expression | `match (e) { Pattern [when cond] => value, ... }`, exhaustive, optional final comma; `== expr` pins an outer value and `Pattern as name` binds whole plus parts | M |
+| Negated pattern test `e is not P` | Complement of a nonbinding pattern test; introduces no bindings | M |
+| Alternative pattern `P or Q` | Nonbinding alternatives in one unguarded match arm over a copyable scrutinee; each alternative retains its own coverage and resource checks | M |
 | Pattern test `e is P` | A successful pattern (including `Pattern as name`) binds its variables in later `&&` operands, the `then` branch of an `if` guard and the consequent of `==>`. [Pattern test scope](surface-grammar.md#pattern-test-scope) | M |
-| Record update `move base with { F = v }` | Declaration-order update; linear or affine records require `move` | M |
+| Record update `move base with { F = v }` | Declaration-order update; linear or affine records require `move`. A copyable record can use nonoverlapping nested field paths, as in `base with { F.G = v }` | M (copyable nested paths; direct fields) |
 | Pipeline `e \|> f($, y)` | Evaluates the LHS once by value and binds `$` across the RHS (supporting calls, labeled args, expressions, `move $`, and `in $`; linear values allow at most one `move $`) | M |
 | Formatting `builder.Write($"n={n}")` | The mathematical builder model returns an updated `TextBuilder` observed through `.Fits`, `.Written` and `.WrittenBytes`. A failed append preserves the bytes present before the call. The represented buffer API returns `Result<usize, CapacityError>`. | M (builder model), D (represented result) |
 
@@ -313,7 +315,9 @@ A range loop supplies bounds, a representable increment and a decreasing
 measure. Author only its functional invariant. Each exit closes the iteration's
 loans. [Loans and control flow](core-design.md#loans-and-control-flow)
 
-A `using` resource and its loans must stay in scope through the enclosing
+A scoped `using (let h = init) { ... }` is equivalent to a nested block
+starting with `using let h = init;` (M). The resource is not visible outside
+that block. A `using` resource and its loans must stay in scope through the enclosing
 block. Mathematical elaboration rejects `break` and `continue` across that
 boundary. Nested cleanup runs in reverse declaration order before exit.
 
@@ -365,7 +369,7 @@ public Nat CountTo(Nat limit)
 | `in T x` / `in place` | Shared-read loan | M |
 | `ref T x` / `ref place` | Initialized exclusive loan | M |
 | `out T x` / `out place` | Initialization loan: no read before initialization, initialized on every normal return | M |
-| `out var x` | Declares a fresh mutable output local in a standalone `Unit` call. Its type comes from the `out` parameter and its scope begins after the call | M (checked callee output) |
+| `out var x`, `out let x` | Declares a fresh output local in a standalone `Unit` call. Its type comes from the `out` parameter and its scope begins after the call; `let` prevents subsequent rebinding | M (checked callee output) |
 | Receiver `this`, `ref this.Payload`, `in this.Payload` | The receiver and a receiver loan limited to a named [fixed-field view](loan-analysis.md#two-phase-receiver-trial) | M (fixed fields) |
 | Named view `view Payload = Left, Right;` | A record's selected fixed-field footprint available for a receiver loan | M |
 | Named view `view Tail = slots[length], length grows;` | A part of a record a signature can lend separately | S |
@@ -408,6 +412,7 @@ public Result<PacketView<'input>, ParseError> ParsePrefix(in Span<byte> input)
 | --- | --- | --- |
 | `requires P` | Entry condition the caller proves | M |
 | `ensures P` | Exit condition; `result` names the returned value and `old(e)` evaluates `e` at entry | M |
+| `ensures unchanged(x, y)` | Conjunction of exit-to-entry equalities, `x == old(x) && y == old(y)`; not a no-write or effect guarantee | M |
 | `where T : ISized, IOrdered` | Interface implementations required for the generic type parameter `T` | M |
 | `restores P` | Predicate over the lender that holds when a returned loan ends. `final(x)` is the value the loan leaves behind. [Restoration contracts](../assurance/verification-strategy.md#flow-sensitive-loans-and-restoration-contracts) | S (authored clause), D |
 | `invariant Name: P` | Named record or loop invariant conjunct | M |
@@ -474,9 +479,14 @@ public record Buffer<ghost Nat capacity>
 | Construct | Meaning | Status |
 | --- | --- | --- |
 | `proof { ... }` | Proof block whose steps elaborate to checked obligations and erase from runtime code | M |
+| `proof by e;` | Single-postcondition theorem or lemma proof, equivalent to asserting the sole postcondition with justification `e` | M |
+| `assert exists (T x) => P(x) by witness(e);` | Explicit existential introduction; check the witness type and prove the instantiated proposition `P(e)` | M (single binder) |
 | `assert P;`, `assert P by e;`, `assert P by (h1, h2, ...);`, `assert P by { ... }` | Intermediate fact, optionally justified by a lemma call, a multi-fact tuple of justifications, or a nested proof block | M |
 | `forall (T x) => P`, `exists (T x) => P` | Quantified propositions. Parenthesize a quantifier at the root of an ordinary contract clause. Theorem and lemma clauses accept it without parentheses. | M |
 | Named hole `?name` | Each occurrence reports its available expected type or proposition and local context. An open goal blocks the build. [Mathematical diagnostics](../tooling/elaboration-prototype.md#named-goals) | M |
+
+See [concise syntax refinements](surface-grammar.md#concise-syntax-refinements)
+for the exact elaboration and restrictions on these shorter forms.
 
 Checking tries conversion, resource rules, linear arithmetic, domain lemmas,
 then explicit proof. Timeouts and unsupported formulas leave open goals.

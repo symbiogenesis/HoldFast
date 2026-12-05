@@ -7869,3 +7869,30 @@ with Rocq and `rocqchk`. All nine focused WSL cases passed. Exact-image
 comparison remains under Q25eg.
 [Package comparison contract](workflow-contract.md#reviewing-a-public-contract-change) ·
 [Package evidence controls](../../tools/tests/test_holdfast_package_evidence.py)
+
+<a id="q25gw-qualify-concise-syntax-refinements-on-their-semantic-consumers"></a>
+
+## Q25gw · Qualify concise syntax refinements on their semantic consumers
+
+Partial evidence on 2026-12-04. The [concise surface forms](../language/surface-grammar.md#concise-syntax-refinements)
+preserve the existing proof and resource rules. Located parser nodes retain
+the authored syntax. Prototype checking compares the shorter and explicit
+forms without adding unchecked proof premises. Pattern alternatives initially
+cover unguarded nonbinding patterns over eligible copyable scrutinees;
+nested updates initially cover copyable records and preserve field order
+and invariants.
+
+Focused guest checks exercised immutable output locals, nonbinding pattern
+tests and alternatives, scoped using cleanup on normal and early exits,
+nested record reconstruction and C11 execution, contextual literal inference,
+unchanged-value postconditions, mathematical blocks, short proofs and
+explicit witnesses. The proof and contract controls replay the emitted
+terms through Rocq and refuse invalid witnesses and unavailable snapshots.
+Full production and client correspondence remain under [Q25gw](../../PLAN.md#q25gw).
+
+[Output and elaboration controls](../../tools/tests/test_holdfast_elaborate.py) ·
+[Synchronous lowering controls](../../tools/tests/test_holdfast_sync_lowering.py) ·
+[Cleanup controls](../../tools/tests/test_holdfast_zena_concepts.py) ·
+[Nested updates](../../tools/tests/test_holdfast_nested_updates.py) ·
+[Unchanged contracts](../../tools/tests/test_holdfast_unchanged.py) ·
+[Proof forms](../../tools/tests/test_holdfast_proof_syntax.py)

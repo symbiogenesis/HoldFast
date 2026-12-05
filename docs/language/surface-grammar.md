@@ -702,7 +702,8 @@ schema-1 `type` field is null when omitted. An annotation must match the
 initializer. The formatter preserves the authored form.
 
 Match arms use `Pattern [when EXPR] => ...` with commas as separators.
-Mathematical definition bodies use `definition ... => EXPR;`. Initializers,
+Mathematical definition bodies use `definition ... => EXPR;` or the pure
+block form described in [concise syntax refinements](#concise-syntax-refinements). Initializers,
 constants, type aliases, associated-type aliases, and grade-domain equations
 use `=`.
 
@@ -830,6 +831,138 @@ neighbors for conditional expressions, labeled patterns, updates, guards,
 and properties, along with missing binders and loop delimiters. Represented
 inference and iterator qualification require cases through their actual
 semantic consumers. [Native qualification](#native-qualification)
+
+### Concise syntax refinements
+
+These forms shorten existing constructs rather than adding authority, proof
+rules or runtime primitives. Their checking and tooling coverage is recorded
+in the [language reference](reference.md). A consumer that does not support a
+form must refuse it, not approximate its meaning.
+
+**Negated and alternative patterns.** `value is not None` means
+`!(value is None)`. An alternative pattern, such as `None or Invalid`,
+uses a single match arm for either case. The initial forms admit only
+nonbinding patterns, including wildcards whose discard is independently
+legal. Negation binds no names, evaluates the subject once, and does not
+discard or move it. An alternative uses the same scrutinee and tests
+alternatives in source order; coverage, reachability, discards, loans,
+grades and branch obligations must be valid for every alternative
+individually. Initially alternative arms require a copyable scrutinee
+and omit guards; the scrutinee cannot carry a pending result-verdict
+obligation. A shared arm is not a permission to join distinct resources
+or to duplicate the subject. Binding patterns (including `as` binders)
+inside either form are refused.
+[Pattern test scope](#pattern-test-scope) ·
+[Resource joins](core-design.md#dependency-and-joins)
+
+**Immutable output locals.** `InitBounds(10, out let low, out let high);`
+has the initialization and freshness rules of `out var`. The standalone
+call must return `Unit`; its callee must initialize each output on every
+normal return. No output name is visible during argument evaluation.
+After a successful call, the new names enter scope together and are
+immutable bindings. This does not relax the ordinary loan or ownership
+rules (including writes through an exclusive loan).
+[Loan modes](reference.md#loans-and-parameter-modes)
+
+**Unchanged-value contracts.** As the complete predicate of an `ensures` clause,
+`unchanged(dst.Base, dst.Length)` abbreviates
+`(dst.Base == old(dst.Base) && dst.Length == old(dst.Length))`.
+The name is contextual in this position; elsewhere it remains an ordinary
+identifier. Parenthesize an ordinary call to a callable named
+`unchanged` to distinguish it from the clause shorthand. The nonempty
+argument list uses the authored order. Every argument must
+be an admissible pure value expression of the same equality-capable type
+at entry and exit, and individually support the existing `old` checks.
+An exit-only variable, including `result`, cannot make its entry snapshot
+well formed. This syntax states equality of observed values only. Temporary
+writes that restore the value still count as writes; no footprint,
+restoration, no-write, access or authority promise is inferred.
+[Contract and effect rules](reference.md#contracts)
+
+**Pure definition blocks.** A mathematical definition may use a block of
+immutable local bindings followed by exactly one final value return:
+
+```hf
+definition Nat Calculate(Nat x)
+{
+    let doubled = x + x;
+    let adjusted = doubled + 1;
+    return adjusted * adjusted;
+}
+```
+
+This elaborates as
+`let doubled = x + x in let adjusted = doubled + 1 in adjusted * adjusted`
+with the existing annotation, scope, dependency, grade, purity and
+termination checks. It is not an imperative function body: assignment,
+`var`, control-flow statements, cleanup, effects and early returns are not
+admitted. The expression-body form remains available.
+[Expression-local bindings](#expression-local-bindings)
+
+**Concise proofs.** A sole theorem or lemma postcondition can be discharged
+with its ordinary checked justification:
+
+```hf
+lemma AddZero(Nat n)
+    ensures n + 0 == n
+    proof by AddZeroRight(n);
+```
+
+The proof means `proof { assert n + 0 == n by AddZeroRight(n); }`.
+Multiple postconditions keep the explicit proof block. The ordinary
+premises, termination, proof checking, obligations and replay remain
+unchanged. A proof assertion of an existential can directly supply a
+witness, for example `assert exists (Nat n) => n + 1 == 2 by witness(1);`.
+For a single existential binder this checks the witness against the
+binder's type and discharges the body with capture-avoiding substitution
+of that witness; a wrong witness, unresolved proof or unsupported goal
+cannot become an assumption. The witness name is contextual in a direct
+`by witness(e)` justification
+(including a short declaration proof). Elsewhere it is an ordinary identifier;
+parenthesize an ordinary call to distinguish it from witness introduction.
+[Proof mode](reference.md#proof-mode)
+
+**Nested record updates.** `table with { First.Count = count }` updates
+the selected field of a copyable record without repeating its receiver.
+Resolve every segment as a declared instance field of a copyable record;
+non-copyable records along the updated paths, computed properties and
+duplicate or overlapping ancestor/descendant paths are refused. Evaluate
+the receiver once and each initializer once, in recursive declaration
+order. Paths must be authored in that order, which shares common prefixes
+without reading or evaluating a receiver again. Construct the completed
+nested records with all existing field-type, dependent-index and invariant
+checks. This is a value update, not mutation or a new form of loan.
+[Record update syntax](#ergonomic-authoring-and-bounded-collection-iteration)
+
+**Scoped using blocks.** `using (let h = Open()?) { Work(in h); }`
+is equivalent to `{ using let h = Open()?; Work(in h); }`.
+The existing initializer, lexical scope, cleanup and effect rules apply;
+an initializer that propagates failure does not establish a cleanup
+obligation. On success the resource is disposed at the end of this block,
+including supported early exits, in reverse establishment order with
+nested resources. The shorter spelling does not admit any exit that
+the ordinary using declaration would reject.
+[Disposal rules](reference.md#statements-and-control-flow)
+
+**Contextual literals.** Prefer `buffer[0]`, `value == 42` or
+`0..buffer.Length` when their checked context uniquely determines the
+representation. Keep explicit widths for unresolved or deliberately
+represented values. This uses existing inference, not new default widths,
+numeric conversions or relaxed bounds.
+[Contextual inference](first-release.md#contextual-inference)
+
+The schema-2 parser retains the authored forms: `not_pattern` contains a
+pattern; `or_pattern` contains alternatives; `out_variable` has an
+`immutable: true` field for `out let`; `using_block` contains its binding
+and body; dotted field-update names retain the full path span. A contextual
+`unchanged` node contains its values; a block definition retains its block;
+`proof_by` and `witness` contain the authored justification value.
+Lowering these forms does not rewrite the authenticated source envelope.
+
+The parser qualification must retain exact authored tokens and source spans.
+Semantic consumers compare each shorter form with its existing equivalent,
+including invalid neighbors, and prove the same obligations. Formatting
+preserves authored spellings rather than rewriting either direction.
 
 ### Required-static constants
 
