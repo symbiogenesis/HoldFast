@@ -1944,6 +1944,14 @@ class _ProofsMixin:
             return self.check(by_node, goal, environment)
         goal_whnf = self.whnf(goal)
         unwrapped_by = self._unwrap_group(by_node)
+        if unwrapped_by["kind"] == "witness":
+            if goal_whnf.kind != "ex":
+                raise self.fail("type", "'witness' requires an existential proposition", by_node)
+            domain, predicate = goal_whnf.args
+            witness = self.check(self.node(unwrapped_by["value"]), domain, environment)
+            instance = self.substitute(predicate.args[1], cast("int", predicate.value), witness)
+            proof = self._prove_proposition(instance, environment, facts, assert_node)
+            return _term("ex_intro", domain, predicate, witness, proof)
         if goal_whnf.kind != "ex" and unwrapped_by["kind"] == "tuple":
             tuple_nodes = self.nodes(unwrapped_by["values"])
             if not tuple_nodes:

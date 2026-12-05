@@ -118,6 +118,7 @@ _FIELDS: dict[str, set[str]] = {
     "lifetime": {"name"},
     "propagate": {"value"},
     "assert": {"value", "by"}, "proof": {"body"},
+    "proof_by": {"value"}, "witness": {"value"},
     "hole": {"name"},
 }
 for _fields in _FIELDS.values():
@@ -160,6 +161,7 @@ _FIXED_ENVELOPES: dict[str, tuple[bytes | str, ...]] = {
     "using": (b"using", "binding", b";"),
     "using_block": (b"using", b"(", "binding", b")", "body"),
     "pin_pattern": (b"==", "value"),
+    "proof_by": (b"by", "value", b";"),
 }
 
 _PATTERN_KINDS = {
@@ -348,6 +350,15 @@ class _SurfaceSyntaxDecoder:
             raise self.error("protocol", "generic telescope must be a child list", node)
         return self._list(node, span, cursor, values, b"<", b">") if values else cursor
 
+    def _check_by_justification(self, raw: object, owner: Node) -> None:
+        if not isinstance(raw, dict) or raw.get("kind") != "call":
+            return
+        callee = raw.get("callee")
+        if isinstance(callee, dict) and callee.get("kind") == "name":
+            name = callee.get("name")
+            if isinstance(name, dict) and name.get("text") == "witness":
+                raise self.error("protocol", "direct witness justification requires a witness node", owner)
+
     def _ordinary_envelope(self, node: Node, span: tuple[int, int]) -> None:
         kind = cast("str", node["kind"])
         cursor = span[0]
@@ -385,6 +396,17 @@ class _SurfaceSyntaxDecoder:
                         )
                 if not seen_ensures:
                     raise self.error("protocol", "theorem requires at least one ensures clause", node)
+                body = node["body"]
+                if body is not None:
+                    if not isinstance(body, dict) or body.get("kind") not in {"block", "proof_by"}:
+                        raise self.error("protocol", "theorem requires a block or proof-by body", node)
+                    if body["kind"] == "proof_by":
+                        if sum(item.get("role") == "ensures" for item in contracts) != 1:
+                            raise self.error("protocol", "proof by requires exactly one ensures clause", node)
+                        justification = body.get("value")
+                        if not isinstance(justification, dict) or justification.get("kind") == "block":
+                            raise self.error("protocol", "proof by requires an expression or explicit witness", body)
+                        self._check_by_justification(justification, body)
             elif kind in {"record", "distinct"} and contracts:
                 allowed = ("contract", "effects") if kind == "record" else ("contract",)
                 if not isinstance(contracts, list) or any(
@@ -467,6 +489,8 @@ class _SurfaceSyntaxDecoder:
                 cursor = self._token(node, cursor, b"{")
                 self._sequence_envelope(node, span, "entries", cursor, b"}")
                 return
+            elif kind == "definition" and isinstance(value := node["value"], dict) and value.get("kind") == "block":
+                cursor = self._child(node, span, cursor, value)
             elif kind in {"alias", "definition", "property"}:
                 cursor = self._token(node, cursor, b"=" if kind == "alias" else b"=>")
                 cursor = self._child(node, span, cursor, node["type"] if kind == "alias" else node["value"])
@@ -768,12 +792,16 @@ class _SurfaceSyntaxDecoder:
             cursor = self._token(node, cursor, b"assert")
             cursor = self._child(node, span, cursor, node["value"])
             if node["by"] is not None:
+                self._check_by_justification(node["by"], node)
                 cursor = self._token(node, cursor, b"by")
                 cursor = self._child(node, span, cursor, node["by"])
                 if not isinstance(node["by"], dict) or node["by"].get("kind") != "block":
                     cursor = self._token(node, cursor, b";")
             else:
                 cursor = self._token(node, cursor, b";")
+        elif kind == "witness":
+            cursor = self._token(node, cursor, b"witness")
+            cursor = self._list(node, span, cursor, [node["value"]])
         elif kind == "proof":
             if not isinstance(node["body"], dict) or node["body"].get("kind") != "block":
                 raise self.error("protocol", "proof statement requires a block body", node)
@@ -1230,7 +1258,10 @@ class _SurfaceSyntaxDecoder:
         if self.source[cursor:cursor + len(closing)] != closing or cursor + len(closing) != span[1]:
             raise self.error("protocol", f"{role} leave trailing source tokens uncovered", node)
 
-    def visit(self, raw: object, parent: tuple[int, int], depth: int = 0, *, allow_unchanged: bool = False) -> None:
+    def visit(
+        self, raw: object, parent: tuple[int, int], depth: int = 0,
+        role: tuple[str, str] | None = None, *, allow_unchanged: bool = False,
+    ) -> None:
         if depth > MAX_DEPTH or self.remaining <= 0:
             raise self.error("limit", "surface syntax exceeds elaboration bounds")
         self.remaining -= 1
@@ -1288,6 +1319,10 @@ class _SurfaceSyntaxDecoder:
                 word = cast("str", op["text"])
                 self._token(node, span[0], word.encode("ascii"))
                 raise self.error("profile", f"the synchronous release excludes '{word}'", node)
+        if kind == "witness" and role not in {("assert", "by"), ("proof_by", "value")}:
+            raise self.error("protocol", "witness syntax requires a direct proof justification", node)
+        if kind == "proof_by" and role not in {("theorem", "body"), ("lemma", "body")}:
+            raise self.error("protocol", "proof by requires a theorem or lemma body", node)
         fields = _FIELDS.get(kind)
         if fields is None:
             raise self.error("unsupported", f"'{kind}' is outside mathematical elaboration", node)
@@ -1314,6 +1349,23 @@ class _SurfaceSyntaxDecoder:
             if (not isinstance(binding, dict) or binding.get("kind") not in {"let", "let_pattern"}
                     or not isinstance(body, dict) or body.get("kind") != "block"):
                 raise self.error("protocol", "scoped using requires a let binding and block body", node)
+        if kind == "definition" and isinstance(value := node["value"], dict) and value.get("kind") == "block":
+            statements = value.get("statements")
+            if (
+                not isinstance(statements, list)
+                or not statements
+                or any(
+                    not isinstance(statement, dict)
+                    or statement.get("kind") not in {"let", "let_pattern"}
+                    for statement in statements[:-1]
+                )
+                or not isinstance(last := statements[-1], dict)
+                or last.get("kind") != "return"
+                or not isinstance(last.get("value"), dict)
+            ):
+                raise self.error("protocol", "definition block requires immutable let bindings and a final value return", value)
+            if len(statements) > MAX_DEPTH:
+                raise self.error("limit", "definition block exceeds the elaboration binding depth", value)
         self._ordinary_envelope(node, span)
         if kind == "unary":
             op = node["operator"]
@@ -1445,7 +1497,7 @@ class _SurfaceSyntaxDecoder:
                 raise self.error("protocol", "inferred lambda parameter has an annotation span", node)
         for key, value in node.items():
             if key not in {"span", "kind"}:
-                self.visit(value, span, depth + 1,
+                self.visit(value, span, depth + 1, (kind, key),
                            allow_unchanged=kind == "contract" and key == "value" and node["role"] == "ensures")
 
     def decode(self, response: object) -> Node:

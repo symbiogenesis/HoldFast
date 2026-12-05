@@ -43,6 +43,22 @@ type Node = dict[str, object]
 type RuntimeSite = tuple[str, int, int]
 
 
+def definition_expression(value: Node) -> Node:
+    """Lower an already decoded immutable definition block to nested lets."""
+    if value["kind"] != "block":
+        return value
+    statements = cast("list[Node]", value["statements"])
+    result = cast("Node", statements[-1]["value"])
+    for binding in reversed(statements[:-1]):
+        result = {
+            "kind": "let_expression",
+            "span": [cast("list[int]", binding["span"])[0], cast("list[int]", result["span"])[1]],
+            "binding": binding,
+            "body": result,
+        }
+    return result
+
+
 def runtime_site(node: Node) -> RuntimeSite:
     start, end = cast("list[int]", node["span"])
     return cast("str", node["kind"]), start, end

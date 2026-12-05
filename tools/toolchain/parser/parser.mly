@@ -59,6 +59,22 @@ let ensures_predicate first value =
            { value with syntax = Object [("kind", String "unchanged"); ("span", span); ("values", Array values)] }
        | _ -> value)
   | _ -> value
+let contextual_witness first value =
+  match value.syntax with
+  | Object (("kind", String "call") :: ("span", span) :: fields) ->
+      (match List.assoc_opt "callee" fields with
+       | Some (Object callee)
+         when List.assoc_opt "kind" callee = Some (String "name")
+           && (match List.assoc_opt "name" callee with
+               | Some spelled -> name_text spelled = "witness"
+               | None -> false) ->
+           (match List.assoc_opt "arguments" fields with
+            | Some (Array [Object argument]) when List.assoc_opt "label" argument = Some Null ->
+                { value with syntax = Object [("kind", String "witness"); ("span", span);
+                  ("value", List.assoc "value" argument)] }
+            | _ -> refuse_syntax first "'by witness(...)' requires one unlabeled witness value")
+       | _ -> value)
+  | _ -> value
 let build_comparison first last left tail =
   match tail with
   | [(op, right)] -> binary first last op left right
@@ -404,14 +420,18 @@ s_decl:
         ("definition", optional definition)] (generics @ children kind @ contracts @ children definition) }
 | UNIVERSE universe=s_identifier SEMICOLON
     { make "universe" $startpos $endpos [("name", universe)] [] }
-| DEFINITION header=s_callable_sig contracts=list(s_declaration_clause) FATARROW value=s_expression SEMICOLON
+| DEFINITION header=s_callable_sig contracts=list(s_declaration_clause) value=s_definition_body
     { let result, definition_name, generics, parameters = header in
       make "definition" $startpos $endpos [("name", definition_name); ("result", result.syntax);
         ("generics", array generics); ("parameters", array parameters); ("contracts", array contracts);
         ("value", value.syntax)] (result :: value :: generics @ parameters @ contracts) }
 | kind=s_theorem_kind theorem_name=s_identifier generics=s_generics parameters=s_parameter_list
   pre=list(s_theorem_precontract) post=nonempty_list(s_theorem_ensures) body=s_theorem_body
-    { let contracts = pre @ post in
+    { (match body with
+       | Some {syntax = Object (("kind", String "proof_by") :: _); _} when List.length post <> 1 ->
+           refuse_syntax $startpos(body) "proof by requires exactly one ensures clause"
+       | _ -> ());
+      let contracts = pre @ post in
       make kind $startpos $endpos [("name", theorem_name); ("generics", array generics);
         ("parameters", array parameters); ("contracts", array contracts); ("body", optional body)]
         (generics @ parameters @ contracts @ children body) }
@@ -481,6 +501,22 @@ s_theorem_ensures:
       make "contract" $startpos $endpos [("role", String "ensures"); ("value", value.syntax)] [value] }
 s_theorem_body:
   SEMICOLON { None } | PROOF body=s_block { Some body }
+| PROOF body=s_proof_by { Some body }
+s_proof_by:
+  BY value=s_by_expression SEMICOLON
+    { make "proof_by" $startpos $endpos [("value", value.syntax)] [value] }
+s_definition_body:
+  FATARROW value=s_expression SEMICOLON { value }
+| LBRACE bindings=list(s_definition_binding) result=s_definition_return RBRACE
+    { let statements = bindings @ [result] in
+      make "block" $startpos $endpos [("statements", array statements)] statements }
+s_definition_binding:
+  LET binding=s_local_initializer SEMICOLON
+    { let suffix, fields, parts = binding in
+      make ("let" ^ suffix) $startpos $endpos fields parts }
+s_definition_return:
+  RETURN value=s_expression SEMICOLON
+    { make "return" $startpos $endpos [("value", value.syntax)] [value] }
 s_storage_kind:
   STATE { "state" } | REGISTER { "register" }
 s_rule_kind:
@@ -796,8 +832,10 @@ s_iteration_binding:
 | annotation=s_type binding_name=s_identifier grade=option(s_grade) { binding_name, Some annotation, grade }
 s_assert_tail:
   SEMICOLON { Null, [] }
-| BY justification=s_expression SEMICOLON
+| BY justification=s_by_expression SEMICOLON
 | BY justification=s_block { justification.syntax, [justification] }
+s_by_expression:
+  value=s_expression { contextual_witness $startpos value }
 s_resource_list:
   LPAREN values=comma_list(s_expression) RPAREN { values }
 s_lifts:

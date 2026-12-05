@@ -100,7 +100,13 @@ class Document:
                 body = item.get("body")
                 expression_body = isinstance(body, dict) and body["kind"] == "expression_body"
                 if (len(clauses) == 1 and clauses[0]["kind"] == "effects"
-                        and (kind == "definition" or expression_body)):
+                        and (
+                            expression_body
+                            or (
+                                kind == "definition"
+                                and cast("Node", item["value"])["kind"] != "block"
+                            )
+                        )):
                     expression_ends[_start(clauses[0])] = _end(item)
         if impl_target_ends:
             for token in self.layout_tokens:

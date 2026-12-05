@@ -13,7 +13,7 @@ from typing import cast
 from toolchain import graded_demand_graph
 from toolchain.elaborate_intrinsics import _IntrinsicsMixin
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
-from toolchain.elaborate_types import Node
+from toolchain.elaborate_types import Node, definition_expression
 from toolchain.graded_domains import (
     _BOUND_ZERO_VALUES,
     _PRIMITIVES,
@@ -1787,7 +1787,7 @@ class _CoreLowerer:
     def _extract_callable_body(self, decl: Node) -> Node:
         kind = decl["kind"]
         if kind == "definition":
-            return cast("Node", decl["value"])
+            return definition_expression(cast("Node", decl["value"]))
         if kind == "function":
             body = cast("Node | None", decl.get("body"))
             if body is None:

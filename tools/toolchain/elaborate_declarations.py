@@ -48,6 +48,7 @@ from toolchain.elaborate_types import (
     _term,
     _UnionCtor,
     _UnionInfo,
+    definition_expression,
     runtime_site,
 )
 
@@ -89,6 +90,21 @@ class _ParsedEffects:
 
 
 class _DeclarationsMixin:
+    def _proof_body(self: _Elaborator, declaration: Node) -> Node:
+        body = self.node(declaration["body"])
+        if body["kind"] != "proof_by":
+            return body
+        ensures = [c for c in self.nodes(declaration["contracts"]) if c.get("role") == "ensures"]
+        if len(ensures) != 1:
+            raise self.fail("type", "proof by requires exactly one ensures clause", body)
+        assertion = {
+            "kind": "assert",
+            "span": body["span"],
+            "value": ensures[0]["value"],
+            "by": body["value"],
+        }
+        return {"kind": "block", "span": body["span"], "statements": [assertion]}
+
     def _record_input_propositions(self: _Elaborator, parameters: list[_Term]) -> list[_Term]:
         propositions: list[_Term] = []
         for parameter in parameters:
@@ -1011,6 +1027,8 @@ class _DeclarationsMixin:
         if raw_body is None:
             raise self.fail("unsupported", "abstract callable signatures have no emitted implementation", member_node)
         body_node = self.node(raw_body)
+        if m_kind == "definition":
+            body_node = definition_expression(body_node)
         if view_name is not None:
             self._check_receiver_view_body(body_node, receiver_fields, view_name)
         prev_ret = self.current_return_type
@@ -2398,6 +2416,8 @@ class _DeclarationsMixin:
 
                 self._lint_contracts("requires", m_checked_reqs, inherited=tuple(inst_req_bools))
                 body_node = self.node(raw_body)
+                if mkind == "definition":
+                    body_node = definition_expression(body_node)
                 prev_ret = self.current_return_type
                 self.current_return_type = m_res_type
                 prev_executable = self.in_executable_function
@@ -2683,7 +2703,7 @@ class _DeclarationsMixin:
                     saved_lbody_f = list(self.active_facts)
                     self.active_facts.extend([*inst_l_req_bools, *self._fact_bool_terms((), l_env)])
                     try:
-                        law_proof = self.check(self.node(lnode["body"]), law_goal, l_env)
+                        law_proof = self.check(self._proof_body(lnode), law_goal, l_env)
                     finally:
                         self.active_facts = saved_lbody_f
                         self.current_return_type = prev_ret
@@ -2890,6 +2910,8 @@ class _DeclarationsMixin:
     ) -> None:
         structs, fn_returns, proved_facts = self._build_loans_structs_and_facts()
         fn_name = self.name(fn_node["name"])
+        if fn_node["kind"] == "definition" and (body := self.node(fn_node["value"]))["kind"] == "block":
+            fn_node = {**fn_node, "value": definition_expression(body)}
         lowerer = loans._FunctionLowerer(
             fn_name,
             fn_node,
@@ -3666,7 +3688,7 @@ class _DeclarationsMixin:
                 if kind in {"theorem", "lemma"}:
                     if node["body"] is None:
                         raise self.fail("unsupported", "a theorem requires a complete explicit proof body", node)
-                    body_node = self.node(node["body"])
+                    body_node = self._proof_body(node)
                     if ref_param_names:
                         is_post_env_theorem = True
                         result = _apps(_constant("Eq"), _BOOL, _term("bool", value=1), _term("bool", value=1))
@@ -3700,6 +3722,8 @@ class _DeclarationsMixin:
                     if raw_body is None:
                         raise self.fail("unsupported", "abstract callable signatures have no emitted implementation", node)
                     body_node = self.node(raw_body)
+                    if kind == "definition":
+                        body_node = definition_expression(body_node)
                 if decreases_clauses:
                     dec_contract = decreases_clauses[0]
                     dec_val = self.node(dec_contract["value"])
