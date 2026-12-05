@@ -140,6 +140,13 @@ def _native() -> None:
                     b"    requires true\n=> 0;\n")
         ensure(mathematical_authoring.format_syntax(compiled, bounds) == expected,
                "interface bound formatting changed clause layout or type separators")
+        guarded = (b"module Guards;public bool Ordered(Span<Nat> items)"
+                   b"ensures(forall(usize i)when 0<i&&i<items.Length=>items[i-1]<=items[i])=>true;")
+        layout = (b"module Guards;\n\npublic bool Ordered(Span<Nat> items)\n"
+                  b"    ensures (forall (usize i) when 0 < i && i < items.Length => items[i - 1] <= items[i])\n"
+                  b"=> true;\n")
+        ensure(mathematical_authoring.format_syntax(compiled, guarded) == layout,
+               "guarded quantifier formatting changed the contract, bounds or body")
 
 
 def _effect_layout() -> None:

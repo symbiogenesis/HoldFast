@@ -220,7 +220,7 @@ def _needs_space(left: _LayoutToken, right: _LayoutToken, roles: dict[int, str])
     if before == b"<" and roles.get(left.start) != "binary":
         return False
     if after == b"(":
-        return (roles.get(left.start) == "binary" or before in
+        return (roles.get(left.start) in ("binary", "contract") or before in
                 (b"if", b"while", b"match", b"when", b"foreach", b"forall", b"exists", b"let", b"in", b"return",
                  b"open", b"using", b"effects", b"assert", b"definition", b"public", b"private", b"internal", b"const",
                  b"=", b"==", b"=>", b"->", b"~>", b"|>", b",", b":"))
