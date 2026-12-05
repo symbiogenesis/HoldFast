@@ -87,8 +87,13 @@ length and checksum decisions, destination scrub and successful copy. The
 framing proof uses the abstract represented spans and relates successful framing
 to disjoint backing bytes. The byte proofs check the scrub on protocol refusal
 and the copied header and payload, zero padding and untouched suffix on success.
-The two entries identify whether their Rocq checks ran. Whole-frontend
-correspondence through parsing and erasure remains due.
+The handoff checks the SHA-256 digest of each of the six Rocq sources used
+in the composed packet proof. Four come from the committed tree. The generated
+validator must match the package's elaborated Gallina, and the generated binding
+must match the reconstructed binding. Attaching the compiler-backed receipt
+also checks the validator digest against the retained first-slice qualification.
+Both producer entries identify whether Rocq ran. Whole-frontend correspondence
+through parsing and erasure remains due.
 Q25ba's live producer entry records its inventory of prerequisites and pending
 claims. Attach a separate compiler-backed first-slice replay with
 `--packet-receipt` to bind the exact receipt and the CompCert, Sail and profile

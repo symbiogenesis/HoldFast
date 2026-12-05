@@ -7,10 +7,11 @@
 **First VerifiedOS pilot: accept the packet validator's exact executable
 ([Q25ba](#q25ba)).** Advance it alongside VerifiedOS scalar bring-up through the
 existing C/Clight lowering, contained CHERI-CompCert and validated Sail simulator.
-An independent Rocq classifier checks all five outcomes of the elaborated
-validator, including error precedence and the returned view's read-only extent.
-The source proofs use zero solver-trusted obligations. Acceptance still requires checked source
-correspondence and deployed proofs of the packet result, descriptor validity
+Rocq connects the validator's projected instructions to its elaborated result
+and destination on every exit. An independent classifier checks error precedence
+and the accepted view's read-only extent. The source proofs use zero solver-trusted
+obligations. Acceptance still requires parser and erasure correspondence and
+deployed proofs of the packet result, descriptor validity
 before the first metadata read, and returned-view authority.
 [VerifiedOS sequencing](https://github.com/symbiogenesis/VerifiedOS/blob/main/PLAN.md#sequencing) ·
 [Authored validator](examples/first_slice.hf) ·
@@ -239,7 +240,8 @@ reason for withdrawal in its entry.
   - Discharge residual machine-connected core lemmas with `Diaframe`, [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness), and [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations).
   - Prove [inline proof isolation](docs/language/core-design.md#inline-proofs-and-runtime-state) with initialization, ownership, loan and verdict duties in the judgment. Replay a caller with a real initializer and its proof-only neighbor. An independently checked postcondition of the initializer must confer no runtime write on the second caller.
   - The packet core replay checks that the proof-only neighbor erases to the same runtime program. An extra read or a changed branch condition refuses even when the modeled final store matches. [Erasure controls](docs/assurance/completion-log.md#q25as-prove-the-synchronous-core-interpretation-and-composition-laws)
-  - `tools/rocq/sync_core.v` (`SyncCore`, 11 zero-axiom theorems under `rocqchk` covering phase separation, inline proof isolation, real-vs-proof-only `out` initialization, kinded authority separation, effect composition, all-exit loan restoration, write frame/snapshot invalidation, and substitution), `tools/toolchain/core_soundness.py` (`holdfast-parser check-core-soundness`, including validator framing, error, and returned-view exit programs and negatives), and [Core soundness controls](tools/tests/test_holdfast_core_soundness.py) pass locally; concrete Sail/CHERI machine integration ([Q25am](#q25am)–[Q25an](#q25an)) remains open. [Partial evidence](docs/assurance/completion-log.md#q25as-prove-the-synchronous-core-interpretation-and-composition-laws).
+  - The successful packet model transfers the shared loan's restoration duty to the caller. Connect the checked caller close and subsequent owner write to the concrete returned capability. [Caller restoration evidence](docs/assurance/completion-log.md#q25as-prove-the-synchronous-core-interpretation-and-composition-laws)
+  - Rocq audits 13 [core theorems](tools/rocq/sync_core.v) with zero axioms, covering phase separation, inline proof isolation, initialization, authority, effects, restoration, write frames, snapshot invalidation and substitution. The [packet controls](tools/tests/test_holdfast_core_soundness.py) replay the framing, protocol and returned-view exits. Concrete Sail and CHERI integration requires [Q25am](#q25am) and [Q25an](#q25an).
 
 <a id="q25at"></a>
 
@@ -277,6 +279,7 @@ reason for withdrawal in its entry.
   - The authored core binds the destination fill's offset, extent and byte. Rocq checks the zeroed work area and unchanged destination suffix on protocol refusal. [Packet scrub evidence](docs/assurance/completion-log.md#q25gm-qualify-the-authored-packet-work-area-scrub)
   - The authored core projects the four header writes and exact payload copy from eight source sites. Rocq checks the accepted destination against the reference bytes, including padding and the unchanged suffix, and proves the extent bounds. [Packet copy evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The authored core binds the successful return's slice and read-only conversion. Rocq checks that the view covers the copied payload from the destination at offset four, reads exactly the copied bytes, and exposes no bytes beyond its extent. Every rejected path returns no view. [Packet returned-view evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - The projected packet instructions and the elaborated validator agree on the full return value and destination state. The five-exit classifier consumes this equality. Parsing, general erasure and target correspondence remain open. [Composed source proof](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
 
 <a id="q25cd"></a>
 
@@ -477,7 +480,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - In the pure investigation, reconstruct separate computation and type demand through binding and elimination. Substitute a stable witness and check the result and every retained dependent declaration row. Replay a binder with zero computation demand and nonzero type demand. Reject an incorrect computation allowance and a stale type-demand certificate. Connect the executable checks to declarative rules in Rocq. [Substitution rules](docs/extensions/graded-foundation.md#substitution-and-structural-rules) · [Pure dependent identity](docs/extensions/graded-foundation.md#pure-dependent-identity)
   - Pure Rocq replay covers exact natural demand, dependent value and type telescopes, universe levels, structural laws, symbolic semirings and call-by-value erasure. Target lowering correspondence remains open. [Checked laws](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Opt-in bounded inference propagates natural offsets through grade holes and replays source constraints against the inferred assignments. The certificate verifier checks the assignment, original constraints and theorem inventory before Rocq replay. [Inference evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
-  - The strict natural fold trial checks separate predecessor and accumulator reads and the depth-indexed capture recurrence. Qualify the recurrence through source admission and the represented execution endpoint. [Fold evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
+  - The strict natural fold trial checks the authored recursion, its depth-indexed demand and its result in the erased core. Carry that recurrence through represented target execution. [Fold evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Exact and bounded source telescope replay connects call-by-value erasure to the emitted `Span<byte>` model and checks scoped writeback, frame preservation and failure of an unused argument. [Scoped erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Checked box consumers replay zero and repeated payload demand after a scoped `Span<byte>` write. Erasure preserves the checked result, writeback, restoration and frame, including an argument failure before the box is opened. [Box erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
   - Exact and bounded consumers erase a zero-use record field whose extent still indexes two callback types. Scoped `Span<byte>` replay checks zero and repeated payload demand and preserves writeback, ordered restoration and the frame through success and argument failure. [Record erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)

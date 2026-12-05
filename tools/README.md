@@ -92,7 +92,7 @@ or a command for its options.
 | `python tools/run.py holdfast-parser inspect-lowering SOURCE [--output FILE \| --snapshot FILE --c-source FILE] [--query-json JSON]` | guest | Export or offline-query a [bounded C11/Clight lowering snapshot](../docs/tooling/tooling-protocols.md#retained-lowering-snapshots) |
 | `python tools/run.py holdfast-parser check-frontend-correspondence [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25at](../PLAN.md#q25at) checked synchronous frontend correspondence across Rocq (`FrontendCorrespondence`), inferred-vs-explicit equivalence, and C11/CompCert replay |
 | `python tools/run.py holdfast-parser check-lending-loops [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25fa](../docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits) carried-loan and lending-loop lowering with Rocq (`LendingLoopLowering`) and C11/CompCert exit controls |
-| `python tools/run.py holdfast-parser check-graded-erasure [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25be](../PLAN.md#q25be) graded lowering and erasure with Rocq (`GradedLoweringErasure`), zero-use C non-interference, and C11/CompCert execution |
+| `python tools/run.py holdfast-parser check-graded-erasure [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25be](../PLAN.md#q25be) graded lowering and erasure, including authored strict-fold demand and erased core values, zero-use C non-interference, and C11/CompCert execution |
 | `python tools/run.py holdfast-parser check-graded-core [--no-rocq] [--full-tree]` | guest | Qualify [Q25fd](../docs/assurance/completion-log.md#q25fd-close-the-mechanized-graded-core-review-limits) mechanized graded core closure (`GradedCoreClosure`), clean-tree Rocq audit, carrier binding, and prior-work comparison |
 | `python tools/run.py holdfast-parser check-extension-clients [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25bg](../PLAN.md#q25bg) handler embedding, [Q25bi](../PLAN.md#q25bi) scalar-counter `MUT-CLIENT`, and [Q25bl](../PLAN.md#q25bl) cell protocols locally |
 | `python tools/run.py holdfast-parser qualify-release-closure [--output DIR \| --verify DIR] [--no-rocq]` | guest | Qualify the [offline release closure](#offline-release-closure) or verify a retained bundle and cold-replay its locked package claims |
@@ -273,7 +273,10 @@ destination scrub, ordered header writes, bounded payload copy and the
 returned read-only destination view. The byte proofs cover the work area and
 absence of a view on refusal. On success they cover the copied bytes, padding,
 suffix and the view's exact payload observations. The live handoff retains this audit under
-`local_producers.Q25at.live_check.packet_source_core`.
+`local_producers.Q25at.live_check.packet_source_core`. Its `rocq.unit_sha256`
+identifies the validator, classifier, layout proof, authored core, execution
+proof and generated binding used together in replay. The verifier reconstructs
+this inventory even when checking the binding offline.
 
 Use the retained `holdfast-first-slice/qualification.json` under the guest
 build directory for this checkout. Keep its associated output directory and
