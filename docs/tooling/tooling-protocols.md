@@ -229,6 +229,15 @@ uses published origins without a parser, compiler or kernel.
 [Schema](../../tools/toolchain/math_inspection.schema.json) ·
 [Controls](../../tools/tests/test_holdfast_math_inspection.py)
 
+Use `inspect-expansion` to look up generated chunks by authored declaration
+handle, source byte offset or both. Each snapshot publishes expansions for its
+selected module. A handle from an imported module has an empty expansion in
+that snapshot, even if its byte spans overlap the selected module's spans.
+With both selectors, each result must match the handle and the position.
+The reader checks that every origin's source span falls inside its declaration
+span and that the recorded handle agrees with the enclosing declaration in
+the selected module. These checks also apply when verifying a bulk export.
+
 For a locked snapshot, add `--workspace WORKSPACE --lock LOCK` to the offline
 command to recheck package inputs and compare the resulting dependency digests
 with the publication. The workspace must contain `SOURCE` at its declared

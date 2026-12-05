@@ -1591,7 +1591,7 @@ def _refusal_response(
     }
 
 
-def _verify_snapshot_handles(data: Mapping[str, object]) -> str | None:
+def _verify_snapshot_handles(data: Mapping[str, object], source: bytes) -> str | None:
     binding = cast("Mapping[str, object]", data["binding"])
     snapshot_id = cast("str", binding["snapshot_sha256"])
     resolved = cast("Mapping[str, object]", data["resolved"])
@@ -1615,10 +1615,22 @@ def _verify_snapshot_handles(data: Mapping[str, object]) -> str | None:
             if sym is not None and sym not in decl_ids:
                 return "foreign-or-unknown-handle"
     elaboration = cast("Mapping[str, object]", data["elaboration"])
+    owners: dict[tuple[int, int], str | None] = {}
+    primary_module = cast("str | None", resolved["module"])
     for origin in cast("list[dict[str, object]]", elaboration["origins"]):
         decl_ref = origin["declaration"]
         if decl_ref is not None and decl_ref not in decl_ids:
             return "foreign-or-unknown-handle"
+        start, end = cast("list[int]", origin["declaration_span"])
+        first, last = cast("list[int]", origin["source_span"])
+        if not start <= first < last <= end or any(not _is_valid_offset(source, offset) for offset in (start, end, first, last)):
+            return "invalid-origin-span"
+        if primary_module is None:
+            return "invalid-origin-owner"
+        if (start, end) not in owners:
+            owners[start, end] = _enclosing_declaration(declarations, primary_module, start, end)
+        if decl_ref != owners[start, end]:
+            return "invalid-origin-owner"
     for spec in cast("list[dict[str, object]]", elaboration["specializations"]):
         if spec["target"] not in decl_ids:
             return "foreign-or-unknown-handle"
@@ -1787,19 +1799,19 @@ def verify_and_query_snapshot(
             reason, message = "gallina-unavailable", "snapshot has no checked Gallina output"
         elif sha256_bytes(gallina) != gallina_sha256:
             reason, message = "stale-gallina", "Gallina bytes differ from snapshot gallina_sha256"
-        elif not _verify_gallina_origins(elaboration, gallina, source):
-            reason, message = "invalid-gallina-origins", "snapshot origins disagree with Gallina or source ranges"
+        elif not _verify_gallina_origins(elaboration, gallina):
+            reason, message = "invalid-gallina-origins", "snapshot origins disagree with the Gallina lines"
         else:
             reason = message = None
         if reason is not None and message is not None:
             return _refusal_response(binding=binding, reason=reason, message=message, request=request)
 
-    handle_err = _verify_snapshot_handles(data)
+    handle_err = _verify_snapshot_handles(data, source)
     if handle_err is not None:
         return _refusal_response(
             binding=binding,
             reason=handle_err,
-            message="snapshot contains foreign, reordered, or dangling handles",
+            message="snapshot handles disagree with their declared identities or owners",
             request=request,
         )
 
@@ -1809,7 +1821,7 @@ def verify_and_query_snapshot(
     return _execute_offline_query(data, source, request, gallina=gallina)
 
 
-def _verify_gallina_origins(elaboration: Mapping[str, object], gallina: bytes, source: bytes) -> bool:
+def _verify_gallina_origins(elaboration: Mapping[str, object], gallina: bytes) -> bool:
     try:
         lines = gallina.decode("utf-8").split("\n")
     except UnicodeDecodeError:
@@ -1818,18 +1830,27 @@ def _verify_gallina_origins(elaboration: Mapping[str, object], gallina: bytes, s
     for origin in cast("list[dict[str, object]]", elaboration["origins"]):
         first = cast("int", origin["first_line"])
         end = cast("int", origin["end_line"])
-        source_start, source_end = cast("list[int]", origin["source_span"])
-        decl_start, decl_end = cast("list[int]", origin["declaration_span"])
         if (
             not previous_end <= first < end <= len(lines)
             or end - first != origin["line_count"]
             or "\n".join(lines[first:end]) != origin["gallina"]
-            or not decl_start <= source_start < source_end <= decl_end
-            or any(not _is_valid_offset(source, offset) for offset in (decl_start, decl_end, source_start, source_end))
         ):
             return False
         previous_end = end
     return True
+
+
+def _declaration_expansions(
+    origins: list[dict[str, object]], declaration: Mapping[str, object], primary_module: str | None,
+) -> list[dict[str, object]]:
+    if declaration["module"] != primary_module:
+        return []
+    first, last = cast("list[int]", declaration["span"])
+    return [
+        origin for origin in origins
+        if first <= cast("list[int]", origin["declaration_span"])[0]
+        and cast("list[int]", origin["declaration_span"])[1] <= last
+    ]
 
 
 def _execute_offline_query(
@@ -2040,31 +2061,19 @@ def _execute_offline_query(
             offset_arg = check_offset(request["offset"])
             if offset_arg is None:
                 return refuse("invalid-offset", "query offset is outside source or splits UTF-8/CRLF", operation)
-        if decl_arg is None:
-            assert offset_arg is not None  # noqa: S101
-            tight = [
+        items = origins
+        if offset_arg is not None:
+            items = [
                 origin
                 for origin in origins
                 if cast("list[int]", origin["source_span"])[0] <= offset_arg < cast("list[int]", origin["source_span"])[1]
             ]
-            if tight:
-                items = tight
-            elif primary_module is not None:
-                enclosing = _enclosing_declaration(declarations, primary_module, offset_arg, offset_arg)
+            if not items and primary_module is not None:
+                enclosing = _enclosing_declaration(declarations, primary_module, offset_arg, offset_arg + 1)
                 if enclosing is not None:
-                    decl_arg = enclosing
+                    items = _declaration_expansions(origins, decl_by_id[enclosing], primary_module)
         if decl_arg is not None:
-            target_decl = decl_by_id[decl_arg]
-            d_first, d_last = cast("list[int]", target_decl["span"])
-            items = [
-                origin
-                for origin in origins
-                if origin["declaration"] == decl_arg
-                or (
-                    d_first <= cast("list[int]", origin["declaration_span"])[0]
-                    and cast("list[int]", origin["declaration_span"])[1] <= d_last
-                )
-            ]
+            items = _declaration_expansions(items, decl_by_id[decl_arg], primary_module)
     elif operation == "generated-origin":
         if gallina is None:
             return refuse("missing-gallina", "generated-origin requires the exact Gallina bytes", operation)
