@@ -52,6 +52,14 @@
       ]
     },
     {
+      "name": "guarded-quantifier",
+      "source": "module Guards; public bool Sorted(Span<Nat> items) ensures (forall (usize i) when 0 < i && i < items.Length => items[i - 1] <= items[i]) => true;\n",
+      "scopes": [
+        {"text": "forall", "scope": "keyword.control.holdfast"},
+        {"text": "when", "scope": "keyword.control.holdfast"}
+      ]
+    },
+    {
       "name": "effect-arrow",
       "source": "module Effects; public Nat Inspect(Fn() -> Nat ~> (Read, Write) callback) ~> reads(callback), !RawIO => 0;\n",
       "scopes": [
