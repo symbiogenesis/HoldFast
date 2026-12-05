@@ -280,8 +280,10 @@ this inventory even when checking the binding offline.
 `core.runtime_projection_sha256` records the four executable syntax projection
 digests, also recorded in the generated binding. The proof-only neighbor adds
 six pure inline proof statements across all four functions. Its runtime
-projection and normalized C11 remain identical; four same-shape changes to
-runtime expressions refuse. The verifier reconstructs this coverage, too.
+projection and normalized C11 remain identical. Rocq checks the four functions
+and their three mutable-argument post-states for equality with the original
+elaboration. The verifier reconstructs the comparison units and checks the
+recorded replay mode. Four same-shape changes to runtime expressions refuse.
 The live handoff also retains the abstract guard-to-layout bridge audit under
 `local_producers.Q25ap.live_check.entry_bridge`, with its three proof source
 digests and explicit entry premises. This is distinct from the installed

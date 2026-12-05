@@ -3594,6 +3594,14 @@ is the default qualification profile, with no broader `--full` verdict.
 
 #### Q25at · Qualify checked synchronous frontend correspondence
 
+Rocq compares the packet validator and its three helpers before and after
+inserting six pure proof statements. Seven zero-axiom equalities cover the
+four function results and the three updated arguments for all inputs. Swapping
+the packet and destination in the post-state comparison makes the equality
+proof fail. The handoff binds the instrumented source, comparison units and
+kernel replay status. [Proof and refusal controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
+[Handoff checks](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 The bounded packet frontend audit retains location-independent executable
 syntax projections for the validator and three helpers. It compares the
 authored and proof-erased projections and binds all four digests in the

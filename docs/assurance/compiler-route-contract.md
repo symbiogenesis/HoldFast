@@ -93,8 +93,10 @@ validator must match the package's elaborated Gallina, and the generated binding
 must match the reconstructed binding. Attaching the compiler-backed receipt
 also checks the validator digest against the retained first-slice qualification.
 The binding also records the four executable syntax projection digests, checked
-before and after erasing pure inline proofs. The handoff reconstructs those
-digests and the proof-only neighbor's observations. Q25ap records the
+before and after erasing pure inline proofs. For the neighbor with six added
+proof statements, Rocq checks equality of all four elaborated functions and
+their three mutable-argument post-states. The handoff reconstructs the
+comparison units and checks the recorded replay status. Q25ap records the
 [abstract entry bridge](../../tools/rocq/packet_entry_bridge.v) proof units,
 explicit premises, theorem inventory and replay verdict. Verification matches
 all three proof source digests to the committed closure and reconstructs the
