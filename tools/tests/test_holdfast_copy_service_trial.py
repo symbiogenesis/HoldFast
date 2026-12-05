@@ -331,6 +331,15 @@ def _full_qualify_copy_service_report() -> None:
     report = copy_service_trial.qualify_copy_service(ROOT, replay_rocq=True)
     ensure(report["schema"] == 1 and report["item"] == "Q25bb" and report["accepted"] is True, f"bad report: {report}")
     ensure(report["rocq_laws_verified"] is True and report["rocq_laws_axioms"] == [], f"bad laws status: {report}")
+    source = cast("dict[str, object]", report["source_example"])
+    binding = cast("dict[str, object]", source["live_id_binding"])
+    ensure(binding["rocq_replayed"] is True and source["rocq_axioms"] == [], "live ID binding did not replay")
+    ensure(binding["laws_sha256"] == file_sha256(ROOT / copy_service_trial.COPY_SERVICE_LAWS_V),
+           "live ID binding names different ring laws")
+    ensure(binding["theorems"] == [
+        "CopyLiveIdBinding.authored_live_id_scan_exact",
+        "CopyLiveIdBinding.authored_live_id_scan_membership",
+    ], "missing source-to-queue membership evidence")
     ensure(
         report["pending_external_producers"] == dict(copy_service_trial.PENDING_EXTERNAL_PRODUCERS),
         "pending_external_producers must stay intact",
@@ -398,7 +407,7 @@ def cases() -> list[Case]:
             lane="toolchain",
         ),
         Case(
-            "Q25bb CopyServiceLaws 12 Rocq 9.3.0 theorems under rocqchk",
+            "Q25bb CopyServiceLaws including represented live ID membership under rocqchk",
             _rocq_copy_service_laws_zero_axioms,
             lane="toolchain",
         ),
