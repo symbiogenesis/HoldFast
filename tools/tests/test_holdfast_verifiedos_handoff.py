@@ -918,8 +918,9 @@ def _entry_bridge_coverage_binding() -> None:
                 baseline = cast("dict[str, object]", producers["Q25ap"]["live_check"])
                 coverage = cast("dict[str, object]", baseline["entry_bridge"])
 
-                def verify(live: dict[str, object]) -> dict[str, object]:
-                    producers["Q25ap"]["live_check"] = live
+                def verify(live: dict[str, object], manifest: dict[str, object] = manifest) -> dict[str, object]:
+                    entries = cast("dict[str, dict[str, object]]", manifest["local_producers"])
+                    entries["Q25ap"]["live_check"] = live
                     _write_manifest(output, _resign(manifest))
                     return verifiedos_handoff.verify_verifiedos_handoff(root, output)
 
