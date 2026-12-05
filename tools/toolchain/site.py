@@ -20,6 +20,7 @@ from markdown_it.utils import EnvType, OptionsDict
 
 from toolchain import site_monaco
 from toolchain.site_highlight import CodeHighlighter
+from toolchain.site_html import minify_html
 from toolchain.site_links import (
     COMMON_STYLESHEET,
     LLMS_INDEX,
@@ -75,7 +76,7 @@ class SiteFile:
     content_type: str
 
 
-def build_site(root: Path, *, require_monaco: bool = False) -> dict[str, SiteFile]:
+def build_site(root: Path, *, require_monaco: bool = False, minify: bool = False) -> dict[str, SiteFile]:
     """Build one in-memory snapshot for Pages and the loopback asset allowlist."""
     root = root.resolve()
     paths = SitePaths(root)
@@ -107,6 +108,13 @@ def build_site(root: Path, *, require_monaco: bool = False) -> dict[str, SiteFil
     ElementTree.indent(sitemap, space="  ")
     files["sitemap.xml"] = SiteFile(ElementTree.tostring(sitemap, encoding="utf-8", xml_declaration=True) + b"\n",
                                    _CONTENT_TYPES[".xml"])
+    if minify:
+        styles_and_script = {name: files[name].body for name in ("style.css", "topic.css", "app.mjs")}
+        for name, body in site_monaco.minify_assets(root, styles_and_script).items():
+            files[name] = SiteFile(body, files[name].content_type)
+        for name, asset in files.items():
+            if asset.content_type == _HTML:
+                files[name] = SiteFile(minify_html(asset.body), _HTML)
     return files
 
 

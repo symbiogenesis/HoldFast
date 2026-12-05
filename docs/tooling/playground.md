@@ -69,8 +69,11 @@ first heading. Label HoldFast fences `hf` for custom highlighting. Pinned
 Pygments handles other recognized languages. Unlabeled and `text` render plain.
 
 Build into a new directory with `python tools/run.py holdfast-site --output out/site`.
-Pages adds `--require-monaco` to refuse publication without the verified bundle.
-The native playground builds on first request and serves from memory.
+To reproduce the Pages artifact, prepare Monaco and add `--require-monaco --minify`
+to the build command. The builder uses the pinned esbuild to minify the app module
+and both assembled stylesheets. It compacts HTML indentation after rendering each
+page, preserving code examples and the embedded license notice. The native
+playground builds on first request and serves from memory.
 [Tool commands](../../tools/README.md#commands)
 
 With the bundle prepared, check the editor in an installed Chromium or Edge.

@@ -94,7 +94,7 @@ def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
     """Serve a Pages-subdirectory build and force failure of the editor module in a second load."""
     executable = executable.resolve(strict=True)
     trace_browser.browser_identity(executable, sha256)
-    files = build_site(root, require_monaco=True)
+    files = build_site(root, require_monaco=True, minify=True)
     html = files["index.html"]
     files["index.html"] = SiteFile(html.body.replace(b"</head>", b'<script src="./browser-smoke.js"></script>\n</head>'),
                                    html.content_type)
