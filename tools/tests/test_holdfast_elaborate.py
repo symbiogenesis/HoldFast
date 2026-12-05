@@ -7102,7 +7102,7 @@ def _private_helper_effect_inference() -> None:
         if authored:
             _refuses(f, "type", "recursive call requires 'Source'")
         else:
-            _refuses(f, "unsupported", "recursive call inside an effects block needs explicit effects")
+            _refuses(f, "unsupported", "recursive call inside an effect block needs explicit effects")
 
     for allowed in (True, False):
         f = _Fixture("PrivateKnownCall")
