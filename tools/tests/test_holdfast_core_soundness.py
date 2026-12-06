@@ -15,6 +15,7 @@ from toolchain.core_soundness import (
     CoreSoundnessChecker,
     CoreStep,
     load_spec,
+    packet_validator_core_negatives,
     packet_validator_core_programs,
     qualify_packet_core,
     run_spec,
@@ -32,6 +33,7 @@ _SYNC_CORE_PROOFS = (
     "loan_restoration_all_exits",
     "return_without_restoration_duty",
     "transferred_loan_caller_close",
+    "transferred_loan_caller_write",
     "exclusive_loan_blocks_owner_read",
     "write_frame_and_invalidation",
     "value_substitution_preserves_phase_and_typing",
@@ -53,6 +55,50 @@ def _rocq_sync_core_proofs() -> None:
         prefix="holdfast-sync-core-proofs-",
     )
     ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+
+
+def _rocq_returned_loan_sibling_continuation() -> None:
+    # A second non-local shared loan has its own restoration duty and must
+    # remain effective after the newly returned view is closed.
+    fixture = """From Stdlib Require Import Lists.List.
+Require Import sync_core.
+Import ListNotations SyncCore.
+Definition sig := mkSigma [].
+Definition st : Store := [(1, 99); (2, 86)].
+Definition initial := mkDelta [(1, Init); (2, Init)]
+  [(1, OwnerSuspended); (2, OwnerShared)]
+  [mkLoan 1 1 true true true 10; mkLoan 2 1 true false true 20] [10; 20].
+Definition returned := mkDelta (d_init initial) (d_owners initial)
+  [mkLoan 1 1 true false true 10; mkLoan 2 1 true false true 20] [10; 20].
+Definition closed := mkDelta (d_init initial) (d_owners initial)
+  [mkLoan 2 1 true false true 20] [20].
+Definition restored := mkDelta (d_init initial) [(1, OwnerOwned); (2, OwnerShared)] [] [].
+Theorem transfer_preserves_sibling : transfer_shared_loan 1 initial = Some (1, returned).
+Proof. reflexivity. Qed.
+Theorem close_preserves_sibling :
+  eval_cmd sig st returned (CCloseLoan 1) = Some (VUnit, ExitNormal, st, closed, eff_empty).
+Proof. reflexivity. Qed.
+Theorem sibling_still_blocks_write : forall n,
+  eval_cmd sig st returned (CSeq (CCloseLoan 1) (CWrite 1 (VNat n))) = None.
+Proof. reflexivity. Qed.
+Theorem last_close_restores_write : forall n,
+  eval_cmd sig st returned (CSeq (CCloseLoan 1) (CSeq (CCloseLoan 2) (CWrite 1 (VNat n)))) =
+    Some (VUnit, ExitNormal, [(1, n); (2, 86)], restored, eff_write 1).
+Proof. reflexivity. Qed.
+"""
+    sync_core = (TOOLS / "rocq" / "sync_core.v").read_bytes()
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
+        [("sync_core.v", sync_core), ("sibling.v", fixture.encode("utf-8"))],
+        audit_imports=("sibling",),
+        theorem_refs=[
+            "sibling.transfer_preserves_sibling", "sibling.close_preserves_sibling",
+            "sibling.sibling_still_blocks_write", "sibling.last_close_restores_write",
+        ],
+        module_name="AuditSiblingContinuation",
+        audit_filename="AuditSiblingContinuation.v",
+        prefix="holdfast-sync-core-sibling-",
+    )
+    ensure(not reported_axioms, f"sibling continuation replay introduced axioms: {reported_axioms}")
 
 
 def _emitted_programs_rocq_replay() -> None:
@@ -467,13 +513,20 @@ def _packet_validator_sync_core_checks_without_rocq() -> None:
             "success_with_inline_proof": "ValidatedPacket",
         }
         and report["negative_controls"] == {
-            "write_shared_pkt": "undeclared write effect",
+            "write_shared_pkt": "without exclusive access",
             "dropped_error_loan_restore": "leaked local loan",
             "proof_only_result_init": "Uninit",
         },
         f"packet core model did not exercise the expected cases and refusals: {report}",
     )
     ensure(report["rocq_verified"] is False and report["rocq_units"] == [], f"unexpected Rocq replay: {report}")
+
+    # The shared packet write is refused by authority, independently of its
+    # explicitly permitted footprint. The owned neighbor reaches the write.
+    shared = packet_validator_core_negatives()["write_shared_pkt"]
+    owned = replace(shared, initial_owners={1: "OwnerOwned", 2: "OwnerOwned", 3: "OwnerOwned"})
+    verdict = CoreSoundnessChecker().verify_program(owned)
+    ensure(verdict.accepted and verdict.final_store[2] == 0, f"owned control did not exercise the write: {verdict}")
 
 
 def _packet_validator_sync_core_exits() -> None:
@@ -493,7 +546,7 @@ def _packet_validator_sync_core_observation_refusals() -> None:
     for program, outcome, label, changed_step in (
         (bad_length, "LengthOutOfBounds", "exit_err", replace(bad_length.steps[-1], exit_code=2)),
         (bad_length, "LengthOutOfBounds", "scrub_dst", replace(bad_length.steps[0], value=99)),
-        (returned_view, "ValidatedPacket", "acquire_returned_view", replace(returned_view.steps[-2], parent=2)),
+        (returned_view, "ValidatedPacket", "acquire_returned_view", replace(returned_view.steps[-2], parent=3)),
         (returned_view, "ValidatedPacket", "acquire_returned_view", replace(returned_view.steps[-2], duty_id=21)),
     ):
         steps = tuple(changed_step if step.label == label else step for step in program.steps)
@@ -507,10 +560,25 @@ def _packet_validator_sync_core_observation_refusals() -> None:
         else:
             raise AssertionError(f"Rocq accepted changed {label} for {outcome}")
 
+    # Even with unchanged bytes, effects and result, the packet's grant must
+    # be read-only. A valid owner-access derivation alone is not enough.
+    neighbor = checker.verify_program(replace(returned_view, initial_owners={1: "OwnerOwned", 2: "OwnerOwned", 3: "OwnerOwned"}))
+    accepted = checker.verify_program(returned_view)
+    ensure(neighbor.accepted and neighbor.final_store == accepted.final_store,
+           f"permissive packet grant should still typecheck with identical storage: {neighbor.errors}")
+    checker.verify_in_rocq([neighbor])
+    try:
+        checker.verify_in_rocq([neighbor], packet_outcomes={neighbor.name: "ValidatedPacket"})
+    except RuntimeError as exc:
+        ensure("Unable to unify" in str(exc), f"packet grant failed outside the exit proof: {exc}")
+    else:
+        raise AssertionError("Rocq accepted writable packet authority for ValidatedPacket")
+
 
 def cases() -> list[Case]:
     return [
         Case("Rocq SyncCore proofs under minimal CIC and rocqchk", _rocq_sync_core_proofs, lane="toolchain"),
+        Case("returned-loan last sibling close restores write", _rocq_returned_loan_sibling_continuation, lane="toolchain"),
         Case("compiled SyncCore Gallina replay in Rocq and rocqchk", _emitted_programs_rocq_replay, lane="toolchain"),
         Case("packet-validator-sync-core-exits-and-negatives", _packet_validator_sync_core_exits, lane="toolchain"),
         Case("returned shared duty transfer and refusal neighbors", _returned_view_controls, lane="toolchain"),

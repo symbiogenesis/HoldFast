@@ -734,7 +734,7 @@ class CoreSoundnessChecker:
         sync_core_bytes = (rocq_dir / "sync_core.v").read_bytes()
         units: list[tuple[str, bytes]] = [("sync_core.v", sync_core_bytes)]
         unit_names = ["sync_core"]
-        theorem_refs: list[str] = []
+        theorem_refs = ["SyncCore.transferred_loan_caller_write"] if packet_outcomes is not None else []
 
         for idx, verdict in enumerate(accepted_verdicts, start=1):
             solver_ledger.check_kernel_profile(verdict.emitted_gallina)
@@ -750,7 +750,8 @@ class CoreSoundnessChecker:
                 gallina += (
                     f"Import {mod_name}.\n"
                     f"Theorem packet_exit_observed : PacketExitModel.observes PacketExitModel.{outcome} "
-                    "prog_sig prog_st0 prog_d0 prog_cmd.\nProof. repeat split; reflexivity. Qed.\n"
+                    "prog_sig prog_st0 prog_d0 prog_cmd.\n"
+                    "Proof. repeat (first [ progress intros | split ]); reflexivity. Qed.\n"
                 )
                 theorem_refs.append(f"{unit_stem}.packet_exit_observed")
             units.append((f"{unit_stem}.v", gallina.encode("utf-8")))
@@ -1064,11 +1065,13 @@ def default_programs() -> tuple[CoreProgram, ...]:
 def packet_validator_core_programs() -> dict[str, CoreProgram]:
     """Validator-specific synchronous core models across framing, error, and returned-view exits."""
     base_init: dict[int, InitState] = {1: "Init", 2: "Init", 3: "Uninit"}
+    base_owners: dict[int, OwnerMode] = {1: "OwnerOwned", 2: "OwnerShared", 3: "OwnerOwned"}
     base_auths: tuple[AuthKind, ...] = ("AuthMemoryLoan", "AuthEffect")
     framing_short = CoreProgram(
         name="PacketFramingShort",
         initial_store={1: 99, 2: 0x56, 3: 0},
         initial_init=dict(base_init),
+        initial_owners=dict(base_owners),
         held_auths=base_auths,
         declared_reads=(1, 2),
         declared_writes=(3,),
@@ -1129,6 +1132,7 @@ def packet_validator_core_programs() -> dict[str, CoreProgram]:
         name="PacketSuccessReturnedView",
         initial_store={1: 99, 2: 0x56, 3: 0},
         initial_init=dict(base_init),
+        initial_owners=dict(base_owners),
         held_auths=base_auths,
         declared_reads=(1, 2),
         declared_writes=(1, 3),
@@ -1140,6 +1144,7 @@ def packet_validator_core_programs() -> dict[str, CoreProgram]:
         name="PacketSuccessWithInlineProof",
         initial_store={1: 99, 2: 0x56, 3: 0},
         initial_init=dict(base_init),
+        initial_owners=dict(base_owners),
         held_auths=base_auths,
         declared_reads=(1, 2),
         declared_writes=(1, 3),
@@ -1173,9 +1178,10 @@ def packet_validator_core_negatives() -> dict[str, CoreProgram]:
             name="PacketWriteSharedPkt",
             initial_store={1: 99, 2: 0x56, 3: 0},
             initial_init=dict(base_init),
+            initial_owners={1: "OwnerOwned", 2: "OwnerShared", 3: "OwnerOwned"},
             held_auths=base_auths,
             declared_reads=(1, 2),
-            declared_writes=(1, 3),
+            declared_writes=(1, 2, 3),
             required_init_locs=(1, 2, 3),
             expected_exit="ExitResultErr",
             steps=(
@@ -1260,7 +1266,7 @@ def qualify_packet_core(*, replay_rocq: bool = True) -> dict[str, object]:
         owner = "OwnerSuspended" if code is None else "OwnerOwned"
         if (verdict.exit_kind != ("ExitReturnedLoan" if code is None else "ExitResultErr")
                 or verdict.error_code != code or verdict.final_store != {1: dst_byte, 2: 0x56, 3: 1 if code is None else code}
-                or verdict.final_owners != {1: owner, 2: "OwnerOwned", 3: "OwnerOwned"}
+                or verdict.final_owners != {1: owner, 2: "OwnerShared", 3: "OwnerOwned"}
                 or verdict.active_loans != ((2,) if code is None else ())
                 or verdict.final_init.get(3) != "Init" or verdict.remaining_duties != ((20,) if code is None else ())):
             raise ValueError(f"packet core case {case} does not establish the expected exit observations")
@@ -1273,7 +1279,7 @@ def qualify_packet_core(*, replay_rocq: bool = True) -> dict[str, object]:
 
     controls = packet_validator_core_negatives()
     expected_refusals = {
-        "write_shared_pkt": "undeclared write effect",
+        "write_shared_pkt": "without exclusive access",
         "dropped_error_loan_restore": "leaked local loan",
         "proof_only_result_init": "Uninit",
     }

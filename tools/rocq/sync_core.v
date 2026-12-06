@@ -1025,6 +1025,35 @@ Proof.
   cbn. rewrite Nat.eqb_refl. reflexivity.
 Qed.
 
+(* Compose the returned shared loan with the caller's next write.  The
+   caller can only resume exclusive access when the last overlapping loan
+   has ended; closing the returned loan has no storage effect of its own. *)
+Theorem transferred_loan_caller_write : forall lid input p returned sig st n,
+  transfer_shared_loan lid input = Some (p, returned) ->
+  exists caller,
+    eval_cmd sig st returned (CWrite p (VNat n)) = None /\
+    eval_cmd sig st returned (CCloseLoan lid) =
+      Some (VUnit, ExitNormal, st, caller, eff_empty) /\
+    (has_active_loan_for p (d_loans caller) = true ->
+      eval_cmd sig st returned (CSeq (CCloseLoan lid) (CWrite p (VNat n))) = None) /\
+    (has_active_loan_for p (d_loans caller) = false ->
+      eval_cmd sig st returned (CSeq (CCloseLoan lid) (CWrite p (VNat n))) =
+        Some (VUnit, ExitNormal, store_set p n st,
+          mkDelta (set_init p Init (d_init caller)) (d_owners caller)
+            (d_loans caller) (d_duties caller), eff_write p)) /\
+    (forall q, q <> p -> store_get q (store_set p n st) = store_get q st).
+Proof.
+  intros lid input p returned sig st n Htransfer.
+  destruct (transferred_loan_caller_close _ _ _ _ Htransfer)
+    as [token [caller [_ [_ [_ [_ [Hsuspended [Hclose [_ [_ Howner]]]]]]]]]].
+  exists caller. repeat split.
+  - cbn [eval_cmd]. rewrite Hsuspended. reflexivity.
+  - cbn [eval_cmd]. rewrite Hclose. reflexivity.
+  - intro Hactive. cbn [eval_cmd]. rewrite Hclose, Howner, Hactive. reflexivity.
+  - intro Hnone. cbn [eval_cmd]. rewrite Hclose, Howner, Hnone. reflexivity.
+  - intros q Hdisjoint. apply store_get_set_neq. exact Hdisjoint.
+Qed.
+
 (* ================================================================= *)
 (* 8. Synchronous Core Judgment: Sigma ; Gamma ; Delta |- c : Exit(A, Q) ! E *)
 (* ================================================================= *)
@@ -1303,6 +1332,23 @@ Definition error_code (outcome : Outcome) : option nat :=
   | ValidatedPacket => None
   end.
 
+(* The packet grant is shared throughout the modeled call and continuation.
+   Reusing the initialized destination changes only its byte. *)
+Definition packet_read_only (sig : Sigma) (st : Store) (d : Delta) : Prop :=
+  lookup_owner (d_owners d) 2 = Some OwnerShared /\
+  eval_cmd sig st d (CRead 2) = Some (VNat 86, ExitNormal, st, d, eff_read 2) /\
+  forall n, eval_cmd sig st d (CWrite 2 (VNat n)) = None.
+
+Definition caller_reuses_dst (sig : Sigma) (st : Store) (d : Delta) (result_slot : nat) : Prop :=
+  forall n,
+    match eval_cmd sig st d (CWrite 1 (VNat n)) with
+    | Some (VUnit, ExitNormal, reused, after, eff) =>
+        store_get 1 reused = Some n /\ store_get 2 reused = Some 86 /\
+        store_get 3 reused = Some result_slot /\ eff = eff_write 1 /\
+        after = d /\ packet_read_only sig reused after
+    | _ => False
+    end.
+
 Definition observes (outcome : Outcome) (sig : Sigma) (st : Store) (d : Delta) (c : Cmd) : Prop :=
   match eval_cmd sig st d c with
   | None => False
@@ -1313,30 +1359,26 @@ Definition observes (outcome : Outcome) (sig : Sigma) (st : Store) (d : Delta) (
         | Some code => (VNat code, ExitResultErr, code, OwnerOwned, [])
         | None => (VUnit, ExitReturnedLoan, 1, OwnerSuspended, [mkLoan 2 1 true false true 20])
         end in
-      res = value /\ ex = exit_kind /\
+      packet_read_only sig st d /\ res = value /\ ex = exit_kind /\
       store_get 1 st' = Some dst_byte /\ store_get 2 st' = Some 86 /\
       store_get 3 st' = Some result_slot /\ lookup_init (d_init d') 3 = Some Init /\
       lookup_owner (d_owners d') 1 = Some dst_owner /\
-      lookup_owner (d_owners d') 2 = Some OwnerOwned /\
+      packet_read_only sig st' d' /\
       d_loans d' = loans /\
       match outcome with
       | ValidatedPacket =>
           d_duties d' = [20] /\
-          eval_cmd sig st' d' (CWrite 1 (VNat 7)) = None /\
+          (forall n, eval_cmd sig st' d' (CWrite 1 (VNat n)) = None) /\
+          eval_cmd sig st' d' (CRead 1) = Some (VNat 86, ExitNormal, st', d', eff_read 1) /\
           match eval_cmd sig st' d' (CCloseLoan 2) with
           | Some (VUnit, ExitNormal, st_after, caller, _) =>
               st_after = st' /\ d_duties caller = [] /\ d_loans caller = [] /\
               lookup_owner (d_owners caller) 1 = Some OwnerOwned /\
               eval_cmd sig st_after caller (CCloseLoan 2) = None /\
-              match eval_cmd sig st_after caller (CWrite 1 (VNat 7)) with
-              | Some (VUnit, ExitNormal, reused, _, _) =>
-                  store_get 1 reused = Some 7 /\ store_get 2 reused = Some 86 /\
-                  store_get 3 reused = Some 1
-              | _ => False
-              end
+              caller_reuses_dst sig st_after caller result_slot
           | _ => False
           end
-      | _ => d_duties d' = []
+      | _ => d_duties d' = [] /\ caller_reuses_dst sig st' d' result_slot
       end
   end.
 
