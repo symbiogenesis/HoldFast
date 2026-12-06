@@ -35,6 +35,7 @@ _SYNC_CORE_PROOFS = (
     "return_without_restoration_duty",
     "transferred_loan_caller_close",
     "transferred_loan_caller_write",
+    "transferred_view_caller_read",
     "exclusive_loan_blocks_owner_read",
     "write_frame_and_invalidation",
     "value_substitution_preserves_phase_and_typing",
@@ -61,7 +62,7 @@ def _rocq_sync_core_proofs() -> None:
 def _rocq_returned_loan_sibling_continuation() -> None:
     # A second non-local shared loan has its own restoration duty and must
     # remain effective after the newly returned view is closed.
-    fixture = """From Stdlib Require Import Lists.List.
+    fixture = r"""From Stdlib Require Import Lists.List.
 Require Import sync_core.
 Import ListNotations SyncCore.
 Definition sig := mkSigma [].
@@ -79,6 +80,25 @@ Proof. reflexivity. Qed.
 Theorem close_preserves_sibling :
   eval_cmd sig st returned (CCloseLoan 1) = Some (VUnit, ExitNormal, st, closed, eff_empty).
 Proof. reflexivity. Qed.
+Theorem read_selected_view :
+  match eval_cmd sig st initial (CReturnLoan 1) with
+  | Some (view, ExitReturnedLoan, contents, loans, _) =>
+      eval_cmd sig contents loans (CReadView view) = Some (VNat 99, ExitNormal, st, returned, eff_read 1) /\
+      eval_cmd sig contents closed (CReadView view) = None
+  | _ => False
+  end.
+Proof. split; reflexivity. Qed.
+Theorem only_sibling_reads_after_close :
+  eval_cmd sig st closed (CReadView (VReturnedView 2 1)) = Some (VNat 99, ExitNormal, st, closed, eff_read 1) /\
+  eval_cmd sig st closed (CReadView (VReturnedView 1 1)) = None /\
+  eval_cmd sig st closed (CReadView (VReturnedView 2 2)) = None /\
+  eval_cmd sig st closed (CReadView (VNat 2)) = None.
+Proof. repeat split; reflexivity. Qed.
+Theorem local_and_dutyless_handles_refused :
+  eval_cmd sig st initial (CReadView (VReturnedView 1 1)) = None /\
+  eval_cmd sig st (mkDelta (d_init returned) (d_owners returned) (d_loans returned) [20])
+    (CReadView (VReturnedView 1 1)) = None.
+Proof. split; reflexivity. Qed.
 Theorem sibling_still_blocks_write : forall n,
   eval_cmd sig st returned (CSeq (CCloseLoan 1) (CWrite 1 (VNat n))) = None.
 Proof. reflexivity. Qed.
@@ -94,6 +114,7 @@ Proof. reflexivity. Qed.
         theorem_refs=[
             "sibling.transfer_preserves_sibling", "sibling.close_preserves_sibling",
             "sibling.sibling_still_blocks_write", "sibling.last_close_restores_write",
+            "sibling.read_selected_view", "sibling.only_sibling_reads_after_close", "sibling.local_and_dutyless_handles_refused",
         ],
         module_name="AuditSiblingContinuation",
         audit_filename="AuditSiblingContinuation.v",
