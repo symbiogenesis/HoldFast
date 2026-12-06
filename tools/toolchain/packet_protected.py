@@ -409,6 +409,26 @@ def _read_subject(directory: Path, name: str, expected_sha256: object) -> bytes:
     return raw
 
 
+def _compiler_logs(report: dict[str, object]) -> Iterator[tuple[str, dict[str, object]]]:
+    producer = Path(cast("str", report["directory"]))
+    compiler_dir = producer / "compiler"
+    ccomp = cast("dict[str, dict[str, str]]", report["producers"])["ccomp"]["path"]
+    stages = (
+        ("preprocess", producer, ["-E", "packet_component.c", "-o", str(compiler_dir / "packet_component.i")]),
+        ("compile", compiler_dir, ["-S", "packet_component.i", "-o", "packet_component.s"]),
+    )
+    processes = report.get("compiler_processes")
+    if not isinstance(processes, list) or len(processes) != len(stages):
+        raise ValueError("protected-entry compiler process coverage is incomplete")
+    for process, (stage, cwd, args) in zip(processes, stages, strict=True):
+        log = f"compiler/packet_component.{stage}.log"
+        if (not isinstance(process, dict) or process.get("command") != [ccomp, "-fverifiedos-typed", "-dclight", *args]
+                or process.get("cwd") != str(cwd) or process.get("log") != str(producer / log)
+                or type(process.get("returncode")) is not int or process["returncode"] != 0):
+            raise ValueError(f"protected-entry {stage} compiler process subject or verdict changed")
+        yield log, process
+
+
 def _replay_case(
     case: str, record: dict[str, object], directory: Path, producer_directory: Path,
     component_assembly: str, simulator: str, profile: str,
@@ -509,6 +529,9 @@ def bind_report(
     _read_subject(directory, "compiler/packet_component.i", report.get("preprocessed_sha256"))
     component_assembly = _read_subject(directory, "compiler/packet_component.s",
                                        report.get("component_assembly_sha256")).decode("utf-8")
+    for log_name, process in _compiler_logs(report):
+        raw_log = _read_subject(directory, log_name, process.get("log_sha256"))
+        first_slice._read_retained_stdout(process, raw=raw_log)
     elf_digests = {}
     for case in CASES:
         record = cases[case]
@@ -536,6 +559,8 @@ def export_bundle(bound: BoundReport, directory: Path) -> None:
     files = {"packet_component.c": report["component_sha256"],
              "compiler/packet_component.i": report["preprocessed_sha256"],
              "compiler/packet_component.s": report["component_assembly_sha256"]}
+    for log_name, process in _compiler_logs(report):
+        files[log_name] = process["log_sha256"]
     cases = cast("dict[str, dict[str, object]]", report["cases"])
     for case in CASES:
         for extension, key in (("s", "assembly_sha256"), ("elf", "elf_sha256"), ("sail.log", "log_sha256")):

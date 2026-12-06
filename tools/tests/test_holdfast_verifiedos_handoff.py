@@ -549,6 +549,7 @@ def _packet_receipt_bindings() -> None:
         }
         compiler = root / "compiler"
         compiler.mkdir()
+        entry_report["compiler_processes"] = _write_compiler_processes(root, tools["ccomp"]["path"])
         entry_report["preprocessed_sha256"] = _write_packet_subject(compiler / "packet_component.i")
         component_stream = f"{packet_protected.RAW}:\naddi zero, zero, 0\nret\n"
         component_assembly = compiler / "packet_component.s"
@@ -634,6 +635,19 @@ def _write_packet_subject(path: Path) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _write_compiler_processes(root: Path, ccomp: str) -> list[dict[str, object]]:
+    compiler = root / "compiler"
+    processes: list[dict[str, object]] = []
+    for stage, cwd, args in (
+        ("preprocess", root, ["-E", "packet_component.c", "-o", str(compiler / "packet_component.i")]),
+        ("compile", compiler, ["-S", "packet_component.i", "-o", "packet_component.s"]),
+    ):
+        command = [ccomp, "-fverifiedos-typed", "-dclight", *args]
+        cd._observe_process(command, subprocess.CompletedProcess(command, 0, stage, "\n"),
+                            compiler / f"packet_component.{stage}.log", processes, cwd)
+    return processes
+
+
 def _write_protected_case(
     root: Path, case: str, component_stream: str, tools: dict[str, dict[str, str]],
 ) -> dict[str, object]:
@@ -693,6 +707,18 @@ def _protected_replay_refusals(
 
     verify_changed({**report, "cases": {**cases, "short": {**short, "outcome": "descriptor-refused"}}},
                    "observation differs")
+
+    preprocess, compile_stage = cast("list[dict[str, object]]", report["compiler_processes"])
+    verify_changed({key: value for key, value in report.items() if key != "compiler_processes"},
+                   "compiler process coverage")
+    for bad in ([preprocess], [compile_stage, preprocess], [preprocess, preprocess],
+                [preprocess, {**compile_stage, "command": preprocess["command"]}],
+                [{**preprocess, "cwd": compile_stage["cwd"]}, compile_stage],
+                [preprocess, {**compile_stage, "returncode": False}],
+                [{**preprocess, "log": compile_stage["log"]}, compile_stage]):
+        verify_changed({**report, "compiler_processes": bad}, "compiler process")
+    verify_changed({**report, "compiler_processes": [preprocess, {**compile_stage, "stdout_sha256": "0" * 64}]},
+                   "process stream hashes")
 
     log = root / "short.sail.log"
     original_log = log.read_bytes()
@@ -929,10 +955,12 @@ def _packet_core_coverage_binding() -> None:
                 _expect_refusal(partial(verify, omitted), f"Q25as live_check {field}")
 
             manifest["replay_rocq"] = True
-            units = ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, 7))]
+            units = ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, 7)), "packet_core_erasure"]
             replayed = {**baseline, "rocq_verified": True, "rocq_units": units}
             ensure(verify(replayed)["status"] == "matched", "packet core replay coverage was refused")
             _expect_refusal(lambda: verify({**replayed, "rocq_units": units[:-1]}), "Q25as live_check rocq_units")
+            _expect_refusal(lambda: verify({**replayed, "rocq_units": [*units[:-1], "sync_core_prog_6"]}),
+                            "Q25as live_check rocq_units")
             failed: dict[str, object] = {"ran": True, "check": "packet-core-model", "accepted": False, "rocq_verified": False}
             ensure(verify(failed)["status"] == "matched", "a declined packet core qualification was refused")
 
@@ -1279,6 +1307,20 @@ def _frontend_coverage_binding() -> None:
         validator_body = {"span": [validator_start, validator_end],
                           "body_hex": validator[validator_start:validator_end].hex()}
         validator_body_theorems = ["binding_parses_authored_validator_body"]
+        declaration_headers = {}
+        for name, prefix, end_marker in (
+            ("ValidationError", b"public union ValidationError", b"}"),
+            ("ValidatedPacket", b"public record ValidatedPacket", b";"),
+            ("CopyPacketToDst", b"private Unit CopyPacketToDst", b"requires"),
+            ("ComputePacketChecksum", b"private u8 ComputePacketChecksum", b"requires"),
+            ("PrepareAndValidatePacket", b"public Result<ValidatedPacket", b"requires"),
+        ):
+            start = validator.index(prefix)
+            end = validator.index(end_marker, start)
+            if end_marker != b"requires":
+                end += len(end_marker)
+            declaration_headers[name] = {"span": [start, end], "header_hex": validator[start:end].hex()}
+        declaration_theorems = ["binding_parses_packet_declarations"]
         pairs = ["width_boundaries_and_range", "first_slice_contextual_literals"]
         operators = ["%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-"]
         controls = [
@@ -1324,6 +1366,7 @@ def _frontend_coverage_binding() -> None:
                 "helper_bodies": helper_bodies,
                 "helper_call_statements": helper_calls,
                 "validator_body": validator_body,
+                "declaration_headers": declaration_headers,
                 "scrub_calls": [{"span": [7, 8], "target": "dst", "offset": 0, "length": 8, "fill": 0}],
                 "copy_program": {
                     "header_writes": [[0, 0], [1, 1], [2, 2], [3, 3]],
@@ -1378,6 +1421,7 @@ def _frontend_coverage_binding() -> None:
                     "return_syntax_theorems": return_theorems,
                     "helper_syntax_theorems": helper_theorems,
                     "validator_body_syntax_theorems": validator_body_theorems,
+                    "declaration_syntax_theorems": declaration_theorems,
                     **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
                 },
             }
@@ -1445,6 +1489,7 @@ def _frontend_coverage_binding() -> None:
             ensure(core["helper_bodies"] == helper_bodies, "handoff lost the authored helper bodies")
             ensure(core["helper_call_statements"] == helper_calls, "handoff lost the authored helper calls")
             ensure(core["validator_body"] == validator_body, "handoff lost the complete validator body")
+            ensure(core["declaration_headers"] == declaration_headers, "handoff lost the packet declaration headers")
             ensure(audit == {
                 "rocq_verified": True, "axioms": [], "binding_sha256": "a" * 64,
                 "unit_sha256": unit_sha256,
@@ -1457,6 +1502,7 @@ def _frontend_coverage_binding() -> None:
                 "return_syntax_theorems": return_theorems,
                 "helper_syntax_theorems": helper_theorems,
                 "validator_body_syntax_theorems": validator_body_theorems,
+                "declaration_syntax_theorems": declaration_theorems,
             }, str(audit))
             for forged in (
                 {**bound, "deployed_claims_closed": 0},
@@ -1521,6 +1567,13 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "core": {key: value for key, value in core.items() if key != "validator_body"}},
                 {**bound, "core": {**core, "validator_body": {**validator_body, "body_hex": ""}}},
                 {**bound, "core": {**core, "validator_body": {**validator_body, "span": [0, 1]}}},
+                {**bound, "core": {key: value for key, value in core.items() if key != "declaration_headers"}},
+                {**bound, "core": {**core, "declaration_headers": {
+                    name: row for name, row in declaration_headers.items() if name != "ValidatedPacket"
+                }}},
+                {**bound, "core": {**core, "declaration_headers": {
+                    **declaration_headers, "PrepareAndValidatePacket": declaration_headers["CopyPacketToDst"],
+                }}},
                 *(
                     {**bound, "core": {**core, "scrub_calls": [{**scrub, field: value}]}}
                     for field, value in (("span", [7, 9]), ("target", "pkt"), ("offset", 1), ("length", 7), ("fill", 1))
@@ -1552,6 +1605,8 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "rocq": {**audit, "helper_syntax_theorems": return_theorems}},
                 {**bound, "rocq": {key: value for key, value in audit.items() if key != "validator_body_syntax_theorems"}},
                 {**bound, "rocq": {**audit, "validator_body_syntax_theorems": []}},
+                {**bound, "rocq": {key: value for key, value in audit.items() if key != "declaration_syntax_theorems"}},
+                {**bound, "rocq": {**audit, "declaration_syntax_theorems": validator_body_theorems}},
                 {**bound, "rocq": {**audit, "binding_sha256": "b" * 64}},
                 {**bound, "rocq": {
                     **audit, "unit_sha256": {name: digest for name, digest in unit_sha256.items() if name != "FirstSlice.v"},
@@ -1875,6 +1930,7 @@ def _portable_handoff_bundle() -> None:
             "directory": str(producer),
             "producers": {"ccomp": tools["ccomp"], "simulator": tools["simulator"], "configuration": tools["profile"]},
             "preprocessed_sha256": _write_packet_subject(compiler / "packet_component.i"),
+            "compiler_processes": _write_compiler_processes(producer, tools["ccomp"]["path"]),
             "component_assembly_sha256": file_sha256(component_assembly),
             "cases": cases,
             "execution_scope": packet_protected._execution_scope(
@@ -1949,6 +2005,15 @@ def _portable_handoff_bundle() -> None:
             )
             scope = cast("dict[str, object]", relocated["protected_entry_scope"])
             ensure(scope["validation"] == "retained-trace-replay", f"unexpected scope: {scope!r}")
+
+            compile_log = bundle_dir / "protected/compiler/packet_component.compile.log"
+            original_log = compile_log.read_bytes()
+            compile_log.write_bytes(b"other compiler output")
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
+                "packet_component.compile.log",
+            )
+            compile_log.write_bytes(original_log)
 
             # Tampering local tool bytes, bundled ELF, bundled report, or bundled manifest must fail.
             local_ccomp.write_bytes(b"tampered-ccomp")
