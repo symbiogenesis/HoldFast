@@ -11,8 +11,10 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
+from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
@@ -20,14 +22,18 @@ from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_packet_protected import _trace
 from toolchain import (
     commit_trace,
+    copy_live_id_binding,
+    copy_service_trial,
     core_soundness,
     corpus,
+    elaborate,
     first_slice,
     frontend_correspondence,
     hashing,
     packet_entry_audit,
     packet_protected,
     packet_source_core,
+    parser,
     verifiedos_handoff,
 )
 from toolchain import compiler_diff as cd
@@ -931,6 +937,99 @@ def _packet_core_coverage_binding() -> None:
             ensure(verify(failed)["status"] == "matched", "a declined packet core qualification was refused")
 
 
+def _copy_service_coverage_binding() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-copy-laws-") as temporary:
+        root = Path(temporary).resolve()
+        output = root / "handoff.json"
+        module = "tools/toolchain/copy_service_trial.py"
+        example = copy_service_trial.COPY_SERVICE_EXAMPLE.as_posix()
+        laws = copy_service_trial.COPY_SERVICE_LAWS_V.as_posix()
+        for relative in (module, example, laws):
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((ROOT / relative).read_bytes())
+        _pin_sources(root, "sha1", module, example, laws)
+        gallina = "Definition sample_source := 0.\n"
+        binding = "Definition sample_binding := 1.\n"
+
+        def qualify(path: Path, *, ccomp_path: Path | None, replay_rocq: bool) -> dict[str, object]:
+            ensure(path == root and ccomp_path is None, "copy-service qualification used unexpected inputs")
+            return {
+                "accepted": True,
+                "rocq_laws_verified": replay_rocq,
+                "rocq_laws_axioms": [],
+                "rocq_laws_theorems": list(copy_service_trial.COPY_SERVICE_THEOREMS),
+                "source_example": {
+                    "source_sha256": file_sha256(root / example),
+                    "gallina_sha256": hashing.sha256_bytes(gallina.encode("utf-8")),
+                    "solver_ledger": [],
+                    "rocq_replayed": replay_rocq,
+                    "rocq_axioms": [],
+                    "live_id_binding": {
+                        "binding_sha256": hashing.sha256_bytes(binding.encode("utf-8")),
+                        "laws_sha256": file_sha256(root / laws),
+                        "theorems": [f"CopyLiveIdBinding.{name}" for name in copy_live_id_binding.BINDING_THEOREMS],
+                        "rocq_replayed": replay_rocq,
+                    },
+                },
+            }
+
+        with (
+            patch.object(parser, "cached_build", side_effect=lambda _: nullcontext(None)),
+            patch.object(parser, "parse_source", return_value={}),
+            patch.object(elaborate, "elaborate", return_value=SimpleNamespace(gallina=gallina)),
+            patch.object(copy_live_id_binding, "render_binding", return_value=binding) as render,
+        ):
+            def verify(manifest: dict[str, object], live: dict[str, object]) -> dict[str, object]:
+                producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
+                producers["Q25bb"]["live_check"] = live
+                _write_manifest(output, _resign(manifest))
+                with patch.object(copy_service_trial, "qualify_copy_service", side_effect=AssertionError):
+                    return verifiedos_handoff.verify_verifiedos_handoff(root, output)
+
+            with patch.object(copy_service_trial, "qualify_copy_service", side_effect=qualify):
+                for replay_rocq in (False, True):
+                    manifest = verifiedos_handoff.build_verifiedos_handoff(
+                        root, run_live_checks=True, replay_rocq=replay_rocq,
+                    )
+                    producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
+                    baseline = cast("dict[str, object]", producers["Q25bb"]["live_check"])
+                    verdict = verify(manifest, baseline)
+                    ensure(verdict["copy_service_source_laws"] == baseline, "copy-service laws were not retained")
+                    ensure(baseline["rocq_laws_verified"] is replay_rocq, str(baseline))
+                    ensure(verdict["production_admission"] is False, "local law coverage claimed deployment")
+                    source = cast("dict[str, object]", baseline["source_example"])
+                    live_binding = cast("dict[str, object]", source["live_id_binding"])
+                    for candidate in (
+                        {**baseline, "rocq_laws_verified": not replay_rocq},
+                        {**baseline, "rocq_laws_theorems": []},
+                        {**baseline, "rocq_laws_axioms": ["unresolved"]},
+                        {key: value for key, value in baseline.items() if key != "source_example"},
+                        {**baseline, "source_example": {**source, "source_sha256": "0" * 64}},
+                        {**baseline, "source_example": {**source, "gallina_sha256": "0" * 64}},
+                        {**baseline, "source_example": {**source, "rocq_replayed": not replay_rocq}},
+                        {**baseline, "source_example": {**source, "solver_ledger": ["unresolved"]}},
+                        *(
+                            {**baseline, "source_example": {**source, "live_id_binding": {
+                                **live_binding, field: value,
+                            }}}
+                            for field, value in (
+                                ("binding_sha256", "0" * 64),
+                                ("laws_sha256", "0" * 64),
+                                ("theorems", []),
+                                ("rocq_replayed", not replay_rocq),
+                            )
+                        ),
+                    ):
+                        _expect_refusal(partial(verify, manifest, candidate), "Q25bb copy-service source-law coverage differs")
+                    ensure(verify(manifest, baseline)["status"] == "matched", "unchanged source-law coverage was refused")
+                render.return_value = "Definition different_binding := 2.\n"
+                _expect_refusal(
+                    lambda: verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True),
+                    "Q25bb copy-service source-law coverage differs",
+                )
+
+
 def _entry_bridge_coverage_binding() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-entry-") as temporary:
         root = Path(temporary).resolve()
@@ -1175,6 +1274,11 @@ def _frontend_coverage_binding() -> None:
             start = validator.index(statement)
             helper_calls[name] = {"span": [start, start + len(statement)], "statement_hex": statement.hex()}
         helper_theorems = ["binding_parses_authored_helpers"]
+        validator_start = validator.index(b"\n{", validator.index(b"PrepareAndValidatePacket<region")) + 1
+        validator_end = validator.index(b"\n}", validator_start) + 2
+        validator_body = {"span": [validator_start, validator_end],
+                          "body_hex": validator[validator_start:validator_end].hex()}
+        validator_body_theorems = ["binding_parses_authored_validator_body"]
         pairs = ["width_boundaries_and_range", "first_slice_contextual_literals"]
         operators = ["%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-"]
         controls = [
@@ -1219,6 +1323,7 @@ def _frontend_coverage_binding() -> None:
                 "return_statements": returns,
                 "helper_bodies": helper_bodies,
                 "helper_call_statements": helper_calls,
+                "validator_body": validator_body,
                 "scrub_calls": [{"span": [7, 8], "target": "dst", "offset": 0, "length": 8, "fill": 0}],
                 "copy_program": {
                     "header_writes": [[0, 0], [1, 1], [2, 2], [3, 3]],
@@ -1272,6 +1377,7 @@ def _frontend_coverage_binding() -> None:
                     "destination_write_syntax_theorems": destination_write_theorems,
                     "return_syntax_theorems": return_theorems,
                     "helper_syntax_theorems": helper_theorems,
+                    "validator_body_syntax_theorems": validator_body_theorems,
                     **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
                 },
             }
@@ -1338,6 +1444,7 @@ def _frontend_coverage_binding() -> None:
             ensure(core["return_statements"] == returns, "handoff lost the authored return statements")
             ensure(core["helper_bodies"] == helper_bodies, "handoff lost the authored helper bodies")
             ensure(core["helper_call_statements"] == helper_calls, "handoff lost the authored helper calls")
+            ensure(core["validator_body"] == validator_body, "handoff lost the complete validator body")
             ensure(audit == {
                 "rocq_verified": True, "axioms": [], "binding_sha256": "a" * 64,
                 "unit_sha256": unit_sha256,
@@ -1349,6 +1456,7 @@ def _frontend_coverage_binding() -> None:
                 "destination_write_syntax_theorems": destination_write_theorems,
                 "return_syntax_theorems": return_theorems,
                 "helper_syntax_theorems": helper_theorems,
+                "validator_body_syntax_theorems": validator_body_theorems,
             }, str(audit))
             for forged in (
                 {**bound, "deployed_claims_closed": 0},
@@ -1410,6 +1518,9 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "core": {**core, "helper_call_statements": {**helper_calls, "ComputePacketChecksum": {
                     **helper_calls["ComputePacketChecksum"], "span": [0, 1],
                 }}}},
+                {**bound, "core": {key: value for key, value in core.items() if key != "validator_body"}},
+                {**bound, "core": {**core, "validator_body": {**validator_body, "body_hex": ""}}},
+                {**bound, "core": {**core, "validator_body": {**validator_body, "span": [0, 1]}}},
                 *(
                     {**bound, "core": {**core, "scrub_calls": [{**scrub, field: value}]}}
                     for field, value in (("span", [7, 9]), ("target", "pkt"), ("offset", 1), ("length", 7), ("fill", 1))
@@ -1439,6 +1550,8 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "rocq": {key: value for key, value in audit.items() if key != "helper_syntax_theorems"}},
                 {**bound, "rocq": {**audit, "helper_syntax_theorems": []}},
                 {**bound, "rocq": {**audit, "helper_syntax_theorems": return_theorems}},
+                {**bound, "rocq": {key: value for key, value in audit.items() if key != "validator_body_syntax_theorems"}},
+                {**bound, "rocq": {**audit, "validator_body_syntax_theorems": []}},
                 {**bound, "rocq": {**audit, "binding_sha256": "b" * 64}},
                 {**bound, "rocq": {
                     **audit, "unit_sha256": {name: digest for name, digest in unit_sha256.items() if name != "FirstSlice.v"},
@@ -1662,6 +1775,8 @@ def _live_checks_handoff() -> None:
         ensure(verified["status"] == "matched", f"live-check manifest verification failed: {verified!r}")
         ensure(verified["packet_source_core"] == frontend_live["packet_source_core"],
                "live handoff verification omitted the packet source-core evidence")
+        ensure(verified["copy_service_source_laws"] == producers["Q25bb"]["live_check"],
+               "live handoff verification omitted the copy-service source laws")
 
         for item, live in (("Q25as", core_live), ("Q25at", frontend_live)):
             live["rocq_verified"] = True
@@ -1874,6 +1989,7 @@ def _portable_handoff_bundle() -> None:
 def cases() -> list[Case]:
     return [
         Case("Q25ar packet core live coverage binding", _packet_core_coverage_binding),
+        Case("Q25ar copy-service source-law live coverage binding", _copy_service_coverage_binding),
         Case("Q25ar packet entry bridge live coverage binding", _entry_bridge_coverage_binding),
         Case("Q25ar packet entry uses and binds the selected target tools", _entry_target_tools),
         Case("Q25ar frontend live coverage binding", _frontend_coverage_binding),
