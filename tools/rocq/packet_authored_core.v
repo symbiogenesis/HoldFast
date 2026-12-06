@@ -935,6 +935,7 @@ Fixpoint tokens (bytes : list ascii) (word : list ascii) : list string :=
       (match nat_of_ascii c, rest with
        | 9, _ | 10, _ | 13, _ | 32, _ => tokens rest []
        | 33, "="%char :: tail => "!=" :: tokens tail []
+       | 46, "."%char :: tail => ".." :: tokens tail []
        | 124, "|"%char :: tail => "||" :: tokens tail []
        | _, _ => String c EmptyString :: tokens rest []
        end)
@@ -1050,6 +1051,72 @@ Definition statement_tokens (origin limit : N) (bytes : list nat) : option (list
   if (origin <? limit)%N && N.eqb (limit - origin) (N.of_nat (List.length bytes))
   then Some (tokens (map ascii_of_nat bytes) [])
   else None.
+
+(* The loop's upper bound has an explicit [usize representation](../../docs/language/first-release.md).
+   Do not accept an unsuffixed literal or strip arbitrary trailing tokens. *)
+Definition usize_literal (word : string) : option nat :=
+  let n := String.length word - 5 in
+  if String.eqb (String.substring n 5 word) "usize" then
+    match atom (String.substring 0 n word) with
+    | Some (Literal value) => Some value
+    | _ => None
+    end
+  else None.
+
+Definition checksum_body (origin limit : N) (bytes : list nat) : option AuthoredChecksum :=
+  match statement_tokens origin limit bytes with
+  | Some ["{"; "var"; "u8"; "acc"; "="; seed; "^"; "rawLen"; ";";
+          "foreach"; "("; "let"; "i"; "in"; start; ".."; bound; ")"; "{";
+          "if"; "("; "i"; "<"; "payloadLen"; ")"; "{";
+          "acc"; "="; "acc"; "^"; "pkt"; "["; offset; "+"; "i"; "]"; ";"; "}"; "}";
+          "return"; "acc"; ";"; "}"] =>
+    match atom seed, atom start, usize_literal bound, atom offset with
+    | Some (Literal s), Some (Literal i), Some n, Some (Literal o) =>
+      Some (mkAuthoredChecksum s i n o)
+    | _, _, _, _ => None
+    end
+  | _ => None
+  end.
+
+Definition copy_local_name (name : string) : bool :=
+  match atom name with
+  | Some _ => false
+  | None => match name with
+            | EmptyString | "var" | "let" | "return" | "in" | "ref" => false
+            | String first rest =>
+              let n := nat_of_ascii first in
+              ((65 <=? n) && (n <=? 90) || (97 <=? n) && (n <=? 122) || (n =? 95)) &&
+              forallb word_char (list_ascii_of_string rest)
+            end
+  end.
+
+Definition copy_body (origin limit : N) (bytes : list nat) : option (nat * nat) :=
+  match statement_tokens origin limit bytes with
+  | Some ["{"; "var"; target; "="; "dst"; "."; "Slice"; "("; dst_offset; ","; "payloadLen"; ")"; ";";
+          "let"; source; "="; "pkt"; "."; "Slice"; "("; pkt_offset; ","; "payloadLen"; ")"; ";";
+          receiver; "."; "CopyPrefix"; "("; argument; ","; "payloadLen"; ")"; ";"; "}"] =>
+    if copy_local_name target && copy_local_name source && negb (String.eqb target source) &&
+       String.eqb target receiver && String.eqb source argument then
+      match atom dst_offset, atom pkt_offset with
+      | Some (Literal d), Some (Literal p) => Some (d, p)
+      | _, _ => None
+      end
+    else None
+  | _ => None
+  end.
+
+Definition checksum_call (origin limit : N) (bytes : list nat) : bool :=
+  match statement_tokens origin limit bytes with
+  | Some ["let"; "actualChecksum"; "="; "ComputePacketChecksum"; "(";
+          "in"; "pkt"; ","; "rawLen"; ","; "payloadLen"; ")"; ";"] => true
+  | _ => false
+  end.
+
+Definition copy_call (origin limit : N) (bytes : list nat) : bool :=
+  match statement_tokens origin limit bytes with
+  | Some ["CopyPacketToDst"; "("; "ref"; "dst"; ","; "in"; "pkt"; ","; "payloadLen"; ")"; ";"] => true
+  | _ => false
+  end.
 
 Definition scrub_statement (origin limit : N) (bytes : list nat) : option AuthoredScrub :=
   match statement_tokens origin limit bytes with

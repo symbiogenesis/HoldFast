@@ -262,6 +262,22 @@ def _extract_authored_core_case() -> None:
         checksum_program == {"seed": 0x5A, "start": 0, "limit": 4, "payload_offset": 4},
         f"unexpected checksum program: {checksum_program!r}",
     )
+    bodies = cast("dict[str, dict[str, object]]", report["helper_bodies"])
+    calls = cast("dict[str, dict[str, object]]", report["helper_call_statements"])
+    ensure(set(bodies) == set(calls) == {"ComputePacketChecksum", "CopyPacketToDst"},
+           "both helper bodies and invocation statements must be present")
+    for rows, field in ((bodies, "body_hex"), (calls, "statement_hex")):
+        for name, row in rows.items():
+            start, stop = cast("list[int]", row["span"])
+            ensure(source[start:stop] == bytes.fromhex(cast("str", row[field])), f"{name} source bytes differ")
+            if field == "body_hex":
+                ensure(source[start:start + 1] == b"{" and source[stop - 1:stop] == b"}",
+                       f"{name} must retain its complete block body")
+    ensure(bytes.fromhex(cast("str", calls["ComputePacketChecksum"]["statement_hex"])) ==
+           b"let actualChecksum = ComputePacketChecksum(in pkt, rawLen, payloadLen);",
+           "checksum call must retain the entire authored binding")
+    ensure(bytes.fromhex(cast("str", calls["CopyPacketToDst"]["statement_hex"])) ==
+           b"CopyPacketToDst(ref dst, in pkt, payloadLen);", "copy call must retain borrow modes and arguments")
 
     ensure(
         report.get("proof_erasure_runtime_projection_identical") is True,
@@ -334,6 +350,8 @@ def _qualify_packet_source_core_case() -> None:
            "Rocq must audit the authored scrub and header-write equations")
     ensure(rocq["return_syntax_theorems"] == ["binding_parses_authored_returns"],
            "Rocq must audit all authored return statements")
+    ensure(rocq["helper_syntax_theorems"] == ["binding_parses_authored_helpers"],
+           "Rocq must audit helper bodies and borrowed call statements")
     ensure(
         rocq.get("core_theorems") == list(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS),
         f"unexpected core theorem list: {rocq.get('core_theorems')!r}",
@@ -788,6 +806,68 @@ def _return_source_replay() -> None:
         packet_source_core._return_parsing_proof({**core, "return_statements": rows[:-1]})
 
 
+def _helper_source_replay() -> None:
+    core = packet_source_core.extract_authored_packet_core(ROOT)
+    prelude = ("From Stdlib Require Import Strings.String Lists.List NArith.NArith.\n"
+               "Require Import packet_authored_core.\nImport ListNotations PacketAuthoredCore.\n"
+               "Definition extracted_copy := canonical_copy.\nDefinition extracted_checksum := canonical_checksum.\n")
+    copy, checksum = "CopyPacketToDst", "ComputePacketChecksum"
+    variants = (
+        ("helper_bodies", checksum, b"0x5A", b"90", True),
+        ("helper_bodies", checksum, b"4usize", b"0x04usize", True),
+        ("helper_bodies", checksum, b"0x5A", b"0x5B", False),
+        ("helper_bodies", checksum, b"u8 acc", b"u16 acc", False),
+        ("helper_bodies", checksum, b"4usize", b"4", False),
+        ("helper_bodies", checksum, b"0..4usize", b"0. .4usize", False),
+        ("helper_bodies", checksum, b"i < payloadLen", b"i <= payloadLen", False),
+        ("helper_bodies", checksum, b"pkt[4 + i]", b"pkt[5 + i]", False),
+        ("helper_bodies", checksum, b"return acc;", b"return acc; return acc;", False),
+        ("helper_bodies", copy, b"dst.Slice(4", b"dst.Slice(0x04", True),
+        ("helper_bodies", copy, b"pktPayload", b"sourceView", True),
+        ("helper_bodies", copy, b"pkt.Slice(4", b"pkt.Slice(5", False),
+        ("helper_bodies", copy, b"CopyPrefix(pktPayload", b"CopyPrefix(payloadView", False),
+        ("helper_bodies", copy, b"let pktPayload", b"var pktPayload", False),
+        ("helper_call_statements", checksum, b"in pkt", b"ref pkt", False),
+        ("helper_call_statements", checksum, b"rawLen, payloadLen", b"payloadLen, rawLen", False),
+        ("helper_call_statements", copy, b"ref dst, in pkt", b"in dst, ref pkt", False),
+        ("helper_call_statements", copy, b"payloadLen)", b"rawLen)", False),
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(directory, [
+            ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
+            ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
+        ])
+
+        def check(candidate: dict[str, object], *, prefix: str = prelude, accepted: bool) -> None:
+            proof = prefix + packet_source_core._helper_parsing_proof(candidate)
+            result = rocq_cache.compile_cached_unit(directory, "Helpers.v", proof.encode())
+            ensure((result.returncode == 0) == accepted, f"unexpected helper parsing verdict: {result.stderr}")
+            if not accepted:
+                ensure(f'File "./Helpers.v", line {len(proof.splitlines())},' in result.stderr,
+                       f"changed helper must fail at the source/projection equation: {result.stderr}")
+
+        for section, name, old, new, accepted in variants:
+            rows = cast("dict[str, dict[str, object]]", core[section])
+            row = rows[name]
+            field = "body_hex" if section == "helper_bodies" else "statement_hex"
+            raw = bytes.fromhex(cast("str", row[field]))
+            ensure(old in raw, f"missing helper control {old!r}")
+            changed = raw.replace(old, new)
+            start, _ = cast("list[int]", row["span"])
+            replacement = {**row, field: changed.hex(), "span": [start, start + len(changed)]}
+            check({**core, section: {**rows, name: replacement}}, accepted=accepted)
+        check(core, prefix=prelude.replace("extracted_checksum := canonical_checksum",
+                                          "extracted_checksum := mkAuthoredChecksum 90 0 4 5"), accepted=False)
+        check(core, prefix=prelude.replace("extracted_copy := canonical_copy",
+                                          "extracted_copy := mkAuthoredCopy [] 5 4"), accepted=False)
+        calls = cast("dict[str, dict[str, object]]", core["helper_call_statements"])
+        row = calls[copy]
+        start, stop = cast("list[int]", row["span"])
+        shifted = {**row, "span": [0, stop - start]}
+        check({**core, "helper_call_statements": {**calls, copy: shifted}}, accepted=False)
+
+
 def _elaborated_execution_refusals() -> None:
     unit = "packet_elaborated_execution.v"
     proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
@@ -831,6 +911,8 @@ def cases() -> list[Case]:
              _destination_write_source_replay, lane="toolchain"),
         Case("Q25at authored return bytes, error order, copied count, returned view and complete consumption",
              _return_source_replay, lane="toolchain"),
+        Case("Q25at full helper body syntax, projected offsets, borrowed invocation and source order",
+             _helper_source_replay, lane="toolchain"),
         Case("Q25at elaborated execution refuses changed view owner, copy source and error result",
              _elaborated_execution_refusals, lane="toolchain"),
     ]

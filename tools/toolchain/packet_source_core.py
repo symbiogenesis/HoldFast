@@ -121,6 +121,7 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
 PACKET_PREDICATE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_predicates", "binding_parses_authored_guard_inputs")
 PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_destination_writes",)
 PACKET_RETURN_SYNTAX_THEOREMS: Final = ("binding_parses_authored_returns",)
+PACKET_HELPER_SYNTAX_THEOREMS: Final = ("binding_parses_authored_helpers",)
 
 _CANONICAL_RUNTIME_STEPS: Final[tuple[str, ...]] = (
     "StepCheckFraming",
@@ -1077,6 +1078,7 @@ def _extract_core_from_artifacts(
         previous_stop = stop
     guard_headers: list[JsonObject] = []
     guard_input_bindings: dict[str, JsonObject] = {}
+    helper_call_statements: dict[str, JsonObject] = {}
     for stmt in cast("list[AstNode]", cast("AstNode", pavp_decl["body"])["statements"]):
         if stmt["kind"] == "let" and (name := _node_text(stmt["name"])) in (*_EXPECTED_HEADER_VALUES, "payloadLen"):
             start, stop = cast("list[int]", stmt["span"])
@@ -1086,6 +1088,16 @@ def _extract_core_from_artifacts(
             guard_input_bindings[name] = {
                 "statement_span": [start, stop], "value_span": [left, right], "statement_hex": source_bytes[start:stop].hex(),
             }
+        helper = None
+        if stmt["kind"] == "let" and _node_text(stmt["name"]) == "actualChecksum":
+            helper = "ComputePacketChecksum"
+        elif stmt["kind"] == "expression_statement" and _expression_shape(stmt["value"]) == _EXPECTED_COPY_CALL:
+            helper = "CopyPacketToDst"
+        if helper is not None:
+            start, stop = cast("list[int]", stmt["span"])
+            if not 0 <= start < stop <= len(source_bytes) or helper in helper_call_statements:
+                raise ValueError(f"invalid packet helper call interval for {helper}")
+            helper_call_statements[helper] = {"span": [start, stop], "statement_hex": source_bytes[start:stop].hex()}
         if stmt["kind"] != "if":
             continue
         start = cast("list[int]", stmt["span"])[0]
@@ -1101,6 +1113,12 @@ def _extract_core_from_artifacts(
     helper_sites, copy_offsets = _check_payload_copy_helper(decls["CopyPacketToDst"])
     pipeline["copy_sites"].extend(helper_sites)
     checksum_sites, checksum_program = _check_checksum_helper(decls["ComputePacketChecksum"])
+    helper_bodies: dict[str, JsonObject] = {}
+    for name in ("CopyPacketToDst", "ComputePacketChecksum"):
+        start, stop = cast("list[int]", cast("AstNode", decls[name]["body"])["span"])
+        if not 0 <= start < stop <= len(source_bytes) or name not in helper_call_statements:
+            raise ValueError(f"missing packet helper body or call interval for {name}")
+        helper_bodies[name] = {"span": [start, stop], "body_hex": source_bytes[start:stop].hex()}
     effects_by_fn, loan_summary = _extract_effects_and_loans(decls, checked, pipeline["return_paths"])
     guard_sites = _collect_usize_addition_sites(decls, checked, observations, lowered_c)
     module_proofs = _extract_module_proof_blocks(parsed)
@@ -1119,6 +1137,8 @@ def _extract_core_from_artifacts(
         "guard_input_bindings": guard_input_bindings,
         "destination_write_statements": destination_write_statements,
         "return_statements": return_statements,
+        "helper_bodies": helper_bodies,
+        "helper_call_statements": helper_call_statements,
         "copy_program": {"header_writes": header_writes, **copy_offsets},
         "erased_runtime_steps": [
             s["step"] for s in pipeline["steps"] if s["step"] not in {"InlineAssert", "InlineProofBlock"}
@@ -1258,6 +1278,39 @@ def _return_parsing_proof(core_report: JsonObject) -> str:
 Proof. reflexivity. Qed."""
 
 
+def _helper_parsing_proof(core_report: JsonObject) -> str:
+    bodies = cast("dict[str, JsonObject]", core_report["helper_bodies"])
+    calls = cast("dict[str, JsonObject]", core_report["helper_call_statements"])
+    returns = cast("list[JsonObject]", core_report["return_statements"])
+    headers = cast("list[JsonObject]", core_report["guard_headers"])
+    writes = cast("list[JsonObject]", core_report["destination_write_statements"])
+
+    def term(row: JsonObject, field: str) -> str:
+        start, stop = cast("list[int]", row["span"])
+        byte_list = "; ".join(str(byte) for byte in bytes.fromhex(cast("str", row[field])))
+        return f"{start}%N {stop}%N [{byte_list}]"
+
+    copy = "CopyPacketToDst"
+    checksum = "ComputePacketChecksum"
+    checksum_start, checksum_stop = cast("list[int]", calls[checksum]["span"])
+    copy_start, copy_stop = cast("list[int]", calls[copy]["span"])
+    length_return_stop = cast("list[int]", returns[2]["span"])[1]
+    checksum_guard_start = cast("list[int]", headers[3]["header_span"])[0]
+    last_write_stop = cast("list[int]", writes[-1]["span"])[1]
+    success_return_start = cast("list[int]", returns[-1]["span"])[0]
+    return f"""Theorem binding_parses_authored_helpers :
+  GuardSyntax.checksum_body {term(bodies[checksum], 'body_hex')} = Some extracted_checksum /\\
+  GuardSyntax.copy_body {term(bodies[copy], 'body_hex')} =
+    Some (copy_destination_offset extracted_copy, copy_packet_offset extracted_copy) /\\
+  GuardSyntax.checksum_call {term(calls[checksum], 'statement_hex')} = true /\\
+  GuardSyntax.copy_call {term(calls[copy], 'statement_hex')} = true /\\
+  ({length_return_stop} <=? {checksum_start})%N = true /\\
+  ({checksum_stop} <=? {checksum_guard_start})%N = true /\\
+  ({last_write_stop} <=? {copy_start})%N = true /\\
+  ({copy_stop} <=? {success_return_start})%N = true.
+Proof. repeat split; reflexivity. Qed."""
+
+
 def _render_binding_rocq(core_report: JsonObject) -> str:
     steps = cast("list[JsonObject]", core_report["steps"])
     step_terms: list[str] = []
@@ -1379,6 +1432,8 @@ Definition extracted_view : AuthoredView :=
     {'true' if view['read_only'] else 'false'} {view['offset']}.
 
 {_return_parsing_proof(core_report)}
+
+{_helper_parsing_proof(core_report)}
 
 Definition extracted_steps : list AuthoredStep := {steps_list}.
 
@@ -1605,6 +1660,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_PREDICATE_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_RETURN_SYNTAX_THEOREMS),
+        *(f"PacketAuthoredBinding.{name}" for name in PACKET_HELPER_SYNTAX_THEOREMS),
     ]
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
         units,
@@ -1625,6 +1681,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         "predicate_syntax_theorems": list(PACKET_PREDICATE_SYNTAX_THEOREMS),
         "destination_write_syntax_theorems": list(PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
         "return_syntax_theorems": list(PACKET_RETURN_SYNTAX_THEOREMS),
+        "helper_syntax_theorems": list(PACKET_HELPER_SYNTAX_THEOREMS),
         "compile_ms": compile_ns // 1_000_000,
         "rocqchk_ms": chk_ns // 1_000_000,
     }
@@ -2066,6 +2123,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
             "predicate_syntax_theorems": list(PACKET_PREDICATE_SYNTAX_THEOREMS),
             "destination_write_syntax_theorems": list(PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
             "return_syntax_theorems": list(PACKET_RETURN_SYNTAX_THEOREMS),
+            "helper_syntax_theorems": list(PACKET_HELPER_SYNTAX_THEOREMS),
         }
 
     return {
