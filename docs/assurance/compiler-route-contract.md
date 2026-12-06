@@ -93,6 +93,9 @@ Q25as records the modeled packet exits, loan and phase refusals, and the
 proof-erasure check. The core replay checks shared packet authority and
 destination reuse on refusal or after closing the returned view on success.
 Its restoration law requires the last outstanding loan to close.
+The packet core replay also proves that its original and proof-instrumented
+returned-view commands agree for every initial signature, store and duty state,
+including their result, exit and ordered effects.
 Q25at records the supported frontend verdict and the
 authored validator's bounded source-core projection. It records the two framing
 extent comparisons and the disjointness call, then the byte-derived header,
@@ -121,6 +124,8 @@ It parses both checksum and copy helper bodies and their invocation statements
 against the projected operations, including borrow modes and call order.
 A bounded body check covers the complete validator body using the 21 ordered
 source fragments and the intervening whitespace and braces.
+The declaration parser checks the ordered error cases, region-bound read-only
+result field and the three callable signatures through their declared effects.
 The handoff reconstructs the body and statement spans, bytes, theorem inventories
 and comparison units and checks the recorded replay status. Q25ap records the
 [abstract entry bridge](../../tools/rocq/packet_entry_bridge.v) proof units,
@@ -154,7 +159,9 @@ Verification also checks the live Q25ba inventory's missing
 deployed claims and stated carrier-law count against the checkout. For the optional
 protected entry attachment, the binding check reconstructs the entry component
 from the checked packet lowering and requires its SHA-256 to match the report
-and retained C bytes. The attachment also binds the three retained assembly, ELF
+and retained C bytes. It checks the ordered preprocessing and assembly
+commands against the selected compiler and their retained process logs.
+The attachment also binds the three retained assembly, ELF
 and trace subjects to the same validator revision and tool identities. VerifiedOS
 can replay the traces independently using the bound report digest and producer
 revision. The manifest reports the packet's deployed claims as pending.

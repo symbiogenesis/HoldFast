@@ -1828,6 +1828,14 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+Protected-entry verification checks the two ordered compiler processes and
+binds their arguments, working directories, exit statuses and retained log
+streams. Portable exports carry both logs. The handoff controls also exercise
+recomputed manifests with substituted packet declaration evidence and a
+missing core erasure unit.
+[Protected component verifier](../../tools/toolchain/packet_protected.py) ·
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 The handoff reconstructs the complete validator body and its syntax theorem.
 The Q25bb live entry binds the committed copy-service source and laws,
 regenerated Gallina and live-ID proof digests, all 15 ring-law names and both
@@ -2680,6 +2688,15 @@ proof bindings. The matching committed handoff passes the same verifier.
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
 #### Q25ba · Accept the synchronous component at the exact-artifact endpoint
+
+The classifier audit binds eight theorem statements. Rocq checks the elaborated
+destination's base, length, tag and two permission bits against the original
+descriptor for every input. With the entry permissions, all bytes from offset
+eight to the original end therefore survive every exit. A proof control retains
+the complete store but truncates the descriptor to eight bytes. Rocq rejects
+it at the metadata theorem.
+[Classifier proof](../../tools/rocq/packet_source_correspondence.v) ·
+[Kernel controls](../../tools/tests/test_holdfast_packet_outcome.py)
 
 The CompCert and Sail replay at `877ff7f` passes nine baseline and 25
 perturbed call observations. Rocq checks 78 exports with zero solver-trusted
@@ -3753,6 +3770,13 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+At `d062f3e`, Rocq checked `binding_parses_packet_declarations` with no
+axioms. Its five source intervals cover the error union, the returned record
+and the validator and two helper signatures through their effects. The
+controls change interface roles, field order, types and source coverage.
+The 13 focused packet source-core cases passed in WSL.
+[Declaration parser and controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 The generated `binding_parses_authored_validator_body` theorem checks the
 complete validator body against its 21 ordered, previously parsed source
@@ -6793,6 +6817,15 @@ package bundles require a producer within this Gallina profile.
 <a id="q25as-prove-the-synchronous-core-interpretation-and-composition-laws"></a>
 
 ## Q25as · Prove the synchronous core interpretation and composition laws
+
+At `ab48a18`, Rocq checked that a proof-only sequence before a modeled
+command erases to the same command as erasing its body alone. Evaluation of
+the instrumented and original packet returned-view commands agrees for every
+initial signature, store and duty state. This includes the return value,
+exit, permissions, outstanding duties, effects and refusal. A changed runtime
+read fails the comparison even when the final store and exit agree.
+[Core erasure law](../../tools/rocq/sync_core.v) ·
+[Packet model and controls](../../tools/tests/test_holdfast_core_soundness.py)
 
 The `SyncCore.transferred_loan_caller_write` law connects a returned loan's
 transfer and caller close to the destination write, requiring the last loan

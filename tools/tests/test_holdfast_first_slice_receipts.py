@@ -61,6 +61,8 @@ PACKET_PROOFS = (
         "destination_suffix_is_preserved",
         "accepted_view_has_read_only_extent",
         "accepted_destination_bytes",
+        "destination_metadata_preserved",
+        "original_destination_suffix_is_preserved",
     )),
 )
 

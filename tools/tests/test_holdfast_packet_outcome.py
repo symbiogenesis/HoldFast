@@ -136,6 +136,21 @@ def _classifier_correspondence() -> None:
         ensure(result.returncode > 0 and location is not None and int(location[1]) == checksum_line
                and "Unable to unify" in result.stderr and "ComputePacketChecksum" in result.stderr,
                f"shifted payload read missed the checksum correspondence lemma: {result.stderr[-1800:]}")
+        preserved = "descriptor_metadata (destination_after dst pkt) = descriptor_metadata dst."
+        ensure(consumer.count(preserved) == 1, "destination metadata statement moved")
+        shortened = consumer.replace(preserved, """let s := destination_after dst pkt in
+  let truncated := holdfast_mk_span byte (holdfast_Span_Base byte s) (size 8)
+    (holdfast_Span_Tag byte s) (holdfast_Span_PermRead byte s)
+    (holdfast_Span_PermWrite byte s) (holdfast_Span_Store byte s) in
+  descriptor_metadata truncated = descriptor_metadata dst.""")
+        # The neighbor retains the complete store but drops the caller's original suffix extent.
+        proof_start = shortened.index("Proof.", shortened.index("Theorem destination_metadata_preserved"))
+        proof_end = shortened.index("Qed.", proof_start)
+        result = rocq_cache.compile_cached_unit(directory, "Shortened.v", shortened.encode(), compiler=compiler)
+        location = re.search(r'File "(?:\./)?Shortened\.v", line (\d+)', result.stderr)
+        ensure(result.returncode > 0 and location is not None and "Unable to unify" in result.stderr
+               and shortened.count("\n", 0, proof_start) + 1 <= int(location[1]) <= shortened.count("\n", 0, proof_end) + 1,
+               f"truncated destination missed the metadata theorem: {result.stderr[-1800:]}")
 
 
 def cases() -> list[Case]:
@@ -143,5 +158,5 @@ def cases() -> list[Case]:
                  _opaque_error_precedence, lane="toolchain"),
             Case("packet descriptor field safety and framing agree with the foreign entry layout",
                  _framing_backing_layout, lane="toolchain"),
-            Case("packet validator correspondence refuses swapped error precedence and shifted checksum reads",
+            Case("packet correspondence refuses swapped errors, shifted checksum reads and a truncated destination",
                  _classifier_correspondence, lane="toolchain")]

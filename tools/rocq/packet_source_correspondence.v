@@ -248,4 +248,35 @@ Section Contract.
       now apply holdfast_int_eq_true in padding. }
   Qed.
 End Contract.
+
+(* Inspect the elaborated post-state to establish the destination's extent and
+   authority on every exit. The byte law above can then use the caller's bounds. *)
+Local Transparent holdfast_d54_PrepareAndValidatePacket_post_dst.
+
+Definition descriptor_metadata (s : span) :=
+  (holdfast_Span_Base byte s, length s, holdfast_Span_Tag byte s,
+   holdfast_Span_PermRead byte s, holdfast_Span_PermWrite byte s).
+
+Theorem destination_metadata_preserved (dst pkt : span) :
+  descriptor_metadata (destination_after dst pkt) = descriptor_metadata dst.
+Proof.
+  unfold destination_after.
+  repeat match goal with |- context [if ?guard then _ else _] => destruct guard end;
+    reflexivity.
+Qed.
+
+Theorem original_destination_suffix_is_preserved (dst pkt : span) (index : usize) :
+  can_read dst = true -> can_write dst = true -> can_read pkt = true ->
+  holdfast_int_ge 4 index (size 8) = true ->
+  holdfast_int_lt 4 index (length dst) = true ->
+  read (destination_after dst pkt) index = read dst index.
+Proof.
+  intros dst_read dst_write pkt_read past_work_area in_original.
+  apply (destination_suffix_is_preserved dst pkt dst_read dst_write pkt_read index);
+    try assumption.
+  pose proof (destination_metadata_preserved dst pkt) as metadata.
+  unfold descriptor_metadata in metadata. injection metadata as _ same_length _ _ _.
+  now rewrite same_length.
+Qed.
+
 End PacketSourceCorrespondence.
