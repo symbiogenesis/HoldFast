@@ -274,6 +274,16 @@ def _extract_authored_core_case() -> None:
     bodies = cast("dict[str, dict[str, object]]", report["helper_bodies"])
     calls = cast("dict[str, dict[str, object]]", report["helper_call_statements"])
     body = cast("dict[str, object]", report["validator_body"])
+    contract_blocks = cast("dict[str, dict[str, object]]", report["contract_blocks"])
+    for name, counts in {"CopyPacketToDst": (9, 0), "ComputePacketChecksum": (3, 0),
+                         "PrepareAndValidatePacket": (3, 10)}.items():
+        left, right = cast("list[int]", contract_blocks[name]["span"])
+        function_body = bodies.get(name, body)
+        ensure(left == cast("list[int]", declarations[name]["span"])[1]
+               and right == cast("list[int]", function_body["span"])[0], f"{name} contract coverage must be contiguous")
+        raw = bytes.fromhex(cast("str", contract_blocks[name]["contract_hex"]))
+        ensure(raw == source[left:right] and (raw.count(b"requires "), raw.count(b"ensures ")) == counts,
+               f"{name} must retain every clause from the source bytes")
     start, stop = cast("list[int]", body["span"])
     raw_body = source[start:stop]
     ensure(raw_body == bytes.fromhex(cast("str", body["body_hex"])),
@@ -373,6 +383,8 @@ def _qualify_packet_source_core_case() -> None:
            "Rocq must audit complete coverage and source order of the validator body")
     ensure(rocq["declaration_syntax_theorems"] == ["binding_parses_packet_declarations"],
            "Rocq must audit the ordered packet types, entry point and helper signatures")
+    ensure(rocq["contract_syntax_theorems"] == ["binding_parses_packet_contracts", "binding_guards_supply_helper_requirements"],
+           "Rocq must audit the authored contracts and guard-derived helper premises")
     ensure(
         rocq.get("core_theorems") == list(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS),
         f"unexpected core theorem list: {rocq.get('core_theorems')!r}",
@@ -983,6 +995,48 @@ def _declaration_source_replay() -> None:
             })
 
 
+def _contract_source_replay() -> None:
+    core = packet_source_core.extract_authored_packet_core(ROOT)
+    blocks = cast("dict[str, dict[str, object]]", core["contract_blocks"])
+    entry, checksum, copy = "PrepareAndValidatePacket", "ComputePacketChecksum", "CopyPacketToDst"
+    prelude = ("From Stdlib Require Import Lists.List NArith.NArith.\n"
+               "Require Import packet_authored_core.\nImport ListNotations PacketAuthoredCore.\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(directory, [
+            ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
+            ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
+        ])
+
+        def check(name: str, row: dict[str, object], *, accepted: bool) -> None:
+            proof = prelude + packet_source_core._contract_parsing_proof({**core, "contract_blocks": {**blocks, name: row}})
+            result = rocq_cache.compile_cached_unit(directory, "Contracts.v", proof.encode())
+            ensure((result.returncode == 0) == accepted, f"unexpected contract replay: {result.stderr}")
+            if not accepted:
+                ensure(f'File "./Contracts.v", line {len(proof.splitlines())},' in result.stderr,
+                       f"mutated contract must fail at the checked equality: {result.stderr}")
+
+        for name, old, new, accepted in (
+            (entry, b"&& !payloadView.CanWrite", b"&&\t!payloadView.CanWrite", True),
+            (copy, b"dst.Length >= 8", b"dst.Length >= 9", False),
+            (checksum, b"pkt.CanRead", b"pkt.CanLoad", False),
+            (checksum, b"payloadLen <= 4", b"payloadLen < =4", False),
+            (entry, b"&& !payloadView.CanWrite", b"&&  payloadView.CanWrite", False),
+            (entry, b"<==> (result", b"< ==>(result", False),
+            (entry, b"dst[i] == old(dst)[i]", b"dst[i] == old(pkt)[i]", False),
+            (entry, b"SpecPacketOutcome(in old(dst), in pkt)", b"SpecPacketOutcome(in old(pkt), in dst)", False),
+        ):
+            row = blocks[name]
+            raw = bytes.fromhex(cast("str", row["contract_hex"]))
+            ensure(raw.count(old) == 1 and len(old) == len(new), f"contract control must preserve intervals: {old}")
+            check(name, {**row, "contract_hex": raw.replace(old, new).hex()}, accepted=accepted)
+        row = blocks[entry]
+        start, stop = cast("list[int]", row["span"])
+        check(entry, {**row, "span": [start + 1, stop + 1]}, accepted=False)
+        with raises(ValueError, msg="missing helper contracts must refuse"):
+            packet_source_core._contract_parsing_proof({**core, "contract_blocks": {entry: blocks[entry]}})
+
+
 def _elaborated_execution_refusals() -> None:
     unit = "packet_elaborated_execution.v"
     proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
@@ -1032,6 +1086,8 @@ def cases() -> list[Case]:
              _validator_body_source_replay, lane="toolchain"),
         Case("Q25at packet declaration bytes, error order, borrow regions, helper signatures and effects",
              _declaration_source_replay, lane="toolchain"),
+        Case("Q25at packet contracts, helper premises, bound references and operator adjacency",
+             _contract_source_replay, lane="toolchain"),
         Case("Q25at elaborated execution refuses changed view owner, copy source and error result",
              _elaborated_execution_refusals, lane="toolchain"),
     ]

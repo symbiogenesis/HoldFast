@@ -935,8 +935,15 @@ Fixpoint tokens (bytes : list ascii) (word : list ascii) : list string :=
       (match nat_of_ascii c, rest with
        | 9, _ | 10, _ | 13, _ | 32, _ => tokens rest []
        | 33, "="%char :: tail => "!=" :: tokens tail []
+       | 38, "&"%char :: tail => "&&" :: tokens tail []
        | 39, _ => tokens rest [c]
        | 46, "."%char :: tail => ".." :: tokens tail []
+       | 60, "="%char :: "="%char :: ">"%char :: tail => "<==>" :: tokens tail []
+       | 60, "="%char :: tail => "<=" :: tokens tail []
+       | 61, "="%char :: ">"%char :: tail => "==>" :: tokens tail []
+       | 61, "="%char :: tail => "==" :: tokens tail []
+       | 61, ">"%char :: tail => "=>" :: tokens tail []
+       | 62, "="%char :: tail => ">=" :: tokens tail []
        | 124, "|"%char :: tail => "||" :: tokens tail []
        | 126, ">"%char :: tail => "~>" :: tokens tail []
        | _, _ => String c EmptyString :: tokens rest []
@@ -1349,6 +1356,113 @@ Definition validator_body (origin limit : N) (bytes : list nat)
     | _ => false
     end
   else false.
+
+(* Read the [packet contracts](../../examples/first_slice.hf) between the
+   previously bound function signature and opening brace. *)
+Inductive span_role := Destination | Packet.
+Inductive access_right := Read | Write.
+Inductive requirement :=
+| Access (role : span_role) (right : access_right)
+| MinimumLength (role : span_role) (limit : nat)
+| DisjointSpans
+| PayloadLimit (limit : nat)
+| PayloadFits (offset : nat) (role : span_role).
+
+Definition read_role (name : string) : option span_role :=
+  match name with "dst" => Some Destination | "pkt" => Some Packet | _ => None end.
+
+Definition read_bound (literal : string) (build : nat -> requirement)
+    (rest : list string) : option (requirement * list string) :=
+  match atom literal with Some (Literal n) => Some (build n, rest) | _ => None end.
+
+Definition read_requirement (ts : list string) : option (requirement * list string) :=
+  match ts with
+  | name :: "." :: "CanRead" :: rest =>
+    option_map (fun r => (Access r Read, rest)) (read_role name)
+  | name :: "." :: "CanWrite" :: rest =>
+    option_map (fun r => (Access r Write, rest)) (read_role name)
+  | name :: "." :: "Length" :: ">=" :: n :: rest =>
+    match read_role name with Some r => read_bound n (MinimumLength r) rest | None => None end
+  | "dst" :: "." :: "Disjoint" :: "(" :: "pkt" :: ")" :: rest =>
+    Some (DisjointSpans, rest)
+  | "payloadLen" :: "<=" :: n :: rest => read_bound n PayloadLimit rest
+  | n :: "+" :: "payloadLen" :: "<=" :: name :: "." :: "Length" :: rest =>
+    match read_role name with Some r => read_bound n (fun k => PayloadFits k r) rest | None => None end
+  | _ => None
+  end.
+
+Fixpoint read_contract (fuel : nat) (ts : list string)
+    : option (list requirement * list string) :=
+  match ts with
+  | "requires" :: more =>
+    match fuel, read_requirement more with
+    | S n, Some (clause, rest) =>
+      option_map (fun result => (clause :: fst result, snd result)) (read_contract n rest)
+    | _, _ => None
+    end
+  | _ => Some ([], ts)
+  end.
+
+Definition contract_block (header_stop origin limit body_start : N) (bytes : list nat) :=
+  if N.eqb header_stop origin && N.eqb limit body_start then
+    match statement_tokens origin limit bytes with Some ts => read_contract 9 ts | None => None end
+  else None.
+
+Definition entry_requirements := [Access Destination Read; Access Destination Write; Access Packet Read].
+Definition checksum_requirements := [Access Packet Read; PayloadLimit 4; PayloadFits 4 Packet].
+Definition copy_requirements := (entry_requirements ++
+  [MinimumLength Destination 8; MinimumLength Packet 4; DisjointSpans;
+   PayloadLimit 4; PayloadFits 4 Packet; PayloadFits 4 Destination])%list.
+
+(* The bounded reader recognizes the ten ordered guarantees of the
+   [validator](../../examples/first_slice.hf), including binders and old-state
+   references. Keep a separate token stream for the specification. *)
+Definition validator_guarantees : list string :=
+  let clauses := [
+    "ensures (if (result is Ok(ValidatedPacket(copied, payloadView))) copied <= 4 && payloadView.Length == copied && payloadView.CanRead && !payloadView.CanWrite else dst.Length == old(dst.Length) && dst.CanRead && dst.CanWrite)";
+    "ensures SpecPacketValid(in old(dst), in pkt) <==> (result is Ok(_))";
+    "ensures (result is Err(FramingShort)) ==> dst == old(dst)";
+    "ensures ((result is Err(_)) && !(result is Err(FramingShort)) && dst.Length >= 8) ==> dst.Slice(0, 8).Model.All(b => b == 0x00)";
+    "ensures (result is Ok(_)) ==> dst.Slice(0, 4).Model == pkt.Slice(0, 4).Model";
+    "ensures ((result is Ok(_)) && dst.Length >= 8 && pkt.Length >= 4 && usize.From(pkt[1]) <= 4 && 4 + usize.From(pkt[1]) <= dst.Length) ==> result == Ok(ValidatedPacket(usize.From(pkt[1]), in dst.Slice(4, usize.From(pkt[1])).ReadOnly()))";
+    "ensures (forall (usize i) when result is Ok(ValidatedPacket(copied, _)) && copied <= 4 && i >= 4 && i < 4 + copied && i < dst.Length && i < pkt.Length => dst[i] == pkt[i])";
+    "ensures (forall (usize i) when result is Ok(ValidatedPacket(copied, _)) && copied <= 4 && i >= 4 + copied && i >= 4 && i < 8 && i < dst.Length => dst[i] == 0x00)";
+    "ensures (forall (usize i) when i >= 8 && i < dst.Length && i < old(dst.Length) => dst[i] == old(dst)[i])";
+    "ensures PacketOutcome(result) == SpecPacketOutcome(in old(dst), in pkt)"
+  ] in flat_map (fun clause => tokens (list_ascii_of_string clause) []) clauses.
+
+Definition meets (inp : PacketInput) (rights : span_role -> access_right -> Prop)
+    (clause : requirement) : Prop :=
+  let extent r := match r with Destination => pi_dst_len inp | Packet => pi_pkt_len inp end in
+  match clause with
+  | Access r a => rights r a
+  | MinimumLength r n => n <= extent r
+  | DisjointSpans => Layout.disjoint_test (pi_destination inp) (pi_packet inp) = true
+  | PayloadLimit n => pi_raw_len inp <= n
+  | PayloadFits offset r => offset + pi_raw_len inp <= extent r
+  end.
+
+Definition meets_contract (contract : option (list requirement * list string)) inp rights :=
+  match contract with Some (clauses, _) => Forall (meets inp rights) clauses | None => False end.
+
+Lemma helper_requirements_after_guards inp rights :
+  Forall (meets inp rights) entry_requirements ->
+  evaluate_framing canonical_framing inp = true -> evaluate_length canonical_length inp = true ->
+  Forall (meets inp rights) copy_requirements /\ Forall (meets inp rights) checksum_requirements.
+Proof.
+  intros perms framed bounded.
+  rewrite authored_framing_matches_reference in framed. unfold framing_ok in framed.
+  apply andb_true_iff in framed as [lengths disjoint].
+  apply andb_true_iff in lengths as [dst pkt]. apply Nat.leb_le in dst, pkt.
+  apply authored_length_guards_payload_extents in bounded as [count [pkt_fit dst_fit]].
+  cbn [canonical_length length_payload_limit length_packet_offset length_destination_offset] in count, pkt_fit, dst_fit.
+  unfold entry_requirements in perms. repeat match goal with
+  | h : Forall _ (_ :: _) |- _ => inversion h; subst; clear h
+  end.
+  split; apply Forall_forall; intros clause member;
+    cbn [copy_requirements checksum_requirements entry_requirements app In] in member;
+    repeat destruct member as [<- | member]; try contradiction; assumption.
+Qed.
 
 End GuardSyntax.
 

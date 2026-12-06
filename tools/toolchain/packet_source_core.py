@@ -124,6 +124,7 @@ PACKET_RETURN_SYNTAX_THEOREMS: Final = ("binding_parses_authored_returns",)
 PACKET_HELPER_SYNTAX_THEOREMS: Final = ("binding_parses_authored_helpers",)
 PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS: Final = ("binding_parses_authored_validator_body",)
 PACKET_DECLARATION_SYNTAX_THEOREMS: Final = ("binding_parses_packet_declarations",)
+PACKET_CONTRACT_SYNTAX_THEOREMS: Final = ("binding_parses_packet_contracts", "binding_guards_supply_helper_requirements")
 
 _PACKET_INTERFACE: Final = (
     "ValidationError", "ValidatedPacket", "CopyPacketToDst", "ComputePacketChecksum", "PrepareAndValidatePacket",
@@ -1150,6 +1151,14 @@ def _extract_core_from_artifacts(
     if not 0 <= start < stop <= len(source_bytes):
         raise ValueError("invalid complete validator body interval")
     validator_body = {"span": [start, stop], "body_hex": source_bytes[start:stop].hex()}
+    headers = _declaration_headers(source_bytes, decls)
+    contract_blocks: dict[str, JsonObject] = {}
+    for name, body in {**helper_bodies, "PrepareAndValidatePacket": validator_body}.items():
+        left = cast("list[int]", headers[name]["span"])[1]
+        right = cast("list[int]", body["span"])[0]
+        if left >= right:
+            raise ValueError(f"missing contract block between signature and body of {name}")
+        contract_blocks[name] = {"span": [left, right], "contract_hex": source_bytes[left:right].hex()}
     effects_by_fn, loan_summary = _extract_effects_and_loans(decls, checked, pipeline["return_paths"])
     guard_sites = _collect_usize_addition_sites(decls, checked, observations, lowered_c)
     module_proofs = _extract_module_proof_blocks(parsed)
@@ -1171,7 +1180,8 @@ def _extract_core_from_artifacts(
         "helper_bodies": helper_bodies,
         "helper_call_statements": helper_call_statements,
         "validator_body": validator_body,
-        "declaration_headers": _declaration_headers(source_bytes, decls),
+        "declaration_headers": headers,
+        "contract_blocks": contract_blocks,
         "copy_program": {"header_writes": header_writes, **copy_offsets},
         "erased_runtime_steps": [
             s["step"] for s in pipeline["steps"] if s["step"] not in {"InlineAssert", "InlineProofBlock"}
@@ -1401,6 +1411,32 @@ def _declaration_parsing_proof(core_report: JsonObject) -> str:
 Proof. vm_compute. reflexivity. Qed."""
 
 
+def _contract_parsing_proof(core_report: JsonObject) -> str:
+    headers = cast("dict[str, JsonObject]", core_report["declaration_headers"])
+    bodies = {**cast("dict[str, JsonObject]", core_report["helper_bodies"]),
+              "PrepareAndValidatePacket": cast("JsonObject", core_report["validator_body"])}
+    blocks = cast("dict[str, JsonObject]", core_report["contract_blocks"])
+    functions = {"CopyPacketToDst": "copy", "ComputePacketChecksum": "checksum", "PrepareAndValidatePacket": "entry"}
+    if set(blocks) != set(functions):
+        raise ValueError("expected contract blocks for the two helpers and validator")
+    definitions = []
+    for name, role in functions.items():
+        header_stop = cast("list[int]", headers[name]["span"])[1]
+        body_start = cast("list[int]", bodies[name]["span"])[0]
+        start, stop = cast("list[int]", blocks[name]["span"])
+        raw = bytes.fromhex(cast("str", blocks[name]["contract_hex"]))
+        byte_list = "; ".join(str(value) for value in raw)
+        definitions.append(f"Definition {role}_contract := GuardSyntax.contract_block "
+                           f"{header_stop}%N {start}%N {stop}%N {body_start}%N [{byte_list}].")
+    return "\n".join(definitions) + """
+
+Theorem binding_parses_packet_contracts :
+  copy_contract = Some (GuardSyntax.copy_requirements, []) /\\
+  checksum_contract = Some (GuardSyntax.checksum_requirements, []) /\\
+  entry_contract = Some (GuardSyntax.entry_requirements, GuardSyntax.validator_guarantees).
+Proof. vm_compute. repeat split. Qed."""
+
+
 def _render_binding_rocq(core_report: JsonObject) -> str:
     steps = cast("list[JsonObject]", core_report["steps"])
     step_terms: list[str] = []
@@ -1528,6 +1564,18 @@ Definition extracted_view : AuthoredView :=
 {_validator_body_parsing_proof(core_report)}
 
 {_declaration_parsing_proof(core_report)}
+
+{_contract_parsing_proof(core_report)}
+
+Theorem binding_guards_supply_helper_requirements : forall inp rights,
+  GuardSyntax.meets_contract entry_contract inp rights ->
+  evaluate_framing extracted_framing inp = true -> evaluate_length extracted_length inp = true ->
+  GuardSyntax.meets_contract copy_contract inp rights /\\ GuardSyntax.meets_contract checksum_contract inp rights.
+Proof.
+  intros inp rights.
+  destruct binding_parses_packet_contracts as [copy [checksum entry]].
+  rewrite copy, checksum, entry. apply GuardSyntax.helper_requirements_after_guards.
+Qed.
 
 Definition extracted_steps : list AuthoredStep := {steps_list}.
 
@@ -1757,6 +1805,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_HELPER_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_DECLARATION_SYNTAX_THEOREMS),
+        *(f"PacketAuthoredBinding.{name}" for name in PACKET_CONTRACT_SYNTAX_THEOREMS),
     ]
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
         units,
@@ -1780,6 +1829,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         "helper_syntax_theorems": list(PACKET_HELPER_SYNTAX_THEOREMS),
         "validator_body_syntax_theorems": list(PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS),
         "declaration_syntax_theorems": list(PACKET_DECLARATION_SYNTAX_THEOREMS),
+        "contract_syntax_theorems": list(PACKET_CONTRACT_SYNTAX_THEOREMS),
         "compile_ms": compile_ns // 1_000_000,
         "rocqchk_ms": chk_ns // 1_000_000,
     }
@@ -2224,6 +2274,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
             "helper_syntax_theorems": list(PACKET_HELPER_SYNTAX_THEOREMS),
             "validator_body_syntax_theorems": list(PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS),
             "declaration_syntax_theorems": list(PACKET_DECLARATION_SYNTAX_THEOREMS),
+            "contract_syntax_theorems": list(PACKET_CONTRACT_SYNTAX_THEOREMS),
         }
 
     return {
