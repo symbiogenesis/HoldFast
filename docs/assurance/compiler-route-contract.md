@@ -80,8 +80,11 @@ every tracked file named by the recorded HoldFast revision. This includes
 parser and proof-tool support, locked dependencies and replay inputs. Creation
 and offline verification require those bytes to match the Git blobs at that
 revision. Offline verification also checks the file set and digests, declared
-producer statuses and any recorded target tool identities. Run `--live` at
-manifest creation to exercise local producers and recheck the source closure.
+producer statuses and any recorded target tool identities. Each present
+producer and optional sibling module must occur with the same digest in the
+committed source closure. A staged-only or untracked producer refuses even when
+its module digest agrees with the local file. Run `--live` at manifest creation
+to exercise local producers and recheck the source closure and producer census.
 Q25as records the modeled packet exits, loan and phase refusals, and the
 proof-erasure check. Q25at records the supported frontend verdict and the
 authored validator's bounded source-core projection. It records the two framing
