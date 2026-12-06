@@ -105,8 +105,8 @@ and saturating operations. [Integer policy](https://github.com/symbiogenesis/Ver
 | Mathematical `Nat` and integers | Specification/static values with their mathematical operations. Runtime use needs a selected finite representation and a proved range relation; there is no implicit arbitrary-precision runtime. |
 | Integer literals | Decimal, binary and hexadecimal digits with the [separator rules](../tooling/authoring-tools.md#numeric-separators) denote exact mathematical magnitudes. A suffix or expected type determines the representation; an unconstrained runtime literal needs an annotation. No machine-default integer type is guessed. A syntactic negative integer literal is checked as one signed value, admitting the signed minimum; negation of an already typed expression obeys the ordinary range rule. An out-of-range literal is a compile-time error. |
 | Ordinary `+`, `-`, `*` and unary `-` | Exact mathematical result with a proof that it is representable in the result type. Failure to discharge the premise is an unresolved obligation, not wrapping, trapping or a debug/release distinction. Operands have one explicitly determined type. |
-| Ordinary `/` and `%` | Division truncates toward zero. For the mathematical quotient `q`, `a = q*b + r`, with `r` zero or of the dividend's sign and `abs(r) < abs(b)`. Both operations require a nonzero divisor; division additionally requires a representable quotient, excluding signed `MIN / -1`. Signed `MIN % -1` is exactly zero. A pair of runtime quotient/remainder results satisfies the equation only when the quotient is representable; the mathematical equation also describes the exceptional division input. |
-| Checked arithmetic | Named `CheckedAdd`, `CheckedSub`, `CheckedMul`, `CheckedNeg`, `CheckedDiv` and `CheckedRem` return `Result<T, ArithmeticError>` with the ordinary value on `Ok`, otherwise the named `Overflow` or `ZeroDivisor` case. Division checks zero before signed quotient overflow; `CheckedRem(MIN, -1)` returns `Ok(0)`. They do not mutate their inputs or expose a partial result. |
+| Ordinary `/` and `%` | Both require a nonzero divisor. The mathematical quotient `q` truncates toward zero. The remainder `r = a - q*b` has magnitude less than `abs(b)` and, when nonzero, the sign of `a`. `/` also requires `q` to fit in the result type. This excludes signed `MIN / -1`. Signed `MIN % -1` is zero. |
+| Checked arithmetic | `CheckedAdd`, `CheckedSub`, `CheckedMul`, `CheckedNeg`, `CheckedDiv` and `CheckedRem` return `Result<T, ArithmeticError>`. Success returns the exact value in `Ok`. Failure returns `Err(Overflow)` or `Err(ZeroDivisor)` and preserves the inputs. Division checks the divisor for zero first. `CheckedRem(MIN, -1)` returns `Ok(0)`. |
 | Modular and saturating arithmetic | Named `WrappingAdd`, `WrappingSub`, `WrappingMul` and `WrappingNeg` reduce modulo `2^w`, interpreting the resulting bits as the selected signed/unsigned type. `SaturatingAdd`, `SaturatingSub`, `SaturatingMul` and `SaturatingNeg` clamp the exact result to that type's minimum/maximum. There is no implicit modular conversion and no wrapping division/remainder in this initial vocabulary. |
 | Bitwise operations and shifts | Bitwise operations use the selected `w` bits. Named `ShiftLeft` and `ShiftRight` take a `usize` count and require `count < w`; no implicit masking of excessive counts. Numeric left shift additionally requires the mathematical result to fit. Explicit `WrappingShiftLeft` discards high bits but retains the count bound. Right shift is zero-filling for unsigned and sign-extending for signed values, equivalent to floor division by `2^count`. `CheckedShiftLeft` and `CheckedShiftRight` return `InvalidShift` for an excessive count; the former returns `Overflow` for numeric left-shift range failure. |
 | Conversions and comparisons | Infallibly wider scalar conversion uses `T.From(x)` (such as `i64.From(x)` from `i32`); range- or sign-checked conversion uses `T.TryFrom(x)` (such as `usize.TryFrom(x)` from `i32`) and returns a named range failure; a proved conversion requires its range premise. Explicit truncation/reinterpretation uses a separately named bit operation. Ordering compares mathematical values within one type. Executable equality is Boolean through a selected decidable operation; proposition equality and transport stay in proof/contract interpretation. |
@@ -616,7 +616,9 @@ See [language reference](reference.md), [authoring style](../tooling/authoring-t
 
 ## Qualification
 
-[The delivery plan](../../PLAN.md#holdfast-first-release-delivery) freezes a bounded byte-buffer consumer and independent second client (formats, entry states, expected success/failure) before implementation; parsing, term emission, or unconstrained theorems alone do not pass.
+The first release requires separate evidence for the packet validator and the
+independent copy-service client. Freeze each client's format, entry states and
+expected outcomes before implementing its HoldFast version. [Delivery plan](../../PLAN.md#holdfast-first-release-delivery)
 
 | Subject | Acceptance evidence |
 | --- | --- |
@@ -642,10 +644,11 @@ view on success. A framing refusal preserves the full destination. Other
 protocol failures clear the work area. Every exit preserves bytes beyond it.
 [Validator source](../../examples/first_slice.hf) · [Packet walkthrough](../tooling/packet-walkthrough.md)
 
-`SpecPacketOutcome` checks framing, header, payload length, and checksum in
-that order. The exported postcondition
-`SpecPacketOutcome(entry) == PacketOutcome(result)` lets callers reason about
-the outcome with the implementation opaque.
+`SpecPacketOutcome` checks framing, header, payload length and checksum in
+that order. The exported postcondition is
+`PacketOutcome(result) == SpecPacketOutcome(in old(dst), in pkt)`. It gives
+callers the exact error or copied payload length from the entry state without
+unfolding the validator.
 
 At entry, `ref dst` and `in pkt` borrow valid descriptors with live provenance,
 bounds, and permissions. The described byte extents may overlap. Framing checks

@@ -2,24 +2,21 @@
 
 # Assurance presets and evidence policy
 
-> Proposal for selecting and composing verification obligations beyond the
-> [first-release subset](../language/first-release.md#release-boundary).
+The [first-release contract](../language/first-release.md#release-boundary)
+defines the synchronous subset. A preset selects the claims a build must
+establish for that subset and the evidence each claim requires.
 
 ## Scope and the governing rule
 
-All three presets require operation safety and evidence for authored exports.
-**Contracted** and **Complete** add obligations and coverage, which library
-proofs and automation can discharge.
+All three presets require operation safety and evidence for every exported
+promise. **Contracted** also requires the selected functional, protocol or
+resource claims. **Complete** requires evidence for every requirement within
+the declared release boundary.
 [Preset implementation](../assurance/completion-log.md#q25bo-implement-assurance-preset-selection-and-evidence-status)
 
-> **Optional specifications may be omitted. An exported promise must be discharged before its interface is accepted.**
-
-The policy starts with the bounded synchronous release. Async, general handlers,
-extensible grades and other features need separate clients and qualification.
-[Release boundary](../language/first-release.md#release-boundary)
-
-Presets select evidence for a source closure. Platform tiers and certification
-govern binary admission. [Assurance tiers](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-13-011) ·
+The locked mathematical package checker reports evidence for the source
+closure. Binary admission requires separate artifact evidence under the
+platform's assurance tiers and certification rules. [Assurance tiers](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-13-011) ·
 [Certification](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-13-014)
 
 ## Four concerns that one strictness setting conflates

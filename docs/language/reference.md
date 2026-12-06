@@ -31,9 +31,13 @@ examples. **Design** examples exceed the relevant prototype's scope.
 | Source text | Strict UTF-8. Identifiers are ASCII `[A-Za-z_][A-Za-z0-9_]*`. | P |
 | Comments | `//` to end of line. Consecutive `///` lines can attach [documentation](../tooling/authoring-tools.md#documentation-comments) to a declaration. The surface entry also accepts nested `/* ... */` comments. | P (line comments), M (block comments) |
 | Keywords | Reserved or contextual according to the [surface grammar](surface-grammar.md#required-syntax) and [lexer](../../tools/toolchain/parser/lexer.mll) | S |
-| Naming | Types, constructors, members and type parameters use PascalCase; locals and parameters use camelCase ([common style](../tooling/authoring-tools.md#common-style)) | M |
 | Integer literals | Decimal, `0x` hexadecimal and `0b` binary digits with `_` [separators](../tooling/authoring-tools.md#numeric-separators); a representation suffix (`0usize`, `0byte`) or the expected type selects the type | P (decimal `Nat`), M |
 | Other literals | `true`, `false`, `()`, characters `'a'` with escapes, strings `"..."`, raw strings `"""..."""` and format templates `$"...{hole}..."`. Character and string contents may be Unicode. [Bytes and text](first-release.md#bytes-and-text) | P (`true`, `false`), M |
+
+Use PascalCase for public functions, constants and user-defined types, and
+camelCase for locals and value parameters. Naming lints are advisory by
+default. [Common style](../tooling/authoring-tools.md#common-style) ·
+[Generic type parameter naming](../tooling/authoring-tools.md#generic-type-parameter-naming)
 
 Menhir's strict, conflict-free parser uses token shape alone.
 [Syntax constraints](../assurance/verification-strategy.md#permanent-language-exclusions)
@@ -55,16 +59,16 @@ a permitted discard, or a distinct name to bind the whole.
 
 | Construct | Syntax | Status |
 | --- | --- | --- |
-| Module | `module Name;` or, in the surface entry, `module Name.Path;`. The declaration opens every file. | P (single name), M (qualified path) |
+| Module | Begin each file with `module Name;`. The surface parser also accepts qualified names such as `module Name.Path;`. | P (single name), M (qualified path) |
 | Import | `import Module.Path;` binds namespace `Path` (`Path.Operation(...)`). `import Module.Path as M;` binds namespace `M` and `import Module.Path { T, F as G };` selects explicit bare names. [Modules and packages](first-release.md#modules-and-packages) | M |
 | Visibility | `public` or `private` on declarations. `internal` grants eligible [runtime helpers](first-release.md#package-effect-contracts) visibility to sibling modules in the same locked package instance. | M |
-| Constant | `const T Name = expression;` at module or local scope, evaluated during compilation ([required-static constants](surface-grammar.md#required-static-constants)) | P |
-| Function | Type-first `T Name(T1 a, T2 b) { ... }` or `=> expression;` | P |
-| Constant-compatible function and static parameter | `const T Name(...)`; `T Name(const U config, V value)` | P |
+| Constant | `public const T Name = expression;` at module scope or `const T name = expression;` inside a function. The initializer must evaluate during compilation. [Required-static constants](surface-grammar.md#required-static-constants) | P |
+| Function | `public T Name(T1 a, T2 b)` followed by a block or `=> expression;` | P |
+| Constant-compatible function and static parameter | `public const T Name(...)` may also run at runtime. In `public T Name(const U config, V value)`, every call must supply a static `config`. | P |
 | Mathematical definition | `definition T Name(...) => expression;`, with no runtime representation implied; a pure block of immutable bindings ending in `return expression;` is equivalent | M |
 | Theorem and lemma | `theorem Name(...) ensures P proof { ... }`; `lemma` likewise. For a single postcondition, `proof by e;` supplies its justification. | M |
 | Record | `record Name(T1 Field1, ...)` with optional `invariant` clauses and a member body (`record Name { ... }` without primary parameters) | M (primary params/props/methods) |
-| Distinct wrapper | `distinct Name = T` with optional generics, `invariant` clauses, `Name(val)` construction/destructuring, `.Value`, and properties/methods; zero-wrapper runtime representation | M |
+| Distinct wrapper | `distinct Name = T` introduces a nominal type with constructor and pattern `Name(val)`, projection `.Value`, and optional invariants and members. Its Gallina carrier is the underlying type. [Mathematical interpretation](../tooling/elaboration-prototype.md#nominal-types-resources-and-modules) | M |
 | Union | `union Name { Case1(T x); Case2; }`; nullary cases omit `()` in declarations, patterns, and expressions | M |
 | Property | `public T Name => expression;` defines a total, effect-free, allocation-free property | M |
 | Interface and implementation | `interface ISized { ... }` (`This` implicit), `impl Nat : ISized { ... }`, used through `where T : ISized` | M |
@@ -162,7 +166,7 @@ A proof or a claim about deployed behavior requires its own applicable evidence.
 | --- | --- | --- |
 | `bool`, `Unit` | Exactly `false`/`true`, and the single value `()`; no integer truthiness | P (`bool`), M |
 | `Nat` | Unbounded mathematical natural number. Runtime use needs a selected representation and range relation | P, M |
-| `u8`…`u64`, `i8`…`i64`, `byte`, `usize` | Fixed-width target integers; `usize` has the target's XLEN width ([primitive semantics](first-release.md#primitive-semantics)) | M (closed values) |
+| `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `byte`, `usize` | Fixed-width integers. `byte` is `u8`. `usize` has the target's XLEN width. [Primitive semantics](first-release.md#primitive-semantics) | M ([word operations](../tooling/elaboration-prototype.md#values-and-control-flow)) |
 | `char` | One Unicode scalar value | M |
 | Tuples `(A, B)` | Products, eliminated by tuple patterns | M |
 | `Option<T>`, `Result<T, E>` | Library unions with `Some(v)`/`None` and `Ok(v)`/`Err(e)`; absence and failure are explicit cases | M |
@@ -518,7 +522,8 @@ freedom from unexpected traps under their entry conditions. The target classifie
 environmental faults.
 [R-05-100](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-100) ·
 [Loans and control flow](core-design.md#loans-and-control-flow)
-Checked arithmetic returns `Result<T, ArithmeticError>` and conversions return
+Checked arithmetic returns `Result<T, ArithmeticError>`. Widening with
+`T.From(x)` returns `T` directly. `T.TryFrom(x)` checks the range and returns
 `Result<T, ConversionError>`. Propagating `Err` or `None` with `e?` preserves
 `out` initialization and cleanup duties. Examine every `Result`, including
 `Result<Unit, E>`, and account for every tracked resource. An executable function
@@ -552,7 +557,7 @@ grade-directed tools follow the [graded selection protocol](../extensions/graded
 | User-defined `domain` declarations and grade parameters over those domains | [Graded foundation](../extensions/graded-foundation.md) | S |
 | `effect`, `handle`, `resume`, `dispose`, `rehandle`, `shallow` | [Handlers](../extensions/handlers-async.md) | S |
 | `async`, `scope`, `spawn`, `await`, `commit`, `on cancel` | [Structured tasks](../extensions/handlers-async.md) | S |
-| Cells, snapshots and local aliases | [Interior mutability](../extensions/interior-mutability.md) | D |
+| Cells, snapshots and local aliases | [Interior mutability](../extensions/interior-mutability.md#local-qualification-evidence-q25bi-and-q25bl) | M (local cells with deeply immutable, authority-free payloads), D (concurrent protocols) |
 | Descriptors, derivation and generated declarations | [Metaprogramming](../extensions/metaprogramming.md) | D |
 | `captures`, mode-crossing lattice, `mode m` / `effect E` 2LTT staging | [Modal and staged polymorphism](../extensions/modal-staged-polymorphism.md) | D |
 | `quotient`, AdapTT/Trocq transfer, `relational ensures`, `declassify`, session choreographies | [Quotients, IFC, and sessions](../extensions/quotients-relational-sessions.md) | D |
