@@ -1240,11 +1240,13 @@ def build_verifiedos_handoff(
         verifiedos_tools = packet_replay.tools
 
     compiler = verifiedos_tools["ccomp"]
+    simulator = verifiedos_tools["simulator"]
+    profile = verifiedos_tools["profile"]
     local_producers = _collect_local_producers(
         resolved_root,
         ccomp_path=None if compiler is None else Path(compiler["path"]),
-        simulator_path=simulator_path,
-        profile_path=profile_path,
+        simulator_path=None if simulator is None else Path(simulator["path"]),
+        profile_path=None if profile is None else Path(profile["path"]),
         run_live_checks=run_live_checks,
         replay_rocq=replay_rocq,
     )

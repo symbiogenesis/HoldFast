@@ -974,7 +974,8 @@ def _entry_target_tools() -> None:
         output = root / "handoff.json"
         selected = {role: root / role for role in ("ccomp", "simulator", "profile")}
         ambient = root / "ambient-simulator"
-        for path in (*selected.values(), ambient):
+        ambient_profile = root / "ambient-profile"
+        for path in (*selected.values(), ambient, ambient_profile):
             path.write_bytes(path.name.encode("ascii"))
 
         def identity(path: Path) -> dict[str, str]:
@@ -988,7 +989,7 @@ def _entry_target_tools() -> None:
                 "cold_branch_control": {"scanner_refused": True}, "rocq_verified": replay_rocq, "axioms": [],
                 "ccomp_used": ccomp_path is not None, "ccomp_producer": identity(ccomp_path) if ccomp_path else None,
                 "sail_executed": True, "sail_producers": {
-                    "simulator": identity(simulator_path or ambient), "profile": identity(profile_path or selected["profile"]),
+                    "simulator": identity(simulator_path or ambient), "profile": identity(profile_path or ambient_profile),
                 },
             }
 
@@ -1023,10 +1024,24 @@ def _entry_target_tools() -> None:
             packet = verifiedos_handoff._PacketReplay({}, dict(expected), "a" * 64)
             cached = dict(baseline)
 
+            with patch.object(verifiedos_handoff, "_bind_packet_replay", return_value=packet):
+                inherited = build(packet_receipt_path=receipt)
+                ensure(inherited["verifiedos_tools"] == expected, "live audit did not inherit receipt target tools")
+                live_checks = cast("dict[str, dict[str, object]]", inherited["local_producers"])
+                entry = cast("dict[str, object]", live_checks["Q25ap"]["live_check"])
+                ensure(entry["target_tools"] == expected, "live audit used ambient tools instead of receipt tools")
+                _expect_refusal(lambda: build(packet_receipt_path=receipt, simulator_path=ambient),
+                                "simulator does not match the packet replay tool identity")
+                _expect_refusal(lambda: build(packet_receipt_path=receipt, profile_path=ambient_profile),
+                                "profile does not match the packet replay tool identity")
+
             def precomputed(spec: verifiedos_handoff.ProducerSpec, root: Path, *,
-                            ccomp_path: Path | None, replay_rocq: bool) -> dict[str, object]:
+                            ccomp_path: Path | None, replay_rocq: bool,
+                            simulator_path: Path | None = None, profile_path: Path | None = None) -> dict[str, object]:
                 ensure(root == receipt.parent and not replay_rocq, "wrong precomputed checkout or replay mode")
                 ensure(spec.item == "Q25ap" and ccomp_path == selected["ccomp"], "wrong precomputed check")
+                ensure(simulator_path == selected["simulator"] and profile_path == selected["profile"],
+                       "precomputed check did not receive receipt target paths")
                 return cached
 
             with (
