@@ -22,7 +22,7 @@ the first metadata read, and returned-view authority.
    frontend checks ([Q25as](#q25as), [Q25at](#q25at)), review the foreign entry
    contract ([Q25ap](#q25ap)), and replay the packet evidence and frozen
    copy-service baseline. VerifiedOS independently replayed both clients at
-   `483efb3`, checked the portable handoff and matched the protected packet
+   `6e00873`, checked the portable handoff and matched the protected packet
    package and Q35 machine inputs. This is development evidence, not
    deployment acceptance. Regenerate the handoff for the next committed pilot
    revision and repeat emulator isolation after any input revision.
@@ -30,7 +30,7 @@ the first metadata read, and returned-view authority.
    `holdfast-parser first-slice` result to track missing producers.
    Bind the compiler-backed packet receipt and protected-entry replay to the
    committed pilot revision before handing them to VerifiedOS. [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay)
-   [VerifiedOS replay at `483efb3`](https://github.com/symbiogenesis/VerifiedOS/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/PLAN.md#sequencing) ·
+   [VerifiedOS replay at `6e00873`](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/PLAN.md#sequencing) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)
@@ -59,8 +59,8 @@ the first metadata read, and returned-view authority.
 
 **Broader VerifiedOS adoption: run the independent copy-service trial
 ([Q25bb](#q25bb)).** VerifiedOS M7.1d-i has the qualified standalone
-copy-service product. Before adapting the client, obtain the hosted Q39
-verdict, authenticated installed image and capability wiring (M7.1a/d-ii),
+copy-service product. Before adapting the client, obtain the hosted Q39 and Q43
+verdicts, authenticated installed image and capability wiring (M7.1a/d-ii),
 and exact-image baseline evidence (M7.1c/e, Q2c and the artifact-admission owners).
 Freeze the target envelopes, including qualified per-case cycles and installed
 per-class storage peaks, and the benefit thresholds. Run the trial after Q25ba
@@ -69,14 +69,15 @@ with [locked packages](docs/assurance/completion-log.md#q25ax-implement-locked-p
 and decide broader adoption from matched workflow and target evidence under
 the frozen limits.
 [Copy-service admission handoff](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/contracts/production-admission.md#first-case-eligibility-and-consumer-disposition) ·
-[Installed admission foundations](https://github.com/symbiogenesis/VerifiedOS/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/PLAN.md#production-admission-foundations) ·
+[Installed admission foundations](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/PLAN.md#production-admission-foundations) ·
 [Adoption criteria](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption)
 
-VerifiedOS selects a distributable resident backend in M1.10 after M8a.
-The [direct HoldFast backend](#q25dd) is a candidate for that decision.
-Using it for resident rebuilding also requires [verified self-hosting](#q25dk).
+VerifiedOS selected the [direct HoldFast backend](#q25dd) for resident
+distribution. M1.10 qualifies that closure after M8a; selection does not
+qualify native emission, final-byte preservation or the distributable runtime.
+Resident rebuilding also requires [verified self-hosting](#q25dk).
 The [whole-system migration](#holdfast-whole-system-authoring-proposal) has its
-own acceptance gates. [Resident backend screening](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/comparisons/resident-backend-distribution.md)
+own acceptance gates. [Resident backend decision](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/comparisons/resident-backend-distribution.md#7-resident-route-decision)
 
 ### HoldFast first-release delivery
 
@@ -213,8 +214,9 @@ reason for withdrawal in its entry.
   - **Check** Bind each independently checked receipt to its source closure, canonical model, assumptions, tool versions and target. Replay locally and review applicable user-supplied Host CI and Guest CI verdicts. Missing receipts and skipped or canceled runs leave their guarantees pending. Publish the validator's receipts before the second-client trial. Close when every declared producer and client is covered.
   - Apply the [deployed-claim evidence](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) at both client endpoints. Substitute a host packet run for deployed evidence. The report must identify missing proofs of descriptor validity before the first metadata read, the packet result and returned-view authority.
   - Regenerate the compiler-backed packet receipt and protected-entry report at the committed pilot revision. Verify the handoff against the tracked source, proof inputs, tools, linked images and replay records. The [handoff commands](tools/README.md#verifiedos-packet-pilot-replay) describe which inputs each check needs.
+  - The first-slice inventory and handoff expose Q39 and Q43 hosted compiler qualification and reuse verdicts and the M7.1 authenticated installed packet path and image admission as pending. [Producer prerequisites](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - Live entry audits use the attached receipt's compiler, simulator and model-profile paths even when ambient defaults differ. Conflicting explicit identities and substituted audit results refuse. [Receipt binding evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
-  - VerifiedOS independently replayed HoldFast `483efb3`, binding 761 committed paths and 39 producer entries, all 25 handoff refusal controls and the three protected-entry ELFs and traces. The fixed package matches 3,248 executable bytes at three development placements. Installation still requires the measured switcher, import sentry, caller authority derivation, raw-entry exclusion and exact-image admission. The [completion log](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) records the revision-specific results and refusal controls.
+  - VerifiedOS independently replayed HoldFast `6e00873`, binding 764 committed paths and 39 producer entries, all 25 handoff refusal controls and the three protected-entry ELFs and traces. The fixed package matches 3,248 executable bytes at three development placements. Installation still requires the measured switcher, import sentry, caller authority derivation, raw-entry exclusion and exact-image admission. The [completion log](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) records the revision-specific results and refusal controls.
 
 <a id="language-core-proposals"></a>
 
@@ -271,7 +273,8 @@ reason for withdrawal in its entry.
   - The projected packet instructions and the elaborated validator agree on the full return value and destination state. The five-exit classifier consumes this equality. Parsing, general erasure and target correspondence remain open. [Composed source proof](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The packet erasure audit compares operands, arguments and control structure for the validator and its three helpers. For the neighbor with six inserted proof statements, Rocq proves equality of all four elaborated functions and all three mutable-argument post-states. Same-shape runtime edits refuse. Parser correspondence and general erasure remain open. [Erasure evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Rocq parses the four byte reads and the length conversion that feed the packet guards. Their names and offsets must agree with the validator projection. Whole-file parsing remains open. [Guard input evidence](docs/assurance/completion-log.md#q25hg-qualify-parsing-of-the-packet-guard-input-bindings)
-  - Rocq parses the exact authored destination scrub and four ordered header assignments and checks equality with the projected writes, resolving header values through the checked guard input offsets. The handoff binds all five statement spans and byte sequences and the theorem inventory. Remaining statements, helpers and whole-file parsing are open. [Destination write evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - Rocq parses the exact authored destination scrub and four ordered header assignments and checks equality with the projected writes, resolving header values through the checked guard input offsets. The handoff binds all five statement spans and byte sequences and the theorem inventory. [Destination write evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - Rocq parses all five validator return statements in source order and checks the four error constructors, the copied count and the read-only destination view against the bounded projection. The handoff binds their ordered statement spans, bytes and theorem inventory. Remaining statements, helper bodies and whole-file parsing are open. [Return syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
 
 <a id="q25cd"></a>
 
@@ -360,6 +363,7 @@ reason for withdrawal in its entry.
   - The VerifiedOS `b08f920` copy-service development replay binds nine frozen `498127d6` preparation outputs, strict C17 syntax, 16 matching baseline/control ELFs and normalized traces, five matching native-to-target exits, and 5,436 service RX bytes and eight ABI offsets matching the fixed placements and archived activation footprints. Authenticated installed wiring, qualified target cycles, installed per-class storage peaks and exact-image admission remain pending. [Producer replay checks](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The VerifiedOS copy-service replay at `c078c2c` matches `e44420e` on all 16 development ELFs and normalized traces and all five native-to-target exits. [Producer replay checks](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - At `483efb3`, VerifiedOS reproduces the nine frozen `498127d6` preparation outputs and matches `3476540` on all 16 copy-service development ELFs, normalized Sail traces and five native-to-target exits. Both fixed placements match 5,436 RX bytes and eight public ABI offsets. All 15 copy-service laws and 111 package claims replay with zero assumptions. The [copy-service evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial) records caller replay, lock refusal and all seven footprint controls; the installed baseline, qualified cycles, storage peaks and exact-image admission remain due.
+  - At `6e00873`, VerifiedOS reproduces all nine frozen preparation outputs and matches `483efb3` on 16 development ELFs, normalized traces and five native-to-target exits. The two placements match the frozen 5,436 RX bytes and eight public ABI offsets; all seven revised adapter footprint controls pass. The installed baseline and qualified target envelopes remain due. [Copy-service replay](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The VerifiedOS copy-service development replay at `6b58087` matches `fed50ab` on 16 ELFs and normalized Sail traces and five native-to-target exits. The two fixed placements agree on service code and eight public ABI offsets. The replay covers 12 copy-service laws, 111 package claims and the retained native caller against both provider layouts. [Copy-service replay](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - At `94a5d88`, VerifiedOS reproduces the nine frozen preparation outputs and matches `e7a3387` on all 16 copy-service ELFs, normalized traces and five native-to-target exits. Both fixed placements match the separate M7.1d-i qualified standalone product on 5,436 RX bytes and eight public ABI offsets. The installed baseline and wiring, qualified cycles, installed storage peaks and exact-image admission remain due. [Copy-service replay](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The `4784128` manifest binds six HoldFast caller and tool files. Its development comparison records 16 matching ELFs and normalized traces, five matching exits and the same service extent and ABI offsets. [Producer replay checks](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
@@ -794,7 +798,8 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 - [ ] **Q25dd · Define and admit the native compiler interpretations** · 200 h, range 110–290 · X
   - **Owner:** `native-ir`. **Start:** Accepted source interpretation, target contract and reviewed replacement duties. **Check:** Define the selected native IRs, source/IR meanings, pass interfaces and admission subjects under the [native compiler contract](docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting); independently review the complete pipeline scope before implementation.
   - Use PLDI 2025 first-class semantic IR dialects, single-copy omnisemantics, and a minimal unoptimized Stage-0 bootstrap IR.
-  - `tools/rocq/native_stage0_ir.v` (`NativeStage0IR`, 8 zero-axiom theorems under Rocq 9.3.0 + `rocqchk`) and `tools/toolchain/native_stage0_ir.py` (`holdfast-parser check-native-ir`, [Stage-0 IR controls](tools/tests/test_holdfast_native_stage0_ir.py)) formalize the minimal explicit-memory capability IR, execute the closed 9-family constructor census on [first_slice.hf](examples/first_slice.hf) and [copy_service.hf](examples/copy_service.hf) with zero unknown sites and byte-identical proof erasure, and enforce 5 negative controls; VerifiedOS M1.10 selection, target codegen (`Q25dh`), and bootstrap (`Q25dk`) remain open. [Stage-0 IR evidence](docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
+  - `tools/rocq/native_stage0_ir.v` (`NativeStage0IR`, 8 zero-axiom theorems under Rocq 9.3.0 + `rocqchk`) and `tools/toolchain/native_stage0_ir.py` (`holdfast-parser check-native-ir`, [Stage-0 IR controls](tools/tests/test_holdfast_native_stage0_ir.py)) formalize the minimal explicit-memory capability IR, execute the closed 9-family constructor census on [first_slice.hf](examples/first_slice.hf) and [copy_service.hf](examples/copy_service.hf) with zero unknown sites and byte-identical proof erasure, and enforce 5 negative controls; VerifiedOS M1.10 qualification, target codegen (`Q25dh`), and bootstrap (`Q25dk`) remain open. [Stage-0 IR evidence](docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
+  - VerifiedOS selects the direct route for resident distribution and independently reviews Stage 0 at `6e00873`. Both client exports and the qualification report match `483efb3`; the review checks static calls, borrow modes and frame slots. The checked interpretation of actual emitted IR remains due. [Native IR review](docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
   - The VerifiedOS review at `94a5d88` binds the two lowered clients and the abstract evaluator to the target profile and purecap ABI. The Stage 0 report matches `e7a3387` byte for byte. A checked interpretation of the emitted IR and qualified Q35p and Q35b machine inputs remain due for [instruction selection and linkage](#q25dh). [Target review evidence](docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
 
 <a id="q25de"></a>

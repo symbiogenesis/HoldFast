@@ -1828,6 +1828,40 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+The first-slice inventory and joined handoff name Q39-ii and Q43-ii's pending
+Host CI and cold Guest CI verdicts, despite local qualification and reuse
+observations. M7.1 records the authenticated installed packet image,
+composition-bound import sentry, IDL and caller authority, raw-entry exclusion
+and exact-image admission still owed. The joined handoff retains the
+copy-service baseline requirements as well. Offline handoff verification
+reconstructs the five authored return statements and the return syntax theorem
+inventory; eight omission or substitution controls refuse. All 38 focused
+native first-slice and receipt cases and all 13 focused native handoff cases
+pass with no skips at `222463a`.
+[First-slice controls](../../tools/tests/test_holdfast_first_slice.py) ·
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
+On 2026-12-06, VerifiedOS's active `6e00873` pin records the independent
+packet, Q35, copy-service, native IR and fixed packet package replays. All five
+manifest SHA-256 digests match the consumer pin. The packet handoff binds 764
+committed paths and 39 producer entries. All 25 recomputed-digest refusal
+controls, 243 focused HoldFast packet cases, six release-closure cases and 63
+VerifiedOS HoldFast cases pass. The protected component matches the prior
+three development ELFs and normalized Sail traces. The fixed package matches
+3,248 executable bytes in each ELF and at three placements. Portable checking
+records `proof_replayed: false`. Q35 matches nine producer contracts, passes
+29 focused emitter and tag-outcome checks and preserves the historical audit
+of 1,079 declarations and 31 classified floating-point axioms. These are
+retained development results for the pinned revision, not fresh execution on
+the current HoldFast checkout. Hosted Q35o, Q35n-ii, Q35q, Q39 and Q43 verdicts,
+qualified Q35p and Q35b-ii inputs, installed wiring and exact-image admission
+remain due.
+[Consumer pin](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/tools/holdfast-pin.json) ·
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/retained-evidence/holdfast-q25ba-6e00873-20261205/manifest.json) ·
+[Fixed packet package manifest](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/retained-evidence/holdfast-packet-package-6e00873-20261206/manifest.json) ·
+[Q35 manifest](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/retained-evidence/holdfast-q35-6e00873-20261205/manifest.json) ·
+[Consumer acceptance gates](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/PLAN.md#sequencing)
+
 The live handoff inherits all three target-tool paths from the bound packet
 receipt, rather than using ambient simulator and profile defaults. The
 controls exercise different ambient paths, conflicting explicit identities,
@@ -2897,6 +2931,19 @@ and exact-image admission remain pending.
 
 #### Q25bb · Run the independent package and developer-value trial
 
+At HoldFast `6e00873`, VerifiedOS reproduces the nine frozen `498127d6`
+preparation outputs and passes strict C17 syntax. The 16 development ELFs,
+normalized traces and five native-to-target exits match `483efb3`. Both
+placements agree on 5,436 service RX bytes and eight public ABI offsets.
+All 15 copy-service laws and 111 package claims replay with zero assumptions;
+the same caller object replays at both layouts, regenerated locks match, and
+the old lock refuses the reordered provider. The revised CompCert 3.17
+adapter passes all seven footprint controls. The adapted C and assembly have
+changed with extent-disjointness lowering, but frozen service and caller
+observations match. Authenticated installed wiring, qualified target cycles,
+installed storage peaks and exact-image admission remain due.
+[Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/retained-evidence/holdfast-q25bb-pin-6e00873-20261205/manifest.json)
+
 At HoldFast `483efb3` on 2026-12-05, VerifiedOS reproduced all nine frozen
 `498127d6` preparation outputs and passed strict C17 syntax. All 16 development
 ELFs, normalized Sail traces and five native-to-target exits match `3476540`.
@@ -3672,6 +3719,20 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The generated binding's `binding_parses_authored_returns` theorem parses the
+five authored validator returns in source order with non-overlapping exact
+byte spans and complete token consumption. It checks the four error
+constructors and the successful `ValidatedPacket` copied count, explicit
+shared borrow and read-only destination slice against the bounded projection.
+The source-core report retains the five spans and statement bytes. Two
+equivalent spellings replay; 15 kernel refusals and one missing-row generator
+refusal check the bounded parser and binding. All 10 focused native cases at
+`5a26751` pass with no skips, with 29 core, 25 binding, two guard syntax, one
+destination syntax and one return syntax theorem audited without axioms.
+Whole-file frontend correspondence and deployed proofs remain open.
+[Authored core](../../tools/rocq/packet_authored_core.v) ·
+[Source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 The generated binding's `binding_parses_authored_destination_writes` theorem
 checks the bounded Rocq parse of the exact scrub statement and four ordered
@@ -7629,6 +7690,17 @@ replace the current result. The repaired source replays in Rocq.
 <a id="q25dd-define-and-admit-the-native-compiler-interpretations"></a>
 
 ## Q25dd · Define and admit the native compiler interpretations
+
+VerifiedOS selects the direct HoldFast route for resident distribution, with
+M1.10 qualification after M8a. The Stage 0 review at `6e00873` reproduces both
+client exports and the qualification report from `483efb3`. The independent
+reader checks 239 packet and 1,023 copy-service runtime nodes, both packet
+calls and all 48 copy-service calls, borrowed argument modes and all 18 packet
+and 61 copy-service parameter slots. The Rocq evaluator's eight theorems replay
+without axioms; all five controls refuse. The check does not establish a
+machine interpretation of the actual emitted IR or verified self-hosting.
+[Resident route decision](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/comparisons/resident-backend-distribution.md#7-resident-route-decision) ·
+[Native IR replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/retained-evidence/holdfast-native-ir-6e00873-20261206/manifest.json)
 
 Partial delivery on 2026-12-03 (`holdfast-parser check-native-ir`):
 [native_stage0_ir.v](../../tools/rocq/native_stage0_ir.v) (`NativeStage0IR`, 8
