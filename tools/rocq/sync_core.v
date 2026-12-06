@@ -792,10 +792,18 @@ Inductive Cmd : Type :=
 | CSeq (c1 c2 : Cmd)
 | CIf (cond : bool) (c1 c2 : Cmd).
 
+(* Discard a proof statement before its continuation. A terminal proof
+   still returns unit, even when the preceding command returned a value. *)
+Definition erased_sequence (first rest : Cmd) : Cmd :=
+  match first with
+  | CInlineProof _ _ => rest
+  | _ => CSeq first rest
+  end.
+
 Fixpoint erase_proofs (c : Cmd) : Cmd :=
   match c with
   | CInlineProof _ _ => CInlineProof 0 true
-  | CSeq c1 c2 => CSeq (erase_proofs c1) (erase_proofs c2)
+  | CSeq c1 c2 => erased_sequence (erase_proofs c1) (erase_proofs c2)
   | CIf b c1 c2 => CIf b (erase_proofs c1) (erase_proofs c2)
   | other => other
   end.
@@ -1131,14 +1139,34 @@ Inductive CmdJudg : Sigma -> Gamma -> Delta -> Cmd -> Ty -> ExitPred -> EffectFo
 (* 9. Core Soundness Theorems (Remaining Zero-Axiom Theorems)        *)
 (* ================================================================= *)
 
+Lemma eval_erased_sequence : forall sig st d first rest,
+  eval_cmd sig st d (erased_sequence first rest) = eval_cmd sig st d (CSeq first rest).
+Proof.
+  intros sig st d first rest. destruct first; try reflexivity.
+  cbn [erased_sequence eval_cmd].
+  destruct (eval_cmd sig st d rest) as [[[[[v ex] st'] d'] eff] |]; [destruct eff |]; reflexivity.
+Qed.
+
+Theorem proof_only_prefix_erasure : forall prefix body,
+  is_proof_only_cmd prefix ->
+  erase_proofs (CSeq prefix body) = erase_proofs body.
+Proof.
+  intros prefix body Hpure.
+  assert (Hmarker : erase_proofs prefix = CInlineProof 0 true).
+  { induction prefix; cbn in *; try contradiction; try reflexivity.
+    destruct Hpure as [Hfirst Hrest]. rewrite (IHprefix1 Hfirst), (IHprefix2 Hrest). reflexivity. }
+  cbn [erase_proofs]. rewrite Hmarker. reflexivity.
+Qed.
+
 Lemma eval_erase_proofs : forall sig st d c,
   eval_cmd sig st d (erase_proofs c) = eval_cmd sig st d c.
 Proof.
   intros sig st d c. revert st d.
-  induction c; intros st d; cbn; try reflexivity.
-  - rewrite IHc1. destruct (eval_cmd sig st d c1) as [[[[[v1 ex1] st1] d1] e1] |]; [| reflexivity].
+  induction c; intros st d; cbn [erase_proofs]; try reflexivity.
+  - rewrite eval_erased_sequence. cbn [eval_cmd].
+    rewrite IHc1. destruct (eval_cmd sig st d c1) as [[[[[v1 ex1] st1] d1] e1] |]; [| reflexivity].
     destruct ex1; try reflexivity. rewrite IHc2. reflexivity.
-  - destruct cond; [apply IHc1 | apply IHc2].
+  - cbn [eval_cmd]. destruct cond; [apply IHc1 | apply IHc2].
 Qed.
 
 Theorem phase_separation_proof_erasure : forall sig st d c1 c2,
