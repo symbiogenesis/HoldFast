@@ -20,21 +20,30 @@ from pathlib import Path
 from typing import Final, cast
 
 from toolchain import (
+    copy_live_id_binding,
     copy_service_trial,
     core_soundness,
+    elaborate,
     first_slice,
     frontend_correspondence,
     packet_bundle,
     packet_entry_audit,
     packet_protected,
     packet_source_core,
+    parser,
     rocq_cache,
     solver_ledger,
 )
 from toolchain.atomic import atomic_path, write_report
 from toolchain.corpus import committed_source_closure as _compute_source_closure
 from toolchain.corpus import git_revision as _git_revision
-from toolchain.hashing import file_sha256, file_sha256_many, inner_worker_budget, read_bounded
+from toolchain.hashing import (
+    file_sha256,
+    file_sha256_many,
+    inner_worker_budget,
+    read_bounded,
+    sha256_bytes,
+)
 from toolchain.jsonutil import canonical_bytes, json_digest, unique_object
 
 SCHEMA_VERSION: Final = 1
@@ -661,6 +670,69 @@ def _packet_source_core_coverage(report: Mapping[str, object]) -> dict[str, obje
     }
 
 
+def _copy_service_live_coverage(report: Mapping[str, object]) -> dict[str, object]:
+    source = cast("Mapping[str, object]", report["source_example"])
+    return {
+        "ran": True,
+        "check": "copy-service-source-laws",
+        "accepted": report["accepted"],
+        "rocq_laws_verified": report["rocq_laws_verified"],
+        "rocq_laws_axioms": report["rocq_laws_axioms"],
+        "rocq_laws_theorems": report["rocq_laws_theorems"],
+        "source_example": {
+            field: source[field] for field in (
+                "source_sha256", "gallina_sha256", "solver_ledger", "rocq_replayed", "rocq_axioms", "live_id_binding",
+            )
+        },
+    }
+
+
+def _verify_copy_service_coverage(
+    root: Path, live_check: Mapping[str, object], source_closure: Mapping[str, str], *, replay_rocq: bool,
+) -> None:
+    """Reconstruct the bounded source law subject, without replaying its kernel proofs."""
+    example = copy_service_trial.COPY_SERVICE_EXAMPLE
+    laws = copy_service_trial.COPY_SERVICE_LAWS_V
+    source = parser.read_source(root / example)
+    laws_bytes = (root / laws).read_bytes()
+    source_sha256, laws_sha256 = sha256_bytes(source), sha256_bytes(laws_bytes)
+    if source_sha256 != source_closure.get(example.as_posix()) or laws_sha256 != source_closure.get(laws.as_posix()):
+        raise ValueError("handoff Q25bb source or law unit differs from committed sources")
+    with parser.cached_build(root) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    checked = elaborate.elaborate(source, parsed)
+    binding = copy_live_id_binding.render_binding(parsed)
+    for unit in (laws_bytes.decode("utf-8"), checked.gallina, binding):
+        solver_ledger.check_kernel_profile(unit)
+        if solver_ledger.ledger(unit):
+            raise ValueError("handoff Q25bb source or law unit declares solver assumptions")
+    expected: dict[str, object] = {
+        "ran": True,
+        "check": "copy-service-source-laws",
+        "accepted": True,
+        "rocq_laws_verified": replay_rocq,
+        "rocq_laws_axioms": [],
+        "rocq_laws_theorems": list(copy_service_trial.COPY_SERVICE_THEOREMS),
+        "source_example": {
+            "source_sha256": source_sha256,
+            "gallina_sha256": sha256_bytes(checked.gallina.encode("utf-8")),
+            "solver_ledger": [],
+            "rocq_replayed": replay_rocq,
+            "rocq_axioms": [],
+            "live_id_binding": {
+                "binding_sha256": sha256_bytes(binding.encode("utf-8")),
+                "laws_sha256": laws_sha256,
+                "theorems": [
+                    f"CopyLiveIdBinding.{name}" for name in copy_live_id_binding.BINDING_THEOREMS
+                ],
+                "rocq_replayed": replay_rocq,
+            },
+        },
+    }
+    if canonical_bytes(live_check) != canonical_bytes(expected):
+        raise ValueError("handoff Q25bb copy-service source-law coverage differs from committed replay")
+
+
 def _recorded_packet_source_core(producers: Mapping[str, Mapping[str, object]]) -> Mapping[str, object] | None:
     frontend_live = producers["Q25at"]["live_check"]
     if isinstance(frontend_live, Mapping):
@@ -775,11 +847,7 @@ def _run_producer_live_check(
             "dict[str, object]",
             _call_attr(module, "qualify_copy_service", root, ccomp_path=ccomp_path, replay_rocq=replay_rocq),
         )
-        return {
-            "ran": True,
-            "accepted": bool(res["accepted"]),
-            "rocq_laws_verified": bool(res["rocq_laws_verified"]),
-        }
+        return _copy_service_live_coverage(res)
     if spec.item == "Q25cd":
         res = cast(
             "dict[str, object]",
@@ -1266,6 +1334,9 @@ def build_verifiedos_handoff(
     source_core = _recorded_packet_source_core(local_producers)
     if source_core is not None:
         _check_packet_proof_units(source_core, source_closure)
+    copy_live = local_producers["Q25bb"]["live_check"]
+    if isinstance(copy_live, Mapping):
+        _verify_copy_service_coverage(resolved_root, copy_live, source_closure, replay_rocq=replay_rocq)
     entry_live = local_producers["Q25ap"]["live_check"]
     if isinstance(entry_live, Mapping):
         actual_tools = _verify_verifiedos_tools(entry_live.get("target_tools"))
@@ -1605,6 +1676,8 @@ def _verify_local_producers(
                 _verify_packet_source_core(root, live_check, source_closure, replay_rocq=replay_rocq)
             if item == "Q25ap":
                 _verify_entry_bridge(root, live_check, source_closure, replay_rocq=replay_rocq)
+            if item == "Q25bb":
+                _verify_copy_service_coverage(root, live_check, source_closure, replay_rocq=replay_rocq)
             if item == "Q25em" and live_check["accepted"] and not replay_rocq:
                 raise ValueError("release effect qualification requires Rocq replay")
             if item == "Q25ba":
@@ -1701,6 +1774,7 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path, *, ccomp_path: Pa
     if "packet_replay" not in manifest:
         raise ValueError("handoff manifest omits packet_replay")
     source_core = _recorded_packet_source_core(producers)
+    copy_live = producers["Q25bb"]["live_check"]
     packet_replay = _verify_packet_replay(resolved_root, manifest["packet_replay"], tools, actual_closure,
                                           source_core=source_core, bundle=bundle, ccomp_path=ccomp_path)
     if packet_replay is None and (bundle is not None or export_bundle is not None):
@@ -1731,6 +1805,7 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path, *, ccomp_path: Pa
         "verifiedos_tools": tools,
         "packet_replay": None if packet_replay is None else packet_replay.manifest_entry,
         **({"packet_source_core": source_core} if source_core is not None else {}),
+        **({"copy_service_source_laws": copy_live} if copy_live is not None else {}),
         **({"protected_entry": protected_entry.identity, "protected_entry_scope": protected_entry.scope}
            if protected_entry is not None else {}),
         "deployed_claims": {
