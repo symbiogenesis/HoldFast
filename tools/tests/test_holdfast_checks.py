@@ -147,7 +147,8 @@ def _license_policy_controls() -> None:
             (original.replace("2026 Edward Miller", ""), "requires nonempty copyright"),
             (original.replace('"CC-BY-4.0"', '"False-License"'), "unsupported SPDX license"),
             (original.replace('"tools/**",', ""), "tools/uv.lock: no copyright and license assignment"),
-            ("[[annotations]]".join((prefix, prose, apache, mit)), "tools/README.md: expected CC-BY-4.0"),
+            (f"{prefix}[[annotations]]{prose}[[annotations]]{apache}[[annotations]]{mit}",
+             "tools/README.md: expected CC-BY-4.0"),
             (original.replace('"MIT"', '"Apache-2.0"'), "docs/github.svg: expected MIT"),
             (original.replace('"docs/github.svg"', '"docs/index.html"'), "docs/index.html: expected Apache-2.0"),
         ):
