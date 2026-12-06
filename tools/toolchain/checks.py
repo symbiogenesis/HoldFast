@@ -859,7 +859,7 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
             "licensing",
             "license policy finding(s):",
             licensing_future.result(),
-            "tracked files have the required path assignments, license texts, and inline MIT notice",
+            "tracked files have the required path assignments, license texts, and SVG MIT notice",
         )
         rep.report(
             "marks",

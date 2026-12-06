@@ -147,7 +147,7 @@ def _literal_change(source: str, old: str, new: str) -> str:
 
 def _current_packages(root: Path, source: str) -> dict[str, str]:
     notice = (root / "THIRD-PARTY.md").read_text(encoding="utf-8")
-    mark = _source_pin((root / "docs/index.html").read_text(encoding="utf-8"),
+    mark = _source_pin((root / "docs/github.svg").read_text(encoding="utf-8"),
                        r"Primer Octicons mark-github-16 \(v([\d.]+)\)")
     return {
         _MONACO: _version_pin(source, "MONACO_VERSION"),
@@ -385,7 +385,7 @@ def _octicon_path(archive_path: Path, repo_license: str) -> str:
         license_text = site_monaco._read_member(archive, "package/LICENSE").decode("utf-8")
         svg = site_monaco._read_member(archive, "package/build/svg/mark-github-16.svg").decode("utf-8")
     if license_text.split() != repo_license.split():
-        raise ValueError("Octicons changed the MIT notice reviewed for the inline mark")
+        raise ValueError("Octicons changed the MIT notice reviewed for the standalone mark")
     return _source_pin(svg.strip(), r'^<svg xmlns="http://www\.w3\.org/2000/svg" width="16" '
                        r'height="16" viewBox="0 0 16 16"><path d="([A-Za-z0-9.,+\s-]+)"'
                        r'(?:\s*/>|\s*></path>)</svg>$')
@@ -401,15 +401,12 @@ def _upgrade_octicon(root: Path, row: Finding, release: _Release) -> None:
     revision = str(release.metadata.get("gitHead", ""))
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Octicons release omits its source revision")
-    html_path = root / "docs/index.html"
-    html = html_path.read_text(encoding="utf-8")
+    svg_path = root / "docs/github.svg"
+    svg = svg_path.read_text(encoding="utf-8")
     marker = f"Primer Octicons mark-github-16 (v{row.current})"
-    before, start, tail = html.partition(marker)
-    snippet, ending, rest = tail.partition("<!-- SPDX-SnippetEnd -->")
-    if not start or not ending:
-        raise ValueError("the inline Octicon snippet moved")
-    previous = _source_pin(snippet, r'<path d="([A-Za-z0-9.,+\s-]+)"\s*/>')
-    html = before + marker.replace(row.current, row.latest) + _literal_change(snippet, previous, path) + ending + rest
+    previous = _source_pin(svg, r'<path d="([A-Za-z0-9.,+\s-]+)"\s*/>')
+    new_svg = _literal_change(_literal_change(svg, marker, f"Primer Octicons mark-github-16 (v{row.latest})"),
+                              previous, path)
     notice_path = root / "THIRD-PARTY.md"
     notice = notice_path.read_text(encoding="utf-8")
     new_notice = _literal_change(notice, f"Primer Octicons v{row.current}'", f"Primer Octicons v{row.latest}'")
@@ -417,11 +414,11 @@ def _upgrade_octicon(root: Path, row: Finding, release: _Release) -> None:
         old = r"https://github\.com/primer/octicons/blob/[^/]+/" + re.escape(member)
         new_notice = _literal_change(new_notice, _source_pin(new_notice, f"({old})"),
                                      f"https://github.com/primer/octicons/blob/{revision}/{member}")
-    html_path.write_text(html, encoding="utf-8", newline="\n")
+    svg_path.write_text(new_svg, encoding="utf-8", newline="\n")
     try:
         notice_path.write_text(new_notice, encoding="utf-8", newline="\n")
     except OSError:
-        html_path.write_text(before + start + snippet + ending + rest, encoding="utf-8", newline="\n")
+        svg_path.write_text(svg, encoding="utf-8", newline="\n")
         raise
 
 
@@ -732,7 +729,7 @@ def review(root: Path, *, apply: bool, browser: Path | None = None, inputs: tupl
     if apply and rows[_OCTICONS].status == "outdated":
         try:
             _upgrade_octicon(root, rows[_OCTICONS], releases[_OCTICONS])
-            rows[_OCTICONS] = replace(rows[_OCTICONS], status="applied", detail="Verified and refreshed the inline SVG.")
+            rows[_OCTICONS] = replace(rows[_OCTICONS], status="applied", detail="Verified and refreshed the standalone SVG.")
             current[_OCTICONS] = rows[_OCTICONS].latest
         except (OSError, ValueError, KeyError, tarfile.TarError) as error:
             rows[_OCTICONS] = replace(rows[_OCTICONS], status="manual", detail=str(error))

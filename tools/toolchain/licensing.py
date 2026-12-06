@@ -13,11 +13,9 @@ _MANIFEST = "REUSE.toml"
 _CODE_LICENSE = "Apache-2.0"
 _PROSE_LICENSE = "CC-BY-4.0"
 _ICON_LICENSE = "MIT"
-_ICON_FILE = "docs/index.html"
+_ICON_FILE = "docs/github.svg"
 BINARY_ASSETS = frozenset({"docs/playground-preview.png"})
 _SPDX_TAG = "SPDX-License-" + "Identifier"
-_SNIPPET_START = "SPDX-Snippet" + "Begin"
-_SNIPPET_END = "SPDX-Snippet" + "End"
 _COMMENT_PREFIX = r"(?:[#*]|;+|--|//|/\*|\(\*|<!--)"
 _DECLARATION = re.compile(
     rf"(?m)^[ \t]*(?:{_COMMENT_PREFIX}[ \t]*)?{_SPDX_TAG}:"
@@ -63,6 +61,8 @@ _COMMENT_SYNTAX = {
 
 
 def _path_license(path: PurePosixPath) -> str:
+    if path.as_posix() == _ICON_FILE:
+        return _ICON_LICENSE
     if path.suffix == ".md" or (path.parent == PurePosixPath("docs/evidence") and path.suffix == ".json"):
         return _PROSE_LICENSE
     return _CODE_LICENSE
@@ -73,21 +73,16 @@ def _declaration_findings(path: PurePosixPath, text: str) -> list[str]:
     expected = _path_license(path)
     if _SPDX_TAG not in text:
         return []
-    if path.as_posix() == _ICON_FILE:
-        snippet = (text.find(_SNIPPET_START), text.find(_SNIPPET_END))
-    else:
-        snippet = (-1, -1)
     ignored = [match.span() for match in _IGNORE_BLOCK.finditer(text)] if "REUSE-IgnoreStart" in text else []
     problems: list[str] = []
     for match in _DECLARATION.finditer(text):
         offset = match.start()
         if any(start <= offset < end for start, end in ignored):
             continue
-        license_id = _ICON_LICENSE if snippet[0] < offset < snippet[1] else expected
         actual = match.group(1)
-        if actual != license_id:
+        if actual != expected:
             line = text.count("\n", 0, offset) + 1
-            problems.append(f"{path}:{line}: expected {license_id} in SPDX declaration, found {actual!r}")
+            problems.append(f"{path}:{line}: expected {expected} in SPDX declaration, found {actual!r}")
     return problems
 
 
@@ -103,7 +98,6 @@ def marks_findings(
     if policy is None or _OPENING_MARK_EXAMPLE not in policy.raw:
         findings.append("COPYRIGHT.md: missing the canonical Apache-2.0 example in a REUSE ignore block")
 
-    tag = f"{_SPDX_TAG}: {_CODE_LICENSE}"
     for rel in loaded.tracked:
         path = PurePosixPath(rel)
         if rel.startswith("LICENSES/") or rel in BINARY_ASSETS:
@@ -130,6 +124,7 @@ def marks_findings(
         first, _, rest = text.partition("\n")
         if first.startswith("#!"):
             first = rest.partition("\n")[0]
+        tag = f"{_SPDX_TAG}: {_path_license(path)}"
         expected = tuple(style.format(tag) for style in formats)
         if first not in expected:
             findings.append(f"{rel}: expected opening mark {expected[0]!r}, found {first!r}")
@@ -167,7 +162,7 @@ def _annotations(root: Path) -> list[tuple[re.Pattern[str], str]]:
         ):
             raise ValueError(f"annotation {number} requires nonempty copyright text")
         license_id = table.get(_SPDX_TAG)
-        if license_id not in (_CODE_LICENSE, _PROSE_LICENSE):
+        if license_id not in (_CODE_LICENSE, _PROSE_LICENSE, _ICON_LICENSE):
             raise ValueError(f"annotation {number} has unsupported SPDX license {license_id!r}")
         rules.extend((_pattern(path), license_id) for path in paths)
     return rules
@@ -175,42 +170,36 @@ def _annotations(root: Path) -> list[tuple[re.Pattern[str], str]]:
 
 def _octicon_findings(root: Path, mit_text: str) -> list[str]:
     try:
-        html = (root / _ICON_FILE).read_text(encoding="utf-8")
+        svg = (root / _ICON_FILE).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as err:
-        return [f"{_ICON_FILE}: cannot read the MIT snippet: {err}"]
-    before, _, snippet = html.partition(_SNIPPET_START)
-    notice, close_comment, svg = snippet.partition("-->")
-    svg, close_snippet, _ = svg.partition(f"<!-- {_SNIPPET_END} -->")
+        return [f"{_ICON_FILE}: cannot read the MIT-licensed SVG: {err}"]
+    header, open_comment, content = svg.partition("<!--\n")
+    notice, close_comment, artwork = content.partition("-->")
+    _, _, license_notice = notice.strip().partition("\n\n")
     if (
-        html.count(_SNIPPET_START) != 1
-        or html.count(_SNIPPET_END) != 1
-        or not before.rstrip().endswith("<!--")
+        not open_comment
         or not close_comment
-        or not close_snippet
-        or re.fullmatch(r"\s*<svg\b[^>]*>.*</svg>\s*", svg, re.DOTALL) is None
+        or re.fullmatch(r"\s*<svg\b[^>]*>.*</svg>\s*", artwork, re.DOTALL) is None
     ):
-        return [f"{_ICON_FILE}: expected SPDX snippet markers around the GitHub icon"]
-    lines = [line.strip() for line in notice.splitlines()]
-    if f"{_SPDX_TAG}: {_ICON_LICENSE}" not in lines:
-        return [f"{_ICON_FILE}: the GitHub icon snippet requires an MIT identifier"]
+        return [f"{_ICON_FILE}: expected MIT notice comment before the SVG artwork"]
     title, _, body = mit_text.partition("\n\n")
     copyright_line, _, terms = body.partition("\n\n")
     holder = copyright_line.removeprefix("Copyright (c) ")
-    notice_tag = "SPDX-SnippetCopyrightText"
     if (
         title != "MIT License"
         or not copyright_line.startswith("Copyright (c) ")
         or not holder
-        or f"{notice_tag}: {holder}" not in lines
         or not terms.strip()
-        or " ".join(terms.split()) not in " ".join(notice.split())
+        or f"<!-- {_SPDX_TAG}: {_ICON_LICENSE} -->" not in header.splitlines()
+        or f"<!-- SPDX-FileCopyrightText: {holder} -->" not in header.splitlines()
+        or license_notice.split() != mit_text.split()
     ):
-        return [f"{_ICON_FILE}: inline MIT copyright and permission notice must match LICENSES/MIT.txt"]
+        return [f"{_ICON_FILE}: SVG MIT copyright and license notice must match LICENSES/MIT.txt"]
     return []
 
 
 def findings(root: Path, loaded: corpus.Corpus) -> list[str]:
-    """Check path assignments, tracked license texts, and the inline MIT notice."""
+    """Check path assignments, tracked license texts, and the SVG MIT notice."""
     problems: list[str] = []
     if _MANIFEST not in loaded.indexed:
         return [f"{_MANIFEST}: the root license manifest must be tracked"]
@@ -220,7 +209,6 @@ def findings(root: Path, loaded: corpus.Corpus) -> list[str]:
         return [f"{_MANIFEST}: {err}"]
 
     licenses = {f"LICENSES/{ident}.txt" for ident in (_CODE_LICENSE, _PROSE_LICENSE, _ICON_LICENSE)}
-    tracked = set(loaded.tracked)
     for rel in loaded.tracked:
         path = PurePosixPath(rel)
         if rel.startswith("LICENSES/"):
@@ -251,8 +239,8 @@ def findings(root: Path, loaded: corpus.Corpus) -> list[str]:
             texts[rel] = text
         else:
             problems.append(f"{rel}: required license text is empty")
-    if _ICON_FILE not in tracked:
-        problems.append(f"{_ICON_FILE}: embedded MIT notice must be in a tracked file")
+    if _ICON_FILE not in loaded.indexed:
+        problems.append(f"{_ICON_FILE}: MIT-licensed SVG must be in a tracked file")
     elif "LICENSES/MIT.txt" in texts:
         problems.extend(_octicon_findings(root, texts["LICENSES/MIT.txt"]))
     return problems

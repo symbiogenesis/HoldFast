@@ -187,6 +187,10 @@ button:disabled {
     color: #fff;
 }
 
+.github-link:hover img {
+    filter: brightness(1.15);
+}
+
 /* Main Container & Introduction */
 main {
     max-width: 1680px;
