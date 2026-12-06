@@ -3,12 +3,11 @@
 
 import hashlib
 import json
-import re
 from bisect import bisect_right
 from dataclasses import dataclass
 from functools import cached_property
 
-from toolchain.ast import MAX_SOURCE_BYTES
+from toolchain.ast import MAX_SOURCE_BYTES, byte_line_starts
 
 MAX_URI_BYTES = 4096
 
@@ -48,8 +47,7 @@ class SourceSnapshot:
 
     @cached_property
     def _line_starts(self) -> tuple[int, ...]:
-        """UTF-8 line offsets for CRLF, CR or LF, including the final empty line."""
-        return (0, *(match.end() for match in re.finditer(rb"\r\n|[\r\n]", self.source)))
+        return byte_line_starts(self.source)
 
     @cached_property
     def _diagnostic_lines(self) -> tuple[str, ...]:

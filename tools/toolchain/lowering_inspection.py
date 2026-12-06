@@ -25,7 +25,7 @@ from toolchain import math_inspection, solver_ledger, sync_lowering
 from toolchain import (
     parser as holdfast_parser,
 )
-from toolchain.ast import MAX_SOURCE_BYTES
+from toolchain.ast import MAX_SOURCE_BYTES, byte_line_starts
 from toolchain.atomic import atomic_path
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes, exceeds_nesting, json_digest, unique_object
@@ -84,23 +84,6 @@ def _snapshot_digest(snapshot: Mapping[str, object], binding: Mapping[str, objec
         **snapshot,
         "binding": {key: value for key, value in binding.items() if key != "snapshot_sha256"},
     })
-
-
-def _line_starts(source: bytes) -> list[int]:
-    starts = [0]
-    idx = 0
-    n = len(source)
-    while idx < n:
-        byte = source[idx]
-        if byte == 0x0D:
-            idx += 2 if idx + 1 < n and source[idx + 1] == 0x0A else 1
-            starts.append(idx)
-        elif byte == 0x0A:
-            idx += 1
-            starts.append(idx)
-        else:
-            idx += 1
-    return starts
 
 
 def _span_line_range(starts: Sequence[int], span: Sequence[int]) -> tuple[int, int]:
@@ -346,7 +329,7 @@ def _verify_snapshot_binding(
 def _valid_locations(
     source_map: Sequence[Mapping[str, object]], receipt: Mapping[str, object], source: bytes, c_count: int,
 ) -> bool:
-    starts = _line_starts(source)
+    starts = byte_line_starts(source)
 
     def valid_span(span: object) -> bool:
         start, end = cast("list[int]", span)
@@ -719,7 +702,6 @@ def query_lowering_snapshot(
 
     source_line_count = cast("int", snapshot["source_line_count"])
     c_lines = verified.c_lines
-    line_starts = _line_starts(source)
 
     items: list[dict[str, object]] = []
 
@@ -789,6 +771,7 @@ def query_lowering_snapshot(
                 return refuse("invalid-source-offset", "source_offset must be an exact UTF-8 boundary", operation=operation)
             offset_filter = raw_offset
 
+        line_starts = byte_line_starts(source)
         seen_erased_spans: set[tuple[str, int, int]] = set()
         for entry in source_map:
             decl = str(entry["declaration"])

@@ -16,6 +16,7 @@ import json
 import re
 import subprocess
 import tempfile
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -34,7 +35,7 @@ from toolchain import (
 from toolchain import (
     parser as holdfast_parser,
 )
-from toolchain.ast import trivia_end
+from toolchain.ast import byte_line_starts, trivia_end
 from toolchain.atomic import atomic_path, write_report
 from toolchain.elaborate_types import (
     _INT_SPECS,
@@ -248,34 +249,13 @@ class _LineLocator:
 
     def __init__(self, source: bytes) -> None:
         self._source = source
-        self._line_starts: list[int] = [0]
-        idx = 0
-        n = len(source)
-        while idx < n:
-            b = source[idx]
-            if b == 0x0D:
-                if idx + 1 < n and source[idx + 1] == 0x0A:
-                    idx += 2
-                else:
-                    idx += 1
-                self._line_starts.append(idx)
-            elif b == 0x0A:
-                idx += 1
-                self._line_starts.append(idx)
-            else:
-                idx += 1
+        self._line_starts = byte_line_starts(source)
 
     def line_col(self, offset: int) -> tuple[int, int]:
-        lo, hi = 0, len(self._line_starts) - 1
-        while lo < hi:
-            mid = (lo + hi + 1) // 2
-            if self._line_starts[mid] <= offset:
-                lo = mid
-            else:
-                hi = mid - 1
-        line_start = self._line_starts[lo]
+        line = bisect_right(self._line_starts, offset, lo=1)
+        line_start = self._line_starts[line - 1]
         col = len(self._source[line_start:offset].decode("utf-8", errors="replace")) + 1
-        return lo + 1, col
+        return line, col
 
 
 def _node_text(node: object) -> str:

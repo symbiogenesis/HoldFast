@@ -109,6 +109,13 @@ def _mutated_certificates() -> None:
         with raises(ValueError, msg=f"accepted forged disclosure {mutation}"):
             replay(handles, routes, mutation)
 
+    compatible = {"x": routes["x"], "y": routes["y"]}
+    shared = synthesize(handles, compatible)
+    with raises(ValueError, msg="accepted an obstruction despite a common schedule"):
+        replay(handles, compatible, replace(shared, obstructions=(("x", "y"),)))
+    with raises(ValueError, msg="accepted a shared schedule with a reversed dependency"):
+        replay(handles, compatible, replace(shared, schedules=(("c", "a", "b"),)))
+
 
 def _two_edge_reduction() -> None:
     originals = ("a", "b", "c", "d")

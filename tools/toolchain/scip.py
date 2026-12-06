@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from toolchain import packages, parser
+from toolchain.ast import byte_line_starts
 from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import file_sha256
 from toolchain.package_navigation import Navigation, Site
@@ -54,7 +55,7 @@ class _Document:
         self.occurrences.add((start, end, symbol, 17 if generated else 1))
 
     def encode(self) -> bytes:
-        starts = [0, *(m.end() for m in re.finditer(rb"\r\n|\r|\n", self.source))]
+        starts = byte_line_starts(self.source)
         data = bytearray(_field(1, self.path) + _field(4, self.language) + _field(6, 1))
         for start, end, symbol, roles in sorted(self.occurrences):
             if not 0 <= start < end <= len(self.source):
