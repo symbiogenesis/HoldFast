@@ -1123,22 +1123,29 @@ def _local_producer_status(spec: ProducerSpec, present: bool) -> str:
     return spec.default_status
 
 
-def _producer_file_digests(root: Path) -> dict[Path, str]:
-    """Hash all present producer module and optional sibling files in one parallel batch."""
-    to_hash: list[Path] = []
-    for spec in PRODUCER_SPECS:
-        module_file = root / spec.module_path
-        if module_file.is_file():
-            to_hash.append(module_file)
-        for rel in spec.optional_sibling_paths:
-            sibling = root / rel
-            if sibling.is_file():
-                to_hash.append(sibling)
-    return file_sha256_many(to_hash)
+def _producer_file_digests(root: Path, source_closure: Mapping[str, str]) -> dict[Path, str]:
+    """Bind every present producer and optional sibling to the same committed closure."""
+    relatives = {rel for spec in PRODUCER_SPECS for rel in (spec.module_path, *spec.optional_sibling_paths)}
+    expected: dict[Path, str] = {}
+    for rel in sorted(relatives):
+        path = root / rel
+        if rel not in source_closure:
+            if path.exists(follow_symlinks=False):
+                raise ValueError(f"handoff producer is outside the committed source closure: {rel}")
+            continue
+        if not path.is_file(follow_symlinks=False):
+            raise ValueError(f"handoff committed producer is missing or redirected: {rel}")
+        expected[path] = source_closure[rel]
+    digests = file_sha256_many(list(expected))
+    for path, digest in digests.items():
+        if digest != expected[path]:
+            raise ValueError(f"handoff producer differs from the committed source closure: {path.relative_to(root).as_posix()}")
+    return digests
 
 
 def _collect_local_producers(
     root: Path,
+    source_closure: Mapping[str, str],
     *,
     ccomp_path: Path | None,
     simulator_path: Path | None,
@@ -1146,7 +1153,7 @@ def _collect_local_producers(
     run_live_checks: bool,
     replay_rocq: bool,
 ) -> dict[str, dict[str, object]]:
-    digests = _producer_file_digests(root)
+    digests = _producer_file_digests(root, source_closure)
 
     metadata: list[tuple[ProducerSpec, bool, str | None, dict[str, str]]] = []
     for spec in PRODUCER_SPECS:
@@ -1189,6 +1196,7 @@ def _collect_local_producers(
             serial_specs = present_specs
         for spec in serial_specs:
             live_checks[spec.item] = run(spec)
+        _producer_file_digests(root, source_closure)
 
     ledger: dict[str, dict[str, object]] = {}
     for spec, present, module_sha256, sibling_hashes in metadata:
@@ -1243,7 +1251,7 @@ def build_verifiedos_handoff(
     simulator = verifiedos_tools["simulator"]
     profile = verifiedos_tools["profile"]
     local_producers = _collect_local_producers(
-        resolved_root,
+        resolved_root, source_closure,
         ccomp_path=None if compiler is None else Path(compiler["path"]),
         simulator_path=None if simulator is None else Path(simulator["path"]),
         profile_path=None if profile is None else Path(profile["path"]),
@@ -1538,7 +1546,7 @@ def _verify_local_producers(
             f"handoff manifest local_producers item mismatch (missing={missing}, extra={extra})"
         )
 
-    digests = _producer_file_digests(root)
+    digests = _producer_file_digests(root, source_closure)
 
     for item, spec in _PRODUCER_SPEC_BY_ITEM.items():
         entry = raw_producers.get(item)

@@ -321,6 +321,60 @@ def _source_closure_requires_committed_bytes() -> None:
         _check_source_closure_format(object_format)
 
 
+def _producer_census_requires_committed_modules() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-producer-closure-") as temporary:
+        root = Path(temporary).resolve()
+        output = root / "handoff.json"
+        frontend = "tools/toolchain/frontend_correspondence.py"
+        unpinned_primary = "tools/toolchain/core_soundness.py"
+        unpinned_sibling = "tools/toolchain/packet_source_core.py"
+        module = root / frontend
+        module.parent.mkdir(parents=True)
+        module.write_bytes(b"# committed producer fixture\n")
+        _pin_sources(root, "sha1", frontend)
+
+        manifest = verifiedos_handoff.build_verifiedos_handoff(root, output_path=output)
+        closure = cast("dict[str, str]", manifest["source_closure"])
+        producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
+        ensure(producers["Q25at"]["module_sha256"] == closure[frontend], "committed producer lost its identity")
+        ensure(producers["Q25as"]["present"] is False, "absent producer unexpectedly present")
+        ensure(verifiedos_handoff.verify_verifiedos_handoff(root, output)["status"] == "matched",
+               "committed producer census failed to verify")
+
+        for relative in (unpinned_primary, unpinned_sibling):
+            path = root / relative
+            path.write_bytes(b"# uncommitted producer fixture\n")
+            if relative == unpinned_sibling:
+                subprocess.run(["git", "add", "--", relative], cwd=root, check=True, capture_output=True)
+            refusal = f"producer is outside the committed source closure: {relative}"
+            with patch.object(verifiedos_handoff, "_run_producer_live_check",
+                              side_effect=AssertionError("uncommitted producer should not be run")):
+                _expect_refusal(partial(verifiedos_handoff.build_verifiedos_handoff, root, run_live_checks=True),
+                                refusal)
+                _expect_refusal(partial(verifiedos_handoff.build_verifiedos_handoff, root), refusal)
+
+            substituted = copy.deepcopy(manifest)
+            entries = cast("dict[str, dict[str, object]]", substituted["local_producers"])
+            if relative == unpinned_primary:
+                entries["Q25as"].update({
+                    "present": True, "module_sha256": file_sha256(path),
+                    "local_status": "local-qualified-pending-external",
+                })
+            else:
+                entries["Q25at"]["optional_sibling_modules"] = {relative: file_sha256(path)}
+            _write_manifest(output, _resign(substituted))
+            _expect_refusal(partial(verifiedos_handoff.verify_verifiedos_handoff, root, output), refusal)
+            path.unlink()
+
+        def arrived_during_live_check(*_args: object, **_kwargs: object) -> dict[str, object]:
+            (root / unpinned_sibling).write_bytes(b"# producer appeared during replay\n")
+            return {"ran": True, "accepted": False}
+
+        with patch.object(verifiedos_handoff, "_run_producer_live_check", side_effect=arrived_during_live_check):
+            _expect_refusal(partial(verifiedos_handoff.build_verifiedos_handoff, root, run_live_checks=True),
+                            f"producer is outside the committed source closure: {unpinned_sibling}")
+
+
 def _optional_verifiedos_tool_bindings() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-tools-") as temporary:
         tmp = Path(temporary)
@@ -1796,6 +1850,10 @@ def cases() -> list[Case]:
         Case(
             "Q25ar VerifiedOS handoff requires the committed bytes of its source revision",
             _source_closure_requires_committed_bytes,
+        ),
+        Case(
+            "Q25ar VerifiedOS producer census requires committed module and sibling identities",
+            _producer_census_requires_committed_modules,
         ),
         Case(
             "Q25ar VerifiedOS optional tool identity bindings and tampering refusals",
