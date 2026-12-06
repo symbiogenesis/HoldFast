@@ -248,13 +248,18 @@ def source_text(source: bytes) -> str:
 _NEWLINE_BYTES_RE = re.compile(rb"\r\n|\r|\n")
 
 
+def byte_line_starts(source: bytes) -> tuple[int, ...]:
+    """Return UTF-8 line starts for CRLF, CR and LF, including a final empty line."""
+    return (0, *(match.end() for match in _NEWLINE_BYTES_RE.finditer(source)))
+
+
 class _Decoder:
     def __init__(self, source: bytes) -> None:
         self.source = source
         self._source_end = len(source)
         self._ascii = source.isascii()
         self.remaining = MAX_SOURCE_BYTES
-        self._line_starts = [0, *(match.end() for match in _NEWLINE_BYTES_RE.finditer(source))]
+        self._line_starts = byte_line_starts(source)
 
     def _node(self, raw: object, kind: str, fields: set[str],
               parent: tuple[int, int], depth: int) -> tuple[dict[str, object], tuple[int, int]]:
