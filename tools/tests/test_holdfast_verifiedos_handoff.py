@@ -549,6 +549,7 @@ def _packet_receipt_bindings() -> None:
         }
         compiler = root / "compiler"
         compiler.mkdir()
+        entry_report["compiler_processes"] = _write_compiler_processes(root, tools["ccomp"]["path"])
         entry_report["preprocessed_sha256"] = _write_packet_subject(compiler / "packet_component.i")
         component_stream = f"{packet_protected.RAW}:\naddi zero, zero, 0\nret\n"
         component_assembly = compiler / "packet_component.s"
@@ -634,6 +635,19 @@ def _write_packet_subject(path: Path) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
+def _write_compiler_processes(root: Path, ccomp: str) -> list[dict[str, object]]:
+    compiler = root / "compiler"
+    processes: list[dict[str, object]] = []
+    for stage, cwd, args in (
+        ("preprocess", root, ["-E", "packet_component.c", "-o", str(compiler / "packet_component.i")]),
+        ("compile", compiler, ["-S", "packet_component.i", "-o", "packet_component.s"]),
+    ):
+        command = [ccomp, "-fverifiedos-typed", "-dclight", *args]
+        cd._observe_process(command, subprocess.CompletedProcess(command, 0, stage, "\n"),
+                            compiler / f"packet_component.{stage}.log", processes, cwd)
+    return processes
+
+
 def _write_protected_case(
     root: Path, case: str, component_stream: str, tools: dict[str, dict[str, str]],
 ) -> dict[str, object]:
@@ -693,6 +707,18 @@ def _protected_replay_refusals(
 
     verify_changed({**report, "cases": {**cases, "short": {**short, "outcome": "descriptor-refused"}}},
                    "observation differs")
+
+    preprocess, compile_stage = cast("list[dict[str, object]]", report["compiler_processes"])
+    verify_changed({key: value for key, value in report.items() if key != "compiler_processes"},
+                   "compiler process coverage")
+    for bad in ([preprocess], [compile_stage, preprocess], [preprocess, preprocess],
+                [preprocess, {**compile_stage, "command": preprocess["command"]}],
+                [{**preprocess, "cwd": compile_stage["cwd"]}, compile_stage],
+                [preprocess, {**compile_stage, "returncode": False}],
+                [{**preprocess, "log": compile_stage["log"]}, compile_stage]):
+        verify_changed({**report, "compiler_processes": bad}, "compiler process")
+    verify_changed({**report, "compiler_processes": [preprocess, {**compile_stage, "stdout_sha256": "0" * 64}]},
+                   "process stream hashes")
 
     log = root / "short.sail.log"
     original_log = log.read_bytes()
@@ -1875,6 +1901,7 @@ def _portable_handoff_bundle() -> None:
             "directory": str(producer),
             "producers": {"ccomp": tools["ccomp"], "simulator": tools["simulator"], "configuration": tools["profile"]},
             "preprocessed_sha256": _write_packet_subject(compiler / "packet_component.i"),
+            "compiler_processes": _write_compiler_processes(producer, tools["ccomp"]["path"]),
             "component_assembly_sha256": file_sha256(component_assembly),
             "cases": cases,
             "execution_scope": packet_protected._execution_scope(
@@ -1949,6 +1976,15 @@ def _portable_handoff_bundle() -> None:
             )
             scope = cast("dict[str, object]", relocated["protected_entry_scope"])
             ensure(scope["validation"] == "retained-trace-replay", f"unexpected scope: {scope!r}")
+
+            compile_log = bundle_dir / "protected/compiler/packet_component.compile.log"
+            original_log = compile_log.read_bytes()
+            compile_log.write_bytes(b"other compiler output")
+            _expect_refusal(
+                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
+                "packet_component.compile.log",
+            )
+            compile_log.write_bytes(original_log)
 
             # Tampering local tool bytes, bundled ELF, bundled report, or bundled manifest must fail.
             local_ccomp.write_bytes(b"tampered-ccomp")
