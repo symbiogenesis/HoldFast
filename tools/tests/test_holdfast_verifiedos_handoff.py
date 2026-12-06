@@ -974,7 +974,8 @@ def _entry_target_tools() -> None:
         output = root / "handoff.json"
         selected = {role: root / role for role in ("ccomp", "simulator", "profile")}
         ambient = root / "ambient-simulator"
-        for path in (*selected.values(), ambient):
+        ambient_profile = root / "ambient-profile"
+        for path in (*selected.values(), ambient, ambient_profile):
             path.write_bytes(path.name.encode("ascii"))
 
         def identity(path: Path) -> dict[str, str]:
@@ -988,7 +989,7 @@ def _entry_target_tools() -> None:
                 "cold_branch_control": {"scanner_refused": True}, "rocq_verified": replay_rocq, "axioms": [],
                 "ccomp_used": ccomp_path is not None, "ccomp_producer": identity(ccomp_path) if ccomp_path else None,
                 "sail_executed": True, "sail_producers": {
-                    "simulator": identity(simulator_path or ambient), "profile": identity(profile_path or selected["profile"]),
+                    "simulator": identity(simulator_path or ambient), "profile": identity(profile_path or ambient_profile),
                 },
             }
 
@@ -1023,10 +1024,24 @@ def _entry_target_tools() -> None:
             packet = verifiedos_handoff._PacketReplay({}, dict(expected), "a" * 64)
             cached = dict(baseline)
 
+            with patch.object(verifiedos_handoff, "_bind_packet_replay", return_value=packet):
+                inherited = build(packet_receipt_path=receipt)
+                ensure(inherited["verifiedos_tools"] == expected, "live audit did not inherit receipt target tools")
+                live_checks = cast("dict[str, dict[str, object]]", inherited["local_producers"])
+                entry = cast("dict[str, object]", live_checks["Q25ap"]["live_check"])
+                ensure(entry["target_tools"] == expected, "live audit used ambient tools instead of receipt tools")
+                _expect_refusal(lambda: build(packet_receipt_path=receipt, simulator_path=ambient),
+                                "simulator does not match the packet replay tool identity")
+                _expect_refusal(lambda: build(packet_receipt_path=receipt, profile_path=ambient_profile),
+                                "profile does not match the packet replay tool identity")
+
             def precomputed(spec: verifiedos_handoff.ProducerSpec, root: Path, *,
-                            ccomp_path: Path | None, replay_rocq: bool) -> dict[str, object]:
+                            ccomp_path: Path | None, replay_rocq: bool,
+                            simulator_path: Path | None = None, profile_path: Path | None = None) -> dict[str, object]:
                 ensure(root == receipt.parent and not replay_rocq, "wrong precomputed checkout or replay mode")
                 ensure(spec.item == "Q25ap" and ccomp_path == selected["ccomp"], "wrong precomputed check")
+                ensure(simulator_path == selected["simulator"] and profile_path == selected["profile"],
+                       "precomputed check did not receive receipt target paths")
                 return cached
 
             with (
@@ -1067,6 +1082,15 @@ def _frontend_coverage_binding() -> None:
             "PacketAuthoredBinding.v": "a" * 64,
         }
         example_sources = {path: file_sha256(root / path) for path in examples}
+        validator = (root / examples[0]).read_bytes()
+        destination_writes = []
+        for statement in (
+            b"dst.Fill(0, 8, 0x00);", b"dst[0] = magic;", b"dst[1] = rawLen;",
+            b"dst[2] = expectedChecksum;", b"dst[3] = flags;",
+        ):
+            start = validator.index(statement)
+            destination_writes.append({"span": [start, start + len(statement)], "statement_hex": statement.hex()})
+        destination_write_theorems = ["binding_parses_authored_destination_writes"]
         pairs = ["width_boundaries_and_range", "first_slice_contextual_literals"]
         operators = ["%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-"]
         controls = [
@@ -1107,6 +1131,7 @@ def _frontend_coverage_binding() -> None:
                     "PrepareAndValidatePacket": "7" * 64,
                 },
                 "proof_erasure_runtime_projection_identical": True,
+                "destination_write_statements": destination_writes,
                 "scrub_calls": [{"span": [7, 8], "target": "dst", "offset": 0, "length": 8, "fill": 0}],
                 "copy_program": {
                     "header_writes": [[0, 0], [1, 1], [2, 2], [3, 3]],
@@ -1157,6 +1182,7 @@ def _frontend_coverage_binding() -> None:
                         "binding_returned_view_reads_payload", "binding_rejected_returns_no_view",
                         "binding_elaborated_execution", "binding_elaborated_classifier",
                     ],
+                    "destination_write_syntax_theorems": destination_write_theorems,
                     **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
                 },
             }
@@ -1218,6 +1244,8 @@ def _frontend_coverage_binding() -> None:
             framing_sites = cast("list[object]", core["framing_sites"])
             header = cast("dict[str, int]", core["header_program"])
             length = cast("dict[str, int]", core["length_program"])
+            ensure(core["destination_write_statements"] == destination_writes,
+                   "handoff lost the authored destination-write statements")
             ensure(audit == {
                 "rocq_verified": True, "axioms": [], "binding_sha256": "a" * 64,
                 "unit_sha256": unit_sha256,
@@ -1226,6 +1254,7 @@ def _frontend_coverage_binding() -> None:
                     "binding_returned_view_reads_payload", "binding_rejected_returns_no_view",
                     "binding_elaborated_execution", "binding_elaborated_classifier",
                 ],
+                "destination_write_syntax_theorems": destination_write_theorems,
             }, str(audit))
             for forged in (
                 {**bound, "deployed_claims_closed": 0},
@@ -1256,6 +1285,14 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "core": {**core, "framing_program": {**framing, "destination_minimum": 7}}},
                 {**bound, "core": {**core, "framing_sites": framing_sites[:-1]}},
                 {**bound, "core": {**core, "scrub_calls": []}},
+                {**bound, "core": {key: value for key, value in core.items() if key != "destination_write_statements"}},
+                {**bound, "core": {**core, "destination_write_statements": destination_writes[:-1]}},
+                {**bound, "core": {**core, "destination_write_statements": [
+                    {**destination_writes[0], "statement_hex": "00"}, *destination_writes[1:],
+                ]}},
+                {**bound, "core": {**core, "destination_write_statements": [
+                    {**destination_writes[0], "span": [0, 1]}, *destination_writes[1:],
+                ]}},
                 *(
                     {**bound, "core": {**core, "scrub_calls": [{**scrub, field: value}]}}
                     for field, value in (("span", [7, 9]), ("target", "pkt"), ("offset", 1), ("length", 7), ("fill", 1))
@@ -1277,6 +1314,8 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "core": {key: value for key, value in core.items() if key != "header_sites"}},
                 {**bound, "rocq": {**audit, "binding_theorems": binding_theorems[1:]}},
                 {**bound, "rocq": {**audit, "binding_theorems": binding_theorems[:-1]}},
+                {**bound, "rocq": {key: value for key, value in audit.items() if key != "destination_write_syntax_theorems"}},
+                {**bound, "rocq": {**audit, "destination_write_syntax_theorems": []}},
                 {**bound, "rocq": {**audit, "binding_sha256": "b" * 64}},
                 {**bound, "rocq": {
                     **audit, "unit_sha256": {name: digest for name, digest in unit_sha256.items() if name != "FirstSlice.v"},
