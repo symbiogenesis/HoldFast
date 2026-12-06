@@ -541,10 +541,15 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 - [ ] **Q25be · Qualify the six graded-foundation law packages** · 176 h, range 104–248 · X
   - **Owner:** `graded-laws`. **Start:** Exercise the pure GF-domain and GF-substitution rules with exact natural grades and a dependent function fixture. Use the qualified synchronous resources and independent graded client as they become available. **Check:** Discharge GF-domain, GF-substitution, GF-elimination, GF-cbv, GF-control-mutation and GF-erasure-source under the [reviewed extension predicates](docs/extensions/full-language-review.md#reviewed-implementation-pricing). Publish the separate law qualification for the [selected first-release fragment](docs/language/first-release.md#default-graded-checking), including source and representation erasure. The combined handler and cell laws retain their wider scope.
+
   - Automate residual target/handler-cell integration proofs with [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) and [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations).
+
   - In the pure investigation, reconstruct separate computation and type demand through binding and elimination. Substitute a stable witness and check the result and every retained dependent declaration row. Replay a binder with zero computation demand and nonzero type demand. Reject an incorrect computation allowance and a stale type-demand certificate. Connect the executable checks to declarative rules in Rocq. [Substitution rules](docs/extensions/graded-foundation.md#substitution-and-structural-rules) · [Pure dependent identity](docs/extensions/graded-foundation.md#pure-dependent-identity)
+
   - Pure Rocq replay covers exact natural demand, dependent value and type telescopes, universe levels, structural laws, symbolic semirings and call-by-value erasure. Target lowering correspondence remains open. [Checked laws](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
+
   - Opt-in bounded inference propagates natural offsets through grade holes and replays source constraints against the inferred assignments. The certificate verifier checks the assignment, original constraints and theorem inventory before Rocq replay. [Inference evidence](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence)
+
   - Rocq checks the erasure fixtures below. The scoped cases use the emitted mathematical `Span<byte>` model with exact and bounded grades. The strict fold's demand recurrence still needs replay through represented target execution. [Fixture evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
 
     | Fixture | What the replay checks | Failure or distinguishing case |
@@ -563,6 +568,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
     | Lending loop with a reborrow | Two nested loans close before a read-only view reborrows the written byte. Erasure preserves the frame across both phases. | The replay covers failure in the prefix and in a loop step. |
 
   - Extend the checked ordered domains and modal semirings with target cost and handler/cell interpretations. Extend indexed record and box rules to broader indexed data and connect demand, evaluation and erasure. Carry the scoped-span and box results, including frame restoration and failure effects, through source correspondence to admitted resource exits. [Domain laws](docs/extensions/graded-foundation.md#dimensions-and-lawful-domains) · [Source and model replay](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
+
   - `tools/rocq/graded_lowering_erasure.v` (`GradedLoweringErasure`, 17 audited theorems/lemmas across 19 declarations, 0 axioms under `rocqchk`) and `tools/toolchain/graded_lowering_erasure.py` (`holdfast-parser check-graded-erasure`, [Graded lowering erasure tests](tools/tests/test_holdfast_graded_lowering_erasure.py)) connect graded erasure to freestanding C11/CompCert execution, byte-identical witness erasure, and negative controls; CHERI target admission and handler/cell integration remain open. [Lowered erasure evidence](docs/assurance/completion-log.md#q25be-qualify-the-six-graded-foundation-law-packages)
 
 <a id="q25bf"></a>
