@@ -1,21 +1,22 @@
 # HoldFast
 
 **HoldFast** puts low-level systems code and mathematical proofs in the same
-file. At calls, `move` transfers ownership, `in` lends read access, `ref` lends
-write access, and `out` lends storage for initialization. A function states
-what the caller must establish with `requires` and what it promises on return
-with `ensures`. An update can open named invariants and must restore them on
-block exit.
+file. At a call, `move` transfers ownership, `in` shares read access, and
+`ref` lends exclusive access to initialized storage. With `out`, the callee
+must initialize the storage before returning normally. A function declares
+what its caller must establish with `requires` and what it guarantees on
+return with `ensures`. A block that opens a named invariant must restore it
+on exit.
 
-The first systems release is in development. Its first milestone is to prove
-that the VerifiedOS packet validator returns the specified result on the
-deployed executable, that its descriptors are valid before the first metadata
-read and that its returned view grants only the permitted access. The release
-also requires exact-executable evidence for an independent copy-service
-package. The proposed hosted application profile uses the same language rules
-and requires a separate comparison of its runtime and foreign bindings against
-a host-native baseline. In either profile, the assurance policy specifies
-which properties a build must establish and where the evidence applies.
+The first systems release is in development. The VerifiedOS packet validator
+has source-level proofs. Three properties still need proof on the deployed
+executable. Descriptors must be valid before the first metadata read. The
+result and destination bytes must match the contract on every exit. On
+success, the returned view must grant read-only access to exactly the payload.
+An independent copy-service package must then qualify its own executable.
+The proposed hosted application profile shares the language rules and
+requires a separate comparison of its runtime and foreign bindings against
+a host-native baseline.
 [Release delivery](PLAN.md#holdfast-first-release-delivery) ·
 [Hosted application profile](docs/language/application-profile.md) ·
 [Assurance policy](docs/extensions/assurance-profiles.md#scope-and-the-governing-rule)
@@ -34,8 +35,8 @@ for syntax and tool coverage.
 - The [pure compiler](docs/tooling/pure-prototype.md) uses a Rocq-extracted
   parser, checks `Nat` and `bool` programs, and emits Gallina. The
   [language server](docs/tooling/lsp-prototype.md) provides editor diagnostics
-  for that subset, with optional mathematical proof hover and navigation in
-  locked packages.
+  for that subset. Its optional modes show proof goals in standalone
+  mathematical files or navigate to definitions in locked packages.
 - The [Menhir parser](docs/tooling/parser.md) accepts a wider surface. The
   [mathematical elaborator](docs/tooling/elaboration-prototype.md) checks its
   supported constructs and emits Gallina for [Rocq](https://rocq-prover.org/) replay.
@@ -59,19 +60,20 @@ runner dispatches native parser and proof commands to WSL.
 python tools/run.py --help
 ```
 
-With the [native toolchain](tools/README.md#native-tooling) and
-[checked parser support](docs/tooling/parser.md#rocq-support-prerequisite)
-available, check the constants example and print its Gallina translation.
-In the output, `c_StaticResult` is the square of the configured gain, 16.
+After installing the [native toolchain](tools/README.md#native-tooling), build
+[checked parser support](docs/tooling/parser.md#rocq-support-prerequisite),
+check the constants example, and print its Gallina translation.
 
 ```text
+python tools/run.py holdfast-parser support
 python tools/run.py holdfast check examples/constants.hf
 python tools/run.py holdfast emit examples/constants.hf
 ```
 
+The example sets `Gain` to 4. The emitted `c_StaticResult` is 16, its square.
 To try the local compiler interactively, run
 `python tools/run.py holdfast-playground` and open the URL it prints. For the
-Monaco editor, prepare the bundle before starting the server.
+Monaco editor, run `python tools/run.py holdfast-site --prepare-monaco` first.
 [Browser editor setup](docs/tooling/playground.md#scope-and-launch)
 
 See the [tool guide](tools/README.md) for commands and validation,

@@ -7787,9 +7787,12 @@ nodes) with `unknown_sites: []`, byte-identical proof erasure, and zero
 integer capability spills, and enforce all 5 negative controls
 (`unknown_ir_op_refused`, `capability_bound_widening_refused`,
 `integer_capability_spill_refused`, `unbounded_loop_refused`,
-`missing_error_exit_restoration_refused`). VerifiedOS M1.10 selection, target
-codegen (`Q25dh`), and bootstrap (`Q25dk`) remain open
-(`interim_compiler_retired: false`, `production_admission: false`).
+`missing_error_exit_restoration_refused`). The report's
+`verifiedos_m1_10_selection` field records the decision as pending on
+December 3. VerifiedOS subsequently selected the direct backend for resident
+distribution. Target code generation (Q25dh) and bootstrap (Q25dk) still
+require qualification. The report records `interim_compiler_retired: false`
+and `production_admission: false`.
 [Stage-0 IR controls](../../tools/tests/test_holdfast_native_stage0_ir.py)
 
 The VerifiedOS target review at `fed50ab` binds both client sources, the

@@ -4,35 +4,36 @@
 
 ## Current execution
 
-**First VerifiedOS pilot: accept the packet validator's exact executable
-([Q25ba](#q25ba)).** Advance it alongside VerifiedOS scalar bring-up through the
-existing C/Clight lowering, contained CHERI-CompCert and validated Sail simulator.
-Rocq connects the validator's projected instructions to its elaborated result
-and destination on every exit. An independent classifier checks error precedence
-and the accepted view's read-only extent. The source proofs use zero solver-trusted
-obligations. The bounded parser proof covers the complete validator body and
-both helper bodies, including the bindings that feed the packet guards.
-Acceptance still requires correspondence for the whole source file and its
-erasure, plus deployed proofs of the packet result, descriptor validity before
-the first metadata read, and returned-view authority.
+**First milestone.** Qualify the [VerifiedOS packet validator](#q25ba) on its
+exact deployed executable through C/Clight, contained CHERI-CompCert and the
+validated Sail simulator, alongside VerifiedOS scalar bring-up.
+
+**Proved at source.** The bounded parser proof covers the validator body,
+both helpers and the bindings used by its guards. Rocq connects the projected
+instructions to the elaborated result and destination on every exit. An
+independent classifier checks error precedence and the read-only extent of
+the returned view. The source proofs have zero solver-trusted obligations.
+
+**Still required for deployment.** Prove correspondence for the whole source
+file through erasure. For the exact image, prove the result and destination
+bytes on every exit, descriptor validity before the first metadata read, and
+the authority of the returned view.
 [VerifiedOS sequencing](https://github.com/symbiogenesis/VerifiedOS/blob/main/PLAN.md#sequencing) ·
 [Authored validator](examples/first_slice.hf) ·
 [Deployed claims](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 
-1. **While the shared inputs qualify**, prepare the validator-specific core and
+1. **Prepare the pilot handoff.** While shared inputs qualify, advance the core and
    frontend checks ([Q25as](#q25as), [Q25at](#q25at)), review the foreign entry
    contract ([Q25ap](#q25ap)), and replay the packet evidence and frozen
-   copy-service baseline. VerifiedOS's local plan at `94eafdee` records both
-   clients' independent replay at `6d4c8a2`, a matched portable handoff,
-   protected packet package and Q35 machine inputs. This is development
-   evidence, not deployment acceptance. Regenerate the handoff for the next
-   committed pilot revision, obtain independent consumer review of changed
-   proof inputs before pin selection, and repeat emulator isolation after any
-   input revision.
-   Use `inventory.blocking_dependencies` from the retained
-   `holdfast-parser first-slice` result to track missing producers.
-   Bind the compiler-backed packet receipt and protected-entry replay to the
-   committed pilot revision before handing them to VerifiedOS. [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay)
+   copy-service baseline. For each new pilot revision, bind the compiler-backed
+   packet receipt and protected-entry replay to that commit. Obtain independent
+   consumer review of changed proof inputs before selecting a pin. Repeat the
+   emulator isolation check after any input revision. The retained
+   `holdfast-parser first-slice` result lists missing producers in
+   `inventory.blocking_dependencies`. VerifiedOS recorded independent development
+   replay of both clients at `6d4c8a2`, including a matched portable handoff,
+   protected packet package and Q35 machine inputs.
+   [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay) ·
    [VerifiedOS replay at `6d4c8a2`](https://github.com/symbiogenesis/VerifiedOS/blob/94eafdee3f10437e54c203c619f3459961d43058/PLAN.md#sequencing) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
@@ -736,13 +737,16 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
 
 ### Certificate-producing SMT and agentic proof engineering
 
-The [Q25fp agentic Rocq harness](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) (`pyrocq 0.1.0` + `rocq-mcp v0.4.0`) and [Q25fe reflective + external SMT trial](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) (`SmtReflect` + GPL-free `cvc5 1.4.2`, `Ethos 0.2.5`, `Carcara 1.1.0`, `Z3 5.3.3`) landed in WSL. Host packaging remains deferred under [Q25ff](#q25ff).
+The Rocq proof harness and SMT trial are qualified for their recorded WSL
+workloads. Optional host distribution remains deferred.
+[Proof harness](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) ·
+[SMT trial results](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations)
 
 <a id="q25ff"></a>
 
 - [ ] **Q25ff · Qualify optional host SMT distribution** · 48 h, range 24–72 · I
   - **Owner** `smt-distribution`
-  - **Start** Deferred after the [Q25fe WSL trial](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) (`decision: "qualified-wsl-trial-defer-q25ff-packaging"`): `Ethos 0.2.5` CPC and CLN/GLPK-free `cvc5 1.4.2` are clean BSD-3-Clause (`12/12` `correct`), whereas `Carcara 1.1.0` currently fails on `bv_bitblast_step_const` and pulls LGPL-3.0 `rug`/`gmp-mpfr-sys` under default Cargo features. Verify that any selected cross-platform upstream revision and GPL-free build closure (no CLN/GLPK) satisfy the Apache-2.0/BSD-3-Clause [licensing](COPYRIGHT.md) and [dependency](tools/README.md#dependency-and-version-policy) rules before opening packaging.
+  - **Start** Resume packaging when the selected cross-platform tools and their transitive dependencies meet the [licensing](COPYRIGHT.md) and [dependency](tools/README.md#dependency-and-version-policy) rules. Keep CLN and GLPK disabled in cvc5. In WSL, Ethos accepted all 12 CPC proofs. Carcara refused the two bit-vector Alethe proofs at `bv_bitblast_step_const`, and its default build linked LGPL dependencies. [Trial builds and licenses](THIRD-PARTY.md#q25fp-and-q25fe-local-wsl-development-tools)
   - **Check** Package the qualified upstream executable and Apache-2.0 adapter as an opt-in host tool. Pin and record the solver, format, reconstruction, checker and supported theory rules. Qualify fresh installs and upgrades on supported hosts, bound discovery and replay, and reproduce acceptance from retained evidence with search disabled. Record the exact use and redistribution terms in [THIRD-PARTY.md](THIRD-PARTY.md).
 
 ### Deferred numerical workload selection
@@ -860,9 +864,8 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 - [ ] **Q25dd · Define and admit the native compiler interpretations** · 200 h, range 110–290 · X
   - **Owner:** `native-ir`. **Start:** Accepted source interpretation, target contract and reviewed replacement duties. **Check:** Define the selected native IRs, source/IR meanings, pass interfaces and admission subjects under the [native compiler contract](docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting); independently review the complete pipeline scope before implementation.
   - Use PLDI 2025 first-class semantic IR dialects, single-copy omnisemantics, and a minimal unoptimized Stage-0 bootstrap IR.
-  - `tools/rocq/native_stage0_ir.v` (`NativeStage0IR`, 8 zero-axiom theorems under Rocq 9.3.0 + `rocqchk`) and `tools/toolchain/native_stage0_ir.py` (`holdfast-parser check-native-ir`, [Stage-0 IR controls](tools/tests/test_holdfast_native_stage0_ir.py)) formalize the minimal explicit-memory capability IR, execute the closed 9-family constructor census on [first_slice.hf](examples/first_slice.hf) and [copy_service.hf](examples/copy_service.hf) with zero unknown sites and byte-identical proof erasure, and enforce 5 negative controls; VerifiedOS M1.10 qualification, target codegen (`Q25dh`), and bootstrap (`Q25dk`) remain open. [Stage-0 IR evidence](docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
-  - VerifiedOS selects the direct route for resident distribution and independently reviews Stage 0 at `6e00873`. Both client exports and the qualification report match `483efb3`; the review checks static calls, borrow modes and frame slots. The checked interpretation of actual emitted IR remains due. [Native IR review](docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
-  - The VerifiedOS review at `94a5d88` binds the two lowered clients and the abstract evaluator to the target profile and purecap ABI. The Stage 0 report matches `e7a3387` byte for byte. A checked interpretation of the emitted IR and qualified Q35p and Q35b machine inputs remain due for [instruction selection and linkage](#q25dh). [Target review evidence](docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
+  - VerifiedOS selected the direct backend for resident distribution. Independent Stage 0 review covered both client exports, static calls, borrow modes and frame slots. The abstract evaluator has eight zero-axiom theorems. [Stage 0 evidence and frozen reports](docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
+  - Prove the interpretation of the IR actually emitted for both clients. [Instruction selection and linkage](#q25dh) also require qualified Q35p and Q35b machine inputs. M1.10 qualification and [resident rebuilding](#q25dk) remain open.
 
 <a id="q25de"></a>
 
@@ -904,7 +907,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 
 - [ ] **Q25dk · Qualify verified self-hosting and resident rebuilding** · 360 h, range 200–520 · X
   - **Owner:** `holdfast-bootstrap`. **Start:** Qualified native compiler definition and sufficient HoldFast proof authorship. **Check:** Under the [bootstrap contract](docs/extensions/unified-source-contract.md#bootstrap-and-qualification), connect the proved definition, reviewed seed and successive exact binaries. Qualify self-compilation of the declared closure, reproducibility, runtime/helper/licence closure and resident rebuilding with Menhir unavailable after the seed stage. Reproducibility alone is not the compiler theorem.
-  - Retire non-commercial CompCert early via the Stage-0 unoptimized direct backend, and self-host the compact `minicic_checker` plus the clean-room Apache-2.0 reflective certificate checker as the resident proof kernel.
+  - Bootstrap the resident compiler with the unoptimized direct backend. Self-host the compact `minicic_checker` and clean-room Apache-2.0 reflective certificate checker. Qualify the replacement and audit the full rebuild closure before claiming a CompCert-independent resident build.
   - If resident rebuilding needs new proof automation, compare a bounded HoldFast certificate checker or arithmetic procedure against retained-evidence replay before selecting a helper.
 
 <a id="q25dl"></a>

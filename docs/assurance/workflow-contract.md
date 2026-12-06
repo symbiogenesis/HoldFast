@@ -27,8 +27,10 @@ Preserve correctness, authority, confidentiality, declared termination and progr
 endpoint and target. Optimizations may trade size, cycles or reserved space within a separately reviewed envelope. Report all affected cases and
 dimensions, including regressions. Averages cannot excuse safety or hard-budget failures. A performance verdict requires target data.
 
-Use the [two-client thresholds](#accounting-and-decision-thresholds) for copying. Freeze actual release workloads, endpoint, envelope and adoption
-thresholds before trials.
+For the bounded-copy comparison, expanding beyond the two clients requires a
+measured net saving after charging their share of setup and maintenance. For
+the release adoption decision, freeze the actual workloads, required evidence,
+target limits and benefit thresholds before the trial. [Accounting and decision thresholds](#accounting-and-decision-thresholds)
 
 ### What a caller can prove from the public contract
 
@@ -380,10 +382,16 @@ Compare C#/Dafny and Rust/Verus only on matching bounded algorithms/behaviors, l
 
 ### Proof search and replay under change
 
-Before editing, freeze enabled [checking tiers](verification-strategy.md#layered-proof-and-staging), inference, batch search and kernel replay limits,
-and solver settings. Apply the same limits, search-off replay and closed-assumption audits to candidate Versioned/Verified E-Graphs,
-the clean-room Apache-2.0 reflective Alethe/CPC checker, and the [Q25fp agentic proof-engineering loop](completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) (`pyrocq` + `rocq-mcp` continuous reasoning). Exhaustion reports the proposition, source site, local facts and limit so a lemma can discharge it. Log latency, remaining goals,
-proof diffs and fresh replay time. Hosted apps set their limits. The copying pilot uses [fixed thresholds](#accounting-and-decision-thresholds).
+Before editing, freeze the enabled checking tiers, solver settings and limits
+on inference, search and kernel replay. Apply the same limits to candidate
+e-graph tools, the in-tree SMT checker and the Rocq proof harness. Replay with
+search disabled and audit the resulting assumptions. When a limit is exhausted,
+report the open proposition, source site, local facts and limit. Record latency,
+remaining goals, proof changes and fresh replay time. Hosted applications set
+their own limits. The copying pilot has fixed thresholds.
+[Checking tiers](verification-strategy.md#layered-proof-and-staging) ·
+[Proof harness](completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) ·
+[Pilot thresholds](#accounting-and-decision-thresholds)
 
 Review generated and handwritten proofs for maintainability as well as
 discharge. Preserve the independently reviewed public contracts and intended
@@ -412,17 +420,17 @@ For the packet and independent package trial, track per-goal discharge methods, 
 
 #### SMT solver trial
 
-Freeze the packet validator and independently authored package obligations,
-their scoped premises and representations, and the [supported quantifier-free
-fragment](verification-strategy.md#certificate-producing-smt). Record obligations
-outside that fragment. Compare the existing local checks with a pinned upstream
-GPL-free BSD-3-Clause `cvc5` fallback (built with CLN and GLPK disabled) using
-Apache-2.0 `Carcara` (Alethe) and BSD-3-Clause `Ethos` (CPC) into HoldFast's
-clean-room Apache-2.0 reflective Rocq checker on the same eligible goals.
-CeCILL-C `SMTCoq` is declined from tracked files and distributed/self-hosted
-closures. Use pinned Z3 as a search and counterexample comparison. Confirm
-reported counterexamples against the original obligations. Freeze revisions,
-options, limits and decision thresholds before running. [Trial evidence](completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations)
+Freeze the packet and copy-service obligations, premises, representations,
+tool revisions, options, limits and decision thresholds. Record which goals
+fall outside the supported quantifier-free fragment. For each eligible goal,
+HoldFast generates a certificate for its in-tree Rocq checker. In a separate
+comparison on the same formulas, cvc5 emits CPC proofs for Ethos and Alethe
+proofs for Carcara. Z3 supplies a comparison verdict. Confirm counterexamples
+against the original obligations. The WSL trial records each checker's results
+and the exact tool and dependency versions.
+[Supported fragment](verification-strategy.md#certificate-producing-smt) ·
+[Trial results](completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) ·
+[External tool inventory](../../THIRD-PARTY.md#q25fp-and-q25fe-local-wsl-development-tools)
 
 Bind saved evidence to the exact source obligation, premises, semantic
 dependencies, encoding, certificate and checker identities. Replay with search
