@@ -1828,6 +1828,19 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+The first-slice inventory and joined handoff name Q39-ii and Q43-ii's pending
+Host CI and cold Guest CI verdicts, despite local qualification and reuse
+observations. M7.1 records the authenticated installed packet image,
+composition-bound import sentry, IDL and caller authority, raw-entry exclusion
+and exact-image admission still owed. The joined handoff retains the
+copy-service baseline requirements as well. Offline handoff verification
+reconstructs the five authored return statements and the return syntax theorem
+inventory; eight omission or substitution controls refuse. All 38 focused
+native first-slice and receipt cases and all 13 focused native handoff cases
+pass with no skips at `222463a`.
+[First-slice controls](../../tools/tests/test_holdfast_first_slice.py) ·
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 On 2026-12-06, VerifiedOS's active `6e00873` pin records the independent
 packet, Q35, copy-service, native IR and fixed packet package replays. All five
 manifest SHA-256 digests match the consumer pin. The packet handoff binds 764
@@ -3706,6 +3719,20 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The generated binding's `binding_parses_authored_returns` theorem parses the
+five authored validator returns in source order with non-overlapping exact
+byte spans and complete token consumption. It checks the four error
+constructors and the successful `ValidatedPacket` copied count, explicit
+shared borrow and read-only destination slice against the bounded projection.
+The source-core report retains the five spans and statement bytes. Two
+equivalent spellings replay; 15 kernel refusals and one missing-row generator
+refusal check the bounded parser and binding. All 10 focused native cases at
+`5a26751` pass with no skips, with 29 core, 25 binding, two guard syntax, one
+destination syntax and one return syntax theorem audited without axioms.
+Whole-file frontend correspondence and deployed proofs remain open.
+[Authored core](../../tools/rocq/packet_authored_core.v) ·
+[Source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 The generated binding's `binding_parses_authored_destination_writes` theorem
 checks the bounded Rocq parse of the exact scrub statement and four ordered

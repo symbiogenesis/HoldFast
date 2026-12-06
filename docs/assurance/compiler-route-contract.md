@@ -103,9 +103,12 @@ Rocq parser reads the bytes of the four validator guard headers and checks
 their predicates against the projected syntax. It also parses the four
 packet byte bindings and the widening of the length byte to `usize`. It
 checks the local names, the indices used by the execution proof, and the
-widening operand from the complete statement and initializer spans.
-The handoff reconstructs the comparison units and checks the recorded replay
-status. Q25ap records the
+widening operand from the complete statement and initializer spans. It parses
+the scrub, header writes and five exact return statements against their
+projected operations. Return syntax replay checks the ordered error
+constructors and the copied count and shared read-only destination view.
+The handoff reconstructs the statement spans, bytes, theorem inventories and
+comparison units and checks the recorded replay status. Q25ap records the
 [abstract entry bridge](../../tools/rocq/packet_entry_bridge.v) proof units,
 explicit premises, theorem inventory and replay verdict. Verification matches
 all three proof source digests to the committed closure and reconstructs the
@@ -116,9 +119,11 @@ packet receipt. Offline verification checks the identities and execution modes.
 The producer entries identify whether Rocq ran. Whole-frontend correspondence
 through parsing and erasure remains due.
 Q25ba's live producer entry records its inventory of prerequisites and pending
-claims. Attach a separate compiler-backed first-slice replay with
-`--packet-receipt` to bind the exact receipt and the CompCert, Sail and profile
-identities it used. Manifest verification repeats the first-slice binding check
+claims. The first-slice inventory and the handoff require Q39-ii and Q43-ii
+hosted verdicts, and identify M7.1's installed packet path and admission as
+pending even when local compiler and reuse evidence is available. Attach a
+separate compiler-backed first-slice replay with `--packet-receipt` to bind
+the exact receipt and the CompCert, Sail and profile identities it used. Manifest verification repeats the first-slice binding check
 against the local checkout, retained outputs and tools. Its packet replay
 summary binds the retained source proof audit, including the theorem lists and
 statement digests. When the live Q25at audit is present, handoff creation and

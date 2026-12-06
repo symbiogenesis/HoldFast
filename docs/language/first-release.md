@@ -741,8 +741,12 @@ payload arguments or add a helper write while preserving the return.
 Rocq also parses the exact authored scrub statement and four ordered header
 assignments, comparing the parsed writes with the projected scrub and copy
 operations. Header values resolve through the checked guard input offsets.
-The binding retains all five statement spans and bytes. This is bounded
-statement parsing, not whole-file parser correspondence.
+The binding retains all five statement spans and bytes. Rocq also parses all
+five authored validator returns in non-overlapping source order. It checks
+the four error constructors and the success result's copied count, explicit
+shared borrow, slice offset and length, and read-only destination view against
+the projection. The report records the five return statement spans and bytes.
+This is bounded statement parsing, not whole-file parser correspondence.
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with
 `pkt[4 + i]` and the accumulator return. The report records the authored

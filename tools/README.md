@@ -285,8 +285,11 @@ recorded in `rocq.predicate_syntax_theorems`.
 It also checks the exact scrub statement and four ordered header assignments
 against the projected destination writes. The five span and byte records
 appear in `core.destination_write_statements`; the checked theorem appears
-in `rocq.destination_write_syntax_theorems`. The offline verifier
-reconstructs both fields.
+in `rocq.destination_write_syntax_theorems`. Rocq also checks all five
+authored return statements against the projected exit constructors, copied
+count and shared read-only view. Their ordered source spans and bytes appear
+in `core.return_statements`, and the theorem in `rocq.return_syntax_theorems`.
+The offline verifier reconstructs these fields.
 `core.runtime_projection_sha256` records the four executable syntax projection
 digests, also recorded in the generated binding. The proof-only neighbor adds
 six pure inline proof statements across all four functions. Its runtime
