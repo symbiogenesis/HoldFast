@@ -826,8 +826,12 @@ aliases and count, and the two borrowed call modes and order. The report binds
 both helper body spans and both invocation spans to their exact source bytes.
 The declaration proof reads the complete error union and returned record and
 the signatures of the validator and the two helpers. It checks the result
-region, parameter modes and types, and declared effects. Contract clauses
-and whole-file parser correspondence remain open.
+region, parameter modes and types, and declared effects. Across the three
+functions, the bounded parser decodes 15 requirements on permissions, extents
+and disjointness. It also recognizes the ten ordered guarantees of the
+validator. In the span model, the validator's entry premises and successful
+framing and length checks establish the requirements of both helper calls.
+Whole-file parser correspondence and general erasure remain open.
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with
 `pkt[4 + i]` and the accumulator return. The report records the authored

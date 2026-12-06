@@ -280,6 +280,7 @@ following source bytes against the projected operations.
 | Checksum and payload-copy helpers, including both calls | `helper_bodies`, `helper_call_statements` | `helper_syntax_theorems` |
 | Complete validator body, including the guard inputs, braces and whitespace between its 21 fragments | `validator_body`, `guard_input_bindings` | `validator_body_syntax_theorems` |
 | Error union, returned record and the validator and two helper signatures through their declared effects | `declaration_headers` | `declaration_syntax_theorems` |
+| The validator and both helper contracts, from the end of each signature to the start of its body | `contract_blocks` | `contract_syntax_theorems` |
 
 The offline verifier reconstructs the source records and proof-unit identities.
 `core.runtime_projection_sha256` identifies the executable syntax of four
