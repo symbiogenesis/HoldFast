@@ -262,6 +262,15 @@ def _extract_authored_core_case() -> None:
         checksum_program == {"seed": 0x5A, "start": 0, "limit": 4, "payload_offset": 4},
         f"unexpected checksum program: {checksum_program!r}",
     )
+    declarations = cast("dict[str, dict[str, object]]", report["declaration_headers"])
+    ensure(set(declarations) == {"ValidationError", "ValidatedPacket", "CopyPacketToDst", "ComputePacketChecksum",
+                                  "PrepareAndValidatePacket"}, "packet ABI evidence requires five declarations")
+    for name, row in declarations.items():
+        start, stop = cast("list[int]", row["span"])
+        raw = bytes.fromhex(cast("str", row["header_hex"]))
+        ensure(source[start:stop] == raw and name.encode() in raw, f"incorrect source bytes for {name}")
+        if name not in {"ValidationError", "ValidatedPacket"}:
+            ensure(source[stop:].startswith(b"requires "), f"header must end at the first obligation of {name}")
     bodies = cast("dict[str, dict[str, object]]", report["helper_bodies"])
     calls = cast("dict[str, dict[str, object]]", report["helper_call_statements"])
     body = cast("dict[str, object]", report["validator_body"])
@@ -362,6 +371,8 @@ def _qualify_packet_source_core_case() -> None:
            "Rocq must audit helper bodies and borrowed call statements")
     ensure(rocq["validator_body_syntax_theorems"] == ["binding_parses_authored_validator_body"],
            "Rocq must audit complete coverage and source order of the validator body")
+    ensure(rocq["declaration_syntax_theorems"] == ["binding_parses_packet_declarations"],
+           "Rocq must audit the ordered packet types, entry point and helper signatures")
     ensure(
         rocq.get("core_theorems") == list(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS),
         f"unexpected core theorem list: {rocq.get('core_theorems')!r}",
@@ -920,6 +931,58 @@ def _validator_body_source_replay() -> None:
             packet_source_core._validator_body_parsing_proof({**core, "destination_write_statements": writes[:-1]})
 
 
+def _declaration_source_replay() -> None:
+    core = packet_source_core.extract_authored_packet_core(ROOT)
+    headers = cast("dict[str, dict[str, object]]", core["declaration_headers"])
+    entry = "PrepareAndValidatePacket"
+    prelude = ("From Stdlib Require Import Lists.List NArith.NArith.\n"
+               "Require Import packet_authored_core.\nImport ListNotations PacketAuthoredCore.\n")
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(directory, [
+            ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
+            ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
+        ])
+
+        def check(rows: dict[str, dict[str, object]], *, accepted: bool) -> None:
+            proof = prelude + packet_source_core._declaration_parsing_proof({"declaration_headers": rows})
+            result = rocq_cache.compile_cached_unit(directory, "Declarations.v", proof.encode())
+            ensure((result.returncode == 0) == accepted, f"unexpected declaration parse: {result.stderr}")
+            if not accepted:
+                ensure(f'File "./Declarations.v", line {len(proof.splitlines())},' in result.stderr,
+                       f"changed declaration must fail at the interface equality: {result.stderr}")
+
+        check(headers, accepted=True)
+        for name, old, new, accepted in (
+            ("ValidatedPacket", b"usize CopiedBytes", b"usize\tCopiedBytes", True),
+            ("ComputePacketChecksum", b"u8 rawLen", b"byte rawLen", True),
+            ("ValidationError", b"FramingShort;\n    BadMagicOrFlags;", b"BadMagicOrFlags;\n    FramingShort;", False),
+            ("ValidatedPacket", b"in<'dst>", b"ref<'dst>", False),
+            ("CopyPacketToDst", b"private", b"public", False),
+            ("ComputePacketChecksum", b"u8 rawLen", b"usize rawLen", False),
+            (entry, b"ValidatedPacket<'dst>", b"ValidatedPacket<'pkt>", False),
+            (entry, b"ref<'dst>", b"ref<' dst>", False),
+            (entry, b"~>", b"~ >", False),
+            (entry, b"writes(dst)", b"writes(pkt)", False),
+            (entry, b"reads(pkt)", b"reads(pkt), reads(dst)", False),
+        ):
+            row = headers[name]
+            raw = bytes.fromhex(cast("str", row["header_hex"]))
+            ensure(raw.count(old) == 1, f"ambiguous packet declaration control {old!r}")
+            changed = raw.replace(old, new)
+            start = cast("list[int]", row["span"])[0]
+            check({**headers, name: {"header_hex": changed.hex(), "span": [start, start + len(changed)]}},
+                  accepted=accepted)
+        record = headers["ValidatedPacket"]
+        start, stop = cast("list[int]", record["span"])
+        check({**headers, "ValidatedPacket": {**record, "span": [start, stop - 1]}}, accepted=False)
+        check({**headers, "ValidatedPacket": {**record, "span": [0, stop - start]}}, accepted=False)
+        with raises(ValueError, msg="incomplete packet interface must refuse"):
+            packet_source_core._declaration_parsing_proof({
+                "declaration_headers": {name: row for name, row in headers.items() if name != entry},
+            })
+
+
 def _elaborated_execution_refusals() -> None:
     unit = "packet_elaborated_execution.v"
     proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
@@ -967,6 +1030,8 @@ def cases() -> list[Case]:
              _helper_source_replay, lane="toolchain"),
         Case("Q25at validator body coverage, exact child intervals, control blocks and source order",
              _validator_body_source_replay, lane="toolchain"),
+        Case("Q25at packet declaration bytes, error order, borrow regions, helper signatures and effects",
+             _declaration_source_replay, lane="toolchain"),
         Case("Q25at elaborated execution refuses changed view owner, copy source and error result",
              _elaborated_execution_refusals, lane="toolchain"),
     ]

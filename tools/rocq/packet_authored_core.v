@@ -935,8 +935,10 @@ Fixpoint tokens (bytes : list ascii) (word : list ascii) : list string :=
       (match nat_of_ascii c, rest with
        | 9, _ | 10, _ | 13, _ | 32, _ => tokens rest []
        | 33, "="%char :: tail => "!=" :: tokens tail []
+       | 39, _ => tokens rest [c]
        | 46, "."%char :: tail => ".." :: tokens tail []
        | 124, "|"%char :: tail => "||" :: tokens tail []
+       | 126, ">"%char :: tail => "~>" :: tokens tail []
        | _, _ => String c EmptyString :: tokens rest []
        end)
   end.
@@ -1051,6 +1053,115 @@ Definition statement_tokens (origin limit : N) (bytes : list nat) : option (list
   if (origin <? limit)%N && N.eqb (limit - origin) (N.of_nat (List.length bytes))
   then Some (tokens (map ascii_of_nat bytes) [])
   else None.
+
+(* Read the [packet interface](../../docs/language/first-release.md#first-slice-qualification)
+   up to the first obligation on each function, retaining region names, borrow
+   modes, ordered parameters and the explicit effect bound. *)
+Inductive packet_type :=
+| UnitType | ByteType | SizeType
+| BorrowedBytes (mode : string) (region : option string)
+| PacketResult (region : string).
+
+Inductive declaration_header :=
+| ErrorUnion (visibility name : string) (cases : list string)
+| PacketRecord (visibility name : string) (region : option string) (fields : list (string * packet_type))
+| PacketFunction (visibility name : string) (region : option string) (result : packet_type)
+    (parameters : list (string * packet_type)) (effects : list (string * string)).
+
+Definition read_type (ts : list string) : option (packet_type * list string) :=
+  match ts with
+  | "usize" :: rest => Some (SizeType, rest)
+  | "byte" :: rest | "u8" :: rest => Some (ByteType, rest)
+  | "Unit" :: rest => Some (UnitType, rest)
+  | "Result" :: "<" :: "ValidatedPacket" :: "<" :: region :: ">" :: "," ::
+    "ValidationError" :: ">" :: rest => Some (PacketResult region, rest)
+  | mode :: "<" :: region :: ">" :: "Span" :: "<" :: "byte" :: ">" :: rest =>
+    Some (BorrowedBytes mode (Some region), rest)
+  | mode :: "Span" :: "<" :: "byte" :: ">" :: rest => Some (BorrowedBytes mode None, rest)
+  | _ => None
+  end.
+
+Fixpoint read_parameters (fuel : nat) (ts : list string)
+    : option (list (string * packet_type) * list string) :=
+  match fuel with
+  | O => None
+  | S available =>
+    match read_type ts with
+    | Some (t, name :: ")" :: tail) => Some ([(name, t)], tail)
+    | Some (t, name :: "," :: rest) =>
+      match read_parameters available rest with
+      | Some (parameters, tail) => Some ((name, t) :: parameters, tail)
+      | None => None
+      end
+    | _ => None
+    end
+  end.
+
+Definition read_signature (ts : list string) :=
+  let '(region, parameters) :=
+    match ts with
+    | "<" :: "region" :: r :: ">" :: rest => (Some r, rest)
+    | _ => (None, ts)
+    end in
+  match parameters with
+  | "(" :: rest =>
+    match read_parameters 3 rest with
+    | Some (fields, tail) => Some (region, fields, tail)
+    | None => None
+    end
+  | _ => None
+  end.
+
+Definition parse_declaration (origin limit : N) (bytes : list nat) : option declaration_header :=
+  match statement_tokens origin limit bytes with
+  | Some [vis; "union"; name; "{"; a; ";"; b; ";"; c; ";"; d; ";"; "}"] =>
+    Some (ErrorUnion vis name [a; b; c; d])
+  | Some (vis :: "record" :: name :: rest) =>
+    match read_signature rest with
+    | Some (region, fields, [";"]) => Some (PacketRecord vis name region fields)
+    | _ => None
+    end
+  | Some (vis :: rest) =>
+    match read_type rest with
+    | Some (t, name :: signature) =>
+      match read_signature signature with
+      | Some (region, parameters, []) => Some (PacketFunction vis name region t parameters [])
+      | Some (region, parameters, ["~>"; op1; "("; p1; ")"; ","; op2; "("; p2; ")"]) =>
+        Some (PacketFunction vis name region t parameters [(op1, p1); (op2, p2)])
+      | _ => None
+      end
+    | _ => None
+    end
+  | _ => None
+  end.
+
+Definition packet_interface : list declaration_header :=
+  let region := Some "'dst" in
+  let input := ("pkt", BorrowedBytes "in" None) in
+  let count := ("payloadLen", SizeType) in
+  [ErrorUnion "public" "ValidationError"
+     ["FramingShort"; "BadMagicOrFlags"; "LengthOutOfBounds"; "ChecksumRejected"];
+   PacketRecord "public" "ValidatedPacket" region
+     [("CopiedBytes", SizeType); ("PayloadView", BorrowedBytes "in" region)];
+   PacketFunction "private" "CopyPacketToDst" None UnitType
+     [("dst", BorrowedBytes "ref" None); input; count] [];
+   PacketFunction "private" "ComputePacketChecksum" None ByteType
+     [input; ("rawLen", ByteType); count] [];
+   PacketFunction "public" "PrepareAndValidatePacket" region (PacketResult "'dst")
+     [("dst", BorrowedBytes "ref" region); input] [("writes", "dst"); ("reads", "pkt")]].
+
+Fixpoint declaration_headers_after (previous : N) (rows : list (N * N * list nat))
+    : option (list declaration_header) :=
+  match rows with
+  | [] => Some []
+  | (origin, limit, bytes) :: rest =>
+    if (previous <=? origin)%N then
+      match parse_declaration origin limit bytes, declaration_headers_after limit rest with
+      | Some parsed, Some tail => Some (parsed :: tail)
+      | _, _ => None
+      end
+    else None
+  end.
 
 (* The loop's upper bound has an explicit [usize representation](../../docs/language/first-release.md).
    Do not accept an unsuffixed literal or strip arbitrary trailing tokens. *)

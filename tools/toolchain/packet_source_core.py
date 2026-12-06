@@ -123,6 +123,11 @@ PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_dest
 PACKET_RETURN_SYNTAX_THEOREMS: Final = ("binding_parses_authored_returns",)
 PACKET_HELPER_SYNTAX_THEOREMS: Final = ("binding_parses_authored_helpers",)
 PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS: Final = ("binding_parses_authored_validator_body",)
+PACKET_DECLARATION_SYNTAX_THEOREMS: Final = ("binding_parses_packet_declarations",)
+
+_PACKET_INTERFACE: Final = (
+    "ValidationError", "ValidatedPacket", "CopyPacketToDst", "ComputePacketChecksum", "PrepareAndValidatePacket",
+)
 
 _CANONICAL_RUNTIME_STEPS: Final[tuple[str, ...]] = (
     "StepCheckFraming",
@@ -1029,6 +1034,27 @@ def _collect_usize_addition_sites(
     return sites
 
 
+def _declaration_headers(source: bytes, declarations: Mapping[str, AstNode]) -> dict[str, JsonObject]:
+    headers: dict[str, JsonObject] = {}
+    previous = 0
+    for name in _PACKET_INTERFACE:
+        declaration = declarations[name]
+        start, declaration_end = cast("list[int]", declaration["span"])
+        stop = declaration_end
+        if declaration["kind"] == "function":
+            contracts = cast("list[AstNode]", declaration["contracts"])
+            boundary = next((i for i, clause in enumerate(contracts) if clause["kind"] != "effects"), len(contracts))
+            if any(clause["kind"] == "effects" for clause in contracts[boundary:]):
+                raise ValueError(f"packet declaration {name} has an effect bound after its obligations")
+            following = contracts[boundary] if boundary < len(contracts) else cast("AstNode", declaration["body"])
+            stop = cast("list[int]", following["span"])[0]
+        if not previous <= start < stop <= declaration_end <= len(source):
+            raise ValueError(f"invalid packet declaration header interval for {name}")
+        headers[name] = {"span": [start, stop], "header_hex": source[start:stop].hex()}
+        previous = stop
+    return headers
+
+
 def _extract_core_from_artifacts(
     source_bytes: bytes,
     parsed: Mapping[str, object],
@@ -1145,6 +1171,7 @@ def _extract_core_from_artifacts(
         "helper_bodies": helper_bodies,
         "helper_call_statements": helper_call_statements,
         "validator_body": validator_body,
+        "declaration_headers": _declaration_headers(source_bytes, decls),
         "copy_program": {"header_writes": header_writes, **copy_offsets},
         "erased_runtime_steps": [
             s["step"] for s in pipeline["steps"] if s["step"] not in {"InlineAssert", "InlineProofBlock"}
@@ -1358,6 +1385,22 @@ def _validator_body_parsing_proof(core_report: JsonObject) -> str:
 Proof. vm_compute. reflexivity. Qed."""
 
 
+def _declaration_parsing_proof(core_report: JsonObject) -> str:
+    headers = cast("dict[str, JsonObject]", core_report["declaration_headers"])
+    if set(headers) != set(_PACKET_INTERFACE):
+        raise ValueError("expected headers for the five packet interface declarations")
+    rows = []
+    for name in _PACKET_INTERFACE:
+        row = headers[name]
+        start, stop = cast("list[int]", row["span"])
+        byte_list = "; ".join(str(byte) for byte in bytes.fromhex(cast("str", row["header_hex"])))
+        rows.append(f"({start}%N, {stop}%N, [{byte_list}])")
+    terms = ";\n    ".join(rows)
+    return f"""Theorem binding_parses_packet_declarations :
+  GuardSyntax.declaration_headers_after 0%N [{terms}] = Some GuardSyntax.packet_interface.
+Proof. vm_compute. reflexivity. Qed."""
+
+
 def _render_binding_rocq(core_report: JsonObject) -> str:
     steps = cast("list[JsonObject]", core_report["steps"])
     step_terms: list[str] = []
@@ -1483,6 +1526,8 @@ Definition extracted_view : AuthoredView :=
 {_helper_parsing_proof(core_report)}
 
 {_validator_body_parsing_proof(core_report)}
+
+{_declaration_parsing_proof(core_report)}
 
 Definition extracted_steps : list AuthoredStep := {steps_list}.
 
@@ -1711,6 +1756,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_RETURN_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_HELPER_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS),
+        *(f"PacketAuthoredBinding.{name}" for name in PACKET_DECLARATION_SYNTAX_THEOREMS),
     ]
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
         units,
@@ -1733,6 +1779,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         "return_syntax_theorems": list(PACKET_RETURN_SYNTAX_THEOREMS),
         "helper_syntax_theorems": list(PACKET_HELPER_SYNTAX_THEOREMS),
         "validator_body_syntax_theorems": list(PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS),
+        "declaration_syntax_theorems": list(PACKET_DECLARATION_SYNTAX_THEOREMS),
         "compile_ms": compile_ns // 1_000_000,
         "rocqchk_ms": chk_ns // 1_000_000,
     }
@@ -2176,6 +2223,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
             "return_syntax_theorems": list(PACKET_RETURN_SYNTAX_THEOREMS),
             "helper_syntax_theorems": list(PACKET_HELPER_SYNTAX_THEOREMS),
             "validator_body_syntax_theorems": list(PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS),
+            "declaration_syntax_theorems": list(PACKET_DECLARATION_SYNTAX_THEOREMS),
         }
 
     return {
