@@ -13,8 +13,8 @@
 | [Language reference](language/reference.md) | Language syntax, semantics, and tool support |
 | [Surface grammar](language/surface-grammar.md) | Concrete grammar, precedence, and layout |
 | [Effect system](effect-system/index.md) | Read, write, and call bounds, inference, and confinement |
-| [Hosted application profile](language/application-profile.md) | Hosted application semantics, host bindings, cancellation, and durable recovery |
-| [Systems profile](language/systems-profile.md) | Device ownership, low-level target guarantees, artifact costs, and secret processing |
+| [Hosted application profile](language/application-profile.md) | Proposed runtime and host bindings for applications, including cancellation and recovery |
+| [Systems profile](language/systems-profile.md) | Qualification criteria for device ownership, target guarantees, executable costs, and secret processing |
 | [Language landscape](language/language-landscape.md) | Related designs for handlers, async lifecycles, ownership modes, unions, and spans |
 
 ## Ownership and resource use
@@ -43,7 +43,7 @@
 | --- | --- |
 | [HoldFast Playground](index.html) | Interactive language tour and browser playground |
 | [Playground contract](tooling/playground.md) | Playground architecture, local loopback transport, and the in-browser runtime on GitHub Pages |
-| [Language server](tooling/lsp-prototype.md) | Pure diagnostics and editing, plus optional proof hover and navigation in locked mathematical packages |
+| [Language server](tooling/lsp-prototype.md) | Pure diagnostics and editing. Choose proof hover for standalone mathematical source or navigation for a locked package. |
 | [Authoring tools](tooling/authoring-tools.md) | Formatting, lints, documentation, and checked edit previews |
 | [Syntax highlighting](tooling/highlighting.md) | Syntax-only editor assets and independent consumers |
 | [Tooling protocols](tooling/tooling-protocols.md) | Compiler inspection API, LSP, Tree-sitter/TextMate, SARIF, SCIP, BSP, remarks/traces, DWARF, and DAP |

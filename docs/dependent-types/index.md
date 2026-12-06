@@ -75,9 +75,10 @@ call expects two.
 
 ## What the type tells you about the program
 
-`Copy`'s signature guarantees length. The `SameValue` lemma proves that one
-call's result contains `42`. Run `PreservedValue()` in the browser to see the
-result. The local elaborator emits the proof as Gallina for Rocq to check.
+`Copy`'s signature fixes the output length. A function with that signature
+could reorder the elements. For this one-element example, `SameValue` also
+proves that the returned element is `42`. Run `PreservedValue()` in the
+browser to see the value, or compile locally and replay the proof in Rocq.
 [Follow the program verification example through Rocq](../formal-verification/index.md).
 
 [Graded types](../graded-types/index.md) specify input usage.

@@ -19,7 +19,7 @@ a live reference.
 | --- | --- |
 | Ownership | Moving transfers control of a resource and makes the original binding unavailable. |
 | Aliasing | Paths alias when they refer to overlapping storage. Shared reads can coexist. A live exclusive loan suspends competing access. |
-| Lifetime | A loan lends access while the owner keeps the resource. It must end before the resource goes away. Its end can vary by control-flow path. |
+| Lifetime | A loan must end while the borrowed storage is still valid. Its last use can differ between branches. |
 
 HoldFast exposes shared and exclusive access, familiar from Rust's `&T` and
 `&mut T`, as explicit modes on call arguments.
@@ -103,10 +103,10 @@ public u32 SumInitializedBounds()
 }
 ```
 
-`out var low` and `out var high` each declare a local that becomes available
-after the call. The call sets `low` to 11 and `high` to 12, giving the
-postcondition's sum of 23. Remove `high = low + 1;` and the native checker
-refuses the return with `high` uninitialized.
+`out var low` and `out var high` declare fresh locals. On a normal return
+from `InitBounds(10, …)`, both are initialized. Its two postconditions give
+`low == 11` and `high == 12`, so their sum is 23. Remove `high = low + 1;`
+and the native checker refuses the return with `high` uninitialized.
 [Initialization example in the source module](../../examples/dependent.hf)
 
 <a id="loan-ends"></a>

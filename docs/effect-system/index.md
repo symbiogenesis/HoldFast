@@ -22,7 +22,7 @@ function can do less on a particular path.
 | `reads(input)` | Reading the caller-visible place bound to `input`. |
 | `writes(destination)` | Writing or reading the place bound to `destination`. An explicit `!reads(destination)` can forbid the read. |
 | `calls(step)` | Invoking the resolved callable or callable parameter `step`. Memory effects still need coverage. |
-| `none` | An empty effect bound. |
+| `none` | No caller-visible reads, writes or call effects. Pure helper calls can meet this bound. |
 
 The checker combines the effects of operations and calls. It maps each
 callee's receiver and parameters to the actual places at the call site.
@@ -72,8 +72,9 @@ public bool CopyValue(ref u32 input, ref u32 destination)
 
 In a release package, every exported runtime function publishes a bound.
 A record can supply a shared default for its runtime methods, such as
-`~> reads(this)`. A method's own clause takes precedence. Eligible private helpers, private methods, and
-`internal` helpers in the same locked package can use inferred footprints.
+`~> reads(this)`. A method's own clause takes precedence. Eligible private
+helpers and methods, and `internal` helpers in the same locked package, can
+use inferred footprints.
 
 Calling a callback parameter `visit` contributes `calls(visit)`. A helper
 that forwards it to another helper that invokes it carries the same effect.

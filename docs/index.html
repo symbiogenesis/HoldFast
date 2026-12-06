@@ -506,7 +506,7 @@ public lemma SameValue() ensures PreservedValue() == 42
                         </span>
                         <div class="pillar-top">
                             <h3>Raw strings and checked formatting</h3>
-                            <p>A multiline raw string dedents against its closing delimiter. <code>TextBuilder.Write</code> appends into a fixed-capacity builder.</p>
+                            <p>A multiline raw string dedents against its closing delimiter. If an append exceeds capacity, <code>Write</code> preserves the existing bytes and returns a builder with <code>Fits == false</code>.</p>
                         </div>
                     </div>
                     <pre class="compact-code"><code>public TextBuilder&lt;36&gt; FormatPacket(Nat id, bool ok) {
@@ -579,7 +579,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                 <div>
                     <h2 id="tour-title">Systems language tour</h2>
                 </div>
-                <p class="section-sub">These excerpts show HoldFast systems syntax. Read the <a href="https://github.com/symbiogenesis/HoldFast/blob/main/examples/dependent.hf">full source module</a> and <a href="./language/first-release/">first-release qualification scope</a>.</p>
+                <p class="section-sub">These examples illustrate the <a href="https://github.com/symbiogenesis/HoldFast/blob/main/examples/dependent.hf">systems features in dependent.hf</a>. See the <a href="./language/first-release/">first-release contract</a> for qualification requirements.</p>
             </div>
 
             <div class="tour-grid">
@@ -631,11 +631,11 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                         </span>
                     </summary>
                     <p class="tour-body">
-                        An <code>open</code> block permits updates that temporarily break the listed invariant clauses. Restore them before leaving the block. <a href="./language/reference/#contracts">Contract rules</a>
+                        <code>Ordered</code> requires <code>Low &lt;= High</code>. Setting <code>Low</code> to 4 temporarily breaks it because <code>High</code> is 3. Setting <code>High</code> to 9 restores it before the block closes. <a href="./language/reference/#contracts">Contract rules</a>
                     </p>
                     <pre class="compact-code"><code>public RangeWindow RebalanceWindow()
 {
-    var window = RangeWindow(2, 5);
+    var window = RangeWindow(2, 3);
     open (ref window) lifts Ordered
     {
         window.Low = 4;
@@ -693,15 +693,15 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
             <dl class="check-modes">
                 <div>
                     <dt>Browser</dt>
-                    <dd>Typecheck pure <code>Nat</code> and <code>bool</code> modules and generate Gallina. For the broader mathematical examples, evaluate sample expressions in the Console and use Compile to list unchecked proof obligations.</dd>
+                    <dd>Compile generates Gallina for the pure <code>Nat</code> and <code>bool</code> subset. For broader examples, Run evaluates a sample expression and Compile shows a preview. Open Problems to see unchecked proof obligations.</dd>
                 </div>
                 <div>
                     <dt>Local compiler</dt>
-                    <dd>Check supported dependent types, contracts, and proofs and emit Gallina. Run <code>python tools/run.py holdfast-playground</code> from the checkout. <a href="./tooling/playground/#scope-and-launch">Local setup</a></dd>
+                    <dd>Compile checks one module and emits Gallina for supported loans, natural usage grades, contracts and dependent types. <a href="./tooling/playground/#scope-and-launch">Launch the local compiler</a></dd>
                 </div>
                 <div>
                     <dt>Rocq replay</dt>
-                    <dd>Check emitted proof terms and audit their assumptions with the <a href="./tooling/elaboration-prototype/#commands-and-acceptance">local replay commands</a>.</dd>
+                    <dd>Use Rocq to check the emitted proof terms. The repository qualification command also audits the assumptions of its examples. <a href="./formal-verification/#kernel-replay">Replay a Playground proof</a></dd>
                 </div>
             </dl>
         </section>

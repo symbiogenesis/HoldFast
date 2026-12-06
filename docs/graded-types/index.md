@@ -80,8 +80,9 @@ grade domains can express other resource properties.
 record Box<T, grade q : NatExact>(T Value @ q);
 ```
 
-`OpenTwo` matches the box once, uses its payload twice in `n + n` and returns a
-function whose vector length adds type demand for the payload.
+`OpenTwo` opens the box once and returns a pair. The first component,
+`n + n`, uses the payload twice in computation. The second is a function
+whose input and output vector lengths depend on `n`.
 [Exact graded box source fixture](../../tools/tests/fixtures/graded-modal.hf).
 [Graded box replay](../tooling/elaboration-prototype.md#graded-box-source-replay).
 
@@ -90,8 +91,9 @@ function whose vector length adds type demand for the payload.
 ## Replay the grade checks with Rocq
 
 From the repository root, run the commands with `python` on Windows or
-`python3` on Linux. In the output for `n`, `Specialize` has 0 computation uses
-and 4 type uses. `ScalePublishedBound` has 4 computation uses and 0 type uses.
+`python3` on Linux or in WSL. For `n`, the first command reports exactly
+0 computation uses and 4 type uses. The second reports a computation bound
+of 4 and 0 type uses.
 
 ```shell
 python tools/run.py holdfast-parser check-grades tools/tests/fixtures/graded-dependent.hf Specialize
