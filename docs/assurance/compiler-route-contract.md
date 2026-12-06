@@ -1,16 +1,20 @@
 # Compiler route comparison
 
-HoldFast retains CHERI-C/Clight. A conditional comparison with direct capability
-lowering requires a common [artifact endpoint](#equivalent-artifact-endpoint),
-canonical machine logic, arbitrary-context proof and [priced prerequisites](#re-entry-packages).
-[Release contract](../language/first-release.md#release-boundary) ·
-[Route decision](verification-strategy.md#compiler-route-decision)
+The first systems release lowers through CHERI-C/Clight and CHERI-CompCert.
+VerifiedOS selected a direct HoldFast backend for later resident distribution.
+Comparing the two routes requires proofs over the same canonical machine,
+including adversarial linked contexts, and admission of each exact image.
+[Release boundary](../language/first-release.md#release-boundary) ·
+[Resident backend decision and remaining work](../../PLAN.md#q25dd) ·
+[Comparison prerequisites](#re-entry-packages)
 
 ## Fixed consumers and common source boundary
 
-The parser client (P) fills a fixed destination and checks the ring descriptor
-copied into it. The held-out service client (S) copies from a disjoint source
-into private staging storage. Freeze the emission rules before adapting S.
+The bounded-copy comparison uses two clients. The parser client (P) fills a
+fixed destination and checks the ring descriptor copied into it. The held-out
+service client (S) copies from a disjoint source into private staging storage.
+The release packet validator has its own [deployed claims](#evidence-for-each-deployed-claim).
+Freeze the emission rules before adapting S.
 For each client, both compiler routes must preserve initialization, results,
 reads, callbacks, failures and ownership restoration.
 [Clients](workflow-contract.md#clients-and-baseline-evidence) ·
@@ -338,4 +342,8 @@ inventory](../../THIRD-PARTY.md#development-tools-contained-by-use)
 
 ## Readiness decision
 
-Conditional on [entry packages](#re-entry-packages); keep correspondence, admission, resource evidence, and target timings distinct and compare cost/performance only once both arms reach the same endpoint. [Backlog](../../PLAN.md#current-execution)
+Start the comparison when the [entry packages](#re-entry-packages) pass.
+Record source correspondence, image admission, resource bounds and target
+timings separately for each route. Compare cost and performance only when
+both routes meet the [same artifact requirements](#equivalent-artifact-endpoint).
+[Release status](../../PLAN.md#current-execution)

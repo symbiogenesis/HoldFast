@@ -116,12 +116,15 @@ invariants, interference rules and exit behavior.
 
 ## Compiler route decision
 
-The release retains CHERI-C/Clight and CHERI-CompCert. A direct explicit-memory
-capability IR still owes checked source transport, capability preservation,
-ABI, linkage and final-image evidence under the
-[route comparison](compiler-route-contract.md) and
-[VerifiedOS amendment requirements](compiler-route-contract.md#conditional-amendment-and-reviewer-requirements).
-Native self-hosting follows the [bootstrap contract](../extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting).
+The first systems release uses CHERI-C/Clight and CHERI-CompCert for the
+packet validator and copy service. VerifiedOS selected a direct HoldFast
+backend for resident distribution. That backend still needs proof that its
+emitted IR preserves source meaning, and that capability, ABI and linkage
+guarantees hold through the final image. Resident rebuilding also requires a
+qualified self-hosted compiler.
+[Resident backend status](../../PLAN.md#q25dd) · [Route comparison](compiler-route-contract.md) ·
+[VerifiedOS amendment requirements](compiler-route-contract.md#conditional-amendment-and-reviewer-requirements) ·
+[Bootstrap contract](../extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)
 
 [VerifiedOS producers](https://github.com/symbiogenesis/VerifiedOS/blob/main/PLAN.md)
 own the backend, machine connection and functional Rust toolchain.
@@ -619,10 +622,10 @@ The WSL trial used a GPL-free build of cvc5 for search and Z3 for comparison.
 Ethos checked CPC proofs for all twelve in-fragment obligations. Carcara
 checked Alethe proofs for the ten non-bit-vector obligations and refused the
 two bit-vector cases at an unsupported rule. Its trial build also links an
-LGPL dependency. The in-tree reflective Rocq checker replayed the twelve
-obligations with search disabled and zero axioms. The trial records the
-source bindings, certificate inputs, controls and tool versions.
-[Trial results](completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) ?
+LGPL dependency. For the same twelve obligations, HoldFast generated its own
+certificates and replayed them in Rocq with search disabled and zero axioms.
+The trial records source bindings, certificate inputs, controls and tool versions.
+[Trial results](completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) ·
 [Local tool inventory](../../THIRD-PARTY.md#q25fp-and-q25fe-local-wsl-development-tools)
 
 Acceptance requires reconstruction of the original source obligation in Rocq.
@@ -1222,7 +1225,7 @@ The following techniques inform the [plan estimates](../../PLAN.md#planning-basi
 4. **Omnisemantics + Octal TAL:** PLDI 2025 single-copy omnisemantics proving functional refinement and constant-time leakage in one compiler pass, paired with CCS 2025 Octal secret/public stack separation.
 5. **Verified translation validation + declarative codegen checkers:** Clean-room BTL block symbolic-execution validation, OOPSLA 2026 spatial/temporal decomposition, `regalloc2`-style linear-time allocation checking, and VeriISLE-style declarative CHERI-RISC-V selection emitting Rocq certificates against Sail.
 6. **First-class semantic IR dialects + reflective verified e-graphs:** Local per-rule proofs inside Rocq (POPL 2027 Pyrosome pattern) replacing bespoke pass simulations and certificate serializers.
-7. **Stage-0 unoptimized direct backend bootstrap:** Retiring non-commercial CompCert early with a minimal unoptimized direct CHERI-RISC-V backend and self-hosted `minicic_checker` + reflective checker before layering validated optimizations.
+7. **Resident compiler bootstrap.** Start with an unoptimized direct CHERI-RISC-V backend and qualify the resident kernel and reflective checker. Retire a dependency once every consumer has a qualified replacement. [Bootstrap and qualification](../extensions/unified-source-contract.md#bootstrap-and-qualification)
 8. **Mechanical Sail-to-HoldFast generation + observational hardware equivalence:** Emitting the HoldFast machine model and per-instruction bisimulation skeletons directly from the pinned Sail AST (`Q25dl`), and pairing `CHERIoT-Ibex`-style unbounded observational equivalence with MIT `Kami` modular refinement patterns (`Q25dm`).
 
 ##### License screening for acceleration candidates
