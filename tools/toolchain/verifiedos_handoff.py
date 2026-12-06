@@ -740,7 +740,7 @@ def _recorded_packet_source_core(producers: Mapping[str, Mapping[str, object]]) 
     return None
 
 
-def _check_packet_proof_units(report: Mapping[str, object], source_closure: Mapping[str, str]) -> None:
+def _check_packet_proof_subjects(root: Path, report: Mapping[str, object], source_closure: Mapping[str, str]) -> None:
     core = cast("Mapping[str, object]", report["core"])
     package = cast("Mapping[str, object]", core["source_package"])
     audit = cast("Mapping[str, object]", report["rocq"])
@@ -753,6 +753,29 @@ def _check_packet_proof_units(report: Mapping[str, object], source_closure: Mapp
         raise ValueError("handoff Q25at packet composition is missing a pinned or generated proof unit")
     if audit.get("unit_sha256") != expected:
         raise ValueError("handoff Q25at packet composition proof units differ from the committed or generated sources")
+
+    source = parser.read_source(root / first_slice.EXAMPLE)
+    digest = sha256_bytes(source)
+    if digest != source_closure.get(first_slice.EXAMPLE) or package.get("source_sha256") != digest:
+        raise ValueError("handoff manifest Q25at packet source-core source digest differs from the pinned validator")
+    headers = cast("dict[str, dict[str, object]]", core["declaration_headers"])
+    bodies = {
+        **cast("dict[str, dict[str, object]]", core["helper_bodies"]),
+        "PrepareAndValidatePacket": cast("dict[str, object]", core["validator_body"]),
+    }
+    contracts = {}
+    for name in ("CopyPacketToDst", "ComputePacketChecksum", "PrepareAndValidatePacket"):
+        start = cast("list[int]", headers[name]["span"])[1]
+        stop = cast("list[int]", bodies[name]["span"])[0]
+        if not 0 <= start < stop <= len(source):
+            raise ValueError(f"handoff Q25at invalid packet contract interval for {name}")
+        contracts[name] = {"span": [start, stop], "contract_hex": source[start:stop].hex()}
+    if canonical_bytes(core.get("contract_blocks")) != canonical_bytes(contracts):
+        raise ValueError("handoff Q25at packet contract blocks differ from the pinned validator")
+    if audit.get("contract_syntax_theorems") != [
+        "binding_parses_packet_contracts", "binding_guards_supply_helper_requirements",
+    ]:
+        raise ValueError("handoff Q25at packet contract theorem inventory differs")
 
 
 def _verify_entry_bridge(
@@ -1333,7 +1356,7 @@ def build_verifiedos_handoff(
         raise ValueError("HoldFast source closure changed during handoff checks")
     source_core = _recorded_packet_source_core(local_producers)
     if source_core is not None:
-        _check_packet_proof_units(source_core, source_closure)
+        _check_packet_proof_subjects(resolved_root, source_core, source_closure)
     copy_live = local_producers["Q25bb"]["live_check"]
     if isinstance(copy_live, Mapping):
         _verify_copy_service_coverage(resolved_root, copy_live, source_closure, replay_rocq=replay_rocq)
@@ -1587,11 +1610,7 @@ def _verify_packet_source_core(
     if "packet_source_core" not in live_check:
         raise ValueError("handoff manifest Q25at omits packet source-core coverage")
     expected = _packet_source_core_coverage(packet_source_core.qualify_packet_source_core(root, replay_rocq=False))
-    _check_packet_proof_units(expected, source_closure)
-    core = cast("dict[str, object]", expected["core"])
-    package = cast("dict[str, object]", core["source_package"])
-    if package["source_sha256"] != source_closure.get(first_slice.EXAMPLE):
-        raise ValueError("handoff manifest Q25at packet source-core source digest differs from the pinned validator")
+    _check_packet_proof_subjects(root, expected, source_closure)
     rocq = cast("dict[str, object]", expected["rocq"])
     rocq["rocq_verified"] = replay_rocq
     neighbor = cast("dict[str, object]", expected["pure_inline_proof_neighbor"])

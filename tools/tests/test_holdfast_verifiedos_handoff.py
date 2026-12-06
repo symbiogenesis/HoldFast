@@ -1321,6 +1321,12 @@ def _frontend_coverage_binding() -> None:
                 end += len(end_marker)
             declaration_headers[name] = {"span": [start, end], "header_hex": validator[start:end].hex()}
         declaration_theorems = ["binding_parses_packet_declarations"]
+        contract_blocks = {}
+        for name, body in {**helper_bodies, "PrepareAndValidatePacket": validator_body}.items():
+            start = cast("list[int]", declaration_headers[name]["span"])[1]
+            end = cast("list[int]", body["span"])[0]
+            contract_blocks[name] = {"span": [start, end], "contract_hex": validator[start:end].hex()}
+        contract_theorems = ["binding_parses_packet_contracts", "binding_guards_supply_helper_requirements"]
         pairs = ["width_boundaries_and_range", "first_slice_contextual_literals"]
         operators = ["%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-"]
         controls = [
@@ -1367,6 +1373,7 @@ def _frontend_coverage_binding() -> None:
                 "helper_call_statements": helper_calls,
                 "validator_body": validator_body,
                 "declaration_headers": declaration_headers,
+                "contract_blocks": contract_blocks,
                 "scrub_calls": [{"span": [7, 8], "target": "dst", "offset": 0, "length": 8, "fill": 0}],
                 "copy_program": {
                     "header_writes": [[0, 0], [1, 1], [2, 2], [3, 3]],
@@ -1422,6 +1429,7 @@ def _frontend_coverage_binding() -> None:
                     "helper_syntax_theorems": helper_theorems,
                     "validator_body_syntax_theorems": validator_body_theorems,
                     "declaration_syntax_theorems": declaration_theorems,
+                    "contract_syntax_theorems": contract_theorems,
                     **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
                 },
             }
@@ -1490,6 +1498,7 @@ def _frontend_coverage_binding() -> None:
             ensure(core["helper_call_statements"] == helper_calls, "handoff lost the authored helper calls")
             ensure(core["validator_body"] == validator_body, "handoff lost the complete validator body")
             ensure(core["declaration_headers"] == declaration_headers, "handoff lost the packet declaration headers")
+            ensure(core["contract_blocks"] == contract_blocks, "handoff lost the packet contract intervals")
             ensure(audit == {
                 "rocq_verified": True, "axioms": [], "binding_sha256": "a" * 64,
                 "unit_sha256": unit_sha256,
@@ -1503,7 +1512,29 @@ def _frontend_coverage_binding() -> None:
                 "helper_syntax_theorems": helper_theorems,
                 "validator_body_syntax_theorems": validator_body_theorems,
                 "declaration_syntax_theorems": declaration_theorems,
+                "contract_syntax_theorems": contract_theorems,
             }, str(audit))
+            copy_contract = contract_blocks["CopyPacketToDst"]
+            start, end = cast("list[int]", copy_contract["span"])
+            for stale, refusal in (
+                ({**bound, "core": {**core, "contract_blocks": {**contract_blocks, "CopyPacketToDst": {
+                    "span": [start + 1, end], "contract_hex": validator[start + 1:end].hex(),
+                }}}}, "packet contract blocks differ from the pinned validator"),
+                ({**bound, "core": {**core, "contract_blocks": {**contract_blocks, "CopyPacketToDst": {
+                    **copy_contract, "contract_hex": contract_blocks["ComputePacketChecksum"]["contract_hex"],
+                }}}}, "packet contract blocks differ from the pinned validator"),
+                ({**bound, "rocq": {**audit, "contract_syntax_theorems": contract_theorems[:1]}},
+                 "packet contract theorem inventory differs"),
+            ):
+                # A producer and retained report can agree on an incomplete contract.
+                with (
+                    patch.object(frontend_correspondence, "qualify_frontend_correspondence", return_value=report),
+                    patch.object(packet_source_core, "qualify_packet_source_core", return_value=stale),
+                ):
+                    _expect_refusal(
+                        lambda: verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True), refusal,
+                    )
+                    _expect_refusal(partial(verify, replay_manifest, {**replayed, "packet_source_core": stale}), refusal)
             for forged in (
                 {**bound, "deployed_claims_closed": 0},
                 {**bound, "negative_controls": []},
@@ -1574,6 +1605,13 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "core": {**core, "declaration_headers": {
                     **declaration_headers, "PrepareAndValidatePacket": declaration_headers["CopyPacketToDst"],
                 }}},
+                {**bound, "core": {key: value for key, value in core.items() if key != "contract_blocks"}},
+                {**bound, "core": {**core, "contract_blocks": {
+                    name: block for name, block in contract_blocks.items() if name != "ComputePacketChecksum"
+                }}},
+                {**bound, "core": {**core, "contract_blocks": {
+                    **contract_blocks, "PrepareAndValidatePacket": contract_blocks["CopyPacketToDst"],
+                }}},
                 *(
                     {**bound, "core": {**core, "scrub_calls": [{**scrub, field: value}]}}
                     for field, value in (("span", [7, 9]), ("target", "pkt"), ("offset", 1), ("length", 7), ("fill", 1))
@@ -1607,6 +1645,9 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "rocq": {**audit, "validator_body_syntax_theorems": []}},
                 {**bound, "rocq": {key: value for key, value in audit.items() if key != "declaration_syntax_theorems"}},
                 {**bound, "rocq": {**audit, "declaration_syntax_theorems": validator_body_theorems}},
+                {**bound, "rocq": {key: value for key, value in audit.items() if key != "contract_syntax_theorems"}},
+                {**bound, "rocq": {**audit, "contract_syntax_theorems": contract_theorems[:1]}},
+                {**bound, "rocq": {**audit, "contract_syntax_theorems": declaration_theorems}},
                 {**bound, "rocq": {**audit, "binding_sha256": "b" * 64}},
                 {**bound, "rocq": {
                     **audit, "unit_sha256": {name: digest for name, digest in unit_sha256.items() if name != "FirstSlice.v"},
