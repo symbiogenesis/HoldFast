@@ -3,8 +3,8 @@
 HoldFast is a systems programming language with ownership, borrowing, and
 mathematical proofs. Its function signatures specify how arguments transfer
 ownership or lend access. Contracts state what a function requires and what
-it guarantees. The Playground lets you edit HoldFast modules, evaluate
-expressions, and inspect the Gallina translation used for proof checking.
+it guarantees. In the Playground, edit a module and evaluate expressions
+against it. The available source and proof checks depend on the mode.
 
 ## Run a HoldFast example
 
@@ -26,13 +26,13 @@ of the current module.
 
 ## Checking source and replaying proofs
 
-- **Browser** checks pure `Nat` and `bool` modules and translates them to
-  Gallina. Broader mathematical examples can evaluate expressions and show
-  unchecked proof obligations in the preview.
-- **Local compiler** checks supported loans, usage grades, contracts, and
-  dependent mathematics. See the [local Playground setup](tooling/playground.md#scope-and-launch).
-- **Rocq replay** is a separate command-line step. It checks the emitted proof
-  terms and lets you audit their assumptions. See the [replay commands](tooling/elaboration-prototype.md#commands-and-acceptance).
+- **Browser** translates the pure `Nat` and `bool` subset to Gallina. For
+  broader examples, **Run** evaluates a sample expression and **Compile**
+  shows a preview. Open **Problems** to see which proof obligations are unchecked.
+- **Local compiler** checks one module and emits Gallina for supported loans,
+  natural usage grades, contracts and dependent types. [Local Playground setup](tooling/playground.md#scope-and-launch)
+- **Rocq replay** checks the emitted proof terms. The repository qualification
+  command also audits the assumptions of its examples. [Replay a Playground proof](formal-verification/index.md#kernel-replay)
 
 ## Learn the language
 

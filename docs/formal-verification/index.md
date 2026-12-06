@@ -4,7 +4,7 @@
 
 # Formal verification for software
 
-Write a HoldFast function contract and check its generated proof in Rocq.
+Trace a loop contract, try a weaker postcondition, and check a vector proof in Rocq.
 
 [Try the vector proof example](../index.html?example=dependent#playground) ·
 [Trace a loop contract](#contracts) ·
@@ -29,8 +29,9 @@ from selected inputs to the implementation.
 ## How function contracts generate proof obligations
 
 A proof obligation is a claim to establish at a program point. The caller must
-establish `requires` and the function must establish `ensures`. The loop preserves
-its invariant and terminates because its nonnegative measure decreases each time.
+establish `requires`. On every normal return, the function must establish
+`ensures`. In this loop, `i <= limit` bounds the counter and `limit - i`
+counts the remaining iterations.
 [HoldFast contract rules](../language/reference.md#contracts)
 
 ```hf
@@ -114,10 +115,10 @@ public lemma SameValue()
    [Dependent functions & length proofs](../index.html?example=dependent#playground)
    in the browser. In **Console**, select **Run** with `PreservedValue()` and
    result type `Nat` to get `42`.
-2. Select **Compile**. The browser displays a preview and identifies
+2. Select **Compile**, then open **Problems**. The browser lists
    `SameValue` as an unchecked proof obligation.
-3. In the [local Playground](#kernel-replay), load the same example and select
-   **Compile** to see Gallina. Change only the assertion to
+3. In the [local Playground](../tooling/playground.md#scope-and-launch), load
+   the same example and select **Compile** to see Gallina. Change only the assertion to
    `assert PreservedValue() == 41;` and compile again. **Problems** shows the
    assertion the compiler could not establish.
 
@@ -125,22 +126,20 @@ public lemma SameValue()
 
 ## Replay the proof with Rocq
 
-The elaborator translates supported HoldFast programs and proofs to Gallina,
-Rocq's language. The kernel checks that the proof term has the theorem's type.
-[Rocq 9.3.0 reference manual](https://rocq-prover.org/doc/V9.3.0/refman/)
-
-From the repository root, launch the native Playground and open the printed
-loopback URL. Use `python3` on Linux.
-[Native Playground setup](../tooling/playground.md#scope-and-launch) ·
-[Inspect and repair an inline assertion](../tooling/playground.md#repair-an-inline-assertion)
+Restore `assert PreservedValue() == 42;` in the local Playground. Select
+**Compile**, then **Download .v** in the **Gallina** tab. In the directory
+containing `playground.v`, run the following command with the repository's
+Rocq switch active. The kernel checks the generated proof against its theorem.
+[Native toolchain setup](../../tools/README.md#native-tooling)
 
 ```shell
-python tools/run.py holdfast-playground
+rocq c playground.v
 ```
 
-`elaborate` shows the generated Gallina. `elaborate-qualify` independently
-replays the mathematical examples, including the loop, with locked Rocq. It
-compiles Gallina, audits assumptions and rechecks the compiled modules.
+To check the repository examples, run the commands below from the checkout
+root. Use `python3` on Linux or in WSL. The first prints Gallina for the
+module containing `CountUpTo`. The second replays the qualification fixtures,
+audits their assumptions and independently rechecks the compiled modules.
 [Elaboration and kernel replay commands](../tooling/elaboration-prototype.md#commands-and-acceptance)
 
 ```shell
