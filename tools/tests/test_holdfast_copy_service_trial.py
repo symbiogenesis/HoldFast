@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
 from toolchain import (
@@ -93,7 +94,7 @@ def _host_assets_and_profiles() -> None:
     metrics = copy_service_trial._count_source_metrics(hf_path.read_text(encoding="utf-8"))
     ensure(metrics["source_lines"] > 0 and metrics["annotation_count"] > 0, f"unexpected metrics: {metrics}")
     pending = copy_service_trial.PENDING_EXTERNAL_PRODUCERS
-    for key in ("Q35*", "Q39", "M7.1", "Q25am", "Q25an", "Q25ao", "Q25ap", "Q25aq"):
+    for key in ("Q35*", "Q39", "Q43", "M7.1", "Q25am", "Q25an", "Q25ao", "Q25ap", "Q25aq"):
         ensure(key in pending, f"missing pending producer {key}")
     ensure(
         "Q39-i qualified the locked purecap compiler" in pending["Q39"]
@@ -101,13 +102,51 @@ def _host_assets_and_profiles() -> None:
         "copy-service trial omitted the qualified compiler or its remaining hosted verdict",
     )
     ensure(
+        "Q43-i qualified unchanged complete-tier compiler reuse locally" in pending["Q43"]
+        and "Q43-ii still requires passing Host CI and cold Guest CI" in pending["Q43"],
+        "copy-service trial omitted the remaining hosted compiler reuse verdict",
+    )
+    ensure(
         "M7.1d-i qualified the standalone copy-service product" in pending["M7.1"]
         and "authenticated installed image and capability wiring" in pending["M7.1"]
         and "qualified per-case cycles" in pending["M7.1"]
         and "installed per-class storage peaks" in pending["M7.1"]
-        and "independent exact-image admission" in pending["M7.1"],
+        and "independent exact-image admission (M7.1c and Q2c)" in pending["M7.1"],
         "copy-service trial omitted the standalone product or its remaining installed evidence",
     )
+
+
+def _compiler_identity_stability() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-copy-compiler-identity-") as tmp:
+        path = Path(tmp)
+        compiler = path / "ccomp"
+        compiler.write_bytes(b"first compiler revision")
+        digest = file_sha256(compiler)
+        source = path / "client.c"
+        fresh = path / "out"
+        with patch("toolchain.compiler_diff.compile_c") as compile_c:
+            result = copy_service_trial._compile_bound_ccomp(compiler, digest, source, fresh)
+            ensure(result is compile_c.return_value, "unchanged compiler result must be preserved")
+            compiler.write_bytes(b"second compiler revision")
+            try:
+                copy_service_trial._compile_bound_ccomp(compiler, digest, source, fresh)
+            except ValueError as error:
+                ensure("before compilation" in str(error), str(error))
+            else:
+                raise AssertionError("changed compiler accepted before compilation")
+            ensure(compile_c.call_count == 1, "stale compiler was invoked")
+
+            def change_revision(*_args: object) -> object:
+                compiler.write_bytes(b"third compiler revision")
+                return compile_c.return_value
+
+            compile_c.side_effect = change_revision
+            try:
+                copy_service_trial._compile_bound_ccomp(compiler, file_sha256(compiler), source, fresh)
+            except ValueError as error:
+                ensure("during compilation" in str(error), str(error))
+            else:
+                raise AssertionError("compiler change during compilation accepted")
 
 
 def _copy_service_hf_elaborate_lower_and_rocqchk() -> None:
@@ -401,6 +440,7 @@ def _retained_native_caller() -> None:
 def cases() -> list[Case]:
     return [
         Case("Q25bb copy-service assets, kernel profile, and pending producers", _host_assets_and_profiles),
+        Case("Q25bb copy-service compiler identity remains stable across compilations", _compiler_identity_stability),
         Case(
             "Q25bb examples/copy_service.hf elaboration, zero-axiom rocqchk, and C11 lowering",
             _copy_service_hf_elaborate_lower_and_rocqchk,
