@@ -152,11 +152,14 @@ python tools/run.py holdfast-borrow-compare --cleanup-tags tools/tests/fixtures/
 python tools/run.py holdfast-borrow-compare --cleanup-batch 4 0 2 0
 ```
 
-The general solver accepts one to twelve explicit private routes, computes
-all minimal obstructions, then finds a minimum partition by dynamic programming
-over route subsets. A separate replay checks each public permutation against
-its assigned routes, compares the claimed obstructions with stepwise close
-eligibility, and searches for a coloring with one fewer tag. The bounded solver
+The general solver accepts one to twelve explicit private routes. If their
+union admits a close order, that one schedule serves every route. Otherwise,
+the solver computes all minimal obstructions and finds a minimum partition by
+dynamic programming over route subsets. A separate replay checks each public
+permutation against its assigned routes. One valid schedule already proves
+every subset feasible and the one-tag alphabet minimal. For larger alphabets,
+replay compares the claimed obstructions with stepwise close eligibility and
+searches for a coloring with one fewer tag. The bounded solver
 has exponential worst-case cost. The independent oracle enumerates permutations
 and their covers for every family of one to three distinct DAGs on three
 handles. All 2,625 families agree on the optimum and the obstruction family.

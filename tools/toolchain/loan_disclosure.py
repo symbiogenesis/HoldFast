@@ -84,6 +84,9 @@ def synthesize(handles: tuple[str, ...], routes: Mapping[str, Route]) -> Disclos
     _validate(handles, routes)
     names, graphs = tuple(routes), tuple(routes.values())
     limit = 1 << len(names)
+    if (shared_order := _order(handles, graphs, limit - 1)) is not None:
+        return Disclosure(dict.fromkeys(names, 0), (shared_order,), ())
+
     # A class is feasible only if deleting any one route leaves a feasible class.
     feasible = [True] * limit
     obstructions = []
@@ -111,7 +114,8 @@ def synthesize(handles: tuple[str, ...], routes: Mapping[str, Route]) -> Disclos
             block = subset | anchor
             if feasible[block] and cost[group ^ block] + 1 < cost[group]:
                 cost[group], first[group] = cost[group ^ block] + 1, block
-            if not subset:
+            # A cyclic group cannot use fewer than two schedules.
+            if cost[group] == 2 or not subset:
                 break
             subset = (subset - 1) & rest
 
@@ -181,6 +185,10 @@ def replay(handles: tuple[str, ...], routes: Mapping[str, Route], disclosure: Di
         positions = {handle: i for i, handle in enumerate(schedules[tags[name]])}
         if any(positions[child] >= positions[parent] for child, parent in edges):
             raise ValueError(f"unsafe close order on route {name!r}")
+
+    # One checked order witnesses every subset, and a nonempty family needs a tag.
+    if len(schedules) == 1 and not disclosure.obstructions:
+        return
 
     bits = {name: 1 << i for i, name in enumerate(names)}
     forbidden: set[int] = set()
