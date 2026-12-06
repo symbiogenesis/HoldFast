@@ -134,6 +134,12 @@ the kernel TCB. First-release delivery uses the existing proof route.
 [Tool reuse criteria](docs/assurance/verification-strategy.md#where-time-might-be-saved) ·
 [Dependency policy](tools/README.md#dependency-and-version-policy)
 
+Prefer preserving source abstractions when repairing proofs. Evaluate a proposed
+inlining, duplicated model, extra annotation or executable rewrite against a
+reusable checked law first. Charge recurring annotation, review and refactor
+costs to the proof approach; reject weakened statements and hidden runtime work.
+[Proof search and replay](docs/assurance/workflow-contract.md#proof-search-and-replay-under-change)
+
 Check skips against the guarantee at issue. Run its native or independent-client
 qualification when the guarantee changes. Require artifact evidence for each
 client. [Validation profiles](tools/README.md#validation-profiles) ·
@@ -325,6 +331,7 @@ reason for withdrawal in its entry.
   - **Start** Use the [accepted validator](#q25ba) and published [primitive](#q25aw), [concrete resource](#q25an) and [core-law](#q25as) interfaces.
   - **Check** Reuse `Seq`, `Slots`, iterators and selective invariant lifting. Publish represented laws and generic clients covering initialized and vacant ranges, restoration on every exit, bounded iteration and tag-preserving copy into vacant slots followed by ownership transfer. At capacities 4 and 10⁹, require equal obligation counts and the same proof and certificate structure after substituting the capacity literal. Reject per-element unfolding or certificates. Replay both within the declared time and output budgets. Join [general lowering](#q25az) receipts per operation for runtime acceptance. [Ownership libraries](docs/language/first-release.md#ownership-libraries) and [capacity qualification](docs/language/first-release.md#qualification).
   - Discharge machine-connected container/relocation joins with `Diaframe`, [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations), and [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness).
+  - Candidate for a conditional held-out library trial: the [packed bitset](docs/assurance/workflow-contract.md#packed-bitset-qualification-trial) exercises dependent domain bounds, selective invariant lifting, an erased extensional set model and one-pass mutable union with an exact change result. If commissioned, use [scalar laws](#q25aw), [checked frontend facts](#q25at) and [represented lowering](#q25az); use [Q25cf](#q25cf) for a selected carried-loan shape and [Q25dg](#q25dg) if redundant-check elimination is selected. Compare indexed and idiomatic paired iteration at the same evidence endpoint. Freeze the consumer, scope, budget and stop threshold before opening the trial; price missing rules separately. This is not a new first-release acceptance gate.
   - Replay [the element-loan and relocation pair](docs/language/first-release.md#ownership-libraries) against the represented slots. Identify both access sites when a live element loan blocks the move, and preserve the value copied before relocation in the accepted case.
   - The [streaming checksum example](docs/language/first-release.md#sequence-models-and-iteration) checks history erasure and native chunk partitions against an independent oracle. Its general partition law replays on the Rocq model. [Sequence-library evidence](docs/assurance/completion-log.md#q25ay-qualify-represented-sequence-and-ownership-libraries)
   - The [bounded paired sort](docs/language/first-release.md#bounded-paired-sort) exercises sortedness and pair preservation with duplicate keys. A key-only sort passes the ordering check and fails the pair check. [Sequence-library evidence](docs/assurance/completion-log.md#q25ay-qualify-represented-sequence-and-ownership-libraries)
