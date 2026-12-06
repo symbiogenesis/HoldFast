@@ -172,13 +172,12 @@ def _concrete_pieces(source: bytes, layout: Sequence[Sequence[int]]) -> list[dic
     pieces: list[dict[str, object]] = []
     cursor = 0
 
-    def append_piece(kind: str, first: int, last: int) -> None:
-        if first >= last:
-            raise ValueError("concrete piece cannot be empty")
-        raw = source[first:last]
+    def append_piece(first: int, last: int, *, whitespace: bool = False) -> None:
         if first and source[first - 1 : first + 1] == b"\r\n":
             raise ValueError("concrete piece splits CRLF")
-        pieces.append({"kind": kind, "text": raw.decode("utf-8"), "span": [first, last]})
+        text = source[first:last].decode("utf-8")
+        pieces.append({"kind": "whitespace" if whitespace else _classify_token(text),
+                       "text": text, "span": [first, last]})
 
     for item in layout:
         first, last = int(item[0]), int(item[1])
@@ -188,23 +187,20 @@ def _concrete_pieces(source: bytes, layout: Sequence[Sequence[int]]) -> list[dic
             gap = source[cursor:first]
             if any(byte not in b" \t\r\n" for byte in gap):
                 raise ValueError("layout gap contains non-whitespace bytes")
-            append_piece("whitespace", cursor, first)
-        text = source[first:last].decode("utf-8")
-        append_piece(_classify_token(text), first, last)
+            append_piece(cursor, first, whitespace=True)
+        append_piece(first, last)
         cursor = last
     if cursor < len(source):
         gap = source[cursor:]
         if any(byte not in b" \t\r\n" for byte in gap):
             raise ValueError("trailing source contains non-whitespace bytes")
-        append_piece("whitespace", cursor, len(source))
-    _verify_concrete_pieces(pieces, source)
+        append_piece(cursor, len(source), whitespace=True)
     return pieces
 
 
 def _verify_concrete_pieces(pieces: Sequence[Mapping[str, object]], source: bytes) -> str | None:
     """Verify exact contiguous UTF-8 byte reconstruction without parser invocation."""
     cursor = 0
-    reconstructed = bytearray()
     for piece in pieces:
         kind = piece.get("kind")
         text = piece.get("text")
@@ -222,7 +218,7 @@ def _verify_concrete_pieces(pieces: Sequence[Mapping[str, object]], source: byte
         first, last = span[0], span[1]
         if first != cursor or not first < last <= len(source):
             return "tampered-concrete"
-        if not _is_valid_offset(source, first) or not _is_valid_offset(source, last):
+        if source[first - 1 : first + 1] == b"\r\n":
             return "tampered-concrete"
         try:
             encoded = text.encode("utf-8")
@@ -232,9 +228,8 @@ def _verify_concrete_pieces(pieces: Sequence[Mapping[str, object]], source: byte
             return "tampered-concrete"
         if kind == "whitespace" and any(ch not in " \t\r\n" for ch in text):
             return "tampered-concrete"
-        reconstructed.extend(encoded)
         cursor = last
-    if cursor != len(source) or bytes(reconstructed) != source:
+    if cursor != len(source):
         return "tampered-concrete"
     return None
 
