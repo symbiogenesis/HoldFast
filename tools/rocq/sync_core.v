@@ -243,6 +243,7 @@ Inductive Val : Type :=
 | VUnit
 | VNat (n : nat)
 | VBool (b : bool)
+| VReturnedView (lid : loan_id) (parent : loc_id)
 | VProof (tag : nat)
 | VLam (x : var_id) (p : Phase) (u : Usage) (arg_ty : Ty) (body : Val).
 
@@ -327,6 +328,7 @@ Fixpoint subst_val (x : var_id) (rep : Val) (v : Val) : Val :=
   | VUnit => VUnit
   | VNat n => VNat n
   | VBool b => VBool b
+  | VReturnedView lid parent => VReturnedView lid parent
   | VProof tag => VProof tag
   | VLam y p u ty body =>
       if Nat.eqb y x
@@ -785,6 +787,7 @@ Inductive Cmd : Type :=
 | CReturnLoan (lid : loan_id)
 | CWrite (l : loc_id) (v : Val)
 | CRead (l : loc_id)
+| CReadView (view : Val)
 | CAcquireLoan (ln : LoanEntry)
 | CCloseLoan (lid : loan_id)
 | CCall (op : op_id) (req_auth : AuthKind)
@@ -856,6 +859,19 @@ Fixpoint close_single_loan (lid : loan_id) (loans : list LoanEntry) : option (Lo
            end
   end.
 
+Definition returned_view_parent (view : Val) (d : Delta) : option loc_id :=
+  match view with
+  | VReturnedView lid parent =>
+      match close_single_loan lid (d_loans d) with
+      | Some (ln, _) =>
+          if Nat.eqb (ln_parent ln) parent && ln_shared ln && negb (ln_local ln) &&
+             existsb (Nat.eqb (ln_duty ln)) (d_duties d)
+          then Some parent else None
+      | None => None
+      end
+  | _ => None
+  end.
+
 Definition close_loan_in_delta (lid : loan_id) (d : Delta) : option Delta :=
   match close_single_loan lid (d_loans d) with
   | None => None
@@ -921,6 +937,7 @@ Theorem transferred_loan_caller_close : forall lid input p returned,
     lookup_owner (d_owners returned) p = Some OwnerSuspended /\
     close_loan_in_delta lid returned = Some caller /\
     close_loan_in_delta lid caller = None /\
+    close_single_loan lid (d_loans caller) = None /\
     d_init caller = d_init returned /\
     lookup_owner (d_owners caller) p =
       Some (if has_active_loan_for p (d_loans caller) then OwnerSuspended else OwnerOwned).
@@ -951,6 +968,7 @@ Proof.
   - apply lookup_set_owner_eq.
   - rewrite Nat.eqb_refl. reflexivity.
   - unfold close_loan_in_delta; cbn. rewrite Hfresh. reflexivity.
+  - exact Hfresh.
   - unfold has_active_loan_for. destruct (existsb _ (d_loans clean)); apply lookup_set_owner_eq.
 Qed.
 
@@ -979,7 +997,7 @@ Fixpoint eval_cmd (sig : Sigma) (st : Store) (d : Delta) (c : Cmd)
       end
   | CReturnLoan lid =>
       match transfer_shared_loan lid d with
-      | Some (_, d') => Some (VUnit, ExitReturnedLoan, st, d', eff_empty)
+      | Some (p, d') => Some (VReturnedView lid p, ExitReturnedLoan, st, d', eff_empty)
       | None => None
       end
   | CWrite l v =>
@@ -994,6 +1012,15 @@ Fixpoint eval_cmd (sig : Sigma) (st : Store) (d : Delta) (c : Cmd)
       match owner_can_read l d, lookup_init (d_init d) l, store_get l st with
       | true, Some Init, Some n => Some (VNat n, ExitNormal, st, d, eff_read l)
       | _, _, _ => None
+      end
+  | CReadView view =>
+      match returned_view_parent view d with
+      | Some p =>
+          match lookup_init (d_init d) p, store_get p st with
+          | Some Init, Some n => Some (VNat n, ExitNormal, st, d, eff_read p)
+          | _, _ => None
+          end
+      | None => None
       end
   | CAcquireLoan ln =>
       if can_acquire ln d then Some (VUnit, ExitNormal, st, add_loan_entry ln d, eff_empty) else None
@@ -1053,7 +1080,7 @@ Theorem transferred_loan_caller_write : forall lid input p returned sig st n,
 Proof.
   intros lid input p returned sig st n Htransfer.
   destruct (transferred_loan_caller_close _ _ _ _ Htransfer)
-    as [token [caller [_ [_ [_ [_ [Hsuspended [Hclose [_ [_ Howner]]]]]]]]]].
+    as [token [caller [_ [_ [_ [_ [Hsuspended [Hclose [_ [_ [_ Howner]]]]]]]]]]].
   exists caller. repeat split.
   - cbn [eval_cmd]. rewrite Hsuspended. reflexivity.
   - cbn [eval_cmd]. rewrite Hclose. reflexivity.
@@ -1104,6 +1131,12 @@ Inductive CmdJudg : Sigma -> Gamma -> Delta -> Cmd -> Ty -> ExitPred -> EffectFo
     lookup_init (d_init d) l = Some Init ->
     Q ExitNormal d ->
     CmdJudg sig gam d (CRead l) TyNat Q (eff_read l)
+| CJ_ReadView : forall sig gam d view p (Q : ExitPred),
+    CanDischarge AuthMemoryLoan (gam_auths gam) ->
+    returned_view_parent view d = Some p ->
+    lookup_init (d_init d) p = Some Init ->
+    Q ExitNormal d ->
+    CmdJudg sig gam d (CReadView view) TyNat Q (eff_read p)
 | CJ_AcquireLoan : forall sig gam d ln (Q : ExitPred),
     can_acquire ln d = true ->
     Q ExitNormal (add_loan_entry ln d) ->
@@ -1138,6 +1171,32 @@ Inductive CmdJudg : Sigma -> Gamma -> Delta -> Cmd -> Ty -> ExitPred -> EffectFo
 (* ================================================================= *)
 (* 9. Core Soundness Theorems (Remaining Zero-Axiom Theorems)        *)
 (* ================================================================= *)
+
+Theorem transferred_view_caller_read : forall lid input p returned sig st n,
+  transfer_shared_loan lid input = Some (p, returned) ->
+  lookup_init (d_init returned) p = Some Init -> store_get p st = Some n ->
+  let view := VReturnedView lid p in
+  eval_cmd sig st input (CReturnLoan lid) = Some (view, ExitReturnedLoan, st, returned, eff_empty) /\
+  eval_cmd sig st returned (CReadView view) = Some (VNat n, ExitNormal, st, returned, eff_read p) /\
+  (forall gam, CanDischarge AuthMemoryLoan (gam_auths gam) ->
+     CmdJudg sig gam returned (CReadView view) TyNat
+       (fun ex after => ex = ExitNormal /\ after = returned) (eff_read p)) /\
+  exists caller, close_loan_in_delta lid returned = Some caller /\
+                 eval_cmd sig st caller (CReadView view) = None.
+Proof.
+  intros lid input p returned sig st n Htransfer Hinit Hbyte view.
+  destruct (transferred_loan_caller_close _ _ _ _ Htransfer)
+    as [token [caller [_ [Hloan [Hduty [_ [_ [Hclose [_ [Hgone _]]]]]]]]]].
+  assert (Hparent : returned_view_parent view returned = Some p).
+  { unfold view, returned_view_parent. rewrite Hloan, Hduty. cbn.
+    rewrite Nat.eqb_refl. cbn. rewrite !Nat.eqb_refl. reflexivity. }
+  split; [cbn [eval_cmd]; rewrite Htransfer; reflexivity |].
+  split; [cbn [eval_cmd]; rewrite Hparent, Hinit, Hbyte; reflexivity |].
+  split.
+  - intros gam Hauth. apply CJ_ReadView; auto.
+  - exists caller. split; [exact Hclose |].
+    unfold view. cbn [eval_cmd returned_view_parent]. rewrite Hgone. reflexivity.
+Qed.
 
 Lemma eval_erased_sequence : forall sig st d first rest,
   eval_cmd sig st d (erased_sequence first rest) = eval_cmd sig st d (CSeq first rest).
@@ -1278,6 +1337,8 @@ Proof.
   - rewrite H1 in Heval. inversion Heval; subst. split; [exact H2 | apply eff_sub_refl].
   - rewrite H0, H1 in Heval. destruct (store_get l st); [| discriminate].
     inversion Heval; subst. split; [exact H2 | apply eff_sub_refl].
+  - rewrite H0, H1 in Heval. destruct (store_get p st); [| discriminate].
+    inversion Heval; subst. split; [exact H2 | apply eff_sub_refl].
   - rewrite H in Heval. inversion Heval; subst. split; [exact H0 | apply eff_sub_refl].
   - rewrite H in Heval. inversion Heval; subst. split; [exact H0 | apply eff_sub_refl].
   - rewrite H in Heval. inversion Heval; subst. split; [exact H2 | apply eff_sub_refl].
@@ -1385,7 +1446,7 @@ Definition observes (outcome : Outcome) (sig : Sigma) (st : Store) (d : Delta) (
       let '(value, exit_kind, result_slot, dst_owner, loans) :=
         match error_code outcome with
         | Some code => (VNat code, ExitResultErr, code, OwnerOwned, [])
-        | None => (VUnit, ExitReturnedLoan, 1, OwnerSuspended, [mkLoan 2 1 true false true 20])
+        | None => (VReturnedView 2 1, ExitReturnedLoan, 1, OwnerSuspended, [mkLoan 2 1 true false true 20])
         end in
       packet_read_only sig st d /\ res = value /\ ex = exit_kind /\
       store_get 1 st' = Some dst_byte /\ store_get 2 st' = Some 86 /\
@@ -1398,11 +1459,13 @@ Definition observes (outcome : Outcome) (sig : Sigma) (st : Store) (d : Delta) (
           d_duties d' = [20] /\
           (forall n, eval_cmd sig st' d' (CWrite 1 (VNat n)) = None) /\
           eval_cmd sig st' d' (CRead 1) = Some (VNat 86, ExitNormal, st', d', eff_read 1) /\
+          eval_cmd sig st' d' (CReadView res) = Some (VNat 86, ExitNormal, st', d', eff_read 1) /\
           match eval_cmd sig st' d' (CCloseLoan 2) with
           | Some (VUnit, ExitNormal, st_after, caller, _) =>
               st_after = st' /\ d_duties caller = [] /\ d_loans caller = [] /\
               lookup_owner (d_owners caller) 1 = Some OwnerOwned /\
               eval_cmd sig st_after caller (CCloseLoan 2) = None /\
+              eval_cmd sig st_after caller (CReadView res) = None /\
               caller_reuses_dst sig st_after caller result_slot
           | _ => False
           end

@@ -739,7 +739,9 @@ class CoreSoundnessChecker:
         units: list[tuple[str, bytes]] = [("sync_core.v", sync_core_bytes)]
         unit_names = ["sync_core"]
         program_units: dict[str, tuple[str, str]] = {}
-        theorem_refs = ["SyncCore.transferred_loan_caller_write"] if packet_outcomes is not None else []
+        theorem_refs = [] if packet_outcomes is None else [
+            "SyncCore.transferred_loan_caller_write", "SyncCore.transferred_view_caller_read",
+        ]
 
         for idx, verdict in enumerate(accepted_verdicts, start=1):
             solver_ledger.check_kernel_profile(verdict.emitted_gallina)
