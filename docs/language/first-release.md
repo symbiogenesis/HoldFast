@@ -394,6 +394,54 @@ keeps client and dependency sources fixed and elaborates both revisions, includi
 exhaustiveness and proof obligations exercised by those clients. Release
 qualification also requires its kernel, ABI and target-specific evidence.
 
+## Public standard library
+
+The first systems release must ship the following operations and their public
+laws in versioned packages. A caller must be able to use them with explicit
+imports, caller-supplied storage and the synchronous release profile. The
+[hosted profile](application-profile.md#shared-language-and-hosted-libraries)
+defines the corresponding services that require an allocator or a host.
+
+| Family | Minimum public operations and guarantees |
+| --- | --- |
+| Values and ranges | Transform the value in `Some` or `Ok`, passing `None` or the original error through unchanged. Supply half-open index ranges, containment, intersection and length. Empty ranges have length zero. Provide minimum, maximum and comparison under a declared total order. |
+| Numbers, bytes and text | Supply the [checked arithmetic and conversions](#primitive-semantics), fixed-width reads and writes in both byte orders, UTF-8 validation, scalar-boundary slicing and [bounded formatting](#bytes-and-text). A short destination for a fixed-width write retains its bytes. |
+| Sequences | Borrow a span, take a checked subspan, split at a valid index, iterate, find the first match, and test whether any or all elements match. Visit elements in order and stop at the first decisive result. On empty input, find returns absence, any returns false and all returns true. [Sequence models and iteration](#sequence-models-and-iteration) |
+| Bounded collections | Provide a vector with indexed access, append and pop, a ring FIFO with enqueue, front and dequeue, a map with lookup, insert-or-replace and removal, and a set with membership, insertion and removal. Specify each through its logical sequence, bindings or members. |
+| Ordering and search | Sort a mutable span in place and binary-search a sorted read-only span using the same pure comparison. Publish the order, permutation, membership and index laws described below. |
+
+Collection capacity counts entries. Popping an empty vector or dequeuing an
+empty FIFO returns absence. Wrapping the FIFO's indices preserves arrival
+order. A map and set use their declared key equality for every operation.
+Replacing an existing binding returns its old value, and inserting an existing
+set member succeeds with membership unchanged, even at full capacity.
+Inserting a new entry into a full collection reports exhaustion and preserves
+its contents. Each exit accounts for moved arguments, displaced values and
+the caller's backing. A borrowed element stays tied to its owner. An operation
+that could move or invalidate it requires the conflicting loan to have ended.
+[Ownership libraries](#ownership-libraries) · [Relocation laws](#relocation-and-storage-reuse)
+
+Sorting preserves every complete element and its multiplicity, including
+payloads and their relative order among equal keys. On a span sorted by the
+selected comparison, lower bound returns a cut between zero and the length,
+inclusive. Keys before the cut compare strictly less than the query and keys
+from the cut onward compare greater than or equal to it. Binary search returns
+the cut if it points to an equal key, and absence otherwise. This gives the
+first equal index for duplicates and proves that every key compares unequal
+on a miss. An empty span has cut zero. Publish worst-case comparison counts
+and scratch bounds for sorting and searching. Both searches use logarithmically
+many comparisons and constant auxiliary storage. Specify collection costs in
+terms of live entries, capacity and element operations.
+
+Ship importable lemmas for range bounds, slice length and indexing, traversal
+prefixes, membership after insertion or removal, sortedness and permutation.
+An independently authored package must be able to sort records, look up a
+duplicate key and establish absence after a miss using only the exported
+contracts and lemmas. Replay that caller after a private representation
+change. Weakening the search contract to an arbitrary equal key must leave
+the first-index claim unproved.
+[Caller proof qualification](../assurance/workflow-contract.md#what-a-caller-can-prove-from-the-public-contract)
+
 ## Ownership libraries
 
 The first clients use proved buffers, spans, bounded iterators, initialized
