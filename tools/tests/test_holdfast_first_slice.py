@@ -540,7 +540,17 @@ def _clight_lowering_and_purecap_assembly() -> None:
            and "Q35p semantic binding qualification" in machine
            and "Q35b whole-term replay and exact assumption closure on qualified support remain open" in machine,
            "foundation inventory omitted the completed replay or remaining machine qualification")
+    for key, fragments in (
+        ("Q39", ("Q39-i qualified", "Q39-ii still requires", "Host CI", "cold Guest CI")),
+        ("Q43", ("unchanged complete-tier compiler reuse locally", "Q43-ii still requires", "Host CI", "cold Guest CI")),
+        ("M7.1", ("installed packet validator image", "import sentry", "IDL layout", "caller authority derivation",
+                  "raw-entry exclusion", "exact-image admission")),
+    ):
+        ensure(all(fragment in blocking.get(key, "") for fragment in fragments),
+               f"foundation inventory omitted pending {key} qualification")
     pending = cast("list[str]", inv["unrun_or_pending_checks"])
+    ensure(any("Q39-ii" in check and "Q43-ii" in check and "cold Guest CI" in check for check in pending),
+           "foundation inventory omitted the pending hosted compiler and reuse checks")
     ensure(any("rv64d.v" in check and "qualified production support" in check for check in pending),
            "foundation inventory omitted the canonical machine replay on qualified support")
 

@@ -207,6 +207,15 @@ def _manifest_generation_and_roundtrip() -> None:
                 f"missing required external blocker {blocker!r}",
             )
 
+        packet_blockers = cast("dict[str, str]", first_slice.build_foundation_inventory()["blocking_dependencies"])
+        ensure("Q43" in verifiedos_handoff.REQUIRED_EXTERNAL_BLOCKERS, "handoff does not require Q43")
+        for item in ("Q39", "Q43"):
+            ensure(blockers[item] == packet_blockers[item], f"handoff lost the packet's {item} prerequisite")
+        ensure(blockers["M7.1"].startswith(packet_blockers["M7.1"])
+               and "standalone copy-service product" in blockers["M7.1"]
+               and "installed per-class storage peaks" in blockers["M7.1"],
+               "handoff lost an installed packet or copy-service prerequisite")
+
         verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path)
         ensure(verified["status"] == "matched", f"expected matched status, got {verified!r}")
         ensure(verified["manifest_sha256"] == manifest["manifest_sha256"], "verified digest mismatch")
