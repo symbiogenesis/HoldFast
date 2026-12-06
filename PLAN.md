@@ -95,7 +95,8 @@ the evidence needed to resume.
 | Core loan derivations, locked package graph | Qualify implicit `ref` receiver reservations ([Q25cd](#q25cd)). Use [checked package effect inference](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages) for release exports and internal helpers. |
 | Natural grade derivations, checked source and resource interpretations | Qualify [default graded checking](docs/language/first-release.md#default-graded-checking) through [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and the [graded client replay](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment). |
 | Checked loan derivations, concrete resource laws and frozen comparison inputs | Qualify [default borrow checking](docs/language/first-release.md#default-borrow-checking) through the [held-out comparison](#q25cc) and [loop borrowing](#q25cf). |
-| Both clients admitted and required language checks qualified | Close shared evidence coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
+| Public package interfaces and represented operations | Build the [standard library](#first-release-standard-library-and-developer-experience), publish a searchable candidate reference and run the first-hour trial from the installed candidate on Windows and Linux. |
+| Both clients admitted, required language checks and first-hour trial passed | Close shared evidence coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
 | Independent hosted application and pinned host | Freeze the application, ABI and baseline ([Q25eh](#q25eh)). Use the common language rules and qualify the hosted runtime and bindings through their own evidence endpoint. Exercise the actual application workflow and recovery once those interfaces qualify ([Q25ei](#q25ei)). |
 
 **Start** and **Check** give each item's inputs and acceptance criteria.
@@ -400,6 +401,7 @@ reason for withdrawal in its entry.
   - **Owner** `holdfast-release`
   - **Start** Use the [accepted validator](#q25ba), [independent package trial](#q25bb), qualified [receiver borrowing](#q25cd) and [package effect inference](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages), and all required [producer receipts](#q25ar). Use the selected default grading evidence from [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and [Q25by](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment), and default borrowing evidence from [Q25cc](#q25cc) and [Q25cf](#q25cf).
   - **Check** Publish the versioned language and libraries, conformance and refusal corpus, compatibility policy, installation guide, tutorial, reference, dependency notices and reproducible Windows and Linux artifacts. Verify cold installation, build and proof replay, and obtain independent release review. Name each published guarantee's endpoint. Assess feasibility, recurring developer value and adoption separately, including setup, maintenance and per-case target tradeoffs within hard limits. [Adoption protocol](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption).
+  - Include the [public library and its checked examples](#q25hm) in the candidate bundle. Require the [installed developer trial](#q25hn) to pass on those exact contents before publication.
   - Run the [packet walkthrough](docs/tooling/packet-walkthrough.md) from the release installation. Check the three published byte traces and the diagnostic for each edited program.
   - Publish the [replayable claim inventory](docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) for each locked package at its evidenced endpoint. Check coverage from the locked declarations, including exports unused by the acceptance clients.
   - The offline mathematical bundle publishes and cold-replays source claim inventories for both example packages. Apply the release coverage check to the admitted client closures when they are available. [Package claim evidence](docs/assurance/completion-log.md#q25fh-publish-and-replay-locked-release-package-claims)
@@ -414,6 +416,50 @@ reason for withdrawal in its entry.
   - **Check** Rehearse one coordinated tool and dependency upgrade, including semantic cache invalidation, compatibility and migration, security response, prover critical-bug applicability register triage against upstream Rocq advisories, rollback, and full proof and conformance replay across the upgraded prover snapshot. Record actual human effort, agent time and machine time separately.
   - Use the [evidence-aware package comparison](#q25eg) at the maintenance boundary and measure [replay under change](docs/assurance/workflow-contract.md#proof-search-and-replay-under-change), including failed searches and the first useful diagnosis.
   - `tools/toolchain/maintenance_rehearsal.py` (`holdfast-parser rehearse-maintenance`, [Maintenance rehearsal tests](tools/tests/test_holdfast_release_maintenance.py)) rehearses upstream Rocq advisory triage against `solver_ledger.verify_critical_bug_register`, `rocq_cache` invalidation on lock/source changes, `compare-package-evidence` upgrade attribution, and lock rollback in isolated temp directories; production upgrade telemetry (human/agent hours) remains open. [Partial evidence](docs/assurance/completion-log.md#q25bd-rehearse-one-supported-release-maintenance-cycle)
+
+### First-release standard library and developer experience
+
+The first systems release ships a [public standard library](docs/language/first-release.md#public-standard-library)
+for programs that use caller-supplied storage. These estimates cover the public
+APIs, their proofs and their use from another package. Reuse the representation,
+lowering and tooling work already assigned. The [hosted profile](docs/language/application-profile.md#shared-language-and-hosted-libraries)
+owns growable collections, host I/O and task management.
+
+<a id="q25hj"></a>
+
+- [ ] **Q25hj · Package common values, arithmetic, bytes and text helpers** · 64 h, range 40–88 · I
+  - **Owner** `runtime-primitives`
+  - **Start** Freeze the public imports, signatures and error cases using the [primitive laws](#q25aw) and [package interface rules](docs/language/first-release.md#modules-and-packages). Publish the half-open range and total-order laws used by collections and algorithms. Use one naming and argument-order convention across related operations.
+  - **Check** From a locked importing package, compose optional lookup with a fallible conversion, read a little-endian integer and write its big-endian encoding, slice validated UTF-8 and append formatted output to a bounded builder. Check missing values, overflow, truncated input, a split scalar and exact-fit and one-byte-short destinations. Verify the documented result, error and state of caller storage on each exit. Reuse the primitive operation receipts for each executable claim.
+
+<a id="q25hk"></a>
+
+- [ ] **Q25hk · Ship bounded collections with public model and ownership laws** · 208 h, range 128–288 · I
+  - **Owner** `runtime-ownership`
+  - **Start** Use [represented slots, spans and iteration](#q25ay), the core comparison contracts and the [standard-library catalog](docs/language/first-release.md#public-standard-library). The systems caller supplies the backing storage.
+  - **Check** Qualify a bounded vector, ring FIFO, map and set. Use their public interfaces to append and remove elements, drain a wrapped queue in order, update an existing key in a full map and reinsert a member in a full set. A new key at capacity must report exhaustion and preserve contents and ownership. Exercise empty and zero-capacity instances, a live element loan that blocks relocation, and reuse after the loan ends. Replay the public model laws, check the documented operation and storage bounds and join the [lowering receipts](#q25az).
+
+<a id="q25hl"></a>
+
+- [ ] **Q25hl · Publish reusable algorithms and proofs for bounded sequences** · 160 h, range 96–224 · I
+  - **Owner** `sequence-library`
+  - **Start** Use the [common comparison contracts](#q25hj) and [sequence and iteration model](docs/language/first-release.md#sequence-models-and-iteration). Freeze the inputs and expected results of an independent settings-table package before implementing the algorithms.
+  - **Check** Ship traversal and search helpers, an in-place sort and binary search with public lemmas for slices, order, permutation of whole elements and the lower-bound partition. Have the settings package use the partition to prove that a hit selects the first row with that key and a miss means the key is absent. Cover empty input, duplicate keys with different values, gaps and both ends. A last-equal search and a sort that detaches values from keys must each fail the corresponding check. Replay the unchanged caller against a private implementation change. Check executable behavior and advertised work and scratch-space bounds at their declared endpoints. [Caller-proof criteria](docs/assurance/workflow-contract.md#what-a-caller-can-prove-from-the-public-contract)
+
+<a id="q25hm"></a>
+
+- [ ] **Q25hm · Publish a searchable offline API and proof reference** · 64 h, range 40–88 · I
+  - **Owner** `authoring-tools`
+  - **Start** Use the candidate package exports from [common helpers](#q25hj), [collections](#q25hk) and [algorithms](#q25hl), plus [attached documentation and checked examples](docs/tooling/authoring-tools.md#documentation-comments).
+  - **Check** Index every public declaration by qualified name and module. Provide task entries for looking up a key, filling a buffer, decoding bytes and finding a proof. Show import, signature, profile, failure and mutation behavior, applicable cost bounds and links between an operation and its laws. Build the reference for the exact lock. Run its examples as importing packages with the documented success or refusal. Fail the documentation build on a missing export, stale law link or mismatched example verdict. Search and open the reference with the installed bundle offline.
+
+<a id="q25hn"></a>
+
+- [ ] **Q25hn · Qualify the first hour with the installed developer tools** · 80 h, range 48–112 · I
+  - **Owner** `holdfast-release`
+  - **Start** Assemble an unpublished candidate with the [offline reference](#q25hm), a starter package and its locked dependencies. Use the [package case runner](docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) and the qualified [editor features](docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) advertised for this task.
+  - **Check** On each supported host (Windows and Linux), give a developer familiar with C# or Rust but new to HoldFast an empty directory and the candidate. Using only the shipped guide, install it, create a package, find and import the lookup operation and its law, build, run a native test and replay a caller proof. Remove the evidence that the input is sorted, locate the failing call in the editor and CLI, repair it and rerun the selected case. Exercise a [breaking dependency change](#q25eg), restore the working lock and rebuild offline in a fresh directory. Compare the recovered test and proof results.
+  - Allow 60 minutes per developer from opening the guide through the first passing native test, proof and repair on a declared host configuration. Record setup time, time to each result, diagnostic locations, commands and requests for help. Require both hosts to pass without maintainer intervention or a source checkout. Feed any failure back to its owning milestone and rerun on the revised candidate. The [coordinated release upgrade](#q25bd) follows publication.
 
 ### Remaining HoldFast ergonomics
 
@@ -892,7 +938,8 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   time.
 - **Release scope.** One canonical CHERI-RISC-V profile/ABI, one retained
   compiler route, the packet validator and the independent copy-service
-  client. Windows and Linux host tools are in scope. Resident protocol
+  client. The [public standard library and installed developer workflow](#first-release-standard-library-and-developer-experience)
+  ship with the Windows and Linux host tools. Resident protocol
   endpoints and resident compiler rebuilding have separate scopes.
 - **Shared work.** VerifiedOS retains its machine-logic, byte-instance,
   scoped-resource, compiler, security and admission owners. The
