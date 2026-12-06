@@ -580,13 +580,19 @@ function checkSourceText(sourceText) {
   return { text: sourceText, bytes };
 }
 
-function diagnosticLspPosition(sourceText, line, column) {
-  const lines = normalizeNewlines(sourceText).split("\n");
-  const safeLine = Math.max(1, Math.min(line, lines.length));
-  const codePoints = Array.from(lines[safeLine - 1] || "");
-  const safeCol = Math.max(1, Math.min(column, codePoints.length + 1));
-  const utf16Col = codePoints.slice(0, safeCol - 1).join("").length;
-  return { line: safeLine - 1, character: utf16Col };
+function lspPositionLookup(sourceText) {
+  const lines = sourceText.split(/\r\n?|\n/).map((line) => {
+    if (!/[\u{10000}-\u{10ffff}]/u.test(line)) return { length: line.length };
+    const offsets = [0];
+    for (const point of line) offsets.push(offsets.at(-1) + point.length);
+    return { length: offsets.length - 1, offsets };
+  });
+  return (line, column) => {
+    const row = Math.max(0, Math.min(line - 1, lines.length - 1));
+    const { length, offsets } = lines[row];
+    const col = Math.max(0, Math.min(column - 1, length));
+    return { line: row, character: offsets?.[col] ?? col };
+  };
 }
 
 function endOfDocumentLspPosition(sourceText) {
@@ -1240,8 +1246,7 @@ class PureParser {
   }
 }
 
-function extractPureDocumentation(sourceText, declarationSite) {
-  const lines = normalizeNewlines(sourceText).split("\n");
+function extractPureDocumentation(lines, declarationSite) {
   const targetLineIdx = declarationSite.line - 1;
   if (targetLineIdx <= 0 || targetLineIdx >= lines.length) return null;
   const prefix = Array.from(lines[targetLineIdx]).slice(0, declarationSite.column - 1).join("");
@@ -1409,7 +1414,7 @@ function checkPureCallArguments(item, sig, facts) {
 
 class PureFacts {
   constructor(sourceText, declarationSites) {
-    this.sourceText = sourceText;
+    this.lines = sourceText.split(/\r\n?|\n/);
     this.declarationSites = declarationSites || new Map();
     this.symbols = [];
     this.occurrences = [];
@@ -1419,7 +1424,7 @@ class PureFacts {
     const id = this.symbols.length;
     const siteKey = `${name.site.line}:${name.site.column}`;
     const pubSite = this.declarationSites.get(siteKey);
-    const documentation = pubSite ? extractPureDocumentation(this.sourceText, pubSite) : null;
+    const documentation = pubSite ? extractPureDocumentation(this.lines, pubSite) : null;
     this.symbols.push({
       name: name.text,
       kind,
@@ -2550,10 +2555,11 @@ function lintPureBlock(block, findings) {
 function lintPureSource(sourceText) {
   const { parsed, declarationSites } = translatePureSource(sourceText);
   const findings = [];
+  const lines = sourceText.split(/\r\n?|\n/);
   for (const decl of parsed.declarations) {
     const siteKey = `${decl.name.site.line}:${decl.name.site.column}`;
     const pubSite = declarationSites.get(siteKey);
-    const doc = pubSite ? extractPureDocumentation(sourceText, pubSite) : null;
+    const doc = pubSite ? extractPureDocumentation(lines, pubSite) : null;
     if (!isPascalCase(decl.name.text)) {
       findings.push({
         code: "HOLDFAST100",
@@ -2626,9 +2632,10 @@ function projectPureInspection(sourceText, facts, method, position, includeDecla
   if (!facts || facts.status !== "ok") {
     return empty;
   }
+  const positionAt = lspPositionLookup(sourceText);
   const symbols = facts.symbols.map((sym) => {
-    const start = diagnosticLspPosition(sourceText, sym.line, sym.column);
-    const end = diagnosticLspPosition(sourceText, sym.line, sym.column + sym.name.length);
+    const start = positionAt(sym.line, sym.column);
+    const end = positionAt(sym.line, sym.column + sym.name.length);
     let typeHint = null;
     if (sym.kind === "variable" && sym.inferred !== false) {
       if (sym.detail === `${sym.name}: Nat`) typeHint = ": Nat";
@@ -2643,8 +2650,8 @@ function projectPureInspection(sourceText, facts, method, position, includeDecla
   });
   const occurrences = facts.occurrences.map((occ) => {
     const sym = symbols[occ.symbol];
-    const start = diagnosticLspPosition(sourceText, occ.line, occ.column);
-    const end = diagnosticLspPosition(sourceText, occ.line, occ.column + sym.name.length);
+    const start = positionAt(occ.line, occ.column);
+    const end = positionAt(occ.line, occ.column + sym.name.length);
     return {
       symbol: occ.symbol,
       start,
@@ -2887,7 +2894,7 @@ class BrowserLspSession {
       const col = err instanceof HoldFastError ? err.column : 1;
       const code = err instanceof HoldFastError ? err.kind : "internal";
       const msg = err instanceof HoldFastError ? err.message : String(err);
-      const pos = diagnosticLspPosition(this.document.text, line, col);
+      const pos = lspPositionLookup(this.document.text)(line, col);
       return {
         jsonrpc: "2.0",
         method: "textDocument/publishDiagnostics",
@@ -4650,18 +4657,15 @@ export function projectGrammarSemanticTokens(sourceText) {
   }
 
   const recordedBySite = new Map();
+  const positionAt = lspPositionLookup(sourceText);
 
   function recordToken(site, rawName, typeName, { declaration = false, readonly = false } = {}) {
     if (!site || !rawName || !tokenTypeIndices.has(typeName)) return;
     const baseName = String(rawName).split(".")[0];
     if (!baseName || baseName === "_") return;
     if (HOLDFAST_GRAMMAR_KEYWORD_SET.has(baseName)) return;
-    const start = diagnosticLspPosition(sourceText, site.line, site.column);
-    const end = diagnosticLspPosition(
-      sourceText,
-      site.line,
-      site.column + Array.from(baseName).length
-    );
+    const start = positionAt(site.line, site.column);
+    const end = positionAt(site.line, site.column + Array.from(baseName).length);
     const length = end.character - start.character;
     if (length <= 0) return;
     const key = `${start.line}:${start.character}`;

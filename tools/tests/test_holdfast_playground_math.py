@@ -1009,6 +1009,16 @@ for (const [line, sourceLine] of guardedSource.split("\n").entries()) {
     }
   }
 }
+for (const newline of ["\n", "\r", "\r\n"]) {
+  const declaration = "/*\u{1f680}\u{1f30e}*/ public Nat Read(Nat value) => value;";
+  const source = "module Columns;" + newline + declaration;
+  const tokens = mod.projectGrammarSemanticTokens(source).tokens;
+  for (const name of declaration.matchAll(/\b(Read|value)\b/g)) {
+    if (!tokens.some(token => token.line === 1 && token.character === name.index && token.length === name[0].length)) {
+      throw new Error("Grammar coloring must use UTF-16 columns after supplementary characters");
+    }
+  }
+}
 for (const header of ["", "module Partial;\n"]) {
   const source = `${header}public Nat Kept() => 42;\npublic Nat`;
   const before = mod.projectGrammarSemanticTokens(source);
