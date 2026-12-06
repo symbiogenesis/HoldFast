@@ -132,6 +132,8 @@ PACKET_SOURCE_PROOF: Final = PacketProof("packet_source_correspondence", "Packet
     "destination_suffix_is_preserved",
     "accepted_view_has_read_only_extent",
     "accepted_destination_bytes",
+    "destination_metadata_preserved",
+    "original_destination_suffix_is_preserved",
 ))
 PACKET_PROOFS: Final = (PACKET_SPAN_PROOF, PACKET_SOURCE_PROOF)
 

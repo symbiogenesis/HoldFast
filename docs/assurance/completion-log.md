@@ -2681,6 +2681,15 @@ proof bindings. The matching committed handoff passes the same verifier.
 
 #### Q25ba · Accept the synchronous component at the exact-artifact endpoint
 
+The classifier audit binds eight theorem statements. Rocq checks the elaborated
+destination's base, length, tag and two permission bits against the original
+descriptor for every input. With the entry permissions, all bytes from offset
+eight to the original end therefore survive every exit. A proof control retains
+the complete store but truncates the descriptor to eight bytes. Rocq rejects
+it at the metadata theorem.
+[Classifier proof](../../tools/rocq/packet_source_correspondence.v) ·
+[Kernel controls](../../tools/tests/test_holdfast_packet_outcome.py)
+
 The CompCert and Sail replay at `877ff7f` passes nine baseline and 25
 perturbed call observations. Rocq checks 78 exports with zero solver-trusted
 obligations, and the 19 source controls and corrupted-proof control refuse.
