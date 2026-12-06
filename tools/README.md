@@ -294,6 +294,11 @@ validator invocation statements. Their exact byte spans and bytes appear in
 `core.helper_bodies` and `core.helper_call_statements`, and the checked theorem
 appears in `rocq.helper_syntax_theorems`. The offline verifier reconstructs
 these fields.
+The complete validator body is checked against 21 ordered source fragments,
+including the braces and whitespace between them. Its bytes and span appear
+in `core.validator_body`, and the theorem in
+`rocq.validator_body_syntax_theorems`. This bounds the executable body, not
+whole-file parsing or general erasure.
 `core.runtime_projection_sha256` records the four executable syntax projection
 digests, also recorded in the generated binding. The proof-only neighbor adds
 six pure inline proof statements across all four functions. Its runtime
@@ -364,7 +369,12 @@ for replay and an empty list when Rocq was skipped. The verifier regenerates
 the authored packet projection, erasure and refusal controls, and the generated
 Rocq binding digest from the pinned validator. It returns the matched audit as
 `packet_source_core` and checks that its reported kernel verdict agrees with
-the producer replay mode. When the live audit and first-slice receipt are both
+the producer replay mode.
+For Q25bb it reconstructs the committed copy-service source and ring-law
+digests, elaborated Gallina and generated live-ID binding, both theorem
+inventories, empty assumption inventories and recorded replay mode. The
+verification result returns this bounded audit as `copy_service_source_laws`.
+It does not establish the installed copy-service image or its admission. When the live audit and first-slice receipt are both
 present, handoff creation and verification match the audit's source, syntax,
 Gallina and lowered C digests to the receipt's checked lowering provenance.
 This check also applies to portable bundles. Run `--live` for kernel replay,
@@ -424,6 +434,10 @@ logical queue. Native controls exercise a duplicate after wire-index wrap,
 then restore stale metadata in a consumed slot and check ID reuse. The
 `source_example.live_id_binding` report names the theorems, hashes the
 generated proof and ring laws, and records whether Rocq replay ran.
+The CompCert development replay checks a single compiler digest before and
+after each caller and footprint compilation. The report retains the pending
+Q39-ii and Q43-ii hosted verdicts, M7.1 installed baseline and envelopes, and
+M7.1c and Q2c admission requirements.
 [Source](../examples/copy_service.hf) · [Qualifier](toolchain/copy_service_trial.py)
 
 To replay the frozen VerifiedOS baseline in Linux or WSL, supply the local

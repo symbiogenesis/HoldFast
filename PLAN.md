@@ -10,7 +10,8 @@ existing C/Clight lowering, contained CHERI-CompCert and validated Sail simulato
 Rocq connects the validator's projected instructions to its elaborated result
 and destination on every exit. An independent classifier checks error precedence
 and the accepted view's read-only extent. The source proofs use zero solver-trusted
-obligations. The parser proof covers the bindings that feed the packet guards.
+obligations. The bounded parser proof covers the complete validator body and
+both helper bodies, including the bindings that feed the packet guards.
 Acceptance still requires correspondence for the whole source file and its
 erasure, plus deployed proofs of the packet result, descriptor validity before
 the first metadata read, and returned-view authority.
@@ -21,8 +22,8 @@ the first metadata read, and returned-view authority.
 1. **While the shared inputs qualify**, prepare the validator-specific core and
    frontend checks ([Q25as](#q25as), [Q25at](#q25at)), review the foreign entry
    contract ([Q25ap](#q25ap)), and replay the packet evidence and frozen
-   copy-service baseline. VerifiedOS's local plan at `75a4b6e9` records both
-   clients' independent replay at `faab8f0`, a matched portable handoff,
+   copy-service baseline. VerifiedOS's local plan at `94eafdee` records both
+   clients' independent replay at `6d4c8a2`, a matched portable handoff,
    protected packet package and Q35 machine inputs. This is development
    evidence, not deployment acceptance. Regenerate the handoff for the next
    committed pilot revision, obtain independent consumer review of changed
@@ -32,7 +33,7 @@ the first metadata read, and returned-view authority.
    `holdfast-parser first-slice` result to track missing producers.
    Bind the compiler-backed packet receipt and protected-entry replay to the
    committed pilot revision before handing them to VerifiedOS. [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay)
-   [VerifiedOS replay at `6e00873`](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/PLAN.md#sequencing) ·
+   [VerifiedOS replay at `6d4c8a2`](https://github.com/symbiogenesis/VerifiedOS/blob/94eafdee3f10437e54c203c619f3459961d43058/PLAN.md#sequencing) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)
@@ -220,6 +221,7 @@ reason for withdrawal in its entry.
   - Live entry audits use the attached receipt's compiler, simulator and model-profile paths even when ambient defaults differ. Conflicting explicit identities and substituted audit results refuse. [Receipt binding evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - The producer census requires each present primary and optional sibling to match the committed source closure. Staged-only, untracked and newly appearing producer inputs refuse rather than qualify. [Producer census evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - Independent VerifiedOS review must bind the new helper syntax theorem, exact body and invocation spans, and changed proof-unit digests before selecting the new packet pin. The handoff reconstructs the helper coverage and refuses omitted or substituted rows and theorem inventories. [Helper syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - The handoff reconstructs the complete validator-body span, bytes and syntax theorem. It also binds Q25bb's committed source and law digests, generated elaboration and live-ID proof, theorem inventories, and recorded replay mode. Independent consumer review of the changed inputs is due before selecting a new pin. [Receipt binding evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - VerifiedOS independently replayed HoldFast `6e00873`, binding 764 committed paths and 39 producer entries, all 25 handoff refusal controls and the three protected-entry ELFs and traces. The fixed package matches 3,248 executable bytes at three development placements. Installation still requires the measured switcher, import sentry, caller authority derivation, raw-entry exclusion and exact-image admission. The [completion log](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) records the revision-specific results and refusal controls.
 
 <a id="language-core-proposals"></a>
@@ -280,6 +282,7 @@ reason for withdrawal in its entry.
   - Rocq parses the exact authored destination scrub and four ordered header assignments and checks equality with the projected writes, resolving header values through the checked guard input offsets. The handoff binds all five statement spans and byte sequences and the theorem inventory. [Destination write evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Rocq parses all five validator return statements in source order and checks the four error constructors, the copied count and the read-only destination view against the bounded projection. The handoff binds their ordered statement spans, bytes and theorem inventory. [Return syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Rocq parses the complete checksum and payload-copy helper bodies and the two validator call statements. The proof checks seed, loop guard and read offset, copy slices and count, borrow modes and the call order against the projected operations. Remaining declarations, whole-file parser correspondence and general erasure remain open. [Helper syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - Rocq checks the complete authored validator body against 21 ordered source fragments, checking exact slices and the whitespace and braces between them. The body coverage complements the fragment parser proofs; declaration parsing, general erasure and deployed correspondence remain open. [Validator body evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
 
 <a id="q25cd"></a>
 
@@ -375,6 +378,7 @@ reason for withdrawal in its entry.
   - A retained comparison matches the standalone copy-service executable extent and all eight public ABI offsets with both fixed placements in the development images. [Extent and ABI comparison](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The local copy-service trial binds the authored live request-ID scan to membership in the represented queue. Native controls reject a live duplicate across wire-index wrap and accept reuse of a consumed ID. The trial also covers the frozen caller at `-O0` and `-O2`, four caller fault controls and five locked package-evolution cases. The retained CompCert 3.17 observation covers the adapter at `5c64d0b`. VerifiedOS `Q35*`, `Q39`, `M7.1`, and [Q25am](#q25am)–[Q25aq](#q25aq) remain open. [Local trial evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The serialized HoldFast trial adapter checks submit eligibility before reading caller bytes and transfers only the accepted payload on submit and take. The footprint control observes staging and caller buffers across success and refusal. `run_frozen_c_client` and `qualify_copy_service` now record `ccomp_sha256`, replay the standalone footprint control at `-O0`/`-O2` and VerifiedOS Q39 qualified CompCert 3.17 (`72f7895dafb...`, `19,844` client lines / `8,670` footprint lines, 5 caught fault controls), and report `revised_adapter_target_replay` while keeping external `Q35*`, `Q39`, `M7.1`, and [Q25am](#q25am)–[Q25aq](#q25aq) open. [Adapter evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
+  - The copy-service replay binds a single compiler digest across the frozen caller and adapter-footprint compilations. The report names Q43-ii and Q2c alongside the other pending hosted and installed prerequisites. [Local trial evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - **Check** Exercise imports, instances, receiver snapshots, partial initialization, exhaustion and resource-returning success and error exits. At the same endpoint, measure annotations, first useful diagnostic, checking latency, review, repair and target costs for a contract change, a preserving refactor and a representation change using explicit Rocq relations. Obtain this client's own admission receipt before acceptance. [Adoption protocol](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption).
   - Run the [public-contract trial](docs/assurance/workflow-contract.md#what-a-caller-can-prove-from-the-public-contract) on the independent client. Check what the caller loses when a required law is weakened and whether its original proof survives a private representation change. Trace [proof erasure and remaining runtime costs](docs/assurance/workflow-contract.md#cost-of-the-verified-abstraction) through the admitted image and compare with the matched baseline on success and error paths.
   - Keep a previously legal boundary input when testing a tightened provider precondition. A compatible version must cover the frozen caller domain and return its promised resources on every reachable exit. Replay both the unchanged caller and the input that distinguishes the two contracts.

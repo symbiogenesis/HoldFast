@@ -115,6 +115,8 @@ projected operations. Return syntax replay checks the ordered error
 constructors and the copied count and shared read-only destination view.
 It parses both checksum and copy helper bodies and their invocation statements
 against the projected operations, including borrow modes and call order.
+A bounded body check covers the complete validator body using the 21 ordered
+source fragments and the intervening whitespace and braces.
 The handoff reconstructs the body and statement spans, bytes, theorem inventories
 and comparison units and checks the recorded replay status. Q25ap records the
 [abstract entry bridge](../../tools/rocq/packet_entry_bridge.v) proof units,
@@ -126,6 +128,13 @@ creation checks these identities against the selected tools and any attached
 packet receipt. Offline verification checks the identities and execution modes.
 The producer entries identify whether Rocq ran. Whole-frontend correspondence
 through parsing and erasure remains due.
+Q25bb records the committed source and ring-law identities, regenerated
+elaboration and live-ID binding, both theorem inventories and empty assumption
+inventories. Verification reconstructs those subjects and checks their
+recorded replay mode without new kernel execution. The development compiler
+replay checks the same compiler digest before and after its caller and
+footprint compilations. The installed baseline, qualified target envelopes
+and independent admission remain separate requirements.
 Q25ba's live producer entry records its inventory of prerequisites and pending
 claims. The first-slice inventory and the handoff require Q39-ii and Q43-ii
 hosted verdicts, and identify M7.1's installed packet path and admission as

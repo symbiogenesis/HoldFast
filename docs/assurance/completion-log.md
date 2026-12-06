@@ -1828,6 +1828,16 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+The handoff reconstructs the complete validator body and its syntax theorem.
+The Q25bb live entry binds the committed copy-service source and laws,
+regenerated Gallina and live-ID proof digests, all 15 ring-law names and both
+live-ID theorem references, empty assumption inventories and the recorded
+replay mode. Offline verification reconstructs these subjects without
+claiming new kernel execution. At `12c1ffb`, 14 focused host cases passed;
+the native case was unavailable in that run. Independent VerifiedOS review
+of both changed evidence subjects is required before a new pin.
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 The producer census requires every present primary and optional sibling module
 to have its pinned digest in the committed source closure. Creation checks the
 census before and after live producer calls, and offline verification refuses
@@ -2947,6 +2957,14 @@ and exact-image admission remain pending.
 
 #### Q25bb · Run the independent package and developer-value trial
 
+The copy-service development replay at `df9f38d` checks one compiler digest
+before and after each caller and footprint compilation and refuses a changed
+compiler identity. It records the pending Q43-ii hosted reuse verdict and Q2c
+exact-image admission foundation alongside M7.1. Both focused host cases and
+all ten required-native WSL cases passed. No installed image or target envelope
+is accepted by these checks.
+[Copy-service controls](../../tools/tests/test_holdfast_copy_service_trial.py)
+
 At HoldFast `6e00873`, VerifiedOS reproduces the nine frozen `498127d6`
 preparation outputs and passes strict C17 syntax. The 16 development ELFs,
 normalized traces and five native-to-target exits match `483efb3`. Both
@@ -3735,6 +3753,16 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The generated `binding_parses_authored_validator_body` theorem checks the
+complete validator body against its 21 ordered, previously parsed source
+fragments. It checks exact byte slices, full interval coverage, and the
+surrounding whitespace and braces. At `754229c`, the focused source-core
+producer passed Rocq replay with no added axioms; the new body coverage case
+accepts whitespace-only changes and refuses missing braces, extra tokens,
+changed bytes, shifted spans, missing fragments and reordered fragments.
+Declaration parsing, general erasure and deployed correspondence remain due.
+[Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 The generated `binding_parses_authored_helpers` theorem parses both complete
 bounded helper bodies and their two validator call statements from source
