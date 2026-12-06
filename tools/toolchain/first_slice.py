@@ -1328,6 +1328,18 @@ def build_foundation_inventory(trusted: tuple[solver_ledger.TrustedObligation, .
                 "Mechanized Sail-to-Clight/CompCert refinement and the stock-to-contained Clight "
                 "bridge remain open."
             ),
+            "Q39": (
+                "VerifiedOS Q39-i qualified the locked purecap compiler builds and consumer replays. "
+                "Q39-ii still requires passing Host CI and cold Guest CI for the settled compiler and consumers."
+            ),
+            "Q43": (
+                "VerifiedOS Q43 demonstrates unchanged complete-tier compiler reuse locally. "
+                "Q43-ii still requires passing Host CI and cold Guest CI for the settled complete-tier reuse inputs."
+            ),
+            "M7.1": (
+                "VerifiedOS owes the authenticated installed packet validator image, composition-bound import sentry, "
+                "IDL layout and caller authority derivation, raw-entry exclusion, and exact-image admission."
+            ),
             "Q25am": (
                 "machine-logic owes the operational and resource interpretation and adequacy for the "
                 "validator on the qualified canonical Sail term."
@@ -1362,7 +1374,7 @@ def build_foundation_inventory(trusted: tuple[solver_ledger.TrustedObligation, .
             "(Q35b / Q35n / Q35o / Q35p / Q35q)",
             "Q35l byte-instance refinement proof over rv64d.v (blocked by Q35b / Q35k / Q35m)",
             "Mechanized Sail-to-Clight/CompCert refinement theorem for first_slice.c (owned by Q35d / M1.2g)",
-            "User-managed Host CI and Guest CI runs (deferred to user handoff)",
+            "User-managed Host CI and cold Guest CI runs, including Q39-ii and Q43-ii (deferred to user handoff)",
         ],
     }
     if trusted is not None:

@@ -207,6 +207,15 @@ def _manifest_generation_and_roundtrip() -> None:
                 f"missing required external blocker {blocker!r}",
             )
 
+        packet_blockers = cast("dict[str, str]", first_slice.build_foundation_inventory()["blocking_dependencies"])
+        ensure("Q43" in verifiedos_handoff.REQUIRED_EXTERNAL_BLOCKERS, "handoff does not require Q43")
+        for item in ("Q39", "Q43"):
+            ensure(blockers[item] == packet_blockers[item], f"handoff lost the packet's {item} prerequisite")
+        ensure(blockers["M7.1"].startswith(packet_blockers["M7.1"])
+               and "standalone copy-service product" in blockers["M7.1"]
+               and "installed per-class storage peaks" in blockers["M7.1"],
+               "handoff lost an installed packet or copy-service prerequisite")
+
         verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path)
         ensure(verified["status"] == "matched", f"expected matched status, got {verified!r}")
         ensure(verified["manifest_sha256"] == manifest["manifest_sha256"], "verified digest mismatch")
@@ -1091,6 +1100,15 @@ def _frontend_coverage_binding() -> None:
             start = validator.index(statement)
             destination_writes.append({"span": [start, start + len(statement)], "statement_hex": statement.hex()})
         destination_write_theorems = ["binding_parses_authored_destination_writes"]
+        returns = []
+        for statement in (
+            b"return Err(FramingShort);", b"return Err(BadMagicOrFlags);",
+            b"return Err(LengthOutOfBounds);", b"return Err(ChecksumRejected);",
+            b"return Ok(ValidatedPacket(payloadLen, in dst.Slice(4, payloadLen).ReadOnly()));",
+        ):
+            start = validator.index(statement)
+            returns.append({"span": [start, start + len(statement)], "statement_hex": statement.hex()})
+        return_theorems = ["binding_parses_authored_returns"]
         pairs = ["width_boundaries_and_range", "first_slice_contextual_literals"]
         operators = ["%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-"]
         controls = [
@@ -1132,6 +1150,7 @@ def _frontend_coverage_binding() -> None:
                 },
                 "proof_erasure_runtime_projection_identical": True,
                 "destination_write_statements": destination_writes,
+                "return_statements": returns,
                 "scrub_calls": [{"span": [7, 8], "target": "dst", "offset": 0, "length": 8, "fill": 0}],
                 "copy_program": {
                     "header_writes": [[0, 0], [1, 1], [2, 2], [3, 3]],
@@ -1183,6 +1202,7 @@ def _frontend_coverage_binding() -> None:
                         "binding_elaborated_execution", "binding_elaborated_classifier",
                     ],
                     "destination_write_syntax_theorems": destination_write_theorems,
+                    "return_syntax_theorems": return_theorems,
                     **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
                 },
             }
@@ -1246,6 +1266,7 @@ def _frontend_coverage_binding() -> None:
             length = cast("dict[str, int]", core["length_program"])
             ensure(core["destination_write_statements"] == destination_writes,
                    "handoff lost the authored destination-write statements")
+            ensure(core["return_statements"] == returns, "handoff lost the authored return statements")
             ensure(audit == {
                 "rocq_verified": True, "axioms": [], "binding_sha256": "a" * 64,
                 "unit_sha256": unit_sha256,
@@ -1255,6 +1276,7 @@ def _frontend_coverage_binding() -> None:
                     "binding_elaborated_execution", "binding_elaborated_classifier",
                 ],
                 "destination_write_syntax_theorems": destination_write_theorems,
+                "return_syntax_theorems": return_theorems,
             }, str(audit))
             for forged in (
                 {**bound, "deployed_claims_closed": 0},
@@ -1293,6 +1315,15 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "core": {**core, "destination_write_statements": [
                     {**destination_writes[0], "span": [0, 1]}, *destination_writes[1:],
                 ]}},
+                {**bound, "core": {key: value for key, value in core.items() if key != "return_statements"}},
+                {**bound, "core": {**core, "return_statements": returns[:-1]}},
+                {**bound, "core": {**core, "return_statements": [returns[1], returns[0], *returns[2:]]}},
+                {**bound, "core": {**core, "return_statements": [
+                    {**returns[0], "statement_hex": "00"}, *returns[1:],
+                ]}},
+                {**bound, "core": {**core, "return_statements": [
+                    {**returns[0], "span": [0, 1]}, *returns[1:],
+                ]}},
                 *(
                     {**bound, "core": {**core, "scrub_calls": [{**scrub, field: value}]}}
                     for field, value in (("span", [7, 9]), ("target", "pkt"), ("offset", 1), ("length", 7), ("fill", 1))
@@ -1316,6 +1347,9 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "rocq": {**audit, "binding_theorems": binding_theorems[:-1]}},
                 {**bound, "rocq": {key: value for key, value in audit.items() if key != "destination_write_syntax_theorems"}},
                 {**bound, "rocq": {**audit, "destination_write_syntax_theorems": []}},
+                {**bound, "rocq": {key: value for key, value in audit.items() if key != "return_syntax_theorems"}},
+                {**bound, "rocq": {**audit, "return_syntax_theorems": []}},
+                {**bound, "rocq": {**audit, "return_syntax_theorems": destination_write_theorems}},
                 {**bound, "rocq": {**audit, "binding_sha256": "b" * 64}},
                 {**bound, "rocq": {
                     **audit, "unit_sha256": {name: digest for name, digest in unit_sha256.items() if name != "FirstSlice.v"},

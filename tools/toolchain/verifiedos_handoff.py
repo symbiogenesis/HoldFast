@@ -106,6 +106,7 @@ REQUIRED_EXTERNAL_BLOCKERS: Final[tuple[str, ...]] = (
     "Q35c / Q35m / Q35k / Q35l",
     "Q35d / M1.2g / Q35j",
     "Q39",
+    "Q43",
     "M7.1",
     "Q25am",
     "Q25an",
@@ -522,8 +523,7 @@ def _expected_blocking_dependencies() -> dict[str, str]:
             first_slice.build_foundation_inventory()["blocking_dependencies"],
         )
     )
-    base["Q39"] = copy_service_trial.PENDING_EXTERNAL_PRODUCERS["Q39"]
-    base["M7.1"] = copy_service_trial.PENDING_EXTERNAL_PRODUCERS["M7.1"]
+    base["M7.1"] += " " + copy_service_trial.PENDING_EXTERNAL_PRODUCERS["M7.1"]
     return base
 
 
