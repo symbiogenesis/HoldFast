@@ -264,6 +264,14 @@ def _extract_authored_core_case() -> None:
     )
     bodies = cast("dict[str, dict[str, object]]", report["helper_bodies"])
     calls = cast("dict[str, dict[str, object]]", report["helper_call_statements"])
+    body = cast("dict[str, object]", report["validator_body"])
+    start, stop = cast("list[int]", body["span"])
+    raw_body = source[start:stop]
+    ensure(raw_body == bytes.fromhex(cast("str", body["body_hex"])),
+           "validator body must retain its exact source bytes")
+    ensure(raw_body.startswith(b"{") and raw_body.endswith(b"}")
+           and raw_body.count(b"return ") == 5,
+           "validator span must include the complete authored block and all five returns")
     ensure(set(bodies) == set(calls) == {"ComputePacketChecksum", "CopyPacketToDst"},
            "both helper bodies and invocation statements must be present")
     for rows, field in ((bodies, "body_hex"), (calls, "statement_hex")):
@@ -352,6 +360,8 @@ def _qualify_packet_source_core_case() -> None:
            "Rocq must audit all authored return statements")
     ensure(rocq["helper_syntax_theorems"] == ["binding_parses_authored_helpers"],
            "Rocq must audit helper bodies and borrowed call statements")
+    ensure(rocq["validator_body_syntax_theorems"] == ["binding_parses_authored_validator_body"],
+           "Rocq must audit complete coverage and source order of the validator body")
     ensure(
         rocq.get("core_theorems") == list(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS),
         f"unexpected core theorem list: {rocq.get('core_theorems')!r}",
@@ -868,6 +878,48 @@ def _helper_source_replay() -> None:
         check({**core, "helper_call_statements": {**calls, copy: shifted}}, accepted=False)
 
 
+def _validator_body_source_replay() -> None:
+    core = packet_source_core.extract_authored_packet_core(ROOT)
+    body = cast("dict[str, object]", core["validator_body"])
+    start, stop = cast("list[int]", body["span"])
+    raw = bytes.fromhex(cast("str", body["body_hex"]))
+    prelude = ("From Stdlib Require Import Strings.String Lists.List NArith.NArith.\n"
+               "Require Import packet_authored_core.\nImport ListNotations PacketAuthoredCore.\n")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(directory, [
+            ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
+            ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
+        ])
+
+        def check(candidate: dict[str, object], *, accepted: bool) -> None:
+            proof = prelude + packet_source_core._validator_body_parsing_proof(candidate)
+            result = rocq_cache.compile_cached_unit(directory, "Body.v", proof.encode())
+            ensure((result.returncode == 0) == accepted, f"unexpected validator body coverage: {result.stderr}")
+            if not accepted:
+                ensure(f'File "./Body.v", line {len(proof.splitlines())},' in result.stderr,
+                       f"changed body coverage must fail at the checked equality: {result.stderr}")
+
+        check(core, accepted=True)
+        for old, new, accepted in (
+            (b"{\n    if", b"{\n\t\t\t\tif", True),
+            (b"{\n    if", b"{;\n   if", False),
+            (b"{\n        return", b" \n        return", False),
+            (b"let magic = pkt[0];", b"let magic = pkt[1];", False),
+        ):
+            changed = raw.replace(old, new, 1)
+            ensure(changed != raw and len(changed) == len(raw), "body control must preserve all source intervals")
+            check({**core, "validator_body": {**body, "body_hex": changed.hex()}}, accepted=accepted)
+
+        check({**core, "validator_body": {**body, "span": [start + 1, stop]}}, accepted=False)
+        writes = cast("list[dict[str, object]]", core["destination_write_statements"])
+        check({**core, "destination_write_statements": [writes[0], writes[2], writes[1], *writes[3:]]},
+              accepted=False)
+        with raises(ValueError, msg="incomplete body fragments must refuse"):
+            packet_source_core._validator_body_parsing_proof({**core, "destination_write_statements": writes[:-1]})
+
+
 def _elaborated_execution_refusals() -> None:
     unit = "packet_elaborated_execution.v"
     proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
@@ -913,6 +965,8 @@ def cases() -> list[Case]:
              _return_source_replay, lane="toolchain"),
         Case("Q25at full helper body syntax, projected offsets, borrowed invocation and source order",
              _helper_source_replay, lane="toolchain"),
+        Case("Q25at validator body coverage, exact child intervals, control blocks and source order",
+             _validator_body_source_replay, lane="toolchain"),
         Case("Q25at elaborated execution refuses changed view owner, copy source and error result",
              _elaborated_execution_refusals, lane="toolchain"),
     ]

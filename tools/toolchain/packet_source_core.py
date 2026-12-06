@@ -122,6 +122,7 @@ PACKET_PREDICATE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_predicates",
 PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_destination_writes",)
 PACKET_RETURN_SYNTAX_THEOREMS: Final = ("binding_parses_authored_returns",)
 PACKET_HELPER_SYNTAX_THEOREMS: Final = ("binding_parses_authored_helpers",)
+PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS: Final = ("binding_parses_authored_validator_body",)
 
 _CANONICAL_RUNTIME_STEPS: Final[tuple[str, ...]] = (
     "StepCheckFraming",
@@ -1119,6 +1120,10 @@ def _extract_core_from_artifacts(
         if not 0 <= start < stop <= len(source_bytes) or name not in helper_call_statements:
             raise ValueError(f"missing packet helper body or call interval for {name}")
         helper_bodies[name] = {"span": [start, stop], "body_hex": source_bytes[start:stop].hex()}
+    start, stop = cast("list[int]", cast("AstNode", pavp_decl["body"])["span"])
+    if not 0 <= start < stop <= len(source_bytes):
+        raise ValueError("invalid complete validator body interval")
+    validator_body = {"span": [start, stop], "body_hex": source_bytes[start:stop].hex()}
     effects_by_fn, loan_summary = _extract_effects_and_loans(decls, checked, pipeline["return_paths"])
     guard_sites = _collect_usize_addition_sites(decls, checked, observations, lowered_c)
     module_proofs = _extract_module_proof_blocks(parsed)
@@ -1139,6 +1144,7 @@ def _extract_core_from_artifacts(
         "return_statements": return_statements,
         "helper_bodies": helper_bodies,
         "helper_call_statements": helper_call_statements,
+        "validator_body": validator_body,
         "copy_program": {"header_writes": header_writes, **copy_offsets},
         "erased_runtime_steps": [
             s["step"] for s in pipeline["steps"] if s["step"] not in {"InlineAssert", "InlineProofBlock"}
@@ -1311,6 +1317,47 @@ def _helper_parsing_proof(core_report: JsonObject) -> str:
 Proof. repeat split; reflexivity. Qed."""
 
 
+def _validator_body_parsing_proof(core_report: JsonObject) -> str:
+    """Require complete byte coverage by the already parsed executable fragments."""
+    frame, header, length, checksum = cast("list[JsonObject]", core_report["guard_headers"])
+    frame_return, header_return, length_return, checksum_return, success_return = cast(
+        "list[JsonObject]", core_report["return_statements"]
+    )
+    scrub, write_magic, write_length, write_checksum, write_flags = cast(
+        "list[JsonObject]", core_report["destination_write_statements"]
+    )
+    inputs = cast("dict[str, JsonObject]", core_report["guard_input_bindings"])
+    calls = cast("dict[str, JsonObject]", core_report["helper_call_statements"])
+
+    def term(row: JsonObject, span: str, raw: str, *, separator: str = " ") -> str:
+        start, stop = cast("list[int]", row[span])
+        byte_list = "; ".join(str(byte) for byte in bytes.fromhex(cast("str", row[raw])))
+        return separator.join((f"{start}%N", f"{stop}%N", f"[{byte_list}]"))
+
+    def guard(row: JsonObject) -> str:
+        return term(row, "header_span", "header_hex", separator=", ")
+
+    def statement(row: JsonObject) -> str:
+        return term(row, "span", "statement_hex", separator=", ")
+
+    fragments = [
+        guard(frame), statement(frame_return), statement(scrub),
+        *(term(inputs[name], "statement_span", "statement_hex", separator=", ")
+          for name in (*_EXPECTED_HEADER_VALUES, "payloadLen")),
+        guard(header), statement(header_return),
+        guard(length), statement(length_return), statement(calls["ComputePacketChecksum"]),
+        guard(checksum), statement(checksum_return),
+        *(statement(row) for row in (write_magic, write_length, write_checksum, write_flags)),
+        statement(calls["CopyPacketToDst"]), statement(success_return),
+    ]
+    body = term(cast("JsonObject", core_report["validator_body"]), "span", "body_hex")
+    parts = ";\n    ".join(f"({fragment})" for fragment in fragments)
+    return f"""Theorem binding_parses_authored_validator_body :
+  GuardSyntax.validator_body {body}
+    [{parts}] = true.
+Proof. vm_compute. reflexivity. Qed."""
+
+
 def _render_binding_rocq(core_report: JsonObject) -> str:
     steps = cast("list[JsonObject]", core_report["steps"])
     step_terms: list[str] = []
@@ -1434,6 +1481,8 @@ Definition extracted_view : AuthoredView :=
 {_return_parsing_proof(core_report)}
 
 {_helper_parsing_proof(core_report)}
+
+{_validator_body_parsing_proof(core_report)}
 
 Definition extracted_steps : list AuthoredStep := {steps_list}.
 
@@ -1661,6 +1710,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_RETURN_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_HELPER_SYNTAX_THEOREMS),
+        *(f"PacketAuthoredBinding.{name}" for name in PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS),
     ]
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
         units,
@@ -1682,6 +1732,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         "destination_write_syntax_theorems": list(PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
         "return_syntax_theorems": list(PACKET_RETURN_SYNTAX_THEOREMS),
         "helper_syntax_theorems": list(PACKET_HELPER_SYNTAX_THEOREMS),
+        "validator_body_syntax_theorems": list(PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS),
         "compile_ms": compile_ns // 1_000_000,
         "rocqchk_ms": chk_ns // 1_000_000,
     }
@@ -2124,6 +2175,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
             "destination_write_syntax_theorems": list(PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
             "return_syntax_theorems": list(PACKET_RETURN_SYNTAX_THEOREMS),
             "helper_syntax_theorems": list(PACKET_HELPER_SYNTAX_THEOREMS),
+            "validator_body_syntax_theorems": list(PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS),
         }
 
     return {
