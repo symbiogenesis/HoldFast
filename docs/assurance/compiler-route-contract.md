@@ -93,6 +93,12 @@ Q25as records the modeled packet exits, loan and phase refusals, and the
 proof-erasure check. The core replay checks shared packet authority and
 destination reuse on refusal or after closing the returned view on success.
 Its restoration law requires the last outstanding loan to close.
+On success the modeled result identifies the destination and the shared loan.
+Reading that result yields the initialized destination value and records a
+read of its parent. Immediately after close, the same read refuses even if a
+different shared loan on that parent remains active. The model scopes this
+check to the current loan state. Deployed bounds and permissions require the
+concrete machine interpretation.
 The packet core replay also proves that its original and proof-instrumented
 returned-view commands agree for every initial signature, store and duty state,
 including their result, exit and ordered effects.
@@ -126,6 +132,11 @@ A bounded body check covers the complete validator body using the 21 ordered
 source fragments and the intervening whitespace and braces.
 The declaration parser checks the ordered error cases, region-bound read-only
 result field and the three callable signatures through their declared effects.
+For each callable, the handoff checks the source bytes between the end of
+the signature and the start of the body. The proof decodes the 15 entry
+requirements across the three callables and recognizes the ten validator
+guarantees in order. A second theorem uses the validator's entry requirements
+and the framing and length checks to establish the two helpers' requirements.
 The handoff reconstructs the body and statement spans, bytes, theorem inventories
 and comparison units and checks the recorded replay status. Q25ap records the
 [abstract entry bridge](../../tools/rocq/packet_entry_bridge.v) proof units,

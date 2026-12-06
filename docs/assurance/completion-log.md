@@ -1828,6 +1828,20 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+The producer and offline verifier reconstruct the three contract intervals
+from the declaration headers and bodies. Both check the bytes against the
+committed validator and require the parsing and helper-requirement theorems.
+The controls cover missing blocks, substituted bytes and altered theorem
+inventories, including a producer and receipt that agree on an incorrect span.
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
+VerifiedOS replayed HoldFast `d52b107`. The 14 development ELFs, 34 call
+observations, normalized Sail traces and lowered compiler outputs matched
+`8cb76e0`. Its reader checked the portable handoff and the protected entry.
+The 28 retained packet replay files match the sizes and digests in the
+consumer manifest. Independent review of subsequent proof inputs remains due.
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/d73b497dba16e2c5eb57eb8d98d8188b863a9832/docs/implementation/retained-evidence/holdfast-q25ba-d52b107-20261206/manifest.json)
+
 Protected-entry verification checks the two ordered compiler processes and
 binds their arguments, working directories, exit statuses and retained log
 streams. Portable exports carry both logs. The handoff controls also exercise
@@ -2974,6 +2988,13 @@ and exact-image admission remain pending.
 
 #### Q25bb · Run the independent package and developer-value trial
 
+At `d52b107`, VerifiedOS reproduced the frozen copy-service sources, all 16
+development images and the five native-to-target exits. The 16 retained files
+match the sizes and digests in the consumer manifest. Both fixed placements
+agree on executable bytes and public ABI offsets. The authenticated installed
+configuration and its timing and storage envelopes remain due.
+[Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/d73b497dba16e2c5eb57eb8d98d8188b863a9832/docs/implementation/retained-evidence/holdfast-q25bb-pin-d52b107-20261206/manifest.json)
+
 The copy-service development replay at `df9f38d` checks one compiler digest
 before and after each caller and footprint compilation and refuses a changed
 compiler identity. It records the pending Q43-ii hosted reuse verdict and Q2c
@@ -3770,6 +3791,16 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The bounded Rocq reader decodes the validator's three entry requirements
+and the twelve requirements on its checksum and copy helpers. It recognizes
+the ten validator guarantees in order, including their pattern bindings and
+old-state references. A second theorem proves that the validator's entry
+permissions and successful framing and length checks supply both helpers'
+preconditions in the span model. General interpretation of contract clauses
+and whole-file correspondence through erasure remain open.
+[Authored core](../../tools/rocq/packet_authored_core.v) ·
+[Contract source controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 At `d062f3e`, Rocq checked `binding_parses_packet_declarations` with no
 axioms. Its five source intervals cover the error union, the returned record
@@ -6817,6 +6848,14 @@ package bundles require a producer within this Gallina profile.
 <a id="q25as-prove-the-synchronous-core-interpretation-and-composition-laws"></a>
 
 ## Q25as · Prove the synchronous core interpretation and composition laws
+
+In the synchronous core, the caller reads through the actual returned loan
+and parent. Rocq checks the value and read effect and shows that the read
+refuses in the state immediately after close. A same-parent sibling keeps
+its own read and continues to block owner writes until the last close. The
+model has no generation counter for subsequent reuse of a loan identifier.
+[Core semantics](../../tools/rocq/sync_core.v) ·
+[Caller controls](../../tools/tests/test_holdfast_core_soundness.py)
 
 At `ab48a18`, Rocq checked that a proof-only sequence before a modeled
 command erases to the same command as erasing its body alone. Evaluation of
