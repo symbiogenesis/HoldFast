@@ -193,6 +193,15 @@ def _extract_authored_core_case() -> None:
         ],
         f"unexpected header and payload copy spans: {copy_source!r}",
     )
+    destination_writes = cast("list[dict[str, object]]", report["destination_write_statements"])
+    write_spans = [scrub["span"], *(site["span"] for site in copy_sites[:4])]
+    ensure([row["span"] for row in destination_writes] == write_spans,
+           "source statement evidence must cover the scrub and all four ordered header writes")
+    ensure(
+        [bytes.fromhex(cast("str", row["statement_hex"])) for row in destination_writes]
+        == [b"dst.Fill(0, 8, 0x00);", *(statement.encode() for statement in copy_source[:4])],
+        "source statement evidence must preserve the complete authored writes",
+    )
     copy_program = report["copy_program"]
     ensure(
         copy_program == {
@@ -306,6 +315,8 @@ def _qualify_packet_source_core_case() -> None:
     ensure(rocq.get("axioms") == [], f"expected 0 axioms in PacketAuthoredBinding, got {rocq.get('axioms')!r}")
     ensure(rocq["predicate_syntax_theorems"] == ["binding_parses_authored_predicates", "binding_parses_authored_guard_inputs"],
            "Rocq must audit the authored guard headers and their input binding equalities")
+    ensure(rocq["destination_write_syntax_theorems"] == ["binding_parses_authored_destination_writes"],
+           "Rocq must audit the authored scrub and header-write equations")
     ensure(
         rocq.get("core_theorems") == list(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS),
         f"unexpected core theorem list: {rocq.get('core_theorems')!r}",
@@ -638,6 +649,66 @@ def _guard_input_source_replay() -> None:
                f"unchanged source bytes admitted a different execution offset: {result.stderr}")
 
 
+def _destination_write_source_replay() -> None:
+    core = packet_source_core.extract_authored_packet_core(ROOT)
+    rows = cast("list[dict[str, object]]", core["destination_write_statements"])
+    prelude = ("From Stdlib Require Import Strings.String Lists.List NArith.NArith.\n"
+               "Require Import packet_authored_core.\nImport ListNotations PacketAuthoredCore.\n"
+               "Definition extracted_header := canonical_header.\nDefinition extracted_length := canonical_length.\n"
+               "Definition extracted_expected_checksum_offset := 2.\n"
+               "Definition extracted_scrub := canonical_scrub.\nDefinition extracted_copy := canonical_copy.\n")
+    variants = (
+        (0, b"8", b"0x08", True),
+        (1, b"[0]", b"[ 0x00 ]", True),
+        (0, b"dst", b"pkt", False),
+        (0, b"Fill", b"Write", False),
+        (0, b"(0,", b"(1,", False),
+        (0, b"8", b"7", False),
+        (0, b"0x00", b"0x01", False),
+        (0, b";", b"; dst[0] = magic;", False),
+        (2, b"[1]", b"[2]", False),
+        (3, b"expectedChecksum", b"magic", False),
+        (4, b"=", b"+=", False),
+        (4, b";", b"", False),
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(directory, [
+            ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
+            ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
+        ])
+        for index, old, new, accepted in variants:
+            row = rows[index]
+            start, stop = cast("list[int]", row["span"])
+            raw = bytes.fromhex(cast("str", row["statement_hex"]))
+            ensure(raw.count(old) == 1, f"missing unique destination write control {old!r}")
+            replacement = {**row, "statement_hex": raw.replace(old, new).hex(),
+                           "span": [start, stop + len(new) - len(old)]}
+            candidate = {**core, "destination_write_statements": [*rows[:index], replacement, *rows[index + 1:]]}
+            proof = prelude + packet_source_core._destination_write_parsing_proof(candidate)
+            result = rocq_cache.compile_cached_unit(directory, "Writes.v", proof.encode())
+            ensure((result.returncode == 0) == accepted, f"unexpected source write verdict for {new!r}: {result.stderr}")
+            if not accepted:
+                ensure(f'File "./Writes.v", line {len(proof.splitlines())},' in result.stderr,
+                       f"changed write must fail at the parser equation: {result.stderr}")
+        controls = (
+            (prelude.replace("extracted_scrub := canonical_scrub", "extracted_scrub := mkAuthoredScrub 0 7 0"), rows),
+            (prelude.replace("extracted_copy := canonical_copy", "extracted_copy := mkAuthoredCopy [(0, 1); (1, 1); (2, 2); (3, 3)] 4 4"), rows),
+            (prelude, [rows[0], rows[2], rows[1], *rows[3:]]),
+            (prelude, [*rows[:-1], rows[-2]]),
+            (prelude, [{**rows[0], "span": [0, 1]}, *rows[1:]]),
+        )
+        for prefix, writes in controls:
+            proof = prefix + packet_source_core._destination_write_parsing_proof(
+                {**core, "destination_write_statements": writes},
+            )
+            result = rocq_cache.compile_cached_unit(directory, "Writes.v", proof.encode())
+            ensure(result.returncode != 0 and f'File "./Writes.v", line {len(proof.splitlines())},' in result.stderr,
+                   f"source write evidence admitted a changed projection or interval: {result.stderr}")
+    with raises(ValueError, msg="incomplete destination write evidence must refuse"):
+        packet_source_core._destination_write_parsing_proof({**core, "destination_write_statements": rows[:-1]})
+
+
 def _elaborated_execution_refusals() -> None:
     unit = "packet_elaborated_execution.v"
     proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
@@ -677,6 +748,8 @@ def cases() -> list[Case]:
              _predicate_source_replay, lane="toolchain"),
         Case("Q25at authored guard input bytes, binding identity, byte offsets and length widening",
              _guard_input_source_replay, lane="toolchain"),
+        Case("Q25at authored destination write bytes, scrub extent, header order and source offsets",
+             _destination_write_source_replay, lane="toolchain"),
         Case("Q25at elaborated execution refuses changed view owner, copy source and error result",
              _elaborated_execution_refusals, lane="toolchain"),
     ]

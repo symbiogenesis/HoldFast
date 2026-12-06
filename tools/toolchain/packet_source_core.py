@@ -119,6 +119,7 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
 )
 
 PACKET_PREDICATE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_predicates", "binding_parses_authored_guard_inputs")
+PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_destination_writes",)
 
 _CANONICAL_RUNTIME_STEPS: Final[tuple[str, ...]] = (
     "StepCheckFraming",
@@ -1053,6 +1054,18 @@ def _extract_core_from_artifacts(
     pavp_stmts = cast("list[object]", pavp_body["statements"])
 
     pipeline, header_writes = _extract_pipeline_and_exits(pavp_decl, runtime=checked.runtime)
+    write_sites = [*pipeline["scrub_calls"],
+                   *(site for site in pipeline["copy_sites"] if site["operation"] == "header write")]
+    if len(write_sites) != 5:
+        raise ValueError("expected one packet scrub and four header writes")
+    destination_write_statements: list[JsonObject] = []
+    previous_stop = 0
+    for site in write_sites:
+        start, stop = cast("list[int]", site["span"])
+        if not previous_stop <= start < stop <= len(source_bytes):
+            raise ValueError("packet destination write spans must be distinct, ordered and within the source")
+        destination_write_statements.append({"span": [start, stop], "statement_hex": source_bytes[start:stop].hex()})
+        previous_stop = stop
     guard_headers: list[JsonObject] = []
     guard_input_bindings: dict[str, JsonObject] = {}
     for stmt in cast("list[AstNode]", cast("AstNode", pavp_decl["body"])["statements"]):
@@ -1095,6 +1108,7 @@ def _extract_core_from_artifacts(
         **pipeline,
         "guard_headers": guard_headers,
         "guard_input_bindings": guard_input_bindings,
+        "destination_write_statements": destination_write_statements,
         "copy_program": {"header_writes": header_writes, **copy_offsets},
         "erased_runtime_steps": [
             s["step"] for s in pipeline["steps"] if s["step"] not in {"InlineAssert", "InlineProofBlock"}
@@ -1190,6 +1204,27 @@ def _guard_input_parsing_proof(core_report: JsonObject) -> str:
                          f'    = Some ("{name}"%string, {initializer})')
     return ("Theorem binding_parses_authored_guard_inputs :\n  "
             + " /\\\n  ".join(equations) + ".\nProof. repeat split; reflexivity. Qed.")
+
+
+def _destination_write_parsing_proof(core_report: JsonObject) -> str:
+    rows = cast("list[JsonObject]", core_report["destination_write_statements"])
+    if len(rows) != 5:
+        raise ValueError("expected source bytes for one packet scrub and four header writes")
+
+    def statement_term(row: JsonObject) -> str:
+        start, stop = cast("list[int]", row["span"])
+        raw = bytes.fromhex(cast("str", row["statement_hex"]))
+        byte_list = "; ".join(str(byte) for byte in raw)
+        return f"{start}%N {stop}%N [{byte_list}]"
+
+    scrub = statement_term(rows[0])
+    offsets = ("(header_magic_offset extracted_header) (length_byte_offset extracted_length) "
+               "extracted_expected_checksum_offset (header_flags_offset extracted_header)")
+    writes = ";\n    ".join(f"GuardSyntax.header_write {offsets} {statement_term(row)}" for row in rows[1:])
+    return f"""Theorem binding_parses_authored_destination_writes :
+  GuardSyntax.scrub_statement {scrub} = Some extracted_scrub /\\
+  [{writes}] = map (@Some (nat * nat)) (copy_header_writes extracted_copy).
+Proof. split; reflexivity. Qed."""
 
 
 def _render_binding_rocq(core_report: JsonObject) -> str:
@@ -1302,6 +1337,8 @@ Definition extracted_expected_checksum_offset : nat := {core_report['expected_ch
 Definition extracted_copy : AuthoredCopy :=
   mkAuthoredCopy [{'; '.join(f'({dst}, {pkt})' for dst, pkt in header_writes)}]
     {copy_program['destination_offset']} {copy_program['packet_offset']}.
+
+{_destination_write_parsing_proof(core_report)}
 
 Definition extracted_copy_sites : list (nat * nat) :=
   [{'; '.join(f'({start}, {end})' for start, end in copy_spans)}].
@@ -1533,6 +1570,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         *(f"PacketAuthoredCore.{name}" for name in PACKET_AUTHORED_CORE_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_AUTHORED_BINDING_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_PREDICATE_SYNTAX_THEOREMS),
+        *(f"PacketAuthoredBinding.{name}" for name in PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
     ]
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
         units,
@@ -1551,6 +1589,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         "core_theorems": list(PACKET_AUTHORED_CORE_THEOREMS),
         "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
         "predicate_syntax_theorems": list(PACKET_PREDICATE_SYNTAX_THEOREMS),
+        "destination_write_syntax_theorems": list(PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
         "compile_ms": compile_ns // 1_000_000,
         "rocqchk_ms": chk_ns // 1_000_000,
     }
@@ -1990,6 +2029,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
             "core_theorems": list(PACKET_AUTHORED_CORE_THEOREMS),
             "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
             "predicate_syntax_theorems": list(PACKET_PREDICATE_SYNTAX_THEOREMS),
+            "destination_write_syntax_theorems": list(PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
         }
 
     return {

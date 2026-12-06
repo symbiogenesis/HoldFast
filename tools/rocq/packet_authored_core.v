@@ -1046,6 +1046,40 @@ Definition local_binding (origin start stop limit : N) (bytes : list nat) : opti
   | _ => None
   end.
 
+Definition statement_tokens (origin limit : N) (bytes : list nat) : option (list string) :=
+  if (origin <? limit)%N && N.eqb (limit - origin) (N.of_nat (List.length bytes))
+  then Some (tokens (map ascii_of_nat bytes) [])
+  else None.
+
+Definition scrub_statement (origin limit : N) (bytes : list nat) : option AuthoredScrub :=
+  match statement_tokens origin limit bytes with
+  | Some ["dst"; "."; "Fill"; "("; offset; ","; count; ","; value; ")"; ";"] =>
+    match atom offset, atom count, atom value with
+    | Some (Literal o), Some (Literal n), Some (Literal v) => Some (mkAuthoredScrub o n v)
+    | _, _, _ => None
+    end
+  | _ => None
+  end.
+
+Definition header_write (magic raw_len checksum flags : nat)
+    (origin limit : N) (bytes : list nat) : option (nat * nat) :=
+  match statement_tokens origin limit bytes with
+  | Some ["dst"; "["; index; "]"; "="; name; ";"] =>
+    let offset :=
+      match name with
+      | "magic" => Some magic
+      | "rawLen" => Some raw_len
+      | "expectedChecksum" => Some checksum
+      | "flags" => Some flags
+      | _ => None
+      end in
+    match atom index, offset with
+    | Some (Literal i), Some source => Some (i, source)
+    | _, _ => None
+    end
+  | _ => None
+  end.
+
 End GuardSyntax.
 
 End PacketAuthoredCore.
