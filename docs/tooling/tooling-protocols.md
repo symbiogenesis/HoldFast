@@ -15,8 +15,8 @@ Qualify each adapter against its named consumer and identified producer.
 Native DWARF needs an executable producer and ABI. Native DAP additionally
 needs a qualified execution backend and matching debug information.
 
-LSP uses JSON-RPC 2.0. Qualify the selected 3.17-compatible features against the
-[published specification](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.18/specification/).
+LSP uses JSON-RPC 2.0. Qualify the advertised features against the
+[LSP 3.17 specification](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/).
 DAP defines its own requests, responses and events. Both use length-framed UTF-8
 JSON. Pin exact specifications, schemas and client/server revisions. Capability
 exchange advertises implemented optional services and grants no target authority.
@@ -35,8 +35,9 @@ separate from the Rocq editor and R-05-018a workflow.
 
 Versioned semantic snapshots serve analysis, refactoring and generation. Link
 generated definitions to the request, generator, instantiation and source inputs.
-Debug mappings add final-image sites. Incomplete editor snapshots serve
-diagnostics only and grant no splice, theorem reuse or production emission.
+Debug mappings add final-image sites. Editor recovery can diagnose incomplete
+source and suggest repairs. Splicing, theorem reuse and production emission
+require checked inputs.
 [Compiler services](../extensions/metaprogramming.md#compiler-services-and-runtime-information)
 
 Exports bind the file digest, input closure, compiler, configuration, target,
@@ -81,10 +82,12 @@ worker completion. Discard abandoned and late results.
 | Refactoring | Prepare/perform rename and code actions as source edits tied to the current document versions; reject ambiguous, capturing or stale edits |
 | Proof interaction | Inspect typed holes, local hypotheses, loans/captures, expected exits, theorem subjects and assumptions; show erased/proof information separately from runtime values |
 
-Start with lifecycle and diagnostics. Advertise providers after positive and
-refusal fixtures pass. Syntax-only increments can supply diagnostics and symbols
-and mark semantic and proof operations unsupported. Partial syntax from incomplete
-input can support navigation only.
+Advertise each provider after its success and refusal cases pass. Pure
+navigation requires a checked buffer. At a single unfinished expression, the
+server can check temporary replacements and suggest visible values of the
+required type. The original buffer keeps its diagnostic.
+[Pure navigation](lsp-prototype.md#pure-navigation-increment) ·
+[Recovery completion](lsp-prototype.md#single-expression-recovery-completion)
 
 Show resolved receiver modes/views, explicit argument modes and inferred types on
 request. Resource conflicts show both accesses and the exit obligation. Snapshot
@@ -107,8 +110,9 @@ affected closure conservatively until precise dependency analysis qualifies.
 Clear or mark diagnostics on close or dependency removal. Discard superseded replies.
 
 Convert parser half-open UTF-8 byte spans and one-based diagnostic columns to
-zero-based LSP positions in their declared units. Default to UTF-16 and use
-UTF-8 when negotiated. Test non-ASCII comments and supported strings,
+zero-based LSP positions in the advertised encoding. The current server
+always selects UTF-16, including when a client lists UTF-8. Test non-ASCII
+comments and supported strings,
 supplementary characters, LF/CRLF/bare-CR, edits before diagnostics and invalid
 ranges inside encoded characters. [Parser coordinates](parser.md#bounded-increment)
 

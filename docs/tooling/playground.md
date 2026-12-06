@@ -4,21 +4,22 @@
 
 ## Scope and launch
 
-Open the [hosted Playground](https://symbiogenesis.github.io/HoldFast/) to start
-in **Browser** mode. To use **Local compiler** mode, run
-`python tools/run.py holdfast-playground` from the repository root and open the
-printed URL. Windows sends the command to WSL. Use `python3` on Linux,
-`--port 0` to choose an available port and Ctrl+C to stop.
+Open the [hosted Playground](https://symbiogenesis.github.io/HoldFast/) for
+**Browser** mode. It runs entirely in the browser. For **Local compiler**
+mode, install the [native toolchain](../../tools/README.md#native-tooling),
+run `python tools/run.py holdfast-playground` from the repository root and
+open the printed URL. The page sends source to the authenticated loopback
+service. Windows runs the compiler in WSL. Use `python3` on Linux or in WSL.
+Add `--port 0` to choose an available port. Press Ctrl+C to stop the service.
 
 <a id="single-source-unification-and-worker-efficiency"></a>
 
-Both pages serve the same verified Monaco editor assets from their own origin.
-Source stays in the browser or goes to the authenticated loopback service.
-Before starting a local playground with Monaco, run
-`python tools/run.py holdfast-site --prepare-monaco` from the checkout. The
-preparation command authenticates the input archives and builds the editor
-module, stylesheet, font and worker into an ignored cache shared with WSL.
-The browser uses plain-text mode if the bundle is unavailable or fails to load.
+The hosted site includes Monaco. To use the same editor locally, run
+`python tools/run.py holdfast-site --prepare-monaco` before starting the
+service. It verifies the input archives and builds the editor module,
+stylesheet, font and worker into a cache shared with WSL. Both pages serve
+the assets from their own origin and fall back to a plain-text editor if the
+bundle is missing or fails to load.
 [Shared HTML](../index.html) · [Script](../app.mjs) · [Styles](../style.css) ·
 [Browser editor asset terms](../../THIRD-PARTY.md#browser-editor-assets)
 
@@ -106,16 +107,17 @@ report, including `borrow checking`, `graded types`, `dependent types` and
 
 ## Dependent mathematics increment
 
-The browser typechecks and translates its pure `Nat` and `bool` subset to
-Gallina. For broader supported mathematics, the browser evaluates expressions
-and previews the module with located, unchecked proof obligations. It can rule
-out some false assertions on closed values. Use the local compiler to check
-supported contracts, loans, natural usage grades and interface constraints,
-and to emit Gallina for Rocq replay. Use Local compiler mode for the
-[concise authoring forms](../language/surface-grammar.md#concise-syntax-refinements);
-Browser preview does not qualify their semantics. The local service checks the full buffer
-with Menhir and the mathematical elaborator, then shows the pure translation
-when available or the elaborated translation otherwise.
+**Browser** checks pure `Nat` and `bool` modules and translates them to
+Gallina. For supported mathematical examples it evaluates expressions and
+shows the locations of unchecked proof obligations. Evaluating a closed
+assertion can expose a false result.
+
+**Local compiler** parses the full buffer with Menhir and runs the mathematical
+elaborator, including its checks for contracts, loans, natural usage grades
+and interface constraints. Use this mode to check the supported concise
+authoring forms. It shows the pure translation when available and the
+elaborator's Gallina otherwise. Kernel acceptance requires replay in Rocq.
+[Concise authoring forms](../language/surface-grammar.md#concise-syntax-refinements) ·
 [Mathematical elaborator](elaboration-prototype.md) ·
 [Source and proof qualification](../formal-verification/index.md#kernel-replay)
 
@@ -126,9 +128,7 @@ from other files. The hosted application target has its own runtime contract.
 With the default example loaded, set the console result type to `Nat` and run
 `At(VCons(Square(7), VNil<Nat>()), FZero<0>())` to get `49`. The native
 worker requires exactly one synthetic typed constant initializer and refuses
-declaration injection, runtime dependencies and budget exhaustion. Kernel
-acceptance requires replay.
-[Replay command](elaboration-prototype.md#commands-and-acceptance)
+declaration injection, runtime dependencies and budget exhaustion.
 
 ## Browser behavior
 
