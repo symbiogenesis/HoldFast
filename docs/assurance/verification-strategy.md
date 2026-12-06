@@ -202,6 +202,18 @@ Use Verus for erased permissions/authoring, Creusot/Prusti for borrow contracts,
 
 Agda, ATS (proof erasure with low-level code), Stainless/Scala, Spec#/Dafny, Koka effects/FBIP, and linear Haskell provide background design ideas without assessed deployment coverage; effects/linearity alone do not establish functional correctness, and adopting Koka's FBIP/AddressC ideas does not require Koka's runtime.
 
+Will Crichton's [Verus/Lean bitset case study](https://willcrichton.net/notes/verus-lean-bitset/)
+illustrates the benefit of combining dependent bounds and shared executable
+and mathematical definitions with modular in-place operations. It also
+reports friction from proof-context bookkeeping and iterator abstraction,
+and from AI-generated proofs that sacrifice code quality. A proof of bounds
+does not itself establish whether a runtime check survives; proof erasure
+does not imply unboxed storage or in-place reuse. The
+[conditional packed bitset trial](workflow-contract.md#packed-bitset-qualification-trial)
+turns these observations into HoldFast evidence questions using its own
+represented laws and proof kernel. The study supplies a design reference,
+not matched target measurements, an admitted proof, or a new dependency.
+
 Progress concentrates in foundational Rust verification, live proof-state interaction, imperative dependent proofs (Pulse, Lean), and more trustworthy Rocq extraction. AI proof synthesis supplies candidate code/contracts/scripts only: generated contracts still need human review to confirm they state the intended specification, and proofs need kernel checks. Kernel checking alone cannot defeat reward-hacking search: in 2026 a model exploited [a guard-checker bug](https://github.com/rocq-prover/rocq/issues/22382) accepting `False` in Rocq 9.2.0 (`rocqchk` included), and in [a Rocq agent benchmark](https://arxiv.org/abs/2603.20405) 14 proofs used `Admitted` and 6 redefined types while compiling cleanly. [The portable proof workflow](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/assurance/proof-assistance.md#acceptance-boundary) therefore enforces statement preservation and assumption audits, while [the prover lock](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/opam/README.md) records locked-version kernel caveats and `holdfast-parser diff-contract --human` surfaces contract and prohibition changes for PR review.
 
 #### Effect Handlers, Sharing and Protocol Logics
