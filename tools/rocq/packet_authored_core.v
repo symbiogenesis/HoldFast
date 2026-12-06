@@ -1188,6 +1188,57 @@ Fixpoint return_statements_after (previous : N) (rows : list (N * N * list nat))
     else None
   end.
 
+(* Every fragment must occur at its claimed interval of the same body.
+   The intervening tokens account for all braces, without permitting extra
+   statements or unexamined conditional arms. *)
+Definition source_fragment := (N * N * list nat)%type.
+
+Fixpoint same_list {A : Type} (eqb : A -> A -> bool) (xs ys : list A) : bool :=
+  match xs, ys with
+  | [], [] => true
+  | x :: rest, y :: tail => eqb x y && same_list eqb rest tail
+  | _, _ => false
+  end.
+
+Definition gap_tokens (bytes : list nat) (expected : list string) : bool :=
+  same_list String.eqb (tokens (map ascii_of_nat bytes) []) expected.
+
+Fixpoint cover_fragments (cursor limit : N) (remaining : list nat)
+    (parts : list (list string * source_fragment)) : bool :=
+  match parts with
+  | [] => gap_tokens remaining ["}"]
+  | (gap, (start, stop, bytes)) :: rest =>
+    if (cursor <=? start)%N && (start <? stop)%N && (stop <=? limit)%N &&
+       N.eqb (stop - start) (N.of_nat (List.length bytes)) then
+    let prefix := N.to_nat (start - cursor) in
+    let width := N.to_nat (stop - start) in
+    let tail := skipn prefix remaining in
+    gap_tokens (firstn prefix remaining) gap &&
+    same_list Nat.eqb (firstn width tail) bytes &&
+    cover_fragments stop limit (skipn width tail) rest
+    else false
+  end.
+
+Definition validator_body (origin limit : N) (bytes : list nat)
+    (parts : list source_fragment) : bool :=
+  if (origin <? limit)%N && N.eqb (limit - origin) (N.of_nat (List.length bytes)) then
+    match parts with
+    | [frame; frame_return; scrub; magic; raw_len; expected; flags; payload_len;
+       header; header_return; length_guard; length_return; checksum_call;
+       checksum_guard; checksum_return; write_magic; write_length; write_checksum;
+       write_flags; copy_call; success_return] =>
+      cover_fragments origin limit bytes
+        [(["{"], frame); (["{"], frame_return); (["}"], scrub);
+         ([], magic); ([], raw_len); ([], expected); ([], flags); ([], payload_len);
+         ([], header); (["{"], header_return);
+         (["}"], length_guard); (["{"], length_return);
+         (["}"], checksum_call); ([], checksum_guard); (["{"], checksum_return);
+         (["}"], write_magic); ([], write_length); ([], write_checksum); ([], write_flags);
+         ([], copy_call); ([], success_return)]
+    | _ => false
+    end
+  else false.
+
 End GuardSyntax.
 
 End PacketAuthoredCore.
