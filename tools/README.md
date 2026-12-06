@@ -279,6 +279,7 @@ following source bytes against the projected operations.
 | Four error returns and the success return with its copied count and read-only view | `return_statements` | `return_syntax_theorems` |
 | Checksum and payload-copy helpers, including both calls | `helper_bodies`, `helper_call_statements` | `helper_syntax_theorems` |
 | Complete validator body, including the guard inputs, braces and whitespace between its 21 fragments | `validator_body`, `guard_input_bindings` | `validator_body_syntax_theorems` |
+| Error union, returned record and the validator and two helper signatures through their declared effects | `declaration_headers` | `declaration_syntax_theorems` |
 
 The offline verifier reconstructs the source records and proof-unit identities.
 `core.runtime_projection_sha256` identifies the executable syntax of four
@@ -353,6 +354,8 @@ the authored packet projection, erasure and refusal controls, and the generated
 Rocq binding digest from the pinned validator. It returns the matched audit as
 `packet_source_core` and checks that its reported kernel verdict agrees with
 the producer replay mode.
+For Q25as, the replayed `packet_core_erasure` unit compares the two
+returned-view commands across all initial synchronous-core states.
 For Q25bb it reconstructs the committed copy-service source and ring-law
 digests, elaborated Gallina and generated live-ID binding, both theorem
 inventories, empty assumption inventories and recorded replay mode. The
@@ -386,6 +389,11 @@ use the verified `protected_entry.report_sha256` for `report_sha256` and
 `git_revision` for `holdfast_revision`.
 [VerifiedOS Python environment](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/README.md#python-environment) ·
 [VerifiedOS reader](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/vos/holdfast_q25ba.py)
+
+Keep the protected component's preprocessing and assembly logs when moving
+the report. The bundle exporter copies both. Verification checks the ordered
+compiler invocations, their input and output paths, exit status and retained
+output streams. Export a fresh bundle for this revision.
 
 The producer's `execution_scope` names the linked guard, the branch to the
 validator or refusal, and the return for each exact ELF digest. It also lists
