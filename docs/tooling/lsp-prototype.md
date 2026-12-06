@@ -4,9 +4,12 @@
 
 ## Connect an editor
 
-`python tools/run.py holdfast-lsp` starts an LSP 3.17-compatible stdio server.
-Diagnostics and edits use checked source and resolution facts.
-[Pure Nat/bool compiler](pure-prototype.md)
+`python tools/run.py holdfast-lsp` starts an LSP 3.17-compatible stdio server
+for pure `Nat` and `bool` buffers. For mathematical source, choose one optional
+mode at startup. Use `--proof-hover` to inspect goals in a standalone unsaved
+buffer or `--package-definition WORKSPACE LOCK` to navigate a locked package.
+[Pure compiler](pure-prototype.md) · [Proof hover](#mathematical-proof-hover) ·
+[Package navigation](#locked-mathematical-package-navigation)
 
 Configure stdio with `python` (`python3` on Linux), the absolute path to
 `tools/run.py` and `holdfast-lsp`. Register `.hf` as language `holdfast` in the
@@ -26,11 +29,16 @@ vim.lsp.config['holdfast'] = {
 vim.lsp.enable('holdfast')
 ```
 
-Before connecting, prepare the locked environment with the manifest's Python
-minor version and `python tools/run.py holdfast-lsp --help`. In Neovim, `K`
-shows hover, `grr` finds references, `gO` lists symbols and
-`:lua vim.lsp.buf.definition()` jumps to a declaration. Navigation requires
-accepted pure source. Incomplete or unsupported code receives diagnostics.
+Before connecting, use the manifest's Python minor version and run
+`python tools/run.py holdfast check examples/pure.hf` from the repository root.
+This prepares the locked Python environment and exercises the checked parser
+that the editor needs. [Native tooling setup](../../tools/README.md#native-tooling) ·
+[Checked parser support](parser.md#rocq-support-prerequisite)
+
+In Neovim, `K` shows hover, `grr` finds references, `gO` lists symbols and
+`:lua vim.lsp.buf.definition()` jumps to a declaration. The default server
+navigates accepted pure source and reports diagnostics on incomplete or
+unsupported code.
 Clients can also request inferred local types, semantic tokens with delta updates,
 explicit formatting edits, callable or value completion and signature help.
 Selected unfinished expressions get bounded value proposals.
