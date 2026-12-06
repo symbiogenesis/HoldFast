@@ -137,6 +137,7 @@ class CoreVerdict:
     remaining_duties: tuple[int, ...]
     emitted_gallina: str
     errors: tuple[str, ...]
+    result_type: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -686,6 +687,7 @@ class CoreSoundnessChecker:
             remaining_duties=tuple(duties),
             emitted_gallina=gallina,
             errors=(),
+            result_type=compiled_units[-1][5] if compiled_units else "SyncCore.TyUnit",
         )
 
     def check_proof_erasure_equivalence(
@@ -711,6 +713,7 @@ class CoreSoundnessChecker:
             return (False, "erased runtime programs differ")
         same_runtime = (
             verdict_a.exit_kind == verdict_b.exit_kind
+            and verdict_a.result_type == verdict_b.result_type
             and verdict_a.error_code == verdict_b.error_code
             and verdict_a.final_store == verdict_b.final_store
             and verdict_a.final_init == verdict_b.final_init
@@ -724,6 +727,7 @@ class CoreSoundnessChecker:
 
     def verify_in_rocq(
         self, verdicts: Sequence[CoreVerdict], *, packet_outcomes: Mapping[str, str] | None = None,
+        packet_erasure_pair: tuple[str, str] | None = None,
     ) -> tuple[str, ...]:
         """Compile emitted Gallina modules with sync_core.v and audit via Print Assumptions + rocqchk."""
         accepted_verdicts = [v for v in verdicts if v.accepted]
@@ -734,6 +738,7 @@ class CoreSoundnessChecker:
         sync_core_bytes = (rocq_dir / "sync_core.v").read_bytes()
         units: list[tuple[str, bytes]] = [("sync_core.v", sync_core_bytes)]
         unit_names = ["sync_core"]
+        program_units: dict[str, tuple[str, str]] = {}
         theorem_refs = ["SyncCore.transferred_loan_caller_write"] if packet_outcomes is not None else []
 
         for idx, verdict in enumerate(accepted_verdicts, start=1):
@@ -743,6 +748,7 @@ class CoreSoundnessChecker:
             unit_stem = f"sync_core_prog_{idx}"
             unit_names.append(unit_stem)
             mod_name = f"SyncCoreProg_{_sanitize_gallina_identifier(verdict.name)}"
+            program_units[verdict.name] = unit_stem, mod_name
             theorem_refs.append(f"{mod_name}.prog_sound")
             gallina = verdict.emitted_gallina
             if packet_outcomes is not None:
@@ -755,6 +761,24 @@ class CoreSoundnessChecker:
                 )
                 theorem_refs.append(f"{unit_stem}.packet_exit_observed")
             units.append((f"{unit_stem}.v", gallina.encode("utf-8")))
+
+        if packet_erasure_pair is not None:
+            if (len(program_units) != len(accepted_verdicts) or packet_erasure_pair[0] == packet_erasure_pair[1]
+                    or any(name not in program_units for name in packet_erasure_pair)):
+                raise ValueError("packet erasure requires two distinct, uniquely named accepted programs")
+            clean_unit, clean_module = program_units[packet_erasure_pair[0]]
+            annotated_unit, annotated_module = program_units[packet_erasure_pair[1]]
+            comparison = (
+                f"Require Import sync_core {clean_unit} {annotated_unit}.\n"
+                f"Module Original := {clean_unit}.{clean_module}.\n"
+                f"Module Annotated := {annotated_unit}.{annotated_module}.\n"
+                "Theorem packet_runtime_equal : forall sig st d,\n"
+                "  SyncCore.eval_cmd sig st d Original.prog_cmd = SyncCore.eval_cmd sig st d Annotated.prog_cmd.\n"
+                "Proof. intros. apply SyncCore.phase_separation_proof_erasure. reflexivity. Qed.\n"
+            )
+            units.append(("packet_core_erasure.v", comparison.encode("utf-8")))
+            unit_names.append("packet_core_erasure")
+            theorem_refs.extend(("SyncCore.proof_only_prefix_erasure", "packet_core_erasure.packet_runtime_equal"))
 
         reported_axioms, _, _ = rocq_cache.verify_gallina_units(
             units,
@@ -1290,7 +1314,10 @@ def qualify_packet_core(*, replay_rocq: bool = True) -> dict[str, object]:
         if verdict.accepted or not any(expected_refusals[case] in error for error in verdict.errors):
             raise ValueError(f"packet core control {case} missed its intended refusal: {verdict.errors}")
 
-    rocq_units = checker.verify_in_rocq(tuple(verdicts.values()), packet_outcomes=outcomes) if replay_rocq else ()
+    rocq_units = checker.verify_in_rocq(
+        tuple(verdicts.values()), packet_outcomes=outcomes,
+        packet_erasure_pair=(programs["success_returned_view"].name, programs["success_with_inline_proof"].name),
+    ) if replay_rocq else ()
     return {
         "accepted": True,
         "positive_cases": list(verdicts),

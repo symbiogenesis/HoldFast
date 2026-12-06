@@ -25,6 +25,7 @@ INDEPENDENT_CASES = True
 
 _SYNC_CORE_PROOFS = (
     "phase_separation_proof_erasure",
+    "proof_only_prefix_erasure",
     "inline_proof_isolation",
     "real_init_accepted",
     "proof_only_init_refused",
@@ -292,6 +293,10 @@ def _inline_proof_only_init_refusal() -> None:
     ensure(eq_ok, f"nested inline proof should erase: {eq_msg}")
 
     read = CoreStep(label="read_initialized_value", kind="read", loc=1)
+    read_result = replace(real_a, declared_reads=(1,), steps=(write, read))
+    eq_ok, eq_msg = checker.check_proof_erasure_equivalence(read_result, replace(read_result, steps=(write, read, proof)))
+    ensure(not eq_ok and "runtime outcome" in eq_msg, f"a terminal proof changed the returned Nat to Unit: {eq_msg}")
+
     original_verdict = checker.verify_program(original)
     for changed_branch in (replace(branch, then_steps=(write, proof, read)), replace(branch, cond=False)):
         neighbor = replace(original, steps=(changed_branch,))
@@ -533,9 +538,29 @@ def _packet_validator_sync_core_exits() -> None:
     report = qualify_packet_core()
     ensure(
         report["rocq_verified"] is True
-        and report["rocq_units"] == ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, 7))],
-        f"expected SyncCore and six validator model units, got {report}",
+        and report["rocq_units"] == ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, 7)), "packet_core_erasure"],
+        f"expected SyncCore, six validator model units, and their erasure comparison, got {report}",
     )
+
+
+def _packet_core_erasure_effect_refusal() -> None:
+    checker = CoreSoundnessChecker()
+    programs = packet_validator_core_programs()
+    original = programs["success_returned_view"]
+    annotated = programs["success_with_inline_proof"]
+    repeated_read = CoreStep(label="extra_packet_read", kind="read", loc=2)
+    changed = replace(annotated, steps=(repeated_read, *annotated.steps))
+    clean, neighbor = (checker.verify_program(program) for program in (original, changed))
+    ensure(clean.accepted and neighbor.accepted and clean.final_store == neighbor.final_store
+           and clean.actual_reads != neighbor.actual_reads, "control must change the read footprint only")
+    outcomes = {program.name: "ValidatedPacket" for program in (original, changed)}
+    checker.verify_in_rocq([clean, neighbor], packet_outcomes=outcomes)
+    try:
+        checker.verify_in_rocq([clean, neighbor], packet_erasure_pair=(clean.name, neighbor.name))
+    except RuntimeError as exc:
+        ensure("Unable to unify" in str(exc), f"changed read failed outside the erasure proof: {exc}")
+    else:
+        raise AssertionError("kernel erasure check accepted an extra packet read")
 
 
 def _packet_validator_sync_core_observation_refusals() -> None:
@@ -583,6 +608,7 @@ def cases() -> list[Case]:
         Case("packet-validator-sync-core-exits-and-negatives", _packet_validator_sync_core_exits, lane="toolchain"),
         Case("returned shared duty transfer and refusal neighbors", _returned_view_controls, lane="toolchain"),
         Case("packet model exit observation refusals", _packet_validator_sync_core_observation_refusals, lane="toolchain"),
+        Case("packet core erasure refuses an extra runtime read", _packet_core_erasure_effect_refusal, lane="toolchain"),
         Case("packet validator model observations and refusal checks", _packet_validator_sync_core_checks_without_rocq),
         Case("direct packet owner reads respect active loans", _owner_read_permissions),
         Case("inline proof-only initializer refusal and proof erasure", _inline_proof_only_init_refusal),
