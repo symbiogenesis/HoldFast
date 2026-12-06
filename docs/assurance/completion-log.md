@@ -1828,6 +1828,13 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+VerifiedOS replayed HoldFast `d52b107`. The 14 development ELFs, 34 call
+observations, normalized Sail traces and lowered compiler outputs matched
+`8cb76e0`. Its reader checked the portable handoff and the protected entry.
+The 28 retained packet replay files match the sizes and digests in the
+consumer manifest. Independent review of subsequent proof inputs remains due.
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/d73b497dba16e2c5eb57eb8d98d8188b863a9832/docs/implementation/retained-evidence/holdfast-q25ba-d52b107-20261206/manifest.json)
+
 Protected-entry verification checks the two ordered compiler processes and
 binds their arguments, working directories, exit statuses and retained log
 streams. Portable exports carry both logs. The handoff controls also exercise
@@ -2973,6 +2980,13 @@ and exact-image admission remain pending.
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
+
+At `d52b107`, VerifiedOS reproduced the frozen copy-service sources, all 16
+development images and the five native-to-target exits. The 16 retained files
+match the sizes and digests in the consumer manifest. Both fixed placements
+agree on executable bytes and public ABI offsets. The authenticated installed
+configuration and its timing and storage envelopes remain due.
+[Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/d73b497dba16e2c5eb57eb8d98d8188b863a9832/docs/implementation/retained-evidence/holdfast-q25bb-pin-d52b107-20261206/manifest.json)
 
 The copy-service development replay at `df9f38d` checks one compiler digest
 before and after each caller and footprint compilation and refuses a changed
