@@ -1,7 +1,7 @@
 # Workflow and artifact comparison
 
-Adoption criteria and conditional trials for bounded copying and private queues
-use the [release endpoint](../language/first-release.md#release-boundary).
+Adoption criteria and conditional trials for bounded copying, packed bitsets
+and private queues use the [release endpoint](../language/first-release.md#release-boundary).
 [PLAN.md](../../PLAN.md) tracks active work.
 
 <a id="commissioning-disposition"></a>
@@ -157,6 +157,95 @@ proof-only argument, stored witness or branch fails erasure.
 Report code bytes, stack, peak storage, traffic and cycles on agreed exit paths using instruments or checked bounds. Charge proof checking to
 developer effort. Apply frozen thresholds once equivalent baseline and target measurements exist.
 
+### Packed bitset qualification trial
+
+A [bitset design comparison](https://willcrichton.net/notes/verus-lean-bitset/)
+motivates a conditional held-out exercise of packed machine words, erased
+dependent bounds and in-place iteration. Use this fixture when the represented
+[scalar](../../PLAN.md#q25aw), [ownership](../../PLAN.md#q25ay) and
+[lowering](../../PLAN.md#q25az) producers support a named consumer that needs
+these operations. Freeze the contract, independent baseline, relevant evidence
+endpoint, bounds, budget and stop criteria under the
+[commissioning prerequisites](#comparison-prerequisites). This adds neither
+a release gate nor a third adoption client to the packet and copy-service
+trials. Missing support remains a named blocker for this trial, not a reason to
+expand the release.
+
+Freeze an independently reviewed extensional set model over the finite domain
+`[0, domain)`, the admitted inputs, public operations and their observations
+before adaptation. For the packed provider, prove that the represented word
+count is the ceiling of the domain divided by the fixed word width, each
+initialized word corresponds to membership of the indices it covers, and all
+padding outside the domain is zero. Prove representability
+of word counts, byte extents, indices, and allocation or storage requirements;
+do not rely on a possibly overflowing addition before ceiling division.
+Distinguish a maximum arithmetic input from a feasible storage witness.
+Use reusable machine-word and quotient/remainder lemmas with checked
+arithmetic and bit-operation semantics. In particular, do not shift by the
+word width when treating a domain that ends at a word boundary. Keep runtime
+lengths that drive computation and erase bounds evidence. The representation
+remains private to the provider.
+
+Require empty construction, membership, insertion and subset testing to agree
+with the frozen set model. Prove equivalence of wordwise and extensional
+subset tests using the padding law. Use a destination with exclusive access
+and a disjoint shared source for union over equal domains. Equal word counts do
+not imply equal domains (for example, domains 1 and 64). Prove domain
+equality separately; self-aliasing is outside this contract. In a single
+pass, union updates the destination in place to model the set union of the
+two entry values, preserves both domains, the source and the unrelated frame,
+restores every borrowed element loan, and reports a change if and only if the
+abstract destination set differs from its entry value. Prove that bitwise OR preserves
+zero padding and keep unaffected invariant conjuncts active under
+[selective lifting](../language/reference.md#contracts). Establish the
+initialized extent and padding invariant on every return. Compare the
+idiomatic paired iteration (lending each mutable destination word alongside
+its shared source word) with a matched indexed loop. Require checked
+prefix/suffix, footprint and restoration laws, using the existing
+[iteration contract](../language/first-release.md#sequence-models-and-iteration).
+Record unsupported paired iteration rather than assuming every iterator
+composes or replacing it silently with indexing.
+
+Freeze legal witnesses including empty, duplicate insertion, equal, proper
+subset, disjoint and partially overlapping sets. At 64-bit word width include
+domains 0, 1, 63, 64 and 65, with members at the final legal index and
+across word boundaries. Cover the largest arithmetic domain and
+representability boundaries symbolically, without enormous concrete
+allocations.
+Exercise malformed padding, mismatched domains, out-of-range indices,
+overflow, a shift by the word width, overlapping storage grants and
+uninitialized words as negative neighbors at the intended invariant,
+precondition or representation boundary.
+For admitted calls, independently reject a wrong change flag, a missing word
+update, a padding mutation, an unrelated write or a lost restoration. A false
+precondition must not pass the proof by removing a legal witness. Follow the
+existing [capacity-invariance gate](../language/first-release.md#qualification)
+for represented storage and proof/certificate structure rather than unrolling
+one proof per element.
+
+Audit the cost of proof and abstraction using the
+[proof review and replay rules](#proof-search-and-replay-under-change) and
+[measurement protocol](#measurement-record-and-sampling). Freeze a private
+representation change and replay the same opaque caller proof with renewed
+provider conformance and artifact evidence under the
+[retained caller protocol](#reusing-a-retained-caller-proof). Use the same
+public membership and union laws; do not require callers to know the packing.
+For an eliminated bounds check, trace its discharged proof to the actual
+operation; record surviving redundant checks and retain checks still required
+by representation or admission. Compare proof-only edits for equality of the
+erased executable and inspect actual lowering, representation layout, storage
+traffic, traversal count, allocation
+and remaining checks against the matched single-pass baseline. Require the
+packed union to introduce no auxiliary allocation, boxed elements, second
+traversal or runtime proof witnesses; report any regression. A source proof or
+host execution does not establish those costs at the
+[exact-artifact endpoint](compiler-route-contract.md#equivalent-artifact-endpoint).
+Report costs and benefits only at matched
+[evidence endpoints](#review-and-evidence-endpoints); apply the
+[cost-of-abstraction contract](#cost-of-the-verified-abstraction)
+with frozen thresholds, not a claim that Lean or Verus has matching target
+assurance.
+
 ### Representation-transfer comparison
 
 The package trial's representation-change probe begins with standard Rocq relations, explicit transport lemmas, and generalized rewriting over a client-needed pure value representation. Freeze public laws, baseline, and repeated steps before comparing automation; reprove changed instance laws, replay generic caller theorems unchanged, and track handwritten transport, generated terms, review, and repair separately. CHERI memory, ownership, and primitive laws keep their foundation owners.
@@ -295,6 +384,24 @@ Before editing, freeze enabled [checking tiers](verification-strategy.md#layered
 and solver settings. Apply the same limits, search-off replay and closed-assumption audits to candidate Versioned/Verified E-Graphs,
 the clean-room Apache-2.0 reflective Alethe/CPC checker, and the [Q25fp agentic proof-engineering loop](completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) (`pyrocq` + `rocq-mcp` continuous reasoning). Exhaustion reports the proposition, source site, local facts and limit so a lemma can discharge it. Log latency, remaining goals,
 proof diffs and fresh replay time. Hosted apps set their limits. The copying pilot uses [fixed thresholds](#accounting-and-decision-thresholds).
+
+Review generated and handwritten proofs for maintainability as well as
+discharge. Preserve the independently reviewed public contracts and intended
+executable abstraction: avoid inlining, redundant copies of operational
+definitions, flattened iteration, or additional runtime work solely to make
+search succeed. Keep the independent behavior specification distinct from
+duplicate operational code. Allow justified refactors preserving the frozen
+behavior, evidence and resource bounds; record every such rewrite and its
+justification, review effort, additional annotations, reused versus
+repeated proof facts, and proof/implementation edits under the change probes.
+Keep general lemmas at their semantic owner, with explicitly scoped automation
+and controlled unfolding; local proof facts must retain their establishing
+path and dependencies. Automatic context enrichment proves facts from
+existing authority and valid snapshots, never creates a loan or permission.
+Report goals with meaningful local hypotheses and source locations rather
+than requiring the author to reconstruct the search context. Review AI-suggested contract edits independently, and charge all agent
+attempts, discarded proofs and human review to discovery and repair. Passing
+kernel replay is necessary but does not replace this review.
 
 For the packet and independent package trial, track per-goal discharge methods, consumed defs/instances/assumptions, replayable certificates, and exact source/target/checker bindings, exercising:
 
