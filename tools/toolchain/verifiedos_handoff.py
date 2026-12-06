@@ -1550,7 +1550,8 @@ def _verify_packet_core_coverage(live_check: Mapping[str, object], *, replay_roc
     expected = core_soundness.qualify_packet_core(replay_rocq=False)
     if replay_rocq:
         count = len(cast("list[str]", expected["positive_cases"]))
-        expected["rocq_units"] = ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, count + 1))]
+        expected["rocq_units"] = ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, count + 1)),
+                                  "packet_core_erasure"]
     for field in ("positive_cases", "packet_outcomes", "negative_controls", "proof_erasure_verified", "rocq_units"):
         if type(live_check.get(field)) is not type(expected[field]) or live_check[field] != expected[field]:
             raise ValueError(f"handoff manifest Q25as live_check {field} differs from packet core coverage")
