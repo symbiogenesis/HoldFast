@@ -14,7 +14,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Generator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
@@ -1248,8 +1248,10 @@ def _collect_toplevel_imports(tree: ast.Module) -> set[str]:
     return imports
 
 
-def _toplevel_import_graph(root: Path, tracked_files: frozenset[str]) -> tuple[dict[str, str], dict[str, set[str]]]:
-    """Build ``(module_to_relpath, adjacency)`` across tracked ``tools/toolchain`` and ``tools/tests``."""
+def _toplevel_import_graph(
+    root: Path, tracked_files: frozenset[str], seeds: set[str],
+) -> tuple[dict[str, str], dict[str, set[str]]]:
+    """Read the tracked modules reachable from the test and runtime import seeds."""
     mod_to_path: dict[str, str] = {}
     for rel in sorted(tracked_files):
         if not rel.endswith(".py"):
@@ -1263,34 +1265,22 @@ def _toplevel_import_graph(root: Path, tracked_files: frozenset[str]) -> tuple[d
         mod_to_path[".".join(parts)] = rel
 
     adj: dict[str, set[str]] = {}
-    for mod, rel in mod_to_path.items():
+    pending = seeds.intersection(mod_to_path)
+    while pending:
+        mod = pending.pop()
+        imports = {mod.rpartition(".")[0]}
+        with contextlib.suppress(OSError, UnicodeDecodeError, SyntaxError):
+            tree = ast.parse((root / mod_to_path[mod]).read_text(encoding="utf-8"))
+            imports.update(_collect_toplevel_imports(tree))
         deps: set[str] = set()
-        parts = mod.split(".")
-        for i in range(1, len(parts)):
-            parent = ".".join(parts[:i])
-            if parent in mod_to_path:
-                deps.add(parent)
-        try:
-            tree = ast.parse((root / rel).read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, SyntaxError):
-            adj[mod] = deps
-            continue
-        for imp in _collect_toplevel_imports(tree):
-            if imp in mod_to_path:
-                deps.add(imp)
-                imp_parts = imp.split(".")
-                for i in range(1, len(imp_parts)):
-                    parent = ".".join(imp_parts[:i])
-                    if parent in mod_to_path:
-                        deps.add(parent)
-            else:
-                imp_parts = imp.split(".")
-                for i in range(len(imp_parts) - 1, 0, -1):
-                    prefix = ".".join(imp_parts[:i])
-                    if prefix in mod_to_path:
-                        deps.add(prefix)
-                        break
+        for imported in imports:
+            name = imported
+            while name and name not in mod_to_path:
+                name = name.rpartition(".")[0]
+            if name:
+                deps.add(name)
         adj[mod] = deps
+        pending.update(deps - adj.keys())
     return mod_to_path, adj
 
 
@@ -1570,7 +1560,9 @@ def store_many(
     if not cacheable:
         return
 
-    mod_to_path, adj = _toplevel_import_graph(ctx.root, ctx.tracked_files)
+    seeds_by_test = {name: [f"tests.{name}", *item[4].runtime_imports] for name, item in cacheable.items()}
+    all_seeds = {seed for seeds in seeds_by_test.values() for seed in seeds}
+    mod_to_path, adj = _toplevel_import_graph(ctx.root, ctx.tracked_files, all_seeds)
     expanded_python: dict[str, list[str]] = {}
     expanded_repo_files: dict[str, set[str]] = {}
     all_repo_files: set[str] = set()
@@ -1580,29 +1572,12 @@ def store_many(
     rustc_exes: set[str] = set()
 
     for name, (_, _, _, _, prov) in cacheable.items():
-        seeds = [f"tests.{name}", *prov.runtime_imports]
-        closed_mods = _closed_modules(seeds, mod_to_path, adj)
+        closed_mods = _closed_modules(seeds_by_test[name], mod_to_path, adj)
         py_files = sorted(mod_to_path[m] for m in closed_mods)
         expanded_python[name] = py_files
         parser_flag = prov.uses_parser_sources or "toolchain.parser" in closed_mods or "toolchain.parser_checked" in closed_mods
         checked_flag = prov.uses_parser_checked or "toolchain.parser_checked" in closed_mods
-        adjusted_prov = ModuleProvenance(
-            runtime_imports=prov.runtime_imports,
-            repo_files=prov.repo_files,
-            repo_dirs=prov.repo_dirs,
-            external_files=prov.external_files,
-            tool_executables=prov.tool_executables,
-            uses_rocq_lib=prov.uses_rocq_lib,
-            uses_parser_sources=parser_flag,
-            uses_parser_checked=checked_flag,
-            uses_docs_web=prov.uses_docs_web,
-            uses_editor_assets=prov.uses_editor_assets,
-            uses_rustc=prov.uses_rustc,
-            uses_git_index=prov.uses_git_index,
-            uses_repo_git_head=prov.uses_repo_git_head,
-            uncacheable_reasons=prov.uncacheable_reasons,
-            uses_rocq_sources=prov.uses_rocq_sources,
-        )
+        adjusted_prov = replace(prov, uses_parser_sources=parser_flag, uses_parser_checked=checked_flag)
         rf = set(prov.repo_files) | _expand_flag_repo_files(ctx, adjusted_prov)
         expanded_repo_files[name] = rf
         all_repo_files.update(py_files)
