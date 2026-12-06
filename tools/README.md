@@ -282,6 +282,11 @@ this inventory even when checking the binding offline.
 The generated binding also checks the framing, header, length and checksum
 guard predicates against a Rocq parse of their source bytes. The result is
 recorded in `rocq.predicate_syntax_theorems`.
+It also checks the exact scrub statement and four ordered header assignments
+against the projected destination writes. The five span and byte records
+appear in `core.destination_write_statements`; the checked theorem appears
+in `rocq.destination_write_syntax_theorems`. The offline verifier
+reconstructs both fields.
 `core.runtime_projection_sha256` records the four executable syntax projection
 digests, also recorded in the generated binding. The proof-only neighbor adds
 six pure inline proof statements across all four functions. Its runtime
@@ -294,7 +299,10 @@ The live handoff also retains the abstract guard-to-layout bridge audit under
 digests and explicit entry premises. The same live entry records the paths
 and hashes of the compiler, simulator and model profile used by the audit in
 `target_tools`. They must agree with `verifiedos_tools` and with the attached
-packet receipt. The installed caller still owes the descriptor-validity proof.
+packet receipt. If the receipt is supplied, its three target-tool paths
+select the live audit inputs even when the ambient defaults differ.
+Conflicting explicit tool identities refuse.
+The installed caller still owes the descriptor-validity proof.
 
 Use the retained `holdfast-first-slice/qualification.json` under the guest
 build directory for this checkout. Keep its associated output directory and

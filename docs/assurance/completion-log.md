@@ -1828,6 +1828,15 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+The live handoff inherits all three target-tool paths from the bound packet
+receipt, rather than using ambient simulator and profile defaults. The
+controls exercise different ambient paths, conflicting explicit identities,
+and a mismatched live audit result. Offline verification also reconstructs
+the five destination-write statements and their syntax theorem inventory;
+six omission or substitution controls refuse. The focused host handoff suite
+passes at `677bff0` (12 cases, one guest-only case skipped).
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 On 2026-12-05, VerifiedOS independently replayed HoldFast `483efb3`.
 The consumer pin identifies the packet, Q35, copy-service and fixed packet
 package manifests; their SHA-256 digests match the retained files. The packet
@@ -3663,6 +3672,20 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The generated binding's `binding_parses_authored_destination_writes` theorem
+checks the bounded Rocq parse of the exact scrub statement and four ordered
+header writes against the projected scrub and copy operations. The header
+parser resolves the four names through the previously checked input offsets.
+The report records each statement's source span and bytes. Two equivalent
+spellings replay; 14 kernel refusal controls and a missing-row generator
+control check changed statement syntax, projected values, order and extent.
+The nine focused native cases pass at `54a6501` with no skips, replaying
+29 core, 25 binding, two guard syntax and one destination syntax theorem
+without axioms. This is bounded statement correspondence, not a proof of
+whole-file parsing or general erasure.
+[Authored core](../../tools/rocq/packet_authored_core.v) ·
+[Source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 The generated packet binding connects the four validator guards to their
 source bytes. A bounded Rocq parser checks each guard header against the

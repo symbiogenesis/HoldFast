@@ -738,6 +738,11 @@ header assignments and the borrowed payload helper call. It checks both
 payload slices at offset four and a single copy of the checked length. The
 controls change a header value or operator, duplicate an assignment, vary the
 payload arguments or add a helper write while preserving the return.
+Rocq also parses the exact authored scrub statement and four ordered header
+assignments, comparing the parsed writes with the projected scrub and copy
+operations. Header values resolve through the checked guard input offsets.
+The binding retains all five statement spans and bytes. This is bounded
+statement parsing, not whole-file parser correspondence.
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with
 `pkt[4 + i]` and the accumulator return. The report records the authored

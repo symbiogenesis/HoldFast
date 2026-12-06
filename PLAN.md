@@ -55,15 +55,13 @@ the first metadata read, and returned-view authority.
    qualification. Establish contextual preservation ([Q25ap](#q25ap)), obtain
    exact-image admission ([Q25aq](#q25aq)), and bind each checked receipt to the
    exact inputs as it arrives ([Q25ar](#q25ar)). Publish the validator receipts
-   for Q25ba as soon as they pass. VerifiedOS M7.1a-ii and M7.1d-ii own the
-   authenticated installed image and capability wiring; M7.1c and Q2c own
-   admission and final-byte refinement. [Installed admission foundations](https://github.com/symbiogenesis/VerifiedOS/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/PLAN.md#production-admission-foundations)
+   for Q25ba as soon as they pass.
 
 **Broader VerifiedOS adoption: run the independent copy-service trial
 ([Q25bb](#q25bb)).** VerifiedOS M7.1d-i has the qualified standalone
 copy-service product. Before adapting the client, obtain the hosted Q39
 verdict, authenticated installed image and capability wiring (M7.1a/d-ii),
-and exact-image baseline evidence (M7.1c/e and the artifact-admission owners).
+and exact-image baseline evidence (M7.1c/e, Q2c and the artifact-admission owners).
 Freeze the target envelopes, including qualified per-case cycles and installed
 per-class storage peaks, and the benefit thresholds. Run the trial after Q25ba
 with [locked packages](docs/assurance/completion-log.md#q25ax-implement-locked-package-and-build-closure), [qualified represented libraries](#q25ay) and
@@ -71,6 +69,7 @@ with [locked packages](docs/assurance/completion-log.md#q25ax-implement-locked-p
 and decide broader adoption from matched workflow and target evidence under
 the frozen limits.
 [Copy-service admission handoff](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/contracts/production-admission.md#first-case-eligibility-and-consumer-disposition) ·
+[Installed admission foundations](https://github.com/symbiogenesis/VerifiedOS/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/PLAN.md#production-admission-foundations) ·
 [Adoption criteria](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption)
 
 VerifiedOS selects a distributable resident backend in M1.10 after M8a.
@@ -214,6 +213,7 @@ reason for withdrawal in its entry.
   - **Check** Bind each independently checked receipt to its source closure, canonical model, assumptions, tool versions and target. Replay locally and review applicable user-supplied Host CI and Guest CI verdicts. Missing receipts and skipped or canceled runs leave their guarantees pending. Publish the validator's receipts before the second-client trial. Close when every declared producer and client is covered.
   - Apply the [deployed-claim evidence](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) at both client endpoints. Substitute a host packet run for deployed evidence. The report must identify missing proofs of descriptor validity before the first metadata read, the packet result and returned-view authority.
   - Regenerate the compiler-backed packet receipt and protected-entry report at the committed pilot revision. Verify the handoff against the tracked source, proof inputs, tools, linked images and replay records. The [handoff commands](tools/README.md#verifiedos-packet-pilot-replay) describe which inputs each check needs.
+  - Live entry audits use the attached receipt's compiler, simulator and model-profile paths even when ambient defaults differ. Conflicting explicit identities and substituted audit results refuse. [Receipt binding evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - VerifiedOS independently replayed HoldFast `483efb3`, binding 761 committed paths and 39 producer entries, all 25 handoff refusal controls and the three protected-entry ELFs and traces. The fixed package matches 3,248 executable bytes at three development placements. Installation still requires the measured switcher, import sentry, caller authority derivation, raw-entry exclusion and exact-image admission. The [completion log](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) records the revision-specific results and refusal controls.
 
 <a id="language-core-proposals"></a>
@@ -271,6 +271,7 @@ reason for withdrawal in its entry.
   - The projected packet instructions and the elaborated validator agree on the full return value and destination state. The five-exit classifier consumes this equality. Parsing, general erasure and target correspondence remain open. [Composed source proof](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The packet erasure audit compares operands, arguments and control structure for the validator and its three helpers. For the neighbor with six inserted proof statements, Rocq proves equality of all four elaborated functions and all three mutable-argument post-states. Same-shape runtime edits refuse. Parser correspondence and general erasure remain open. [Erasure evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Rocq parses the four byte reads and the length conversion that feed the packet guards. Their names and offsets must agree with the validator projection. Whole-file parsing remains open. [Guard input evidence](docs/assurance/completion-log.md#q25hg-qualify-parsing-of-the-packet-guard-input-bindings)
+  - Rocq parses the exact authored destination scrub and four ordered header assignments and checks equality with the projected writes, resolving header values through the checked guard input offsets. The handoff binds all five statement spans and byte sequences and the theorem inventory. Remaining statements, helpers and whole-file parsing are open. [Destination write evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
 
 <a id="q25cd"></a>
 
