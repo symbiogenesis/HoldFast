@@ -426,7 +426,7 @@ def _compiler_logs(report: dict[str, object]) -> Iterator[tuple[str, dict[str, o
                 or process.get("cwd") != str(cwd) or process.get("log") != str(producer / log)
                 or type(process.get("returncode")) is not int or process["returncode"] != 0):
             raise ValueError(f"protected-entry {stage} compiler process subject or verdict changed")
-        yield log, process
+        yield log, cast("dict[str, object]", process)
 
 
 def _replay_case(
