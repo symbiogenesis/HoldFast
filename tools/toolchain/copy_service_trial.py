@@ -71,10 +71,14 @@ PENDING_EXTERNAL_PRODUCERS: Final[dict[str, str]] = {
         "VerifiedOS Q39-i qualified the locked purecap compiler builds and consumer replays. "
         "Q39-ii still requires passing Host CI and cold Guest CI for the settled compiler and consumers."
     ),
+    "Q43": (
+        "VerifiedOS Q43-i qualified unchanged complete-tier compiler reuse locally. "
+        "Q43-ii still requires passing Host CI and cold Guest CI for the settled reuse inputs."
+    ),
     "M7.1": (
         "VerifiedOS M7.1d-i qualified the standalone copy-service product. The trial still requires the "
         "authenticated installed image and capability wiring (M7.1a-ii / M7.1d-ii), qualified per-case cycles, "
-        "installed per-class storage peaks, and independent exact-image admission (M7.1c)."
+        "installed per-class storage peaks, and independent exact-image admission (M7.1c and Q2c)."
     ),
     "Q25am": "machine-logic operational/resource interpretation and adequacy on qualified canonical Sail",
     "Q25an": "concrete CHERI-RISC-V byte, frame, initialization, and scoped-resource laws over canonical Sail",
@@ -952,6 +956,18 @@ def _compile_and_run_c11_host(
     return opt_results
 
 
+def _compile_bound_ccomp(
+    ccomp: Path, expected_sha256: str, source: Path, fresh: Path,
+) -> compiler_diff.CompilationResult:
+    """Keep a single compiler identity across the separate baseline compilations."""
+    if file_sha256(ccomp) != expected_sha256:
+        raise ValueError("copy-service compiler identity changed before compilation")
+    result = compiler_diff.compile_c([str(ccomp), "-Wp,-ffreestanding"], source, fresh)
+    if file_sha256(ccomp) != expected_sha256:
+        raise ValueError("copy-service compiler identity changed during compilation")
+    return result
+
+
 def run_adapter_footprint_control(
     lowered: sync_lowering.LoweredModule,
     *,
@@ -985,8 +1001,9 @@ def run_adapter_footprint_control(
         elif mutate_fault is None:
             resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
             if resolved_ccomp is not None:
-                comp_res = compiler_diff.compile_c(
-                    [str(resolved_ccomp), "-Wp,-ffreestanding"], fp_path, tmp_dir / "ccomp_footprint",
+                ccomp_sha = file_sha256(resolved_ccomp)
+                comp_res = _compile_bound_ccomp(
+                    resolved_ccomp, ccomp_sha, fp_path, tmp_dir / "ccomp_footprint",
                 )
                 if comp_res.exit_code != 0:
                     raise RuntimeError(
@@ -995,7 +1012,7 @@ def run_adapter_footprint_control(
                 compcert_report: dict[str, object] = {
                     "available": True,
                     "ccomp": str(resolved_ccomp),
-                    "ccomp_sha256": file_sha256(resolved_ccomp),
+                    "ccomp_sha256": ccomp_sha,
                     "exit_code": comp_res.exit_code,
                     "footprint_assembly_sha256": comp_res.stream_sha256,
                     "footprint_assembly_line_count": comp_res.assembly_line_count,
@@ -1047,15 +1064,16 @@ def run_frozen_c_client(
         if mutate_fault is None:
             resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
             if resolved_ccomp is not None:
-                comp_res = compiler_diff.compile_c(
-                    [str(resolved_ccomp), "-Wp,-ffreestanding"], c_path, tmp_dir / "ccomp",
+                ccomp_sha = file_sha256(resolved_ccomp)
+                comp_res = _compile_bound_ccomp(
+                    resolved_ccomp, ccomp_sha, c_path, tmp_dir / "ccomp",
                 )
                 if comp_res.exit_code != 0:
                     raise RuntimeError(f"VerifiedOS ccomp compilation failed: {comp_res.output}")
                 fp_path = tmp_dir / "q25bb-adapter-footprint.c"
                 fp_path.write_text(_ADAPTER_FOOTPRINT_C, encoding="utf-8", newline="")
-                fp_comp_res = compiler_diff.compile_c(
-                    [str(resolved_ccomp), "-Wp,-ffreestanding"], fp_path, tmp_dir / "ccomp_footprint",
+                fp_comp_res = _compile_bound_ccomp(
+                    resolved_ccomp, ccomp_sha, fp_path, tmp_dir / "ccomp_footprint",
                 )
                 if fp_comp_res.exit_code != 0:
                     raise RuntimeError(
@@ -1064,7 +1082,7 @@ def run_frozen_c_client(
                 compcert_report: dict[str, object] = {
                     "available": True,
                     "ccomp": str(resolved_ccomp),
-                    "ccomp_sha256": file_sha256(resolved_ccomp),
+                    "ccomp_sha256": ccomp_sha,
                     "exit_code": comp_res.exit_code,
                     "assembly_sha256": comp_res.stream_sha256,
                     "assembly_line_count": comp_res.assembly_line_count,
