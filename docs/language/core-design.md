@@ -26,7 +26,11 @@ immutable environment and proved representation. General runtime higher-order
 functions, recursive heap data and dynamic dispatch are excluded.
 
 Specifications and proofs use Rocq-admitted dependent families and total pure
-functions. Runtime use requires representation laws.
+functions. Reuse a single total pure definition in contracts and implementation
+where the same computation is intended, rather than maintaining equivalent
+formulas by hand. Its represented implementation still requires range,
+representation and lowering laws. Proof evaluation grants no runtime authority,
+and clients of an opaque definition use its public laws, not its private body.
 
 The bounded sequential fixture uses fixed storage, terminating loops and loans
 scoped to one activation. Revocation, DMA, publication ordering and adversarial
@@ -127,6 +131,15 @@ A pure dependent function has type `Pi x:A. B(x)` with Rocq-checked universes.
 `Sigma n:RuntimeLength. Payload(n)` pairs a runtime scalar with erased evidence.
 A dependent match keeps its discriminant and refines branch facts and resources.
 Executable control flow requires a represented witness.
+
+Prefer stable indices for immutable shape and bounds and contracts for facts
+about mutable contents. A runtime-discovered bound stays represented even when
+its proof is erased. Establish the correspondence between a checked pattern or
+guard and its evaluated value without requiring a second authored witness when
+the elaborator can reconstruct it. Preserve only facts justified on every path
+where they are used, under the [pattern scope rules](surface-grammar.md#pattern-test-scope).
+Writes and calls invalidate affected current-value facts unless preservation is
+proved; immutable values and historical snapshots remain distinct from rereads.
 
 A write maps `Own(r,xs)` to `Own(r,update(xs,i,b))` at fixed capacity.
 Shape changes consume the owner and return a newly indexed one by a proved
@@ -244,9 +257,12 @@ lowering, source correspondence and CHERI frame and tag preservation.
 
 Inline proofs establish facts about values, observations and snapshots.
 Erased snapshots add no load. A memory snapshot needs read authority and a
-footprint. Initialization, moves, loan closure, verdict consumption and cleanup
-require executable transitions. A transition theorem needs evidence of execution
-on that path.
+footprint at its observation point. An established entry snapshot can be used in
+proofs while an exclusive element loan suspends the owner, but it does not
+authorize a fresh read of the owner or establish its current contents.
+Initialization, moves, loan closure, verdict consumption and cleanup require
+executable transitions. A transition theorem needs evidence of execution on
+that path.
 
 Qualify an `out` store followed by proof of initialization. Reject moving the
 only store into the proof even if it establishes the postcondition. Also test

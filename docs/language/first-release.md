@@ -423,6 +423,18 @@ The mathematical prototype checks selected collection loops, including
 Release qualification also requires the represented iterator and its lowering
 laws.
 
+For a selected client needing paired iteration or reductions, qualify reusable
+laws for the corresponding pairwise, zip, or fold operation before extending
+the supported library. Relate the traversed extent (including unequal lengths),
+paired elements and accumulated result to the input models, and relate any
+writeback to the processed prefix and untouched suffix. The laws carry
+restoration and the frame across each step and every exit. A transparent total
+pure callback can supply its result relation without a repeated authored
+contract when reconstruction succeeds. Opaque callbacks still need public
+contracts. Represented operations require evidence for traversal counts,
+access authority and representation costs; a short mathematical proof does
+not establish a fused pass or in-place update.
+
 The [streaming checksum example](../../examples/streaming_checksum.hf) models
 the accepted bytes as the ordered concatenation of each borrowed chunk's
 `Model`. The [Rocq model](../../tools/rocq/streaming_checksum.v) proves that
@@ -474,6 +486,16 @@ force. The block must restore every lifted conjunct before it can exit. It
 cannot return, propagate, break, continue, suspend, capture, or call on the
 whole receiver while those clauses are open.
 [Invariant lifting](reference.md#contracts)
+
+For a selected packed-bitset client, keep the fixed domain and backing extent
+stable while changing membership. Lift only mutable invariant clauses needing
+temporary suspension, and restore them at the close of their lifting scope.
+Each nested loan must satisfy its own restoration contract. A mutable iterator
+does not waive the padding invariant or grant access to a suspended owner.
+The optional
+[packed-bitset qualification trial](../assurance/workflow-contract.md#packed-bitset-qualification-trial)
+exercises these laws and the paired-iteration and reduction contracts without
+adding a first-release acceptance gate.
 
 ### Relocation and storage reuse
 
