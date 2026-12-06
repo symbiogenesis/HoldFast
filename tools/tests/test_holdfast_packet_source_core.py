@@ -211,6 +211,21 @@ def _extract_authored_core_case() -> None:
     )
 
     view = cast("dict[str, object]", report["returned_view"])
+    return_statements = cast("list[dict[str, object]]", report["return_statements"])
+    return_paths = cast("list[dict[str, object]]", report["return_paths"])
+    ensure([row["span"] for row in return_statements] == [path["span"] for path in return_paths],
+           "return statement evidence must cover all five projected paths")
+    ensure(
+        [bytes.fromhex(cast("str", row["statement_hex"])) for row in return_statements]
+        == [
+            b"return Err(FramingShort);",
+            b"return Err(BadMagicOrFlags);",
+            b"return Err(LengthOutOfBounds);",
+            b"return Err(ChecksumRejected);",
+            b"return Ok(ValidatedPacket(payloadLen, in dst.Slice(4, payloadLen).ReadOnly()));",
+        ],
+        "source statement evidence must preserve the complete authored returns",
+    )
     slice_start, slice_end = cast("list[int]", view["slice_span"])
     readonly_start, readonly_end = cast("list[int]", view["read_only_span"])
     ensure(
@@ -317,6 +332,8 @@ def _qualify_packet_source_core_case() -> None:
            "Rocq must audit the authored guard headers and their input binding equalities")
     ensure(rocq["destination_write_syntax_theorems"] == ["binding_parses_authored_destination_writes"],
            "Rocq must audit the authored scrub and header-write equations")
+    ensure(rocq["return_syntax_theorems"] == ["binding_parses_authored_returns"],
+           "Rocq must audit all authored return statements")
     ensure(
         rocq.get("core_theorems") == list(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS),
         f"unexpected core theorem list: {rocq.get('core_theorems')!r}",
@@ -709,6 +726,68 @@ def _destination_write_source_replay() -> None:
         packet_source_core._destination_write_parsing_proof({**core, "destination_write_statements": rows[:-1]})
 
 
+def _return_source_replay() -> None:
+    core = packet_source_core.extract_authored_packet_core(ROOT)
+    rows = cast("list[dict[str, object]]", core["return_statements"])
+    prelude = ("From Stdlib Require Import Strings.String Lists.List NArith.NArith.\n"
+               "Require Import packet_authored_core.\nImport ListNotations PacketAuthoredCore.\n"
+               "Definition extracted_view := canonical_view.\n")
+    variants = (
+        (0, b"Err(", b"Err ( ", True),
+        (4, b"Slice(4,", b"Slice(0x04,", True),
+        (0, b"FramingShort", b"BadMagicOrFlags", False),
+        (2, b"Err", b"Ok", False),
+        (4, b"ValidatedPacket(payloadLen,", b"ValidatedPacket(rawLen,", False),
+        (4, b"4, payloadLen", b"4, rawLen", False),
+        (4, b"Slice(4,", b"Slice(3,", False),
+        (4, b" in ", b" ref ", False),
+        (4, b"dst.", b"pkt.", False),
+        (4, b".ReadOnly()", b"", False),
+        (3, b";", b"; return Err(ChecksumRejected);", False),
+        (3, b";", b"", False),
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(directory, [
+            ("packet_span_layout.v", packet_source_core.PACKET_SPAN_LAYOUT_V.read_bytes()),
+            ("packet_authored_core.v", packet_source_core.PACKET_AUTHORED_CORE_V.read_bytes()),
+        ])
+        for index, old, new, accepted in variants:
+            row = rows[index]
+            start, stop = cast("list[int]", row["span"])
+            raw = bytes.fromhex(cast("str", row["statement_hex"]))
+            ensure(raw.count(old) == 1, f"missing unique return statement control {old!r}")
+            replacement = {**row, "statement_hex": raw.replace(old, new).hex(),
+                           "span": [start, stop + len(new) - len(old)]}
+            candidate = {**core, "return_statements": [*rows[:index], replacement, *rows[index + 1:]]}
+            proof = prelude + packet_source_core._return_parsing_proof(candidate)
+            result = rocq_cache.compile_cached_unit(directory, "Returns.v", proof.encode())
+            ensure((result.returncode == 0) == accepted, f"unexpected source return verdict for {new!r}: {result.stderr}")
+            if not accepted:
+                ensure(f'File "./Returns.v", line {len(proof.splitlines())},' in result.stderr,
+                       f"changed return must fail at the parser equation: {result.stderr}")
+        controls = (
+            (prelude.replace("extracted_view := canonical_view", "extracted_view := mkAuthoredView true true 5"), rows),
+            (prelude, [rows[1], rows[0], *rows[2:]]),
+            (prelude, [rows[0], rows[0], *rows[2:]]),
+            (prelude, [{**rows[0], "span": [0, 1]}, *rows[1:]]),
+        )
+        for prefix, statements in controls:
+            proof = prefix + packet_source_core._return_parsing_proof({**core, "return_statements": statements})
+            result = rocq_cache.compile_cached_unit(directory, "Returns.v", proof.encode())
+            ensure(result.returncode != 0 and f'File "./Returns.v", line {len(proof.splitlines())},' in result.stderr,
+                   f"return evidence admitted a changed projection or interval: {result.stderr}")
+        first_stop = cast("list[int]", rows[0]["span"])[1]
+        second_start, second_stop = cast("list[int]", rows[1]["span"])
+        overlap = {**rows[1], "span": [first_stop - 1, first_stop - 1 + second_stop - second_start]}
+        proof = prelude + packet_source_core._return_parsing_proof({**core, "return_statements": [rows[0], overlap, *rows[2:]]})
+        result = rocq_cache.compile_cached_unit(directory, "Returns.v", proof.encode())
+        ensure(result.returncode != 0 and f'File "./Returns.v", line {len(proof.splitlines())},' in result.stderr,
+               f"return source intervals must be ordered and non-overlapping: {result.stderr}")
+    with raises(ValueError, msg="incomplete return evidence must refuse"):
+        packet_source_core._return_parsing_proof({**core, "return_statements": rows[:-1]})
+
+
 def _elaborated_execution_refusals() -> None:
     unit = "packet_elaborated_execution.v"
     proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
@@ -750,6 +829,8 @@ def cases() -> list[Case]:
              _guard_input_source_replay, lane="toolchain"),
         Case("Q25at authored destination write bytes, scrub extent, header order and source offsets",
              _destination_write_source_replay, lane="toolchain"),
+        Case("Q25at authored return bytes, error order, copied count, returned view and complete consumption",
+             _return_source_replay, lane="toolchain"),
         Case("Q25at elaborated execution refuses changed view owner, copy source and error result",
              _elaborated_execution_refusals, lane="toolchain"),
     ]

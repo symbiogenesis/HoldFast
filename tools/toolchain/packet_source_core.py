@@ -120,6 +120,7 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
 
 PACKET_PREDICATE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_predicates", "binding_parses_authored_guard_inputs")
 PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_destination_writes",)
+PACKET_RETURN_SYNTAX_THEOREMS: Final = ("binding_parses_authored_returns",)
 
 _CANONICAL_RUNTIME_STEPS: Final[tuple[str, ...]] = (
     "StepCheckFraming",
@@ -1054,6 +1055,14 @@ def _extract_core_from_artifacts(
     pavp_stmts = cast("list[object]", pavp_body["statements"])
 
     pipeline, header_writes = _extract_pipeline_and_exits(pavp_decl, runtime=checked.runtime)
+    return_statements: list[JsonObject] = []
+    previous_stop = 0
+    for path in pipeline["return_paths"]:
+        start, stop = cast("list[int]", path["span"])
+        if not previous_stop <= start < stop <= len(source_bytes):
+            raise ValueError("packet return spans must be distinct, ordered and within the source")
+        return_statements.append({"span": [start, stop], "statement_hex": source_bytes[start:stop].hex()})
+        previous_stop = stop
     write_sites = [*pipeline["scrub_calls"],
                    *(site for site in pipeline["copy_sites"] if site["operation"] == "header write")]
     if len(write_sites) != 5:
@@ -1109,6 +1118,7 @@ def _extract_core_from_artifacts(
         "guard_headers": guard_headers,
         "guard_input_bindings": guard_input_bindings,
         "destination_write_statements": destination_write_statements,
+        "return_statements": return_statements,
         "copy_program": {"header_writes": header_writes, **copy_offsets},
         "erased_runtime_steps": [
             s["step"] for s in pipeline["steps"] if s["step"] not in {"InlineAssert", "InlineProofBlock"}
@@ -1225,6 +1235,27 @@ def _destination_write_parsing_proof(core_report: JsonObject) -> str:
   GuardSyntax.scrub_statement {scrub} = Some extracted_scrub /\\
   [{writes}] = map (@Some (nat * nat)) (copy_header_writes extracted_copy).
 Proof. split; reflexivity. Qed."""
+
+
+def _return_parsing_proof(core_report: JsonObject) -> str:
+    rows = cast("list[JsonObject]", core_report["return_statements"])
+    if len(rows) != len(_EXPECTED_EXIT_ORDER):
+        raise ValueError("expected source bytes for the five packet returns")
+    statements = []
+    for row in rows:
+        start, stop = cast("list[int]", row["span"])
+        raw = bytes.fromhex(cast("str", row["statement_hex"]))
+        byte_list = "; ".join(str(byte) for byte in raw)
+        statements.append(f"({start}%N, {stop}%N, [{byte_list}])")
+    returns = ";\n    ".join(statements)
+    expected = ";\n    ".join(
+        f"GuardSyntax.ReturnError Exit{reason}" for reason in _EXPECTED_EXIT_ORDER[:-1]
+    )
+    return f"""Theorem binding_parses_authored_returns :
+  GuardSyntax.return_statements_after 0%N [{returns}] =
+  Some [{expected};
+    GuardSyntax.ReturnPacket "payloadLen"%string "payloadLen"%string extracted_view].
+Proof. reflexivity. Qed."""
 
 
 def _render_binding_rocq(core_report: JsonObject) -> str:
@@ -1346,6 +1377,8 @@ Definition extracted_copy_sites : list (nat * nat) :=
 Definition extracted_view : AuthoredView :=
   mkAuthoredView {'true' if view['origin'] == 'dst' else 'false'}
     {'true' if view['read_only'] else 'false'} {view['offset']}.
+
+{_return_parsing_proof(core_report)}
 
 Definition extracted_steps : list AuthoredStep := {steps_list}.
 
@@ -1571,6 +1604,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_AUTHORED_BINDING_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_PREDICATE_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
+        *(f"PacketAuthoredBinding.{name}" for name in PACKET_RETURN_SYNTAX_THEOREMS),
     ]
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
         units,
@@ -1590,6 +1624,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
         "predicate_syntax_theorems": list(PACKET_PREDICATE_SYNTAX_THEOREMS),
         "destination_write_syntax_theorems": list(PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
+        "return_syntax_theorems": list(PACKET_RETURN_SYNTAX_THEOREMS),
         "compile_ms": compile_ns // 1_000_000,
         "rocqchk_ms": chk_ns // 1_000_000,
     }
@@ -2030,6 +2065,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
             "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
             "predicate_syntax_theorems": list(PACKET_PREDICATE_SYNTAX_THEOREMS),
             "destination_write_syntax_theorems": list(PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
+            "return_syntax_theorems": list(PACKET_RETURN_SYNTAX_THEOREMS),
         }
 
     return {
