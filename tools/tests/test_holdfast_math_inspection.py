@@ -81,6 +81,27 @@ def _req(snapshot: dict[str, object], operation: str, **extra: object) -> dict[s
     }
 
 
+def _concrete_piece_boundaries() -> None:
+    source = "/// café\r\nmodule".encode()
+    end = source.index(b"\r\n")
+    pieces = math_inspection._concrete_pieces(source, [(0, end), (end + 2, len(source))])
+    ensure(math_inspection._verify_concrete_pieces(pieces, source) is None, "valid concrete pieces refused")
+    split_crlf = [
+        pieces[0],
+        {"kind": "whitespace", "text": "\r", "span": [end, end + 1]},
+        {"kind": "whitespace", "text": "\n", "span": [end + 1, end + 2]},
+        pieces[2],
+    ]
+    for invalid in (
+        split_crlf,
+        [{**pieces[0], "span": [0, end - 1]}, *pieces[1:]],
+        [{**pieces[0], "text": "\ud800"}, *pieces[1:]],
+        pieces[:-1],
+    ):
+        ensure(math_inspection._verify_concrete_pieces(invalid, source) == "tampered-concrete",
+               "invalid concrete partition accepted")
+
+
 def _standalone_module_and_all_queries() -> None:
     snap = math_inspection.inspect_math_source(ROOT, STANDALONE_SOURCE, uri="memory:math_inspect.hf")
     exported = snap.export()
@@ -681,6 +702,7 @@ def _offline_reader_and_negative_controls() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("concrete-pieces-preserve-utf8-and-crlf-boundaries", _concrete_piece_boundaries),
         Case("standalone-math-snapshot-concrete-queries-and-origins", _standalone_module_and_all_queries, lane="toolchain"),
         Case("locked-package-cross-module-symbols-imports-and-impl", _locked_package_cross_module_and_impl, lane="toolchain"),
         Case("generated-origin-binds-exact-gallina-and-maps-proof-offline", _generated_origin_offline, lane="toolchain"),
