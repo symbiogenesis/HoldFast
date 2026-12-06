@@ -1082,6 +1082,15 @@ def _frontend_coverage_binding() -> None:
             "PacketAuthoredBinding.v": "a" * 64,
         }
         example_sources = {path: file_sha256(root / path) for path in examples}
+        validator = (root / examples[0]).read_bytes()
+        destination_writes = []
+        for statement in (
+            b"dst.Fill(0, 8, 0x00);", b"dst[0] = magic;", b"dst[1] = rawLen;",
+            b"dst[2] = expectedChecksum;", b"dst[3] = flags;",
+        ):
+            start = validator.index(statement)
+            destination_writes.append({"span": [start, start + len(statement)], "statement_hex": statement.hex()})
+        destination_write_theorems = ["binding_parses_authored_destination_writes"]
         pairs = ["width_boundaries_and_range", "first_slice_contextual_literals"]
         operators = ["%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-"]
         controls = [
@@ -1122,6 +1131,7 @@ def _frontend_coverage_binding() -> None:
                     "PrepareAndValidatePacket": "7" * 64,
                 },
                 "proof_erasure_runtime_projection_identical": True,
+                "destination_write_statements": destination_writes,
                 "scrub_calls": [{"span": [7, 8], "target": "dst", "offset": 0, "length": 8, "fill": 0}],
                 "copy_program": {
                     "header_writes": [[0, 0], [1, 1], [2, 2], [3, 3]],
@@ -1172,6 +1182,7 @@ def _frontend_coverage_binding() -> None:
                         "binding_returned_view_reads_payload", "binding_rejected_returns_no_view",
                         "binding_elaborated_execution", "binding_elaborated_classifier",
                     ],
+                    "destination_write_syntax_theorems": destination_write_theorems,
                     **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
                 },
             }
@@ -1233,6 +1244,8 @@ def _frontend_coverage_binding() -> None:
             framing_sites = cast("list[object]", core["framing_sites"])
             header = cast("dict[str, int]", core["header_program"])
             length = cast("dict[str, int]", core["length_program"])
+            ensure(core["destination_write_statements"] == destination_writes,
+                   "handoff lost the authored destination-write statements")
             ensure(audit == {
                 "rocq_verified": True, "axioms": [], "binding_sha256": "a" * 64,
                 "unit_sha256": unit_sha256,
@@ -1241,6 +1254,7 @@ def _frontend_coverage_binding() -> None:
                     "binding_returned_view_reads_payload", "binding_rejected_returns_no_view",
                     "binding_elaborated_execution", "binding_elaborated_classifier",
                 ],
+                "destination_write_syntax_theorems": destination_write_theorems,
             }, str(audit))
             for forged in (
                 {**bound, "deployed_claims_closed": 0},
@@ -1271,6 +1285,14 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "core": {**core, "framing_program": {**framing, "destination_minimum": 7}}},
                 {**bound, "core": {**core, "framing_sites": framing_sites[:-1]}},
                 {**bound, "core": {**core, "scrub_calls": []}},
+                {**bound, "core": {key: value for key, value in core.items() if key != "destination_write_statements"}},
+                {**bound, "core": {**core, "destination_write_statements": destination_writes[:-1]}},
+                {**bound, "core": {**core, "destination_write_statements": [
+                    {**destination_writes[0], "statement_hex": "00"}, *destination_writes[1:],
+                ]}},
+                {**bound, "core": {**core, "destination_write_statements": [
+                    {**destination_writes[0], "span": [0, 1]}, *destination_writes[1:],
+                ]}},
                 *(
                     {**bound, "core": {**core, "scrub_calls": [{**scrub, field: value}]}}
                     for field, value in (("span", [7, 9]), ("target", "pkt"), ("offset", 1), ("length", 7), ("fill", 1))
@@ -1292,6 +1314,8 @@ def _frontend_coverage_binding() -> None:
                 {**bound, "core": {key: value for key, value in core.items() if key != "header_sites"}},
                 {**bound, "rocq": {**audit, "binding_theorems": binding_theorems[1:]}},
                 {**bound, "rocq": {**audit, "binding_theorems": binding_theorems[:-1]}},
+                {**bound, "rocq": {key: value for key, value in audit.items() if key != "destination_write_syntax_theorems"}},
+                {**bound, "rocq": {**audit, "destination_write_syntax_theorems": []}},
                 {**bound, "rocq": {**audit, "binding_sha256": "b" * 64}},
                 {**bound, "rocq": {
                     **audit, "unit_sha256": {name: digest for name, digest in unit_sha256.items() if name != "FirstSlice.v"},
