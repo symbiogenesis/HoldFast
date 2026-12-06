@@ -1828,6 +1828,32 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+On 2026-12-05, VerifiedOS independently replayed HoldFast `483efb3`.
+The consumer pin identifies the packet, Q35, copy-service and fixed packet
+package manifests; their SHA-256 digests match the retained files. The packet
+handoff binds 761 committed paths and 39 producer entries, including the
+first-slice, classifier and layout proof inventories. All 25 controls refuse
+with recomputed manifest digests. All 241 focused HoldFast packet cases,
+six release-closure cases and 55 VerifiedOS HoldFast cases pass. Portable
+verification records `proof_replayed: false`. The protected replay reconstructs
+the component, reassembles three ELFs and recovers their three observations
+from Sail: the truncated descriptor refuses before guard memory access, and
+the short and overlapping spans return `FramingShort`. The fixed package
+reader matches 3,248 executable bytes at three development placements.
+The Q35 replay matches nine producer contracts, passes the emitter preflight
+and 29 focused checks, and binds the historical kernel audit of 1,079 closed
+declarations and 31 classified floating-point axioms to the retained simulator
+and private caller inputs. These are development observations. Hosted verdicts
+for Q35o, Q35n-ii, Q35q, Q39 and Q43, qualified Q35p and Q35b-ii machine
+inputs, and the installed entry and admission remain pending. The packet
+result, descriptor validity and view authority still lack deployed proofs.
+Rebind the receipts to the next committed pilot revision.
+[Consumer pin](https://github.com/symbiogenesis/VerifiedOS/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/tools/holdfast-pin.json) ·
+[Packet replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/docs/implementation/retained-evidence/holdfast-q25ba-483efb3-20261205/manifest.json) ·
+[Fixed packet package manifest](https://github.com/symbiogenesis/VerifiedOS/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/docs/implementation/retained-evidence/holdfast-packet-package-483efb3-20261205/manifest.json) ·
+[Q35 handoff manifest](https://github.com/symbiogenesis/VerifiedOS/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/docs/implementation/retained-evidence/holdfast-q35-483efb3-20261205/manifest.json) ·
+[Remaining acceptance](https://github.com/symbiogenesis/VerifiedOS/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/PLAN.md#sequencing)
+
 VerifiedOS independently replayed HoldFast `3476540` on 2026-12-05. The
 packet, frozen copy-service and Q35 manifest digests match the consumer pin.
 All 45 retained members match their recorded lengths and digests before and
@@ -2861,6 +2887,20 @@ and exact-image admission remain pending.
 <a id="q25bb-run-the-independent-package-and-developer-value-trial"></a>
 
 #### Q25bb · Run the independent package and developer-value trial
+
+At HoldFast `483efb3` on 2026-12-05, VerifiedOS reproduced all nine frozen
+`498127d6` preparation outputs and passed strict C17 syntax. All 16 development
+ELFs, normalized Sail traces and five native-to-target exits match `3476540`.
+The two fixed placements match 5,436 service RX bytes and eight public ABI
+offsets. The local trial replayed 15 copy-service laws and 111 package claims
+with zero assumptions, and the same AArch64 caller object replayed against
+both layouts. Regenerated locks match their receipts and the old lock refuses
+the reordered provider. The revised adapter replay passes CompCert 3.17 and
+detects all seven footprint fault controls. The authenticated installed
+image, wiring, qualified target cycles, installed per-class storage peaks and
+exact-image admission remain due before the independent trial.
+[Retained copy-service manifest](https://github.com/symbiogenesis/VerifiedOS/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/docs/implementation/retained-evidence/holdfast-q25bb-pin-483efb3-20261205/manifest.json) ·
+[Consumer baseline and acceptance](https://github.com/symbiogenesis/VerifiedOS/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/PLAN.md#sequencing)
 
 For every valid ring and metadata buffer representing its queue, the
 [authored request-ID scan](../../examples/copy_service.hf) returns true

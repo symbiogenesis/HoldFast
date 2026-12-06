@@ -22,21 +22,23 @@ the first metadata read, and returned-view authority.
    frontend checks ([Q25as](#q25as), [Q25at](#q25at)), review the foreign entry
    contract ([Q25ap](#q25ap)), and replay the packet evidence and frozen
    copy-service baseline. VerifiedOS independently replayed both clients at
-   `3476540`, checked the portable packet handoff and bound the matching Q35
-   machine inputs. Repeat emulator isolation after any input
-   revision. Use `inventory.blocking_dependencies` from the retained
+   `483efb3`, checked the portable handoff and matched the protected packet
+   package and Q35 machine inputs. This is development evidence, not
+   deployment acceptance. Regenerate the handoff for the next committed pilot
+   revision and repeat emulator isolation after any input revision.
+   Use `inventory.blocking_dependencies` from the retained
    `holdfast-parser first-slice` result to track missing producers.
    Bind the compiler-backed packet receipt and protected-entry replay to the
    committed pilot revision before handing them to VerifiedOS. [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay)
-   [VerifiedOS replay at `3476540`](https://github.com/symbiogenesis/VerifiedOS/blob/26fcd245e70f17bcaafe9fd1f4e90ebf9c910334/PLAN.md#sequencing) ·
+   [VerifiedOS replay at `483efb3`](https://github.com/symbiogenesis/VerifiedOS/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/PLAN.md#sequencing) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)
 2. **Qualify the canonical machine and byte laws.** VerifiedOS owes Q35o hosted
-   emitter qualification and Q35n and Q35q production support qualification,
+   emitter qualification and Q35n-ii and Q35q production support qualification,
    including census, controls and cold re-import. On that support, Q35p must
-   qualify the bindings and Q35b must supply strict whole-term replay, size and
-   exact assumption closure. VerifiedOS closed F-480 under R-06-011 and
+   qualify the bindings and Q35b-ii must supply strict whole-term replay, size
+   and exact assumption closure. VerifiedOS closed F-480 under R-06-011 and
    R-05-164 by admitting the 31 named floating-point axioms solely for the
    canonical Sail term and proofs that load it. With the qualified machine
    inputs, `machine-logic` closes
@@ -47,12 +49,15 @@ the first metadata read, and returned-view authority.
 3. **Join the validator proofs at the deployed image.** Close the
    validator-specific core and frontend evidence in parallel with the retained
    compiler refinement ([Q25ao](#q25ao)) as their inputs pass. The compiler
-   refinement joins M1.2g, Q35j and Q35d. Q35d requires the qualified Q39
-   compiler and laws from Q35k and Q35l, with dependency refusals tracked under
-   Q35m. Establish contextual preservation ([Q25ap](#q25ap)), obtain
+   refinement joins M1.2g, Q35j and Q35d. Q35d requires the Q39-ii hosted
+   compiler verdicts and laws from Q35k and Q35l, still blocked by Q35m's
+   dependency refusals. VerifiedOS readiness also awaits Q43 hosted
+   qualification. Establish contextual preservation ([Q25ap](#q25ap)), obtain
    exact-image admission ([Q25aq](#q25aq)), and bind each checked receipt to the
    exact inputs as it arrives ([Q25ar](#q25ar)). Publish the validator receipts
-   for Q25ba as soon as they pass.
+   for Q25ba as soon as they pass. VerifiedOS M7.1a-ii and M7.1d-ii own the
+   authenticated installed image and capability wiring; M7.1c and Q2c own
+   admission and final-byte refinement. [Installed admission foundations](https://github.com/symbiogenesis/VerifiedOS/blob/2784a233c06456b1d2f4c64c4ef4858648b84026/PLAN.md#production-admission-foundations)
 
 **Broader VerifiedOS adoption: run the independent copy-service trial
 ([Q25bb](#q25bb)).** VerifiedOS M7.1d-i has the qualified standalone
@@ -209,7 +214,7 @@ reason for withdrawal in its entry.
   - **Check** Bind each independently checked receipt to its source closure, canonical model, assumptions, tool versions and target. Replay locally and review applicable user-supplied Host CI and Guest CI verdicts. Missing receipts and skipped or canceled runs leave their guarantees pending. Publish the validator's receipts before the second-client trial. Close when every declared producer and client is covered.
   - Apply the [deployed-claim evidence](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) at both client endpoints. Substitute a host packet run for deployed evidence. The report must identify missing proofs of descriptor validity before the first metadata read, the packet result and returned-view authority.
   - Regenerate the compiler-backed packet receipt and protected-entry report at the committed pilot revision. Verify the handoff against the tracked source, proof inputs, tools, linked images and replay records. The [handoff commands](tools/README.md#verifiedos-packet-pilot-replay) describe which inputs each check needs.
-  - VerifiedOS independently replayed 14 development ELFs, 34 calls and three protected-entry outcomes at HoldFast `3476540`. Installation still requires the measured switcher, import sentry, caller authority derivation and exact-image admission. The [completion log](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) records the revision-specific results and refusal controls.
+  - VerifiedOS independently replayed HoldFast `483efb3`, binding 761 committed paths and 39 producer entries, all 25 handoff refusal controls and the three protected-entry ELFs and traces. The fixed package matches 3,248 executable bytes at three development placements. Installation still requires the measured switcher, import sentry, caller authority derivation, raw-entry exclusion and exact-image admission. The [completion log](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) records the revision-specific results and refusal controls.
 
 <a id="language-core-proposals"></a>
 
@@ -353,6 +358,7 @@ reason for withdrawal in its entry.
   - The VerifiedOS `6e26b92` replay binds the frozen baseline sources and preparation outputs, both development placements and the resource inventory. Qualified per-case cycles, installed per-class storage peaks and exact-image admission remain due. [Producer replay check](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The VerifiedOS `b08f920` copy-service development replay binds nine frozen `498127d6` preparation outputs, strict C17 syntax, 16 matching baseline/control ELFs and normalized traces, five matching native-to-target exits, and 5,436 service RX bytes and eight ABI offsets matching the fixed placements and archived activation footprints. Authenticated installed wiring, qualified target cycles, installed per-class storage peaks and exact-image admission remain pending. [Producer replay checks](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The VerifiedOS copy-service replay at `c078c2c` matches `e44420e` on all 16 development ELFs and normalized traces and all five native-to-target exits. [Producer replay checks](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
+  - At `483efb3`, VerifiedOS reproduces the nine frozen `498127d6` preparation outputs and matches `3476540` on all 16 copy-service development ELFs, normalized Sail traces and five native-to-target exits. Both fixed placements match 5,436 RX bytes and eight public ABI offsets. All 15 copy-service laws and 111 package claims replay with zero assumptions. The [copy-service evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial) records caller replay, lock refusal and all seven footprint controls; the installed baseline, qualified cycles, storage peaks and exact-image admission remain due.
   - The VerifiedOS copy-service development replay at `6b58087` matches `fed50ab` on 16 ELFs and normalized Sail traces and five native-to-target exits. The two fixed placements agree on service code and eight public ABI offsets. The replay covers 12 copy-service laws, 111 package claims and the retained native caller against both provider layouts. [Copy-service replay](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - At `94a5d88`, VerifiedOS reproduces the nine frozen preparation outputs and matches `e7a3387` on all 16 copy-service ELFs, normalized traces and five native-to-target exits. Both fixed placements match the separate M7.1d-i qualified standalone product on 5,436 RX bytes and eight public ABI offsets. The installed baseline and wiring, qualified cycles, installed storage peaks and exact-image admission remain due. [Copy-service replay](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The `4784128` manifest binds six HoldFast caller and tool files. Its development comparison records 16 matching ELFs and normalized traces, five matching exits and the same service extent and ABI offsets. [Producer replay checks](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
