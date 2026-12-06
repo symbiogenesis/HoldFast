@@ -21,11 +21,13 @@ the first metadata read, and returned-view authority.
 1. **While the shared inputs qualify**, prepare the validator-specific core and
    frontend checks ([Q25as](#q25as), [Q25at](#q25at)), review the foreign entry
    contract ([Q25ap](#q25ap)), and replay the packet evidence and frozen
-   copy-service baseline. VerifiedOS independently replayed both clients at
-   `6e00873`, checked the portable handoff and matched the protected packet
-   package and Q35 machine inputs. This is development evidence, not
-   deployment acceptance. Regenerate the handoff for the next committed pilot
-   revision and repeat emulator isolation after any input revision.
+   copy-service baseline. VerifiedOS's local plan at `75a4b6e9` records both
+   clients' independent replay at `faab8f0`, a matched portable handoff,
+   protected packet package and Q35 machine inputs. This is development
+   evidence, not deployment acceptance. Regenerate the handoff for the next
+   committed pilot revision, obtain independent consumer review of changed
+   proof inputs before pin selection, and repeat emulator isolation after any
+   input revision.
    Use `inventory.blocking_dependencies` from the retained
    `holdfast-parser first-slice` result to track missing producers.
    Bind the compiler-backed packet receipt and protected-entry replay to the
@@ -216,6 +218,8 @@ reason for withdrawal in its entry.
   - Regenerate the compiler-backed packet receipt and protected-entry report at the committed pilot revision. Verify the handoff against the tracked source, proof inputs, tools, linked images and replay records. The [handoff commands](tools/README.md#verifiedos-packet-pilot-replay) describe which inputs each check needs.
   - The first-slice inventory and handoff expose Q39 and Q43 hosted compiler qualification and reuse verdicts and the M7.1 authenticated installed packet path and image admission as pending. [Producer prerequisites](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - Live entry audits use the attached receipt's compiler, simulator and model-profile paths even when ambient defaults differ. Conflicting explicit identities and substituted audit results refuse. [Receipt binding evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
+  - The producer census requires each present primary and optional sibling to match the committed source closure. Staged-only, untracked and newly appearing producer inputs refuse rather than qualify. [Producer census evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
+  - Independent VerifiedOS review must bind the new helper syntax theorem, exact body and invocation spans, and changed proof-unit digests before selecting the new packet pin. The handoff reconstructs the helper coverage and refuses omitted or substituted rows and theorem inventories. [Helper syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - VerifiedOS independently replayed HoldFast `6e00873`, binding 764 committed paths and 39 producer entries, all 25 handoff refusal controls and the three protected-entry ELFs and traces. The fixed package matches 3,248 executable bytes at three development placements. Installation still requires the measured switcher, import sentry, caller authority derivation, raw-entry exclusion and exact-image admission. The [completion log](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) records the revision-specific results and refusal controls.
 
 <a id="language-core-proposals"></a>
@@ -232,7 +236,7 @@ reason for withdrawal in its entry.
   - Prove [inline proof isolation](docs/language/core-design.md#inline-proofs-and-runtime-state) with initialization, ownership, loan and verdict duties in the judgment. Replay a caller with a real initializer and its proof-only neighbor. An independently checked postcondition of the initializer must confer no runtime write on the second caller.
   - The packet core replay checks that the proof-only neighbor erases to the same runtime program. An extra read or a changed branch condition refuses even when the modeled final store matches. [Erasure controls](docs/assurance/completion-log.md#q25as-prove-the-synchronous-core-interpretation-and-composition-laws)
   - The successful packet model transfers the shared loan's restoration duty to the caller. Connect the checked caller close and subsequent owner write to the concrete returned capability. [Caller restoration evidence](docs/assurance/completion-log.md#q25as-prove-the-synchronous-core-interpretation-and-composition-laws)
-  - Rocq audits 14 [core theorems](tools/rocq/sync_core.v) with zero axioms, covering phase separation, inline proof isolation, initialization, authority, effects, restoration, write frames, snapshot invalidation, substitution and refusal of direct owner reads during an exclusive loan. The [packet controls](tools/tests/test_holdfast_core_soundness.py) replay the framing, protocol and returned-view exits. Concrete Sail and CHERI integration requires [Q25am](#q25am) and [Q25an](#q25an).
+  - Rocq audits 15 [core theorems](tools/rocq/sync_core.v) with zero axioms, covering phase separation, inline proof isolation, initialization, authority, effects, restoration, write frames, snapshot invalidation, substitution and refusal of direct owner reads during an exclusive loan. The [packet controls](tools/tests/test_holdfast_core_soundness.py) replay framing, protocol and returned-view exits, shared packet authority, immediate destination reuse on refusal and reuse after the last loan closes on success. Concrete Sail and CHERI integration requires [Q25am](#q25am) and [Q25an](#q25an).
 
 <a id="q25at"></a>
 
@@ -274,7 +278,8 @@ reason for withdrawal in its entry.
   - The packet erasure audit compares operands, arguments and control structure for the validator and its three helpers. For the neighbor with six inserted proof statements, Rocq proves equality of all four elaborated functions and all three mutable-argument post-states. Same-shape runtime edits refuse. Parser correspondence and general erasure remain open. [Erasure evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Rocq parses the four byte reads and the length conversion that feed the packet guards. Their names and offsets must agree with the validator projection. Whole-file parsing remains open. [Guard input evidence](docs/assurance/completion-log.md#q25hg-qualify-parsing-of-the-packet-guard-input-bindings)
   - Rocq parses the exact authored destination scrub and four ordered header assignments and checks equality with the projected writes, resolving header values through the checked guard input offsets. The handoff binds all five statement spans and byte sequences and the theorem inventory. [Destination write evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
-  - Rocq parses all five validator return statements in source order and checks the four error constructors, the copied count and the read-only destination view against the bounded projection. The handoff binds their ordered statement spans, bytes and theorem inventory. Remaining statements, helper bodies and whole-file parsing are open. [Return syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - Rocq parses all five validator return statements in source order and checks the four error constructors, the copied count and the read-only destination view against the bounded projection. The handoff binds their ordered statement spans, bytes and theorem inventory. [Return syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - Rocq parses the complete checksum and payload-copy helper bodies and the two validator call statements. The proof checks seed, loop guard and read offset, copy slices and count, borrow modes and the call order against the projected operations. Remaining declarations, whole-file parser correspondence and general erasure remain open. [Helper syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
 
 <a id="q25cd"></a>
 

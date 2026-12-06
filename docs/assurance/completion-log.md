@@ -1828,6 +1828,22 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+The producer census requires every present primary and optional sibling module
+to have its pinned digest in the committed source closure. Creation checks the
+census before and after live producer calls, and offline verification refuses
+a re-digested ledger containing an uncommitted producer. Staged-only and
+untracked module controls, including a module appearing during live replay,
+refuse. Thirteen focused host cases at `989b1e2` pass; the native lane was
+unavailable in that host run.
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
+The joined handoff reconstructs both helper bodies, both invocation statements
+and the helper syntax theorem inventory. Nine additional re-digested manifest
+controls omit or substitute those fields, rows, bytes, spans or theorem names.
+Independent consumer review of the changed proof units remains required before
+changing the VerifiedOS pin.
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 The first-slice inventory and joined handoff name Q39-ii and Q43-ii's pending
 Host CI and cold Guest CI verdicts, despite local qualification and reuse
 observations. M7.1 records the authenticated installed packet image,
@@ -3719,6 +3735,20 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The generated `binding_parses_authored_helpers` theorem parses both complete
+bounded helper bodies and their two validator call statements from source
+bytes. It checks the checksum seed, typed loop bound, strict guard, read
+offset, XOR update and return, and the copy's slice offsets, aliases, count and
+borrow modes. It also checks call order relative to the length and checksum
+guards, header writes and success return. The report retains the two body spans
+and two call statement spans and bytes, plus the theorem inventory. All 11
+focused native cases at `4d3d78e` pass without skips, including four equivalent
+spellings or aliases and 17 helper-source, projection and order refusals.
+The packet source-core qualification replays in Rocq and `rocqchk` with zero
+axioms. This does not establish whole-file parsing or arbitrary erasure.
+[Authored core](../../tools/rocq/packet_authored_core.v) ·
+[Source-core controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 The generated binding's `binding_parses_authored_returns` theorem parses the
 five authored validator returns in source order with non-overlapping exact
@@ -6735,6 +6765,21 @@ package bundles require a producer within this Gallina profile.
 <a id="q25as-prove-the-synchronous-core-interpretation-and-composition-laws"></a>
 
 ## Q25as · Prove the synchronous core interpretation and composition laws
+
+The `SyncCore.transferred_loan_caller_write` law connects a returned loan's
+transfer and caller close to the destination write, requiring the last loan
+to close. The sibling-loan fixture proves that transferring and closing one
+loan preserves the sibling and its write restriction. The packet exit model
+checks shared packet access and refusal of writes even within a declared write
+footprint. All four refusal exits permit destination reuse immediately; success
+blocks it until the returned view closes. The caller write has the exact
+destination-only effect and preserves packet, result and remaining duties.
+All 14 focused native cases at `278ae0a` pass with no skips, and the packet
+model replays all six positive cases and three refusal controls. The 15
+audited core theorems remain assumption-free. Concrete capability and Sail
+correspondence remains due.
+[Core semantics](../../tools/rocq/sync_core.v) ·
+[Caller and packet controls](../../tools/tests/test_holdfast_core_soundness.py)
 
 The core checker and Rocq semantics permit an owner to read an initialized
 location while a shared loan is active. An exclusive loan blocks the direct

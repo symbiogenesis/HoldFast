@@ -86,7 +86,10 @@ committed source closure. A staged-only or untracked producer refuses even when
 its module digest agrees with the local file. Run `--live` at manifest creation
 to exercise local producers and recheck the source closure and producer census.
 Q25as records the modeled packet exits, loan and phase refusals, and the
-proof-erasure check. Q25at records the supported frontend verdict and the
+proof-erasure check. The core replay checks shared packet authority and
+destination reuse on refusal or after closing the returned view on success.
+Its restoration law requires the last outstanding loan to close.
+Q25at records the supported frontend verdict and the
 authored validator's bounded source-core projection. It records the two framing
 extent comparisons and the disjointness call, then the byte-derived header,
 length and checksum decisions, destination scrub and successful copy. The
@@ -110,8 +113,10 @@ widening operand from the complete statement and initializer spans. It parses
 the scrub, header writes and five exact return statements against their
 projected operations. Return syntax replay checks the ordered error
 constructors and the copied count and shared read-only destination view.
-The handoff reconstructs the statement spans, bytes, theorem inventories and
-comparison units and checks the recorded replay status. Q25ap records the
+It parses both checksum and copy helper bodies and their invocation statements
+against the projected operations, including borrow modes and call order.
+The handoff reconstructs the body and statement spans, bytes, theorem inventories
+and comparison units and checks the recorded replay status. Q25ap records the
 [abstract entry bridge](../../tools/rocq/packet_entry_bridge.v) proof units,
 explicit premises, theorem inventory and replay verdict. Verification matches
 all three proof source digests to the committed closure and reconstructs the
