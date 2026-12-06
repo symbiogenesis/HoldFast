@@ -1,8 +1,9 @@
 # HoldFast Tools
 
-Run `python tools/run.py` on Windows or `python3 tools/run.py` in a Linux or WSL
-shell. Windows dispatches guest commands to WSL. Use `--help` on the runner
-or a command for its options.
+Run commands from the repository root. Use `python tools/run.py` on Windows and
+`python3 tools/run.py` on Linux or in WSL. The runner lists commands with
+`--help` and runs the behavioral tests when invoked without arguments. Windows
+dispatches guest commands to WSL, so pass paths the guest can read.
 
 ## Commands
 
@@ -90,7 +91,7 @@ or a command for its options.
 | `python tools/run.py holdfast-parser check-release-effects [WORKSPACE LOCK [--receipt FILE] [--bundle FILE]] [--no-rocq]` | guest | Run the built-in release effect trial, recheck correspondence for a [locked package](../docs/language/first-release.md#package-effect-contracts), or publish the replayed Gallina and receipt together |
 | `python tools/run.py holdfast-parser emit-sync-dwarf SOURCE --output DIR [--ccomp FILE]` | guest | Emit and verify an ELF64 RISC-V DWARF v4 sidecar and manifest for general synchronous lowering ([Q25cq](../PLAN.md#q25cq)) |
 | `python tools/run.py holdfast-parser inspect-lowering SOURCE [--output FILE \| --snapshot FILE --c-source FILE] [--query-json JSON]` | guest | Export or offline-query a [bounded C11/Clight lowering snapshot](../docs/tooling/tooling-protocols.md#retained-lowering-snapshots) |
-| `python tools/run.py holdfast-parser check-frontend-correspondence [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25at](../PLAN.md#q25at) checked synchronous frontend correspondence across Rocq (`FrontendCorrespondence`), inferred-vs-explicit equivalence, and C11/CompCert replay |
+| `python tools/run.py holdfast-parser check-frontend-correspondence [--ccomp FILE] [--no-rocq]` | guest | Compare inferred and explicit widths in the packet and numeric boundary fixtures. Report Rocq replay, C11 observations, CompCert checks and [outstanding frontend evidence](../PLAN.md#q25at). |
 | `python tools/run.py holdfast-parser check-lending-loops [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25fa](../docs/assurance/completion-log.md#q25fa-qualify-carried-loans-and-represented-lending-exits) carried-loan and lending-loop lowering with Rocq (`LendingLoopLowering`) and C11/CompCert exit controls |
 | `python tools/run.py holdfast-parser check-graded-erasure [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25be](../PLAN.md#q25be) graded lowering and erasure, including authored strict-fold demand and erased core values, zero-use C non-interference, and C11/CompCert execution |
 | `python tools/run.py holdfast-parser check-graded-core [--no-rocq] [--full-tree]` | guest | Qualify [Q25fd](../docs/assurance/completion-log.md#q25fd-close-the-mechanized-graded-core-review-limits) mechanized graded core closure (`GradedCoreClosure`), clean-tree Rocq audit, carrier binding, and prior-work comparison |
@@ -112,12 +113,12 @@ or a command for its options.
 | `python tools/run.py holdfast-parser check-arithmetic SOURCE` | guest | Replay [partial word-operation equations](../docs/tooling/elaboration-prototype.md) and audit their kernel assumptions |
 | `python tools/run.py holdfast-parser proof-harness [--qualify \| --serve-mcp] [--no-rocq]` | guest | Run the [Q25fp](../docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) agentic Rocq proof-engineering harness, `pyrocq`/`rocq-mcp` interactive stepping, premise search, proof golfing, and stdio MCP server |
 | `python tools/run.py holdfast-parser smt-trial [--qualify \| --replay FILE] [--smt-bin-dir DIR] [--no-rocq]` | guest | Run the [Q25fe](../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) Apache-2.0 reflective SMT certificate checker trial (`SmtReflect`) plus WSL `cvc5`/`Carcara`/`Ethos`/`Z3` qualification, or replay a retained bundle |
-| `python tools/run.py holdfast-parser check-packet-source-core [--no-rocq]` | guest | Qualify [Q25at](../PLAN.md#q25at) authored packet validator core extraction, `PacketAuthoredCore`/`PacketAuthoredBinding` Rocq replay, and provenance controls |
+| `python tools/run.py holdfast-parser check-packet-source-core [--no-rocq]` | guest | Check the [packet validator and helper bodies](#verifiedos-packet-pilot-replay) against their projected operations and report the Rocq replay status. |
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
-| `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25ek](../PLAN.md#q25ek) constant-time tag verification, trace equivalence, zeroization, and policy controls |
-| `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25bs](../PLAN.md#q25bs) fixed-capacity bump arena, `ArenaLifecycle` model check, and async device-grant lifecycle |
-| `python tools/run.py holdfast-parser check-opaque-loans [--no-rocq]` | guest | Qualify [Q25fg](../PLAN.md#q25fg) separate-package opaque loan interfaces and independent-origin vs joint summaries |
-| `python tools/run.py holdfast-parser check-native-ir [--no-rocq]` | guest | Qualify [Q25dd](../PLAN.md#q25dd) Stage-0 explicit-memory capability IR, closed 9-family census, and Rocq proofs |
+| `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
+| `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena and model-check the device-grant lifecycle. [Driver and target qualification](../PLAN.md#q25bs) |
+| `python tools/run.py holdfast-parser check-opaque-loans [--no-rocq]` | guest | Compare independent and joint loan-origin summaries across locked packages in the [opaque loan trial](../PLAN.md#q25fg). |
+| `python tools/run.py holdfast-parser check-native-ir [--no-rocq]` | guest | Lower the validator and copy service to stage-0 capability IR. Check coverage of nine rule families and report proof erasure and Rocq replay. [Native backend acceptance](../PLAN.md#q25dd) |
 | `python tools/run.py holdfast-parser check-grades SOURCE DEFINITION [--domain DOMAIN] [--infer-grades]` | guest | Report [graded computation and type demand](../docs/tooling/elaboration-prototype.md#pure-graded-source-replay). The default domain is `NatExact`. |
 | `python tools/run.py holdfast-parser emit-web SOURCE FUNCTION --output MODULE.mjs` | guest | Export one [Boolean function](../docs/tooling/pure-prototype.md#boolean-web-output) after exhaustive Node execution and kernel replay |
 | `python tools/run.py holdfast-parser qualify-web` | guest | Check four independent Boolean web-client tables and two corrupted output modules |
@@ -256,56 +257,38 @@ Verify those bundles with `--no-rocq`.
 Use the pinned HoldFast checkout in Linux or WSL with the [native toolchain](#native-tooling)
 and the [contained VerifiedOS compiler](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/contracts/contained-compiler-reuse.md).
 Set `VOS_BUILD_DIR` to the matching Sail build directory and `VOS_MODEL` to
-the VerifiedOS model source. Use absolute guest paths. Run the replay from
-the committed HoldFast checkout.
+the VerifiedOS model source. Run the replay from the committed HoldFast
+checkout. Use absolute guest paths and an existing directory for the report.
 
 ```sh
 python3 tools/run.py holdfast-parser first-slice --ccomp /path/to/ccomp
-python3 tools/run.py holdfast-parser check-packet-source-core
+python3 tools/run.py holdfast-parser check-packet-source-core > /path/to/evidence/packet-source-core.json
 ```
 
-Keep the source-core JSON from the second command with the packet replay. The
-VerifiedOS pin replay runs this producer and retains its projection sites,
-refusal controls and Rocq verdict as `packet-source-core.json`. The audit
-records both framing extent comparisons and the disjointness call. It covers
-the packet bytes and source literals that determine the magic and flag checks,
-the widened payload length and both extent comparisons, and the guarded XOR
-calculation and comparison with the declared checksum. It also records the
-destination scrub, ordered header writes, bounded payload copy and the
-returned read-only destination view. The byte proofs cover the work area and
-absence of a view on refusal. On success they cover the copied bytes, padding,
-suffix and the view's exact payload observations. The live handoff retains this audit under
-`local_producers.Q25at.live_check.packet_source_core`. Its `rocq.unit_sha256`
-identifies the validator, classifier, layout proof, authored core, execution
-proof and generated binding used together in replay. The verifier reconstructs
-this inventory even when checking the binding offline.
-The generated binding also checks the framing, header, length and checksum
-guard predicates against a Rocq parse of their source bytes. The result is
-recorded in `rocq.predicate_syntax_theorems`.
-It also checks the exact scrub statement and four ordered header assignments
-against the projected destination writes. The five span and byte records
-appear in `core.destination_write_statements`; the checked theorem appears
-in `rocq.destination_write_syntax_theorems`. Rocq also checks all five
-authored return statements against the projected exit constructors, copied
-count and shared read-only view. Their ordered source spans and bytes appear
-in `core.return_statements`, and the theorem in `rocq.return_syntax_theorems`.
-It also parses both checksum and payload-copy helper bodies and their two
-validator invocation statements. Their exact byte spans and bytes appear in
-`core.helper_bodies` and `core.helper_call_statements`, and the checked theorem
-appears in `rocq.helper_syntax_theorems`. The offline verifier reconstructs
-these fields.
-The complete validator body is checked against 21 ordered source fragments,
-including the braces and whitespace between them. Its bytes and span appear
-in `core.validator_body`, and the theorem in
-`rocq.validator_body_syntax_theorems`. This bounds the executable body, not
-whole-file parsing or general erasure.
-`core.runtime_projection_sha256` records the four executable syntax projection
-digests, also recorded in the generated binding. The proof-only neighbor adds
-six pure inline proof statements across all four functions. Its runtime
-projection and normalized C11 remain identical. Rocq checks the four functions
-and their three mutable-argument post-states for equality with the original
-elaboration. The verifier reconstructs the comparison units and checks the
-recorded replay mode. Four same-shape changes to runtime expressions refuse.
+Keep `packet-source-core.json` with the packet replay. The live handoff records
+its results under `local_producers.Q25at.live_check.packet_source_core`, omitting
+the Rocq timing measurements. The report's
+`rocq.unit_sha256` identifies the replayed validator, classifier, layout and
+execution proofs, authored core and generated binding. The binding checks the
+following source bytes against the projected operations.
+
+| Authored source | Evidence in `core` | Checked theorems in `rocq` |
+| --- | --- | --- |
+| Framing, header, length and checksum conditions | `guard_headers` | `predicate_syntax_theorems` |
+| Destination scrub and four ordered header writes | `destination_write_statements` | `destination_write_syntax_theorems` |
+| Four error returns and the success return with its copied count and read-only view | `return_statements` | `return_syntax_theorems` |
+| Checksum and payload-copy helpers, including both calls | `helper_bodies`, `helper_call_statements` | `helper_syntax_theorems` |
+| Complete validator body, including the guard inputs, braces and whitespace between its 21 fragments | `validator_body`, `guard_input_bindings` | `validator_body_syntax_theorems` |
+
+The offline verifier reconstructs the source records and proof-unit identities.
+`core.runtime_projection_sha256` identifies the executable syntax of four
+functions. Adding six pure proof statements preserves their projections,
+normalized C11, elaborated results and three mutable-argument post-states.
+Four control edits each change a runtime expression in a different function.
+All four fail the projection check.
+Whole-file correspondence, general erasure and deployed behavior have separate
+acceptance criteria. [Packet proof and receipt contract](../docs/language/first-release.md#qualification-and-receipt-binding)
+
 The live handoff also retains the abstract guard-to-layout bridge audit under
 `local_producers.Q25ap.live_check.entry_bridge`, with its three proof source
 digests and explicit entry premises. The same live entry records the paths
@@ -533,7 +516,8 @@ consistency, the Rocq kernel profile, and plan-summary arithmetic. The full
 checks embedded playground example formatting with the native checked parser,
 using WSL on Windows.
 The Linux CI job also audits GitHub Actions definitions with the locked
-`zizmor` CLI in offline mode.
+`zizmor` CLI in offline mode and checks the generated documentation site with
+`test --only holdfast_playground_search`.
 [CI workflow](../.github/workflows/static.yml) · [Git workflow](../AGENTS.md#git-workflow-and-worktrees)
 
 <a id="wsl-guest-layout-and-tuning"></a>
@@ -595,7 +579,7 @@ is kept in the model source, set `VOS_MODEL` to that source directory.
 ## Dependency and version policy
 
 - Use the Python minor version specified by `project.requires-python` in [tools/pyproject.toml](pyproject.toml).
-- **Exact checker pins**: `dependency-groups.dev` in [tools/pyproject.toml](pyproject.toml) pins exact versions of `ty`, `ruff`, and `rumdl`, resolved with `no-build = true`, `python-downloads = "never"`, and `exclude-newer = "3 days"` in [tools/uv.lock](uv.lock).
+- The [tool manifest](pyproject.toml) pins `ty`, `ruff` and `rumdl`, disables source builds and Python downloads, and sets a three-day release cooldown. The [lockfile](uv.lock) records the resolved packages and wheel hashes.
 - **Reviewed checker schemas**: [tools/ty.toml](ty.toml), [tools/ruff.toml](ruff.toml), and [tools/rumdl.toml](rumdl.toml) are validated against [tools/ty-config.schema.json](ty-config.schema.json), [tools/ruff-config.schema.json](ruff-config.schema.json), and [tools/rumdl-config.schema.json](rumdl-config.schema.json) before any checker runs.
 
 To provision that interpreter with uv, run `uv python install <minor> --default`.
