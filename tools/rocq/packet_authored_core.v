@@ -1080,6 +1080,47 @@ Definition header_write (magic raw_len checksum flags : nat)
   | _ => None
   end.
 
+Inductive parsed_return :=
+| ReturnError (reason : AuthoredExit)
+| ReturnPacket (copied extent : string) (view : AuthoredView).
+
+Definition return_statement (origin limit : N) (bytes : list nat)
+    : option parsed_return :=
+  match statement_tokens origin limit bytes with
+  | Some ["return"; "Err"; "("; reason; ")"; ";"] =>
+    match reason with
+    | "FramingShort" => Some (ReturnError ExitFramingShort)
+    | "BadMagicOrFlags" => Some (ReturnError ExitBadMagicOrFlags)
+    | "LengthOutOfBounds" => Some (ReturnError ExitLengthOutOfBounds)
+    | "ChecksumRejected" => Some (ReturnError ExitChecksumRejected)
+    | _ => None
+    end
+  | Some ["return"; "Ok"; "("; "ValidatedPacket"; "("; copied; ",";
+          "in"; owner; "."; "Slice"; "("; offset; ","; extent; ")";
+          "."; "ReadOnly"; "("; ")"; ")"; ")"; ";"] =>
+    match atom copied, atom owner, atom offset, atom extent with
+    | Some (NameRef c), Some (NameRef o), Some (Literal n), Some (NameRef e) =>
+      if String.eqb o "dst" || String.eqb o "pkt"
+      then Some (ReturnPacket c e (mkAuthoredView (String.eqb o "dst") true n))
+      else None
+    | _, _, _, _ => None
+    end
+  | _ => None
+  end.
+
+Fixpoint return_statements_after (previous : N) (rows : list (N * N * list nat))
+    : option (list parsed_return) :=
+  match rows with
+  | [] => Some []
+  | (origin, limit, bytes) :: rest =>
+    if (previous <=? origin)%N then
+      match return_statement origin limit bytes, return_statements_after limit rest with
+      | Some parsed, Some tail => Some (parsed :: tail)
+      | _, _ => None
+      end
+    else None
+  end.
+
 End GuardSyntax.
 
 End PacketAuthoredCore.
