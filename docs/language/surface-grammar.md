@@ -41,15 +41,15 @@ Grammar actions construct located syntax. Consumers check meaning and well-forme
 
 | Area | Syntax acceptance |
 | --- | --- |
-| Modules and abstraction | Qualified module names, imports, aliases, namespaces, public/private declarations, typed constants, interfaces and implementations, abstract signatures and definitions |
-| Data and dependency | Records, structs, tagged unions, nominal `distinct` wrappers, fields, constructors, named views, generic types and applications, typed ghost indices, region and capture parameters, grade parameters and annotations |
+| Modules and abstraction | Qualified module names, imports, aliases, namespaces, `public`, `private` and `internal` declarations, typed constants, interfaces and implementations, abstract signatures and definitions |
+| Data and dependency | Records, tagged unions, nominal `distinct` wrappers, fields, constructors, named views, generic types and applications, typed ghost indices, region and capture parameters, grade parameters and annotations |
 | Types and resources | Qualified and applied types, ownership, shared/exclusive loans and place-named lifetimes, ghost/tracked/scoped modifiers, function types with captures and effects, dependent binders and universe syntax |
 | Contracts | Requires, ensures, restores, effects (including negative `!` prohibitions and `canceled by` effect sets), unnamed and named (`invariant Clause: EXPR`) invariants, selective invariant opening (`open (ref target) lifts Clause, ... { ... }`), and decreasing measures. `where T : IBound` constrains a generic type parameter. `old` and `final` are ordinary calls. |
 | Expressions | Literal spellings (including multi-quote raw strings and interpolated format templates) and representation suffixes, qualified access, nested calls, indexing and ranges, explicit-placeholder pipelines (`\|>`, `$`), unary/arithmetic/comparison/logical operators, implication, pattern tests, explicit generic application, tuples, lambdas and named holes |
 | Control | Immutable/mutable and typed locals, required-static local constants, scoped `using` disposal (`using let \| var h = init;`), local effect confinement blocks (`effect (...) { ... }`), assignments, blocks, returns, if/else, bounded-loop syntax, exhaustive-match syntax, break/continue and explicit propagation |
 | Grades | Domain carrier/zero/one/add/mul/admits/interpret/laws declarations and parameter use grades |
 | Effects and tasks | Effect operations and resumption bounds, deep/shallow handlers, return/operation clauses, resume/dispose/rehandle, async functions, structured task scopes (`scope (...) { ... }`)/spawn/await/commit and on-cancel cleanup |
-| Mathematical proofs | Definitions, theorem/lemma statements, proof blocks, assertions with optional `by` expression or block justifications, calculations, quantifiers, inductive/coinductive declarations and constructors, universes and typed holes |
+| Mathematical proofs | Definitions, theorems and lemmas, `proof` blocks, `proof by` expressions, assertions with optional `by` justifications, quantifiers, inductive and coinductive declarations, constructors, universes and typed holes |
 | Architecture and hardware | Machine/hardware containers, state/register declarations, transitions/rules, guards, next-state assignments and explicit schedules/cycles |
 
 Declarations are type-first and containers and loop bodies use braces.
@@ -59,8 +59,10 @@ Each nested argument list closes with one `>`. Arguments can be values or
 lifetimes. Parenthesize relational value arguments and use named shift operations.
 Parenthesize callable return types that are themselves callable. Lambdas and
 quantifiers use `=>`, and quantifiers require typed binders. Function types use
-`->`. Proof commands end in semicolons. Architecture and hardware consumers
-must supply transition or circuit interpretations.
+`->`. End a bare assertion or an expression justification with a semicolon,
+as in `assert P;` or `assert P by e;`. A block justification ends at its
+closing brace. Architecture and hardware consumers must supply transition or
+circuit interpretations.
 
 Bounded, token-only lookahead distinguishes type-first local and callback
 annotations (qualified, applied or parenthesized type followed by a binder)
@@ -170,9 +172,9 @@ The checker handles branch substitution and resource compatibility.
 
 Expression matches use `match_expression` and `expression_case` with
 `pattern`, optional `guard` and `value`. They work with calls, operators,
-lambdas, proofs and nested matches. Statement matches use `match` and `case`
-with `PATTERN [when EXPR] => STMT` or block arms. The parser rejects
-`case PATTERN:`, incomplete motives and mixed arm delimiters. Guards use
+lambdas, proofs and nested matches. Statement matches emit a `match` node
+with one `case` node per arm. Write `PATTERN [when EXPR] =>` followed by a
+statement or block. Guards use
 `s_contract_expression` and require `bool` without loan mutation. A guarded
 arm contributes neither to exhaustiveness nor to coverage of later arms.
 
@@ -258,8 +260,8 @@ callable signatures use bodyless functions
 use bodyless `lemma` or `theorem` declarations
 (`lemma ReadLaw(Handle target) ensures Owns(target);`). Lemmas and theorems
 place `requires`, `decreases` and any `where` before one or more `ensures` in
-`contracts`, then end with `proof { ... }` or `;`. Colon-delimited theorem
-propositions are syntax errors. The surface reserves `trait`, `operation`,
+`contracts`. End with `proof { ... }` for a proof block, `proof by e;` for a
+single postcondition, or `;` for a statement alone. The surface reserves `trait`, `operation`,
 `handle`, `open` and `lifts`. In the pure entry, `trait`, `operation`,
 `open` and `lifts` are identifiers.
 
@@ -725,7 +727,10 @@ Both pure routes accept typed immutable `Nat` and `bool` locals, whose
 schema-1 `type` field is null when omitted. An annotation must match the
 initializer. The formatter preserves the authored form.
 
-Match arms use `Pattern [when EXPR] => ...` with commas as separators.
+Match arms begin with `Pattern [when EXPR] =>`. In an expression match,
+separate the arm values with commas and optionally add a trailing comma.
+In a statement match, each arm contains one statement or block and may end
+with a comma.
 Mathematical definition bodies use `definition ... => EXPR;` or the pure
 block form described in [concise syntax refinements](#concise-syntax-refinements). Initializers,
 constants, type aliases, associated-type aliases, and grade-domain equations
