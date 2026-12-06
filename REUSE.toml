@@ -29,3 +29,9 @@ path = [
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 Edward Miller"
 SPDX-License-Identifier = "CC-BY-4.0"
+
+[[annotations]]
+path = "docs/github.svg"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 GitHub Inc."
+SPDX-License-Identifier = "MIT"

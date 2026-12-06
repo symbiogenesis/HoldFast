@@ -12,7 +12,7 @@ records upstream terms and the scope of HoldFast's use.
 | --- | --- |
 | Original Markdown and `docs/evidence/*.json` | [CC-BY-4.0](LICENSES/CC-BY-4.0.txt) |
 | Original code, examples, site assets, configuration, and dependency lock metadata | [Apache-2.0](LICENSES/Apache-2.0.txt) |
-| Embedded Octicons GitHub mark in the [playground](docs/index.html) | [MIT](LICENSES/MIT.txt) |
+| Octicons GitHub mark ([SVG asset](docs/github.svg)) | [MIT](LICENSES/MIT.txt) |
 | Verbatim texts under [LICENSES/](LICENSES/) | Terms stated by each license steward |
 
 ## File markings
@@ -32,10 +32,10 @@ lock files, and binary assets use the path assignments in [REUSE.toml](REUSE.tom
 [REUSE.toml](REUSE.toml) supplies copyright and license assignments by path.
 `python tools/run.py check` verifies assignments and opening marks for tracked
 files, checks additional SPDX license declarations against those assignments,
-and verifies the embedded MIT notice and the tracked license texts. Paths in the
-manifest's `closest` annotations are relative to the repository root. `*` matches
-within a path component and `**` matches recursively. The last matching
-annotation supplies the assignment. [Validation commands](tools/README.md#commands)
+and verifies the MIT notice in the SVG asset and the tracked license texts.
+Paths in the manifest's `closest` annotations are relative to the repository
+root. `*` matches within a path component and `**` matches recursively. The last
+matching annotation supplies the assignment. [Validation commands](tools/README.md#commands)
 
 Run `reuse lint` from the repository root for a full REUSE specification audit.
 [FSFE REUSE tool](https://reuse.software/dev/)

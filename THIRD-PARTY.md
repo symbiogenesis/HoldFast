@@ -189,11 +189,12 @@ is MIT, copyright 2020 Evan Wallace. The esbuild executable, input archives and
 generated browser assets remain outside the tracked tree. Only the generated
 browser assets and their notices enter the Pages artifact and loopback allowlist.
 
-The [playground header](docs/index.html) embeds Primer Octicons v19.43.0's
+The [playground header](docs/index.html) uses Primer Octicons v19.43.0's
 [16-pixel GitHub mark](https://github.com/primer/octicons/blob/35b70b19ae02abf88ae6d91af1e523ac44b9d9eb/icons/mark-github-16.svg)
 as a link to the HoldFast repository. Its [release license](https://github.com/primer/octicons/blob/35b70b19ae02abf88ae6d91af1e523ac44b9d9eb/LICENSE)
 is MIT, copyright 2026 GitHub Inc. Both the hosted and local playgrounds serve
-the SVG and license notice inline. Use of the mark follows
+the [standalone SVG](docs/github.svg) containing the complete license notice.
+Use of the mark follows
 [GitHub's logo guidelines](https://brand.github.com/foundations/logo).
 
 <a id="independent-trace-importer"></a>

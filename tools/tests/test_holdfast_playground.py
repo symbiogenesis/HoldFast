@@ -307,7 +307,7 @@ def _http_authority_and_bounds() -> None:
         for path in ("/", "/index.html", "/app.mjs", "/style.css", "/?example=vectors",
                      "/index.html?example=dependent", "/borrow-checking/", "/graded-types/",
                      "/dependent-types/", "/formal-verification/", "/documentation/", "/language/reference/",
-                     "/topic.css", "/holdfast-icon.svg", "/playground-preview.png", "/sitemap.xml"):
+                     "/topic.css", "/holdfast-icon.svg", "/github.svg", "/playground-preview.png", "/sitemap.xml"):
             status, headers, _raw = _http(server, path, method="GET")
             ensure(status == 200 and headers.get("Cache-Control") == "no-store"
                    and headers.get("Referrer-Policy") == "no-referrer"

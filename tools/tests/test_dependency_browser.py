@@ -44,6 +44,46 @@ def _checked_archive() -> None:
         ensure(target.read_bytes() == body, "failed verification replaced the existing archive")
 
 
+def _octicon_upgrade() -> None:
+    source = Path(__file__).resolve().parents[2]
+    latest = "999.0.0"
+    revision = "a" * 40
+    package = dependency_browser._OCTICONS
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        for name in ("docs/github.svg", "LICENSES/MIT.txt", "THIRD-PARTY.md"):
+            target = root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((source / name).read_bytes())
+        icon = root / "docs/github.svg"
+        before = icon.read_text(encoding="utf-8")
+        version = dependency_browser._source_pin(before, r"Primer Octicons mark-github-16 \(v([\d.]+)\)")
+        notice = root / "THIRD-PARTY.md"
+        before_notice = notice.read_text(encoding="utf-8")
+        archive = root / "octicons.tgz"
+        path = "M1 1L2 2"
+        member = ('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">'
+                  f'<path d="{path}"/></svg>').encode()
+        license_text = (root / "LICENSES/MIT.txt").read_bytes()
+        _archive(archive, {"package/LICENSE": license_text, "package/build/svg/mark-github-16.svg": member})
+        body = archive.read_bytes()
+        url = f"https://registry.npmjs.org/{package}/-/octicons-{latest}.tgz"
+        integrity = "sha512-" + base64.b64encode(hashlib.sha512(body).digest()).decode("ascii")
+        release = dependency_browser._Release(package, latest, {
+            "license": "MIT", "gitHead": revision, "dist": {"tarball": url, "integrity": integrity},
+        })
+        row = dependency_browser.Finding("browser/npm", package, version, latest, "outdated", url)
+        with patch.object(dependency_browser, "get_bytes", return_value=body):
+            dependency_browser._upgrade_octicon(root, row, release)
+        previous = dependency_browser._source_pin(before, r'<path d="([^"]+)"\s*/>')
+        ensure(icon.read_text(encoding="utf-8") == before.replace(f"v{version}", f"v{latest}").replace(previous, path),
+               "the Octicons upgrade changed the notice or surrounding SVG markup")
+        new_notice = notice.read_text(encoding="utf-8")
+        ensure(f"Primer Octicons v{latest}" in new_notice
+               and f"/{revision}/icons/mark-github-16.svg" in new_notice and f"/{revision}/LICENSE" in new_notice
+               and new_notice != before_notice, "the Octicons upgrade left stale revision documentation")
+
+
 def _browser_sanitizer() -> None:
     renderer = b"authoritative editor sanitizer"
     source_map = b"\n//# sourceMappingURL=ignored.map"
@@ -188,6 +228,7 @@ def _pinned_syntax_tool() -> None:
 def cases() -> list[Case]:
     return [
         Case("npm archives require registry SRI and preserve recorded bytes", _checked_archive),
+        Case("Octicons upgrades preserve the standalone SVG notice", _octicon_upgrade),
         Case("the verified browser build swaps the embedded sanitizer", _browser_sanitizer),
         Case("Pages and Monaco share only verified esbuild archives", _verified_esbuild_cache),
         Case("the npm audit independently checks maintainer advisories", _maintainer_advisory_fills_database_gap),

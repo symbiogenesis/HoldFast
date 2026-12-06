@@ -231,6 +231,10 @@ def _published_pages() -> None:
 
 def _page_assets_and_structured_data() -> None:
     files = _artifact()
+    mark = files["github.svg"]
+    ensure(mark.content_type == "image/svg+xml" and mark.body == (_ROOT / "docs/github.svg").read_bytes(),
+           "Pages must preserve the standalone GitHub mark and its license notice byte for byte")
+    ensure(b'src="./github.svg"' in files["index.html"].body, "the homepage must load the licensed SVG asset")
     ensure("common.css" not in files, "shared style source must be assembled into the two page stylesheets")
     for name in ("style.css", "topic.css"):
         body = files[name].body

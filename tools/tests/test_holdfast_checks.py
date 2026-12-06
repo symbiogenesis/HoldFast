@@ -93,33 +93,42 @@ def _spdx_marks_controls() -> None:
         (root / "ok.ml").write_text(f"(* {tag} *)\n", encoding="utf-8")
         (root / "ok.hf").write_text(f"// {tag}\nmodule M;\n", encoding="utf-8")
         (root / "data.json").write_text("{}\n", encoding="utf-8")
+        (root / "docs").mkdir()
+        icon = root / "docs/github.svg"
+        icon.write_text(f"<!-- {bad_tag} -->\n<svg/>\n", encoding="utf-8")
         clean_corpus = corpus.Corpus(
             root, [copyright_doc], {},
-            ["COPYRIGHT.md", "data.json", "ok.ml", "ok.py", "ok.hf", "ok.yml", "script.py"],
+            ["COPYRIGHT.md", "data.json", "docs/github.svg", "ok.ml", "ok.py", "ok.hf", "ok.yml", "script.py"],
         )
         ensure(licensing.marks_findings(root, clean_corpus) == [],
                "valid SPDX marks across file kinds must pass")
 
+        icon.write_text(f"<!-- {tag} -->\n<svg/>\n", encoding="utf-8")
+        (root / "docs/index.html").write_text(f"<!-- {tag} -->\n<!-- {bad_tag} -->\n", encoding="utf-8")
         (root / "bad.py").write_text(f"# {bad_tag}\n", encoding="utf-8")
         (root / "unknown.xyz").write_text(f"# {tag}\n", encoding="utf-8")
         (root / "conflict.py").write_text(f"# {tag}\n# {bad_tag}\n", encoding="utf-8")
         conflicting_prose = corpus.from_text(f"# Heading\n\n<!-- {tag} -->\n", "conflict.md")
         bad_corpus = corpus.Corpus(
             root, [copyright_doc, conflicting_prose], {},
-            ["COPYRIGHT.md", "bad.py", "unknown.xyz", "conflict.py", "conflict.md"],
+            ["COPYRIGHT.md", "bad.py", "unknown.xyz", "conflict.py", "conflict.md", "docs/github.svg", "docs/index.html"],
         )
         found = licensing.marks_findings(root, bad_corpus)
-        ensure(len(found) == 4, f"wrong or conflicting identifiers and unknown suffix must refuse: {found!r}")
+        ensure(len(found) == 6, f"wrong or conflicting identifiers and unknown suffix must refuse: {found!r}")
         ensure(any("conflict.py:2: expected Apache-2.0" in item for item in found),
                "a later conflicting code mark was accepted")
         ensure(any("conflict.md:3: expected CC-BY-4.0" in item for item in found),
                "a Markdown tag overriding its assigned license was accepted")
+        ensure(any("docs/github.svg: expected opening mark" in item and "MIT" in item for item in found),
+               "the standalone icon requires an MIT opening mark")
+        ensure(any("docs/index.html:2: expected Apache-2.0" in item for item in found),
+               "an MIT mark in the original HTML was accepted")
 
 
 def _license_policy_controls() -> None:
     repo = corpus.find_root()
     license_names = ["LICENSES/Apache-2.0.txt", "LICENSES/CC-BY-4.0.txt", "LICENSES/MIT.txt"]
-    files = ["REUSE.toml", "docs/index.html", *license_names]
+    files = ["REUSE.toml", "docs/index.html", "docs/github.svg", *license_names]
     with tempfile.TemporaryDirectory(prefix="holdfast-licensing-") as td:
         root = Path(td)
         for name in files:
@@ -128,18 +137,19 @@ def _license_policy_controls() -> None:
             target.write_bytes((repo / name).read_bytes())
         tracked = [*files, "README.md", "tools/README.md", "tools/uv.lock", "docs/evidence/sample.json"]
         loaded = corpus.Corpus(root, [], {}, tracked)
-        ensure(licensing.findings(root, loaded) == [], "the existing annotations and MIT snippet must pass")
+        ensure(licensing.findings(root, loaded) == [], "the existing annotations and SVG MIT notice must pass")
 
         manifest = root / "REUSE.toml"
         original = manifest.read_text(encoding="utf-8")
-        _, apache, prose = original.split("[[annotations]]")
+        prefix, apache, prose, mit = original.split("[[annotations]]")
         for changed, expected in (
             ("[broken", "REUSE.toml"),
             (original.replace("2026 Edward Miller", ""), "requires nonempty copyright"),
             (original.replace('"CC-BY-4.0"', '"False-License"'), "unsupported SPDX license"),
             (original.replace('"tools/**",', ""), "tools/uv.lock: no copyright and license assignment"),
-            (original.split("[[annotations]]", 1)[0] + "[[annotations]]" + prose + "[[annotations]]" + apache,
-             "tools/README.md: expected CC-BY-4.0"),
+            ("[[annotations]]".join((prefix, prose, apache, mit)), "tools/README.md: expected CC-BY-4.0"),
+            (original.replace('"MIT"', '"Apache-2.0"'), "docs/github.svg: expected MIT"),
+            (original.replace('"docs/github.svg"', '"docs/index.html"'), "docs/index.html: expected Apache-2.0"),
         ):
             manifest.write_text(changed, encoding="utf-8")
             found = licensing.findings(root, loaded)
@@ -150,17 +160,22 @@ def _license_policy_controls() -> None:
         found = licensing.findings(root, corpus.Corpus(root, [], {}, tracked, index))
         ensure(any("MIT.txt: required license text must be tracked" in item for item in found),
                "an untracked license text was accepted")
+        index = set(tracked) - {"docs/github.svg"}
+        found = licensing.findings(root, corpus.Corpus(root, [], {}, tracked, index))
+        ensure(any("github.svg: MIT-licensed SVG must be in a tracked file" in item for item in found),
+               "an untracked MIT-licensed icon was accepted")
         found = licensing.findings(root, corpus.Corpus(root, [], {}, [*tracked, "LICENSES/ISC.txt"]))
         ensure(any("ISC.txt: license text is outside" in item for item in found),
                "an extra license text outside the repository policy was accepted")
 
-        page = root / "docs/index.html"
-        html = page.read_text(encoding="utf-8")
+        icon = root / "docs/github.svg"
+        svg = icon.read_text(encoding="utf-8")
         for old, new, expected in (
-            ("SPDX-Snippet" + "End", "missing end", "expected SPDX snippet markers"),
+            ("<!--\nPrimer Octicons", "<!-- Primer Octicons", "expected MIT notice comment"),
+            ("SPDX-FileCopyrightText: 2026 GitHub Inc.", "missing copyright", "must match LICENSES/MIT.txt"),
             ("Permission is hereby granted", "Permission is withheld", "must match LICENSES/MIT.txt"),
         ):
-            page.write_text(html.replace(old, new), encoding="utf-8")
+            icon.write_text(svg.replace(old, new), encoding="utf-8")
             found = licensing.findings(root, loaded)
             ensure(any(expected in item for item in found), f"missing MIT notice finding {expected}: {found}")
 
