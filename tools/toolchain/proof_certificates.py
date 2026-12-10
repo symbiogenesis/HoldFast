@@ -49,6 +49,8 @@ _MAX_AFFINE_ATOMS = 16
 _MAX_AFFINE_INPUTS = 32
 _MAX_AFFINE_BITS = 64
 _MAX_AFFINE_LITERAL = 256
+_MAX_AFFINE_CUTS = 8
+_MAX_AFFINE_CUT_DIVISOR = 256
 
 
 @dataclass(frozen=True)
@@ -1739,6 +1741,8 @@ class NatAffineProver:
         self.atoms: dict[_Term, int] = {}
         self.inputs: list[_AffineInput] = []
         self.rows: list[_AffineRow] = []
+        self._cuts = 0
+        self._env_cache: _Term | None = None
 
     def _reflect(self, term: _Term, depth: int = 0) -> tuple[_Term, dict[int, int]]:
         self.elab.tick()
@@ -1807,10 +1811,107 @@ class NatAffineProver:
     def _contradicts(row: _AffineRow) -> bool:
         return len(row.coefficients) == 1 and row.coefficients.get(-1, 0) > 0
 
-    def _search(self) -> dict[int, int] | None:
-        rows = self.rows
-        if witness := next((row for row in rows if self._contradicts(row)), None):
-            return witness.weights
+    @staticmethod
+    def _combine_balanced(terms: Sequence[_AffineInput]) -> _AffineInput:
+        current = list(terms)
+        while len(current) > 1:
+            nxt: list[_AffineInput] = []
+            for idx in range(0, len(current) - 1, 2):
+                nxt.append(NatAffineProver._add(current[idx], current[idx + 1]))
+            if len(current) % 2:
+                nxt.append(current[-1])
+            current = nxt
+        return current[0]
+
+    def _build_term_from_coeffs(
+        self, var_terms: Sequence[tuple[int, int]], const_val: int,
+    ) -> tuple[_Term, _Term]:
+        atom_list = tuple(self.atoms)
+        pieces: list[tuple[_Term, _Term]] = []
+        for var_idx, coeff in sorted(var_terms):
+            atom_t = atom_list[var_idx]
+            atom_r = _app(_constant("holdfast_npe_var"), _term("nat", value=var_idx))
+            if coeff == 1:
+                pieces.append((atom_t, atom_r))
+            else:
+                scalar = _term("nat", value=coeff)
+                pieces.append((
+                    _apps(_constant("*"), scalar, atom_t),
+                    _apps(_constant("holdfast_npe_mul"), _app(_constant("holdfast_npe_const"), scalar), atom_r),
+                ))
+        if const_val > 0:
+            c_t = _term("nat", value=const_val)
+            pieces.append((c_t, _app(_constant("holdfast_npe_const"), c_t)))
+        if not pieces:
+            zero = _term("nat", value=0)
+            return zero, _app(_constant("holdfast_npe_const"), zero)
+        while len(pieces) > 1:
+            nxt: list[tuple[_Term, _Term]] = []
+            for idx in range(0, len(pieces) - 1, 2):
+                lt, lr = pieces[idx]
+                rt, rr = pieces[idx + 1]
+                nxt.append((_apps(_constant("+"), lt, rt), _apps(_constant("holdfast_npe_add"), lr, rr)))
+            if len(pieces) % 2:
+                nxt.append(pieces[-1])
+            pieces = nxt
+        return pieces[0]
+
+    def _apply_div_cut(self, row: _AffineRow) -> _AffineRow | None:
+        var_coeffs = [(var, coeff) for var, coeff in row.coefficients.items() if var != -1 and coeff != 0]
+        if not var_coeffs:
+            return None
+        g = gcd(*(abs(coeff) for _, coeff in var_coeffs))
+        const_c = row.coefficients.get(-1, 0)
+        if g < 2 or g > _MAX_AFFINE_CUT_DIVISOR or const_c % g == 0:
+            return None
+        if self._cuts >= _MAX_AFFINE_CUTS or len(self.inputs) >= _MAX_AFFINE_INPUTS:
+            return None
+        if any(weight > _MAX_AFFINE_LITERAL for weight in row.weights.values()):
+            return None
+        new_coeffs = {var: coeff // g for var, coeff in var_coeffs}
+        new_const = (const_c + g - 1) // g
+        if new_const != 0:
+            new_coeffs[-1] = new_const
+        if abs(new_const) > _MAX_AFFINE_LITERAL or any(abs(c) > _MAX_AFFINE_LITERAL for c in new_coeffs.values()):
+            return None
+        combined = self._combine_balanced([
+            self._scale(weight, self.inputs[index]) for index, weight in sorted(row.weights.items())
+        ])
+        pos_vars = [(var, coeff) for var, coeff in new_coeffs.items() if var != -1 and coeff > 0]
+        neg_vars = [(var, -coeff) for var, coeff in new_coeffs.items() if var != -1 and coeff < 0]
+        pos_const = new_const if new_const > 0 else 0
+        neg_const = -new_const if new_const < 0 else 0
+        lhs_term, lhs_refl = self._build_term_from_coeffs(pos_vars, pos_const)
+        rhs_term, rhs_refl = self._build_term_from_coeffs(neg_vars, neg_const)
+        if self._env_cache is None:
+            self._env_cache = NatPolynomialEqualityProver._build_env(tuple(self.atoms))
+        cut_proof = _apps(
+            _constant("holdfast_affine_div_cut"),
+            self._env_cache,
+            _term("nat", value=g),
+            combined.reflected_left,
+            combined.reflected_right,
+            lhs_refl,
+            rhs_refl,
+            _apps(_constant("Refl"), _BOOL, _term("bool", value=1)),
+            combined.proof,
+        )
+        new_index = len(self.inputs)
+        self.inputs.append(_AffineInput(lhs_term, rhs_term, lhs_refl, rhs_refl, cut_proof))
+        self._cuts += 1
+        return _AffineRow(new_coeffs, {new_index: 1})
+
+    def _search(self, *, use_cuts: bool = False) -> dict[int, int] | None:
+        rows: list[_AffineRow] = []
+        for row in self.rows:
+            if self._contradicts(row):
+                return row.weights
+            if use_cuts and (cut := self._apply_div_cut(row)) is not None:
+                if self._contradicts(cut):
+                    return cut.weights
+                rows.append(cut)
+            else:
+                rows.append(row)
 
         def retain(row: _AffineRow, remaining: dict[tuple[tuple[int, int], ...], _AffineRow]) -> None:
             key = tuple(sorted((var, coeff) for var, coeff in row.coefficients.items() if var != -1))
@@ -1849,6 +1950,10 @@ class NatAffineProver:
                     if self._contradicts(merged):
                         return weights
                     if any(var != -1 for var in coefficients):
+                        if use_cuts and (cut := self._apply_div_cut(merged)) is not None:
+                            if self._contradicts(cut):
+                                return cut.weights
+                            merged = cut
                         retain(merged, remaining)
             rows = list(remaining.values())
         return None
@@ -1892,14 +1997,15 @@ class NatAffineProver:
         zero = _term("nat", value=0)
         for atom in tuple(self.atoms):
             self._add_input(zero, atom, _app(_constant("holdfast_nat_zero_leb"), atom))
-        weights = self._search()
+        weights = self._search(use_cuts=False)
+        if weights is None:
+            weights = self._search(use_cuts=True)
         if weights is None:
             return None
-        used = iter(self._scale(weight, self.inputs[index]) for index, weight in sorted(weights.items()))
-        combined = next(used)
-        for premise in used:
-            combined = self._add(combined, premise)
-        env = NatPolynomialEqualityProver._build_env(tuple(self.atoms))
+        combined = self._combine_balanced([
+            self._scale(weight, self.inputs[index]) for index, weight in sorted(weights.items())
+        ])
+        env = self._env_cache or NatPolynomialEqualityProver._build_env(tuple(self.atoms))
         checked = _apps(_constant("Refl"), _BOOL, _term("bool", value=1))
         contradiction = _apps(
             _constant("holdfast_affine_contra"), env, combined.reflected_left, combined.reflected_right,

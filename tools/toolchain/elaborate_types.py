@@ -855,6 +855,7 @@ _GALLINA = {
     "holdfast_affine_add": "holdfast_affine_add",
     "holdfast_affine_scale": "holdfast_affine_scale",
     "holdfast_affine_contra": "holdfast_affine_contra",
+    "holdfast_affine_div_cut": "holdfast_affine_div_cut",
     "holdfast_affine_leb_refute": "holdfast_affine_leb_refute",
     "holdfast_affine_ltb_refute": "holdfast_affine_ltb_refute",
     "holdfast_not_involutive": "holdfast_not_involutive",
@@ -4463,19 +4464,34 @@ Proof.
     reflexivity.
 Qed.
 
-Fixpoint coefficients_eqb (xs ys : list Z) : bool :=
-  match xs, ys with
-  | nil, nil => true
-  | x :: xt, y :: yt => andb (Z.eqb x y) (coefficients_eqb xt yt)
-  | _, _ => false
+Fixpoint all_zero (xs : list Z) : bool :=
+  match xs with
+  | nil => true
+  | x :: xt => andb (Z.eqb x 0) (all_zero xt)
   end.
 
-Lemma coefficients_eqb_eq xs ys : coefficients_eqb xs ys = true -> xs = ys.
+Lemma dot_all_zero env j xs : all_zero xs = true -> dot env j xs = 0.
 Proof.
-  induction xs as [|x xs IH] in ys |- *; destruct ys as [|y ys];
-    cbn [coefficients_eqb]; intro H; try discriminate; try reflexivity.
-  apply Bool.andb_true_iff in H as [Hxy Hrest].
-  apply Z.eqb_eq in Hxy. rewrite Hxy, (IH ys Hrest). reflexivity.
+  induction xs as [|x xs IH] in j |- *; cbn [all_zero dot]; intro H; [reflexivity |].
+  apply Bool.andb_true_iff in H as [Hx Hxs].
+  apply Z.eqb_eq in Hx. subst x. rewrite Z.mul_0_l, Z.add_0_l. exact (IH (S j) Hxs).
+Qed.
+
+Fixpoint coefficients_eqb (xs ys : list Z) : bool :=
+  match xs, ys with
+  | nil, ys => all_zero ys
+  | xs, nil => all_zero xs
+  | x :: xt, y :: yt => andb (Z.eqb x y) (coefficients_eqb xt yt)
+  end.
+
+Lemma coefficients_eqb_dot env j xs ys : coefficients_eqb xs ys = true -> dot env j xs = dot env j ys.
+Proof.
+  induction xs as [|x xs IH] in j, ys |- *; destruct ys as [|y ys];
+    cbn [coefficients_eqb]; intro H; try reflexivity.
+  - symmetry. exact (dot_all_zero env j (y :: ys) H).
+  - exact (dot_all_zero env j (x :: xs) H).
+  - cbn [dot]. apply Bool.andb_true_iff in H as [Hxy Hrest].
+    apply Z.eqb_eq in Hxy. rewrite Hxy, (IH (S j) ys Hrest). reflexivity.
 Qed.
 
 Definition check (lhs rhs : holdfast_npoly_expr) : bool :=
@@ -4490,12 +4506,59 @@ Proof.
   unfold check. destruct (normalize lhs) as [[lc lx]|] eqn:Hl,
     (normalize rhs) as [[rc rx]|] eqn:Hr; try discriminate.
   intros Hcheck Hle. apply Bool.andb_true_iff in Hcheck as [Hcoeff Hlt].
-  apply coefficients_eqb_eq in Hcoeff. subst rx. apply Z.ltb_lt in Hlt.
+  apply (coefficients_eqb_dot env O) in Hcoeff. apply Z.ltb_lt in Hlt.
   apply HoldFastNat.leb_to_le in Hle. apply Nat2Z.inj_le in Hle.
   rewrite (normalize_sound env lhs _ Hl), (normalize_sound env rhs _ Hr) in Hle.
-  unfold value in Hle. cbn [fst snd] in Hle.
+  unfold value in Hle. cbn [fst snd] in Hle. rewrite Hcoeff in Hle.
   apply (Z.lt_irrefl rc). eapply Z.lt_le_trans; [exact Hlt |].
   exact (proj2 (Z.add_le_mono_r lc rc _) Hle).
+Qed.
+
+Definition check_div_cut (k : nat) (lhs rhs lhs' rhs' : holdfast_npoly_expr) : bool :=
+  let kz := Z.of_nat k in
+  match normalize lhs, normalize rhs, normalize lhs', normalize rhs' with
+  | Some lf, Some rf, Some lf', Some rf' =>
+    let a := add (scale kz lf') rf in
+    let b := add (scale kz rf') lf in
+    andb (Z.ltb 0 kz) (andb (coefficients_eqb (snd a) (snd b)) (Z.ltb (fst a - fst b) kz))
+  | _, _, _, _ => false
+  end.
+
+Lemma div_cut env k lhs rhs lhs' rhs' :
+  check_div_cut k lhs rhs lhs' rhs' = true ->
+  Nat.leb (holdfast_npoly_eval env lhs) (holdfast_npoly_eval env rhs) = true ->
+  Nat.leb (holdfast_npoly_eval env lhs') (holdfast_npoly_eval env rhs') = true.
+Proof.
+  unfold check_div_cut.
+  destruct (normalize lhs) as [lf|] eqn:Hl,
+    (normalize rhs) as [rf|] eqn:Hr,
+    (normalize lhs') as [lf'|] eqn:Hl',
+    (normalize rhs') as [rf'|] eqn:Hr'; try discriminate.
+  intros Hcheck Hle.
+  apply Bool.andb_true_iff in Hcheck as [Hk Hrest].
+  apply Bool.andb_true_iff in Hrest as [Hcoeff Hlt].
+  apply Z.ltb_lt in Hk. apply Z.ltb_lt in Hlt.
+  apply (coefficients_eqb_dot env O) in Hcoeff.
+  apply HoldFastNat.leb_to_le in Hle. apply Nat2Z.inj_le in Hle.
+  rewrite (normalize_sound env lhs _ Hl), (normalize_sound env rhs _ Hr) in Hle.
+  apply HoldFastNat.le_to_leb, Nat2Z.inj_le.
+  rewrite (normalize_sound env lhs' _ Hl'), (normalize_sound env rhs' _ Hr').
+  destruct (Z.le_gt_cases (value env lf') (value env rf')) as [Hok | Hbad]; [exact Hok |].
+  exfalso.
+  apply Z.le_succ_l in Hbad. rewrite <- Z.add_1_r in Hbad.
+  apply (Z.mul_le_mono_nonneg_l _ _ (Z.of_nat k) (Z.lt_le_incl _ _ Hk)) in Hbad.
+  rewrite Z.mul_add_distr_l, Z.mul_1_r in Hbad.
+  pose proof (Z.add_le_mono _ _ _ _ Hbad Hle) as Hsum.
+  rewrite <- Z.add_assoc, (Z.add_comm (Z.of_nat k) (value env lf)), Z.add_assoc in Hsum.
+  rewrite <- (value_scale env (Z.of_nat k) rf'), <- (value_scale env (Z.of_nat k) lf') in Hsum.
+  rewrite <- (value_add env (scale (Z.of_nat k) rf') lf),
+          <- (value_add env (scale (Z.of_nat k) lf') rf) in Hsum.
+  unfold value in Hsum. rewrite <- Hcoeff in Hsum.
+  rewrite Z.add_shuffle0 in Hsum.
+  apply (proj2 (Z.add_le_mono_r _ _ _)) in Hsum.
+  rewrite Z.add_comm in Hsum.
+  rewrite Z.lt_sub_lt_add_r in Hlt.
+  exact (Z.lt_irrefl _ (Z.le_lt_trans _ _ _ Hsum Hlt)).
 Qed.
 
 Lemma add_le (a b c d : nat) : Nat.leb a b = true -> Nat.leb c d = true ->
@@ -4519,6 +4582,7 @@ Definition holdfast_affine_check := HoldFastAffine.check.
 Definition holdfast_affine_add := HoldFastAffine.add_le.
 Definition holdfast_affine_scale := HoldFastAffine.scale_le.
 Definition holdfast_affine_contra := HoldFastAffine.contradiction.
+Definition holdfast_affine_div_cut := HoldFastAffine.div_cut.
 Definition holdfast_affine_leb_refute := HoldFastAffine.leb_refute.
 Definition holdfast_affine_ltb_refute := HoldFastAffine.ltb_refute.
 """
