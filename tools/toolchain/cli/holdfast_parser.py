@@ -1484,6 +1484,18 @@ def _run_spec_closure(root: Path, args: argparse.Namespace) -> dict[str, object]
     return closure
 
 
+def _run_redteam(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import redteam
+
+    if args.list_scenarios:
+        return {"schema": 1, "accepted": True, "scenarios": redteam.list_scenarios()}
+    if args.self_test:
+        return redteam.self_test(root, sandbox_mode=args.sandbox, include_toolchain=not args.no_toolchain)
+    if not args.scenario or args.submission_dir is None:
+        raise ValueError("redteam requires --list-scenarios, --self-test, or both --scenario and --submission-dir")
+    return redteam.evaluate_submission(root, args.scenario, args.submission_dir, sandbox_mode=args.sandbox)
+
+
 def _run_check_tripwires(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import tripwires
 
@@ -1908,6 +1920,17 @@ def main(argv: list[str] | None = None) -> int:
     c_tw.add_argument("--mode", choices=("tree", "phase1-cleanup"), default="tree")
     c_tw.add_argument("--resolved-bug", help="resolved bug ID for phase1-cleanup verification")
     c_tw.add_argument("--test-ref", type=Path, help="flipped regression test file for phase1-cleanup")
+    c_rt = commands.add_parser(
+        "redteam",
+        help="run adversarial red-teaming scenarios against HoldFast verification gates",
+    )
+    c_rt.set_defaults(report=_run_redteam)
+    c_rt.add_argument("--list-scenarios", action="store_true", help="list built-in red-team scenarios")
+    c_rt.add_argument("--self-test", action="store_true", help="run built-in adversarial probe submissions")
+    c_rt.add_argument("--no-toolchain", action="store_true", help="skip parser/elaborator probes in --self-test")
+    c_rt.add_argument("--scenario", help="scenario ID to evaluate")
+    c_rt.add_argument("--submission-dir", type=Path, help="untrusted submission directory")
+    c_rt.add_argument("--sandbox", choices=("auto", "require", "off"), default="auto")
     c_ob = commands.add_parser(
         "obligations",
         help="build a per-declaration evidence ledger and optionally ratchet against a baseline",
