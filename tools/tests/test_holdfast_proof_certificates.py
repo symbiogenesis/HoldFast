@@ -892,6 +892,110 @@ public lemma MultiFactByProp(bool p, bool q, bool r)
     ensure(raised.exception.kind == "type", f"unexpected error kind: {raised.exception}")
 
 
+def _nat_affine_div_cut_certificates(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    source = b"""module NatAffineDivCut;
+public Nat ParityContra(Nat i, Nat n) {
+    if (2 * i <= 2 * n + 1) {
+        if (2 * n + 1 <= 2 * i) {
+            assert i + 1 <= n;
+        }
+    }
+    return i;
+}
+
+public Nat DivRound(Nat k, Nat i, Nat n) {
+    if (2 * i <= 2 * n + 1) {
+        if (2 * k <= 2 * i + 1) {
+            assert k <= n;
+        }
+    }
+    return k;
+}
+
+public Nat Align8(Nat c, Nat a, Nat b) {
+    if (8 * a <= 8 * b + 7) {
+        if (8 * c <= 8 * a + 7) {
+            assert c <= b;
+        }
+    }
+    return c;
+}
+
+public Nat BalancedChain(Nat a, Nat b, Nat c, Nat d, Nat e, Nat f) {
+    if (a <= b) {
+        if (b <= c) {
+            if (c <= d) {
+                if (d <= e) {
+                    if (e <= f) {
+                        assert a <= f;
+                    }
+                }
+            }
+        }
+    }
+    return a;
+}
+"""
+    with parser.cached_build(TOOLS.parent) as compiled:
+        def check(program: bytes) -> str:
+            return elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True)).gallina
+
+        gallina = check(source)
+        bad = b"""module NatAffineDivCutBad;
+public Nat TooLoose(Nat i, Nat n) {
+    if (2 * i <= 2 * n + 2) {
+        assert i <= n;
+    }
+    return i;
+}
+"""
+        with raises(HoldFastError, msg="2 * i <= 2 * n + 2 must not prove i <= n"):
+            check(bad)
+
+    module = elaborate.gallina_module_name("NatAffineDivCut")
+    consumers = []
+    tampered = None
+    for label, assertion, statement in (
+        ("parity_contra", b"assert i + 1 <= n;",
+         "forall i n, Nat.leb (2 * i) (2 * n + 1) = true -> Nat.leb (2 * n + 1) (2 * i) = true -> "
+         "Nat.leb (i + 1) n = true"),
+        ("div_round", b"assert k <= n;",
+         "forall k i n, Nat.leb (2 * i) (2 * n + 1) = true -> Nat.leb (2 * k) (2 * i + 1) = true -> "
+         "Nat.leb k n = true"),
+        ("align8", b"assert c <= b;",
+         "forall c a b, Nat.leb (8 * a) (8 * b + 7) = true -> Nat.leb (8 * c) (8 * a + 7) = true -> "
+         "Nat.leb c b = true"),
+        ("balanced_chain", b"assert a <= f;",
+         "forall a b c d e f, Nat.leb a b = true -> Nat.leb b c = true -> Nat.leb c d = true -> "
+         "Nat.leb d e = true -> Nat.leb e f = true -> Nat.leb a f = true"),
+    ):
+        start = source.index(assertion)
+        end = start + len(assertion)
+        [name] = [item for item in solver_ledger.math_exports(gallina)
+                  if item.startswith(f"holdfast_assert_{start}_{end}_")]
+        definition_start = gallina.index(f"Definition {name} :")
+        definition_end = gallina.index(".\n", definition_start)
+        definition = gallina[definition_start:definition_end]
+        if label != "balanced_chain":
+            ensure("holdfast_affine_div_cut" in definition, f"{label} did not emit holdfast_affine_div_cut")
+        if label == "align8":
+            good_k = "holdfast_affine_div_cut"
+            ensure("(8 : Corelib.Init.Datatypes.nat)" in definition, "align8 missing divisor 8")
+            tampered = gallina[:definition_start] + definition.replace(
+                "(8 : Corelib.Init.Datatypes.nat)", "(7 : Corelib.Init.Datatypes.nat)", 1,
+            ) + gallina[definition_end:]
+            ensure(good_k in tampered, "corruption check lost div_cut")
+        consumers.append(f"Example {label} : {statement} := {module}.{name}.\nPrint Assumptions {label}.\n")
+    _replay_gallina("NatAffineDivCut", gallina, "".join(consumers), len(consumers), batch=batch)
+    if tampered is None:
+        raise AssertionError("missing div-cut corruption control")
+    with raises(AssertionError) as rejected:
+        _replay_gallina("NatAffineDivCutTampered", tampered, "", 0, batch=batch)
+    message = str(rejected.exception)
+    ensure("rocq c failed:" in message and ("expected to have type" in message or "was expected" in message),
+           f"wrong Rocq refusal for corrupt div-cut certificate: {message}")
+
+
 def cases() -> list[Case]:
     batch = rocq_cache.BatchChecker()
     return [
@@ -908,6 +1012,8 @@ def cases() -> list[Case]:
              partial(_weighted_nat_difference_logic, batch=batch), lane="toolchain"),
         Case("nat-affine-capacity-certificates",
              partial(_nat_affine_capacity_certificates, batch=batch), lane="toolchain"),
+        Case("nat-affine-div-cut-certificates",
+             partial(_nat_affine_div_cut_certificates, batch=batch), lane="toolchain"),
         Case("fixed-int-order-certificates",
              partial(_fixed_int_order_certificates, batch=batch), lane="toolchain"),
         Case("mizar-equalizer-nat-poly-replay",

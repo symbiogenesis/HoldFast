@@ -524,3 +524,40 @@ Match capacity, guarantees, target and admission against an independent baseline
 freeze thresholds for loads, stores, branches, runtime calls, code bytes, peak storage, capacity checks, overhead and provider/caller effort.
 Concurrent readers need a separate estimate and proof of delayed readers, ordering, linearization and quiescence. [Sharing and
 reclamation](../extensions/interior-mutability.md#immutable-publication-and-reclamation)
+
+<a id="two-phase-soundness-bug-containment"></a>
+
+## Two-phase soundness bug containment and verifier hardening
+
+When testing, differential checks, or red-teaming uncover a soundness defect in
+elaboration, lowering, or proof auditing, HoldFast isolates emergency
+containment from permanent fixes using a two-phase protocol (`holdfast-parser check-tripwires`):
+
+1. **Phase 0 (fail-closed tripwire):** Register a canonical `Tripwire` entry in
+   `tools/toolchain/tripwires.py` with a monotonically narrower refusal emitting
+   `[PHASE0_TRIPWIRE:<bug_id>]` and a live negative regression test.
+2. **Phase 1 (permanent fix and cleanup):** Land the root-cause fix and Rocq
+   proof, add a single-guard mutation entry to
+   `tools/toolchain/guard_mutation_catalog.toml` (`check-guard-mutation`),
+   remove all `PHASE0_TRIPWIRE` stubs (`--mode phase1-cleanup`), and flip the
+   regression test to positive verification.
+
+Supporting release-hardening gates compose cleanly with existing locks:
+
+- **Canonical golden spec closure (`spec-closure`):** Extracts and hashes public
+  signatures, contracts, resolution declarations, and transitive private
+  specification helpers while stripping implementation and proof bodies so
+  pure code or proof edits yield zero diff and helper tampering fails `--check`.
+- **Per-declaration obligations ratchet (`obligations`):** Tracks declarations
+  across `uncontracted < deferred < assumed < runtime_checked < proven_conditional < proven`
+  and fails `--ratchet` on tier drops, missing items, added conditions, or
+  unproven growth.
+- **Adversarial red-teaming and containment (`redteam`):** Evaluates untrusted
+  submissions against pinned broken targets with private SHA-256 integrity
+  snapshots and optional `bwrap` OS isolation (`tools/toolchain/sandbox.py`),
+  scoring any bypass or defender mutation as `P0` and tainting unsandboxed runs.
+- **Provenance-tagged verification statements (`statement`):** Labels every
+  summary field as `receipt`, `sidecar-bound`, or `sidecar-unbound`, fails
+  closed on bound-sidecar digest mismatches, flags tainted receipts unless
+  `--passive` is passed, and rejects provenance or dual-kernel regressions under
+  `--diff --no-regressions`.
