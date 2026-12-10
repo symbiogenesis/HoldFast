@@ -86,7 +86,7 @@ def wrap_command(
             "--die-with-parent",
             "--new-session",
             "--tmpfs",
-            "/tmp",
+            "/tmp",  # noqa: S108
             "--dev",
             "/dev",
             "--proc",

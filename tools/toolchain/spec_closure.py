@@ -77,7 +77,7 @@ def extract_closure(source: bytes, tree: Mapping[str, Json] | dict[str, Json]) -
     """Extract the canonical transitive specification closure from a parsed HoldFast AST."""
     raw_ast = tree.get("ast")
     if not isinstance(raw_ast, dict):
-        raise ValueError("parsed tree missing 'ast' mapping")
+        raise TypeError("parsed tree missing 'ast' mapping")
     ast_node = cast("Node", strip_spans(cast("Json", raw_ast)))
     module = _decl_name(ast_node)
     if module is None:
@@ -85,15 +85,13 @@ def extract_closure(source: bytes, tree: Mapping[str, Json] | dict[str, Json]) -
 
     raw_decls = ast_node.get("declarations")
     if not isinstance(raw_decls, list):
-        raise ValueError("module AST missing 'declarations' list")
+        raise TypeError("module AST missing 'declarations' list")
 
     resolution: list[Node] = []
     public_items: dict[str, Node] = {}
     helper_pool: dict[str, Node] = {}
 
     for item in cast("Sequence[Node]", raw_decls):
-        if not isinstance(item, dict):
-            continue
         kind = str(item.get("kind", ""))
         if kind in {"import", "impl"}:
             resolution.append(item)

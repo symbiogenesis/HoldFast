@@ -23,7 +23,7 @@ def _load_json_object(path: Path, label: str) -> tuple[bytes, dict[str, object]]
     raw = path.read_bytes()
     data = json.loads(raw.decode("utf-8"))
     if not isinstance(data, dict):
-        raise ValueError(f"{label} {path} must be a JSON object")
+        raise TypeError(f"{label} {path} must be a JSON object")
     return raw, cast("dict[str, object]", data)
 
 

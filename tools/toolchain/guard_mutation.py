@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 import sys
@@ -12,7 +11,7 @@ import textwrap
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal
 
 from toolchain import proofenv
 
@@ -46,7 +45,7 @@ def load_catalog(path: Path) -> tuple[GuardEntry, ...]:
     parsed: list[GuardEntry] = []
     for idx, item in enumerate(entries):
         if not isinstance(item, dict):
-            raise ValueError(f"guard[{idx}] must be a table")
+            raise TypeError(f"guard[{idx}] must be a table")
         guard_id = str(item.get("id", "")).strip()
         suite_raw = str(item.get("suite", "")).strip()
         file_rel = str(item.get("file", "")).strip()
@@ -62,10 +61,9 @@ def load_catalog(path: Path) -> tuple[GuardEntry, ...]:
         if not isinstance(anchor, str) or not anchor:
             raise ValueError(f"guard {guard_id!r} requires a non-empty string anchor")
         if not isinstance(replacement, str):
-            raise ValueError(f"guard {guard_id!r} requires a string replacement")
+            raise TypeError(f"guard {guard_id!r} requires a string replacement")
         seen.add(guard_id)
-        suite = cast("Literal['python', 'rocq']", suite_raw)
-        if suite == "python":
+        if suite_raw == "python":
             pos = str(item.get("positive_code", "")).strip()
             neg = str(item.get("negative_code", "")).strip()
             if not pos or not neg:
@@ -302,7 +300,7 @@ def evaluate_catalog(
     """Run all selected guard-mutation checks and return a structured verdict."""
     resolved_catalog = (catalog_path or DEFAULT_CATALOG).resolve()
     entries = load_catalog(resolved_catalog)
-    selected = [entry for entry in entries if suite == "all" or entry.suite == suite]
+    selected = [entry for entry in entries if suite in {"all", entry.suite}]
     sources = {entry.guard_id: _validate_anchor(root, entry) for entry in selected}
 
     rocq_cmd: list[str] | None = None

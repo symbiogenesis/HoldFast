@@ -139,8 +139,8 @@ def _record_item(
             "id": item_id,
             "tier": tier,
             "conditions": sorted(conditions),
-            "sources": [source_ref] if source_ref else [],
-            "evidence": [evidence_ref] if evidence_ref else [],
+            "sources": [source_ref] if source_ref is not None else [],
+            "evidence": [evidence_ref] if evidence_ref is not None else [],
         }
         return
     cur_tier = cast("str", existing["tier"])
@@ -151,16 +151,16 @@ def _record_item(
         merged = set(cast("list[str]", existing["conditions"]))
         if len(conditions) < len(merged) or not merged:
             existing["conditions"] = sorted(conditions)
-    if source_ref and source_ref not in cast("list[str]", existing["sources"]):
+    if source_ref is not None and source_ref not in cast("list[str]", existing["sources"]):
         cast("list[str]", existing["sources"]).append(source_ref)
-    if evidence_ref and evidence_ref not in cast("list[str]", existing["evidence"]):
+    if evidence_ref is not None and evidence_ref not in cast("list[str]", existing["evidence"]):
         cast("list[str]", existing["evidence"]).append(evidence_ref)
 
 
 def build_ledger(
     scope: str,
     *,
-    sources: Sequence[tuple[str, bytes, Mapping[str, Json] | dict[str, Json]]] = (),
+    sources: Sequence[tuple[str, bytes, Mapping[str, Json]]] = (),
     receipts: Sequence[tuple[str, Mapping[str, object]]] = (),
     audit_assumptions: bool = False,
 ) -> dict[str, object]:
@@ -174,8 +174,10 @@ def build_ledger(
         source_records.append({"kind": "source", "label": label, "sha256": sha256_bytes(raw_bytes)})
         raw_ast = parsed_tree.get("ast")
         if not isinstance(raw_ast, dict):
-            raise ValueError(f"source {label!r} missing AST")
-        ast_node = cast("dict[str, object]", strip_spans(cast("Json", raw_ast)))
+            raise TypeError(f"source {label!r} missing AST")
+        ast_node = strip_spans(raw_ast)
+        if not isinstance(ast_node, dict):
+            raise TypeError(f"source {label!r} stripped AST must be a mapping")
         module = _ast_decl_name(ast_node) or "<unknown>"
         decls = ast_node.get("declarations")
         if not isinstance(decls, list):
@@ -187,7 +189,7 @@ def build_ledger(
             if kind not in _CONTRACT_DECL_KINDS:
                 continue
             name = _ast_decl_name(decl)
-            if not name:
+            if name is None:
                 continue
             item_id = f"{module}::{name}"
             tier = "deferred" if _has_specification_contract(decl) else "uncontracted"
@@ -248,7 +250,7 @@ def build_ledger(
 
     # Apply --audit-assumptions downgrade after selecting strongest proof per item
     ordered_items: list[dict[str, object]] = []
-    tier_counts: dict[str, int] = {tier: 0 for tier in TIERS}
+    tier_counts: dict[str, int] = dict.fromkeys(TIERS, 0)
     for item_id in sorted(items_by_id):
         row = dict(items_by_id[item_id])
         tier = cast("str", row["tier"])
@@ -346,8 +348,10 @@ def compare_ratchet(baseline: dict[str, object], current: dict[str, object]) -> 
                     "added_conditions": added,
                 })
 
-    b_unproven = int(cast("dict[str, object]", baseline["summary"])["unproven"])  # type: ignore[arg-type]
-    c_unproven = int(cast("dict[str, object]", current["summary"])["unproven"])  # type: ignore[arg-type]
+    b_summary = cast("dict[str, int]", baseline["summary"])
+    c_summary = cast("dict[str, int]", current["summary"])
+    b_unproven = int(b_summary["unproven"])
+    c_unproven = int(c_summary["unproven"])
     if c_unproven > b_unproven:
         regressions.append({
             "id": "<summary>",

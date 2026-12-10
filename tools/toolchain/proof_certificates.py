@@ -1815,9 +1815,7 @@ class NatAffineProver:
     def _combine_balanced(terms: Sequence[_AffineInput]) -> _AffineInput:
         current = list(terms)
         while len(current) > 1:
-            nxt: list[_AffineInput] = []
-            for idx in range(0, len(current) - 1, 2):
-                nxt.append(NatAffineProver._add(current[idx], current[idx + 1]))
+            nxt = [NatAffineProver._add(current[idx], current[idx + 1]) for idx in range(0, len(current) - 1, 2)]
             if len(current) % 2:
                 nxt.append(current[-1])
             current = nxt
@@ -1827,18 +1825,19 @@ class NatAffineProver:
         self, var_terms: Sequence[tuple[int, int]], const_val: int,
     ) -> tuple[_Term, _Term]:
         atom_list = tuple(self.atoms)
-        pieces: list[tuple[_Term, _Term]] = []
-        for var_idx, coeff in sorted(var_terms):
-            atom_t = atom_list[var_idx]
-            atom_r = _app(_constant("holdfast_npe_var"), _term("nat", value=var_idx))
-            if coeff == 1:
-                pieces.append((atom_t, atom_r))
-            else:
-                scalar = _term("nat", value=coeff)
-                pieces.append((
-                    _apps(_constant("*"), scalar, atom_t),
-                    _apps(_constant("holdfast_npe_mul"), _app(_constant("holdfast_npe_const"), scalar), atom_r),
-                ))
+        pieces = [
+            (atom_list[var_idx], _app(_constant("holdfast_npe_var"), _term("nat", value=var_idx)))
+            if coeff == 1
+            else (
+                _apps(_constant("*"), scalar := _term("nat", value=coeff), atom_list[var_idx]),
+                _apps(
+                    _constant("holdfast_npe_mul"),
+                    _app(_constant("holdfast_npe_const"), scalar),
+                    _app(_constant("holdfast_npe_var"), _term("nat", value=var_idx)),
+                ),
+            )
+            for var_idx, coeff in sorted(var_terms)
+        ]
         if const_val > 0:
             c_t = _term("nat", value=const_val)
             pieces.append((c_t, _app(_constant("holdfast_npe_const"), c_t)))
@@ -1879,7 +1878,7 @@ class NatAffineProver:
         ])
         pos_vars = [(var, coeff) for var, coeff in new_coeffs.items() if var != -1 and coeff > 0]
         neg_vars = [(var, -coeff) for var, coeff in new_coeffs.items() if var != -1 and coeff < 0]
-        pos_const = new_const if new_const > 0 else 0
+        pos_const = max(0, new_const)
         neg_const = -new_const if new_const < 0 else 0
         lhs_term, lhs_refl = self._build_term_from_coeffs(pos_vars, pos_const)
         rhs_term, rhs_refl = self._build_term_from_coeffs(neg_vars, neg_const)

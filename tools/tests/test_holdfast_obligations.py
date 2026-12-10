@@ -8,14 +8,15 @@ import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from typing import cast
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import Case, ensure
 from toolchain import obligations
 from toolchain.cli import holdfast_parser as cli
 
 
 def _ledger_tiers_and_ratchet() -> None:
-    receipt_v1 = {
+    receipt_v1: dict[str, object] = {
         "claims": [
             {"module": "Demo", "declaration": "FastPath", "status": "established", "assumptions": []},
             {
@@ -28,19 +29,24 @@ def _ledger_tiers_and_ratchet() -> None:
         ],
     }
     ledger_v1 = obligations.build_ledger("demo-pkg", receipts=[("r1.json", receipt_v1)])
-    items_v1 = {row["id"]: row for row in ledger_v1["items"]}  # type: ignore[index]
+    items_v1 = {
+        str(row["id"]): row for row in cast("list[dict[str, object]]", ledger_v1["items"])
+    }
     ensure(items_v1["Demo::FastPath"]["tier"] == "proven", f"wrong FastPath tier: {items_v1}")
     ensure(items_v1["Demo::GuardedPath"]["tier"] == "proven_conditional", f"wrong GuardedPath tier: {items_v1}")
     ensure(items_v1["Demo::CheckedPath"]["tier"] == "runtime_checked", f"wrong CheckedPath tier: {items_v1}")
-    ensure(ledger_v1["summary"]["unproven"] == 2, f"wrong unproven count: {ledger_v1}")
+    summary_v1 = cast("dict[str, object]", ledger_v1["summary"])
+    ensure(summary_v1["unproven"] == 2, f"wrong unproven count: {ledger_v1}")
 
     # --audit-assumptions moves proven_conditional -> assumed
     audited = obligations.build_ledger("demo-pkg", receipts=[("r1.json", receipt_v1)], audit_assumptions=True)
-    audited_items = {row["id"]: row for row in audited["items"]}  # type: ignore[index]
+    audited_items = {
+        str(row["id"]): row for row in cast("list[dict[str, object]]", audited["items"])
+    }
     ensure(audited_items["Demo::GuardedPath"]["tier"] == "assumed", f"expected assumed: {audited_items}")
 
     # Upgrade CheckedPath -> proven and add a new proven item -> ratchet passes (exit 0)
-    receipt_v2 = {
+    receipt_v2: dict[str, object] = {
         "claims": [
             {"module": "Demo", "declaration": "FastPath", "status": "established"},
             {"module": "Demo", "declaration": "GuardedPath", "status": "conditional", "assumptions": ["host-clock"]},
@@ -61,7 +67,8 @@ def _ledger_tiers_and_ratchet() -> None:
         ],
     })])
     code, report = obligations.compare_ratchet(ledger_v1, downgraded)
-    ensure(code == 1 and report["regressions"][0]["kind"] == "tier_regression", f"tier drop missed: {report}")
+    regressions = cast("list[dict[str, object]]", report["regressions"])
+    ensure(code == 1 and regressions[0]["kind"] == "tier_regression", f"tier drop missed: {report}")
 
     # Missing item -> exit 1
     missing = obligations.build_ledger("demo-pkg", receipts=[("missing.json", {
@@ -71,7 +78,8 @@ def _ledger_tiers_and_ratchet() -> None:
         ],
     })])
     code, report = obligations.compare_ratchet(ledger_v1, missing)
-    ensure(code == 1 and report["regressions"][0]["kind"] == "missing_item", f"missing item missed: {report}")
+    regressions = cast("list[dict[str, object]]", report["regressions"])
+    ensure(code == 1 and regressions[0]["kind"] == "missing_item", f"missing item missed: {report}")
 
     # Added condition on proven_conditional -> exit 1
     more_cond = obligations.build_ledger("demo-pkg", receipts=[("cond.json", {
@@ -87,7 +95,8 @@ def _ledger_tiers_and_ratchet() -> None:
         ],
     })])
     code, report = obligations.compare_ratchet(ledger_v1, more_cond)
-    ensure(code == 1 and report["regressions"][0]["kind"] == "added_conditions", f"added condition missed: {report}")
+    regressions = cast("list[dict[str, object]]", report["regressions"])
+    ensure(code == 1 and regressions[0]["kind"] == "added_conditions", f"added condition missed: {report}")
 
     # Unproven count growth via new uncontracted function -> exit 1
     unproven_growth = obligations.build_ledger("demo-pkg", receipts=[("growth.json", {
@@ -99,7 +108,8 @@ def _ledger_tiers_and_ratchet() -> None:
         ],
     })])
     code, report = obligations.compare_ratchet(ledger_v1, unproven_growth)
-    ensure(code == 1 and report["regressions"][0]["kind"] == "unproven_growth", f"unproven growth missed: {report}")
+    regressions = cast("list[dict[str, object]]", report["regressions"])
+    ensure(code == 1 and regressions[0]["kind"] == "unproven_growth", f"unproven growth missed: {report}")
 
     # Mismatched scope or audit_assumptions -> exit 2
     other_scope = obligations.build_ledger("other-pkg", receipts=[("r1.json", receipt_v1)])

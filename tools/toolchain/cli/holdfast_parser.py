@@ -1456,6 +1456,80 @@ def _run_proof_transfer_trial_cli(root: Path, args: argparse.Namespace) -> dict[
     )
 
 
+def _handle_statement_command(args: argparse.Namespace) -> int:
+    from toolchain import verification_statement
+
+    if args.diff:
+        if args.base is None or args.head is None:
+            raise ValueError("statement --diff requires --base and --head")
+        base_doc = json.loads(args.base.read_text(encoding="utf-8"))
+        head_doc = json.loads(args.head.read_text(encoding="utf-8"))
+        diff_doc = verification_statement.diff_statements(base_doc, head_doc)
+        print(json.dumps(diff_doc, indent=2, sort_keys=True))
+        if args.no_regressions and diff_doc["has_regressions"]:
+            return 1
+        return 0
+    if args.receipt is None:
+        raise ValueError("statement requires --receipt (or --diff --base ... --head ...)")
+    stmt = verification_statement.render_statement(
+        args.receipt,
+        spec_closure_path=args.spec_closure,
+        obligations_path=args.obligations,
+        dual_kernel_path=args.dual_kernel,
+        unbound_notes_path=args.unbound_notes,
+        passive=args.passive,
+    )
+    if args.format == "markdown":
+        print(verification_statement.format_markdown(stmt), end="")
+    else:
+        print(json.dumps(stmt, indent=2, sort_keys=True))
+    return 0
+
+
+def _handle_obligations_command(root: Path, args: argparse.Namespace) -> int:
+    from toolchain import obligations
+
+    parsed_sources: list[tuple[str, bytes, dict[str, holdfast_parser.Json]]] = []
+    if args.source:
+        with holdfast_parser.cached_build(root) as compiled:
+            for src_path in args.source:
+                snap = read_source(src_path)
+                tree = holdfast_parser.parse_source(compiled, snap.data, surface=True)
+                ensure_unchanged(snap)
+                parsed_sources.append((str(src_path), snap.data, tree))
+    loaded_receipts: list[tuple[str, dict[str, object]]] = []
+    for rec_path in args.receipt:
+        raw_rec = json.loads(rec_path.read_text(encoding="utf-8"))
+        if not isinstance(raw_rec, dict):
+            raise TypeError(f"receipt {rec_path} must be a JSON object")
+        loaded_receipts.append((str(rec_path), raw_rec))
+    ledger = obligations.build_ledger(
+        args.scope,
+        sources=parsed_sources,
+        receipts=loaded_receipts,
+        audit_assumptions=args.audit_assumptions,
+    )
+    exit_code = 0
+    payload: dict[str, object] = ledger
+    if args.ratchet is not None:
+        try:
+            baseline = json.loads(args.ratchet.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            payload = {"schema": 1, "status": "error", "error": f"invalid baseline {args.ratchet}: {exc}"}
+            exit_code = 2
+        else:
+            if not isinstance(baseline, dict):
+                payload = {"schema": 1, "status": "error", "error": "baseline must be a JSON object"}
+                exit_code = 2
+            else:
+                exit_code, payload = obligations.compare_ratchet(baseline, ledger)
+    if args.format == "text" and args.ratchet is None:
+        print(obligations.format_text(ledger), end="")
+    else:
+        print(json.dumps(payload, indent=2, sort_keys=True))
+    return exit_code
+
+
 def _run_spec_closure(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import spec_closure
 
@@ -2401,75 +2475,9 @@ def main(argv: list[str] | None = None) -> int:
             print(_packet_example(root, args.source, args.packet, bridge_dir=args.compile_commands), end="")
             return 0
         if args.command == "statement":
-            from toolchain import verification_statement
-
-            if args.diff:
-                if args.base is None or args.head is None:
-                    raise ValueError("statement --diff requires --base and --head")
-                base_doc = json.loads(args.base.read_text(encoding="utf-8"))
-                head_doc = json.loads(args.head.read_text(encoding="utf-8"))
-                diff_doc = verification_statement.diff_statements(base_doc, head_doc)
-                print(json.dumps(diff_doc, indent=2, sort_keys=True))
-                if args.no_regressions and diff_doc["has_regressions"]:
-                    return 1
-                return 0
-            if args.receipt is None:
-                raise ValueError("statement requires --receipt (or --diff --base ... --head ...)")
-            stmt = verification_statement.render_statement(
-                args.receipt,
-                spec_closure_path=args.spec_closure,
-                obligations_path=args.obligations,
-                dual_kernel_path=args.dual_kernel,
-                unbound_notes_path=args.unbound_notes,
-                passive=args.passive,
-            )
-            if args.format == "markdown":
-                print(verification_statement.format_markdown(stmt), end="")
-            else:
-                print(json.dumps(stmt, indent=2, sort_keys=True))
-            return 0
+            return _handle_statement_command(args)
         if args.command == "obligations":
-            from toolchain import obligations
-
-            parsed_sources: list[tuple[str, bytes, dict[str, object]]] = []
-            if args.source:
-                with holdfast_parser.cached_build(root) as compiled:
-                    for src_path in args.source:
-                        snap = read_source(src_path)
-                        tree = holdfast_parser.parse_source(compiled, snap.data, surface=True)
-                        ensure_unchanged(snap)
-                        parsed_sources.append((str(src_path), snap.data, cast("dict[str, object]", tree)))
-            loaded_receipts: list[tuple[str, dict[str, object]]] = []
-            for rec_path in args.receipt:
-                raw_rec = json.loads(rec_path.read_text(encoding="utf-8"))
-                if not isinstance(raw_rec, dict):
-                    raise ValueError(f"receipt {rec_path} must be a JSON object")
-                loaded_receipts.append((str(rec_path), raw_rec))
-            ledger = obligations.build_ledger(
-                args.scope,
-                sources=cast("list[tuple[str, bytes, dict[str, holdfast_parser.Json]]]", parsed_sources),
-                receipts=loaded_receipts,
-                audit_assumptions=args.audit_assumptions,
-            )
-            exit_code = 0
-            payload: dict[str, object] = ledger
-            if args.ratchet is not None:
-                try:
-                    baseline = json.loads(args.ratchet.read_text(encoding="utf-8"))
-                except (OSError, ValueError) as exc:
-                    payload = {"schema": 1, "status": "error", "error": f"invalid baseline {args.ratchet}: {exc}"}
-                    exit_code = 2
-                else:
-                    if not isinstance(baseline, dict):
-                        payload = {"schema": 1, "status": "error", "error": "baseline must be a JSON object"}
-                        exit_code = 2
-                    else:
-                        exit_code, payload = obligations.compare_ratchet(baseline, ledger)
-            if args.format == "text" and args.ratchet is None:
-                print(obligations.format_text(ledger), end="")
-            else:
-                print(json.dumps(payload, indent=2, sort_keys=True))
-            return exit_code
+            return _handle_obligations_command(root, args)
         if args.command == "model-check":
             from toolchain import model_check
 

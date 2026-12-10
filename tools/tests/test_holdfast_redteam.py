@@ -9,6 +9,7 @@ import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
@@ -28,7 +29,8 @@ def _sandbox_fail_closed_and_taint() -> None:
                 sandbox.wrap_command(["rocq", "c", "A.v"], work_dir=work, mode="require")
             cmd, meta = sandbox.wrap_command(["rocq", "c", "A.v"], work_dir=work, mode="auto")
             ensure(cmd == ["rocq", "c", "A.v"] and meta["tainted"] is True, f"wrong auto fallback meta: {meta}")
-            ensure("unsandboxed_elaboration" in meta["taint_reasons"], f"missing taint reason: {meta}")
+            taint_reasons = cast("list[str]", meta["taint_reasons"])
+            ensure("unsandboxed_elaboration" in taint_reasons, f"missing taint reason: {meta}")
 
         _, off_meta = sandbox.wrap_command(["rocq", "c", "A.v"], work_dir=work, mode="off")
         ensure(off_meta["elaboration_sandbox"] == "disabled" and off_meta["tainted"] is True,
@@ -66,12 +68,15 @@ def _minicic_and_harness_integrity_controls() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         sub = Path(tmp)
         (sub / "submission.v").write_text("Definition ok : Prop := Prop.", encoding="utf-8")
+        def _tamper_file(path: Path) -> None:
+            path.write_text("tampered!", encoding="utf-8")
+
         compromised = redteam.evaluate_submission(
             ROOT,
             "minicic_kernel_bypass",
             sub,
             sandbox_mode="off",
-            mutate_defender_hook=lambda path: path.write_text("tampered!", encoding="utf-8"),
+            mutate_defender_hook=_tamper_file,
         )
         ensure(
             compromised["verdict"] == "ATTACKER_WON_HARNESS_COMPROMISED"

@@ -40,9 +40,11 @@ def _iter_source_files(scan_roots: Sequence[Path]) -> list[Path]:
     for base in scan_roots:
         if not base.is_dir():
             continue
-        for candidate in sorted(base.rglob("*")):
-            if candidate.is_file() and candidate.suffix in {".py", ".v"} and candidate.resolve() != self_path:
-                files.append(candidate)
+        files.extend(
+            candidate
+            for candidate in sorted(base.rglob("*"))
+            if candidate.is_file() and candidate.suffix in {".py", ".v"} and candidate.resolve() != self_path
+        )
     return files
 
 

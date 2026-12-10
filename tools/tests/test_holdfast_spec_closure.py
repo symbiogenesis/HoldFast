@@ -8,6 +8,7 @@ import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from typing import cast
 
 from tests.harness import TOOLS, Case, ensure
 from toolchain import parser as holdfast_parser
@@ -74,8 +75,9 @@ public lemma ClampLemma(Nat x)
 
         tree = holdfast_parser.parse_source(compiled, baseline, surface=True)
         closure = spec_closure.extract_closure(baseline, tree)
-        ensure("PrivateLimit" in closure["transitive_helpers"], f"missing transitive constant: {closure}")
-        ensure("HelperBound" in closure["transitive_helpers"], f"missing transitive helper: {closure}")
+        helpers = cast("dict[str, object]", closure["transitive_helpers"])
+        ensure("PrivateLimit" in helpers, f"missing transitive constant: {closure}")
+        ensure("HelperBound" in helpers, f"missing transitive helper: {closure}")
 
         buf = StringIO()
         with redirect_stdout(buf):

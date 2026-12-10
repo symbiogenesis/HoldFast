@@ -8,6 +8,7 @@ import tempfile
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
+from typing import cast
 
 from tests.harness import Case, ensure, raises
 from toolchain import verification_statement as vs
@@ -50,7 +51,7 @@ def _provenance_tags_and_digest_binding() -> None:
             obligations_path=ob_path,
             unbound_notes_path=notes_path,
         )
-        prov = stmt["field_provenance"]
+        prov = cast("dict[str, str]", stmt["field_provenance"])
         ensure(prov["claim"] == "receipt" and prov["dual_kernel"] == "receipt", f"wrong receipt prov: {prov}")
         ensure(prov["spec_closure"] == "sidecar-bound", f"bound spec closure mislabeled: {prov}")
         ensure(prov["obligations_summary"] == "sidecar-unbound", f"unbound obligations mislabeled: {prov}")
@@ -113,20 +114,23 @@ def _tainted_passive_and_diff_regressions() -> None:
             code = cli.main(["statement", "--diff", "--base", str(base_json), "--head", str(head_json), "--no-regressions"])
         ensure(code == 1, f"expected exit 1 on regression diff, got {code}")
         diff = json.loads(buf.getvalue())
+        regressions = cast("list[str]", diff["regressions"])
         ensure(
             diff["has_regressions"] is True
-            and "statement became tainted" in diff["regressions"]
-            and "dual-kernel agreement lost" in diff["regressions"],
+            and "statement became tainted" in regressions
+            and "dual-kernel agreement lost" in regressions,
             f"missing regression entries: {diff}",
         )
 
         # Provenance downgrade (receipt -> sidecar-unbound) also triggers regression
+        base_prov = cast("dict[str, str]", base_stmt["field_provenance"])
         downgraded_head = dict(base_stmt)
-        downgraded_head["field_provenance"] = {**base_stmt["field_provenance"], "dual_kernel": "sidecar-unbound"}  # type: ignore[dict-item]
+        downgraded_head["field_provenance"] = {**base_prov, "dual_kernel": "sidecar-unbound"}
         prov_diff = vs.diff_statements(base_stmt, downgraded_head)
+        prov_regressions = cast("list[str]", prov_diff["regressions"])
         ensure(
             prov_diff["has_regressions"] is True
-            and any("provenance downgraded for dual_kernel" in r for r in prov_diff["regressions"]),
+            and any("provenance downgraded for dual_kernel" in r for r in prov_regressions),
             f"provenance downgrade not flagged: {prov_diff}",
         )
 

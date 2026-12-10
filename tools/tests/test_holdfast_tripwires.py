@@ -39,7 +39,7 @@ def _synthetic_phase0_and_phase1_controls() -> None:
             encoding="utf-8",
         )
         src_file = tc / "sample.py"
-        src_file.write_text(f'# [PHASE0_TRIPWIRE:{bug_id}] temporary guard\n', encoding="utf-8")
+        src_file.write_text(f"# [PHASE0_TRIPWIRE:{bug_id}] temporary guard\n", encoding="utf-8")
 
         active = (
             tripwires.Tripwire(
@@ -57,7 +57,8 @@ def _synthetic_phase0_and_phase1_controls() -> None:
 
         # Orphaned marker without registry entry fails
         orphan_res = tripwires.check_tree(fake_root, tripwires=(), scan_roots=(tc,))
-        ensure(orphan_res["accepted"] is False and orphan_res["findings"], f"orphaned tripwire passed: {orphan_res}")
+        ensure(orphan_res["accepted"] is False and bool(orphan_res["findings"]),
+               f"orphaned tripwire passed: {orphan_res}")
 
         # Missing regression assertion fails
         test_file.write_text("def _refuse_bug() -> None:\n    pass\n", encoding="utf-8")
