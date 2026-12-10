@@ -1484,6 +1484,16 @@ def _run_spec_closure(root: Path, args: argparse.Namespace) -> dict[str, object]
     return closure
 
 
+def _run_check_tripwires(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import tripwires
+
+    if args.mode == "phase1-cleanup":
+        if not args.resolved_bug:
+            raise ValueError("--mode phase1-cleanup requires --resolved-bug")
+        return tripwires.check_phase1_cleanup(root, args.resolved_bug, test_ref=args.test_ref)
+    return tripwires.check_tree(root)
+
+
 def _run_check_guard_mutation(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import guard_mutation
 
@@ -1890,6 +1900,14 @@ def main(argv: list[str] | None = None) -> int:
     c_gm.set_defaults(report=_run_check_guard_mutation)
     c_gm.add_argument("--suite", choices=("all", "python", "rocq"), default="all")
     c_gm.add_argument("--catalog", type=Path, help="optional TOML guard catalog")
+    c_tw = commands.add_parser(
+        "check-tripwires",
+        help="validate Phase-0 soundness tripwires or verify Phase-1 cleanup",
+    )
+    c_tw.set_defaults(report=_run_check_tripwires)
+    c_tw.add_argument("--mode", choices=("tree", "phase1-cleanup"), default="tree")
+    c_tw.add_argument("--resolved-bug", help="resolved bug ID for phase1-cleanup verification")
+    c_tw.add_argument("--test-ref", type=Path, help="flipped regression test file for phase1-cleanup")
     c_ob = commands.add_parser(
         "obligations",
         help="build a per-declaration evidence ledger and optionally ratchet against a baseline",
