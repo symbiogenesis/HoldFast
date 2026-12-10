@@ -1,0 +1,174 @@
+# SPDX-License-Identifier: Apache-2.0
+# Single-guard mutation catalog for HoldFast's proof-auditing, minimal-CIC, and Rocq spec guards.
+
+[[guard]]
+id = "solver_ledger_prohibit_type_in_type"
+suite = "python"
+file = "tools/toolchain/solver_ledger.py"
+description = "Refuse -type-in-type prover flag"
+anchor = '    "-type-in-type",'
+replacement = '    "-unused-flag-disabled",'
+positive_code = """
+from toolchain import solver_ledger
+solver_ledger.check_prover_flags(["rocq", "c", "-q"])
+"""
+negative_code = """
+from toolchain import solver_ledger
+solver_ledger.check_prover_flags(["rocq", "c", "-type-in-type"])
+"""
+
+[[guard]]
+id = "solver_ledger_prohibit_admitted"
+suite = "python"
+file = "tools/toolchain/solver_ledger.py"
+description = "Refuse Admitted/admit proof bypasses in emitted Gallina"
+anchor = '_PROOF_BYPASS = re.compile(r"\b(?:Admitted|admit)\s*\.")'
+replacement = '_PROOF_BYPASS = re.compile(r"\bNEVER_MATCH_PROOF_BYPASS\.")'
+positive_code = """
+from toolchain import solver_ledger
+assert solver_ledger.ledger("Module M.\\nDefinition ok : nat := 0.\\nEnd M.\\n") == ()
+"""
+negative_code = """
+from toolchain import solver_ledger
+solver_ledger.ledger("Module M.\\nLemma bad : False. Admitted.\\nEnd M.\\n")
+"""
+
+[[guard]]
+id = "solver_ledger_prohibit_unset_guard"
+suite = "python"
+file = "tools/toolchain/solver_ledger.py"
+description = "Refuse Unset Guard Checking directives in emitted Gallina"
+anchor = '    r"\b(?:Unset\s+(?:Guard|Positivity|Universe)\s+Checking"'
+replacement = '    r"\b(?:NEVER_MATCH_UNSET_CHECKING"'
+positive_code = """
+from toolchain import solver_ledger
+assert solver_ledger.ledger("Module M.\\nDefinition ok : nat := 0.\\nEnd M.\\n") == ()
+"""
+negative_code = """
+from toolchain import solver_ledger
+solver_ledger.ledger("Module M.\\nUnset Guard Checking.\\nEnd M.\\n")
+"""
+
+[[guard]]
+id = "solver_ledger_prohibit_vm_cast"
+suite = "python"
+file = "tools/toolchain/solver_ledger.py"
+description = "Refuse vm_cast_no_check/native_compute kernel bypasses in minimal CIC"
+anchor = '        re.compile(r"\b(?:vm_cast_no_check|native_cast_no_check|native_compute)\b"),'
+replacement = '        re.compile(r"\bNEVER_MATCH_VM_CAST\b"),'
+positive_code = """
+from toolchain import solver_ledger
+solver_ledger.check_kernel_profile("Module M.\\nDefinition ok : nat := 0.\\nEnd M.\\n")
+"""
+negative_code = """
+from toolchain import solver_ledger
+solver_ledger.check_kernel_profile("Module M.\\nDefinition bad := vm_cast_no_check (eq_refl 0).\\nEnd M.\\n")
+"""
+
+[[guard]]
+id = "minicic_ban_sprop"
+suite = "python"
+file = "tools/toolchain/minicic_checker.py"
+description = "Reject SProp in minimal-CIC profile gate"
+anchor = '    ("SProp", re.compile(r"\bSProp\b")),'
+replacement = '    ("SProp", re.compile(r"\bNEVER_MATCH_SPROP\b")),'
+positive_code = """
+from toolchain import minicic_checker
+minicic_checker.check_profile_restrictions("Definition ok : Type := Prop.")
+"""
+negative_code = """
+from toolchain import minicic_checker
+minicic_checker.check_profile_restrictions("Inductive s : SProp := .")
+"""
+
+[[guard]]
+id = "minicic_ban_type_in_type"
+suite = "python"
+file = "tools/toolchain/minicic_checker.py"
+description = "Reject Type in Type in minimal-CIC profile gate"
+anchor = '    ("kernel flag bypass", re.compile(r"\b(?:Type\s+in\s+Type|Unset\s+Guard|Unset\s+Positivity)\b")),'
+replacement = '    ("kernel flag bypass", re.compile(r"\bNEVER_MATCH_KERNEL_BYPASS\b")),'
+positive_code = """
+from toolchain import minicic_checker
+minicic_checker.check_profile_restrictions("Definition ok : Type := Prop.")
+"""
+negative_code = """
+from toolchain import minicic_checker
+minicic_checker.check_profile_restrictions("Set Type in Type.")
+"""
+
+[[guard]]
+id = "minicic_ban_admitted"
+suite = "python"
+file = "tools/toolchain/minicic_checker.py"
+description = "Reject Admitted/admit in minimal-CIC profile gate"
+anchor = '    ("admitted proof", re.compile(r"\b(?:Admitted|admit)\b")),'
+replacement = '    ("admitted proof", re.compile(r"\bNEVER_MATCH_ADMITTED\b")),'
+positive_code = """
+from toolchain import minicic_checker
+minicic_checker.check_profile_restrictions("Definition ok : Type := Prop.")
+"""
+negative_code = """
+from toolchain import minicic_checker
+minicic_checker.check_profile_restrictions("Lemma bad : False. Admitted.")
+"""
+
+[[guard]]
+id = "minicic_strict_positivity"
+suite = "python"
+file = "tools/toolchain/minicic_checker.py"
+description = "Reject negative inductive occurrences in constructor arrow domains"
+anchor = "        if _occurs_ind(ind_name, whnf(env, nf.dom)):"
+replacement = "        if False and _occurs_ind(ind_name, whnf(env, nf.dom)):"
+positive_code = """
+from toolchain import minicic_checker
+assert minicic_checker.parse_and_check_gallina(
+    "Inductive mynat : Type := | myO : mynat | myS (n : mynat) : mynat."
+).accepted
+"""
+negative_code = """
+from toolchain import minicic_checker
+assert minicic_checker.parse_and_check_gallina(
+    "Inductive Bad : Type := | mk (f : Bad -> Bad) : Bad."
+).accepted
+"""
+
+[[guard]]
+id = "rocq_minicic_no_type_in_type"
+suite = "rocq"
+file = "tools/rocq/minicic_spec.v"
+description = "Enforce strict universe hierarchy in MiniCicSpec.sort_of_sort"
+anchor = "  | SType i => SType (S i)"
+replacement = "  | SType i => SType i"
+negative_theorem = "no_type_in_type"
+positive_snippet = "Example _gm_sanity_sort : MiniCicSpec.prod_sort (MiniCicSpec.SType 0) (MiniCicSpec.SType 1) = MiniCicSpec.SType 1 := eq_refl."
+
+[[guard]]
+id = "rocq_minicic_strict_positivity"
+suite = "rocq"
+file = "tools/rocq/minicic_spec.v"
+description = "Enforce negb (occurs dom) in MiniCicSpec.strictly_positive_arg"
+anchor = "  | PArrow dom cod => negb (occurs dom) && strictly_positive_arg cod"
+replacement = "  | PArrow _ cod => strictly_positive_arg cod"
+negative_theorem = "strict_positivity_rejects_negative_rec"
+positive_snippet = "Example _gm_sanity_pos : MiniCicSpec.strictly_positive_arg (MiniCicSpec.PArrow MiniCicSpec.POther MiniCicSpec.PTarget) = true := eq_refl."
+
+[[guard]]
+id = "rocq_minicic_ctor_arg_fits"
+suite = "rocq"
+file = "tools/rocq/minicic_spec.v"
+description = "Enforce predicative constructor universe bound in MiniCicSpec.ctor_arg_fits"
+anchor = "  | SType i, SType j => Nat.leb j i"
+replacement = "  | SType _, SType _ => true"
+negative_theorem = "large_inductive_rejected"
+positive_snippet = "Example _gm_sanity_fits : MiniCicSpec.ctor_arg_fits (MiniCicSpec.SType 1) (MiniCicSpec.SType 0) = true := eq_refl."
+
+[[guard]]
+id = "rocq_minicic_prop_elim"
+suite = "rocq"
+file = "tools/rocq/minicic_spec.v"
+description = "Forbid Prop disjunction elimination into Type in MiniCicSpec.prop_elim_allowed"
+anchor = "      | _ => false"
+replacement = "      | _ => true"
+negative_theorem = "prop_or_elim_to_type_rejected"
+positive_snippet = "Example _gm_sanity_elim : MiniCicSpec.prop_elim_allowed MiniCicSpec.SPropSort (MiniCicSpec.SType 0) 0 true = true := eq_refl."
