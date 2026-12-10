@@ -1456,6 +1456,45 @@ def _run_proof_transfer_trial_cli(root: Path, args: argparse.Namespace) -> dict[
     )
 
 
+def _run_spec_closure(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import spec_closure
+
+    snapshot = read_source(args.source)
+    with holdfast_parser.cached_build(root) as compiled:
+        tree = holdfast_parser.parse_source(compiled, snapshot.data, surface=True)
+    ensure_unchanged(snapshot)
+    closure = spec_closure.extract_closure(snapshot.data, tree)
+    if args.write is not None:
+        if args.source.resolve() == args.write.resolve():
+            raise HoldFastError("io", 1, 1, "output aliases the input")
+        rendered = spec_closure.render_golden_bytes(closure, fmt=args.format)
+        with atomic_path(args.write) as pending:
+            pending.write_bytes(rendered)
+        return {
+            "schema": 1,
+            "status": "written",
+            "accepted": True,
+            "module": closure["module"],
+            "spec_closure_sha256": closure["spec_closure_sha256"],
+            "golden_path": str(args.write),
+            "format": args.format,
+        }
+    if args.check is not None:
+        return spec_closure.check_golden(closure, args.check, fmt=args.format)
+    return closure
+
+
+def _run_check_guard_mutation(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import guard_mutation
+
+    return guard_mutation.evaluate_catalog(
+        root,
+        catalog_path=args.catalog,
+        suite=args.suite,
+        require_rocq=(args.suite == "rocq"),
+    )
+
+
 def _run_proof_harness(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import proof_harness
 
@@ -1704,6 +1743,16 @@ def main(argv: list[str] | None = None) -> int:
     diff.add_argument("baseline", type=Path)
     diff.add_argument("candidate", type=Path)
     diff.add_argument("--human", action="store_true", help="render a plain-text PR audit summary instead of JSON")
+    c_sc = commands.add_parser(
+        "spec-closure",
+        help="extract, write, or check a canonical golden specification closure",
+    )
+    c_sc.set_defaults(report=_run_spec_closure)
+    c_sc.add_argument("source", type=Path)
+    c_sc.add_argument("--format", choices=("text", "json"), default="text")
+    sc_mode = c_sc.add_mutually_exclusive_group()
+    sc_mode.add_argument("--write", type=Path, help="atomically write the canonical golden spec closure")
+    sc_mode.add_argument("--check", type=Path, help="verify source against a checked-in golden spec closure")
     assurance = commands.add_parser(
         "check-assurance", help="evaluate a locked package closure under Safe, Contracted, or Complete policy",
     )
@@ -1834,6 +1883,23 @@ def main(argv: list[str] | None = None) -> int:
     c_minicic.add_argument("source", type=Path)
     c_minicic.add_argument("--dependency", type=Path, action="append", default=[], help="local Gallina dependency unit")
     c_minicic.add_argument("--dual", action="store_true", help="also compile and audit the exact closure in Rocq")
+    c_gm = commands.add_parser(
+        "check-guard-mutation",
+        help="mutate cataloged soundness and policy guards and verify 100%% kill rate",
+    )
+    c_gm.set_defaults(report=_run_check_guard_mutation)
+    c_gm.add_argument("--suite", choices=("all", "python", "rocq"), default="all")
+    c_gm.add_argument("--catalog", type=Path, help="optional TOML guard catalog")
+    c_ob = commands.add_parser(
+        "obligations",
+        help="build a per-declaration evidence ledger and optionally ratchet against a baseline",
+    )
+    c_ob.add_argument("--scope", required=True, help="logical package or crate scope identifier")
+    c_ob.add_argument("--source", type=Path, action="append", default=[], help="HoldFast source file (repeatable)")
+    c_ob.add_argument("--receipt", type=Path, action="append", default=[], help="assurance/replay JSON receipt (repeatable)")
+    c_ob.add_argument("--audit-assumptions", action="store_true", help="downgrade conditional proofs to assumed")
+    c_ob.add_argument("--format", choices=("json", "text"), default="json")
+    c_ob.add_argument("--ratchet", type=Path, help="baseline obligations JSON file to guard against regressions")
     c_core_sound = commands.add_parser(
         "check-core-soundness", help="check synchronous core judgments and inline proof isolation",
     )
@@ -2278,6 +2344,48 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "packet-example":
             print(_packet_example(root, args.source, args.packet, bridge_dir=args.compile_commands), end="")
             return 0
+        if args.command == "obligations":
+            from toolchain import obligations
+
+            parsed_sources: list[tuple[str, bytes, dict[str, object]]] = []
+            if args.source:
+                with holdfast_parser.cached_build(root) as compiled:
+                    for src_path in args.source:
+                        snap = read_source(src_path)
+                        tree = holdfast_parser.parse_source(compiled, snap.data, surface=True)
+                        ensure_unchanged(snap)
+                        parsed_sources.append((str(src_path), snap.data, cast("dict[str, object]", tree)))
+            loaded_receipts: list[tuple[str, dict[str, object]]] = []
+            for rec_path in args.receipt:
+                raw_rec = json.loads(rec_path.read_text(encoding="utf-8"))
+                if not isinstance(raw_rec, dict):
+                    raise ValueError(f"receipt {rec_path} must be a JSON object")
+                loaded_receipts.append((str(rec_path), raw_rec))
+            ledger = obligations.build_ledger(
+                args.scope,
+                sources=cast("list[tuple[str, bytes, dict[str, holdfast_parser.Json]]]", parsed_sources),
+                receipts=loaded_receipts,
+                audit_assumptions=args.audit_assumptions,
+            )
+            exit_code = 0
+            payload: dict[str, object] = ledger
+            if args.ratchet is not None:
+                try:
+                    baseline = json.loads(args.ratchet.read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    payload = {"schema": 1, "status": "error", "error": f"invalid baseline {args.ratchet}: {exc}"}
+                    exit_code = 2
+                else:
+                    if not isinstance(baseline, dict):
+                        payload = {"schema": 1, "status": "error", "error": "baseline must be a JSON object"}
+                        exit_code = 2
+                    else:
+                        exit_code, payload = obligations.compare_ratchet(baseline, ledger)
+            if args.format == "text" and args.ratchet is None:
+                print(obligations.format_text(ledger), end="")
+            else:
+                print(json.dumps(payload, indent=2, sort_keys=True))
+            return exit_code
         if args.command == "model-check":
             from toolchain import model_check
 
