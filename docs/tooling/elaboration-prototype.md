@@ -610,10 +610,13 @@ guard arm, including strict and false comparisons.
 
 The fallback allows up to 256 pair combinations per assertion and bounds
 the input size and certificate weights. It reduces addition, successors
-and multiplication by small constants. Literals above 256 and products of
-symbolic terms are opaque, so they can cancel when identical. If the
-relaxation yields no certificate or the search exhausts its budget, the
-assertion needs another proof. [Proof search and replay under change](../assurance/workflow-contract.md#proof-search-and-replay-under-change)
+and multiplication by small constants, combines premises in balanced $O(\log n)$
+addition trees, and applies bounded Chvátal-Gomory integer division cuts
+(`holdfast_affine_div_cut`) when rational combinations alone cannot close parity
+or alignment bounds (such as `2 * i <= 2 * n + 1` and `2 * n + 1 <= 2 * i`).
+Literals above 256 and products of symbolic terms are opaque, so they can cancel
+when identical. If the relaxation yields no certificate or the search exhausts its
+budget, the assertion needs another proof. [Proof search and replay under change](../assurance/workflow-contract.md#proof-search-and-replay-under-change)
 
 Equality and propositional checks also use bounded e-graph saturation,
 reflective natural semiring normalization and propositional search. A
