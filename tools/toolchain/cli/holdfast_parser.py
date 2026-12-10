@@ -1931,6 +1931,21 @@ def main(argv: list[str] | None = None) -> int:
     c_rt.add_argument("--scenario", help="scenario ID to evaluate")
     c_rt.add_argument("--submission-dir", type=Path, help="untrusted submission directory")
     c_rt.add_argument("--sandbox", choices=("auto", "require", "off"), default="auto")
+    c_stmt = commands.add_parser(
+        "statement",
+        help="render or diff verification statements with field-level provenance",
+    )
+    c_stmt.add_argument("--receipt", type=Path, help="primary verification receipt JSON")
+    c_stmt.add_argument("--spec-closure", type=Path, help="optional golden spec closure JSON")
+    c_stmt.add_argument("--obligations", type=Path, help="optional obligations ledger JSON")
+    c_stmt.add_argument("--dual-kernel", type=Path, help="optional dual-kernel replay JSON")
+    c_stmt.add_argument("--unbound-notes", type=Path, help="optional unbound human/reviewer notes file")
+    c_stmt.add_argument("--passive", action="store_true", help="allow rendering tainted or failed receipts")
+    c_stmt.add_argument("--diff", action="store_true", help="diff two rendered verification statement JSON files")
+    c_stmt.add_argument("--base", type=Path, help="baseline statement JSON (used with --diff)")
+    c_stmt.add_argument("--head", type=Path, help="candidate statement JSON (used with --diff)")
+    c_stmt.add_argument("--no-regressions", action="store_true", help="exit 1 if --diff finds regressions")
+    c_stmt.add_argument("--format", choices=("json", "markdown"), default="json")
     c_ob = commands.add_parser(
         "obligations",
         help="build a per-declaration evidence ledger and optionally ratchet against a baseline",
@@ -2384,6 +2399,34 @@ def main(argv: list[str] | None = None) -> int:
             return proof_harness.serve_mcp_stdio(root=root, replay_rocq=not args.no_rocq)
         if args.command == "packet-example":
             print(_packet_example(root, args.source, args.packet, bridge_dir=args.compile_commands), end="")
+            return 0
+        if args.command == "statement":
+            from toolchain import verification_statement
+
+            if args.diff:
+                if args.base is None or args.head is None:
+                    raise ValueError("statement --diff requires --base and --head")
+                base_doc = json.loads(args.base.read_text(encoding="utf-8"))
+                head_doc = json.loads(args.head.read_text(encoding="utf-8"))
+                diff_doc = verification_statement.diff_statements(base_doc, head_doc)
+                print(json.dumps(diff_doc, indent=2, sort_keys=True))
+                if args.no_regressions and diff_doc["has_regressions"]:
+                    return 1
+                return 0
+            if args.receipt is None:
+                raise ValueError("statement requires --receipt (or --diff --base ... --head ...)")
+            stmt = verification_statement.render_statement(
+                args.receipt,
+                spec_closure_path=args.spec_closure,
+                obligations_path=args.obligations,
+                dual_kernel_path=args.dual_kernel,
+                unbound_notes_path=args.unbound_notes,
+                passive=args.passive,
+            )
+            if args.format == "markdown":
+                print(verification_statement.format_markdown(stmt), end="")
+            else:
+                print(json.dumps(stmt, indent=2, sort_keys=True))
             return 0
         if args.command == "obligations":
             from toolchain import obligations
