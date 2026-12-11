@@ -86,6 +86,7 @@ the same formatter on demand.
 | `--format off` on check/emission | Explicitly select the ordinary source-preserving default. |
 | `--format write` on check/emission | Explicitly opt into formatting this invocation; this mode is never inherited as a hidden build or dependency setting. |
 | `holdfast lint SOURCE` | Report the supported lint set without rewriting. |
+| `holdfast audit SOURCE [--freeze-contracts BASELINE]` | Run the read-only verification-integrity gate without modifying files. |
 | Editor formatting | Offer layout for a complete supported syntax tree, including buffers with semantic errors. The editor applies the proposed edit. |
 
 Pure `check` and `emit` accept `--no-lint`. Syntax, type and constant evaluation
@@ -100,6 +101,15 @@ Syntax/type failures, denied lints and invalid destinations preserve source and
 output. Recompute semantic facts and emission from formatted bytes. Diagnostics
 and emitted hashes bind the compiled snapshot. A later I/O failure can leave
 formatted source with failed output publication.
+
+`holdfast audit` provides a single read-only verification-integrity gate
+combining: (1) an empty solver-trust ledger, zero open `?name` holes, and zero
+unapproved assumptions, (2) public-callable non-vacuity (`HOLDFAST116` denied),
+and (3) the monotonic per-declaration verification-tier ratchet (`obligations`).
+Passing `--freeze-contracts BASELINE` hard-fails if any existing public
+`requires`, `ensures`, `restores`, `~>`, or `invariant` clause changed, keeping
+human-reviewed contracts locked while authors or agents edit implementation
+bodies, loop invariants, and private lemmas.
 
 ## Lint policy
 

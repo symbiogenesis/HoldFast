@@ -431,6 +431,16 @@ establish each exported `requires` clause, and the implementation establishes
 each `ensures` clause for inputs satisfying those requirements.
 [Exported contracts](../extensions/assurance-profiles.md#exported-contracts-and-scratch-claims)
 
+**Sequential contract well-formedness (D).** `requires`, `ensures`, and
+`invariant` clauses are checked left-to-right in declaration order, and across
+`when`, `==>`, and `&&` guards. Earlier clauses and guard true-paths supply
+bounds, subtraction, and divisor premises for subsequent clauses—for example,
+`ensures idx <= a.Length` discharges `a[i]` indexing in a following
+`ensures (forall (usize i) when i < idx => a[i] < key)` without threading
+explicit dependent proof arguments.
+[Quantifier guards](surface-grammar.md#quantifier-guards) ·
+[Refinement rules](core-design.md#refinement-effects-and-staging)
+
 Effects union reads, writes and named calls and charge the bound
 at each call, mapping callee parameters to actual places. Passing a named
 loan or receiver to a checked helper that never accesses it contributes no
@@ -498,7 +508,9 @@ See [concise syntax refinements](surface-grammar.md#concise-syntax-refinements)
 for the exact elaboration and restrictions on these shorter forms.
 
 Checking tries conversion, resource rules, linear arithmetic, domain lemmas,
-then explicit proof. Timeouts and unsupported formulas leave open goals.
+then explicit proof. Bounded-range quantifiers of the form
+`forall (usize i) when lo <= i < hi => P(i)` target the domain-lemma tier.
+Timeouts and unsupported formulas leave open goals.
 [Refinement rules](core-design.md#refinement-effects-and-staging) ·
 [Typed holes and invalidation](core-design.md#typed-holes-and-invalidation)
 

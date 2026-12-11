@@ -22,7 +22,11 @@ the two profiles on admitted inputs with the same represented widths.
 The first hosted implementation selects one host and its ABI. One candidate
 uses WebAssembly GC for immutable records and unions and the Component Model
 canonical ABI for calls across the host boundary. Qualification must establish
-how nominal `distinct` wrappers and value passing map to that target.
+how nominal `distinct` wrappers and value passing map to that target. Hosted
+target lowering maps HoldFast fixed-width scalars (`u8`–`u64`, `i8`–`i64`,
+`usize`) directly to native host primitive types with zero implicit `BigInt` or
+arbitrary-precision leakage of mathematical `Nat` into runtime code, and exposes
+idiomatic host-facing ABI signatures without mangled wrappers.
 [Hosted runtime and binding qualification](../../PLAN.md#q25eh) ·
 [Application usability and recovery trial](../../PLAN.md#q25ei)
 
@@ -127,7 +131,7 @@ assumptions separately for application code and the foreign runtime.
 | Incorrect external input and resource exhaustion | A malformed value never acquires its proposed refinement. Capacity refusal preserves the documented caller state. Host allocation failure follows the declared process or recovery policy. |
 | Reentrancy and closure | Retained callbacks use live state. Unsubscribing prevents further authorized effects according to the binding, including callbacks already in flight. Every file and registration has one accountable close. |
 | Commit, interruption and restart | Inject loss before submission, after durable commit but before reply, and after process restart. Reconcile by operation identity. Replaying the same key produces at most one durable side effect within the promised interval. |
-| Daily use | Record setup and authoring time, first useful diagnostic and edit-to-run latency, annotations, repairs after the two changes, framework glue, allocation or copying at the binding, peak memory and request latency. Include failed and abandoned attempts. |
+| Daily use | Record setup and authoring time, first useful diagnostic and edit-to-run latency, annotations, repairs after the two changes, framework glue, idiomatic host-facing ABI signatures (verifying zero `BigInt` leakage from `Nat`), allocation or copying at the binding, peak memory and request latency. Include failed and abandoned attempts. |
 
 For a workload with a scoped allocator, record peak live payload bytes, peak
 backing consumed including padding and backing awaiting reclamation, and any

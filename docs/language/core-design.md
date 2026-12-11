@@ -230,12 +230,28 @@ representability. Resource rules govern initialization and typestate.
 
 Library lemmas cover finite `.Model` predicates over supported element
 expressions, subranges, updates, content equality and live/vacant splits.
+The domain-lemma tier also recognizes the **bounded-range quantifier normal
+form** `forall (usize i) when lo <= i < hi => P(i)` (and matching `Nat` or
+fixed-width index ranges), bridging it to verified `.Slice`/`.All`,
+range-splitting, point-extension (`lo` to `lo + 1`), sorted-monotonicity, and
+frame-preservation lemmas and emitting checked zero-axiom Rocq terms without
+enabling unrestricted SMT quantifier instantiation.
 Compare capacities 4 and 1,000,000,000 to check that sparse ranges stay symbolic.
 [Capacity-invariance gate](first-release.md#qualification)
 
 The checker tries conversion, resource and capture rules, reconstructed
-arithmetic, domain lemmas, then explicit proof. A timeout, unsupported formula,
-or failed reconstruction leaves an open goal.
+arithmetic, domain lemmas, then explicit proof. Every failed contract, loop, or
+arithmetic obligation reports its **clause role** (`precondition`,
+`postcondition`, `loop-invariant-entry`, `loop-invariant-maintenance`,
+`decreases-termination`, or `representability`) and separates two diagnostic
+channels:
+
+- `Refuted`: a concrete violating witness from the refinement or SMT tier,
+  validated against the mathematical model as an untrusted diagnostic aid
+  (never proof authority).
+- `Unproved`: a budget-exhausted, incomplete, unsupported, or timed-out check
+  accompanied by the **normalized residual goal state** (active path hypotheses
+  and exact remaining proposition).
 [Certificate-producing SMT](../assurance/verification-strategy.md#certificate-producing-smt) ·
 [R-05-017](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-017)
 

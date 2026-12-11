@@ -75,7 +75,10 @@ selector or malformed assumption input refuses the comparison.
 
 Prove [prior caller obligations](#what-a-caller-can-prove-from-the-public-contract) at the claimed endpoint. Discharge new premises from prior
 assumptions with checked evidence or leave them open. Apply [API evolution rules](../language/first-release.md#public-api-evolution) to intentional
-changes. Independent review checks for weaker behavior even when compatibility checks pass.
+changes, including directional semantic contract-diff verdicts and the
+[`--freeze-contracts` audit gate](../tooling/authoring-tools.md#compiler-commands-and-publication)
+when locking existing public specifications during implementation edits.
+Independent review checks for weaker behavior even when compatibility checks pass.
 
 The locked package comparison accepts frozen caller bytes through
 `--client-source` or a module selected by `--client-module` whose exact bytes
@@ -378,7 +381,7 @@ Record UTC event ordering with monotonic intervals (`actor`, `owner`, `category`
 
 Observe authoring and held-out adaptation once with original logs (learned repetition invalidates independence). Time batch artifacts via 1 cold + 1 unreported warmup + 5 warm runs; replay positive/edit/negative diagnostic sequences 5x alternating workflow order; report raw durations, nearest-rank p95, median, max, and environment IDs (re-run only interrupted rounds, labeling both). Diagnostic latency spans edit completion to source-bound feedback on first unsatisfied obligation (`stale`/`unfinished` resolve no obligation; timeouts keep `timed-out`, not cached success). Batch/latency timings never substitute for acceptance or authoring effort.
 
-Compare C#/Dafny and Rust/Verus only on matching bounded algorithms/behaviors, logging unsupported features, manual restoration, and endpoint (weaker endpoints allow navigation/location/latency comparison only, never CHERI authoring claims; commissions no install, port, or LSP).
+Compare C#/Dafny and Rust/Verus only on matching bounded algorithms/behaviors, logging unsupported features, manual restoration, and endpoint (weaker endpoints allow navigation/location/latency comparison only, never CHERI authoring claims; commissions no install, port, or LSP). As an authoring-friction probe, measure `LowerBound` over sorted `Span<i64>` and `Span<usize>` (matching the [lower-bound specification](../language/first-release.md#public-standard-library), including `(lo + hi) / 2` overflow and `hi = mid - 1` off-by-one negative controls), recording spec-to-proof line ratio, agent-loop repair iterations, and friction split across borrow/mode overhead, missing bounded-range lemmas, and explicit proof effort.
 
 ### Proof search and replay under change
 

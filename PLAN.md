@@ -438,6 +438,7 @@ owns growable collections, host I/O and task management.
   - **Owner** `sequence-library`
   - **Start** Use the [common comparison contracts](#q25hj) and [sequence and iteration model](docs/language/first-release.md#sequence-models-and-iteration). Freeze the inputs and expected results of an independent settings-table package before implementing the algorithms.
   - **Check** Ship traversal and search helpers, an in-place sort and binary search with public lemmas for slices, order, permutation of whole elements and the lower-bound partition. Have the settings package use the partition to prove that a hit selects the first row with that key and a miss means the key is absent. Cover empty input, duplicate keys with different values, gaps and both ends. A last-equal search and a sort that detaches values from keys must each fail the corresponding check. Replay the unchanged caller against a private implementation change. Check executable behavior and advertised work and scratch-space bounds at their declared endpoints. [Caller-proof criteria](docs/assurance/workflow-contract.md#what-a-caller-can-prove-from-the-public-contract)
+  - Pair the `LowerBound` authoring-friction probe and `(lo + hi) / 2` overflow and off-by-one controls under [Q25hp](#q25hp).
 
 <a id="q25hm"></a>
 
@@ -496,6 +497,28 @@ applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.m
   - The host-native trial binds both provider source locks and reuses the same frozen copy-service caller object across both private layouts. Once the [exact-artifact endpoint](#q25aq) is available, hold both the caller proof and object fixed across two purecap provider links. Check the public ABI and resolved destinations, and admit each image independently. [Host-native evidence](docs/assurance/completion-log.md#q25fm-bind-the-retained-native-caller-to-locked-provider-layouts) · [Compiled caller acceptance](docs/assurance/workflow-contract.md#reusing-a-compiled-caller)
   - A locked comparison reports a provably empty public caller domain at the declaration that owns the contradictory precondition. An unreachable private helper or postcondition antecedent leaves the public domain intact. [Caller-domain evidence](docs/assurance/completion-log.md#q25ha-qualify-public-caller-domain-vacuity-in-locked-package-comparisons)
   - Locked comparisons report declared foreign premises, their provenance, declaration scope and transitive owner paths on both sides of an upgrade. [Foreign assumption evidence](docs/assurance/completion-log.md#q25he-compare-declared-foreign-assumptions-across-locked-package-releases)
+  - Directional per-clause weakening/strengthening verdicts and contract-freeze checks compose with [Q25ho](#q25ho).
+
+<a id="q25ho"></a>
+
+- [ ] **Q25ho · Qualify directional semantic contract diffs and contract-freeze audit** · 36 h, range 20–52 · I
+  - **Owner** `package-evidence`
+  - **Start** Use `tools/toolchain/contract_diff.py`, `tools/toolchain/package_evidence.py`, `tools/toolchain/solver_ledger.py`, `tools/toolchain/obligations.py`, the [public API evolution contract](docs/language/first-release.md#public-api-evolution) and the [audit command contract](docs/tooling/authoring-tools.md#compiler-commands-and-publication).
+  - **Check** Extend `diff-contract` with structural weakening detection in syntax mode and directional semantic verdicts (`equivalent`, `compatible-refinement`, `breaking-weakening`, `breaking-strengthening`, `incomparable/unknown`) backed by checked refinement and Rocq implication replay for `requires`, `ensures`, `restores`, and `~>` effects. Ship unified `holdfast audit` (empty solver ledger, zero holes and unapproved assumptions, denied `HOLDFAST116` public-domain vacuity, monotonic `obligations` ratchet) with `--freeze-contracts <baseline>` refusing edits to existing public contracts while allowing body, loop-invariant, and private-lemma repairs. Verify on weakened postcondition, strengthened precondition, widened effect, vacuous precondition, and silent-assumption controls.
+
+<a id="q25hp"></a>
+
+- [ ] **Q25hp · Qualify sequential contract well-formedness and bounded-range quantifier lemmas** · 48 h, range 28–68 · I
+  - **Owner** `frontend`
+  - **Start** Use the [sequential contract rules](docs/language/reference.md#contracts), the [bounded-range quantifier normal form](docs/language/core-design.md#refinement-effects-and-staging), and the `LowerBound` contract in [public standard library](docs/language/first-release.md#public-standard-library).
+  - **Check** Discharge indexing, subtraction, and divisor well-formedness in `requires`, `ensures`, and `invariant` clauses from preceding sibling clauses and `when`/`==>`/`&&` guards without manual proof-argument threading. Recognize bounded-range `forall (usize i) when lo <= i < hi => P(i)` in the domain-lemma tier and reconstruct zero-axiom Rocq proofs for range splitting, point extension, sorted monotonicity, and frame preservation. Qualify on `LowerBound` over sorted `Span<i64>` and `Span<usize>` (including `(lo + hi) / 2` overflow refusal and off-by-one `hi = mid - 1` invariant-maintenance refusal) and record spec-to-proof ratio and friction breakdown under the [comparison protocol](docs/assurance/workflow-contract.md#measurement-record-and-sampling).
+
+<a id="q25hq"></a>
+
+- [ ] **Q25hq · Qualify clause-attributed refuted-vs-unproved diagnostics** · 32 h, range 18–46 · I
+  - **Owner** `core-diagnostics`
+  - **Start** Use the [two-channel diagnostic contract](docs/language/core-design.md#refinement-effects-and-staging), [LSP diagnostics](docs/tooling/tooling-protocols.md#language-server-protocol), and the existing `?name` goal projection and SMT trial producers.
+  - **Check** Attribute failed contract, loop, and arithmetic obligations to exact clause roles (`precondition`, `postcondition`, `loop-invariant-entry`, `loop-invariant-maintenance`, `decreases-termination`, `representability`). Emit model-validated untrusted counterexample witnesses for `Refuted` decidable and SMT failures (including `(lo + hi) / 2` overflow and `lo = mid` non-termination) and normalized residual goal states (active path hypotheses and remaining proposition) for `Unproved` budget or incomplete failures across CLI, SARIF, and LSP. Refuse treating any counterexample or timeout as proof authority.
 
 ### Language extensions
 
@@ -513,6 +536,7 @@ client. [Async service qualification](docs/extensions/handlers-async.md#first-as
   - **Start** Select one independent application, pinned host and ABI, capability policy and executable semantics. Use checked shared language and resource rules as the relevant producers qualify.
   - **Check** Qualify the shared operations on both profiles and the hosted collection, allocation and cleanup behavior. Exercise validation, retained or moving foreign state, reentry, expired handles, exhaustion and exception translation. State the runtime and binding trust base under the selected assurance policy. [Hosted allocation](docs/language/application-profile.md#shared-language-and-hosted-libraries) · [Foreign calls and callbacks](docs/language/application-profile.md#foreign-calls-and-callbacks)
   - Accelerate FFI/handle ownership and state-protocol proofs with `Diaframe`, [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness), and [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations).
+  - Verify native fixed-width scalar ABI lowering with zero `Nat`/`BigInt` runtime leakage under [the hosted profile](docs/language/application-profile.md#shared-language-and-hosted-libraries).
 
 <a id="q25ei"></a>
 

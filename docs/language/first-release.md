@@ -383,11 +383,24 @@ report binds both source digests and lists added and removed public declarations
 changed declaration fields, changes to imports and implementation declarations that
 can affect resolution, and a `review_summary` highlighting risk flags (such as
 changed preconditions/postconditions, dropped `!` prohibitions, and modified effect
-sets). It compares syntax without source locations or comments. It includes
-contracts and effect clauses and retains transparent definition bodies. It omits
-top-level executable function and theorem/lemma bodies. The comparison treats
-changes to binder spelling and equivalent expressions as differences and gives
-no semantic compatibility, kernel assumption or runtime permission verdict.
+sets). In syntax mode, it flags structural weakening indicators (a dropped
+`ensures` clause, an added `requires` clause, a removed `ensures` conjunct, or
+a removed `!` prohibition), compares syntax without source locations or
+comments, includes contracts and effect clauses, retains transparent definition
+bodies, and omits top-level executable function and theorem/lemma bodies. This
+syntax mode treats changes to binder spelling and equivalent expressions as
+differences and gives no semantic compatibility, kernel assumption or runtime
+permission verdict.
+
+The directional semantic diff mode (backed by HoldFast's refinement, SMT, and
+Rocq-replay checkers) classifies changed clauses directionally rather than
+symmetrically: `requires` (`old ==> new` compatible weakening vs `new ==> old`
+breaking strengthening), `ensures` and `restores` (`new ==> old` compatible
+strengthening vs `old ==> new` breaking weakening), and `~>` (`new` subset of
+`old` narrowing vs widening). Each changed clause receives one of four verdicts:
+`equivalent`, `compatible-refinement`, `breaking-weakening` /
+`breaking-strengthening`, or `incomparable/unknown` (never treating `unknown`
+as compatible).
 
 The local [client replay command](../tooling/elaboration-prototype.md#client-upgrade-replay)
 keeps client and dependency sources fixed and elaborates both revisions, including
