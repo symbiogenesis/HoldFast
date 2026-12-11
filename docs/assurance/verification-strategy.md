@@ -191,7 +191,7 @@ Use Verus for erased permissions/authoring, Creusot/Prusti for borrow contracts,
 | [Idris 2](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html) | Dependent programming, type-directed holes, resource protocols, QTT erased/linear/reusable quantities. | Compiler and totality checker are not the Rocq kernel; Scheme and RC-C backends do not give a GC-free, allocation-free CHERI runtime. |
 | [F*, Low*, and Pulse](https://fstar-lang.org/) | Dependent types, indexed effects, ghost code, SMT/tactics, low-level imperative separation logic; [PulseCore](https://fstar-lang.org/papers/pulsecore-indirection-2025.pdf) (PLDI 2025) is foundational. | Logic is F*, not CIC; PulseCore does not make F* verification or extraction Rocq-checkable. [Pulse is now integrated into F*](https://github.com/FStarLang/pulse) (avoid judging from the old separate repo). |
 | [Lean 4: mvcgen](https://lean-lang.org/doc/reference/4.34.0/The--mvcgen--tactic/) and [grind](https://lean-lang.org/doc/reference/4.34.0/The--grind--tactic/) | Monadic VCG and proof-producing SMT-style automation in one dependent language. [4.33.0](https://lean-lang.org/doc/reference/4.34.0/releases/v4.33.0/) `vcgen` frames resources across calls; [4.34.0](https://lean-lang.org/doc/reference/4.34.0/releases/v4.34.0/) (14 Sept 2026) adds in-code `requires`/`ensures` and `for … invariant` ([PR #14389](https://github.com/leanprover/lean4/pull/14389) for lists/ranges, excluding `while`/residual discharge; [PR #14596](https://github.com/leanprover/lean4/pull/14596) extends to effect-free containers). | Proofs are checked by Lean, not Rocq, and native compilation/runtime remain separate. Versioned 4.34.0 manual URLs are cited because `/latest/` mutates. `mvcgen` discharges only local assumptions, conjunctions, `mvcgen_trivial`, and `mleave` (using internal `Std.Internal.Do`), and `grind` bounds away combinatorial search—neither is general solver automation. Borrow UX/automation only. |
-| [Dafny](https://dafny.org/) | Readable contracts, ghost methods, calculational proofs, datatype patterns, mature LSP; closest C#-style UX comparator. | Distinguish ordinary Dafny's solver/compiler from the [CPP 2026 HOL4-verified CakeML subset](#closest-matches-to-the-complete-workflow); neither gives Rocq/purecap or runtime guarantees. |
+| [Dafny](https://dafny.org/) | Readable contracts, ghost methods, calculational proofs, datatype patterns, clause-level loop/overflow diagnostics, `dafny audit`, mature LSP; closest C#-style UX comparator. Empirical Vericoding and Cedar-porting experience highlights SMT-backed imperative contracts' low proof burden, the compounding cost of ownership/mode friction on ordinary algorithms, and SMT solver brittleness on long-lived meta-theory. | Distinguish ordinary Dafny's solver/compiler from the [CPP 2026 HOL4-verified CakeML subset](#closest-matches-to-the-complete-workflow); neither gives Rocq/purecap or runtime guarantees. HoldFast retains no SMT solver or VCG in its TCB, excludes unbounded `int`/`BigInt` defaults in runtime code, and rejects inline `assume` or unverified bypasses under every assurance preset. |
 | [SPARK](https://www.adacore.com/about-spark) | Language-level contracts, explicit data flow, runtime-error freedom, pointer ownership in industrial systems. | Ada/GNAT tooling is not the Rocq/CHERI path; source proof/tool qualification do not prove the final binary. |
 | [LiquidHaskell](https://ucsd-progsys.github.io/liquidhaskell/) | Refinements and equational proofs as code. | Haskell runtime and solver/compiler trust chain do not satisfy this target. |
 | [Granule](https://github.com/granule-project/granule) and [Gerty](https://github.com/granule-project/gerty) | Graded, linear, dependent resource/effect/permission types (including 2024 fractional-uniqueness and ICFP 2026 graded/linear correspondence). | Research tools trusting external SMT oracles for grade constraints; general grades stay in source proofs until an admission obligation needs them, never creating new TAL grade axes. Separate licences: Granule is BSD 3-Clause; Gerty has a dual file (MIT for Agda-derived parser/syntax) and no licence on its project site. |
@@ -559,11 +559,21 @@ Checking order:
 The refinement tier targets integer ranges, capacities, alignment, initialization,
 typestate, and discriminants, including the tag of an `Option`. Library lemmas
 handle bounded `.Model` predicates and subranges such as `.All`, `.Count`, and
-`.Slice`. The decidable tier excludes open quantified mathematics and general
+`.Slice`, as well as bounded-range `forall (usize i) when lo <= i < hi => P(i)`
+normal forms. The decidable tier excludes open quantified mathematics and general
 nonlinear arithmetic. Keep initialized prefixes and vacant suffixes symbolic
 in the capacity. The capacity trial requires the same obligation counts and
 proof and certificate structure at $N = 4$ and $N = 10^9$ after substituting
 the capacity numeral. Report elapsed time alongside the structural checks.
+
+**Two-track authoring over one kernel.** HoldFast unites two verification
+styles inside one language over a single minimal-CIC kernel: **Track A**
+provides imperative `requires`/`ensures`/`invariant`/`decreases` contracts,
+bounded-range quantifier lemmas, and refinement automation backed by saved
+kernel-checkable certificates (immune to solver-version rot), while
+**Track B** provides explicit `theorem`/`lemma`/`proof` blocks and `calc`
+chains for language meta-theory and hardware refinement without porting
+formalizations across tools.
 
 An affine assertion certificate uses a nonnegative combination of scoped
 inequalities to refute the negated goal. Exact Farkas witnesses are also an

@@ -77,7 +77,7 @@ worker completion. Discard abandoned and late results.
 | Surface | Required behavior for the declared supported language subset |
 | --- | --- |
 | Lifecycle and documents | Initialize/capabilities, initialized, shutdown/exit, open/change/save/close, workspace changes and dependency-file invalidation |
-| Diagnostics | Located lexical, syntax, name, type, resource and proof-obligation failures; distinguish unsupported features, unfinished work, timeout and stale results |
+| Diagnostics | Located lexical, syntax, name, type, resource and proof-obligation failures with clause-role attribution (`precondition`, `postcondition`, `loop-invariant-entry`, `loop-invariant-maintenance`, `decreases-termination`, `representability`); separate `Refuted` outcomes (with optional untrusted counterexample witness) from `Unproved` outcomes (with normalized residual goal state and active hypotheses), unsupported features, unfinished work, timeout and stale results ([Diagnostic channels](../language/core-design.md#refinement-effects-and-staging)) |
 | Navigation and discovery | Hover, completion, signature help, definition/type-definition, references, document/workspace symbols and semantic tokens, using compiler-resolved identities |
 | Refactoring | Prepare/perform rename and code actions as source edits tied to the current document versions; reject ambiguous, capturing or stale edits |
 | Proof interaction | Inspect typed holes, local hypotheses, loans/captures, expected exits, theorem subjects and assumptions; show erased/proof information separately from runtime values |
