@@ -14,6 +14,7 @@ from toolchain.elaborate_types import _BOOL, _NAT, _apps, _Binding, _constant, _
 from toolchain.proof_certificates import (
     MAX_POLY_DEGREE,
     MAX_POLY_VARS,
+    FixedWidthIntOrderProver,
     NatPolynomialEqualityProver,
     PropositionalPrechecker,
     VersionedEGraph,
@@ -293,6 +294,19 @@ public Nat TwoFills(Nat used, Nat count, Nat limit, Nat capacity) {
     message = str(rejected.exception)
     ensure("rocq c failed:" in message and "expected to have type" in message,
            f"wrong Rocq refusal for the corrupt affine certificate: {message}")
+
+
+def _int_order_shared_guard() -> None:
+    elab = _Elaborator(_SurfaceSyntaxDecoder(b"module Guard;"))
+    x, y = elab.fresh(_constant("u16")), elab.fresh(_constant("u16"))
+    for _ in range(12):
+        x = _apps(_constant("int_add_u16"), x, x)
+    guard = _apps(_constant("int_lt_u16"), x, y)
+    fact = _Binding(_constant("h"), _apps(_constant("Eq"), _BOOL, guard, _term("bool", value=1)))
+    # A lone comparison has no possible cycle start. Sorting its shared operands expands them as trees.
+    with patch.object(_Term, "__repr__", side_effect=AssertionError("expanded irrelevant order nodes")):
+        proof = FixedWidthIntOrderProver(elab).find_contradiction(_NAT, {}, (fact,))
+    ensure(proof is None, "a consistent unsigned guard gave a contradiction")
 
 
 def _fixed_int_order_certificates(*, batch: rocq_cache.BatchChecker | None = None) -> None:
@@ -1033,6 +1047,7 @@ def cases() -> list[Case]:
         Case("versioned-egraph-unit", _versioned_egraph_unit_cases),
         Case("affine-sum-shape", _affine_sum_shape),
         Case("slotted-egraph-unit", _slotted_egraph_unit_cases),
+        Case("int-order-shared-guard", _int_order_shared_guard),
         Case("mizar-equalizer-prechecker-unit-limits", _mizar_unit_limits),
         Case("egraph-congruence-and-branch-isolation",
              partial(_egraph_congruence_and_branch_isolation, batch=batch), lane="toolchain"),
