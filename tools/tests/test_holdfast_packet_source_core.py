@@ -1053,7 +1053,7 @@ def _packet_file_source_replay() -> None:
     rows = cast("list[dict[str, object]]", packet_file["declarations"])
     with parser.cached_build(ROOT) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
-    declarations = cast("list[dict[str, object]]", cast("dict[str, object]", parsed["ast"])["declarations"])
+    declarations = cast("list[dict[str, object]]", cast("Mapping[str, object]", parsed["ast"])["declarations"])
     expected = [{"name": cast("dict[str, object]", decl["name"])["text"], "span": decl["span"]} for decl in declarations]
     ensure(len(expected) == 32 and packet_file == {"source_hex": source.hex(), "declarations": expected},
            "all file bytes and every parsed declaration interval must reach the proof")
