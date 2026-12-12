@@ -125,10 +125,24 @@ PACKET_HELPER_SYNTAX_THEOREMS: Final = ("binding_parses_authored_helpers",)
 PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS: Final = ("binding_parses_authored_validator_body",)
 PACKET_DECLARATION_SYNTAX_THEOREMS: Final = ("binding_parses_packet_declarations",)
 PACKET_CONTRACT_SYNTAX_THEOREMS: Final = ("binding_parses_packet_contracts", "binding_guards_supply_helper_requirements")
+PACKET_PACKAGE_THEOREMS: Final = (
+    "binding_parses_packet_file", "binding_packet_file_coverage", "binding_parses_outcome_definitions",
+    "binding_packet_outcome_equality", "binding_elaborated_outcome", "binding_caller_restoration",
+    "binding_reduced_limit_counterexample",
+)
+PACKET_OUTCOME_THEOREMS: Final = (
+    "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",
+)
+PACKET_PROOF_UNITS: Final = (
+    "packet_source_correspondence.v", "packet_span_layout.v", "packet_authored_core.v",
+    "packet_elaborated_execution.v", "packet_package_syntax.v", "packet_outcome_syntax.v",
+    "sync_core.v", "packet_caller.v",
+)
 
 _PACKET_INTERFACE: Final = (
     "ValidationError", "ValidatedPacket", "CopyPacketToDst", "ComputePacketChecksum", "PrepareAndValidatePacket",
 )
+_OUTCOME_DEFINITIONS: Final = ("SpecPacketChecksum", "SpecPacketOutcome", "SpecPacketValid", "PacketOutcome")
 
 _CANONICAL_RUNTIME_STEPS: Final[tuple[str, ...]] = (
     "StepCheckFraming",
@@ -267,6 +281,8 @@ def _decl_map(parsed: Mapping[str, object]) -> dict[str, AstNode]:
         decl = cast("AstNode", raw)
         name_node = decl.get("name")
         if isinstance(name_node, dict) and isinstance(text := name_node.get("text"), str):
+            if text in out:
+                raise ValueError(f"duplicate packet declaration {text!r}")
             out[text] = decl
     return out
 
@@ -1056,6 +1072,18 @@ def _declaration_headers(source: bytes, declarations: Mapping[str, AstNode]) -> 
     return headers
 
 
+def _packet_file(source: bytes, declarations: Mapping[str, AstNode]) -> JsonObject:
+    rows: list[JsonObject] = []
+    previous = 0
+    for name, declaration in declarations.items():
+        start, stop = cast("list[int]", declaration["span"])
+        if not previous <= start < stop <= len(source):
+            raise ValueError(f"invalid packet file interval for {name}")
+        rows.append({"name": name, "span": [start, stop]})
+        previous = stop
+    return {"source_hex": source.hex(), "declarations": rows}
+
+
 def _extract_core_from_artifacts(
     source_bytes: bytes,
     parsed: Mapping[str, object],
@@ -1172,6 +1200,7 @@ def _extract_core_from_artifacts(
         "item": "Q25at",
         "module": checked.module,
         "source_package": source_package,
+        "packet_file": _packet_file(source_bytes, decls),
         **pipeline,
         "guard_headers": guard_headers,
         "guard_input_bindings": guard_input_bindings,
@@ -1437,6 +1466,105 @@ Theorem binding_parses_packet_contracts :
 Proof. vm_compute. repeat split. Qed."""
 
 
+def _package_parsing_proof(core_report: JsonObject) -> str:
+    """Join the separately parsed interface fragments to the complete source in Rocq."""
+    packet_file = cast("JsonObject", core_report["packet_file"])
+    source = bytes.fromhex(cast("str", packet_file["source_hex"]))
+    rows = cast("list[JsonObject]", packet_file["declarations"])
+    names = [row["name"] for row in rows]
+    if (len(rows) != 32 or tuple(names[:2] + names[22:25]) != _PACKET_INTERFACE
+            or tuple(names[18:22]) != _OUTCOME_DEFINITIONS):
+        raise ValueError("unexpected packet file declaration inventory")
+    headers = cast("dict[str, JsonObject]", core_report["declaration_headers"])
+    bodies = {**cast("dict[str, JsonObject]", core_report["helper_bodies"]),
+              "PrepareAndValidatePacket": cast("JsonObject", core_report["validator_body"])}
+    blocks = cast("dict[str, JsonObject]", core_report["contract_blocks"])
+
+    def byte_term(raw: bytes) -> str:
+        # Bound the depth of the list notation expanded by Rocq.
+        chunks = ("[" + "; ".join(map(str, raw[i:i + 128])) + "]" for i in range(0, len(raw), 128))
+        return "List.concat [" + ";\n    ".join(chunks) + "]"
+
+    terms = []
+    for row in rows:
+        name = cast("str", row["name"])
+        start, stop = cast("list[int]", row["span"])
+        if name not in _PACKET_INTERFACE:
+            terms.append(f"declaration_at source {start}%N {stop}%N")
+            continue
+        parts = [(headers[name], "header_hex")]
+        if name in bodies:
+            parts.extend(((blocks[name], "contract_hex"), (bodies[name], "body_hex")))
+        cursor = start
+        raw = bytearray()
+        for part, key in parts:
+            left, right = cast("list[int]", part["span"])
+            fragment = bytes.fromhex(cast("str", part[key]))
+            if left != cursor or len(fragment) != right - left:
+                raise ValueError(f"disconnected packet file fragment for {name}")
+            raw.extend(fragment)
+            cursor = right
+        if cursor != stop:
+            raise ValueError(f"incomplete packet file declaration for {name}")
+        terms.append(f"({start}%N, {stop}%N, {byte_term(bytes(raw))})")
+    declarations = ";\n    ".join(terms)
+    return f"""Definition packet_source : list nat := {byte_term(source)}.
+
+Definition declaration_at (source : list nat) (start stop : N) : GuardSyntax.source_fragment :=
+  (start, stop, firstn (N.to_nat (stop - start)) (skipn (N.to_nat start) source)).
+
+Definition declarations_from (source : list nat) : list GuardSyntax.source_fragment :=
+  [{declarations}].
+
+Definition packet_declarations := declarations_from packet_source.
+Definition outcome_definitions := firstn 4 (skipn 18 packet_declarations).
+
+Theorem binding_parses_packet_file :
+  PacketPackageSyntax.check packet_source packet_declarations = true.
+Proof. vm_compute. reflexivity. Qed.
+
+Theorem binding_packet_file_coverage :
+  PacketPackageSyntax.covers true 0%N packet_source packet_declarations /\\
+  Forall2 (fun row item => PacketPackageSyntax.matches row item = true)
+    packet_declarations PacketPackageSyntax.inventory.
+Proof. apply PacketPackageSyntax.check_sound. exact binding_parses_packet_file. Qed.
+
+Theorem binding_parses_outcome_definitions :
+  PacketOutcomeSyntax.check outcome_definitions = true.
+Proof. vm_compute. reflexivity. Qed."""
+
+
+def _outcome_counterexample(core_report: JsonObject) -> str:
+    """Edit only the specification's payload limit, retaining the original validator."""
+    packet_file = cast("JsonObject", core_report["packet_file"])
+    source = bytes.fromhex(cast("str", packet_file["source_hex"]))
+    outcome = next(row for row in cast("list[JsonObject]", packet_file["declarations"])
+                   if row["name"] == "SpecPacketOutcome")
+    start, stop = cast("list[int]", outcome["span"])
+    anchor = b"usize.From(pkt[1]) > 4"
+    if source.count(anchor, start, stop) != 1:
+        raise ValueError("expected a unique payload limit in SpecPacketOutcome")
+    offset = source.index(anchor, start, stop) + len(anchor) - 1
+    return f"""Definition stricter_source :=
+  (firstn (N.to_nat {offset}%N) packet_source ++
+    {ord('3')} :: skipn (N.to_nat {offset + 1}%N) packet_source)%list.
+Definition stricter_declarations := declarations_from stricter_source.
+Definition stricter_outcomes := firstn 4 (skipn 18 stricter_declarations).
+
+Theorem binding_reduced_limit_counterexample :
+  let inp := disjoint_packet_case 8 8 [86; 4; 94; 1; 0; 0; 0; 0] in
+  PacketPackageSyntax.check stricter_source stricter_declarations = true /\\
+  O.check stricter_outcomes = false /\\
+  O.packet_outcome stricter_outcomes (eval_authored_core extracted_model inp) = Some (ExitAccepted 4) /\\
+  O.spec_packet_outcome stricter_outcomes inp = Some ExitLengthOutOfBounds.
+Proof.
+  split; [vm_compute; reflexivity |].
+  apply O.reduced_limit_breaks_equality.
+  - vm_compute. reflexivity.
+  - exact binding_erasure_canonical.
+Qed."""
+
+
 def _render_binding_rocq(core_report: JsonObject) -> str:
     steps = cast("list[JsonObject]", core_report["steps"])
     step_terms: list[str] = []
@@ -1509,6 +1637,7 @@ def _render_binding_rocq(core_report: JsonObject) -> str:
 From Stdlib Require Import Strings.String Arith.PeanoNat Bool.Bool Lists.List NArith.NArith.
 Import ListNotations.
 Require Import packet_authored_core packet_source_correspondence packet_elaborated_execution.
+Require Import packet_package_syntax packet_outcome_syntax packet_caller.
 Import PacketAuthoredCore FirstSlice.HoldFast_HoldFast_FirstSlice.
 Open Scope nat_scope.
 
@@ -1567,6 +1696,8 @@ Definition extracted_view : AuthoredView :=
 
 {_contract_parsing_proof(core_report)}
 
+{_package_parsing_proof(core_report)}
+
 Theorem binding_guards_supply_helper_requirements : forall inp rights,
   GuardSyntax.meets_contract entry_contract inp rights ->
   evaluate_framing extracted_framing inp = true -> evaluate_length extracted_length inp = true ->
@@ -1599,6 +1730,25 @@ Definition extracted_model : AuthoredCoreModel :=
 Theorem binding_erasure_canonical :
   erase_proof_steps (core_steps extracted_model) = canonical_runtime_steps.
 Proof. reflexivity. Qed.
+
+Module O := PacketOutcomeSyntax.
+
+{_outcome_counterexample(core_report)}
+
+Theorem binding_packet_outcome_equality inp :
+  O.packet_outcome outcome_definitions (eval_authored_core extracted_model inp) =
+    O.spec_packet_outcome outcome_definitions inp /\\
+  O.spec_packet_outcome outcome_definitions inp = Some (classifier_exit inp) /\\
+  O.spec_packet_valid outcome_definitions inp = Some (O.is_success (classifier_exit inp)).
+Proof.
+  apply O.checked_outcome_equality.
+  - exact binding_parses_outcome_definitions.
+  - exact binding_erasure_canonical.
+Qed.
+
+Theorem binding_caller_restoration inp before :
+  PacketCaller.continuation (eval_authored_core extracted_model inp) inp before.
+Proof. apply PacketCaller.authored_caller_restoration. exact binding_erasure_canonical. Qed.
 
 Theorem binding_matches_five_exits : forall inp,
   es_exited (eval_authored_core extracted_model inp) = Some (classifier_exit inp).
@@ -1786,6 +1936,29 @@ Proof.
   now rewrite (C.validator_exit_matches_classifier dst pkt dst_read dst_write pkt_read).
 Qed.
 
+Theorem binding_elaborated_outcome dst pkt :
+  holdfast_Span_CanRead E.byte dst = true -> holdfast_Span_CanWrite E.byte dst = true ->
+  holdfast_Span_CanRead E.byte pkt = true ->
+  holdfast_d42_SpecPacketChecksum pkt (C.read_byte pkt 1) (C.payload_length pkt) =
+    C.prefix_checksum pkt (C.payload_length pkt) 4 /\\
+  option_map (fun outcome => holdfast_d45_PacketOutcome (fst outcome)) (extracted_execution dst pkt) =
+    Some (holdfast_d43_SpecPacketOutcome dst pkt) /\\
+  C.observe_count (holdfast_d43_SpecPacketOutcome dst pkt) = C.classify dst pkt /\\
+  holdfast_d44_SpecPacketValid dst pkt =
+    match C.classify dst pkt with C.Accepted _ => true | _ => false end.
+Proof.
+  intros rd wr rp. split; [reflexivity |].
+  rewrite binding_elaborated_execution. cbn [option_map fst].
+  rewrite (holdfast_d54_PrepareAndValidatePacket_ensures_9 dst pkt rd wr rp).
+  split; [reflexivity |].
+  rewrite <- (C.validator_exit_matches_classifier dst pkt rd wr rp).
+  rewrite <- (holdfast_d54_PrepareAndValidatePacket_ensures_9 dst pkt rd wr rp).
+  unfold holdfast_d44_SpecPacketValid.
+  rewrite <- (holdfast_d54_PrepareAndValidatePacket_ensures_9 dst pkt rd wr rp).
+  destruct (holdfast_d54_PrepareAndValidatePacket dst pkt) as [[[] | [[] | [[] | []]]] | [n view]];
+    split; reflexivity.
+Qed.
+
 End PacketAuthoredBinding.
 """
 
@@ -1806,10 +1979,12 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_DECLARATION_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_CONTRACT_SYNTAX_THEOREMS),
+        *(f"PacketAuthoredBinding.{name}" for name in PACKET_PACKAGE_THEOREMS),
+        *(f"PacketOutcomeSyntax.{name}" for name in PACKET_OUTCOME_THEOREMS),
     ]
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
         units,
-        audit_imports=("packet_authored_core", "PacketAuthoredBinding"),
+        audit_imports=("packet_authored_core", "packet_outcome_syntax", "PacketAuthoredBinding"),
         theorem_refs=theorem_refs,
         module_name="PacketAuthoredBinding",
         audit_filename="AuditPacketAuthoredBinding.v",
@@ -1821,15 +1996,6 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
     return {
         "rocq_verified": True,
         "axioms": list(axioms),
-        "core_theorems": list(PACKET_AUTHORED_CORE_THEOREMS),
-        "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
-        "predicate_syntax_theorems": list(PACKET_PREDICATE_SYNTAX_THEOREMS),
-        "destination_write_syntax_theorems": list(PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
-        "return_syntax_theorems": list(PACKET_RETURN_SYNTAX_THEOREMS),
-        "helper_syntax_theorems": list(PACKET_HELPER_SYNTAX_THEOREMS),
-        "validator_body_syntax_theorems": list(PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS),
-        "declaration_syntax_theorems": list(PACKET_DECLARATION_SYNTAX_THEOREMS),
-        "contract_syntax_theorems": list(PACKET_CONTRACT_SYNTAX_THEOREMS),
         "compile_ms": compile_ns // 1_000_000,
         "rocqchk_ms": chk_ns // 1_000_000,
     }
@@ -2252,30 +2418,24 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
     proof_dir = root / "tools" / "rocq"
     units = [
         ("FirstSlice.v", checked.gallina.encode("utf-8")),
-        *((name, (proof_dir / name).read_bytes()) for name in (
-            "packet_source_correspondence.v", "packet_span_layout.v", "packet_authored_core.v",
-            "packet_elaborated_execution.v",
-        )),
+        *((name, (proof_dir / name).read_bytes()) for name in PACKET_PROOF_UNITS),
         ("PacketAuthoredBinding.v", binding_text.encode("utf-8")),
     ]
     unit_sha256 = {name: sha256_bytes(data) for name, data in units}
-    rocq_report: JsonObject
-    if replay_rocq:
-        rocq_report = _replay_rocq_binding(units)
-    else:
-        rocq_report = {
-            "rocq_verified": False,
-            "axioms": [],
-            "core_theorems": list(PACKET_AUTHORED_CORE_THEOREMS),
-            "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
-            "predicate_syntax_theorems": list(PACKET_PREDICATE_SYNTAX_THEOREMS),
-            "destination_write_syntax_theorems": list(PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
-            "return_syntax_theorems": list(PACKET_RETURN_SYNTAX_THEOREMS),
-            "helper_syntax_theorems": list(PACKET_HELPER_SYNTAX_THEOREMS),
-            "validator_body_syntax_theorems": list(PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS),
-            "declaration_syntax_theorems": list(PACKET_DECLARATION_SYNTAX_THEOREMS),
-            "contract_syntax_theorems": list(PACKET_CONTRACT_SYNTAX_THEOREMS),
-        }
+    rocq_report: JsonObject = {
+        **(_replay_rocq_binding(units) if replay_rocq else {"rocq_verified": False, "axioms": []}),
+        "core_theorems": list(PACKET_AUTHORED_CORE_THEOREMS),
+        "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
+        "predicate_syntax_theorems": list(PACKET_PREDICATE_SYNTAX_THEOREMS),
+        "destination_write_syntax_theorems": list(PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
+        "return_syntax_theorems": list(PACKET_RETURN_SYNTAX_THEOREMS),
+        "helper_syntax_theorems": list(PACKET_HELPER_SYNTAX_THEOREMS),
+        "validator_body_syntax_theorems": list(PACKET_VALIDATOR_BODY_SYNTAX_THEOREMS),
+        "declaration_syntax_theorems": list(PACKET_DECLARATION_SYNTAX_THEOREMS),
+        "contract_syntax_theorems": list(PACKET_CONTRACT_SYNTAX_THEOREMS),
+        "package_theorems": list(PACKET_PACKAGE_THEOREMS),
+        "outcome_theorems": list(PACKET_OUTCOME_THEOREMS),
+    }
 
     return {
         "schema": 1,
