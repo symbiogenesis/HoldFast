@@ -65,6 +65,13 @@ PACKET_ENTRY_BRIDGE_THEOREMS: Final[tuple[str, ...]] = (
     "guard_without_metadata_does_not_establish_entry",
 )
 
+PACKET_STORE_HISTORY_THEOREMS: Final[tuple[str, ...]] = (
+    "decoded_descriptor_valid",
+    "caller_stores_establish_entry",
+    "short_caller_stores_enter_layout",
+    "invalid_caller_stores_refused",
+)
+
 PACKET_ENTRY_BRIDGE_PREMISES: Final[tuple[str, ...]] = (
     "decoded_tag_seal_and_permissions",
     "36_bit_address_bounds",
@@ -800,7 +807,8 @@ def entry_bridge_proof_audit(root: Path, *, replay_rocq: bool) -> dict[str, obje
         reported_axioms, _, _ = rocq_cache.verify_gallina_units(
             units,
             audit_imports=("packet_entry_bridge",),
-            theorem_refs=[f"PacketEntryBridge.{name}" for name in PACKET_ENTRY_BRIDGE_THEOREMS],
+            theorem_refs=[f"PacketEntryBridge.{name}"
+                          for name in (*PACKET_ENTRY_BRIDGE_THEOREMS, *PACKET_STORE_HISTORY_THEOREMS)],
             module_name="PacketEntryBridge",
             audit_filename="AuditPacketEntryBridge.v",
             prefix="holdfast-packet-entry-bridge-rocq-",
@@ -814,6 +822,13 @@ def entry_bridge_proof_audit(root: Path, *, replay_rocq: bool) -> dict[str, obje
         "theorems": list(PACKET_ENTRY_BRIDGE_THEOREMS),
         "unit_sha256": {name: sha256_bytes(raw) for name, raw in units},
         "premises": list(PACKET_ENTRY_BRIDGE_PREMISES),
+        "store_history": {
+            "theorems": list(PACKET_STORE_HISTORY_THEOREMS),
+            "premises": [
+                "decoded_tag_seal_and_permissions", "36_bit_address_bounds",
+                "exact_pre_entry_store_history", "successful_destination_and_packet_decoding",
+            ],
+        },
         "deployed_claims_closed": False,
     }
 

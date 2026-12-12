@@ -81,6 +81,16 @@ def _entry_bridge_proof_audit_case() -> None:
         "theorems": expected_theorems,
         "unit_sha256": {name: sha256((TOOLS / "rocq" / name).read_bytes()).hexdigest() for name in expected_units},
         "premises": expected_premises,
+        "store_history": {
+            "theorems": [
+                "decoded_descriptor_valid", "caller_stores_establish_entry",
+                "short_caller_stores_enter_layout", "invalid_caller_stores_refused",
+            ],
+            "premises": [
+                "decoded_tag_seal_and_permissions", "36_bit_address_bounds",
+                "exact_pre_entry_store_history", "successful_destination_and_packet_decoding",
+            ],
+        },
         "deployed_claims_closed": False,
     }, f"abstract guard-to-layout inventory changed: {offline!r}")
     replayed = packet_entry_audit.entry_bridge_proof_audit(ROOT, replay_rocq=True)
