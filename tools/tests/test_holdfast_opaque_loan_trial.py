@@ -56,7 +56,12 @@ def _pure_comparisons_and_disclosure() -> None:
 
     swap_sc = scenarios["swapped_routes_hidden_vs_represented"]
     ensure(swap_sc["joint_recovers_when_represented"] is True, f"swapped recovery failed: {swap_sc}")
-    ensure(cast("dict[str, object]", swap_sc["independent_origin"])["represented_recovers_order"] is False, "untagged origin must not recover order")
+    for model in ("independent_origin", "joint_route"):
+        recovery = cast("dict[str, object]", swap_sc[model])
+        ensure(
+            recovery["hidden_any_order_accepted"] is False and recovery["represented_recovers_order"] is True,
+            f"{model} must recover the order exactly when the swap is public: {recovery}",
+        )
 
     alias_sc = scenarios["coincident_aliased_actuals"]
     alias_orig = cast("dict[str, object]", alias_sc["independent_origin"])
@@ -70,6 +75,13 @@ def _pure_comparisons_and_disclosure() -> None:
     )
 
     fwd_sc = scenarios["forwarded_view_second_opaque_call"]
+    fwd_orig = cast("dict[str, object]", fwd_sc["independent_origin"])
+    ensure(
+        fwd_orig["composed_outcome_count"] == 4
+        and fwd_orig["max_backing_bound_o0"] == 1
+        and fwd_orig["preserves_tag_correlated_close_orders"] is True,
+        f"forwarded origin mismatch: {fwd_orig}",
+    )
     fwd_joint = cast("dict[str, object]", fwd_sc["joint_route"])
     ensure(
         fwd_joint["composed_route_count"] == 4
@@ -107,6 +119,22 @@ def _pure_comparisons_and_disclosure() -> None:
     ensure(opaque_loan_trial.check_close_joint(safe_js, 99, ("v0", "v1")) is False, "unknown tag must refuse")
     with raises(ValueError):
         loan_disclosure.synthesize(("v0", "v1"), {"cyc": (("v0", "v1"), ("v1", "v0"))})
+
+
+def _forwarding_uses_returned_handles() -> None:
+    first = opaque_loan_trial.RouteSpec("first", 2, (), {"owner": ("mid",)}, {"mid": 5})
+    second = opaque_loan_trial.RouteSpec(
+        "second", 3, (("child", "parent"),), {"mid": ("child", "parent")}, {"child": 1, "parent": 2},
+    )
+    order = ("child", "parent")
+    forwarded = opaque_loan_trial._compose_origins(
+        opaque_loan_trial._origins_by_outcome(("mid",), ("owner",), (first,)),
+        opaque_loan_trial._origins_by_outcome(order, ("mid",), (second,)),
+    )
+    ensure(set(forwarded) == {11}, f"incorrect public tag composition: {forwarded}")
+    ensure(opaque_loan_trial.max_backing_events_origin(forwarded[11], "owner") == 3, "used intermediate demand")
+    ensure(opaque_loan_trial.check_close_origin(forwarded[11], order), "lost returned handles")
+    ensure(not opaque_loan_trial.check_close_origin(forwarded[11], order[::-1]), "lost final close prerequisites")
 
 
 def _package_and_rocq_replay() -> None:
@@ -182,6 +210,7 @@ def _package_and_rocq_replay() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("Q25fg forwarding composes origin facts with final handles and demands", _forwarding_uses_returned_handles),
         Case(
             "Q25fg opaque loan comparisons, disclosure tag bounds, and private-branch control",
             _pure_comparisons_and_disclosure,
