@@ -89,9 +89,24 @@ Definition origin_summary_of
      os_possible_origin := fun o h =>
        existsb (fun r => contains (route_backing_handles r o) h) rs;
      os_required_origin := fun o h =>
-       forallb (fun r => contains (route_backing_handles r o) h) rs;
+       match rs with
+       | [] => false
+       | routes => forallb (fun r => contains (route_backing_handles r o) h) routes
+       end;
      os_handle_max_events := fun h =>
        fold_right Nat.max 0 (map (fun r => route_handle_events r h) rs) |}.
+
+Lemma required_origin_iff : forall public rs o h,
+  os_required_origin (origin_summary_of public rs) o h = true <->
+  rs <> [] /\ forall r, In r rs -> In h (route_backing_handles r o).
+Proof.
+  intros public [|r rest] o h.
+  - split; [discriminate | intros [Hne _]; contradiction].
+  - cbn [os_required_origin origin_summary_of]. rewrite forallb_forall. split.
+    + intros Hall. split; [discriminate|].
+      intros route Hin. apply contains_true_iff. exact (Hall route Hin).
+    + intros [_ Hall] route Hin. apply contains_true_iff. exact (Hall route Hin).
+Qed.
 
 Definition check_close_script_origin
     (os : OriginSummary) (public closed script : list HandleId) : bool :=
