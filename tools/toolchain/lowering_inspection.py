@@ -30,6 +30,7 @@ from toolchain.atomic import atomic_path
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes, exceeds_nesting, json_digest, unique_object
 from toolchain.schema import validate
+from toolchain.source import valid_source_offset
 from toolchain.source_file import check_destination
 
 SCHEMA_VERSION: Final = 2
@@ -89,14 +90,6 @@ def _snapshot_digest(snapshot: Mapping[str, object], binding: Mapping[str, objec
 def _span_line_range(starts: Sequence[int], span: Sequence[int]) -> tuple[int, int]:
     start, end = span
     return bisect_right(starts, start), bisect_right(starts, max(start, end - 1))
-
-
-def _valid_source_offset(source: bytes, offset: int) -> bool:
-    return (
-        0 <= offset <= len(source)
-        and (offset == len(source) or source[offset] & 0xC0 != 0x80)
-        and (offset == 0 or source[offset - 1:offset + 1] != b"\r\n")
-    )
 
 
 def _refuse(
@@ -333,7 +326,7 @@ def _valid_locations(
 
     def valid_span(span: object) -> bool:
         start, end = cast("list[int]", span)
-        return start <= end and all(_valid_source_offset(source, offset) for offset in (start, end))
+        return start <= end and all(valid_source_offset(offset, source) for offset in (start, end))
 
     def valid_position(site: Mapping[str, object], span: object) -> bool:
         if not valid_span(span):
@@ -767,7 +760,7 @@ def query_lowering_snapshot(
             decl_filter = raw_decl
         if has_offset:
             raw_offset = request["source_offset"]
-            if type(raw_offset) is not int or not _valid_source_offset(source, raw_offset):
+            if not valid_source_offset(raw_offset, source):
                 return refuse("invalid-source-offset", "source_offset must be an exact UTF-8 boundary", operation=operation)
             offset_filter = raw_offset
 

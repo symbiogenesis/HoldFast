@@ -6,10 +6,20 @@ import json
 from bisect import bisect_right
 from dataclasses import dataclass
 from functools import cached_property
+from typing import TypeGuard
 
 from toolchain.ast import MAX_SOURCE_BYTES, byte_line_starts
 
 MAX_URI_BYTES = 4096
+
+
+def valid_source_offset(offset: object, source: bytes) -> TypeGuard[int]:
+    """Check a byte boundary in already validated UTF-8, treating CRLF as indivisible."""
+    return (
+        type(offset) is int and 0 <= offset <= len(source)
+        and (offset == len(source) or source[offset] & 0xC0 != 0x80)
+        and (offset == 0 or source[offset - 1:offset + 1] != b"\r\n")
+    )
 
 
 def _normalized(text: str) -> str:
