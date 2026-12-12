@@ -158,15 +158,22 @@ Proof.
     discriminate.
 Qed.
 
-Lemma route_masks_cover_width width route :
-  length route = width -> In route (route_masks width).
+Lemma route_masks_iff_width width route :
+  In route (route_masks width) <-> length route = width.
 Proof.
-  intros <-.
-  induction route as [| lane route IH]; simpl.
-  - now left.
-  - apply in_app_iff. destruct lane.
-    + right. now apply in_map.
-    + left. now apply in_map.
+  split.
+  - revert route. induction width as [| width IH]; intros route member.
+    + destruct member as [<- | []]. reflexivity.
+    + cbn [route_masks] in member.
+      apply in_app_iff in member as [member | member];
+        apply in_map_iff in member as [tail [<- present]];
+        simpl; now rewrite (IH tail present).
+  - intros <-.
+    induction route as [| lane route IH]; simpl.
+    + now left.
+    + apply in_app_iff. destruct lane.
+      * right. now apply in_map.
+      * left. now apply in_map.
 Qed.
 
 Lemma route_masks_length width : length (route_masks width) = 2 ^ width.
@@ -188,7 +195,7 @@ Qed.
 
 Theorem complementary_lane_rectangle_lower_bound width rectangles :
   Forall complementary_rectangle_sound rectangles ->
-  (forall route, In route (route_masks width) ->
+  (forall route, length route = width ->
     exists r, In r rectangles /\ contains r route (spend_mask route)) ->
   2 ^ width <= length rectangles.
 Proof.
@@ -198,14 +205,14 @@ Proof.
   - apply route_masks_unique.
   - rewrite Forall_forall in sound |- *.
     intros r member. apply complementary_rectangle_sound_iff. now apply sound.
-  - exact cover.
+  - intros route member. apply cover. now apply route_masks_iff_width.
 Qed.
 
 Theorem complementary_lane_rectangle_bound_attained width :
   exists rectangles,
     length rectangles = 2 ^ width /\
     Forall complementary_rectangle_sound rectangles /\
-    forall route, In route (route_masks width) ->
+    forall route, length route = width ->
       exists r, In r rectangles /\ contains r route (spend_mask route).
 Proof.
   exists (map (singleton_rectangle spend_mask) (route_masks width)).
@@ -214,7 +221,7 @@ Proof.
   - apply Forall_forall. intros r member.
     apply in_map_iff in member as [route [<- _]].
     apply complementary_rectangle_sound_iff, singleton_rectangle_sound.
-  - apply singleton_rectangles_cover.
+  - intros route sized. apply singleton_rectangles_cover. now apply route_masks_iff_width.
 Qed.
 
 End LoanRouteRectangles.

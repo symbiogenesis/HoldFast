@@ -527,17 +527,23 @@ requirement list has at most as many entries as the public inventory.
 [Restoration theorem](../../tools/rocq/loan_restoration_interface.v#summary_script_exact) ·
 [Size bound](../../tools/rocq/loan_restoration_interface.v#summary_requirements_bounded)
 
-**Source-event budgets.** For one backing owner, associate each feasible
-route with the subset of returned handles that refer to that backing. Each
-handle has a fixed nonnegative count of a named event, such as a source read
-through the handle. The owner receives the sum over that route's subset. A
-finite, nonempty route summary admits exactly the same upper-bound queries as
-another summary if and only if their downward closures under subset inclusion
-are equal. Equivalently, retaining the inclusion-maximal subsets is sufficient.
-To distinguish different closures, ask for one event per handle in a subset
-that only one closure covers. Its bound is the subset's cardinality in that
-closure and strictly smaller in the other. Feasibility is tracked separately.
-[Budget characterization](../../tools/rocq/loan_trace_interface.v#budgets_characterize_downward_closure)
+**Source-event budgets.** For one backing owner, each feasible route gives
+the subset of returned handles that refer to that backing. A query assigns
+each handle a nonnegative integer count of a named event, such as a source
+read, and fixes those counts across routes. The budget holds if the sum over
+each route's subset stays within it.
+
+Two finite, nonempty summaries agree for **every** choice of counts and
+budget exactly when their downward closures agree. The downward closure
+contains every subset of a feasible handle set. Removing handles cannot
+increase the sum, so retaining only inclusion-maximal sets preserves every
+answer. Conversely, if only one closure contains a set `S`, assign one event
+to each handle in `S` and zero elsewhere. The tight bound is the size of `S`
+in that summary and strictly smaller in the other. Track feasibility
+separately because an empty summary and a summary containing only the empty
+set both admit every nonnegative budget.
+[Budget characterization](../../tools/rocq/loan_trace_interface.v#budgets_characterize_downward_closure) ·
+[Maximal sets](../../tools/rocq/opaque_loan_trial.v#downward_closure_maximal_subsets_exact)
 
 For example, two shared views can select one buffer each, swapping which view
 points to which buffer. A second implementation can select the same buffer
@@ -559,19 +565,29 @@ the composition. [Composition theorem](../../tools/rocq/loan_route_composition.v
 [Aliased actuals example](../../tools/rocq/loan_route_composition.v#merged_backing_distinguishes) ·
 [Shared choice example](../../tools/rocq/loan_route_composition.v#independence_matters)
 
-**Exact balance.** For each of `n` independent pairs of lanes, a callee
-chooses a route and charges one event to the selected lane. A continuation
-charges an event to the other lane of each pair. Exactly one event per lane
-is guaranteed precisely when the callee's charge and route agree at every
-pair. Each sound summary case formed as an independent product of a route
-set and a charge set can cover at most one of the `2^n` feasible pairs. A
-disjunction needs `2^n` such cases. The joint relation has a linear-size
-description using one shared bit and two fixed charge alternatives per pair.
-[Exact balance and lower bound](../../tools/rocq/loan_route_rectangles.v#complementary_lane_rectangle_lower_bound)
+**Exact balance.** A route is a string of `n` bits, one independent choice
+of left or right for each pair of lanes. The continuation charges one event
+to the opposite lane in each pair. To finish with exactly one event per lane,
+the callee must charge one event to each selected lane and zero to its
+partner. This rule also suffices. It describes the joint relation in linear
+space by sharing each choice bit between the route and its charge.
 
-The Rocq trials model public handles, fixed close and access scripts, and
-route-independent event demands within each public outcome. The exact balance
-trial models the arithmetic of a complementary continuation. Its execution
+A summary case that specifies a route set and a charge set independently
+admits their entire Cartesian product, called a rectangle. If it covers two
+different routes with their correct charges, it also admits the first route
+with the second route's charge. Wherever their bits differ, one lane gets
+two events and the other gets none. Thus a sound rectangle covers at most
+one route. Covering all `2^n` routes takes exactly `2^n` rectangles. To
+attain the bound, give each route its own rectangle containing just that
+route and its unique charge.
+[Balance criterion](../../tools/rocq/loan_route_rectangles.v#route_closed_exact) ·
+[Lower bound](../../tools/rocq/loan_route_rectangles.v#complementary_lane_rectangle_lower_bound) ·
+[Matching cover](../../tools/rocq/loan_route_rectangles.v#complementary_lane_rectangle_bound_attained)
+
+The restoration trial models public handles and fixed close and access
+scripts. The budget trial fixes event demands across routes within each
+public outcome. The exact balance trial allows route-dependent charges and
+models the arithmetic of a complementary continuation. Its execution
 would need a represented descriptor that supports the complementary operation
 and a checked proof of disjointness. These event counts belong to HoldFast's
 trace dimension. Relating them to a binder's `NatExact` or `NatBound` demand,
