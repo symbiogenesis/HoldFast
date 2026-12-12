@@ -525,8 +525,10 @@ rejects an unknown tag even for an empty script. With a feasible tag, this
 check allows safe prefixes. A [complete cleanup](loan-disclosure.md#the-contract)
 also requires a permutation of the inventory. If two private routes disagree
 about which of two handles must close first, the combined interface permits
-neither initial close. A represented outcome can identify a route and recover
-its valid order. When every prerequisite is a public handle, each deduplicated
+neither initial close. If a public tag identifies the route, both the
+per-tag prerequisite union and the full joint summary recover its valid
+order. Comparing them requires giving both checkers the same tags.
+When every prerequisite is a public handle, each deduplicated
 requirement list has at most as many entries as the public inventory.
 [Restoration theorem](../../tools/rocq/loan_restoration_interface.v#summary_script_exact) ·
 [Size bound](../../tools/rocq/loan_restoration_interface.v#summary_requirements_bounded)
@@ -549,13 +551,21 @@ set both admit every nonnegative budget.
 [Budget characterization](../../tools/rocq/loan_trace_interface.v#budgets_characterize_downward_closure) ·
 [Maximal sets](../../tools/rocq/opaque_loan_trial.v#downward_closure_maximal_subsets_exact)
 
-For example, two shared views can select one buffer each, swapping which view
-points to which buffer. A second implementation can select the same buffer
-for both views. The per-handle possible and necessary origins agree. Reading
-once through each view has a tight bound of one event per backing for the
-first contract and two for the second.
+For example, two shared views can select different buffers in either order,
+or they can both select the same buffer, choosing either one. The two
+contracts agree on each view's possible and required origins. Reading once
+through each view gives a tight bound per buffer of one event for the first
+contract and two for the second. Independent origins give a bound of two
+in both cases.
 [Marginal comparison](../../tools/rocq/loan_trace_interface.v#swaps_and_aliases_agree_on_marginals) ·
 [Budget comparison](../../tools/rocq/loan_trace_interface.v#swaps_and_aliases_differ_on_joint_budget)
+
+Even [adding a single private branch](../../tools/rocq/opaque_loan_trial.v#private_branch_preserves_origins_violates_joint_bound)
+to the first contract can break its bound. Let that branch choose the first
+buffer for both views without changing the public tag. Each view could
+already select that buffer. The new branch lets the buffer receive both reads
+in one call. The finite model records a [required origin](../../tools/rocq/opaque_loan_trial.v#required_origin_iff)
+only for a nonempty route family in which every route has that origin.
 
 **Composition.** A caller may bind two shared formal inputs to the same
 actual backing. A query asks whether a single feasible forwarding map sends
