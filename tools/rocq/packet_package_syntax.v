@@ -319,3 +319,442 @@ Proof.
 Qed.
 
 End PacketPackageSyntax.
+
+(* Resolve only the validator's reachable subprogram in the checked
+   [packet file](../../examples/first_slice.hf). The same-width byte locals
+   have distinct origins. Erasing their names is safe only if each consumer
+   uses the right origin. The byte bounds and helper preconditions have
+   separate [proofs](packet_authored_core.v). *)
+Module PacketTyping.
+Import PacketAuthoredCore.
+Local Open Scope string_scope.
+Local Open Scope nat_scope.
+
+Inductive slot :=
+| DestinationSpan (region : option string) | InputSpan
+| HeaderByte (offset : nat) | PayloadSize | ComputedChecksum
+| Accumulator | LoopIndex | WritableSlice | SharedSlice.
+
+Definition representation (s : slot) : packet_type :=
+  match s with
+  | DestinationSpan r => BorrowedBytes "ref" r
+  | InputSpan | SharedSlice => BorrowedBytes "in" None
+  | WritableSlice => BorrowedBytes "ref" None
+  | HeaderByte _ | ComputedChecksum | Accumulator => ByteType
+  | PayloadSize | LoopIndex => SizeType
+  end.
+
+Definition context := list (string * slot).
+Definition destination := DestinationSpan (Some "'dst").
+Definition caller : context := [("dst", destination); ("pkt", InputSpan)].
+Definition copier : context :=
+  [("dst", DestinationSpan None); ("pkt", InputSpan); ("payloadLen", PayloadSize)].
+Definition checksum : context :=
+  [("pkt", InputSpan); ("rawLen", HeaderByte 1); ("payloadLen", PayloadSize)].
+
+Fixpoint lookup (env : context) (x : string) : option slot :=
+  match env with
+  | [] => None
+  | (name, s) :: more => if String.eqb name x then Some s else lookup more x
+  end.
+
+Definition slot_eq (s t : slot) : {s = t} + {s <> t}.
+Proof. repeat decide equality. Defined.
+
+(* A production records its ordered operands, any inferred local, and the
+   erased instruction if this completes a runtime operation. Helpers are
+   checked in their own contexts before being folded into the call sites. *)
+Record operation := op {
+  uses : context;
+  local : option (string * slot);
+  emitted : option AuthoredStep
+}.
+
+Definition bind args x t := op args (Some (x, t)) None.
+Definition emit args code := op args None (Some code).
+Definition use args := op args None None.
+
+Definition resolves (env : context) (arg : string * slot) : bool :=
+  match lookup env (fst arg) with
+  | Some s => if slot_eq s (snd arg) then true else false
+  | None => false
+  end.
+
+(* Check the arity, representations and modes of a production against
+   the operation it claims. The source parser supplies operand names and
+   origins. These signatures are independent of those names. *)
+Definition has_signature (args : context) (result : option slot) (code : option AuthoredStep) :=
+  let inputs := map snd args in
+  let accepts := fun required => if list_eq_dec slot_eq inputs required then true else false in
+  match result, code with
+  | Some (HeaderByte _), None => accepts [InputSpan]
+  | Some PayloadSize, None | Some Accumulator, None => accepts [HeaderByte 1]
+  | Some LoopIndex, None => accepts []
+  | Some ComputedChecksum, None => accepts (map snd checksum)
+  | Some WritableSlice, None => accepts [DestinationSpan None; PayloadSize]
+  | Some SharedSlice, None => accepts [InputSpan; PayloadSize]
+  | None, None =>
+    match inputs with
+    | [LoopIndex; PayloadSize]
+    | [Accumulator; Accumulator; InputSpan; LoopIndex]
+    | [Accumulator]
+    | [WritableSlice; SharedSlice; PayloadSize]
+    | [DestinationSpan (Some "'dst"); HeaderByte _] => true
+    | _ => false
+    end
+  | None, Some (StepCheckFraming _) => accepts [destination; InputSpan; destination; InputSpan]
+  | None, Some (StepScrubWorkArea _) => accepts [destination]
+  | None, Some (StepCheckHeader h) =>
+    accepts [HeaderByte (header_magic_offset h); HeaderByte (header_flags_offset h)]
+  | None, Some (StepCheckLength _) =>
+    accepts [PayloadSize; PayloadSize; InputSpan; PayloadSize; destination]
+  | None, Some (StepCheckChecksum _) => accepts [ComputedChecksum; HeaderByte 2]
+  | None, Some (StepCopyPayload _) => accepts [destination; InputSpan; PayloadSize]
+  | None, Some (StepReturnReadOnlyView v) =>
+    view_from_dst v && view_read_only v && accepts [PayloadSize; destination; PayloadSize]
+  | _, _ => false
+  end.
+
+Fixpoint infer (env : context) (ops : list operation) : bool :=
+  match ops with
+  | [] => true
+  | ins :: rest =>
+    has_signature (uses ins) (option_map snd (local ins)) (emitted ins) &&
+    forallb (resolves env) (uses ins) &&
+    match local ins with
+    | Some (x, t) =>
+      match lookup env x with
+      | Some _ => false
+      | None => infer ((x, t) :: env) rest
+      end
+    | None => infer env rest
+    end
+  end.
+
+Definition arguments (env args : context) :=
+  Forall (fun a => lookup env (fst a) = Some (snd a)) args.
+
+Inductive well_typed : context -> list operation -> Prop :=
+| Empty env : well_typed env []
+| Statement env args code rest :
+    has_signature args None code = true -> arguments env args -> well_typed env rest ->
+    well_typed env (op args None code :: rest)
+| FreshLocal env args x t code rest :
+    has_signature args (Some t) code = true -> arguments env args -> lookup env x = None ->
+    well_typed ((x, t) :: env) rest ->
+    well_typed env (op args (Some (x, t)) code :: rest).
+
+Lemma infer_sound env ops : infer env ops = true -> well_typed env ops.
+Proof.
+  revert env. induction ops as [|[args result code] rest IH]; intros env.
+  - intros. constructor.
+  - cbn [infer uses local emitted]. rewrite !andb_true_iff. intros [[S H] Hrest].
+    assert (A : arguments env args).
+    { apply Forall_forall. intros a Hin. apply forallb_forall with (x := a) in H; auto.
+      unfold resolves in H. destruct (lookup env (fst a)) as [s|]; [|discriminate].
+      destruct (slot_eq s (snd a)); [now subst | discriminate]. }
+    destruct result as [[x t]|]; cbn [option_map snd] in S.
+    + destruct (lookup env x) eqn:L; [discriminate |]. constructor; auto.
+    + constructor; auto.
+Qed.
+
+Definition erase (ops : list operation) : list AuthoredStep :=
+  flat_map (fun ins => match emitted ins with Some code => [code] | None => [] end) ops.
+
+(* Recover the interface and contracts directly from complete rows. The
+   names and modes assumed for argument resolution must agree with the
+   parsed signature. All clauses are consumed before reading any body. *)
+Definition requirement_eq (x y : requirement) : {x = y} + {x <> y}.
+Proof. repeat decide equality. Defined.
+
+Definition header_eq (x y : declaration_header) : {x = y} + {x <> y}.
+Proof. repeat decide equality. Defined.
+
+Definition signature vis name region result (env : context) effects :=
+  PacketFunction vis name region result
+    (map (fun a => (fst a, representation (snd a))) env) effects.
+
+Definition read_function (row : source_fragment) (expected : declaration_header)
+    (reqs : list requirement) (ensures : list string) : option (list string) :=
+  let '(_, _, bytes) := row in
+  match tokens (map ascii_of_nat bytes) [] with
+  | vis :: ts =>
+    match read_type ts with
+    | Some (t, name :: signature_tokens) =>
+      match read_signature signature_tokens with
+      | Some (region, params, suffix) =>
+        let '(effects, contract) :=
+          match suffix with
+          | "~>" :: e1 :: "(" :: x :: ")" :: "," :: e2 :: "(" :: y :: ")" :: more =>
+            ([(e1, x); (e2, y)], more)
+          | _ => ([], suffix)
+          end in
+        if header_eq (PacketFunction vis name region t params effects) expected then
+          match read_contract 9 contract with
+          | Some (actual, rest) =>
+            if list_eq_dec requirement_eq actual reqs then
+              let n := List.length ensures in
+              if same_list String.eqb (firstn n rest) ensures then Some (skipn n rest) else None
+            else None
+          | None => None
+          end
+        else None
+      | None => None
+      end
+    | _ => None
+    end
+  | _ => None
+  end.
+
+Definition number (s : string) : option nat :=
+  if String.length s <=? 4 then
+    match atom s with Some (Literal n) => Some n | _ => None end
+  else None.
+
+Definition octet (s : string) : option nat :=
+  match number s with
+  | Some n => if n <? 256 then Some n else None
+  | None => None
+  end.
+
+Definition copy_body_ops (ts : list string) : option (list operation * (nat * nat)) :=
+  match ts with
+  | ["{"; "var"; target; "="; dst; "."; "Slice"; "("; d; ","; n; ")"; ";";
+     "let"; source; "="; pkt; "."; "Slice"; "("; p; ","; m; ")"; ";";
+     receiver; "."; "CopyPrefix"; "("; argument; ","; count; ")"; ";"; "}"] =>
+    if copy_local_name target && copy_local_name source then
+      match number d, number p with
+      | Some i, Some j => Some (
+        [bind [(dst, DestinationSpan None); (n, PayloadSize)] target WritableSlice;
+         bind [(pkt, InputSpan); (m, PayloadSize)] source SharedSlice;
+         use [(receiver, WritableSlice); (argument, SharedSlice); (count, PayloadSize)]], (i, j))
+      | _, _ => None
+      end
+    else None
+  | _ => None
+  end.
+
+Definition checksum_body_ops (ts : list string) : option (list operation * AuthoredChecksum) :=
+  match ts with
+  | ["{"; "var"; "u8"; "acc"; "="; seed; "^"; raw; ";";
+     "foreach"; "("; "let"; "i"; "in"; start; ".."; bound; ")"; "{";
+     "if"; "("; idx; "<"; n; ")"; "{";
+     lhs; "="; rhs; "^"; pkt; "["; offset; "+"; index; "]"; ";"; "}"; "}";
+     "return"; result; ";"; "}"] =>
+    if String.length bound <=? 9 then
+      match octet seed, number start, usize_literal bound, number offset with
+      | Some s, Some i, Some limit, Some o => Some (
+        [bind [(raw, HeaderByte 1)] "acc" Accumulator;
+         bind [] "i" LoopIndex;
+         use [(idx, LoopIndex); (n, PayloadSize)];
+         use [(lhs, Accumulator); (rhs, Accumulator); (pkt, InputSpan); (index, LoopIndex)];
+         use [(result, Accumulator)]], mkAuthoredChecksum s i limit o)
+      | _, _, _, _ => None
+      end
+    else None
+  | _ => None
+  end.
+
+(* A question mark captures exactly one token. Literal punctuation,
+   call modes and error constructors are part of each production. *)
+Fixpoint capture (pattern ts : list string) : option (list string * list string) :=
+  match pattern, ts with
+  | [], _ => Some ([], ts)
+  | "?" :: more, word :: tail =>
+    option_map (fun p => (word :: fst p, snd p)) (capture more tail)
+  | expected :: more, word :: tail =>
+    if String.eqb expected word then capture more tail else None
+  | _, _ => None
+  end.
+
+Definition fields (a b : string) :=
+  capture (PacketPackageSyntax.lex a ++ PacketPackageSyntax.lex b)%list.
+
+Definition read_framing (ts : list string) :=
+  match fields "{ if (?.Length < ? || ?.Length < ? || !?.Disjoint(?)) { return Err(FramingShort); }"
+      "?.Fill(?, ?, ?);" ts with
+  | Some ([d; a; p; b; x; y; dst; offset; count; value], rest) =>
+    match number a, number b, number offset, number count, octet value with
+    | Some s, Some t, Some i, Some n, Some v => Some (
+      [emit [(d, destination); (p, InputSpan); (x, destination); (y, InputSpan)]
+         (StepCheckFraming (mkAuthoredFraming s t));
+       emit [(dst, destination)] (StepScrubWorkArea (mkAuthoredScrub i n v))], rest)
+    | _, _, _, _, _ => None
+    end
+  | _ => None
+  end.
+
+Definition read_locals (ts : list string) :=
+  match fields "let magic = ?[?]; let rawLen = ?[?]; let expectedChecksum = ?[?];"
+      "let flags = ?[?]; let payloadLen = usize.From(?);" ts with
+  | Some ([a; i; b; j; c; k; d; l; raw], rest) =>
+    match number i, number j, number k, number l with
+    | Some w, Some x, Some y, Some z => Some (
+      [bind [(a, InputSpan)] "magic" (HeaderByte w);
+       bind [(b, InputSpan)] "rawLen" (HeaderByte x);
+       bind [(c, InputSpan)] "expectedChecksum" (HeaderByte y);
+       bind [(d, InputSpan)] "flags" (HeaderByte z);
+       bind [(raw, HeaderByte 1)] "payloadLen" PayloadSize], rest)
+    | _, _, _, _ => None
+    end
+  | _ => None
+  end.
+
+Definition read_limits (ts : list string) :=
+  match fields "if (? != ? || ? != ?) { return Err(BadMagicOrFlags); }"
+      "if (? > ? || ? + ? > ?.Length || ? + ? > ?.Length) { return Err(LengthOutOfBounds); }" ts with
+  | Some ([m; magic; f; flags; n; limit; src; x; p; dest; y; d], rest) =>
+    match octet magic, octet flags, number limit, number src, number dest with
+    | Some a, Some b, Some bound, Some i, Some j => Some (
+      [emit [(m, HeaderByte 0); (f, HeaderByte 3)] (StepCheckHeader (mkAuthoredHeader 0 a 3 b));
+       emit [(n, PayloadSize); (x, PayloadSize); (p, InputSpan); (y, PayloadSize); (d, destination)]
+         (StepCheckLength (mkAuthoredLength 1 bound i j))], rest)
+    | _, _, _, _, _ => None
+    end
+  | _ => None
+  end.
+
+Definition read_checksum (program : AuthoredChecksum) (ts : list string) :=
+  match fields "let actualChecksum = ComputePacketChecksum(in ?, ?, ?);"
+      "if (? != ?) { return Err(ChecksumRejected); }" ts with
+  | Some ([p; raw; n; actual; expected], rest) =>
+    Some (
+      [bind [(p, InputSpan); (raw, HeaderByte 1); (n, PayloadSize)] "actualChecksum" ComputedChecksum;
+       emit [(actual, ComputedChecksum); (expected, HeaderByte 2)] (StepCheckChecksum program)], rest)
+  | _ => None
+  end.
+
+Definition read_copy (offsets : nat * nat) (ts : list string) :=
+  match fields "?[?] = ?; ?[?] = ?; ?[?] = ?; ?[?] = ?;"
+      "CopyPacketToDst(ref ?, in ?, ?);" ts with
+  | Some ([d0; i; a; d1; j; b; d2; k; c; d3; l; d; dst; pkt; n], rest) =>
+    match number i, number j, number k, number l with
+    | Some w, Some x, Some y, Some z => Some (
+      [use [(d0, destination); (a, HeaderByte 0)]; use [(d1, destination); (b, HeaderByte 1)];
+       use [(d2, destination); (c, HeaderByte 2)]; use [(d3, destination); (d, HeaderByte 3)];
+       emit [(dst, destination); (pkt, InputSpan); (n, PayloadSize)]
+         (StepCopyPayload (mkAuthoredCopy [(w, 0); (x, 1); (y, 2); (z, 3)] (fst offsets) (snd offsets)))],
+      rest)
+    | _, _, _, _ => None
+    end
+  | _ => None
+  end.
+
+Definition read_return (ts : list string) :=
+  match ts with
+  | ["return"; "Ok"; "("; "ValidatedPacket"; "("; n; ","; "in"; owner; "."; "Slice"; "(";
+     start; ","; count; ")"; "."; "ReadOnly"; "("; ")"; ")"; ")"; ";"; "}"] =>
+    match number start with
+    | Some i => Some [emit [(n, PayloadSize); (owner, destination); (count, PayloadSize)]
+                        (StepReturnReadOnlyView (mkAuthoredView true true i))]
+    | None => None
+    end
+  | _ => None
+  end.
+
+Local Notation "'take' x 'from' e 'in' f" :=
+  (match e with Some x => f | None => None end)
+  (at level 10, x pattern, e at level 100, f at level 200).
+
+Definition validator_body_ops program offsets ts :=
+  take (frame, t1) from read_framing ts in
+  take (locals, t2) from read_locals t1 in
+  take (guards, t3) from read_limits t2 in
+  take (sum, t4) from read_checksum program t3 in
+  take (copy, t5) from read_copy offsets t4 in
+  take view from read_return t5 in
+  Some (frame ++ locals ++ guards ++ sum ++ copy ++ view)%list.
+
+Record subprogram := functions {
+  copy_ops : list operation;
+  checksum_ops : list operation;
+  entry_ops : list operation
+}.
+
+Definition parse (rows : list source_fragment) : option subprogram :=
+  match firstn 2 rows, firstn 3 (skipn 22 rows) with
+  | [errors; packet], [copy; sum; entry] =>
+    take types from declaration_headers_after 0%N [errors; packet] in
+    if list_eq_dec header_eq types (firstn 2 packet_interface) then
+      take c from read_function copy
+        (signature "private" "CopyPacketToDst" None UnitType copier []) copy_requirements [] in
+      take s from read_function sum
+        (signature "private" "ComputePacketChecksum" None ByteType checksum []) checksum_requirements [] in
+      take v from read_function entry
+        (signature "public" "PrepareAndValidatePacket" (Some "'dst") (PacketResult "'dst")
+          caller [("writes", "dst"); ("reads", "pkt")]) entry_requirements validator_guarantees in
+      take (copy_code, offsets) from copy_body_ops c in
+      take (sum_code, program) from checksum_body_ops s in
+      take validator from validator_body_ops program offsets v in
+      Some (functions copy_code sum_code validator)
+    else None
+  | _, _ => None
+  end.
+
+Definition resolve rows :=
+  take p from parse rows in
+  if infer copier (copy_ops p) && infer checksum (checksum_ops p) && infer caller (entry_ops p)
+  then Some (erase (entry_ops p)) else None.
+
+Definition typed_erasure source rows steps :=
+  PacketPackageSyntax.covers true 0%N source rows /\
+  Forall2 (fun row decl => PacketPackageSyntax.matches row decl = true)
+    rows PacketPackageSyntax.inventory /\
+  exists p, parse rows = Some p /\
+    well_typed copier (copy_ops p) /\ well_typed checksum (checksum_ops p) /\
+    well_typed caller (entry_ops p) /\ erase (entry_ops p) = steps.
+
+Theorem resolve_sound source rows steps :
+  PacketPackageSyntax.check source rows = true -> resolve rows = Some steps ->
+  typed_erasure source rows steps.
+Proof.
+  intros H. apply PacketPackageSyntax.check_sound in H. destruct H as [cover inventory].
+  unfold resolve. destruct (parse rows) as [p|] eqn:E; [|discriminate].
+  destruct (infer copier (copy_ops p) && infer checksum (checksum_ops p) && infer caller (entry_ops p))
+    eqn:types; [|discriminate].
+  repeat rewrite andb_true_iff in types. intros [= <-]. destruct types as [[C S] V].
+  split; [exact cover|]. split; [exact inventory|]. exists p. repeat split; auto using infer_sound.
+Qed.
+
+(* The controls vary a receiver, a borrow, a width or a byte origin
+   while keeping the surrounding production fixed. *)
+Definition check_copy target source :=
+  match copy_body_ops (PacketPackageSyntax.lex
+    ("{ var a = dst.Slice(4, payloadLen); let b = pkt.Slice(4, payloadLen); " ++
+     target ++ ".CopyPrefix(" ++ source ++ ", payloadLen); }")) with
+  | Some (ops, _) => infer copier ops
+  | None => false
+  end.
+
+Definition check_view mode owner count :=
+  match read_return (PacketPackageSyntax.lex
+    ("return Ok(ValidatedPacket(" ++ count ++ ", " ++ mode ++ " " ++ owner ++
+     ".Slice(4, payloadLen).ReadOnly())); }")) with
+  | Some ops => infer (("payloadLen", PayloadSize) :: ("rawLen", HeaderByte 1) :: caller) ops
+  | None => false
+  end.
+
+Definition check_checksum_argument raw :=
+  let env := ("payloadLen", PayloadSize) :: ("rawLen", HeaderByte 1) ::
+             ("expectedChecksum", HeaderByte 2) :: caller in
+  match read_checksum canonical_checksum (PacketPackageSyntax.lex
+    ("let actualChecksum = ComputePacketChecksum(in pkt, " ++ raw ++ ", payloadLen);" ++
+     "if (actualChecksum != expectedChecksum) { return Err(ChecksumRejected); }")) with
+  | Some (ops, []) => infer env ops
+  | _ => false
+  end.
+
+Theorem typing_controls :
+  check_copy "a" "b" = true /\ check_copy "b" "a" = false /\
+  check_view "in" "dst" "payloadLen" = true /\
+  check_view "ref" "dst" "payloadLen" = false /\
+  check_view "in" "pkt" "payloadLen" = false /\
+  check_view "in" "dst" "rawLen" = false /\
+  check_checksum_argument "rawLen" = true /\
+  check_checksum_argument "expectedChecksum" = false /\
+  check_checksum_argument "absent" = false /\
+  infer caller [bind [("pkt", InputSpan)] "pkt" (HeaderByte 0)] = false /\
+  infer caller [emit [("pkt", InputSpan)] (StepScrubWorkArea canonical_scrub)] = false.
+Proof. vm_compute. repeat split. Qed.
+
+End PacketTyping.
