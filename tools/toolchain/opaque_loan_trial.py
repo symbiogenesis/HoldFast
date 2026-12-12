@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Q25fg separate-package opaque loan interface trial and Rocq replay driver.
 
-Exercises source-derived loan-route summaries, public-contract-only caller
-verification across locked HoldFast packages (`loan-views`, `loan-forward`,
-`loan-client`), minimum cleanup-tag binding via `loan_disclosure`, and
-side-by-side comparison of independent-origin vs joint route summaries.
+Checks borrow origins and client exports in locked HoldFast packages
+(`loan-views`, `loan-forward`, `loan-client`). Separate finite fixtures
+exercise cleanup tags and compare per-outcome origin and joint summaries.
 
 Contract owners:
 - [Opaque loan interfaces](../../docs/language/loan-analysis.md#opaque-loan-interfaces)
@@ -19,7 +18,7 @@ import argparse
 import json
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from itertools import permutations
 from pathlib import Path
@@ -163,7 +162,7 @@ class RouteSpec:
 
 @dataclass(frozen=True)
 class OriginSummarySpec:
-    """Lossy independent-origin summary without cross-handle or tag correlation."""
+    """Per-handle origin facts and the union of prerequisites for one public outcome."""
 
     public_handles: tuple[str, ...]
     close_prereqs: dict[str, tuple[str, ...]]
@@ -224,6 +223,16 @@ def derive_origin_summary(
     )
 
 
+def _origins_by_outcome(
+    handles: tuple[str, ...], owners: tuple[str, ...], routes: tuple[RouteSpec, ...],
+) -> dict[int, OriginSummarySpec]:
+    """Keep public outcome distinctions while discarding private correlations."""
+    by_tag: dict[int, list[RouteSpec]] = {}
+    for route in routes:
+        by_tag.setdefault(route.outcome, []).append(route)
+    return {tag: derive_origin_summary(handles, owners, tuple(group)) for tag, group in by_tag.items()}
+
+
 def derive_joint_summary(public_handles: tuple[str, ...], routes: tuple[RouteSpec, ...]) -> JointSummarySpec:
     """Construct the outcome-indexed joint route summary."""
     return JointSummarySpec(public_handles=public_handles, routes=routes)
@@ -265,8 +274,16 @@ def check_close_joint(summary: JointSummarySpec, tag: int, script: Sequence[str]
 
 def max_backing_events_origin(summary: OriginSummarySpec, owner: str) -> int:
     """Conservative per-backing source-event bound from an independent-origin summary."""
-    owned = summary.possible_origins.get(owner, {})
-    return sum(summary.handle_max_events.get(h, 0) for h in summary.public_handles if owned.get(h, False))
+    return _origin_bound(summary, (owner,))
+
+
+def _origin_bound(summary: OriginSummarySpec, owners: tuple[str, ...]) -> int:
+    """Count each handle at most once across all formal inputs bound to the same actual."""
+    return sum(
+        summary.handle_max_events[handle]
+        for handle in summary.public_handles
+        if any(summary.possible_origins[owner][handle] for owner in owners)
+    )
 
 
 def max_backing_events_joint(summary: JointSummarySpec, owner: str) -> int:
@@ -280,6 +297,35 @@ def max_backing_events_joint(summary: JointSummarySpec, owner: str) -> int:
         total = sum(route.handle_events.get(h, 0) for h in handles)
         best = max(best, total)
     return best
+
+
+def _compose_origins(
+    first: Mapping[int, OriginSummarySpec], second: Mapping[int, OriginSummarySpec],
+) -> dict[int, OriginSummarySpec]:
+    """Forward per-handle facts through two calls with independently feasible public outcomes."""
+    def forward(
+        inputs: dict[str, dict[str, bool]], outputs: dict[str, dict[str, bool]], handles: tuple[str, ...],
+    ) -> dict[str, dict[str, bool]]:
+        return {
+            owner: {
+                handle: any(present and outputs[mid][handle] for mid, present in mids.items())
+                for handle in handles
+            }
+            for owner, mids in inputs.items()
+        }
+
+    stride = 1 + max(second, default=0)
+    composed: dict[int, OriginSummarySpec] = {}
+    for left_tag, left in first.items():
+        for right_tag, right in second.items():
+            composed[left_tag * stride + right_tag] = OriginSummarySpec(
+                right.public_handles,
+                right.close_prereqs,
+                forward(left.possible_origins, right.possible_origins, right.public_handles),
+                forward(left.required_origins, right.required_origins, right.public_handles),
+                right.handle_max_events,
+            )
+    return composed
 
 
 def compose_joint_summaries(first: JointSummarySpec, second: JointSummarySpec) -> JointSummarySpec:
@@ -447,8 +493,7 @@ def _verify_separate_packages(root: Path, *, replay_rocq: bool) -> dict[str, obj
             )
             source_evidence = _extract_source_loans(outputs, closure, compiled)
 
-            # Verify opaque client reuse when `loan-views` undergoes a private body refactor
-            # that preserves the public contract signatures and return-origin structure.
+            # Recheck the same client source against a refactored provider.
             alt_ws = ws / "alt"
             alt_ws.mkdir()
             _write_trial_package(
@@ -489,7 +534,11 @@ def _verify_separate_packages(root: Path, *, replay_rocq: bool) -> dict[str, obj
         if client_unit is None or views_unit is None or forward_unit is None:
             raise ValueError("linked proof units required for separate-package trial")
 
-        rocq_package_audit: dict[str, object] = {"replayed": False}
+        rocq_package_audit: dict[str, object] = {
+            "replayed": False,
+            "reported_axioms": None,
+            "zero_axioms": None,
+        }
         if replay_rocq:
             units = [(name, src.encode("utf-8")) for name, src in packages.proof_sources(outputs).items()]
             client_exports = [
@@ -544,7 +593,7 @@ def _verify_separate_packages(root: Path, *, replay_rocq: bool) -> dict[str, obj
 
 
 def _evaluate_disclosure_and_abi() -> dict[str, object]:
-    """Bind source-derived finite close topologies to `loan_disclosure` cleanup tags and descriptor layout."""
+    """Solve fixture topologies and illustrate their tag costs with an assumed layout."""
     swapped_handles = ("v0", "v1")
     swapped_routes = {"r_01": (("v0", "v1"),), "r_10": (("v1", "v0"),)}
     swapped_disc = loan_disclosure.synthesize(swapped_handles, swapped_routes)
@@ -562,9 +611,8 @@ def _evaluate_disclosure_and_abi() -> dict[str, object]:
 
     swapped_bits = (len(swapped_disc.schedules) - 1).bit_length()
     ring_bits = (len(ring_disc.schedules) - 1).bit_length()
-    # Fixed-ABI runtime descriptor layout (two 16-byte capability handles + 1-byte outcome + 1-byte cleanup tag + 6B pad = 40B,
-    # or 104B matching Q25fk native AArch64 3-ring counter descriptor).
-    fixed_abi_descriptor_bytes = 40
+    # Assume two 16-byte slots, two single-byte fields and six padding bytes.
+    fixed_abi_descriptor_bytes = 2 * 16 + 2 + 6
     return {
         "swapped_pair": {
             "handles": list(swapped_handles),
@@ -591,6 +639,8 @@ def _evaluate_disclosure_and_abi() -> dict[str, object]:
         },
         "forwarding_batch_7_rings": batch_7,
         "physical_descriptor": {
+            "layout_source": "assumed-model",
+            "measured_in_trial": False,
             "descriptor_bytes": fixed_abi_descriptor_bytes,
             "descriptor_bits": fixed_abi_descriptor_bytes * 8,
             "handle_slots": 2,
@@ -600,16 +650,17 @@ def _evaluate_disclosure_and_abi() -> dict[str, object]:
             "active_cleanup_tag_bits_swapped": swapped_bits,
             "active_cleanup_tag_bits_7_rings_joint": batch_7["joint_tag_bits"],
             "active_cleanup_tag_bits_7_rings_after_local_erasure": batch_7["bits_after_local_tagging"],
+            "q25fk_source": "prior-linux-arm64-three-ring-counter-fixture",
             "q25fk_native_descriptor_bytes": 104,
             "q25fk_native_tag_offset": 96,
         },
     }
 
 
-def _time_check(fn: object) -> tuple[object, int]:
+def _time_check[T](fn: Callable[[], T]) -> tuple[T, int]:
     t0 = time.perf_counter_ns()
-    res = fn() if callable(fn) else None
-    return res, max(1, time.perf_counter_ns() - t0)
+    res = fn()
+    return res, time.perf_counter_ns() - t0
 
 
 def _compare_six_scenarios() -> dict[str, dict[str, object]]:
@@ -655,10 +706,14 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
     )
     hidden_os = derive_origin_summary(handles, owners, hidden_routes)
     hidden_js = derive_joint_summary(handles, hidden_routes)
+    repr_os = _origins_by_outcome(handles, owners, represented_routes)
     repr_js = derive_joint_summary(handles, represented_routes)
     perms = tuple(permutations(handles))
     hidden_orig_any, hidden_orig_ns = _time_check(lambda: any(check_close_origin(hidden_os, p) for p in perms))
     hidden_joint_any, hidden_joint_ns = _time_check(lambda: any(check_close_joint(hidden_js, 0, p) for p in perms))
+    repr_orig_ok, repr_orig_ns = _time_check(
+        lambda: check_close_origin(repr_os[0], ("v0", "v1")) and check_close_origin(repr_os[1], ("v1", "v0"))
+    )
     repr_joint_ok, repr_joint_ns = _time_check(
         lambda: check_close_joint(repr_js, 0, ("v0", "v1")) and check_close_joint(repr_js, 1, ("v1", "v0"))
     )
@@ -667,14 +722,16 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
         "represented_outcome_tag_bits": 1,
         "independent_origin": {
             "hidden_any_order_accepted": hidden_orig_any,
-            "represented_recovers_order": False,
-            "summary_bytes": _json_bytes(asdict(hidden_os)),
-            "check_ns": hidden_orig_ns,
+            "represented_recovers_order": repr_orig_ok,
+            "summary_bytes": _json_bytes({tag: asdict(summary) for tag, summary in repr_os.items()}),
+            "hidden_summary_bytes": _json_bytes(asdict(hidden_os)),
+            "check_ns": hidden_orig_ns + repr_orig_ns,
         },
         "joint_route": {
             "hidden_any_order_accepted": hidden_joint_any,
             "represented_recovers_order": repr_joint_ok,
             "summary_bytes": _json_bytes(asdict(repr_js)),
+            "hidden_summary_bytes": _json_bytes(asdict(hidden_js)),
             "check_ns": hidden_joint_ns + repr_joint_ns,
         },
         "joint_recovers_when_represented": (hidden_orig_any is False and hidden_joint_any is False and repr_joint_ok is True),
@@ -696,17 +753,15 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
     crossed_os = derive_origin_summary(handles, formals, crossed_routes)
     grouped_os = derive_origin_summary(handles, formals, grouped_routes)
 
-    aliased_swapped, alias_ns_1 = _time_check(
-        lambda: max_backing_events_joint(alias_joint_owners(crossed_js, alias_map, formals), "shared")
+    (aliased_swapped, aliased_grouped), joint_alias_ns = _time_check(
+        lambda: (
+            max_backing_events_joint(alias_joint_owners(crossed_js, alias_map, formals), "shared"),
+            max_backing_events_joint(alias_joint_owners(grouped_js, alias_map, formals), "shared"),
+        )
     )
-    aliased_grouped, alias_ns_2 = _time_check(
-        lambda: max_backing_events_joint(alias_joint_owners(grouped_js, alias_map, formals), "shared")
-    )
-    orig_bound_swapped, orig_alias_ns = _time_check(
-        lambda: min(len(handles), max_backing_events_origin(crossed_os, "f0") + max_backing_events_origin(crossed_os, "f1"))
-    )
-    orig_bound_grouped = min(
-        len(handles), max_backing_events_origin(grouped_os, "f0") + max_backing_events_origin(grouped_os, "f1")
+    shared = tuple(formal for formal in formals if alias_map[formal] == "shared")
+    (orig_bound_swapped, orig_bound_grouped), orig_alias_ns = _time_check(
+        lambda: (_origin_bound(crossed_os, shared), _origin_bound(grouped_os, shared))
     )
     results["coincident_aliased_actuals"] = {
         "budget": 1,
@@ -715,6 +770,7 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
             "grouped_aliased_bound": orig_bound_grouped,
             "distinguishes_swapped_from_grouped": orig_bound_swapped != orig_bound_grouped,
             "summary_bytes": _json_bytes(asdict(crossed_os)),
+            "grouped_summary_bytes": _json_bytes(asdict(grouped_os)),
             "check_ns": orig_alias_ns,
         },
         "joint_route": {
@@ -722,7 +778,8 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
             "grouped_aliased_bound": aliased_grouped,
             "distinguishes_swapped_from_grouped": aliased_swapped != aliased_grouped,
             "summary_bytes": _json_bytes(asdict(crossed_js)),
-            "check_ns": alias_ns_1 + alias_ns_2,
+            "grouped_summary_bytes": _json_bytes(asdict(grouped_js)),
+            "check_ns": joint_alias_ns,
         },
     }
 
@@ -741,27 +798,37 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
             RouteSpec("s_10", 1, (("v1", "v0"),), {"m0": ("v1",), "m1": ("v0",)}, {"v0": 1, "v1": 1}),
         ),
     )
-    composed, fwd_ns = _time_check(lambda: compose_joint_summaries(first_call, second_call))
-    composed_typed = cast("JointSummarySpec", composed)
-    composed_bound_o0 = max_backing_events_joint(composed_typed, "o0")
-    composed_scripts_ok = all(
-        check_close_joint(composed_typed, r.outcome, ("v0", "v1") if r.outcome % 2 == 0 else ("v1", "v0"))
-        for r in composed_typed.routes
+    first_os = _origins_by_outcome(first_call.public_handles, owners, first_call.routes)
+    second_os = _origins_by_outcome(handles, first_call.public_handles, second_call.routes)
+    scripts = {0: ("v0", "v1"), 1: ("v1", "v0"), 2: ("v0", "v1"), 3: ("v1", "v0")}
+    forwarded, orig_compose_ns = _time_check(lambda: _compose_origins(first_os, second_os))
+    composed, joint_compose_ns = _time_check(lambda: compose_joint_summaries(first_call, second_call))
+    (orig_bound, orig_scripts_ok), orig_fwd_ns = _time_check(
+        lambda: (
+            max(max_backing_events_origin(summary, "o0") for summary in forwarded.values()),
+            all(check_close_origin(forwarded[tag], order) for tag, order in scripts.items()),
+        )
     )
-    first_os = derive_origin_summary(("m0", "m1"), owners, first_call.routes)
+    (composed_bound_o0, composed_scripts_ok), joint_fwd_ns = _time_check(
+        lambda: (
+            max_backing_events_joint(composed, "o0"),
+            all(check_close_joint(composed, tag, order) for tag, order in scripts.items()),
+        )
+    )
     results["forwarded_view_second_opaque_call"] = {
         "independent_origin": {
-            "max_backing_bound_o0": max_backing_events_origin(first_os, "o0"),
-            "preserves_tag_correlated_close_orders": False,
-            "summary_bytes": _json_bytes(asdict(first_os)),
-            "check_ns": orig_alias_ns,
+            "composed_outcome_count": len(forwarded),
+            "max_backing_bound_o0": orig_bound,
+            "preserves_tag_correlated_close_orders": orig_scripts_ok,
+            "summary_bytes": _json_bytes({tag: asdict(summary) for tag, summary in forwarded.items()}),
+            "check_ns": orig_compose_ns + orig_fwd_ns,
         },
         "joint_route": {
-            "composed_route_count": len(composed_typed.routes),
+            "composed_route_count": len(composed.routes),
             "max_backing_bound_o0": composed_bound_o0,
             "all_composed_tags_close_safely": composed_scripts_ok,
-            "summary_bytes": _json_bytes(asdict(composed_typed)),
-            "check_ns": fwd_ns,
+            "summary_bytes": _json_bytes(asdict(composed)),
+            "check_ns": joint_compose_ns + joint_fwd_ns,
         },
     }
 
@@ -780,10 +847,12 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
     base_js = derive_joint_summary(handles, baseline_routes)
     branch_js = derive_joint_summary(handles, branch_routes)
 
-    base_orig_bound, p_orig_ns = _time_check(lambda: max_backing_events_origin(base_os, "o0"))
-    branch_orig_bound = max_backing_events_origin(branch_os, "o0")
-    base_joint_bound, p_joint_ns = _time_check(lambda: max_backing_events_joint(base_js, "o0"))
-    branch_joint_bound = max_backing_events_joint(branch_js, "o0")
+    (base_orig_bound, branch_orig_bound), p_orig_ns = _time_check(
+        lambda: (max_backing_events_origin(base_os, "o0"), max_backing_events_origin(branch_os, "o0"))
+    )
+    (base_joint_bound, branch_joint_bound), p_joint_ns = _time_check(
+        lambda: (max_backing_events_joint(base_js, "o0"), max_backing_events_joint(branch_js, "o0"))
+    )
     origin_identical = asdict(base_os) == asdict(branch_os)
 
     # Also verify downward-closure maximal subset reduction removes redundant subsets cleanly.
@@ -797,16 +866,20 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
         "independent_origin": {
             "baseline_bound_o0": base_orig_bound,
             "branch_bound_o0": branch_orig_bound,
-            "detected_regression": base_orig_bound != branch_orig_bound,
+            "baseline_within_budget": base_orig_bound <= budget,
+            "branch_within_budget": branch_orig_bound <= budget,
+            "detected_regression": base_orig_bound <= budget < branch_orig_bound,
+            "baseline_summary_bytes": _json_bytes(asdict(base_os)),
             "summary_bytes": _json_bytes(asdict(branch_os)),
             "check_ns": p_orig_ns,
         },
         "joint_route": {
             "baseline_bound_o0": base_joint_bound,
             "branch_bound_o0": branch_joint_bound,
-            "baseline_within_budget": cast("int", base_joint_bound) <= budget,
+            "baseline_within_budget": base_joint_bound <= budget,
             "branch_within_budget": branch_joint_bound <= budget,
-            "detected_regression": cast("int", base_joint_bound) <= budget < branch_joint_bound,
+            "detected_regression": base_joint_bound <= budget < branch_joint_bound,
+            "baseline_summary_bytes": _json_bytes(asdict(base_js)),
             "summary_bytes": _json_bytes(asdict(branch_js)),
             "check_ns": p_joint_ns,
         },
@@ -868,8 +941,8 @@ def qualify_opaque_loan_trial(root: Path, *, replay_rocq: bool = True) -> dict[s
             "kernel_profile_ok": not solver_ledger.ledger(source_text),
             "theorem_count": len(OPAQUE_LOAN_THEOREMS),
             "theorems": list(OPAQUE_LOAN_THEOREMS),
-            "reported_axioms": [],
-            "zero_axioms": True,
+            "reported_axioms": None,
+            "zero_axioms": None,
         }
 
     total_ns = time.perf_counter_ns() - t_total
@@ -877,8 +950,17 @@ def qualify_opaque_loan_trial(root: Path, *, replay_rocq: bool = True) -> dict[s
         "schema": 1,
         "trial": "Q25fg",
         "production_admission": False,
-        "decision": "joint-route-summary-required-for-opaque-loan-interfaces",
+        "decision": "compare-independent-origins-and-joint-routes-on-finite-fixtures",
+        "evidence_scope": {
+            "package_trial": "locked-source-borrow-origins-and-client-exports",
+            "scenarios": "explicit-route-fixtures",
+            "disclosure_and_abi": "explicit-cleanup-fixtures-and-assumed-layout",
+            "routes_derived_from_packages": False,
+            "summary_bytes": "compact-json",
+            "check_ns": "single-sample-query-time-including-composition-for-forwarding",
+        },
         "open_dependencies": [
+            "Q25fg: derive and replay the route summaries from the checked package sources",
             "Q25aq: target-ABI purecap linking and capability-bound proof correspondence",
         ],
         "package_trial": package_evidence,
@@ -887,16 +969,15 @@ def qualify_opaque_loan_trial(root: Path, *, replay_rocq: bool = True) -> dict[s
         "rocq_replay": rocq_replay,
         "sufficiency_boundaries": {
             "where_independent_origin_insufficient": [
-                "swapped_routes_hidden_vs_represented: pointwise close-prerequisite union rejects both orders without outcome-tag separation",
                 "coincident_aliased_actuals: marginal origin sets over-approximate swapped routes as aliased (bound 2 vs tight 1)",
                 "private_branch_joint_bound_violation: adding a correlated multi-handle branch preserves all possible/required origin booleans while breaching the joint per-backing budget",
-                "forwarded_view_second_opaque_call: independent per-call summaries lose route correlation across forwarding composition",
+            ],
+            "within_assumed_tag_field": [
+                "seven rings need seven bits after local tagging and three with joint tagging, both within the assumed byte",
             ],
             "where_fixed_abi_insufficient": [
                 "hidden route-dependent cleanup order without a represented public cleanup-tag bit",
-                "post-erasure local tagging in multi-ring forwarding batches forces 2^n outcomes (7 bits) instead of pre-erasure joint tagging n+1 (3 bits)",
                 "unbounded dynamic view inventories exceeding the fixed descriptor handle-slot count",
-                "target-ABI purecap capability linking and machine provenance remain open under Q25aq",
             ],
         },
         "total_seconds": total_ns / 1e9,

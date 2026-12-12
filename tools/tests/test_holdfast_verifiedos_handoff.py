@@ -1793,6 +1793,31 @@ def _packet_foundation_coverage_binding() -> None:
             )
 
 
+def _opaque_loan_replay_modes() -> None:
+    spec = verifiedos_handoff._PRODUCER_SPEC_BY_ITEM["Q25fg"]
+    skipped: dict[str, object] = {"replayed": False, "zero_axioms": None, "reported_axioms": None}
+    audited: dict[str, object] = {"replayed": True, "zero_axioms": True, "reported_axioms": []}
+
+    def check(replay: bool, trial: dict[str, object], client: dict[str, object], *, accepted: bool) -> None:
+        report = {
+            "trial": "Q25fg",
+            "production_admission": False,
+            "decision": "fixture-comparison",
+            "rocq_replay": {"kernel_profile_ok": True, **trial},
+            "package_trial": {"rocq_package_audit": client},
+        }
+        with patch.object(verifiedos_handoff, "_call_attr", return_value=report):
+            result = verifiedos_handoff._run_producer_live_check(spec, ROOT, ccomp_path=None, replay_rocq=replay)
+        ensure(result["accepted"] is accepted and result["rocq_replayed"] is (accepted and replay), str(result))
+
+    for replay, expected, wrong in ((False, skipped, audited), (True, audited, skipped)):
+        check(replay, expected, expected, accepted=True)
+        check(replay, {**expected, "kernel_profile_ok": False}, expected, accepted=False)
+        for invalid in (wrong, {}, {**expected, "zero_axioms": not replay}, {**expected, "reported_axioms": ["A"]}):
+            check(replay, invalid, expected, accepted=False)
+            check(replay, expected, invalid, accepted=False)
+
+
 def _live_checks_handoff() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-live-") as temporary:
         out_path = Path(temporary) / "verifiedos-handoff-live.json"
@@ -2100,6 +2125,7 @@ def cases() -> list[Case]:
         Case("Q25ar packet entry uses and binds the selected target tools", _entry_target_tools),
         Case("Q25ar frontend live coverage binding", _frontend_coverage_binding),
         Case("Q25ar packet foundation inventory live coverage binding", _packet_foundation_coverage_binding),
+        Case("Q25ar opaque loan package and model replay modes agree", _opaque_loan_replay_modes),
         Case(
             "Q25ar VerifiedOS handoff manifest generation and clean round-trip",
             _manifest_generation_and_roundtrip,

@@ -42,6 +42,7 @@ def _pure_comparisons_and_disclosure() -> None:
     ensure(b7["bits_after_local_tagging"] == 7, f"unexpected 7-ring post-erasure bits: {b7}")
 
     phys = cast("dict[str, object]", disclosure["physical_descriptor"])
+    ensure(phys["layout_source"] == "assumed-model" and phys["measured_in_trial"] is False, str(phys))
     ensure(phys["descriptor_bytes"] == 40 and phys["descriptor_bits"] == 320, f"unexpected descriptor size: {phys}")
     ensure(phys["q25fk_native_descriptor_bytes"] == 104 and phys["q25fk_native_tag_offset"] == 96, f"unexpected ABI: {phys}")
 
@@ -56,12 +57,26 @@ def _pure_comparisons_and_disclosure() -> None:
 
     swap_sc = scenarios["swapped_routes_hidden_vs_represented"]
     ensure(swap_sc["joint_recovers_when_represented"] is True, f"swapped recovery failed: {swap_sc}")
-    ensure(cast("dict[str, object]", swap_sc["independent_origin"])["represented_recovers_order"] is False, "untagged origin must not recover order")
+    for model in ("independent_origin", "joint_route"):
+        recovery = cast("dict[str, object]", swap_sc[model])
+        ensure(
+            recovery["hidden_any_order_accepted"] is False and recovery["represented_recovers_order"] is True,
+            f"{model} must recover the order exactly when the swap is public: {recovery}",
+        )
 
     alias_sc = scenarios["coincident_aliased_actuals"]
     alias_orig = cast("dict[str, object]", alias_sc["independent_origin"])
     alias_joint = cast("dict[str, object]", alias_sc["joint_route"])
     ensure(alias_orig["distinguishes_swapped_from_grouped"] is False, f"origin unexpectedly distinguished: {alias_orig}")
+    ensure(alias_orig["swapped_aliased_bound"] == alias_orig["grouped_aliased_bound"] == 2, str(alias_orig))
+    weighted = opaque_loan_trial.derive_origin_summary(
+        ("view",), ("a", "b"),
+        (
+            opaque_loan_trial.RouteSpec("left", 0, (), {"a": ("view",)}, {"view": 3}),
+            opaque_loan_trial.RouteSpec("right", 0, (), {"b": ("view",)}, {"view": 3}),
+        ),
+    )
+    ensure(opaque_loan_trial._origin_bound(weighted, ("a", "b")) == 3, "count each aliased handle's full demand once")
     ensure(
         alias_joint["distinguishes_swapped_from_grouped"] is True
         and alias_joint["swapped_aliased_bound"] == 1
@@ -70,6 +85,13 @@ def _pure_comparisons_and_disclosure() -> None:
     )
 
     fwd_sc = scenarios["forwarded_view_second_opaque_call"]
+    fwd_orig = cast("dict[str, object]", fwd_sc["independent_origin"])
+    ensure(
+        fwd_orig["composed_outcome_count"] == 4
+        and fwd_orig["max_backing_bound_o0"] == 1
+        and fwd_orig["preserves_tag_correlated_close_orders"] is True,
+        f"forwarded origin mismatch: {fwd_orig}",
+    )
     fwd_joint = cast("dict[str, object]", fwd_sc["joint_route"])
     ensure(
         fwd_joint["composed_route_count"] == 4
@@ -87,6 +109,7 @@ def _pure_comparisons_and_disclosure() -> None:
     pb_orig = cast("dict[str, object]", pb_sc["independent_origin"])
     pb_joint = cast("dict[str, object]", pb_sc["joint_route"])
     ensure(pb_orig["detected_regression"] is False, f"independent origin should miss joint breach: {pb_orig}")
+    ensure(pb_orig["baseline_within_budget"] is False and pb_orig["branch_within_budget"] is False, str(pb_orig))
     ensure(
         pb_joint["baseline_within_budget"] is True
         and pb_joint["branch_within_budget"] is False
@@ -109,6 +132,22 @@ def _pure_comparisons_and_disclosure() -> None:
         loan_disclosure.synthesize(("v0", "v1"), {"cyc": (("v0", "v1"), ("v1", "v0"))})
 
 
+def _forwarding_uses_returned_handles() -> None:
+    first = opaque_loan_trial.RouteSpec("first", 2, (), {"owner": ("mid",)}, {"mid": 5})
+    second = opaque_loan_trial.RouteSpec(
+        "second", 3, (("child", "parent"),), {"mid": ("child", "parent")}, {"child": 1, "parent": 2},
+    )
+    order = ("child", "parent")
+    forwarded = opaque_loan_trial._compose_origins(
+        opaque_loan_trial._origins_by_outcome(("mid",), ("owner",), (first,)),
+        opaque_loan_trial._origins_by_outcome(order, ("mid",), (second,)),
+    )
+    ensure(set(forwarded) == {11}, f"incorrect public tag composition: {forwarded}")
+    ensure(opaque_loan_trial.max_backing_events_origin(forwarded[11], "owner") == 3, "used intermediate demand")
+    ensure(opaque_loan_trial.check_close_origin(forwarded[11], order), "lost returned handles")
+    ensure(not opaque_loan_trial.check_close_origin(forwarded[11], order[::-1]), "lost final close prerequisites")
+
+
 def _package_and_rocq_replay() -> None:
     v_bytes = (ROOT / opaque_loan_trial.OPAQUE_LOAN_TRIAL_V).read_bytes()
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
@@ -126,6 +165,9 @@ def _package_and_rocq_replay() -> None:
     report = opaque_loan_trial.qualify_opaque_loan_trial(ROOT, replay_rocq=True)
     ensure(report["schema"] == 1 and report["trial"] == "Q25fg", f"unexpected header: {report}")
     ensure(report["production_admission"] is False, "production_admission must remain False")
+    scope = cast("dict[str, object]", report["evidence_scope"])
+    ensure(scope["routes_derived_from_packages"] is False, "fixture routes claimed package derivation")
+    ensure(scope["scenarios"] == "explicit-route-fixtures", str(scope))
 
     deps = cast("list[str]", report["open_dependencies"])
     ensure(any("Q25aq" in item for item in deps), f"expected Q25aq open dependency: {deps}")
@@ -172,10 +214,17 @@ def _package_and_rocq_replay() -> None:
         ensure(rc == 0 and out_path.is_file(), f"CLI exited with {rc}")
         parsed = json.loads(out_path.read_text(encoding="utf-8"))
         ensure(parsed["trial"] == "Q25fg" and parsed["production_admission"] is False, f"bad CLI output: {parsed}")
+        ensure(parsed["rocq_replay"]["kernel_profile_ok"] is True, "skipped mode lost the static profile check")
+        for audit in (parsed["rocq_replay"], parsed["package_trial"]["rocq_package_audit"]):
+            ensure(
+                audit["replayed"] is False and audit["zero_axioms"] is None and audit["reported_axioms"] is None,
+                f"skipped audit reported a kernel verdict: {audit}",
+            )
 
 
 def cases() -> list[Case]:
     return [
+        Case("Q25fg forwarding composes origin facts with final handles and demands", _forwarding_uses_returned_handles),
         Case(
             "Q25fg opaque loan comparisons, disclosure tag bounds, and private-branch control",
             _pure_comparisons_and_disclosure,

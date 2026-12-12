@@ -1172,15 +1172,27 @@ def _run_producer_live_check(
         return {"ran": True, "accepted": accepted, "rocq_replayed": replay_rocq, "siblings": sibling_results}
     if spec.item == "Q25fg":
         res = cast("dict[str, object]", _call_attr(module, "qualify_opaque_loan_trial", root, replay_rocq=replay_rocq))
-        rocq_replay = cast("dict[str, object]", res.get("rocq_replay", {}))
+        trial = res.get("rocq_replay")
+        package = res.get("package_trial")
+        client = package.get("rocq_package_audit") if isinstance(package, dict) else None
+
+        def matches_mode(audit: object) -> bool:
+            if not isinstance(audit, dict) or audit.get("replayed") is not replay_rocq:
+                return False
+            if replay_rocq:
+                return audit.get("zero_axioms") is True and audit.get("reported_axioms") == []
+            return audit.get("zero_axioms", False) is None and audit.get("reported_axioms", False) is None
+
         accepted = bool(
             res.get("trial") == "Q25fg"
             and res.get("production_admission") is False
             and bool(res.get("decision"))
-            and rocq_replay.get("zero_axioms") is True
-            and (not replay_rocq or rocq_replay.get("replayed") is True)
+            and isinstance(trial, dict)
+            and trial.get("kernel_profile_ok") is True
+            and matches_mode(trial)
+            and matches_mode(client)
         )
-        return {"ran": True, "accepted": accepted, "rocq_replayed": replay_rocq, "siblings": sibling_results}
+        return {"ran": True, "accepted": accepted, "rocq_replayed": replay_rocq and accepted, "siblings": sibling_results}
     if spec.item == "Q25fp":
         res = cast("dict[str, object]", _call_attr(module, "qualify_proof_harness", root, replay_rocq=replay_rocq))
         return {"ran": True, "accepted": bool(res.get("accepted", False)), "siblings": sibling_results}
