@@ -281,22 +281,19 @@ Qed.
 Lemma lookup_seq_after_insert_hit : forall {K V : Type} (eqb : K -> K -> bool)
     (eqb_refl : forall x, eqb x x = true)
     t probes (k : K) (v : V) t',
-  lookup_seq eqb t probes k = None ->
   insert_seq eqb t probes k v = Inserted t' ->
   lookup_seq eqb t' probes k = Some v.
 Proof.
   intros K V eqb eqb_refl t probes; induction probes as [|idx rest IH];
-    intros k v t' Hmiss Hins; simpl in *.
+    intros k v t' Hins; simpl in *.
   - discriminate.
   - destruct (nth_error t idx) as [[ [k' v'] | ] | ] eqn:Hslot; try discriminate.
     + destruct (eqb k k') eqn:Heq; [discriminate|].
-      pose proof Hins as Hins_copy.
-      apply insert_seq_only_writes_empty in Hins as [widx [Hempty Ht']].
+      pose proof (insert_seq_only_writes_empty eqb t rest k v t' Hins) as [widx [Hempty ->]].
       assert (Hneq : idx <> widx).
       { intros ->. rewrite Hslot in Hempty. discriminate. }
-      rewrite Ht', nth_error_set_slot_other; [|exact Hneq].
-      simpl in Hmiss.
-      rewrite Hslot, Heq. rewrite Ht' in Hins_copy. eapply IH; [exact Hmiss | exact Hins_copy].
+      rewrite nth_error_set_slot_other, Hslot, Heq; [|exact Hneq].
+      eapply IH. exact Hins.
     + inversion Hins; subst.
       rewrite nth_error_set_slot_same.
       * rewrite eqb_refl. reflexivity.
@@ -306,13 +303,11 @@ Qed.
 Theorem lookup_after_insert_hit : forall {K V : Type} (eqb : K -> K -> bool)
     (eqb_refl : forall x, eqb x x = true)
     (L : FunnelLayout) (h : nat -> K -> nat) (t : Table K V) k v t',
-  funnel_lookup eqb L h t k = None ->
   funnel_insert eqb L h t k v = Inserted t' ->
   funnel_lookup eqb L h t' k = Some v.
 Proof.
-  intros K V eqb eqb_refl L h t k v t' Hmiss Hins.
-  unfold funnel_lookup, funnel_insert in *.
-  eapply lookup_seq_after_insert_hit; eauto.
+  intros K V eqb eqb_refl L h t k v t'.
+  apply lookup_seq_after_insert_hit. exact eqb_refl.
 Qed.
 
 Lemma lookup_seq_preserved_at_set_empty : forall {K V : Type} (eqb : K -> K -> bool)
