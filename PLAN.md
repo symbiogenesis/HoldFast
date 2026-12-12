@@ -24,18 +24,40 @@ the authority of the returned view.
 [Authored validator](examples/first_slice.hf) ·
 [Deployed claims](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 
-1. **Prepare the pilot handoff.** While shared inputs qualify, advance the core and
-   frontend checks ([Q25as](#q25as), [Q25at](#q25at)), review the foreign entry
-   contract ([Q25ap](#q25ap)), and replay the packet evidence and frozen
-   copy-service baseline. For each new pilot revision, bind the compiler-backed
-   packet receipt and protected-entry replay to that commit. Obtain independent
-   consumer review of changed proof inputs before selecting a pin. Reuse the
-   paired emulator check at its recorded inputs and regenerate the pair if a
-   model, toolchain or generator input changes. The retained
-   `holdfast-parser first-slice` result lists missing producers in
-   `inventory.blocking_dependencies`. VerifiedOS recorded independent development
-   replay of both clients at `d52b107`, including a matched portable handoff,
-   protected packet package and Q35 machine inputs.
+### Next work on the packet validator
+
+Start with the whole-file proof. Run the other rows alongside it as their
+inputs arrive. Use `inventory.blocking_dependencies` from
+[`holdfast-parser first-slice`](tools/README.md#verifiedos-packet-pilot-replay)
+to find the first missing producer for each claim. When blocked, record the
+owner and the exact evidence needed to resume. Pick another ready proof or
+[release task](#holdfast-first-release-delivery) while waiting.
+The [capacity example](#elapsed-time-and-staffing) covers the full backlog.
+
+| Owner | Work that can proceed before deployment | Hand off to the next proof |
+| --- | --- | --- |
+| [Frontend](#q25at) | Compose the existing declaration, contract and body parsers over the complete file. Cover the remaining definitions and proofs. Check full input consumption and resolve both sides of the `PacketOutcome` equality. | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Changing `SpecPacketOutcome` while preserving the validator body must invalidate the old correspondence proof. |
+| [Core](#q25as) and [resources](#q25an) | Prove erasure and restoration against explicit byte, frame and loan laws. Use the five existing exits, including the caller's read, close and next write on success. | Instantiate with the admitted carrier. Check immediate reuse on refusal and reject a write while the returned view is live. |
+| [Compiler](#q25ao), [context](#q25ap) and [admission](#q25aq) | Review the Clight call, purecap ABI, observations and adversarial contexts together. In parallel, prove how calls and failures compose, how protected entry establishes the descriptor premises, and how TAL and image validation compose, each against explicit producer statements. | Apply the proofs to the actual compiler, installed caller and linked bytes. Check raw-entry exclusion and the untaken-branch mutation on the release image. |
+| [Receipts](#q25ar) | Replay the packet evidence and frozen copy-service baseline. Collect the independent hosted and installation inputs for both clients as they arrive. | Publish each checked packet receipt immediately. Keep both [Q25aq](#q25aq) and Q25ar open for the second client. |
+
+Use reviewed theorem statements as parameters for independent proof work.
+Keep the premises visible and acyclic. Each **Start** still governs concrete
+work. Discharge every parameter with its producer's checked result, replay the
+composition and audit its assumptions before claiming any **Check**. A missing
+law blocks the dependent claim even when the conditional proof passes.
+[Component foundation](docs/assurance/verification-strategy.md#bounded-component-foundation) ·
+[Artifact requirements](docs/assurance/compiler-route-contract.md#equivalent-artifact-endpoint)
+
+### Evidence required to accept the packet
+
+1. **Bind each pilot revision.** Regenerate the compiler-backed packet receipt
+   and protected-entry replay for that commit. Obtain independent consumer review of
+   changed proof inputs before selecting a pin. Reuse the paired emulator check
+   at its recorded inputs and regenerate the pair if a model, toolchain or
+   generator input changes. VerifiedOS recorded independent development replay
+   of both clients at `d52b107`, including a matched portable handoff, protected
+   packet package and Q35 machine inputs.
    [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay) ·
    [VerifiedOS replay at `d52b107`](https://github.com/symbiogenesis/VerifiedOS/blob/84f036d63405017e50aa2e3b0f6494ebbc9831f5/PLAN.md#sequencing) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
@@ -58,15 +80,18 @@ the authority of the returned view.
    compiler refinement ([Q25ao](#q25ao)) as their inputs pass. The compiler
    refinement joins M1.2g, Q35j and Q35d. Q35d requires the Q39-ii hosted
    compiler verdicts and laws from Q35k and Q35l, still blocked by Q35m's
-   dependency refusals. VerifiedOS readiness also awaits Q43 hosted
-   qualification. Establish contextual preservation ([Q25ap](#q25ap)), obtain
+   dependency refusals. VerifiedOS readiness also awaits Q43-ii hosted
+   qualification and the authenticated M7.1 installation. Establish contextual
+   preservation ([Q25ap](#q25ap)), obtain
    exact-image admission ([Q25aq](#q25aq)), and bind each checked receipt to the
-   exact inputs as it arrives ([Q25ar](#q25ar)). Publish the validator receipts
-   for Q25ba as soon as they pass.
+   exact inputs as it arrives ([Q25ar](#q25ar)). Accept [Q25ba](#q25ba) only
+   when all three deployed claims hold on the same image.
 
-**Broader VerifiedOS adoption: run the independent copy-service trial
-([Q25bb](#q25bb)).** VerifiedOS M7.1d-i has the qualified standalone
-copy-service product. Before adapting the client, obtain the hosted Q39 and Q43
+### Independent copy-service trial
+
+Prepare the [Q25bb](#q25bb) baseline in parallel with the pilot.
+VerifiedOS M7.1d-i has the qualified standalone copy-service product.
+Before adapting the client, obtain the hosted Q39 and Q43
 verdicts, authenticated installed image and capability wiring (M7.1a/d-ii),
 and exact-image baseline evidence (M7.1c/e, Q2c and the artifact-admission owners).
 Freeze the target envelopes, including qualified per-case cycles and installed
@@ -79,6 +104,18 @@ the frozen limits.
 [Installed admission foundations](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/PLAN.md#production-admission-foundations) ·
 [Adoption criteria](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption)
 
+Freeze the public laws and emission rules independently of the held-out
+adaptation. Record that adaptation once. Use its three change probes to
+collect the [package comparison](#q25eg) and [contract audit](#q25ho) inputs
+where the subjects match. For the private layout change, hold the caller
+proof and object fixed, verify both provider locks and call destinations,
+and admit each link separately. Keep the incompatible ABI and swapped
+receipt controls. A client used to design the interface loses held-out status.
+[Independence](docs/assurance/workflow-contract.md#freeze-and-independence) ·
+[Compiled caller](docs/assurance/workflow-contract.md#reusing-a-compiled-caller)
+
+### Resident distribution
+
 VerifiedOS selected the [direct HoldFast backend](#q25dd) for resident
 distribution. M1.10 qualifies that closure after M8a; selection does not
 qualify native emission, final-byte preservation or the distributable runtime.
@@ -88,22 +125,32 @@ own acceptance gates. [Resident backend decision](https://github.com/symbiogenes
 
 ### HoldFast first-release delivery
 
-Prioritize the pilot and the independent trial above. Start wider release work
-as its required interfaces pass. Record missing inputs with their owners and
-the evidence needed to resume.
+Prioritize the pilot and the independent trial above. Start each row as its
+inputs pass. A producer can publish a checked law for one operation while
+its remaining operations are open. Track coverage against the full release
+inventory, including exports neither client uses.
 
 | Available input | Work it unlocks |
 | --- | --- |
-| Accepted validator | Publish the scalar and text representations ([Q25aw](#q25aw)). Use the required primitive laws to build the ownership libraries ([Q25ay](#q25ay)). General lowering consumes published representation laws and returns a checked receipt for each operation, so each library can finish qualification ([Q25az](#q25az)). |
-| Checked frontend results | Feed checked derivations to diagnostics ([Q25au](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation)). Combine the frontend and core laws with concrete resources for the repair trial ([Q25av](#q25av)). Reuse the landed [locked mathematical package build](docs/assurance/completion-log.md#q25ax-implement-locked-package-and-build-closure) for release qualification. |
+| Checked frontend results | Share the resolved declaration, source spans, operands and derivations with [diagnostics](docs/assurance/completion-log.md#q25au-qualify-contextual-diagnostics-and-invalidation), [inspection](#q25ch) and [editor services](#q25ci). Combine the frontend and core laws with concrete resources for the [repair trial](#q25av). Reuse the [locked mathematical package build](docs/assurance/completion-log.md#q25ax-implement-locked-package-and-build-closure). |
+| Accepted validator and required machine and frontend laws | Publish [primitive representations](#q25aw) as each passes. Feed the relevant laws straight to [ownership](#q25ay) and then the represented operations to [general lowering](#q25az). Start with byte access, checked arithmetic, spans and initialized slots. Return a checked lowering receipt per operation to both libraries for runtime qualification. Continue text and formatting alongside the copy operations. |
 | Core loan derivations, locked package graph | Qualify implicit `ref` receiver reservations ([Q25cd](#q25cd)). Use [checked package effect inference](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages) for release exports and internal helpers. |
 | Natural grade derivations, checked source and resource interpretations | Qualify [default graded checking](docs/language/first-release.md#default-graded-checking) through [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and the [graded client replay](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment). |
 | Checked loan derivations, concrete resource laws and frozen comparison inputs | Qualify [default borrow checking](docs/language/first-release.md#default-borrow-checking) through the [held-out comparison](#q25cc) and [loop borrowing](#q25cf). |
-| Public package interfaces and represented operations | Build the [standard library](#first-release-standard-library-and-developer-experience), publish a searchable candidate reference and run the first-hour trial from the installed candidate on Windows and Linux. |
+| Public package interfaces and represented operations | Publish the [range and order laws](#q25hj) first. Build [collections](#q25hk) and [algorithms](#q25hl) in parallel with each other and the eligible copy trial. Freeze the independent settings package before implementing its algorithms. |
+| Candidate exports from all three library families | Generate the [offline reference](#q25hm) from the lock and checked importing examples. Run the [first-hour trial](#q25hn) concurrently with separate new developers on Windows and Linux. Require both hosts to pass on the same candidate. |
 | Both clients admitted, required language checks and first-hour trial passed | Close shared evidence coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
 | Independent hosted application and pinned host | Freeze the application, ABI and baseline ([Q25eh](#q25eh)). Use the common language rules and qualify the hosted runtime and bindings through their own evidence endpoint. Exercise the actual application workflow and recovery once those interfaces qualify ([Q25ei](#q25ei)). |
 
-**Start** and **Check** give each item's inputs and acceptance criteria.
+Use one `LowerBound` implementation and its overflow, off-by-one and stalled
+loop variants for the [range lemmas](#q25hp), [diagnostics](#q25hq) and
+[search library](#q25hl). Keep the settings author's first-equal and missing-key
+expectations independent. Reuse the published lookup example for the installed
+repair exercise. Each consumer still checks its own verdict, including the
+loss of the first-index proof under a weakened search contract.
+[Public library](docs/language/first-release.md#public-standard-library) ·
+[Measurement protocol](docs/assurance/workflow-contract.md#measurement-record-and-sampling)
+
 Parser, mathematics and editor qualification may proceed within frozen scopes.
 Broader language and adapter support requires the synchronous component and an
 eligible named consumer.
@@ -122,27 +169,36 @@ Run commands with `python tools/run.py` (`python3 tools/run.py` on Linux).
 | Question | Command and evidence |
 | --- | --- |
 | Does the changed behavior pass its regression cases? | `test --only <module-substring>` runs matching modules, for example `test --only first_slice`. |
+| Did a repair change the specification or drop an obligation? | Run `holdfast-parser spec-closure SOURCE --check GOLDEN` and `holdfast-parser obligations --scope NAME --source SOURCE --receipt RECEIPT --ratchet BASELINE` with the reviewed baselines. Repeat the source and receipt flags for the full scope. Investigate drift before repeating downstream proofs. [Soundness checks](docs/assurance/workflow-contract.md#two-phase-soundness-bug-containment-and-verifier-hardening) |
 | Which inputs or edit sequences break the parser or editor? | `holdfast-parser syntax-campaigns` compares generated pure syntax with independent expected trees. `holdfast generated-tests` shrinks editor-state and formatter failures. Use `holdfast-lsp --qualify-clients` for a change to real-client behavior. [Parser campaigns](docs/tooling/parser.md#generated-syntax-campaigns) · [Generated tests](docs/tooling/tooling-protocols.md#generated-development-tests) · [LSP clients](docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) |
 | Do the proofs still hold? | `holdfast-parser elaborate-qualify` replays the elaboration fixtures in Rocq. For the validator itself, `holdfast-parser first-slice` produces fresh local proof and execution evidence. [Elaboration replay](docs/tooling/elaboration-prototype.md#commands-and-acceptance) · [First-slice qualification](docs/language/first-release.md#first-slice-qualification) |
 | Does a retained validator receipt still match? | `holdfast-parser first-slice-bindings <receipt.json>` checks identities. A changed proof, compiler or artifact needs fresh evidence from the producer responsible for that claim. [Receipt checks](docs/language/first-release.md#first-slice-qualification) |
 
-Keep provider-independent facts in shared library laws. When a provider changes,
-replay the [retained caller proof](docs/assurance/workflow-contract.md#reusing-a-retained-caller-proof)
-with the new provider's conformance evidence and qualify each affected image.
-Reuse generators and compiler facts. Profile slow checks before
-optimizing. Trial tools on the actual case, such as a solver emitting a kernel
-proof. Compare feedback time, repeated work and defect coverage at the same
-acceptance boundary. Account for setup, review and upkeep, then pin and qualify
-new dependencies. The [agentic Rocq harness](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) and [SMT trial](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations)
-can run as source obligations become available, keeping search strictly outside
-the kernel TCB. First-release delivery uses the existing proof route.
+**Reuse proofs before repeating search.** Put provider-independent facts in
+the public laws. On a private change, check the new provider and replay the
+[retained caller proof](docs/assurance/workflow-contract.md#reusing-a-retained-caller-proof)
+with search off. If a semantic input changes, withdraw affected verdicts
+immediately, rebuild correspondence and recheck dependent proofs and images.
+Invalidate the entire component until finer dependencies qualify.
+[Invalidation rules](docs/language/core-design.md#typed-holes-and-invalidation)
+
+**Share discovery costs.** Send the first missing lemma to its owner with the
+smallest failing consumer. Prove it there and replay the original clients.
+Use the [Rocq harness](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness)
+and [SMT certificates](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations)
+within their qualified scopes. Route the quantified frame and nonlinear
+staging stride directly to their proof owners. Both fell outside the SMT
+trial's fragment. Search remains outside the trusted base.
+Profile remaining slow checks. Trial a new tool on the actual obligation and
+compare setup, review, upkeep, feedback time and defect coverage at the same
+endpoint. Pin and qualify new dependencies before relying on them.
 [Tool reuse criteria](docs/assurance/verification-strategy.md#where-time-might-be-saved) ·
 [Dependency policy](tools/README.md#dependency-and-version-policy)
 
 Prefer preserving source abstractions when repairing proofs. Evaluate a proposed
 inlining, duplicated model, extra annotation or executable rewrite against a
 reusable checked law first. Charge recurring annotation, review and refactor
-costs to the proof approach; reject weakened statements and hidden runtime work.
+costs to the proof approach. Reject weakened statements and hidden runtime work.
 [Proof search and replay](docs/assurance/workflow-contract.md#proof-search-and-replay-under-change)
 
 Check skips against the guarantee at issue. Run its native or independent-client
@@ -168,6 +224,16 @@ Retain its class and enter `n/a` for unattributable hours. Record a struck leaf'
 reason for withdrawal in its entry.
 
 ### Shared foundation and retained route
+
+Use the same reviewed step, observation and authority relations from
+machine adequacy through final admission. Prove framing once at the byte
+interface, then specialize it for the validator and the service with each
+client's own bounds, initialization and exit proofs. Keep the proposed
+automation below conditional on [locked tool qualification](docs/assurance/verification-strategy.md#existing-tooling-and-implementation-owners).
+Q35m's refusal includes Katamaran. Keep using the existing Rocq route for
+independent lemmas. Revisit the refused dependency with changed inputs at
+its shared owner, leaving the concrete Q35 obligations open.
+[First-slice inventory](tools/toolchain/first_slice.py#build_foundation_inventory)
 
 <a id="q25am"></a>
 
@@ -418,6 +484,14 @@ APIs, their proofs and their use from another package. Reuse the representation,
 lowering and tooling work already assigned. The [hosted profile](docs/language/application-profile.md#shared-language-and-hosted-libraries)
 owns growable collections, host I/O and task management.
 
+Prove traversal, prefix and restoration laws against the public
+[sequence model](docs/language/first-release.md#sequence-models-and-iteration).
+Instantiate them for spans, vectors and the ring at the declared capacities.
+For the FIFO's pure model, reuse the [checked ring transfer](docs/assurance/workflow-contract.md#bounded-fifo-ring-trial-and-disposition)
+for order, count and refusal at capacity. Keep the explicit Rocq relation
+as the comparison baseline. Each layout still needs its own slot ownership,
+loan, wraparound, cost and lowering proofs.
+
 <a id="q25hj"></a>
 
 - [ ] **Q25hj · Package common values, arithmetic, bytes and text helpers** · 64 h, range 40–88 · I
@@ -522,12 +596,23 @@ applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.m
 
 ### Language extensions
 
-Commission an extension for a named client when its own inputs are ready. After the
-synchronous release, the first bounded async service needs its R-08-046 inventory,
-prose and manifests before runtime implementation. Teach the fixed modes first and
-compare them and checked trace libraries with a grading increment on the selected
-client. [Async service qualification](docs/extensions/handlers-async.md#first-async-service-qualification) ·
+Commission each extension for a named client when its own inputs are ready.
+Teach the fixed modes first and compare them and checked trace libraries with
+a grading increment on the selected client. Qualify the first-release portion
+of [Q25be](#q25be) separately so the wider handler and cell proofs can follow.
 [Grading trial](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment)
+
+| Available input | Shared result and next consumers |
+| --- | --- |
+| Accepted synchronous release and [first bounded service](docs/extensions/handlers-async.md#first-async-service-qualification) | Freeze the R-08-046 inventory, prose and manifests before runtime implementation. Apply the required [control laws](#q25bf), [lowering](#q25bk) and [storage laws](#q25bt) to the direct helper and one child first. Use the same reaction graph for [Q25bw](#q25bw), target transport, cost and schedule checks. Qualify this service before adding cloning or the shared counter. |
+| Wider clients and their machine laws | Develop the [handler embedding](#q25bg) alongside the [cell protocols](#q25bh) that use Q25bt's atomicity and publication laws. Feed the [cell frontend](#q25bl) and [counter trial](#q25bi). Join the selected grade, handler and cell derivations in [Q25bm](#q25bm). Require the [combined client](docs/extensions/full-language-review.md#composed-client-and-inhabited-entry) on the concrete carrier, with its own paths and refusals. |
+| Each selected combination | Extend [target transport](#q25bu) and [security and admission](#q25bv) from the shared theorems. Recheck cross-feature interactions, leakage and resource limits. Keep the service and combined verdicts separate. |
+| Device or allocation client | Share generation, quiescence and backing-reuse lemmas where their premises match. The [arena](#q25bs) needs the [driver's](#q25ej) DMA and ordering evidence. The [pool](#q25bx) supplies allocation laws to the [private queue](#q25ea). Each client still proves its release condition and accounts for its full reservation. |
+
+Run the [hosted application](#q25eh), [secret-processing](#q25ek) and
+[device](#q25ej) trials independently as their own prerequisites pass.
+Share checked source laws across profiles. Check each foreign boundary,
+observation model and executable at its declared endpoint.
 
 <a id="q25eh"></a>
 
@@ -873,6 +958,34 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 
 #### Whole-system delivery
 
+Split the frozen inventory by actual dependencies. Keep mutually dependent
+components together. For each repeated proof or block pattern, qualify one
+instance and its consumer, then give independent groups the checked theorem
+and its exact premises. Discharge the remaining instances in parallel. Check
+coverage against every frozen subject, including generated inputs and foreign
+dependencies. Keep independent expected outcomes and [fault cases](docs/extensions/unified-source-contract.md#qualification-cases).
+
+- **Software and proofs.** Prioritize [proof rules](#q25db) needed by both
+  migrated components and bootstrap. Start [software migration](#q25dc) on
+  the accepted retained route as each contract passes. Carry the same
+  implementation and caller proofs to the direct backend with fresh
+  representation, link and final-image evidence.
+- **Native compiler.** After [IR review](#q25dd), [implementation](#q25de)
+  and [representation proofs](#q25df), qualify the unoptimized path through
+  [image construction](#q25dh), [preservation](#q25di) and [held-out trials](#q25dj).
+  Use that qualified path for [bootstrap](#q25dk) once proof authorship is
+  sufficient. In parallel, validate the frozen [optimizations](#q25dg).
+  Replay every affected pass and repeat preservation and qualification on
+  the optimized images. Keep the full pipeline open until both pass.
+  [Bootstrap criteria](docs/extensions/unified-source-contract.md#bootstrap-and-qualification)
+- **Machine and hardware.** Prove [block refinement](#q25dm) against the
+  pinned Sail interface as block contracts arrive. Keep it authoritative
+  while [machine agreement](#q25dl) is proved. Generate the list of affected
+  consumers from their dependencies, then recheck them in parallel against
+  one candidate generation. [Retirement](#q25dn) waits for every consumer,
+  both sides of hardware refinement, rebuilt images and the required amendments.
+  [Replacement admission](docs/extensions/unified-source-contract.md#replacement-admission)
+
 <a id="q25db"></a>
 
 - [ ] **Q25db · Qualify complete proof authorship for the frozen proof inventory** · 360 h, range 200–520 · X
@@ -921,13 +1034,13 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 <a id="q25di"></a>
 
 - [ ] **Q25di · Compose native security, resource and artifact preservation** · 360 h, range 200–520 · X
-  - **Owner:** `native-preservation`. **Start:** native-representation/optimization/target and the shared semantic/security/admission interfaces. **Check:** Transport the shared contextual-security, leakage and hard-resource theorems through this replacement pipeline and compose its final-byte/source correspondence. This funds native transport only, not a second construction of the shared machine logic or security property.
+  - **Owner:** `native-preservation`. **Start:** Use native representation and target proofs for the complete unoptimized pipeline, plus the shared semantic, security and admission interfaces. Require the optimization proofs for the optimized pipeline. **Check:** Transport the shared contextual-security, leakage and hard-resource theorems through both pipelines and compose final-byte/source correspondence for each. The budget covers native transport. Reuse the shared machine logic and security property.
   - Unify functional and constant-time pass transport via PLDI 2025 omnisemantics, `Cerisier` logical relations, and Octal TAL rules.
 
 <a id="q25dj"></a>
 
 - [ ] **Q25dj · Qualify the native compiler closure on held-out consumers** · 220 h, range 120–320 · X
-  - **Owner:** `native-qualification`. **Start:** Complete native pipeline and separately frozen systems/compute consumers. **Check:** Run independent positive/negative/change trials at the required source/artifact endpoint, measure target envelopes, and audit commercial redistribution/rebuild rights for the exact helper/runtime dependency closure; missing rights/evidence blocks adoption.
+  - **Owner:** `native-qualification`. **Start:** Use each complete native pipeline and separately frozen systems and compute consumers. **Check:** For each pipeline, run independent positive, negative and change trials at the required source and artifact endpoints, measure target envelopes and audit commercial redistribution and rebuild rights for the exact helper and runtime dependency closure. Missing rights or evidence block adoption.
   - Use OOPSLA 2026 spatial/temporal TV slicing, [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness), and a clean Apache-2.0/permissive dependency closure from day one.
 
 <a id="q25dk"></a>
@@ -990,6 +1103,48 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   incorporate it under the [licensing rules](COPYRIGHT.md#terms-this-tree-does-not-carry).
   Release and optional-portfolio maintenance each price one requalification
   cycle. Record its actual cost and estimate each later cycle separately.
+
+### Elapsed time and staffing
+
+At revision `018ff33`, the 70 priced leaves total **13,164 engineering
+hours**. The following example schedules every leaf once, assuming all
+conditional work is selected. It gives three teams equal capacity of one
+engineering hour per working hour. It assumes independent review is available,
+dependencies arrive on time and coordination adds no delay. It credits no
+savings from automation.
+
+| Allocation | Included work | Midpoint hours |
+| --- | --- | ---: |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25cc, Q25fa, Q25dt and Q25dv | 4,170 |
+| Compiler team | Q25dd through Q25dk, native debug information (Q25cq) and optional SMT packaging (Q25ff) | 2,852 |
+| Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek) | 2,856 |
+| Applications and extensions team | All remaining [language extensions](#language-extensions), including the hosted and device profiles, plus metaprogramming (Q25cz) | 2,886 |
+| Final shared step | Model adoption and retirement (Q25dn) | 400 |
+
+Running the three teams concurrently gives
+`4,170 + max(2,852, 2,856, 2,886) + 400 = 7,456` elapsed working hours,
+**43% shorter than fully serial execution**. The serial allowance counts
+shared work wherever it occurs. It adds no release prerequisites. For example,
+the wider Q25be proofs still follow their clients. Even within the library,
+overlapping collections and algorithms after the common helpers gives
+`64 + max(208, 160) + 64 + 80 = 416` hours against 576 in series when inputs
+are ready. The full example takes no credit for that overlap.
+
+Recalculate from the open leaves at each handoff. Assign ready work to the
+team that can finish it soonest, prioritizing inputs on the longest remaining
+dependency chain. Start a task at the later of team availability and its last
+required input, including reviews and external verdicts. If a date is unknown,
+report the blocked milestone and leave its delivery date open. With one
+engineer, use unattended build and replay time for independent work and
+count no overlap between attended tasks.
+
+Track actual waiting, integration and proof repair alongside accepted work.
+Compare the second use of a law with the matched baseline at the same
+endpoint, charging setup, maintenance, discarded attempts and review once.
+Only measured savings justify repricing. Keep the [effort summary](#current-summary)
+separate from this staffing example.
+[Measurement](docs/assurance/workflow-contract.md#measurement-record-and-sampling) ·
+[Accounting](docs/assurance/workflow-contract.md#accounting-and-decision-thresholds)
 
 ## Current Summary
 
