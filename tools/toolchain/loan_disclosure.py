@@ -18,10 +18,13 @@ def ring_batch_tag(width: int, children: tuple[int, ...]) -> int:
     """Select one cut shared by independently routed rings in a single return."""
     if not 1 <= len(children) < width:
         raise ValueError("a batch needs at least one ring and more positions than rings")
-    if any(child < 0 or child >= width for child in children):
-        raise ValueError("each child must be a position in its ring")
-    occupied = set(children)
-    return next(cut for cut in range(len(children) + 1) if cut not in occupied)
+    occupied = bytearray(len(children) + 1)
+    for child in children:
+        if not 0 <= child < width:
+            raise ValueError("each child must be a position in its ring")
+        if child < len(occupied):
+            occupied[child] = 1
+    return occupied.index(0)
 
 
 def ring_close_order(width: int, cut: int) -> Iterator[int]:

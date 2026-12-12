@@ -151,6 +151,9 @@ def _batch_against_explicit_routes() -> None:
         order = tuple(f"{i}:{p}" for i in range(2) for p in ring_close_order(3, cut))
         ensure(_accepts(order, edges), "the specialized decoder closed a parent early")
     ensure(len(synthesize(handles, routes).schedules) == 3, "general solver disagrees on the nine-route product")
+    wide = 1 << 100
+    ensure(ring_batch_tag(wide, (0, 1, 2)) == 3, "the final candidate must be available")
+    ensure(ring_batch_tag(wide, (wide - 1, 0, 0)) == 1, "large and repeated positions hid the first free cut")
     for width, invalid in ((3, ()), (2, (0, 1)), (2, (2,)), (2, (-1,))):
         with raises(ValueError, msg="accepted an out-of-domain ring batch"):
             ring_batch_tag(width, invalid)

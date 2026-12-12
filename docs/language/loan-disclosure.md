@@ -60,9 +60,11 @@ components chose. There are at most `n` chosen numbers. Return `t`, then close
 each component cyclically from `(t + 1) mod h` through `t`. This order satisfies
 every possible edge except the one starting at `t`, which the producer knows
 is absent. For example, choices `0, 2, 0` at width four can return tag one.
-All three components then use the order `2, 3, 0, 1`. Selecting the tag takes
-linear work in the number of components with the trial's set implementation
-and requires no enumeration of the `h^n` private tuples.
+All three components then use the order `2, 3, 0, 1`. The
+[batch encoder](../../tools/toolchain/loan_disclosure.py#ring_batch_tag)
+validates all `n` choices and marks only positions in `0, …, n`. It scans
+at most `n + 1` bytes to find the first unmarked cut, regardless of the
+ring width. It never enumerates the `h^n` private tuples.
 
 **Joint lower bound.** Suppose the caller has at most `n` scripts. Assign
 each script a different component. In that component any permutation violates
