@@ -275,8 +275,16 @@ def check_close_joint(summary: JointSummarySpec, tag: int, script: Sequence[str]
 
 def max_backing_events_origin(summary: OriginSummarySpec, owner: str) -> int:
     """Conservative per-backing source-event bound from an independent-origin summary."""
-    owned = summary.possible_origins.get(owner, {})
-    return sum(summary.handle_max_events.get(h, 0) for h in summary.public_handles if owned.get(h, False))
+    return _origin_bound(summary, (owner,))
+
+
+def _origin_bound(summary: OriginSummarySpec, owners: tuple[str, ...]) -> int:
+    """Count each handle at most once across all formal inputs bound to the same actual."""
+    return sum(
+        summary.handle_max_events[handle]
+        for handle in summary.public_handles
+        if any(summary.possible_origins[owner][handle] for owner in owners)
+    )
 
 
 def max_backing_events_joint(summary: JointSummarySpec, owner: str) -> int:
@@ -745,17 +753,15 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
     crossed_os = derive_origin_summary(handles, formals, crossed_routes)
     grouped_os = derive_origin_summary(handles, formals, grouped_routes)
 
-    aliased_swapped, alias_ns_1 = _time_check(
-        lambda: max_backing_events_joint(alias_joint_owners(crossed_js, alias_map, formals), "shared")
+    (aliased_swapped, aliased_grouped), joint_alias_ns = _time_check(
+        lambda: (
+            max_backing_events_joint(alias_joint_owners(crossed_js, alias_map, formals), "shared"),
+            max_backing_events_joint(alias_joint_owners(grouped_js, alias_map, formals), "shared"),
+        )
     )
-    aliased_grouped, alias_ns_2 = _time_check(
-        lambda: max_backing_events_joint(alias_joint_owners(grouped_js, alias_map, formals), "shared")
-    )
-    orig_bound_swapped, orig_alias_ns = _time_check(
-        lambda: min(len(handles), max_backing_events_origin(crossed_os, "f0") + max_backing_events_origin(crossed_os, "f1"))
-    )
-    orig_bound_grouped = min(
-        len(handles), max_backing_events_origin(grouped_os, "f0") + max_backing_events_origin(grouped_os, "f1")
+    shared = tuple(formal for formal in formals if alias_map[formal] == "shared")
+    (orig_bound_swapped, orig_bound_grouped), orig_alias_ns = _time_check(
+        lambda: (_origin_bound(crossed_os, shared), _origin_bound(grouped_os, shared))
     )
     results["coincident_aliased_actuals"] = {
         "budget": 1,
@@ -764,6 +770,7 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
             "grouped_aliased_bound": orig_bound_grouped,
             "distinguishes_swapped_from_grouped": orig_bound_swapped != orig_bound_grouped,
             "summary_bytes": _json_bytes(asdict(crossed_os)),
+            "grouped_summary_bytes": _json_bytes(asdict(grouped_os)),
             "check_ns": orig_alias_ns,
         },
         "joint_route": {
@@ -771,7 +778,8 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
             "grouped_aliased_bound": aliased_grouped,
             "distinguishes_swapped_from_grouped": aliased_swapped != aliased_grouped,
             "summary_bytes": _json_bytes(asdict(crossed_js)),
-            "check_ns": alias_ns_1 + alias_ns_2,
+            "grouped_summary_bytes": _json_bytes(asdict(grouped_js)),
+            "check_ns": joint_alias_ns,
         },
     }
 
@@ -839,10 +847,12 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
     base_js = derive_joint_summary(handles, baseline_routes)
     branch_js = derive_joint_summary(handles, branch_routes)
 
-    base_orig_bound, p_orig_ns = _time_check(lambda: max_backing_events_origin(base_os, "o0"))
-    branch_orig_bound = max_backing_events_origin(branch_os, "o0")
-    base_joint_bound, p_joint_ns = _time_check(lambda: max_backing_events_joint(base_js, "o0"))
-    branch_joint_bound = max_backing_events_joint(branch_js, "o0")
+    (base_orig_bound, branch_orig_bound), p_orig_ns = _time_check(
+        lambda: (max_backing_events_origin(base_os, "o0"), max_backing_events_origin(branch_os, "o0"))
+    )
+    (base_joint_bound, branch_joint_bound), p_joint_ns = _time_check(
+        lambda: (max_backing_events_joint(base_js, "o0"), max_backing_events_joint(branch_js, "o0"))
+    )
     origin_identical = asdict(base_os) == asdict(branch_os)
 
     # Also verify downward-closure maximal subset reduction removes redundant subsets cleanly.
@@ -856,16 +866,20 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
         "independent_origin": {
             "baseline_bound_o0": base_orig_bound,
             "branch_bound_o0": branch_orig_bound,
-            "detected_regression": base_orig_bound != branch_orig_bound,
+            "baseline_within_budget": base_orig_bound <= budget,
+            "branch_within_budget": branch_orig_bound <= budget,
+            "detected_regression": base_orig_bound <= budget < branch_orig_bound,
+            "baseline_summary_bytes": _json_bytes(asdict(base_os)),
             "summary_bytes": _json_bytes(asdict(branch_os)),
             "check_ns": p_orig_ns,
         },
         "joint_route": {
             "baseline_bound_o0": base_joint_bound,
             "branch_bound_o0": branch_joint_bound,
-            "baseline_within_budget": cast("int", base_joint_bound) <= budget,
+            "baseline_within_budget": base_joint_bound <= budget,
             "branch_within_budget": branch_joint_bound <= budget,
-            "detected_regression": cast("int", base_joint_bound) <= budget < branch_joint_bound,
+            "detected_regression": base_joint_bound <= budget < branch_joint_bound,
+            "baseline_summary_bytes": _json_bytes(asdict(base_js)),
             "summary_bytes": _json_bytes(asdict(branch_js)),
             "check_ns": p_joint_ns,
         },

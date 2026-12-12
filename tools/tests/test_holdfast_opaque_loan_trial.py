@@ -67,6 +67,15 @@ def _pure_comparisons_and_disclosure() -> None:
     alias_orig = cast("dict[str, object]", alias_sc["independent_origin"])
     alias_joint = cast("dict[str, object]", alias_sc["joint_route"])
     ensure(alias_orig["distinguishes_swapped_from_grouped"] is False, f"origin unexpectedly distinguished: {alias_orig}")
+    ensure(alias_orig["swapped_aliased_bound"] == alias_orig["grouped_aliased_bound"] == 2, str(alias_orig))
+    weighted = opaque_loan_trial.derive_origin_summary(
+        ("view",), ("a", "b"),
+        (
+            opaque_loan_trial.RouteSpec("left", 0, (), {"a": ("view",)}, {"view": 3}),
+            opaque_loan_trial.RouteSpec("right", 0, (), {"b": ("view",)}, {"view": 3}),
+        ),
+    )
+    ensure(opaque_loan_trial._origin_bound(weighted, ("a", "b")) == 3, "count each aliased handle's full demand once")
     ensure(
         alias_joint["distinguishes_swapped_from_grouped"] is True
         and alias_joint["swapped_aliased_bound"] == 1
@@ -99,6 +108,7 @@ def _pure_comparisons_and_disclosure() -> None:
     pb_orig = cast("dict[str, object]", pb_sc["independent_origin"])
     pb_joint = cast("dict[str, object]", pb_sc["joint_route"])
     ensure(pb_orig["detected_regression"] is False, f"independent origin should miss joint breach: {pb_orig}")
+    ensure(pb_orig["baseline_within_budget"] is False and pb_orig["branch_within_budget"] is False, str(pb_orig))
     ensure(
         pb_joint["baseline_within_budget"] is True
         and pb_joint["branch_within_budget"] is False
