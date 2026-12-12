@@ -630,17 +630,27 @@ kernel-checkable certificates (immune to solver-version rot), while
 chains for language meta-theory and hardware refinement without porting
 formalizations across tools.
 
-An affine assertion certificate uses a nonnegative combination of scoped
-inequalities to refute the negated goal. Exact Farkas witnesses are also an
-output of the November 2026 LP preprint. Its dimension-based arithmetic step
-bound and the companion lower bound on polytope edge walks inform solver
-selection. Measure discovery and replay on source goals under the proof-search
-budget. A feasible rational relaxation leaves an integer goal open. Word
-operations require the representation and guard equations.
-[LP certificate formats](https://github.com/openai/math/blob/main/preprints/Strongly-polynomial-linear-programming-November-24-2026/build/introduction.tex) ·
-[Edge-distance result](https://github.com/openai/math/blob/main/lean/docs/380.md) ·
-[Proof-search contract](workflow-contract.md#proof-search-and-replay-under-change) ·
-[Arithmetic replay](../tooling/elaboration-prototype.md#commands-and-acceptance)
+The [SMT trial's Farkas checker](../../tools/rocq/smt_reflect.v#check_farkas_cert_sound)
+combines the premises and the integer negation of the goal with nonnegative
+integer weights. For rows of the form `expression ≤ 0`, the weighted sum
+must cancel every variable and leave a strictly positive constant.
+
+A rational solution need not be an integer counterexample. For example,
+`2i ≤ 2n + 1` and `2n + 1 ≤ 2i` admit `i = n + 1/2` over the rationals.
+Over the naturals, rounding yields `i ≤ n` and `n + 1 ≤ i`, a contradiction.
+The [affine prover](../../tools/toolchain/proof_certificates.py#NatAffineProver)
+can reconstruct these integer cuts. Rocq checks each rounding step and
+the final contradiction. Word operations additionally require representation
+and guard equations. [Arithmetic replay](../tooling/elaboration-prototype.md#commands-and-acceptance)
+
+The [linear programming preprint](https://github.com/openai/math/blob/main/preprints/Strongly-polynomial-linear-programming-November-24-2026/build/introduction.tex)
+reports a rational feasibility algorithm that returns a point or a Farkas
+certificate. Its operation count is polynomial in the numbers of constraints
+and variables. The companion [polynomial Hirsch result](https://github.com/openai/math/blob/main/lean/docs/380.md)
+gives simple polytopes with superpolynomial edge diameter in the number of
+facets. The latter restricts algorithms required to walk along edges between
+specified vertices. Neither result bounds HoldFast's certificate search or
+replay time. [Proof-search contract](workflow-contract.md#proof-search-and-replay-under-change)
 
 Equality checking uses canonical indices, normalization, and checked transports.
 Derived decidable equality can prove local uniqueness. Erasure requires a
