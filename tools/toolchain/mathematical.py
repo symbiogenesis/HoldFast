@@ -15,7 +15,7 @@ from toolchain import (
 from toolchain import (
     parser as holdfast_parser,
 )
-from toolchain.ast import Name, position
+from toolchain.ast import Name, SourceSites
 from toolchain.authoring import Finding, generic_type_findings
 from toolchain.elaborate import CheckedElaboration, Elaboration
 from toolchain.elaborate_holes import CheckedAssertion
@@ -59,14 +59,14 @@ def inspect_source(source: bytes, parsed: object, *, inspect_assertions: bool = 
 def inspect_checked(source: bytes, ast: holdfast_parser.Json, translation: CheckedElaboration,
                     ) -> tuple[tuple[Finding, ...], tuple[tuple[Finding, int, int], ...]]:
     """Project source and semantic lint facts from an accepted module in its build context."""
+    sites = SourceSites(source)
     names: list[tuple[int, Name]] = []
     operands: list[tuple[Finding, int, int]] = []
     for item in nodes(ast):
         if item.get("kind") == "generic_parameter" and item.get("mode") == "type":
             identifier = cast("dict[str, holdfast_parser.Json]", item["name"])
             offset = cast("int", cast("list[holdfast_parser.Json]", identifier["span"])[0])
-            names.append((offset, Name(cast("str", identifier["text"]),
-                                       position(source[:offset].decode("utf-8")))))
+            names.append((offset, Name(cast("str", identifier["text"]), sites.at(offset))))
         comparison_operands: list[object] = []
         if item.get("kind") == "binary" and _operator(item) in _COMPARISON:
             comparison_operands.extend((item.get("left"), item.get("right")))
@@ -78,7 +78,7 @@ def inspect_checked(source: bytes, ast: holdfast_parser.Json, translation: Check
                 start, end = cast("int", byte_span[0]), cast("int", byte_span[1])
                 operator = cast("dict[str, holdfast_parser.Json]", operand["operator"])
                 offset = cast("int", cast("list[holdfast_parser.Json]", operator["span"])[0])
-                site = position(source[:offset].decode("utf-8"))
+                site = sites.at(offset)
                 expression = source[start:end].decode("utf-8")
                 message = "parenthesize this bitwise operand to make comparison precedence explicit"
                 if len(expression) <= 60 and "\n" not in expression and "\r" not in expression:
@@ -86,11 +86,11 @@ def inspect_checked(source: bytes, ast: holdfast_parser.Json, translation: Check
                 operands.append((Finding("HOLDFAST107", message, site.line, site.column), start, end))
     findings = [finding for finding, _, _ in operands]
     for offset, spelling in translation.constructor_suggestions.items():
-        site = position(source[:offset].decode("utf-8"))
+        site = sites.at(offset)
         findings.append(Finding("HOLDFAST108", f"this pattern binds every value. Use '{spelling}' to match the constructor",
                                 site.line, site.column))
     for (code, offset), message in translation.semantic_lints.items():
-        site = position(source[:offset].decode("utf-8"))
+        site = sites.at(offset)
         findings.append(Finding(code, message, site.line, site.column))
     names.sort(key=lambda item: item[0])
     findings.extend(generic_type_findings(tuple(name for _, name in names)))

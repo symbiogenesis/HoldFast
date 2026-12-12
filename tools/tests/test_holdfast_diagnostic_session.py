@@ -28,6 +28,18 @@ INDEPENDENT_CASES = True
 _ROOT = TOOLS.parent
 
 
+def _operation_spans() -> None:
+    parsed = {"kind": "propagate", "span": [0, 7], "value": {
+        "kind": "call", "span": [0, 6], "argument": {"kind": "name", "span": [2, 5]},
+    }}
+    ensure(diagnostic_session._find_operation_span(parsed, 3) == (0, 6), "expected the smallest enclosing operation")
+    ensure(diagnostic_session._find_operation_span(parsed, 3, "loan at '?'") == (0, 7),
+           "propagation lost priority over the nested call")
+    ensure(diagnostic_session._find_operation_span(parsed["value"], 3, "loan at '?'") == (2, 5),
+           "missing propagation did not fall back to the smallest enclosing span")
+    ensure(diagnostic_session._find_operation_span(parsed, 8) == (8, 8), "uncovered offset acquired a span")
+
+
 def _typed_holes_and_discharge() -> None:
     source_with_holes = (
         b"module OpenHoles;\n"
@@ -671,6 +683,7 @@ def _playground_loan_conflict_and_stale_hash() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("loan-operation-span-priority-and-fallback", _operation_spans),
         Case("extension-diagnostic-evidence", _extension_diagnostic_evidence, lane="toolchain"),
         Case("typed-holes-contextual-diagnostics-and-discharge", _typed_holes_and_discharge, lane="toolchain"),
         Case("copy-guard-cleanup-and-post-match-loan-conflicts", _loan_conflict_diagnostics, lane="toolchain"),

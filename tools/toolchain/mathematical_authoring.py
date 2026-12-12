@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import cast
 
 from toolchain import mathematical, parser
-from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, position
+from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, SourceSites
 from toolchain.authoring import Finding, is_camel_case, is_pascal_case
 from toolchain.elaborate import elaborate
 from toolchain.surface_syntax import nodes, strip_spans
@@ -250,6 +250,7 @@ def lint_source(compiled: parser.Build, source: bytes) -> tuple[Finding, ...]:
 
 
 def lint_document(source: bytes, document: Document, checked: tuple[Finding, ...]) -> tuple[Finding, ...]:
+    sites = SourceSites(source)
     findings = list(checked)
     record_fields = {_start(field) for item in nodes(document.ast) if item["kind"] == "record"
                      for field in cast("Sequence[Node]", item["parameters"])}
@@ -261,7 +262,7 @@ def lint_document(source: bytes, document: Document, checked: tuple[Finding, ...
             continue
         modifiers = item.get("modifiers")
         if isinstance(modifiers, list) and "public" in modifiers:
-            site = position(source[:_start(name)].decode("utf-8"))
+            site = sites.at(_start(name))
             if not is_pascal_case(spelling):
                 findings.append(Finding("HOLDFAST100", f"public member '{spelling}' should use PascalCase",
                                         site.line, site.column))
@@ -269,7 +270,7 @@ def lint_document(source: bytes, document: Document, checked: tuple[Finding, ...
                 findings.append(Finding("HOLDFAST102", f"public member '{spelling}' should have a /// documentation comment",
                                         site.line, site.column))
         if item["kind"] in bindings and _start(item) not in record_fields and not is_camel_case(spelling):
-            site = position(source[:_start(name)].decode("utf-8"))
+            site = sites.at(_start(name))
             findings.append(Finding("HOLDFAST101", f"binding '{spelling}' should use camelCase", site.line, site.column))
     return tuple(sorted(findings, key=lambda finding: (finding.line, finding.column, finding.code)))
 
@@ -278,6 +279,7 @@ def annotation_findings(compiled: parser.Build, source: bytes) -> tuple[Finding,
     """Check omission against the exact source and its resolved compiler output."""
     document = Document.read(compiled, source)
     original = elaborate(source, document.parsed)
+    sites = SourceSites(source)
     local_kinds = {"let", "var", "typed_local"}
     candidates: list[tuple[int, int, str]] = []
     for item in nodes(document.ast):
@@ -316,7 +318,7 @@ def annotation_findings(compiled: parser.Build, source: bytes) -> tuple[Finding,
                  if not first <= offset < last}
         if (literal_types == checked.contextual_literal_types and operations == checked.integer_operations
                 and calls == checked.call_declarations):
-            site = position(source[:first].decode("utf-8"))
+            site = sites.at(first)
             findings.append(Finding("HOLDFAST133", f"{description} can be inferred with the same elaboration",
                                     site.line, site.column))
     return tuple(sorted(findings, key=lambda finding: (finding.line, finding.column)))

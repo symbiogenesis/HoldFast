@@ -197,6 +197,16 @@ def _held_out_edits() -> None:
             ensure(hashlib.sha256(source).hexdigest() in actual.gallina, "source binding was normalized")
 
 
+def _source_sites() -> None:
+    for text in ("", "one\ntwo\rthree\r\n", "a\u03c0\r\n\U0001d11eb\rc\nd"):
+        source = text.encode()
+        sites = holdfast_ast.SourceSites(source)
+        for end in range(len(text) + 1):
+            prefix = text[:end]
+            ensure(sites.at(len(prefix.encode())) == holdfast_ast.position(prefix),
+                   f"indexed site differs from decoded prefix {prefix!r}")
+
+
 def _extended_operator_protocol() -> None:
     for newline in (b"\n", b"\r\n", b"\r"):
         for operator in (b"-", b"!=", b"<", b">", b">=", b"&&", b"||"):
@@ -474,6 +484,7 @@ def cases() -> list[Case]:
             Case("expression-body-complete-token-coverage", _expression_body_uncovered_tokens),
             Case("located-labels-and-complete-call-token-coverage", _located_named_arguments),
             Case("held-out-source-edits", _held_out_edits),
+            Case("indexed-utf8-source-sites", _source_sites),
             Case("extended-operator-schema-and-sites", _extended_operator_protocol),
             Case("negation-source-token-coverage-and-depth", _negation_source_coverage),
             Case("combined-negation-and-group-depth-boundaries", _combined_negation_and_group_limits),
