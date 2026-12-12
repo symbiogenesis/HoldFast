@@ -2153,7 +2153,7 @@ class FixedWidthIntOrderProver:
         refl_false = _apps(_constant("Refl"), _BOOL, _term("bool", value=0))
         refl_true = _apps(_constant("Refl"), _BOOL, _term("bool", value=1))
         widening_srcs: dict[str, _IntSpec] = {}
-        for node in sorted(nodes, key=repr):
+        for node in nodes:
             if (w := self._widening_source(node, spec)) is not None:
                 src_spec, _ = w
                 if src_spec.name != spec.name and src_spec.name not in visited:
@@ -2178,10 +2178,9 @@ class FixedWidthIntOrderProver:
                 )
                 edges.append(_IntOrderEdge(dst_src, dst_dst, edge.strict, proof))
                 nodes.update((dst_src, dst_dst))
-        for node in sorted(nodes, key=repr):
-            if (w := self._widening_source(node, spec)) is None:
-                continue
-            src_spec, inner = w
+        widenings = {node: w for node in nodes if (w := self._widening_source(node, spec)) is not None}
+        for node in sorted(widenings, key=repr):
+            src_spec, inner = widenings[node]
             src_tag = _term("nat", value=src_spec.tag)
             max_as_dst = _int_term(spec, src_spec.max_val)
             edges.append(_IntOrderEdge(
@@ -2224,6 +2223,8 @@ class FixedWidthIntOrderProver:
         max_lit = _int_term(spec, spec.max_val)
         emit_min = not for_contradiction or any(e.dst == min_lit for e in edges)
         emit_max = not for_contradiction or any(e.src == max_lit for e in edges)
+        if not (emit_min or emit_max):
+            return
         for node in sorted(nodes, key=repr):
             if emit_min and node != min_lit:
                 min_proof = (
@@ -2249,6 +2250,8 @@ class FixedWidthIntOrderProver:
         edges, nodes, eq_facts, diseqs = self._harvest_facts(spec, scoped)
         for node in extra_nodes:
             nodes.add(self.elab.resolve(node))
+        if not nodes:
+            return edges, eq_facts, diseqs
         self._add_widening_edges(spec, scoped, edges, nodes, visited)
         if include_literals:
             self._add_literal_edges(spec, edges, nodes)
@@ -2407,7 +2410,7 @@ class FixedWidthIntOrderProver:
                 continue
             adj = _OrderGraphSearch.build_adj(edges, lambda e: e.src)
             has_in = {e.dst for e in edges}
-            starts = [node for node in sorted(adj, key=repr) if node in has_in]
+            starts = sorted((node for node in adj if node in has_in), key=repr)
             budget = [max_steps]
 
             def _check(edge: _IntOrderEdge, tag: _Term = tag) -> _Term | None:
