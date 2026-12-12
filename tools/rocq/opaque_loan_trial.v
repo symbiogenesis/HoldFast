@@ -77,9 +77,10 @@ Definition joint_close_prereqs (rs : list Route) (h : HandleId) : list HandleId 
 Definition check_close_script_joint
     (js : JointSummary) (tag : OutcomeTag)
     (public closed script : list HandleId) : bool :=
-  check_close_script
-    (joint_close_prereqs (js_routes_for_tag js tag))
-    public closed script.
+  match js_routes_for_tag js tag with
+  | [] => false
+  | routes => check_close_script (joint_close_prereqs routes) public closed script
+  end.
 
 Definition origin_summary_of
     (public : list HandleId) (rs : list Route) : OriginSummary :=
@@ -88,9 +89,24 @@ Definition origin_summary_of
      os_possible_origin := fun o h =>
        existsb (fun r => contains (route_backing_handles r o) h) rs;
      os_required_origin := fun o h =>
-       forallb (fun r => contains (route_backing_handles r o) h) rs;
+       match rs with
+       | [] => false
+       | routes => forallb (fun r => contains (route_backing_handles r o) h) routes
+       end;
      os_handle_max_events := fun h =>
        fold_right Nat.max 0 (map (fun r => route_handle_events r h) rs) |}.
+
+Lemma required_origin_iff : forall public rs o h,
+  os_required_origin (origin_summary_of public rs) o h = true <->
+  rs <> [] /\ forall r, In r rs -> In h (route_backing_handles r o).
+Proof.
+  intros public [|r rest] o h.
+  - split; [discriminate | intros [Hne _]; contradiction].
+  - cbn [os_required_origin origin_summary_of]. rewrite forallb_forall. split.
+    + intros Hall. split; [discriminate|].
+      intros route Hin. apply contains_true_iff. exact (Hall route Hin).
+    + intros [_ Hall] route Hin. apply contains_true_iff. exact (Hall route Hin).
+Qed.
 
 Definition check_close_script_origin
     (os : OriginSummary) (public closed script : list HandleId) : bool :=
@@ -154,13 +170,16 @@ Qed.
 
 Theorem safe_close_order_accepted_all_routes :
   forall js tag public closed script,
-    js_routes_for_tag js tag <> [] ->
-    (check_close_script_joint js tag public closed script = true <->
-     forall r, In r (js_routes_for_tag js tag) ->
-       check_close_script_route r public closed script = true).
+    check_close_script_joint js tag public closed script = true <->
+    js_routes_for_tag js tag <> [] /\
+    forall r, In r (js_routes_for_tag js tag) ->
+      check_close_script_route r public closed script = true.
 Proof.
-  intros js tag public closed script Hne.
-  apply check_script_joint_list_exact. exact Hne.
+  intros js tag public closed script. unfold check_close_script_joint.
+  destruct (js_routes_for_tag js tag) as [|r rest].
+  - split; [discriminate | intros [Hne _]; contradiction].
+  - rewrite check_script_joint_list_exact by discriminate.
+    split; [intros Hall; split; [discriminate | exact Hall] | intros [_ Hall]; exact Hall].
 Qed.
 
 Theorem unsafe_close_order_refused :
@@ -171,11 +190,8 @@ Theorem unsafe_close_order_refused :
 Proof.
   intros js tag public closed script r Hin Hfalse.
   destruct (check_close_script_joint js tag public closed script) eqn:Hres; [|reflexivity].
-  exfalso.
-  assert (Hne : js_routes_for_tag js tag <> []).
-  { intros Hempty. rewrite Hempty in Hin. exact Hin. }
-  destruct (safe_close_order_accepted_all_routes js tag public closed script Hne) as [Hfwd _].
-  specialize (Hfwd Hres r Hin). rewrite Hfwd in Hfalse. discriminate.
+  apply safe_close_order_accepted_all_routes in Hres as [_ Hall].
+  rewrite (Hall r Hin) in Hfalse. discriminate.
 Qed.
 
 (* Per-backing source-event bounds *)
@@ -286,12 +302,8 @@ Proof.
     { unfold js_routes_for_tag. apply filter_In. split.
       - apply compose_opaque_in; assumption.
       - simpl. apply Nat.eqb_refl. }
-    assert (Hne : js_routes_for_tag composed (route_outcome r1 * stride + route_outcome r2) <> []).
-    { intros Hempty. rewrite Hempty in Hin. exact Hin. }
-    destruct (safe_close_order_accepted_all_routes composed
-                (route_outcome r1 * stride + route_outcome r2)
-                (js_public_handles composed) closed script Hne) as [Hfwd _].
-    exact (Hfwd Hcheck _ Hin).
+    apply safe_close_order_accepted_all_routes in Hcheck as [_ Hall].
+    exact (Hall _ Hin).
 Qed.
 
 (* Coincident / aliased shared actuals *)
@@ -372,6 +384,13 @@ Definition swapped_pair_untagged : list Route :=
 
 Definition swapped_pair_tagged : list Route :=
   [swapped_close_route 0 1 0; swapped_close_route 1 0 1].
+
+Example unknown_outcome_refused :
+  let js := {| js_public_handles := [0; 1]; js_routes := swapped_pair_tagged |} in
+  check_close_script_joint js 0 [0; 1] [] [] = true /\
+  check_close_script_joint js 99 [0; 1] [] [] = false /\
+  check_close_script_joint js 99 [0; 1] [] [0; 1] = false.
+Proof. repeat split; reflexivity. Qed.
 
 Theorem swapped_routes_require_outcome_tag :
   (forall h rest,
