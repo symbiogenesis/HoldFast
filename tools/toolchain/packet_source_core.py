@@ -128,7 +128,7 @@ PACKET_CONTRACT_SYNTAX_THEOREMS: Final = ("binding_parses_packet_contracts", "bi
 PACKET_PACKAGE_THEOREMS: Final = (
     "binding_parses_packet_file", "binding_packet_file_coverage", "binding_parses_outcome_definitions",
     "binding_packet_outcome_equality", "binding_elaborated_outcome", "binding_caller_restoration",
-    "binding_reduced_limit_counterexample",
+    "binding_reduced_limit_counterexample", "binding_theorem_erasure_coverage",
 )
 PACKET_OUTCOME_THEOREMS: Final = (
     "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",
@@ -1466,6 +1466,26 @@ Theorem binding_parses_packet_contracts :
 Proof. vm_compute. repeat split. Qed."""
 
 
+def _erase_packet_theorems(core: JsonObject) -> tuple[bytes, list[str]]:
+    """Blank just the theorem declarations, keeping all other byte offsets fixed."""
+    packet_file = cast("JsonObject", core["packet_file"])
+    source = bytearray.fromhex(cast("str", packet_file["source_hex"]))
+    proofs = cast("list[JsonObject]", core["module_proof_blocks"])
+    erased = []
+    for proof in proofs:
+        if proof["kind"] != "theorem":
+            continue
+        start, stop = cast("list[int]", proof["span"])
+        name = cast("str", proof["declaration"])
+        if not (0 <= start < stop <= len(source) and source[start:stop].startswith(f"public theorem {name}(".encode())):
+            raise ValueError(f"packet theorem span differs for {name}")
+        source[start:stop] = b" " * (stop - start)
+        erased.append(name)
+    if erased != [*first_slice.EXPECTED_LAWS, *first_slice.EXPECTED_SCENARIO_THEOREMS]:
+        raise ValueError("packet theorem erasure inventory differs")
+    return bytes(source), erased
+
+
 def _package_parsing_proof(core_report: JsonObject) -> str:
     """Join the separately parsed interface fragments to the complete source in Rocq."""
     packet_file = cast("JsonObject", core_report["packet_file"])
@@ -1482,7 +1502,9 @@ def _package_parsing_proof(core_report: JsonObject) -> str:
 
     def byte_term(raw: bytes) -> str:
         # Bound the depth of the list notation expanded by Rocq.
-        chunks = ("[" + "; ".join(map(str, raw[i:i + 128])) + "]" for i in range(0, len(raw), 128))
+        pieces = (raw[i:i + 128] for i in range(0, len(raw), 128))
+        chunks = (f"repeat 32 {len(piece)}" if not piece.strip(b" ") else "[" + "; ".join(map(str, piece)) + "]"
+                  for piece in pieces)
         return "List.concat [" + ";\n    ".join(chunks) + "]"
 
     terms = []
@@ -1508,6 +1530,7 @@ def _package_parsing_proof(core_report: JsonObject) -> str:
             raise ValueError(f"incomplete packet file declaration for {name}")
         terms.append(f"({start}%N, {stop}%N, {byte_term(bytes(raw))})")
     declarations = ";\n    ".join(terms)
+    erased, _ = _erase_packet_theorems(core_report)
     return f"""Definition packet_source : list nat := {byte_term(source)}.
 
 Definition declaration_at (source : list nat) (start stop : N) : GuardSyntax.source_fragment :=
@@ -1531,7 +1554,23 @@ Proof. apply PacketPackageSyntax.check_sound. exact binding_parses_packet_file. 
 
 Theorem binding_parses_outcome_definitions :
   PacketOutcomeSyntax.check outcome_definitions = true.
-Proof. vm_compute. reflexivity. Qed."""
+Proof. vm_compute. reflexivity. Qed.
+
+Definition theorem_free_source : list nat := {byte_term(erased)}.
+
+Definition retained_declaration (row : GuardSyntax.source_fragment) :=
+  let ts := GuardSyntax.tokens (map Ascii.ascii_of_nat (snd row)) [] in
+  negb (GuardSyntax.same_list String.eqb (firstn 2 ts) (PacketPackageSyntax.lex "public theorem"%string)).
+
+Definition retained_declarations := filter retained_declaration packet_declarations.
+
+Theorem binding_theorem_erasure_coverage :
+  List.length retained_declarations = 13 /\\
+  PacketPackageSyntax.covers true 0%N theorem_free_source retained_declarations.
+Proof.
+  split; [vm_compute; reflexivity |].
+  apply PacketPackageSyntax.scan_sound. vm_compute. reflexivity.
+Qed."""
 
 
 def _outcome_counterexample(core_report: JsonObject) -> str:
@@ -2301,13 +2340,84 @@ def _run_negative_controls(
     return results
 
 
-def _packet_erasure_units(clean: str, instrumented: str) -> list[tuple[str, bytes]]:
+def _shared_packet_units(clean: str, filename: str, neighbor: str) -> list[tuple[str, bytes]]:
     units = [("HoldFastPrelude.v", rocq_cache.prelude_source())]
-    for filename, elaboration in (("PacketOriginal.v", clean), ("PacketInstrumented.v", instrumented)):
+    for unit, elaboration in (("PacketOriginal.v", clean), (filename, neighbor)):
         shared = rocq_cache.with_shared_prelude(elaboration)
         if shared is None:
             raise ValueError("packet erasure comparison requires the exact generated HoldFast prelude")
-        units.append((filename, shared.encode("utf-8")))
+        units.append((unit, shared.encode("utf-8")))
+    return units
+
+
+def _verify_module_erasure(
+    root: Path, core: JsonObject, clean: CheckedElaboration, *, replay_rocq: bool,
+) -> JsonObject:
+    """Re-elaborate all surviving declarations and compare their terms under the shared prelude."""
+    source, removed = _erase_packet_theorems(core)
+    with parser.cached_build(root) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    decls = _decl_map(parsed)
+    original = _decl_map(json.loads(clean.syntax))
+    if list(decls.items()) != [(name, decl) for name, decl in original.items() if name not in removed]:
+        raise ValueError("packet theorem erasure changed a retained declaration")
+    checked = first_slice._elaborate_packet(source, parsed)
+    solver_ledger.check_kernel_profile(checked.gallina)
+    if solver_ledger.ledger(checked.gallina):
+        raise ValueError("packet theorem erasure introduced solver assumptions")
+
+    # Removing declarations renumbers Gallina exports. Match by ordered source
+    # name, including constructors, accessors, post-states and contract proofs.
+    def exports(gallina: str) -> dict[str, str]:
+        names = solver_ledger.math_exports(gallina)
+        table = {name.split("_", 2)[2]: name for name in names}
+        if len(table) != len(names):
+            raise ValueError("ambiguous packet declaration export")
+        return table
+
+    before = exports(clean.gallina)
+    after = exports(checked.gallina)
+    if ([name for name in before if name in removed] != removed
+            or [name for name in before if name not in removed] != list(after)
+            or not set(_ERASURE_EXPORTS) <= set(before.values())):
+        raise ValueError("packet theorem erasure changed the export inventory")
+    units = _shared_packet_units(clean.gallina, "PacketWithoutTheorems.v", checked.gallina)
+    # Contract witnesses are proofs. Audit both sets of obligations and
+    # compare every data, specification and executable definition by conversion.
+    contracts = [name for name in after if "_restores_" in name or "_ensures_" in name]
+    terms = [name for name in after if name not in contracts]
+    comparison = [
+        "Require PacketOriginal PacketWithoutTheorems.",
+        "Module Original := PacketOriginal.HoldFast_HoldFast_FirstSlice.",
+        "Module Erased := PacketWithoutTheorems.HoldFast_HoldFast_FirstSlice.",
+        *(f"Definition retained_{name} : @Original.{before[name]} = @Erased.{after[name]} := eq_refl."
+          for name in terms),
+    ]
+    units.append(("PacketModuleErasure.v", ("\n".join(comparison) + "\n").encode("utf-8")))
+    theorems = [f"retained_{name}" for name in terms]
+    witnesses = [f"{module}.{table[name]}" for module, table in (("Original", before), ("Erased", after))
+                 for name in contracts]
+    if replay_rocq:
+        axioms, _, _ = rocq_cache.verify_gallina_units(
+            units, audit_imports=("PacketModuleErasure",), theorem_refs=[*theorems, *witnesses],
+            module_name="PacketModuleErasure", prefix="holdfast-packet-module-erasure-",
+        )
+        if axioms:
+            raise ValueError(f"packet module erasure has unexpected axioms: {axioms}")
+    return {
+        "erased_theorems": removed,
+        "source_sha256": checked.source_sha256,
+        "syntax_sha256": sha256_bytes(checked.syntax),
+        "elaboration_sha256": sha256_bytes(checked.gallina.encode("utf-8")),
+        "unit_sha256": {name: sha256_bytes(data) for name, data in units},
+        "theorems": theorems,
+        "contract_witnesses": witnesses,
+        "rocq_verified": replay_rocq,
+    }
+
+
+def _packet_erasure_units(clean: str, instrumented: str) -> list[tuple[str, bytes]]:
+    units = _shared_packet_units(clean, "PacketInstrumented.v", instrumented)
     comparison = [
         "Require PacketOriginal PacketInstrumented.",
         "Module Original := PacketOriginal.HoldFast_HoldFast_FirstSlice.",
@@ -2410,6 +2520,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
     pure_neighbor = _verify_pure_inline_proof_neighbor(
         root, source_bytes, core_report, checked, lowered_c, replay_rocq=replay_rocq,
     )
+    module_erasure = _verify_module_erasure(root, core_report, checked, replay_rocq=replay_rocq)
     negative_controls = _run_negative_controls(
         root, source_bytes, parsed, checked, lowered_c, observations
     )
@@ -2445,6 +2556,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
         "open_refinement_claims": core_report["open_refinement_claims"],
         "core": core_report,
         "pure_inline_proof_neighbor": pure_neighbor,
+        "module_erasure": module_erasure,
         "negative_controls": negative_controls,
         "rocq": {**rocq_report, "binding_sha256": unit_sha256["PacketAuthoredBinding.v"], "unit_sha256": unit_sha256},
     }

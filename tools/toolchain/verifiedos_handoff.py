@@ -743,20 +743,29 @@ def _recorded_packet_source_core(producers: Mapping[str, Mapping[str, object]]) 
     return None
 
 
-def _check_packet_file(source: bytes, recorded: object) -> None:
+def _check_packet_file(source: bytes, recorded: object, erasure: object) -> None:
     """Independently recover the top-level spans of the pinned, unindented packet declarations."""
     if not isinstance(recorded, Mapping) or recorded.get("source_hex") != source.hex():
         raise ValueError("handoff Q25at packet file bytes differ from the pinned validator")
     starts = [match.start() for match in re.finditer(rb"(?m)^(?:public|private) ", source)]
     expected = []
+    erased = bytearray(source)
+    removed = []
     for start, end in pairwise([*starts, len(source)]):
         declaration = source[start:end].rstrip()
         match = re.search(rb" ([A-Za-z0-9_]+)(?:<region |$)", declaration.partition(b"\n")[0].partition(b"(")[0])
         if match is None:
             raise ValueError("handoff Q25at cannot identify packet file declaration")
-        expected.append({"name": match[1].decode("ascii"), "span": [start, start + len(declaration)]})
+        name = match[1].decode("ascii")
+        expected.append({"name": name, "span": [start, start + len(declaration)]})
+        if declaration.startswith(b"public theorem "):
+            erased[start:start + len(declaration)] = b" " * len(declaration)
+            removed.append(name)
     if len(expected) != 32 or canonical_bytes(recorded.get("declarations")) != canonical_bytes(expected):
         raise ValueError("handoff Q25at packet file declarations differ from the pinned validator")
+    if (not isinstance(erasure, Mapping) or len(removed) != 19 or erasure.get("erased_theorems") != removed
+            or erasure.get("source_sha256") != sha256_bytes(bytes(erased))):
+        raise ValueError("handoff Q25at module erasure differs from the pinned validator")
 
 
 def _check_packet_proof_subjects(root: Path, report: Mapping[str, object], source_closure: Mapping[str, str]) -> None:
@@ -777,7 +786,7 @@ def _check_packet_proof_subjects(root: Path, report: Mapping[str, object], sourc
     digest = sha256_bytes(source)
     if digest != source_closure.get(first_slice.EXAMPLE) or package.get("source_sha256") != digest:
         raise ValueError("handoff manifest Q25at packet source-core source digest differs from the pinned validator")
-    _check_packet_file(source, core.get("packet_file"))
+    _check_packet_file(source, core.get("packet_file"), report.get("module_erasure"))
     if (audit.get("package_theorems") != list(packet_source_core.PACKET_PACKAGE_THEOREMS)
             or audit.get("outcome_theorems") != list(packet_source_core.PACKET_OUTCOME_THEOREMS)):
         raise ValueError("handoff Q25at packet file or outcome theorem inventory differs")
@@ -1649,8 +1658,8 @@ def _verify_packet_source_core(
     _check_packet_proof_subjects(root, expected, source_closure)
     rocq = cast("dict[str, object]", expected["rocq"])
     rocq["rocq_verified"] = replay_rocq
-    neighbor = cast("dict[str, object]", expected["pure_inline_proof_neighbor"])
-    neighbor["rocq_verified"] = replay_rocq
+    for field in ("pure_inline_proof_neighbor", "module_erasure"):
+        cast("dict[str, object]", expected[field])["rocq_verified"] = replay_rocq
     if canonical_bytes(live_check["packet_source_core"]) != canonical_bytes(expected):
         raise ValueError("handoff manifest Q25at packet source-core coverage differs from replay")
 
