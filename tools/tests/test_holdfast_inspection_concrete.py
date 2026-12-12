@@ -12,7 +12,7 @@ from toolchain.schema import validate
 INDEPENDENT_CASES = True
 
 SOURCE = ("/// docs \U0001f600\r\nmodule Pieces;\r// line \U0001f600\n"
-          "public bool Ready(Nat input) => input >= 1_000 && true;  ").encode()
+          "public bool Ready(Nat input) => input >= 1_000 && true;  // end \U0001f600").encode()
 EXPECTED = [
     ("documentation-comment", "/// docs \U0001f600"), ("whitespace", "\r\n"),
     ("keyword", "module"), ("whitespace", " "), ("identifier", "Pieces"), ("punctuation", ";"),
@@ -22,7 +22,8 @@ EXPECTED = [
     ("identifier", "input"), ("punctuation", ")"), ("whitespace", " "), ("punctuation", "=>"),
     ("whitespace", " "), ("identifier", "input"), ("whitespace", " "), ("punctuation", ">="),
     ("whitespace", " "), ("decimal", "1_000"), ("whitespace", " "), ("punctuation", "&&"),
-    ("whitespace", " "), ("keyword", "true"), ("punctuation", ";"), ("whitespace", "  ")]
+    ("whitespace", " "), ("keyword", "true"), ("punctuation", ";"), ("whitespace", "  "),
+    ("line-comment", "// end \U0001f600")]
 
 
 def _request(snapshot: inspection.Snapshot, operation: str, **fields: object) -> dict[str, object]:
