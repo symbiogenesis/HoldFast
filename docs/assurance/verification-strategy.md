@@ -355,9 +355,25 @@ HoldFast adopts 2025–2026 results only where they improve proof reconstruction
 | Permissive CHERI/Sail Rocq libraries (`Katamaran`, `Diaframe`, `Cerisier`) | `katamaran-project/katamaran` (BSD-2-Clause) provides verified $\mu$Sail/Sail symbolic execution in Rocq; `iris/diaframe` (BSD-3-Clause) provides `rocq-diaframe` bi-abduction automation; `logsem/cerisier` (PLDI 2026, BSD-3-Clause excluding `extra/`) models mixed trusted, untrusted, and attested CHERI-TrEE code natively in Iris/Rocq without `RobustDimSum`'s step-indexing clash. | Acceleration candidates for `Q25am`, `Q25an`, `Q25ap`, and extension laws, subject to locked Rocq 9.3.0 compatibility, assumption audits, and exact pinned-Sail subject binding. |
 | Hardware observational correctness & permissive refinement (`CHERIoT-Ibex`, MIT `Kami`) | [CHERIoT-Ibex observational correctness](https://arxiv.org/abs/2502.04738) (Ploix, Melham, Armstrong et al., Feb 2025) pairs Sail-to-SystemVerilog reference flows with unbounded observational equivalence and liveness; MIT `mit-plv/kami` informs modular Rocq LTS refinement while LGPL-2.1 `mit-plv/koika` is excluded from vendoring. | Clean-room Apache-2.0 rule HDL semantics and Sail-generated bisimulation skeletons still require full-scope agreement and hardware refinement proofs before retiring Sail or imported RTL. |
 
-**Evaluated 2025–2026 results not incorporated:**
+##### External conjectures and proof evidence
 
-- **Unreviewed late-2026 AI-assisted complexity/math claims** (Oct 2026 ETH disproofs, Oct 2026 *The Unique Games Theorem*, Nov 2026 $\text{VP} \neq \text{VNP}$, Aaronson–Ambainis formalizations, Millennium claims): unreviewed preprints or non-compiler separations; operational bypass lesson is enforced in [the solver ledger](../../tools/toolchain/solver_ledger.py).
+HoldFast assumes none of the following results. The links identify the
+statements reported by their authors and the models they concern.
+
+| Question | Scope of the external result |
+| --- | --- |
+| [Exponential Time Hypothesis](https://github.com/openai/math/blob/main/preprints/The-Exponential-Time-Hypothesis-is-False-October-25-2026/build/main_full_version.tex) | The preprint gives a subexponential algorithm in the number of variables for fixed-width SAT, including 3-SAT. This running time need not be polynomial. |
+| [Unique Games Conjecture](https://github.com/openai/math/blob/main/preprints/The-Unique-Games-Theorem-September-23-2026/build/sections/00-introduction.tex) | The reduction maps satisfiable 3-SAT instances to almost satisfiable games and unsatisfiable instances to games of low value. The alphabet size can depend on the two fixed gap parameters. |
+| [VP versus VNP](https://github.com/openai/math/blob/main/preprints/VP-and-VNP-are-different-November-23-2026/README.md) | The separation concerns arithmetic circuits over fields. It does not settle the Boolean [P versus NP problem](https://www.claymath.org/millennium/p-vs-np/). |
+| [Aaronson–Ambainis conjecture](https://github.com/physical-superintelligence/aaronson-ambainis) | For a bounded nonconstant polynomial on the Boolean cube, the paper and Lean development give a lower bound on the largest coordinate influence in terms of variance and degree. |
+
+An external proof can motivate a search technique. A HoldFast obligation still
+requires a proof of its own statement under its own hypotheses, with
+[Rocq replay](../tooling/elaboration-prototype.md#commands-and-acceptance)
+and an empty [solver ledger](../../tools/toolchain/solver_ledger.py).
+
+##### Algorithms outside the current implementation
+
 - **Sub-sorting directed shortest paths** (Duan, Mao, Mao, Shu, Yin, STOC 2025, $O(m \log^{2/3} n)$): targets huge sparse graphs; HoldFast's bounded CFGs/proof graphs ($n \le 256$) and difference-logic cycle checks are faster with BFS/Bellman-Ford.
 - **Time-in-square-root-space simulation** (Ryan Williams, STOC 2025, $O(\sqrt{t \log t})$ via Cook–Mertz tree eval): algebraic overhead mismatches static-memory CHERI execution.
 - **Linear-time planar 4-coloring / near-linear Vizing edge coloring** (Inoue et al., FOCS 2026; STOC 2025): does not replace non-planar interference-graph register allocation in CHERI-CompCert.
