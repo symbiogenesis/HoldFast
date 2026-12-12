@@ -36,6 +36,7 @@ _SYNC_CORE_PROOFS = (
     "transferred_loan_caller_close",
     "transferred_loan_caller_write",
     "transferred_view_caller_read",
+    "transferred_view_caller_sequence",
     "exclusive_loan_blocks_owner_read",
     "write_frame_and_invalidation",
     "value_substitution_preserves_phase_and_typing",
@@ -100,8 +101,9 @@ Theorem local_and_dutyless_handles_refused :
     (CReadView (VReturnedView 1 1)) = None.
 Proof. split; reflexivity. Qed.
 Theorem sibling_still_blocks_write : forall n,
-  eval_cmd sig st returned (CSeq (CCloseLoan 1) (CWrite 1 (VNat n))) = None.
-Proof. reflexivity. Qed.
+  eval_cmd sig st returned (CSeq (CCloseLoan 1) (CWrite 1 (VNat n))) = None /\
+  eval_cmd sig st returned (CSeq (CReadView (VReturnedView 1 1)) (CSeq (CCloseLoan 1) (CWrite 1 (VNat n)))) = None.
+Proof. intro n. split; reflexivity. Qed.
 Theorem last_close_restores_write : forall n,
   eval_cmd sig st returned (CSeq (CCloseLoan 1) (CSeq (CCloseLoan 2) (CWrite 1 (VNat n)))) =
     Some (VUnit, ExitNormal, [(1, n); (2, 86)], restored, eff_write 1).
@@ -559,9 +561,67 @@ def _packet_validator_sync_core_exits() -> None:
     report = qualify_packet_core()
     ensure(
         report["rocq_verified"] is True
-        and report["rocq_units"] == ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, 7)), "packet_core_erasure"],
-        f"expected SyncCore, six validator model units, and their erasure comparison, got {report}",
+        and report["rocq_units"] == [
+            "sync_core", *(f"sync_core_prog_{i}" for i in range(1, 7)),
+            "packet_span_layout", "packet_authored_core", "packet_caller", "packet_core_erasure",
+        ],
+        f"expected six exit models, the authored caller proof and erasure comparison, got {report}",
     )
+
+
+def _authored_packet_caller_controls() -> None:
+    fixture = r"""From Stdlib Require Import Lists.List.
+Require Import sync_core packet_authored_core packet_caller.
+Import ListNotations SyncCore PacketAuthoredCore PacketCaller.
+Definition empty := disjoint_packet_case 8 4 [86; 0; 90; 1].
+Definition partial := disjoint_packet_case 9 6 [86; 2; 107; 1; 120; 75].
+Definition bad := disjoint_packet_case 9 6 [86; 2; 106; 1; 120; 75].
+Definition run inp := eval_steps inp init_exec_state canonical_runtime_steps.
+Definition before := Nat.add 200.
+Definition sig := mkSigma [].
+Definition write := CWrite 1 (VNat 42).
+Definition next inp :=
+  let '(_, _, d) := resources (classifier_exit inp) in
+  eval_cmd sig [(1, 0)] d write.
+Theorem empty_still_borrows :
+  es_exited (run empty) = Some (ExitAccepted 0) /\
+  read_returned_view (run empty) empty before 0 = None /\
+  next empty = None /\
+  next bad = Some (VUnit, ExitNormal, [(1, 42)], restored, eff_write 1).
+Proof. vm_compute. repeat split. Qed.
+Theorem partial_read_and_close :
+  let state := run partial in
+  let st := [(1, destination_byte_after_execution state partial before 5); (2, 75); (3, 1)] in
+  let '(handle, _, d) := resources (classifier_exit partial) in
+  let read := CReadView handle in
+  read_returned_view state partial before 1 = Some 75 /\
+  read_returned_view state partial before 2 = None /\
+  eval_cmd sig st d read = Some (VNat 75, ExitNormal, st, d, eff_read 1) /\
+  eval_cmd sig st d (CSeq read write) = None /\
+  eval_cmd sig st d (CSeq read (CSeq (CCloseLoan 2) write)) =
+    Some (VUnit, ExitNormal, [(1, 42); (2, 75); (3, 1)], restored, mkEffects [1] [1] []).
+Proof. vm_compute. repeat split. Qed.
+Theorem wrong_handle_refused :
+  ~ read_payload (run partial) partial before (VReturnedView 2 2) returned 2 1.
+Proof.
+  intros [_ Hread]. destruct (Hread sig [] 42) as [H _]. vm_compute in H. discriminate.
+Qed.
+"""
+    filenames = ("sync_core.v", "packet_span_layout.v", "packet_authored_core.v", "packet_caller.v")
+    units = [(name, (TOOLS / "rocq" / name).read_bytes()) for name in filenames]
+    units.append(("caller_controls.v", fixture.encode("utf-8")))
+    reported_axioms, _, _ = rocq_cache.verify_gallina_units(
+        units,
+        audit_imports=("caller_controls",),
+        theorem_refs=[
+            "caller_controls.empty_still_borrows", "caller_controls.partial_read_and_close",
+            "caller_controls.wrong_handle_refused",
+        ],
+        module_name="AuditPacketCallerControls",
+        audit_filename="AuditPacketCallerControls.v",
+        prefix="holdfast-packet-caller-",
+    )
+    ensure(not reported_axioms, f"packet caller controls introduced axioms: {reported_axioms}")
 
 
 def _packet_core_erasure_effect_refusal() -> None:
@@ -627,6 +687,7 @@ def cases() -> list[Case]:
         Case("returned-loan last sibling close restores write", _rocq_returned_loan_sibling_continuation, lane="toolchain"),
         Case("compiled SyncCore Gallina replay in Rocq and rocqchk", _emitted_programs_rocq_replay, lane="toolchain"),
         Case("packet-validator-sync-core-exits-and-negatives", _packet_validator_sync_core_exits, lane="toolchain"),
+        Case("authored packet caller read, bounds and close controls", _authored_packet_caller_controls, lane="toolchain"),
         Case("returned shared duty transfer and refusal neighbors", _returned_view_controls, lane="toolchain"),
         Case("packet model exit observation refusals", _packet_validator_sync_core_observation_refusals, lane="toolchain"),
         Case("packet core erasure refuses an extra runtime read", _packet_core_erasure_effect_refusal, lane="toolchain"),

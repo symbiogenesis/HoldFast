@@ -1198,6 +1198,49 @@ Proof.
     unfold view. cbn [eval_cmd returned_view_parent]. rewrite Hgone. reflexivity.
 Qed.
 
+Lemma eval_after_read sig st d read p old body :
+  eval_cmd sig st d read = Some (VNat old, ExitNormal, st, d, eff_read p) ->
+  eval_cmd sig st d (CSeq read body) =
+    match eval_cmd sig st d body with
+    | None => None
+    | Some (v, ex, st', d', eff) => Some (v, ex, st', d', eff_union (eff_read p) eff)
+    end.
+Proof. intro Hread. cbn [eval_cmd]. now rewrite Hread. Qed.
+
+(* A read through the returned handle does not consume its restoration duty.
+   The caller must close that handle and every sibling before the write. *)
+Theorem transferred_view_caller_sequence : forall lid input p returned sig st old next,
+  transfer_shared_loan lid input = Some (p, returned) ->
+  lookup_init (d_init returned) p = Some Init -> store_get p st = Some old ->
+  let read := CReadView (VReturnedView lid p) in
+  let write := CWrite p (VNat next) in
+  eval_cmd sig st returned read = Some (VNat old, ExitNormal, st, returned, eff_read p) /\
+  eval_cmd sig st returned (CSeq read write) = None /\
+  exists caller,
+    close_loan_in_delta lid returned = Some caller /\
+    eval_cmd sig st caller read = None /\
+    let resume := CSeq read (CSeq (CCloseLoan lid) write) in
+    eval_cmd sig st returned resume =
+      if has_active_loan_for p (d_loans caller) then None
+      else Some (VUnit, ExitNormal, store_set p next st,
+        mkDelta (set_init p Init (d_init caller)) (d_owners caller)
+          (d_loans caller) (d_duties caller), eff_union (eff_read p) (eff_write p)).
+Proof.
+  intros lid input p returned sig st old next Htransfer Hinit Hbyte read write.
+  destruct (transferred_view_caller_read lid input p returned sig st old Htransfer Hinit Hbyte)
+    as [_ [Hread [_ [after [Hafter Hstale]]]]].
+  destruct (transferred_loan_caller_write lid input p returned sig st next Htransfer)
+    as [caller [Hlive [Hclose [Hsibling [Hlast _]]]]].
+  cbn [eval_cmd] in Hclose. rewrite Hafter in Hclose. inversion Hclose; subst after.
+  split; [exact Hread |]. fold read in Hread. fold write in Hlive, Hsibling, Hlast.
+  split; [rewrite (eval_after_read _ _ _ _ _ _ _ Hread), Hlive; reflexivity |].
+  exists caller. split; [exact Hafter |]. split; [exact Hstale |].
+  intro resume. unfold resume. rewrite (eval_after_read _ _ _ _ _ _ _ Hread).
+  destruct (has_active_loan_for p (d_loans caller)).
+  - rewrite (Hsibling eq_refl). reflexivity.
+  - rewrite (Hlast eq_refl). reflexivity.
+Qed.
+
 Lemma eval_erased_sequence : forall sig st d first rest,
   eval_cmd sig st d (erased_sequence first rest) = eval_cmd sig st d (CSeq first rest).
 Proof.

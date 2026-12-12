@@ -223,6 +223,45 @@ def _sanitize_gallina_identifier(raw: str) -> str:
     return cleaned
 
 
+def _packet_caller_proof(
+    programs: Mapping[str, tuple[str, str]], outcomes: Mapping[str, str], annotated: str,
+) -> str:
+    """Join each generated exit's result and permissions to the authored caller law."""
+    imports = []
+    branches = []
+    for name, (unit, module) in programs.items():
+        if name == annotated:
+            continue
+        imports.append(unit)
+        path = f"{unit}.{module}"
+        branches.append(
+            f"  | PacketExitModel.{outcomes[name]} => PacketCaller.project "
+            f"{path}.prog_sig {path}.prog_st0 {path}.prog_d0 {path}.prog_cmd"
+        )
+    return "\n".join([
+        f"Require Import packet_authored_core packet_caller {' '.join(imports)}.",
+        "Import PacketAuthoredCore.",
+        "Definition modeled_resources (exit : AuthoredExit) :=",
+        "  match PacketCaller.outcome exit with",
+        *branches,
+        "  end.",
+        "Theorem packet_model_resources : forall exit,",
+        "  modeled_resources exit = Some (PacketCaller.resources exit).",
+        "Proof. intros []; reflexivity. Qed.",
+        "Theorem packet_generated_caller : forall m inp before,",
+        "  erase_proof_steps (core_steps m) = canonical_runtime_steps ->",
+        "  match modeled_resources (classifier_exit inp) with",
+        "  | Some result => PacketCaller.caller_actions (eval_authored_core m inp) inp before result",
+        "  | None => False",
+        "  end.",
+        "Proof.",
+        "  intros m inp before canonical. rewrite packet_model_resources.",
+        "  exact (proj2 (proj2 (PacketCaller.authored_caller_restoration m inp before canonical))).",
+        "Qed.",
+        "",
+    ])
+
+
 class CoreSoundnessChecker:
     """Validates synchronous core judgments and compiles accepted programs to Rocq Gallina."""
 
@@ -741,6 +780,7 @@ class CoreSoundnessChecker:
         program_units: dict[str, tuple[str, str]] = {}
         theorem_refs = [] if packet_outcomes is None else [
             "SyncCore.transferred_loan_caller_write", "SyncCore.transferred_view_caller_read",
+            "SyncCore.transferred_view_caller_sequence",
         ]
 
         for idx, verdict in enumerate(accepted_verdicts, start=1):
@@ -778,6 +818,16 @@ class CoreSoundnessChecker:
                 "  SyncCore.eval_cmd sig st d Original.prog_cmd = SyncCore.eval_cmd sig st d Annotated.prog_cmd.\n"
                 "Proof. intros. apply SyncCore.phase_separation_proof_erasure. reflexivity. Qed.\n"
             )
+            if packet_outcomes is not None:
+                for stem in ("packet_span_layout", "packet_authored_core", "packet_caller"):
+                    filename = f"{stem}.v"
+                    units.append((filename, (rocq_dir / filename).read_bytes()))
+                    unit_names.append(stem)
+                comparison += _packet_caller_proof(program_units, packet_outcomes, packet_erasure_pair[1])
+                theorem_refs.extend((
+                    "PacketCaller.authored_caller_restoration", "packet_core_erasure.packet_model_resources",
+                    "packet_core_erasure.packet_generated_caller",
+                ))
             units.append(("packet_core_erasure.v", comparison.encode("utf-8")))
             unit_names.append("packet_core_erasure")
             theorem_refs.extend(("SyncCore.proof_only_prefix_erasure", "packet_core_erasure.packet_runtime_equal"))
