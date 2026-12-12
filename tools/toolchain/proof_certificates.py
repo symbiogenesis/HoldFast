@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bounded engines build axiom-free Gallina for independent Rocq 9.3.0 replay.
 
-- VersionedEGraph uses trail-backed branch versions and shortest Refl/Symm/Trans/Congr proofs.
+- VersionedEGraph tracks branch versions and reconstructs shortest paths by edge count.
 - NatDifferenceLogicProver handles Peano comparisons, guarded offsets and unreachable branches.
 - FixedWidthIntOrderProver proves order and contradictions for signed and unsigned words
   (u8 through i64 and usize).
@@ -439,7 +439,7 @@ class VersionedEGraph:
             return None
         visited_pairs.add(pair_key)
         try:
-            # BFS over the proof forest yields a minimal proof skeleton.
+            # BFS counts edges. A congruence edge may require several subproofs.
             queue = deque([lid])
             prev: dict[int, tuple[int, _ProofEdge] | None] = {lid: None}
             steps_budget = MAX_EXPLAIN_STEPS
