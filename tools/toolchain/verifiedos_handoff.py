@@ -1180,7 +1180,8 @@ def _run_producer_live_check(
             if not isinstance(audit, dict) or audit.get("replayed") is not replay_rocq:
                 return False
             if replay_rocq:
-                return audit.get("zero_axioms") is True and audit.get("reported_axioms") == []
+                reported = audit.get("reported_axioms")
+                return audit.get("zero_axioms") is True and isinstance(reported, list) and not reported
             return audit.get("zero_axioms", False) is None and audit.get("reported_axioms", False) is None
 
         accepted = bool(
