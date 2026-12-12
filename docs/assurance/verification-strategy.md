@@ -398,9 +398,24 @@ and an empty [solver ledger](../../tools/toolchain/solver_ledger.py).
 
 ##### Algorithms outside the current implementation
 
-- **Sub-sorting directed shortest paths** (Duan, Mao, Mao, Shu, Yin, STOC 2025, $O(m \log^{2/3} n)$): targets huge sparse graphs; HoldFast's bounded CFGs/proof graphs ($n \le 256$) and difference-logic cycle checks are faster with BFS/Bellman-Ford.
-- **Time-in-square-root-space simulation** (Ryan Williams, STOC 2025, $O(\sqrt{t \log t})$ via Cook–Mertz tree eval): algebraic overhead mismatches static-memory CHERI execution.
-- **Linear-time planar 4-coloring / near-linear Vizing edge coloring** (Inoue et al., FOCS 2026; STOC 2025): does not replace non-planar interference-graph register allocation in CHERI-CompCert.
+- [Duan et al.](https://arxiv.org/abs/2504.17033) compute single-source
+  distances on directed graphs with nonnegative real weights in
+  $O(m \log^{2/3} n)$ time for $m$ edges and $n$ vertices. HoldFast's
+  [difference logic](../../tools/toolchain/proof_certificates.py#NatDifferenceLogicProver)
+  uses signed offsets and must reconstruct a proof along a path or cycle.
+  A limit on search steps gives no general bound on the graph's vertex count.
+- [Williams](https://arxiv.org/abs/2502.17779) simulates a deterministic
+  multitape Turing machine running in time $t(n) \ge n$ using
+  $O(\sqrt{t \log t})$ space. A compiled program needs its own
+  [storage and timing evidence](#performance-is-an-artifact-claim).
+- For planar vertex four-coloring, Inoue et al. give an
+  [$O(n \log n)$ algorithm](https://arxiv.org/abs/2603.24880) at FOCS 2026
+  and a [linear-time algorithm](https://arxiv.org/abs/2610.39753) in a
+  subsequent preprint. [Assadi et al.](https://arxiv.org/abs/2410.05240)
+  give a randomized near-linear-time algorithm for coloring the edges of
+  a simple graph of maximum degree $\Delta$ with $\Delta + 1$ colors.
+  Register allocation colors vertices of a potentially nonplanar
+  interference graph under a fixed register budget.
 
 ### What a Golden Binary Can Mean
 
