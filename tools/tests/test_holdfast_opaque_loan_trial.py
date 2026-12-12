@@ -42,6 +42,7 @@ def _pure_comparisons_and_disclosure() -> None:
     ensure(b7["bits_after_local_tagging"] == 7, f"unexpected 7-ring post-erasure bits: {b7}")
 
     phys = cast("dict[str, object]", disclosure["physical_descriptor"])
+    ensure(phys["layout_source"] == "assumed-model" and phys["measured_in_trial"] is False, str(phys))
     ensure(phys["descriptor_bytes"] == 40 and phys["descriptor_bits"] == 320, f"unexpected descriptor size: {phys}")
     ensure(phys["q25fk_native_descriptor_bytes"] == 104 and phys["q25fk_native_tag_offset"] == 96, f"unexpected ABI: {phys}")
 
@@ -164,6 +165,9 @@ def _package_and_rocq_replay() -> None:
     report = opaque_loan_trial.qualify_opaque_loan_trial(ROOT, replay_rocq=True)
     ensure(report["schema"] == 1 and report["trial"] == "Q25fg", f"unexpected header: {report}")
     ensure(report["production_admission"] is False, "production_admission must remain False")
+    scope = cast("dict[str, object]", report["evidence_scope"])
+    ensure(scope["routes_derived_from_packages"] is False, "fixture routes claimed package derivation")
+    ensure(scope["scenarios"] == "explicit-route-fixtures", str(scope))
 
     deps = cast("list[str]", report["open_dependencies"])
     ensure(any("Q25aq" in item for item in deps), f"expected Q25aq open dependency: {deps}")

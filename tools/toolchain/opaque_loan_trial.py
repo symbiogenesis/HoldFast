@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Q25fg separate-package opaque loan interface trial and Rocq replay driver.
 
-Exercises source-derived loan-route summaries, public-contract-only caller
-verification across locked HoldFast packages (`loan-views`, `loan-forward`,
-`loan-client`), minimum cleanup-tag binding via `loan_disclosure`, and
-side-by-side comparison of independent-origin vs joint route summaries.
+Checks borrow origins and client exports in locked HoldFast packages
+(`loan-views`, `loan-forward`, `loan-client`). Separate finite fixtures
+exercise cleanup tags and compare per-outcome origin and joint summaries.
 
 Contract owners:
 - [Opaque loan interfaces](../../docs/language/loan-analysis.md#opaque-loan-interfaces)
@@ -494,8 +493,7 @@ def _verify_separate_packages(root: Path, *, replay_rocq: bool) -> dict[str, obj
             )
             source_evidence = _extract_source_loans(outputs, closure, compiled)
 
-            # Verify opaque client reuse when `loan-views` undergoes a private body refactor
-            # that preserves the public contract signatures and return-origin structure.
+            # Recheck the same client source against a refactored provider.
             alt_ws = ws / "alt"
             alt_ws.mkdir()
             _write_trial_package(
@@ -595,7 +593,7 @@ def _verify_separate_packages(root: Path, *, replay_rocq: bool) -> dict[str, obj
 
 
 def _evaluate_disclosure_and_abi() -> dict[str, object]:
-    """Bind source-derived finite close topologies to `loan_disclosure` cleanup tags and descriptor layout."""
+    """Solve fixture topologies and illustrate their tag costs with an assumed layout."""
     swapped_handles = ("v0", "v1")
     swapped_routes = {"r_01": (("v0", "v1"),), "r_10": (("v1", "v0"),)}
     swapped_disc = loan_disclosure.synthesize(swapped_handles, swapped_routes)
@@ -613,9 +611,8 @@ def _evaluate_disclosure_and_abi() -> dict[str, object]:
 
     swapped_bits = (len(swapped_disc.schedules) - 1).bit_length()
     ring_bits = (len(ring_disc.schedules) - 1).bit_length()
-    # Fixed-ABI runtime descriptor layout (two 16-byte capability handles + 1-byte outcome + 1-byte cleanup tag + 6B pad = 40B,
-    # or 104B matching Q25fk native AArch64 3-ring counter descriptor).
-    fixed_abi_descriptor_bytes = 40
+    # Assume two 16-byte slots, two single-byte fields and six padding bytes.
+    fixed_abi_descriptor_bytes = 2 * 16 + 2 + 6
     return {
         "swapped_pair": {
             "handles": list(swapped_handles),
@@ -642,6 +639,8 @@ def _evaluate_disclosure_and_abi() -> dict[str, object]:
         },
         "forwarding_batch_7_rings": batch_7,
         "physical_descriptor": {
+            "layout_source": "assumed-model",
+            "measured_in_trial": False,
             "descriptor_bytes": fixed_abi_descriptor_bytes,
             "descriptor_bits": fixed_abi_descriptor_bytes * 8,
             "handle_slots": 2,
@@ -651,6 +650,7 @@ def _evaluate_disclosure_and_abi() -> dict[str, object]:
             "active_cleanup_tag_bits_swapped": swapped_bits,
             "active_cleanup_tag_bits_7_rings_joint": batch_7["joint_tag_bits"],
             "active_cleanup_tag_bits_7_rings_after_local_erasure": batch_7["bits_after_local_tagging"],
+            "q25fk_source": "prior-linux-arm64-three-ring-counter-fixture",
             "q25fk_native_descriptor_bytes": 104,
             "q25fk_native_tag_offset": 96,
         },
@@ -950,8 +950,17 @@ def qualify_opaque_loan_trial(root: Path, *, replay_rocq: bool = True) -> dict[s
         "schema": 1,
         "trial": "Q25fg",
         "production_admission": False,
-        "decision": "joint-route-summary-required-for-opaque-loan-interfaces",
+        "decision": "compare-independent-origins-and-joint-routes-on-finite-fixtures",
+        "evidence_scope": {
+            "package_trial": "locked-source-borrow-origins-and-client-exports",
+            "scenarios": "explicit-route-fixtures",
+            "disclosure_and_abi": "explicit-cleanup-fixtures-and-assumed-layout",
+            "routes_derived_from_packages": False,
+            "summary_bytes": "compact-json",
+            "check_ns": "single-sample-query-time-including-composition-for-forwarding",
+        },
         "open_dependencies": [
+            "Q25fg: derive and replay the route summaries from the checked package sources",
             "Q25aq: target-ABI purecap linking and capability-bound proof correspondence",
         ],
         "package_trial": package_evidence,
@@ -963,11 +972,12 @@ def qualify_opaque_loan_trial(root: Path, *, replay_rocq: bool = True) -> dict[s
                 "coincident_aliased_actuals: marginal origin sets over-approximate swapped routes as aliased (bound 2 vs tight 1)",
                 "private_branch_joint_bound_violation: adding a correlated multi-handle branch preserves all possible/required origin booleans while breaching the joint per-backing budget",
             ],
+            "within_assumed_tag_field": [
+                "seven rings need seven bits after local tagging and three with joint tagging, both within the assumed byte",
+            ],
             "where_fixed_abi_insufficient": [
                 "hidden route-dependent cleanup order without a represented public cleanup-tag bit",
-                "post-erasure local tagging in multi-ring forwarding batches forces 2^n outcomes (7 bits) instead of pre-erasure joint tagging n+1 (3 bits)",
                 "unbounded dynamic view inventories exceeding the fixed descriptor handle-slot count",
-                "target-ABI purecap capability linking and machine provenance remain open under Q25aq",
             ],
         },
         "total_seconds": total_ns / 1e9,
