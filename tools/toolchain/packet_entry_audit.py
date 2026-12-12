@@ -104,6 +104,7 @@ class AdversarialCase:
     fault_kind: str
     theorem_ref: str
     description: str
+    fault: packet_protected.GuardFault | None = None
 
 
 ADVERSARIAL_CASES: Final[tuple[AdversarialCase, ...]] = (
@@ -130,6 +131,7 @@ ADVERSARIAL_CASES: Final[tuple[AdversarialCase, ...]] = (
         fault_kind="tag = 0",
         theorem_ref="guard_refuses_untagged_or_sealed",
         description="Untagged arena capability c10 refused at tag guard before RAW",
+        fault=packet_protected.GuardFault(10, tag=0),
     ),
     AdversarialCase(
         name="sealed_packet",
@@ -138,6 +140,7 @@ ADVERSARIAL_CASES: Final[tuple[AdversarialCase, ...]] = (
         fault_kind="sealed <> 0",
         theorem_ref="guard_refuses_untagged_or_sealed",
         description="Sealed-sentry packet descriptor capability c13 refused at sealed guard before RAW",
+        fault=packet_protected.GuardFault(13, sealed=1),
     ),
     AdversarialCase(
         name="shifted_cursor",
@@ -146,6 +149,7 @@ ADVERSARIAL_CASES: Final[tuple[AdversarialCase, ...]] = (
         fault_kind="addr <> base",
         theorem_ref="guard_refuses_shifted_or_misaligned",
         description="Cursor-shifted packet descriptor c13 (addr = base + 1) refused before RAW",
+        fault=packet_protected.GuardFault(13, cursor_delta=1),
     ),
     AdversarialCase(
         name="misaligned_base",
@@ -154,6 +158,7 @@ ADVERSARIAL_CASES: Final[tuple[AdversarialCase, ...]] = (
         fault_kind="base mod 8 <> 0",
         theorem_ref="guard_refuses_shifted_or_misaligned",
         description="4-byte-aligned (non-8-byte-aligned) packet descriptor c13 refused before RAW",
+        fault=packet_protected.GuardFault(13, base_delta=4),
     ),
     AdversarialCase(
         name="truncated_packet",
@@ -162,6 +167,7 @@ ADVERSARIAL_CASES: Final[tuple[AdversarialCase, ...]] = (
         fault_kind="len <> 40",
         theorem_ref="guard_refuses_truncated_packet_or_result",
         description="Truncated 32-byte packet descriptor c13 refused before RAW",
+        fault=packet_protected.TRUNCATED_PACKET,
     ),
     AdversarialCase(
         name="truncated_result",
@@ -170,6 +176,7 @@ ADVERSARIAL_CASES: Final[tuple[AdversarialCase, ...]] = (
         fault_kind="len <> 56",
         theorem_ref="guard_refuses_truncated_packet_or_result",
         description="Truncated 48-byte result object c11 refused before RAW",
+        fault=packet_protected.GuardFault(11, length=48),
     ),
     AdversarialCase(
         name="writable_packet_perm",
@@ -178,6 +185,7 @@ ADVERSARIAL_CASES: Final[tuple[AdversarialCase, ...]] = (
         fault_kind="perm <> LOAD",
         theorem_ref="guard_refuses_writable_packet_descriptor",
         description="Writable packet descriptor c13 (LOAD|STORE) refused before RAW",
+        fault=packet_protected.GuardFault(13, permission=packet_protected.LOAD | packet_protected.STORE),
     ),
     AdversarialCase(
         name="overlapping_arg_objects",
@@ -186,6 +194,7 @@ ADVERSARIAL_CASES: Final[tuple[AdversarialCase, ...]] = (
         fault_kind="base_{i+1} < base_i + size_i",
         theorem_ref="guard_refuses_overlapping_arguments",
         description="Overlapping destination and packet descriptor bounds refused before RAW",
+        fault=packet_protected.GuardFault(13, base_delta=-8),
     ),
 )
 
@@ -604,7 +613,10 @@ def verify_refusal_trace(
     records: list[str],
     symbols: dict[str, tuple[str, int]],
 ) -> dict[str, object]:
-    """Verify a malformed-capability Sail trace exits via REFUSE (a0=1) before reaching RAW."""
+    """Check scalar effects up to the specified failure, then the exact refusal and return."""
+    case = _CASE_BY_NAME.get(case_name)
+    if case is None or case.fault is None or case.expect_raw:
+        raise ValueError(f"{case_name}: expected a malformed-capability case")
     guard = symbols[packet_protected.GUARD][1]
     refused = symbols[packet_protected.REFUSE][1]
     raw = symbols[packet_protected.RAW][1]
@@ -619,7 +631,7 @@ def verify_refusal_trace(
     previous_pc = previous_word = None
     guard_steps: list[tuple[int, int, tuple[str, ...]]] = []
     guard_cursor = 0
-    guard_memory_events = 0
+    guard_steps_executed = 0
     refusal_result: tuple[int, int] | None = None
     frame: int | None = None
 
@@ -647,10 +659,9 @@ def verify_refusal_trace(
             if tag2 != 1:
                 raise ValueError(f"{case_name}: caller stack capability is missing")
             frame = cap2 & packet_entry.CURSOR_MASK
-            guard_steps = [
-                step for step in packet_protected._guard_steps(symbols, frame, truncated=False)
-                if step[0] < refused
-            ]
+            if frame % 8 or frame + packet_protected.FRAME > packet_entry.CURSOR_MASK + 1:
+                raise ValueError(f"{case_name}: caller frame leaves the aligned address range")
+            guard_steps = list(packet_protected._guard_steps(symbols, frame, fault=case.fault))
             guard_cursor = 0
 
         if pc == resume:
@@ -659,21 +670,15 @@ def verify_refusal_trace(
             refusal_result = registers.get(10)
 
         if in_guard:
-            for effect in effects:
-                if effect.startswith(("R ", "W ")):
-                    guard_memory_events += 1
-                    raise ValueError(f"{case_name}: guard touched memory on refusal path")
+            if any(effect.startswith(("R ", "W ")) for effect in effects):
+                raise ValueError(f"{case_name}: guard touched memory on refusal path")
+            if guard_cursor >= len(guard_steps) or guard_steps[guard_cursor][:2] != (pc, word):
+                raise ValueError(f"{case_name}: unexpected guard or refusal instruction at {pc:#x}")
+            if tuple(effects) != guard_steps[guard_cursor][2]:
+                raise ValueError(f"{case_name}: unexpected scalar effects at {pc:#x}")
+            guard_cursor += 1
             if boundary == [guard]:
-                if guard_cursor >= len(guard_steps) or guard_steps[guard_cursor][:2] != (pc, word):
-                    raise ValueError(f"{case_name}: unexpected guard instruction at {pc:#x}")
-                guard_cursor += 1
-            elif boundary == [guard, refused]:
-                expected_refuse = (
-                    (refused, dialect.encode("addiw", [10, 0, packet_protected.REFUSAL], refused)),
-                    (refused + 4, dialect.encode("cjalr", [0, 1, 0], refused + 4)),
-                )
-                if (pc, word) not in expected_refuse:
-                    raise ValueError(f"{case_name}: unexpected refusal instruction at {pc:#x}")
+                guard_steps_executed += 1
 
         sentry_used = registers.get(1)
         previous_pc, previous_word = pc, word
@@ -686,6 +691,8 @@ def verify_refusal_trace(
 
     if boundary != [guard, refused, resume]:
         raise ValueError(f"{case_name}: expected boundary [guard, refused, resume], got {boundary!r}")
+    if guard_cursor != len(guard_steps):
+        raise ValueError(f"{case_name}: incomplete refusal path")
     if refusal_result != (0, packet_protected.REFUSAL):
         raise ValueError(f"{case_name}: expected return code {packet_protected.REFUSAL} in a0, got {refusal_result!r}")
     return {
@@ -693,8 +700,8 @@ def verify_refusal_trace(
         "refusal_pc": refused,
         "resume_pc": resume,
         "raw_reached": False,
-        "guard_steps_executed": guard_cursor,
-        "guard_memory_events": guard_memory_events,
+        "guard_steps_executed": guard_steps_executed,
+        "guard_memory_events": 0,
         "return_code": packet_protected.REFUSAL,
         "frame_address": frame,
     }

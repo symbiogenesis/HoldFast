@@ -55,6 +55,22 @@ class BoundReport:
     scope: dict[str, object]
 
 
+@dataclass(frozen=True, slots=True)
+class GuardFault:
+    """Expected changes to a single argument's observed capability fields."""
+
+    register: int
+    tag: int = 1
+    sealed: int = 0
+    base_delta: int = 0
+    cursor_delta: int = 0
+    length: int | None = None
+    permission: int | None = None
+
+
+TRUNCATED_PACKET = GuardFault(13, length=TRUNCATED)
+
+
 def _execution_scope(elf_digests: Mapping[str, str], *, validation: str) -> dict[str, object]:
     return {
         "endpoint": REPORT_SCOPE,
@@ -129,7 +145,7 @@ def assembly(case: str) -> str:
 
 
 def _guard_steps(
-    symbols: dict[str, tuple[str, int]], frame: int, *, truncated: bool = False,
+    symbols: dict[str, tuple[str, int]], frame: int, *, fault: GuardFault | None = None,
 ) -> Iterator[tuple[int, int, tuple[str, ...]]]:
     """Expected instruction words and scalar effects for the retained caller layout."""
     guard, bound_check, refused, raw = (symbols[name][1] for name in (GUARD, PACKET_BOUND_CHECK, REFUSE, RAW))
@@ -143,41 +159,53 @@ def _guard_steps(
         pc += 4
         return expected
 
-    for index, (name, reg, offset, size, permission) in enumerate(ARGUMENTS):
-        base = frame + offset
-        packet = name == "packet_descriptor"
-        length = TRUNCATED if packet and truncated else size
-        steps = [
-            ("cgettag", [t0, reg], 1),
-            ("beq", [t0, 0, refused], None),
-            ("cgetsealed", [t0, reg], 0),
-            ("bne", [t0, 0, refused], None),
-            ("cgetbase", [t1, reg], base),
-            ("cgetaddr", [t0, reg], base),
-            ("bne", [t0, t1, refused], None),
-            ("andi", [t0, t1, 7], 0),
-            ("bne", [t0, 0, refused], None),
-            ("cgetlen", [t0, reg], length),
-            ("addiw", [t2, 0, size], size),
-        ]
-        for mnemonic, operands, value in steps:
-            yield step(mnemonic, operands, value)
-        if packet and pc != bound_check:
+    previous_end = None
+    for name, reg, offset, size, permission in ARGUMENTS:
+        fields = fault if fault is not None and fault.register == reg else GuardFault(reg)
+        base = frame + offset + fields.base_delta
+        cursor = base + fields.cursor_delta
+        length = size if fields.length is None else fields.length
+        mask = permission if fields.permission is None else fields.permission
+        yield step("cgettag", [t0, reg], fields.tag)
+        yield step("beq", [t0, 0, refused])
+        if not fields.tag:
+            break
+        yield step("cgetsealed", [t0, reg], fields.sealed)
+        yield step("bne", [t0, 0, refused])
+        if fields.sealed:
+            break
+        yield step("cgetbase", [t1, reg], base)
+        yield step("cgetaddr", [t0, reg], cursor)
+        yield step("bne", [t0, t1, refused])
+        if cursor != base:
+            break
+        yield step("andi", [t0, t1, 7], base & 7)
+        yield step("bne", [t0, 0, refused])
+        if base & 7:
+            break
+        yield step("cgetlen", [t0, reg], length)
+        yield step("addiw", [t2, 0, size], size)
+        if name == "packet_descriptor" and pc != bound_check:
             raise ValueError(f"packet guard bound check expected at {pc:#x}, got {bound_check:#x}")
         yield step("bne", [t0, t2, refused])
-        if packet and truncated:
-            pc = refused
+        if length != size:
             break
-        yield step("cgetperm", [t0, reg], permission)
+        yield step("cgetperm", [t0, reg], mask)
         yield step("addiw", [t2, 0, permission], permission)
         yield step("bne", [t0, t2, refused])
-        if index:
+        if mask != permission:
+            break
+        if previous_end is not None:
             yield step("bltu", [t1, t3, refused])
-        yield step("addi", [t3, t1, size], base + size)
+            if base < previous_end:
+                break
+        previous_end = base + size
+        yield step("addi", [t3, t1, size], previous_end)
     else:
         yield step("cjal", [0, raw])
-    if pc != refused:
-        raise ValueError(f"packet guard end {pc:#x} disagrees with refusal label {refused:#x}")
+        if pc != refused:
+            raise ValueError(f"packet guard end {pc:#x} disagrees with refusal label {refused:#x}")
+    pc = refused
     yield step("addiw", [a0, 0, REFUSAL], REFUSAL)
     yield step("cjalr", [0, 1, 0])
 
@@ -246,7 +274,7 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
             frame = cap & packet_entry.CURSOR_MASK
             if frame % 8 or frame + PACKET_OFFSET + packet_entry.SPAN_OBJECT_BYTES > packet_entry.CURSOR_MASK + 1:
                 raise ValueError("packet protected caller frame leaves the aligned address range")
-            guard_steps = (step for step in _guard_steps(symbols, frame, truncated=truncated)
+            guard_steps = (step for step in _guard_steps(symbols, frame, fault=TRUNCATED_PACKET if truncated else None)
                            if truncated or step[0] < refused)
             result_start = frame + RESULT_OFFSET
             for _, reg, offset, _, _ in ARGUMENTS:
