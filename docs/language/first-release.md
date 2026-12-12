@@ -844,7 +844,20 @@ functions, the bounded parser decodes 15 requirements on permissions, extents
 and disjointness. It also recognizes the ten ordered guarantees of the
 validator. In the span model, the validator's entry premises and successful
 framing and length checks establish the requirements of both helper calls.
-Whole-file parser correspondence and general erasure remain open.
+The [file checker](../../tools/rocq/packet_package_syntax.v) consumes the
+complete module and 32 declarations. It checks the exact source spans of the
+five interface declarations against the fragments above. It recognizes the
+ordered tokens of four auxiliary declarations and 19 theorem statements and
+proofs. The [outcome reader](../../tools/rocq/packet_outcome_syntax.v) checks
+the remaining four definitions, including their binders and calls. The parsed
+checksum, bounds and comparison operands determine the modeled specification.
+For every modeled input the projected result agrees with that specification
+and the classifier. With the entry permissions, the generated binding also
+checks the elaborated checksum, result projection, classification and validity.
+Reducing only the specification's payload limit to three preserves file
+coverage but disagrees with the unchanged validator on a four-byte payload.
+This recognizer is specific to the declared packet forms. Independent
+reconstruction of typing and erasure for the whole file remains open.
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with
 `pkt[4 + i]` and the accumulator return. The report records the authored

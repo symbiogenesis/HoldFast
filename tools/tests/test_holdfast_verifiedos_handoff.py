@@ -102,6 +102,9 @@ EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
     "tools/rocq/packet_span_layout.v",
     "tools/rocq/packet_entry_exclusion.v",
     "tools/rocq/packet_authored_core.v",
+    "tools/rocq/packet_package_syntax.v",
+    "tools/rocq/packet_outcome_syntax.v",
+    "tools/rocq/packet_caller.v",
     "tools/rocq/copy_service_laws.v",
     "tools/rocq/runtime_primitives.v",
     "tools/rocq/runtime_ownership.v",
@@ -955,9 +958,12 @@ def _packet_core_coverage_binding() -> None:
                 _expect_refusal(partial(verify, omitted), f"Q25as live_check {field}")
 
             manifest["replay_rocq"] = True
-            units = ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, 7)), "packet_core_erasure"]
+            units = ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, 7)),
+                     "packet_span_layout", "packet_authored_core", "packet_caller", "packet_core_erasure"]
             replayed = {**baseline, "rocq_verified": True, "rocq_units": units}
             ensure(verify(replayed)["status"] == "matched", "packet core replay coverage was refused")
+            _expect_refusal(lambda: verify({**replayed, "rocq_units": [u for u in units if u != "packet_caller"]}),
+                            "Q25as live_check rocq_units")
             _expect_refusal(lambda: verify({**replayed, "rocq_units": units[:-1]}), "Q25as live_check rocq_units")
             _expect_refusal(lambda: verify({**replayed, "rocq_units": [*units[:-1], "sync_core_prog_6"]}),
                             "Q25as live_check rocq_units")
@@ -1254,6 +1260,7 @@ def _frontend_coverage_binding() -> None:
         proof_units = (
             "packet_span_layout.v", "packet_source_correspondence.v",
             "packet_authored_core.v", "packet_elaborated_execution.v",
+            "packet_package_syntax.v", "packet_outcome_syntax.v", "sync_core.v", "packet_caller.v",
         )
         examples = ("examples/first_slice.hf", "examples/copy_service.hf", "examples/word_count.hf")
         sources = (frontend, source_core, *examples)
@@ -1273,6 +1280,15 @@ def _frontend_coverage_binding() -> None:
         }
         example_sources = {path: file_sha256(root / path) for path in examples}
         validator = (root / examples[0]).read_bytes()
+        package_theorems = list(packet_source_core.PACKET_PACKAGE_THEOREMS)
+        outcome_theorems = list(packet_source_core.PACKET_OUTCOME_THEOREMS)
+        declarations = []
+        for raw in validator.split(b"\n\n")[1:]:
+            declaration = raw.rstrip()
+            name = declaration.split(b"\n")[0].split(b"(")[0].split(b"<region ")[0].split()[-1]
+            start = validator.index(declaration)
+            declarations.append({"name": name.decode("ascii"), "span": [start, start + len(declaration)]})
+        packet_file = {"source_hex": validator.hex(), "declarations": declarations}
         destination_writes = []
         for statement in (
             b"dst.Fill(0, 8, 0x00);", b"dst[0] = magic;", b"dst[1] = rawLen;",
@@ -1373,6 +1389,7 @@ def _frontend_coverage_binding() -> None:
                 "helper_call_statements": helper_calls,
                 "validator_body": validator_body,
                 "declaration_headers": declaration_headers,
+                "packet_file": packet_file,
                 "contract_blocks": contract_blocks,
                 "scrub_calls": [{"span": [7, 8], "target": "dst", "offset": 0, "length": 8, "fill": 0}],
                 "copy_program": {
@@ -1430,6 +1447,8 @@ def _frontend_coverage_binding() -> None:
                     "validator_body_syntax_theorems": validator_body_theorems,
                     "declaration_syntax_theorems": declaration_theorems,
                     "contract_syntax_theorems": contract_theorems,
+                    "package_theorems": package_theorems,
+                    "outcome_theorems": outcome_theorems,
                     **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
                 },
             }
@@ -1513,10 +1532,20 @@ def _frontend_coverage_binding() -> None:
                 "validator_body_syntax_theorems": validator_body_theorems,
                 "declaration_syntax_theorems": declaration_theorems,
                 "contract_syntax_theorems": contract_theorems,
+                "package_theorems": package_theorems,
+                "outcome_theorems": outcome_theorems,
             }, str(audit))
             copy_contract = contract_blocks["CopyPacketToDst"]
             start, end = cast("list[int]", copy_contract["span"])
             for stale, refusal in (
+                ({**bound, "core": {**core, "packet_file": {**packet_file, "source_hex": validator[:-1].hex()}}},
+                 "packet file bytes differ from the pinned validator"),
+                ({**bound, "core": {**core, "packet_file": {**packet_file, "declarations": declarations[:-1]}}},
+                 "packet file declarations differ from the pinned validator"),
+                ({**bound, "rocq": {**audit, "package_theorems": package_theorems[:-1]}},
+                 "packet file or outcome theorem inventory differs"),
+                ({**bound, "rocq": {**audit, "outcome_theorems": []}},
+                 "packet file or outcome theorem inventory differs"),
                 ({**bound, "core": {**core, "contract_blocks": {**contract_blocks, "CopyPacketToDst": {
                     "span": [start + 1, end], "contract_hex": validator[start + 1:end].hex(),
                 }}}}, "packet contract blocks differ from the pinned validator"),

@@ -1828,6 +1828,13 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+The handoff binds ten Rocq inputs for the packet composition. Its verifier
+recovers all 32 declaration names and spans from the committed source and
+checks the complete file bytes, outcome and package theorem inventories,
+and the caller-restoration replay units. Removing a declaration or caller
+proof, truncating the file or substituting a theorem inventory refuses.
+[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+
 The producer and offline verifier reconstruct the three contract intervals
 from the declaration headers and bodies. Both check the bytes against the
 committed validator and require the parsing and helper-requirement theorems.
@@ -3791,6 +3798,18 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The [file checker](../../tools/rocq/packet_package_syntax.v) proves consumption
+of the module, 32 declarations and gaps. Four auxiliary declarations and
+19 theorem statements and proofs have fixed token forms. The binding joins
+the five interface declarations to their checked fragments and interprets
+the [four outcome definitions](../../tools/rocq/packet_outcome_syntax.v).
+On a payload of four zero bytes with checksum `0x5E`, reducing only the
+specification's limit to three produces `LengthOutOfBounds` while the
+unchanged validator accepts four bytes. The replay also checks the elaborated
+outcome equality under the entry permissions. Whole-file typing and erasure
+correspondence remain open.
+[File and mutation controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 The bounded Rocq reader decodes the validator's three entry requirements
 and the twelve requirements on its checksum and copy helpers. It recognizes
@@ -6848,6 +6867,15 @@ package bundles require a producer within this Gallina profile.
 <a id="q25as-prove-the-synchronous-core-interpretation-and-composition-laws"></a>
 
 ## Q25as · Prove the synchronous core interpretation and composition laws
+
+The [caller proof](../../tools/rocq/packet_caller.v) specializes the
+synchronous-core laws to the five modeled exits. Refusals permit immediate
+reuse. Success blocks owner writes while the returned view is live. For
+each in-bounds payload byte the proof checks the caller's read, close and
+next write and the refusal of a stale read. The generated binding applies
+the law to the extracted model. Its byte projection still needs the concrete
+machine interpretation.
+[Core controls](../../tools/tests/test_holdfast_core_soundness.py)
 
 In the synchronous core, the caller reads through the actual returned loan
 and parent. Rocq checks the value and read effect and shows that the read

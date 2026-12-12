@@ -16,6 +16,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Final, cast
 
@@ -61,6 +62,8 @@ _PACKET_ENTRY_PROOFS: Final = (
 _PACKET_COMPOSITION_PROOFS: Final = (
     first_slice.PACKET_LAYOUT, first_slice.PACKET_SOURCE_PROOF.source,
     "tools/rocq/packet_authored_core.v", "tools/rocq/packet_elaborated_execution.v",
+    "tools/rocq/packet_package_syntax.v", "tools/rocq/packet_outcome_syntax.v",
+    "tools/rocq/sync_core.v", "tools/rocq/packet_caller.v",
 )
 _FRONTEND_EQUIVALENCE_PAIRS: Final = ("width_boundaries_and_range", "first_slice_contextual_literals")
 _FRONTEND_PARTIAL_WORD_OPERATORS: Final = ("%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-")
@@ -740,6 +743,22 @@ def _recorded_packet_source_core(producers: Mapping[str, Mapping[str, object]]) 
     return None
 
 
+def _check_packet_file(source: bytes, recorded: object) -> None:
+    """Independently recover the top-level spans of the pinned, unindented packet declarations."""
+    if not isinstance(recorded, Mapping) or recorded.get("source_hex") != source.hex():
+        raise ValueError("handoff Q25at packet file bytes differ from the pinned validator")
+    starts = [match.start() for match in re.finditer(rb"(?m)^(?:public|private) ", source)]
+    expected = []
+    for start, end in pairwise([*starts, len(source)]):
+        declaration = source[start:end].rstrip()
+        match = re.search(rb" ([A-Za-z0-9_]+)(?:<region |$)", declaration.partition(b"\n")[0].partition(b"(")[0])
+        if match is None:
+            raise ValueError("handoff Q25at cannot identify packet file declaration")
+        expected.append({"name": match[1].decode("ascii"), "span": [start, start + len(declaration)]})
+    if len(expected) != 32 or canonical_bytes(recorded.get("declarations")) != canonical_bytes(expected):
+        raise ValueError("handoff Q25at packet file declarations differ from the pinned validator")
+
+
 def _check_packet_proof_subjects(root: Path, report: Mapping[str, object], source_closure: Mapping[str, str]) -> None:
     core = cast("Mapping[str, object]", report["core"])
     package = cast("Mapping[str, object]", core["source_package"])
@@ -758,6 +777,10 @@ def _check_packet_proof_subjects(root: Path, report: Mapping[str, object], sourc
     digest = sha256_bytes(source)
     if digest != source_closure.get(first_slice.EXAMPLE) or package.get("source_sha256") != digest:
         raise ValueError("handoff manifest Q25at packet source-core source digest differs from the pinned validator")
+    _check_packet_file(source, core.get("packet_file"))
+    if (audit.get("package_theorems") != list(packet_source_core.PACKET_PACKAGE_THEOREMS)
+            or audit.get("outcome_theorems") != list(packet_source_core.PACKET_OUTCOME_THEOREMS)):
+        raise ValueError("handoff Q25at packet file or outcome theorem inventory differs")
     headers = cast("dict[str, dict[str, object]]", core["declaration_headers"])
     bodies = {
         **cast("dict[str, dict[str, object]]", core["helper_bodies"]),
@@ -1587,7 +1610,7 @@ def _verify_packet_core_coverage(live_check: Mapping[str, object], *, replay_roc
     if replay_rocq:
         count = len(cast("list[str]", expected["positive_cases"]))
         expected["rocq_units"] = ["sync_core", *(f"sync_core_prog_{i}" for i in range(1, count + 1)),
-                                  "packet_core_erasure"]
+                                  "packet_span_layout", "packet_authored_core", "packet_caller", "packet_core_erasure"]
     for field in ("positive_cases", "packet_outcomes", "negative_controls", "proof_erasure_verified", "rocq_units"):
         if type(live_check.get(field)) is not type(expected[field]) or live_check[field] != expected[field]:
             raise ValueError(f"handoff manifest Q25as live_check {field} differs from packet core coverage")

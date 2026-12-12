@@ -287,6 +287,13 @@ following source bytes against the projected operations.
 | Complete validator body, including the guard inputs, braces and whitespace between its 21 fragments | `validator_body`, `guard_input_bindings` | `validator_body_syntax_theorems` |
 | Error union, returned record and the validator and two helper signatures through their declared effects | `declaration_headers` | `declaration_syntax_theorems` |
 | The validator and both helper contracts, from the end of each signature to the start of its body | `contract_blocks` | `contract_syntax_theorems` |
+| Complete file, ordered declaration spans and comparison with the four outcome definitions | `packet_file` | `package_theorems`, `outcome_theorems` |
+
+The [file checker](rocq/packet_package_syntax.v) accounts for the module,
+32 declarations and all intervening bytes. The [outcome reader](rocq/packet_outcome_syntax.v)
+interprets the four definitions and checks the validator's last guarantee.
+Changing the specification's payload limit to three leaves the validator
+intact. Replay shows the two disagree on a valid four-byte payload.
 
 The offline verifier reconstructs the source records and proof-unit identities.
 `core.runtime_projection_sha256` identifies the executable syntax of four
@@ -363,6 +370,9 @@ Rocq binding digest from the pinned validator. It returns the matched audit as
 the producer replay mode.
 For Q25as, the replayed `packet_core_erasure` unit compares the two
 returned-view commands across all initial synchronous-core states.
+The [packet caller](rocq/packet_caller.v) connects the five modeled exits to
+destination reuse. On success a live view blocks the write until close.
+The source-core binding applies this law to the extracted validator.
 For Q25bb it reconstructs the committed copy-service source and ring-law
 digests, elaborated Gallina and generated live-ID binding, both theorem
 inventories, empty assumption inventories and recorded replay mode. The

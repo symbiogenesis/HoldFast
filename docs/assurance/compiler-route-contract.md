@@ -99,6 +99,10 @@ read of its parent. Immediately after close, the same read refuses even if a
 different shared loan on that parent remains active. The model scopes this
 check to the current loan state. Deployed bounds and permissions require the
 concrete machine interpretation.
+The [packet caller law](../../tools/rocq/packet_caller.v) projects each
+in-bounds payload byte to a synchronous-core slot. It checks immediate reuse
+on refusal, write refusal while the success view is live, and owner reuse
+after close. A zero-length view has no in-bounds payload byte.
 The packet core replay also proves that its original and proof-instrumented
 returned-view commands agree for every initial signature, store and duty state,
 including their result, exit and ordered effects.
@@ -109,8 +113,8 @@ length and checksum decisions, destination scrub and successful copy. The
 framing proof uses the abstract represented spans and relates successful framing
 to disjoint backing bytes. The byte proofs check the scrub on protocol refusal
 and the copied header and payload, zero padding and untouched suffix on success.
-The handoff checks the SHA-256 digest of each of the six Rocq sources used
-in the composed packet proof. Four come from the committed tree. The generated
+The handoff checks the SHA-256 digest of each of the ten Rocq sources used
+in the composed packet proof. Eight come from the committed tree. The generated
 validator must match the package's elaborated Gallina, and the generated binding
 must match the reconstructed binding. Attaching the compiler-backed receipt
 also checks the validator digest against the retained first-slice qualification.
@@ -137,6 +141,11 @@ the signature and the start of the body. The proof decodes the 15 entry
 requirements across the three callables and recognizes the ten validator
 guarantees in order. A second theorem uses the validator's entry requirements
 and the framing and length checks to establish the two helpers' requirements.
+The [file proof](../../tools/rocq/packet_package_syntax.v) reconstructs every
+declaration and gap from the same source. The [outcome proof](../../tools/rocq/packet_outcome_syntax.v)
+compares the parsed specification and the projected result on all five exits.
+The binding replays the equality on the elaborated types and exhibits a
+counterexample when only the specification's payload limit changes.
 The handoff reconstructs the body and statement spans, bytes, theorem inventories
 and comparison units and checks the recorded replay status. Q25ap records the
 [abstract entry bridge](../../tools/rocq/packet_entry_bridge.v) proof units,

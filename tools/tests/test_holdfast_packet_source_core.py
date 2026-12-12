@@ -385,6 +385,14 @@ def _qualify_packet_source_core_case() -> None:
            "Rocq must audit the ordered packet types, entry point and helper signatures")
     ensure(rocq["contract_syntax_theorems"] == ["binding_parses_packet_contracts", "binding_guards_supply_helper_requirements"],
            "Rocq must audit the authored contracts and guard-derived helper premises")
+    ensure(rocq["package_theorems"] == [
+        "binding_parses_packet_file", "binding_packet_file_coverage", "binding_parses_outcome_definitions",
+        "binding_packet_outcome_equality", "binding_elaborated_outcome", "binding_caller_restoration",
+        "binding_reduced_limit_counterexample",
+    ], "packet file audit must connect the exact source, classifier, caller and changed-specification control")
+    ensure(rocq["outcome_theorems"] == [
+        "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",
+    ], "outcome audit must cover both agreement and refusal")
     ensure(
         rocq.get("core_theorems") == list(packet_source_core.PACKET_AUTHORED_CORE_THEOREMS),
         f"unexpected core theorem list: {rocq.get('core_theorems')!r}",
@@ -405,7 +413,8 @@ def _qualify_packet_source_core_case() -> None:
     core = cast("dict[str, object]", report["core"])
     package = cast("dict[str, str]", core["source_package"])
     proof_units = ("packet_span_layout.v", "packet_authored_core.v", "packet_source_correspondence.v",
-                   "packet_elaborated_execution.v")
+                   "packet_elaborated_execution.v", "packet_package_syntax.v", "packet_outcome_syntax.v",
+                   "sync_core.v", "packet_caller.v")
     expected_units = {
         "FirstSlice.v": package["elaboration_sha256"],
         **{name: sha256_bytes((TOOLS / "rocq" / name).read_bytes()) for name in proof_units},
@@ -1037,6 +1046,66 @@ def _contract_source_replay() -> None:
             packet_source_core._contract_parsing_proof({**core, "contract_blocks": {entry: blocks[entry]}})
 
 
+def _packet_file_source_replay() -> None:
+    source = parser.read_source(ROOT / packet_source_core.EXAMPLE_RELPATH)
+    core = packet_source_core.extract_authored_packet_core(ROOT)
+    packet_file = cast("dict[str, object]", core["packet_file"])
+    rows = cast("list[dict[str, object]]", packet_file["declarations"])
+    with parser.cached_build(ROOT) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    declarations = cast("list[dict[str, object]]", cast("dict[str, object]", parsed["ast"])["declarations"])
+    expected = [{"name": cast("dict[str, object]", decl["name"])["text"], "span": decl["span"]} for decl in declarations]
+    ensure(len(expected) == 32 and packet_file == {"source_hex": source.hex(), "declarations": expected},
+           "all file bytes and every parsed declaration interval must reach the proof")
+    with raises(ValueError, msg="omitting a theorem declaration must refuse"):
+        packet_source_core._package_parsing_proof({**core, "packet_file": {**packet_file, "declarations": rows[:-1]}})
+    with raises(ValueError, msg="detaching the checksum body from its contract must refuse"):
+        bodies = cast("dict[str, dict[str, object]]", core["helper_bodies"])
+        body = bodies["ComputePacketChecksum"]
+        start, stop = cast("list[int]", body["span"])
+        packet_source_core._package_parsing_proof({**core, "helper_bodies": {
+            **bodies, "ComputePacketChecksum": {**body, "span": [start + 1, stop + 1]},
+        }})
+
+    proofs = [
+        "From Stdlib Require Import Lists.List NArith.NArith.",
+        "Require Import packet_authored_core packet_package_syntax packet_outcome_syntax.",
+        "Import ListNotations PacketAuthoredCore.",
+        packet_source_core._package_parsing_proof(core),
+        "Definition checks_file source := PacketPackageSyntax.check source (declarations_from source).",
+        "Definition checks_outcomes source := PacketOutcomeSyntax.check (firstn 4 (skipn 18 (declarations_from source))).",
+        "Goal checks_file (packet_source ++ [32; 10]) = true. Proof. vm_compute. reflexivity. Qed.",
+        "Goal checks_file (packet_source ++ [59]) = false. Proof. vm_compute. reflexivity. Qed.",
+        "Goal PacketPackageSyntax.check packet_source (tl packet_declarations) = false.",
+        "Proof. vm_compute. reflexivity. Qed.",
+    ]
+    for anchor, replacement, check in (
+        (b"module HoldFast.FirstSlice", b"X", "checks_file"),
+        (b"public union ValidationError\n", b";", "checks_file"),
+        (b"0x1000, 8).Write(0, 0x56", b"7", "checks_file"),
+        (b"assert s.Length == 8\n", b"!", "checks_file"),
+        (b"dst.Fill(0, 8, 0x00", b"1", "checks_file"),
+        (b"0x5A ^ rawLen in", b"X", "checks_outcomes"),
+        (b"usize.From(pkt[1]) > 4", b"3", "checks_outcomes"),
+        (b"SpecPacketOutcome(in dst, in pkt) is Ok(_", b"n", "checks_outcomes"),
+        (b"Err(reason) => Err(reason", b"s", "checks_outcomes"),
+    ):
+        ensure(source.count(anchor) == 1 and anchor[-1:] != replacement, f"ambiguous packet control {anchor!r}")
+        offset = source.index(anchor) + len(anchor) - 1
+        proofs.append(f"Goal {check} (firstn (N.to_nat {offset}%N) packet_source ++ "
+                      f"{replacement[0]} :: skipn (N.to_nat {offset + 1}%N) packet_source) = false.\n"
+                      "Proof. vm_compute. reflexivity. Qed.")
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(directory, [
+            (name, (TOOLS / "rocq" / name).read_bytes()) for name in (
+                "packet_span_layout.v", "packet_authored_core.v", "packet_package_syntax.v", "packet_outcome_syntax.v",
+            )
+        ])
+        result = rocq_cache.compile_cached_unit(directory, "PacketFile.v", "\n".join(proofs).encode())
+        ensure(result.returncode == 0, f"packet file syntax and refusal controls failed: {result.stderr[-1500:]}")
+
+
 def _elaborated_execution_refusals() -> None:
     unit = "packet_elaborated_execution.v"
     proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
@@ -1088,6 +1157,8 @@ def cases() -> list[Case]:
              _declaration_source_replay, lane="toolchain"),
         Case("Q25at packet contracts, helper premises, bound references and operator adjacency",
              _contract_source_replay, lane="toolchain"),
+        Case("Q25at packet file consumption, declaration coverage and outcome resolution",
+             _packet_file_source_replay, lane="toolchain"),
         Case("Q25at elaborated execution refuses changed view owner, copy source and error result",
              _elaborated_execution_refusals, lane="toolchain"),
     ]
