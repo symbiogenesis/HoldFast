@@ -115,6 +115,13 @@ can serve them. Thus all `n + 1` chosen edges must have distinct labels.
 
 ## Inferring an interface from explicit routes
 
+The decision problem takes a finite inventory and a nonempty list of
+acyclic routes and asks whether two scripts cover the list. The number of
+routes and handles can grow with the input. Two permutations certify a
+positive answer in polynomial time. Check that each lists every handle
+once and that each route's edges all point forward in at least one of the
+two permutations.
+
 Call an inclusion-minimal set of routes with a cyclic union an *obstruction*.
 Use routes as vertices and obstructions as hyperedges. A class admits a
 cleanup order exactly when it contains no whole hyperedge. The minimum
@@ -125,25 +132,35 @@ one route supplying each edge suffices. One route per edge of an `h`-cycle
 attains the bound for every `h ≥ 2`.
 [Constructive obstruction bound](../../tools/rocq/loan_disclosure_obstruction.v#bounded_cleanup_obstruction)
 
-Conversely, take any finite hypergraph whose edges have at least two distinct
-vertices. Allocate a separate ring of handles for each edge and give one arc
-of the ring to each incident vertex's route. A selected set of routes admits
+Conversely, take a finite hypergraph with at least one vertex and at least
+two distinct vertices per edge. Give each vertex its own named route,
+including an empty route for each isolated vertex. Allocate a separate ring
+of handles for each edge and give one arc of the ring to each incident
+vertex's route. A selected set of routes admits
 a common order exactly when it omits at least one vertex of every hyperedge.
 Cut each ring at an omitted arc to construct the order. On an individual
 route, all child–parent pairs are disjoint. This construction uses one handle
 and one arc per incidence. Redundant hyperedges disappear when taking minimal
-obstructions. Applying the construction to a 3-uniform, 4-regular instance
-shows that deciding whether one bit suffices is NP-hard even when **every
-pair of routes shares an order** and each route contributes just four disjoint
-dependencies. Two permutations certify a positive answer in polynomial time.
+obstructions.
+
+In the NP-complete monotone not-all-equal 3-SAT problem of Darmann and
+Döcker, each clause contains three distinct variables and each variable
+occurs four times. Take the variables as vertices and the clauses as
+hyperedges. A two-coloring with no monochromatic edge is exactly a
+satisfying truth assignment. Thus deciding whether one bit suffices is
+NP-hard even when **every pair of routes shares an order** and each route
+contributes just four disjoint dependencies. A pair cannot complete a
+three-arc ring.
 [Ring realization](../../tools/rocq/loan_disclosure_cycles.v#pooled_schedule_iff_no_whole_edge) ·
 [Matching property](../../tools/rocq/loan_disclosure_cycles.v#single_route_arcs_form_matching) ·
-[Restricted hypergraph hardness, Darmann and Döcker](https://arxiv.org/abs/1908.04198)
+[Darmann and Döcker, Theorem 1](https://arxiv.org/abs/1908.04198)
 
 **Threshold in dependencies per route.** With at most one edge per route,
 any order and its reverse cover all routes. For exactly two disjoint edges,
-reduce from Betweenness. Each input triple `(a,b,c)` asks for `b` between
-`a` and `c` in one common order. Allocate fresh handles `p,q` per triple.
+reduce from Betweenness. Each triple `(a,b,c)` of distinct elements asks
+for `b` between `a` and `c` in one common order. We can assume at least one
+triple since adding a triple on three fresh elements preserves satisfiability.
+Allocate fresh handles `p,q` per triple.
 For each of the two comparisons `(u,v) = (a,b), (b,c)`, introduce these
 two routes.
 
@@ -161,7 +178,12 @@ The reduction adds two handles and four matching routes per triple. Together
 with certificate checking this proves NP-completeness. This reduction and
 the pairwise-compatible construction impose different restrictions.
 [Reduction equivalence](../../tools/rocq/loan_disclosure_betweenness.v#two_order_matching_reduction) ·
+[Distinct endpoints](../../tools/rocq/loan_disclosure_betweenness.v#gadget_has_two_disjoint_edges) ·
 [Betweenness, Opatrný](https://doi.org/10.1137/0208008)
+
+Rocq checks the rank equivalences and matching properties. The complexity
+conclusions also use the cited hardness theorems and the polynomial size
+and verification arguments above.
 
 ## Artifact and evidence
 
