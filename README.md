@@ -9,8 +9,11 @@ return with `ensures`. A block that opens a named invariant must restore it
 on exit.
 
 The first systems release is in development. The VerifiedOS packet validator
-has source-level proofs. Three properties still need proof on the deployed
-executable. Descriptors must be valid before the first metadata read. The
+has source-level proofs. The bounded file checker accounts for every declaration
+and compares the parsed outcome specification with all five modeled exits.
+Whole-file typing and erasure still need a correspondence proof.
+Three properties still need proof on the deployed executable.
+Descriptors must be valid before the first metadata read. The
 result and destination bytes must match the contract on every exit. On
 success, the returned view must grant read-only access to exactly the payload.
 An independent copy-service package must then qualify its own executable.
