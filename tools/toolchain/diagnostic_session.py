@@ -12,7 +12,7 @@ import re
 import subprocess
 import tempfile
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -242,18 +242,15 @@ def _node_text(source: bytes, span: tuple[int, int]) -> str:
     return ""
 
 
-def _walk_nodes(node: object) -> list[Node]:
-    collected: list[Node] = []
+def _walk_nodes(node: object) -> Iterator[Node]:
     stack: list[object] = [node]
     while stack:
         cur = stack.pop()
         if isinstance(cur, dict):
-            typed = cast("Node", cur)
-            collected.append(typed)
-            stack.extend(value for value in typed.values() if isinstance(value, (dict, list)))
+            yield cast("Node", cur)
+            stack.extend(cur.values())
         elif isinstance(cur, list):
-            stack.extend(item for item in cur if isinstance(item, (dict, list)))
-    return collected
+            stack.extend(cur)
 
 
 def _find_hole_spans(parsed: object) -> list[tuple[int, int]]:
@@ -267,15 +264,18 @@ def _find_hole_spans(parsed: object) -> list[tuple[int, int]]:
     return spans
 
 
-def _find_smallest_span(parsed: object, offset: int) -> tuple[int, int]:
-    best: tuple[int, int] | None = None
+def _find_smallest_span(parsed: object, offset: int, *, preferred: set[str] | None = None) -> tuple[int, int]:
+    best = (offset, offset)
+    best_rank: tuple[bool, int] | None = None
     for node in _walk_nodes(parsed):
         if "kind" not in node:
             continue
         start, end = _span_tuple(node)
-        if start <= offset <= end and end > start and (best is None or (end - start) < (best[1] - best[0])):
-            best = (start, end)
-    return best if best is not None else (offset, offset)
+        if start <= offset <= end and end > start:
+            rank = (preferred is not None and node["kind"] not in preferred, end - start)
+            if best_rank is None or rank < best_rank:
+                best, best_rank = (start, end), rank
+    return best
 
 
 def _find_operation_span(parsed: object, offset: int, message: str = "") -> tuple[int, int]:
@@ -285,14 +285,7 @@ def _find_operation_span(parsed: object, offset: int, message: str = "") -> tupl
         if "'?'" in message
         else {"call", "propagate", "assignment", "index", "return"}
     )
-    best: tuple[int, int] | None = None
-    for node in _walk_nodes(parsed):
-        if node.get("kind") not in preferred:
-            continue
-        start, end = _span_tuple(node)
-        if start <= offset <= end and end > start and (best is None or (end - start) < (best[1] - best[0])):
-            best = (start, end)
-    return best if best is not None else _find_smallest_span(parsed, offset)
+    return _find_smallest_span(parsed, offset, preferred=preferred)
 
 
 def _unwrap_ast_root(parsed: object) -> Node | None:
@@ -452,10 +445,6 @@ def is_loan_or_resource_error(error: HoldFastError) -> bool:
     return any(keyword in lowered for keyword in _LOAN_CONFLICT_KEYWORDS)
 
 
-def _is_loan_or_resource_error(error: HoldFastError) -> bool:
-    return is_loan_or_resource_error(error)
-
-
 def _collect_view_and_guard_spans(
     callable_node: Node,
     source: bytes,
@@ -539,9 +528,8 @@ def _analyze_loan_diagnostic(
     source: bytes,
     error: HoldFastError,
     callable_node: Node | None,
+    primary_span: tuple[int, int],
 ) -> tuple[tuple[tuple[int, int], ...], tuple[str, ...]]:
-    offset = _line_col_to_offset(source, error.line, error.column)
-    primary_span = _find_operation_span(parsed, offset, error.message)
     conflict_spans: list[tuple[int, int]] = []
     if primary_span != (0, 0):
         conflict_spans.append(primary_span)
@@ -625,7 +613,8 @@ def extract_loan_conflict(
             parsed = parser.parse_source(built, source, surface=True)
     offset = _line_col_to_offset(source, error.line, error.column)
     callable_node = _find_enclosing_callable(parsed, offset)
-    spans, obligations = _analyze_loan_diagnostic(parsed, source, error, callable_node)
+    primary_span = _find_operation_span(parsed, offset, error.message)
+    spans, obligations = _analyze_loan_diagnostic(parsed, source, error, callable_node, primary_span)
     if callable_node is None and not obligations:
         _, fallback_obs = _collect_view_and_guard_spans({}, source, (0, 0), error.message)
         obligations = tuple(dict.fromkeys(fallback_obs))
@@ -1004,8 +993,7 @@ class DiagnosticSession:
         gen: int,
         closure: str,
     ) -> GoalRecord:
-        offset = _line_col_to_offset(self.source, err.line, err.column)
-        span = err.source_span or _find_smallest_span(parsed_main, offset)
+        span = err.source_span or _find_smallest_span(parsed_main, _line_col_to_offset(self.source, err.line, err.column))
         is_limit = err.kind == "limit"
         refuted = err.refuted_values is not None
         return GoalRecord(
@@ -1055,9 +1043,9 @@ class DiagnosticSession:
 
         offset = _line_col_to_offset(self.source, error.line, error.column)
         origin = cause if isinstance(cause, HoldFastError) and error.source_bytes is not None and error.source_span is None else error
-        span = origin.source_span or _find_smallest_span(parsed_main, offset)
         callable_node = _find_enclosing_callable(parsed_main, offset)
         if origin.budget_exhausted:
+            span = origin.source_span or _find_smallest_span(parsed_main, offset)
             ctx_facts = _extract_callable_context(callable_node, offset, self.source)
             src_snippet = _node_text(self.source, span) or error.message
             gkind: GoalKind = "assertion" if "assert" in src_snippet else "obligation"
@@ -1082,10 +1070,10 @@ class DiagnosticSession:
             self._status = "pending-budget-exhausted"
             return self._snapshot()
 
-        if error.kind == "type" and not origin.trace and _is_loan_or_resource_error(error):
+        if error.kind == "type" and not origin.trace and is_loan_or_resource_error(error):
             op_span = _find_operation_span(parsed_main, offset, error.message)
             conflict_spans, obligations = _analyze_loan_diagnostic(
-                parsed_main, self.source, error, callable_node
+                parsed_main, self.source, error, callable_node, op_span
             )
             ctx_facts = _extract_callable_context(callable_node, offset, self.source)
             src_op = _node_text(self.source, op_span)
@@ -1121,7 +1109,7 @@ class DiagnosticSession:
             kind="obligation",
             line=error.line,
             column=error.column,
-            span=span,
+            span=origin.source_span or _find_smallest_span(parsed_main, offset),
             proposition=error.message,
             local_facts=_extract_callable_context(callable_node, offset, self.source),
             reason=reason,
