@@ -9,6 +9,7 @@ from typing import cast
 
 from toolchain.jsonutil import unique_object
 from toolchain.schema import validate
+from toolchain.source import valid_source_offset
 
 MAX_PUBLICATION_BYTES = 1_048_576
 MAX_SOURCE_BYTES = 65_536
@@ -39,16 +40,6 @@ def _contains(outer: dict[str, object], inner: dict[str, object]) -> bool:
     return first <= start <= end <= last
 
 
-def _is_valid_offset(source: bytes, offset: object) -> bool:
-    if type(offset) is not int or not 0 <= offset <= len(source):
-        return False
-    try:
-        source[:offset].decode("utf-8")
-    except UnicodeDecodeError:
-        return False
-    return source[offset - 1:offset + 1] != b"\r\n"
-
-
 def _validate_inventory(value: dict[str, object], source: bytes) -> None:
     """Check graph and source relationships without parsing or resolving HoldFast."""
     identity = value["snapshot"]
@@ -70,7 +61,7 @@ def _validate_inventory(value: dict[str, object], source: bytes) -> None:
             raise ValueError("inspection contains a foreign, duplicate or reordered handle")
         for record in records:
             first, last = _span(record)
-            if not first < last or not _is_valid_offset(source, first) or not _is_valid_offset(source, last):
+            if not first < last or not valid_source_offset(first, source) or not valid_source_offset(last, source):
                 raise ValueError("inspection has an invalid source span")
 
     def tree(records: list[dict[str, object]], root_kind: str) -> dict[str, dict[str, object]]:
@@ -192,7 +183,7 @@ def _validate_inventory(value: dict[str, object], source: bytes) -> None:
         owner = by_scope.get(cast("str", occurrence["scope"]))
         first, last = _span(occurrence)
         if (symbol is None or owner is None or not _contains(owner, occurrence)
-                or not _is_valid_offset(source, first) or not _is_valid_offset(source, last)
+                or not valid_source_offset(first, source) or not valid_source_offset(last, source)
                 or source[first:last].decode() != symbol["name"] or (first, last) in sites):
             raise ValueError("inspection occurrence has inconsistent symbol, scope or source")
         sites.add((first, last))
@@ -280,12 +271,12 @@ class Reader:
                 items = [item for item in _records(value, "symbols") if item["scope"] == request[field]]
         else:
             offset = request["offset"]
-            if not _is_valid_offset(source, offset):
+            if not valid_source_offset(offset, source):
                 return refuse("invalid-offset")
             inventory = {"token-at": "concrete", "syntax-at": "syntax", "expression-at": "expressions",
                          "scope-at": "scopes"}.get(operation, "occurrences")
             containing = [item for item in reversed(_records(value, inventory))
-                          if _span(item)[0] <= cast("int", offset) < _span(item)[1]]
+                          if _span(item)[0] <= offset < _span(item)[1]]
             selected = min(containing, key=lambda item: _span(item)[1] - _span(item)[0], default=None)
             items = [] if selected is None else [selected]
             if inventory == "occurrences" and selected is not None:

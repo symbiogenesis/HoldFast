@@ -16,6 +16,7 @@ from toolchain.hashing import file_sha256, sha256_bytes, toolchain_source_hashes
 from toolchain.jsonutil import unique_object
 from toolchain.package_navigation import Navigation, Site
 from toolchain.schema import validate
+from toolchain.source import valid_source_offset
 from toolchain.surface_syntax import nodes
 
 SCHEMA_VERSION = 1
@@ -133,16 +134,6 @@ def _build_binding(
     }
     snapshot_sha256 = sha256_bytes(_encoded(core))
     return {**core, "snapshot_sha256": snapshot_sha256}
-
-
-def _is_valid_offset(source: bytes, offset: object) -> bool:
-    if type(offset) is not int or not 0 <= offset <= len(source):
-        return False
-    try:
-        source[:offset].decode("utf-8")
-    except UnicodeDecodeError:
-        return False
-    return not (0 < offset < len(source) and source[offset - 1 : offset + 1] == b"\r\n")
 
 
 def _classify_token(text: str) -> str:
@@ -1619,7 +1610,9 @@ def _verify_snapshot_handles(data: Mapping[str, object], source: bytes) -> str |
             return "foreign-or-unknown-handle"
         start, end = cast("list[int]", origin["declaration_span"])
         first, last = cast("list[int]", origin["source_span"])
-        if not start <= first < last <= end or any(not _is_valid_offset(source, offset) for offset in (start, end, first, last)):
+        if not start <= first < last <= end or not all(
+            valid_source_offset(offset, source) for offset in (start, end, first, last)
+        ):
             return "invalid-origin-span"
         if primary_module is None:
             return "invalid-origin-owner"
@@ -1634,7 +1627,7 @@ def _verify_snapshot_handles(data: Mapping[str, object], source: bytes) -> str |
         module = cast("str", spec["module"])
         first, last = cast("list[int]", spec["span"])
         if first >= last or (module == primary_module and
-                             not all(_is_valid_offset(source, offset) for offset in (first, last))):
+                             not all(valid_source_offset(offset, source) for offset in (first, last))):
             return "invalid-specialization-span"
         if (module, first, last) in specialization_sites:
             return "duplicate-specialization-site"
@@ -1811,6 +1804,12 @@ def verify_and_query_snapshot(
         if reason is not None and message is not None:
             return _refusal_response(binding=binding, reason=reason, message=message, request=request)
 
+    if not concrete_items:
+        # Failed snapshots can lack a UTF-8 partition. Only their valid prefix has addressable offsets.
+        try:
+            source.decode("utf-8")
+        except UnicodeDecodeError as error:
+            source = source[:error.start]
     handle_err = _verify_snapshot_handles(data, source)
     if handle_err is not None:
         return _refusal_response(
@@ -1950,9 +1949,7 @@ def _execute_offline_query(
     assumptions = cast("list[dict[str, object]]", analysis["assumptions"])
 
     def check_offset(raw_offset: object) -> int | None:
-        if not _is_valid_offset(source, raw_offset):
-            return None
-        return cast("int", raw_offset)
+        return raw_offset if valid_source_offset(raw_offset, source) else None
 
     def check_handle(handle: object) -> str | None:
         if not isinstance(handle, str) or handle not in decl_by_id:
@@ -2096,9 +2093,8 @@ def _execute_offline_query(
         if gallina is None:
             return refuse("missing-gallina", "generated-origin requires the exact Gallina bytes", operation)
         offset = request["generated_offset"]
-        if not _is_valid_offset(gallina, offset):
+        if not valid_source_offset(offset, gallina):
             return refuse("invalid-generated-offset", "query offset is outside Gallina or splits UTF-8/CRLF", operation)
-        offset = cast("int", offset)
         if offset < len(gallina) and gallina[offset : offset + 1] not in {b"\n", b"\r"}:
             generated_line = gallina.count(b"\n", 0, offset)
             items = [

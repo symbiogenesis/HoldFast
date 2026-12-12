@@ -1,31 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 """Project source-preserving pieces from the pure compiler's token stream."""
 
+import re
 from typing import cast
 
 from toolchain import _tokens
-from toolchain.ast import HoldFastError
+from toolchain.ast import HoldFastError, byte_line_starts
 
 MAX_CONCRETE_PARTS = 16_384
 TOKEN_KINDS = frozenset({"keyword", "identifier", "decimal", "punctuation"})
 TRIVIA_KINDS = frozenset({"whitespace", "line-comment", "documentation-comment"})
+_LINE_COMMENT = re.compile(rb"//[^\r\n]*")
 
 
 def parts(source: bytes) -> list[dict[str, object]]:
     """Partition successful pure source without normalizing spelling or trivia."""
-    text = source.decode("utf-8")
-    offsets, lines = [0], [0]
-    byte_offset, previous_cr = 0, False
-    for character in text:
-        byte_offset += len(character.encode("utf-8"))
-        if character == "\n" and previous_cr:
-            offsets[-1] = byte_offset
-            previous_cr = False
-            continue
-        offsets.append(byte_offset)
-        if character in "\r\n":
-            lines.append(len(offsets) - 1)
-        previous_cr = character == "\r"
+    source.decode("utf-8")  # Preserve decoding errors before compiler diagnostics.
+    # Only line comments can contain non-ASCII, so token columns count bytes on their own line.
+    lines = byte_line_starts(source)
     result: list[dict[str, object]] = []
 
     def append(kind: str, first: int, last: int) -> None:
@@ -35,16 +27,15 @@ def parts(source: bytes) -> list[dict[str, object]]:
 
     cursor = 0
     for token in _tokens(source):
-        first = len(source) if token.kind == "eof" else offsets[lines[token.line - 1] + token.column - 1]
+        first = len(source) if token.kind == "eof" else lines[token.line - 1] + token.column - 1
         while cursor < first:
             last = cursor
             if source[cursor] in b" \t\r\n":
                 while last < first and source[last] in b" \t\r\n":
                     last += 1
                 kind = "whitespace"
-            elif source.startswith(b"//", cursor):
-                while last < first and source[last] not in b"\r\n":
-                    last += 1
+            elif comment := _LINE_COMMENT.match(source, cursor, first):
+                last = comment.end()
                 kind = "documentation-comment" if source.startswith(b"///", cursor) else "line-comment"
             else:
                 raise ValueError("pure token producer left uncovered nontrivia source")

@@ -6,10 +6,20 @@ import json
 from bisect import bisect_right
 from dataclasses import dataclass
 from functools import cached_property
+from typing import TypeGuard
 
 from toolchain.ast import MAX_SOURCE_BYTES, byte_line_starts
 
 MAX_URI_BYTES = 4096
+
+
+def valid_source_offset(offset: object, source: bytes) -> TypeGuard[int]:
+    """Check a byte boundary in already validated UTF-8, treating CRLF as indivisible."""
+    return (
+        type(offset) is int and 0 <= offset <= len(source)
+        and (offset == len(source) or source[offset] & 0xC0 != 0x80)
+        and (offset == 0 or source[offset - 1:offset + 1] != b"\r\n")
+    )
 
 
 def _normalized(text: str) -> str:
@@ -61,8 +71,9 @@ class SourceSnapshot:
         if offset and source[offset - 1:offset + 1] == b"\r\n":
             raise ValueError("source byte offset splits CRLF")
         line = bisect_right(self._line_starts, offset) - 1
-        prefix = source[self._line_starts[line]:offset].decode("utf-8")
-        return {"line": line, "character": _utf16_length(prefix)}
+        start = self._line_starts[line]
+        column = offset - start if self.text.isascii() else _utf16_length(source[start:offset].decode("utf-8"))
+        return {"line": line, "character": column}
 
     def position_byte_offset(self, line: int, character: int) -> int:
         """Convert an LSP UTF-16 position to UTF-8, clamping past line end."""
@@ -71,7 +82,10 @@ class SourceSnapshot:
             raise ValueError("source position requires unsigned 31-bit coordinates")
         if line >= len(self._line_starts):
             raise ValueError("source position line out of bounds")
-        encoded = self._diagnostic_lines[line].encode("utf-16-le")
+        text = self._diagnostic_lines[line]
+        if text.isascii():
+            return self._line_starts[line] + min(character, len(text))
+        encoded = text.encode("utf-16-le")
         column = min(character, len(encoded) // 2)
         try:
             prefix = encoded[:column * 2].decode("utf-16-le")
@@ -84,4 +98,6 @@ class SourceSnapshot:
         lines = self._diagnostic_lines
         if not 1 <= line <= len(lines) or not 1 <= column <= len(lines[line - 1]) + 1:
             raise ValueError("producer diagnostic outside source")
-        return {"line": line - 1, "character": _utf16_length(lines[line - 1][:column - 1])}
+        text = lines[line - 1]
+        character = column - 1 if text.isascii() else _utf16_length(text[:column - 1])
+        return {"line": line - 1, "character": character}
