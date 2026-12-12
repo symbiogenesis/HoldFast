@@ -1741,6 +1741,7 @@ class NatAffineProver:
         self.atoms: dict[_Term, int] = {}
         self.inputs: list[_AffineInput] = []
         self.rows: list[_AffineRow] = []
+        self._pairs = 0
         self._cuts = 0
         self._env_cache: _Term | None = None
 
@@ -1918,7 +1919,6 @@ class NatAffineProver:
             if previous is None or row.coefficients.get(-1, 0) > previous.coefficients.get(-1, 0):
                 remaining[key] = row
 
-        pairs = 0
         for index in range(len(self.atoms)):
             positive: list[tuple[int, _AffineRow]] = []
             negative: list[tuple[int, _AffineRow]] = []
@@ -1934,9 +1934,9 @@ class NatAffineProver:
                     retain(row, remaining)
             for a, left in positive:
                 for b, right in negative:
-                    if pairs >= MAX_NAT_AFFINE_PAIRS:
+                    if self._pairs >= MAX_NAT_AFFINE_PAIRS:
                         raise NatAffineSearchLimitError(f"{MAX_NAT_AFFINE_PAIRS} pair combinations")
-                    pairs += 1
+                    self._pairs += 1
                     divisor = gcd(a, b)
                     l_weight, r_weight = b // divisor, a // divisor
                     coefficients = _linear_combination(left.coefficients, right.coefficients, l_weight, r_weight)

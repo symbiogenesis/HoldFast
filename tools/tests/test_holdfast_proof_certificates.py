@@ -941,6 +941,14 @@ public Nat BalancedChain(Nat a, Nat b, Nat c, Nat d, Nat e, Nat f) {
             return elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True)).gallina
 
         gallina = check(source)
+        # The rational pass spends four pairs on ParityContra. The integer
+        # proof needs additional pairs from the same assertion budget.
+        with patch.object(proof_certificates, "MAX_NAT_AFFINE_PAIRS", 4), raises(AssertionGoalError) as exhausted:
+            check(source)
+        pending = exhausted.exception
+        ensure(pending.kind == "limit" and pending.goal.status == "unresolved"
+               and "4 pair combinations: i + 1 <= n" in pending.message,
+               f"integer cuts exceeded the shared affine search budget: {pending}")
         bad = b"""module NatAffineDivCutBad;
 public Nat TooLoose(Nat i, Nat n) {
     if (2 * i <= 2 * n + 2) {
