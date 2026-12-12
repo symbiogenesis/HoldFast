@@ -2738,6 +2738,13 @@ def _polonius_regions_and_nll_case3() -> None:
     ).solve()
     ensure(not good_regions.diagnostics, f"declared 'b: 'a outlives failed: {good_regions.diagnostics}")
 
+    chain = regions.RegionSolver(
+        origins=tuple(regions.Origin(name, "param") for name in ("a", "b", "c")),
+        declared_outlives=(("a", "b"), ("b", "c")),
+    ).solve()
+    ensure(not chain.diagnostics and chain.can_outlive("a", "c", "entry")
+           and not chain.can_outlive("c", "a", "entry"), "declared bounds must compose in order")
+
     # 3. Variance: covariant, contravariant, and invariant.
     cov_ok = regions.RegionSolver(
         entry="p0",
