@@ -4,7 +4,7 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-from toolchain.ast import HoldFastError, Site, position
+from toolchain.ast import HoldFastError, Site
 from toolchain.elaborate_types import _SORT, Node, _Binding, _Meta, _Term
 
 if TYPE_CHECKING:
@@ -83,7 +83,7 @@ class AssertionInspection:
 
                 expected = rendered(goal)
                 branches = tuple(rendered(fact) for fact in checker.active_facts)
-                snapshot = CheckedAssertion(position(checker.protocol.source[:start].decode("utf-8")), expected, branches)
+                snapshot = CheckedAssertion(checker.protocol.sites.at(start), expected, branches)
             except (HoldFastError, RecursionError):
                 self.renderer.remaining = 0
             finally:
@@ -269,7 +269,7 @@ class HoleInspection:
         goals: list[HoleGoal] = []
         for start, node in sorted(checker.protocol.holes.items()):
             end = cast("list[int]", node["span"])[1]
-            site = position(source[:start].decode("utf-8"))
+            site = checker.protocol.sites.at(start)
             status = "unresolved"
             if start in self.observations:
                 expected, context = self.observations[start]

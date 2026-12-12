@@ -11,8 +11,7 @@ from toolchain.ast import (
     MAX_LITERAL_DIGITS,
     MAX_SOURCE_BYTES,
     HoldFastError,
-    Site,
-    position,
+    SourceSites,
     source_text,
     trivia_end,
 )
@@ -233,14 +232,11 @@ class _SurfaceSyntaxDecoder:
         self.source = source
         self.remaining = MAX_SOURCE_BYTES
         self.holes: dict[int, Node] = {}
-        self._diagnostic_sites = {0: Site(1, 1)}
+        self.sites = SourceSites(source)
 
     def error(self, kind: str, message: str, node: Node | None = None) -> HoldFastError:
         offset = 0 if node is None else cast("list[int]", node.get("span", [0]))[0]
-        site = self._diagnostic_sites.get(offset)
-        if site is None:
-            site = position(self.source[:offset].decode("utf-8"))
-            self._diagnostic_sites[offset] = site
+        site = self.sites.at(offset)
         error = HoldFastError(kind, site.line, site.column, message)
         error.source_bytes = self.source
         if node is not None and isinstance(span := node.get("span"), (list, tuple)) and len(span) == 2:

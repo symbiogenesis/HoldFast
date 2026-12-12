@@ -8,6 +8,7 @@ import hashlib
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Literal, cast
 
 MAX_SOURCE_BYTES = 65_536
@@ -253,13 +254,34 @@ def byte_line_starts(source: bytes) -> tuple[int, ...]:
     return (0, *(match.end() for match in _NEWLINE_BYTES_RE.finditer(source)))
 
 
+class SourceSites:
+    """Locate byte offsets in checked UTF-8 source using one-based code point columns."""
+
+    def __init__(self, source: bytes) -> None:
+        self.source = source
+        self.ascii = source.isascii()
+
+    @cached_property
+    def _starts(self) -> tuple[int, ...]:
+        return byte_line_starts(self.source)
+
+    def at(self, offset: int) -> Site:
+        if not 0 <= offset <= len(self.source):
+            return position(self.source[:offset].decode("utf-8"))
+        line = bisect.bisect_right(self._starts, offset)
+        if offset and self.source[offset - 1:offset + 1] == b"\r\n":
+            return Site(line + 1, 1)
+        start = self._starts[line - 1]
+        column = offset - start if self.ascii else len(self.source[start:offset].decode("utf-8"))
+        return Site(line, column + 1)
+
+
 class _Decoder:
     def __init__(self, source: bytes) -> None:
         self.source = source
         self._source_end = len(source)
-        self._ascii = source.isascii()
+        self._sites = SourceSites(source)
         self.remaining = MAX_SOURCE_BYTES
-        self._line_starts = byte_line_starts(source)
 
     def _node(self, raw: object, kind: str, fields: set[str],
               parent: tuple[int, int], depth: int) -> tuple[dict[str, object], tuple[int, int]]:
@@ -279,19 +301,10 @@ class _Decoder:
             raise ValueError("native parser returned an invalid source span")
         if not parent[0] <= start < end <= parent[1]:
             raise ValueError("native parser returned an empty, escaping or unordered span")
-        if not self._ascii and ((self.source[start] & 0xC0) == 0x80
-                                or (end < self._source_end and (self.source[end] & 0xC0) == 0x80)):
+        if not self._sites.ascii and ((self.source[start] & 0xC0) == 0x80
+                                      or (end < self._source_end and (self.source[end] & 0xC0) == 0x80)):
             raise ValueError("native span splits a UTF-8 character")
         return start, end
-
-    def _site(self, offset: int) -> Site:
-        if offset > 0 and self.source[offset - 1:offset + 1] == b"\r\n":
-            line = bisect.bisect_right(self._line_starts, offset) + 1
-            return Site(line, 1)
-        line = bisect.bisect_right(self._line_starts, offset)
-        line_start = self._line_starts[line - 1]
-        column = offset - line_start if self._ascii else len(self.source[line_start:offset].decode("utf-8"))
-        return Site(line, column + 1)
 
     def _keyword(self, cursor: int, keyword: bytes) -> int:
         end = cursor + len(keyword)
@@ -317,7 +330,7 @@ class _Decoder:
             if not IDENTIFIER.fullmatch(text) or text in _RESERVED:
                 raise ValueError("native parser returned an invalid identifier")
             self._identifier_edges(start, end)
-        return Name(text, self._site(start))
+        return Name(text, self._sites.at(start))
 
     def _list(self, raw: object) -> list[object]:
         if not isinstance(raw, list) or len(raw) > len(self.source):
@@ -359,7 +372,7 @@ class _Decoder:
             value = node["value"]
             if not isinstance(value, str) or not DECIMAL.fullmatch(value):
                 raise ValueError("native parser returned an invalid decimal spelling")
-            site = self._site(span[0])
+            site = self._sites.at(span[0])
             if len(value.replace("_", "")) > MAX_LITERAL_DIGITS:
                 raise HoldFastError("limit", site.line, site.column, "native literal exceeds digit limit")
             if self.source[span[0]:span[1]] != value.encode():
@@ -369,7 +382,7 @@ class _Decoder:
             value = node["value"]
             if type(value) is not bool or self.source[span[0]:span[1]] != (b"true" if value else b"false"):
                 raise ValueError("native parser returned an invalid Boolean literal")
-            return expression(kind, value, self._site(span[0]))
+            return expression(kind, value, self._sites.at(span[0]))
         if kind == "name":
             name = self._text(node["name"], span)
             if not isinstance(node["name"], dict) or self._span(node["name"].get("span"), span) != span:
@@ -442,7 +455,7 @@ class _Decoder:
                     or trivia_end(self.source, value_span[1]) != span[1] - 1
                     or self.source[span[1] - 1:span[1]] != b")"):
                 raise ValueError("native group leaves source tokens uncovered")
-            return expression(kind, "", self._site(span[0]),
+            return expression(kind, "", self._sites.at(span[0]),
                               (self._expression(raw_value, span, depth + 1),))
         operator = self._text(node["operator"], span, identifier=False)
         if kind == "unary":
@@ -482,7 +495,7 @@ class _Decoder:
                 or trivia_end(self.source, value_span[1]) != span[1] - 1
                 or self.source[span[1] - 1:span[1]] != b";"):
             raise ValueError("native constant leaves source tokens uncovered")
-        return Constant(name, value_type, value, self._site(span[0]))
+        return Constant(name, value_type, value, self._sites.at(span[0]))
 
     def _block(self, raw: object, parent: tuple[int, int], depth: int) -> Block:
         node, span = self._node(raw, "block", {"bindings", "exit"}, parent, depth)
@@ -535,7 +548,7 @@ class _Decoder:
                 raise ValueError("native binding differs from its source spelling or coverage")
             binding_name = self._text(binding["name"], binding_span)
             binding_value = self._expression(binding["value"], binding_span, depth + 2)
-            site = self._site(binding_span[0])
+            site = self._sites.at(binding_span[0])
             converted.append(Reassignment(binding_name, binding_value, site) if kind == "reassignment"
                              else Binding(binding_name, binding_value, site, annotation))
         raw_exit = node["exit"]
@@ -550,7 +563,7 @@ class _Decoder:
                     or self.source[terminal_span[1] - 1:terminal_span[1]] != b";"):
                 raise ValueError("native return leaves source tokens uncovered")
             exit_value: Return | Conditional = Return(
-                self._expression(raw_value, terminal_span, depth + 2), self._site(terminal_span[0]))
+                self._expression(raw_value, terminal_span, depth + 2), self._sites.at(terminal_span[0]))
         else:
             terminal, terminal_span = self._node(raw_exit, "if", {"condition", "then", "else"}, span, depth + 1)
             condition_span, yes_span, no_span = self._ordered(
@@ -568,7 +581,7 @@ class _Decoder:
             exit_value = Conditional(self._expression(terminal["condition"], terminal_span, depth + 2),
                                      self._block(terminal["then"], terminal_span, depth + 2),
                                      self._block(terminal["else"], terminal_span, depth + 2),
-                                     self._site(terminal_span[0]))
+                                     self._sites.at(terminal_span[0]))
         return Block(tuple(converted), exit_value, converted[0].site if converted else exit_value.site)
 
     def _body(self, raw: object, parent: tuple[int, int], depth: int) -> Block:
@@ -586,7 +599,7 @@ class _Decoder:
                 or trivia_end(self.source, value_span[1]) != span[1] - 1):
             raise ValueError("native expression body leaves source tokens uncovered")
         value = self._expression(node["value"], (span[0] + 2, span[1] - 1), depth + 1)
-        return Block((), Return(value, self._site(span[0])), value.site)
+        return Block((), Return(value, self._sites.at(span[0])), value.site)
 
     def module(self, raw: object) -> Module:
         node, span = self._node(raw, "file", {"name", "declarations"}, (0, self._source_end), 1)
@@ -669,7 +682,7 @@ class _Decoder:
             converted.append(Function(self._text(function["name"], function_span),
                                       self._type(function["result"], function_span, 3),
                                       tuple(converted_parameters), self._body(function["body"], function_span, 3),
-                                      is_const, frozenset(const_parameters), self._site(function_span[0])))
+                                      is_const, frozenset(const_parameters), self._sites.at(function_span[0])))
         return Module(self._text(node["name"], span), tuple(converted))
 
 

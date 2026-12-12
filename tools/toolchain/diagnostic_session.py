@@ -31,7 +31,7 @@ from toolchain import (
     rocq_cache,
     solver_ledger,
 )
-from toolchain.ast import HoldFastError, position
+from toolchain.ast import HoldFastError, SourceSites
 from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError
 from toolchain.elaborate_types import CheckedElaboration, Node
 from toolchain.hashing import file_sha256, sha256_bytes
@@ -1187,6 +1187,7 @@ class DiagnosticSession:
                     ensures_targets[exp] = dm.group(2)
 
         decl_info: dict[str, tuple[str, Node, int, int, tuple[int, int]]] = {}
+        sites = SourceSites(self.source)
         ast_root = _unwrap_ast_root(parsed_main)
         if ast_root is not None:
             decls = ast_root.get("declarations")
@@ -1199,12 +1200,12 @@ class DiagnosticSession:
                     if dkind in {"theorem", "lemma", "function", "definition", "property"}:
                         dname = _decl_name(dnode)
                         dspan = _span_tuple(dnode)
-                        dsite = position(self.source[: dspan[0]].decode("utf-8", errors="replace"))
+                        dsite = sites.at(dspan[0])
                         decl_info[dname] = (dkind, dnode, dsite.line, dsite.column, dspan)
 
         selected: list[tuple[str, GoalKind, str, int, int, tuple[int, int], Node | None]] = []
         for exp, start, end in assert_targets:
-            asite = position(self.source[:start].decode("utf-8", errors="replace"))
+            asite = sites.at(start)
             enclosing = _find_enclosing_callable(parsed_main, start)
             selected.append((exp, "assertion", f"assert:{start}:{end}", asite.line, asite.column, (start, end), enclosing))
         for dname, (dkind, dnode, line, col, dspan) in decl_info.items():
