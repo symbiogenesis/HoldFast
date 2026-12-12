@@ -992,12 +992,13 @@ public Nat TooLoose(Nat i, Nat n) {
         if label != "balanced_chain":
             ensure("holdfast_affine_div_cut" in definition, f"{label} did not emit holdfast_affine_div_cut")
         if label == "align8":
-            good_k = "holdfast_affine_div_cut"
-            ensure("(8 : Corelib.Init.Datatypes.nat)" in definition, "align8 missing divisor 8")
-            tampered = gallina[:definition_start] + definition.replace(
-                "(8 : Corelib.Init.Datatypes.nat)", "(7 : Corelib.Init.Datatypes.nat)", 1,
-            ) + gallina[definition_end:]
-            ensure(good_k in tampered, "corruption check lost div_cut")
+            # Keep the statement and the reflected input inequalities intact.
+            # In this fixture the environment contains only variables.
+            cut = definition.index("holdfast_affine_div_cut ")
+            operand = definition.index("holdfast_npe_", cut)
+            divisor = definition.index("(8 : Corelib.Init.Datatypes.nat)", cut, operand)
+            digit = definition_start + divisor + 1
+            tampered = gallina[:digit] + "7" + gallina[digit + 1:]
         consumers.append(f"Example {label} : {statement} := {module}.{name}.\nPrint Assumptions {label}.\n")
     _replay_gallina("NatAffineDivCut", gallina, "".join(consumers), len(consumers), batch=batch)
     if tampered is None:
