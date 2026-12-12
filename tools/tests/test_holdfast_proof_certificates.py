@@ -959,6 +959,11 @@ public Nat TooLoose(Nat i, Nat n) {
 """
         with raises(HoldFastError, msg="2 * i <= 2 * n + 2 must not prove i <= n"):
             check(bad)
+        # No row admits a rounding cut. Retrying would spend the two
+        # combinations a second time and mask this failure as exhaustion.
+        with patch.object(proof_certificates, "MAX_NAT_AFFINE_PAIRS", 2), raises(AssertionGoalError) as loose:
+            check(bad)
+        ensure(loose.exception.kind == "type", f"redundant affine retry: {loose.exception}")
 
     module = elaborate.gallina_module_name("NatAffineDivCut")
     consumers = []

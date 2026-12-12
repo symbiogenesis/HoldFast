@@ -1743,6 +1743,7 @@ class NatAffineProver:
         self.rows: list[_AffineRow] = []
         self._pairs = 0
         self._cuts = 0
+        self._cut_available = False
         self._env_cache: _Term | None = None
 
     def _reflect(self, term: _Term, depth: int = 0) -> tuple[_Term, dict[int, int]]:
@@ -1856,12 +1857,14 @@ class NatAffineProver:
             pieces = nxt
         return pieces[0]
 
-    def _apply_div_cut(self, row: _AffineRow) -> _AffineRow | None:
+    def _try_div_cut(self, row: _AffineRow, *, use_cuts: bool) -> _AffineRow | None:
+        const_c = row.coefficients.get(-1, 0)
+        if not const_c or (not use_cuts and self._cut_available):
+            return None
         var_coeffs = [(var, coeff) for var, coeff in row.coefficients.items() if var != -1 and coeff != 0]
         if not var_coeffs:
             return None
         g = gcd(*(abs(coeff) for _, coeff in var_coeffs))
-        const_c = row.coefficients.get(-1, 0)
         if g < 2 or g > _MAX_AFFINE_CUT_DIVISOR or const_c % g == 0:
             return None
         if self._cuts >= _MAX_AFFINE_CUTS or len(self.inputs) >= _MAX_AFFINE_INPUTS:
@@ -1873,6 +1876,11 @@ class NatAffineProver:
         if new_const != 0:
             new_coeffs[-1] = new_const
         if abs(new_const) > _MAX_AFFINE_LITERAL or any(abs(c) > _MAX_AFFINE_LITERAL for c in new_coeffs.values()):
+            return None
+        if not use_cuts:
+            # A second elimination pass can first diverge only at a cut
+            # already available on a row of the rational pass.
+            self._cut_available = True
             return None
         combined = self._combine_balanced([
             self._scale(weight, self.inputs[index]) for index, weight in sorted(row.weights.items())
@@ -1906,12 +1914,7 @@ class NatAffineProver:
         for row in self.rows:
             if self._contradicts(row):
                 return row.weights
-            if use_cuts and (cut := self._apply_div_cut(row)) is not None:
-                if self._contradicts(cut):
-                    return cut.weights
-                rows.append(cut)
-            else:
-                rows.append(row)
+            rows.append(self._try_div_cut(row, use_cuts=use_cuts) or row)
 
         def retain(row: _AffineRow, remaining: dict[tuple[tuple[int, int], ...], _AffineRow]) -> None:
             key = tuple(sorted((var, coeff) for var, coeff in row.coefficients.items() if var != -1))
@@ -1949,11 +1952,7 @@ class NatAffineProver:
                     if self._contradicts(merged):
                         return weights
                     if any(var != -1 for var in coefficients):
-                        if use_cuts and (cut := self._apply_div_cut(merged)) is not None:
-                            if self._contradicts(cut):
-                                return cut.weights
-                            merged = cut
-                        retain(merged, remaining)
+                        retain(self._try_div_cut(merged, use_cuts=use_cuts) or merged, remaining)
             rows = list(remaining.values())
         return None
 
@@ -1997,7 +1996,7 @@ class NatAffineProver:
         for atom in tuple(self.atoms):
             self._add_input(zero, atom, _app(_constant("holdfast_nat_zero_leb"), atom))
         weights = self._search(use_cuts=False)
-        if weights is None:
+        if weights is None and self._cut_available:
             weights = self._search(use_cuts=True)
         if weights is None:
             return None
