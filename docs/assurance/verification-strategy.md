@@ -336,9 +336,11 @@ Evaluate embedded surfaces and proof-producing builders for notation, rules, and
 
 Adoption depends on version, client theorem, generated-code boundary, transitive assumptions, licence, and measured benefit.
 
-#### 2025–2026 Algorithmic, Complexity, and Proof-Checking Breakthroughs
+#### Algorithms, complexity and proof checking
 
-HoldFast adopts 2025–2026 results only where they improve proof reconstruction, kernel-bypass safety, static-memory data structures, or analysis convergence without enlarging the TCB.
+HoldFast evaluates algorithms for proof reconstruction, kernel auditing,
+fixed-capacity storage and analysis convergence against the same trusted
+computing base.
 
 | Discovery | HoldFast integration | Assurance boundary |
 | --- | --- | --- |
@@ -347,13 +349,35 @@ HoldFast adopts 2025–2026 results only where they improve proof reconstruction
 | Rocq 9.2–9.3 `SProp` and sort polymorphism ([Rocq 9.3.0 sorts](https://rocq-prover.org/doc/V9.3.0/refman/language/core/sorts.html)) | Sort polymorphism across `Type`, `Prop`, and `SProp`, plus primitive projections and induction schemes for `SProp`. | HoldFast's minimal CIC policy excludes `SProp` and universe and sort polymorphism. The documented soundness bugs in relevance, squashing, and sort polymorphism motivate this restriction. [False computer-checked proofs](https://cr.yp.to/proofs/falseccp.html) |
 | [Trocq modular proof transfer](https://doi.org/10.1145/3737283) (Cohen, Crance, Mahboubi, TOPLAS 2025) | Expanded parametricity-based proof transfer in Rocq *without* univalence or extra axioms ([quotient and transfer design](../extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer)). | Candidate for [representation-transfer comparison](workflow-contract.md#representation-transfer-comparison), subject to locked Rocq 9.3.0 compatibility, assumption audit, and package-trial benefit measurement. |
 | Kernel hardening and bypass auditing (Rocq #22382 / CVE-2026-72705, patched in 9.3.0) | The proof gate enforces the minimal CIC profile and permitted prover flags. Replay checks canonical statement digests and the `rocqchk -silent -o` context summary. The audit tracks applicable kernel bugs and the locked OCaml, Zarith, and GMP runtime. [Solver ledger](../../tools/toolchain/solver_ledger.py) · [Kernel runner](../../tools/toolchain/rocq_cache.py) · [Repository gate](../../tools/toolchain/checks.py) | `rocq c` and `rocqchk` share Rocq's kernel implementation. A standalone Python checker agrees with Rocq on closed minimal-CIC fixtures. Ordinary generated packages need a compatible producer before they can use this check. Contract adequacy still requires independent review. [Independent checker](../extensions/proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker) · [Replay evidence](completion-log.md#q25ew-qualify-independent-minimal-cic-second-proof-checker) |
-| Funnel & Elastic hashing (Farach-Colton, Krapivin, Kuszmaul, FOCS 2025, disproving Yao's 1985 conjecture) | [FunnelTable](../../tools/rocq/funnel_table.v) mechanizes fixed-capacity funnel layouts in Rocq 9.3.0 (bounds, level disjointness, non-reordering slot immutability, completeness, fail-closed exhaustion, bounded probes). | Targets extreme load ($\delta < 0.05$) in zero-heap immovable storage; linear probing still wins at moderate loads via locality. |
+| [Funnel hashing](https://arxiv.org/html/2501.02305v2#S3) | [FunnelTable](../../tools/rocq/funnel_table.v) models fixed-capacity storage with one bucket per nonempty level in each probe sequence and a linear overflow scan. | The [deterministic bound](../../tools/rocq/funnel_table.v#probe_steps_bounded) counts probe positions. The [expected cost result](#funnel-hashing-and-yaos-conjecture) uses additional assumptions. |
 | Reverse-postorder iterative dominators | [Loan CFG validation](../../tools/toolchain/loans.py) computes reachability + RPO in one DFS pass and converges dominators in 1–2 passes on reducible graphs. | Preserves exact dominators and irreducible-cycle refusals; diagnostic engine stays outside target certificates. |
 | Agentic Rocq proof-engineering loops (`rocq-mcp`, `ROCQ-MCP-EVOLVE`, `ProofCoder`, `RocqStar`, `AutoRocq`) | [Q25fp](completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) exposes HoldFast obligations and `rocq_cache` through the in-tree harness. The pinned WSL `pyrocq` and `rocq-mcp` bridge supports live proof steps. Design references include `ProofCoder`-style ([arXiv:2611.14106](https://arxiv.org/abs/2611.14106)) continuous reasoning, `ROCQ-MCP-EVOLVE` ([arXiv:2609.39544](https://arxiv.org/abs/2609.39544)) tool refinement, `RocqStar` ([arXiv:2505.22846](https://arxiv.org/abs/2505.22846)) premise retrieval, and proof golfing. `AutoRocq` ([arXiv:2511.17330](https://arxiv.org/abs/2511.17330), FSE 2026) is GPL-3.0 architecture-only. | The harness binds the statement digest, enforces the kernel profile, inspects assumptions and reruns `rocqchk` on the resulting proof. |
 | Single-copy omnisemantics & Octal TAL (Conoly et al., PLDI 2025, [arXiv:2504.15550](https://arxiv.org/abs/2504.15550); Song et al., CCS 2025) | `OwenConoly/semantics_relations` over MIT `mit-plv/bedrock2` proves functional correctness and constant-time leakage simultaneously across nondeterministic passes via omnisemantics without duplicating proofs into 2-execution self-composition; CCS 2025 Octal/SecSep partitions secret and public stack data via TAL. | Informs HoldFast's compiler-pass and TAL admission proofs (`Q25ao`, `Q25aq`, `Q25di`, `Q25ek`, `Q25eq`) over pinned CHERI/Sail semantics without importing Bedrock2's flat-memory model. |
 | Verified translation validation & declarative codegen checkers (OOPSLA 2026, PLDI 2025, OOPSLA 2025) | Combines OOPSLA 2026 spatial/temporal decomposition (Mikek, Bommineni, Zhang, Reps) over compiler pass provenance, clean-room Apache-2.0 BTL block symbolic-execution validation (inspired by non-commercial Chamois-CompCert), `bytecodealliance/wasmtime` (Apache-2.0 with LLVM Exception) `regalloc2`-style linear-time allocation checking proved in Rocq, VeriISLE OOPSLA 2025 declarative CHERI-RISC-V selection emitting Rocq certificates against Sail, and PLDI 2025 first-class verification dialects paired with POPL 2027 Pyrosome verified e-graphs inside Rocq. | Untrusted heuristic optimizers and allocators gain zero authority: every emitted pass or allocation must pass a compact Rocq-proved validator or reflective e-graph check. |
 | Permissive CHERI/Sail Rocq libraries (`Katamaran`, `Diaframe`, `Cerisier`) | `katamaran-project/katamaran` (BSD-2-Clause) provides verified $\mu$Sail/Sail symbolic execution in Rocq; `iris/diaframe` (BSD-3-Clause) provides `rocq-diaframe` bi-abduction automation; `logsem/cerisier` (PLDI 2026, BSD-3-Clause excluding `extra/`) models mixed trusted, untrusted, and attested CHERI-TrEE code natively in Iris/Rocq without `RobustDimSum`'s step-indexing clash. | Acceleration candidates for `Q25am`, `Q25an`, `Q25ap`, and extension laws, subject to locked Rocq 9.3.0 compatibility, assumption audits, and exact pinned-Sail subject binding. |
 | Hardware observational correctness & permissive refinement (`CHERIoT-Ibex`, MIT `Kami`) | [CHERIoT-Ibex observational correctness](https://arxiv.org/abs/2502.04738) (Ploix, Melham, Armstrong et al., Feb 2025) pairs Sail-to-SystemVerilog reference flows with unbounded observational equivalence and liveness; MIT `mit-plv/kami` informs modular Rocq LTS refinement while LGPL-2.1 `mit-plv/koika` is excluded from vendoring. | Clean-room Apache-2.0 rule HDL semantics and Sail-generated bisimulation skeletons still require full-scope agreement and hardware refinement proofs before retiring Sail or imported RTL. |
+
+##### Funnel hashing and Yao's conjecture
+
+For greedy open addressing, Yao conjectured that uniform probing minimizes
+the worst-case expected probe count up to constant factors. At load
+$1-\delta$, that would require $\Omega(1/\delta)$ probes. Farach-Colton,
+Krapivin and Kuszmaul give a greedy funnel scheme with
+$O(\log^2(1/\delta))$ worst-case expected probes in their parameter range.
+This refutes the conjecture. Yao's amortized lower bound still holds.
+The paper treats non-greedy elastic hashing separately.
+[FOCS 2024, Theorems 1 and 2](https://ieee-focs.org/FOCS-2024-Papers/pdfs/FOCS2024-1oojWxXs5YAKfs3z3lBRMF/167400a594/167400a594.pdf#page=2)
+
+The Rocq model allows arbitrary hashes and layouts. Its probe list has at
+most `number of levels × bucket width + overflow size` entries. For a table
+of the declared capacity, [`Full`](../../tools/rocq/funnel_table.v#insert_full_iff_probes_exhausted)
+means every probed slot holds a nonmatching key. With two one-slot buckets
+and a constant hash, [one slot can remain empty](../../tools/rocq/funnel_table.v#full_with_unused_slot).
+Successful insertion [preserves occupied slots](../../tools/rocq/funnel_table.v#insert_no_reordering).
+With reflexive key comparison and the same probe sequence, [lookup and
+reinsertion](../../tools/rocq/funnel_table.v#reinsert_after_extension) still
+find the inserted key after further insertions. These proofs give no
+distributional or machine-time bound.
 
 ##### External conjectures and proof evidence
 
