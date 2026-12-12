@@ -1,6 +1,10 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-(* Fixed-capacity Funnel Hashing (Farach-Colton, Krapivin, Kuszmaul) for HoldFast's zero-heap static storage (slots stay immovable once written). *)
+(* A fixed-capacity model inspired by funnel hashing. Arbitrary hash
+   functions select one bucket per nonempty level, followed by a linear
+   overflow scan. Bounds concern logical probes. The published probability
+   bounds and physical storage costs lie outside this model.
+   [Verification strategy](../../docs/assurance/verification-strategy.md) *)
 
 From Stdlib Require Import List Arith.PeanoNat Bool.Bool.
 Import ListNotations.
@@ -367,6 +371,35 @@ Proof.
   unfold funnel_insert in Hins. eapply insert_seq_full_unchanged; eauto.
 Qed.
 
+Theorem insert_full_iff_probes_exhausted : forall {K V : Type} (eqb : K -> K -> bool)
+    (L : FunnelLayout) (h : nat -> K -> nat) (t : Table K V) k v,
+  length t = capacity L ->
+  (funnel_insert eqb L h t k v = Full t <->
+   forall i, In i (probe_sequence L h k) ->
+     exists k' v', nth_error t i = Some (Some (k', v')) /\ eqb k k' = false).
+Proof.
+  intros K V eqb L h t k v Hlen.
+  assert (Hvalid : forall i, In i (probe_sequence L h k) -> i < length t).
+  { rewrite Hlen. apply probe_indices_in_bounds. }
+  unfold funnel_insert. revert Hvalid.
+  induction (probe_sequence L h k) as [|idx rest IH]; intros Hvalid; simpl.
+  - split; [intros _ i Hin; contradiction | reflexivity].
+  - specialize (IH (fun i Hin => Hvalid i (or_intror Hin))).
+    split.
+    + intros Hfull.
+      destruct (nth_error t idx) as [[[k' v']|]|] eqn:Hslot.
+      * destruct (eqb k k') eqn:Heq; [discriminate|].
+        intros i [<- | Hin].
+        -- exists k', v'. split; assumption.
+        -- exact (proj1 IH Hfull i Hin).
+      * discriminate.
+      * specialize (Hvalid idx (or_introl eq_refl)).
+        apply nth_error_Some in Hvalid. contradiction.
+    + intros Hall.
+      destruct (Hall idx (or_introl eq_refl)) as [k' [v' [Hslot Heq]]].
+      rewrite Hslot, Heq. apply IH. intros i Hin. apply Hall. right. exact Hin.
+Qed.
+
 Lemma probe_levels_length_le : forall {K : Type} b (h : nat -> K -> nat) k ls lvl off,
   length (probe_levels b h k ls lvl off) <= length ls * b.
 Proof.
@@ -409,5 +442,17 @@ Example demo_funnel_behavior :
 Proof.
   vm_compute. repeat split; reflexivity.
 Qed.
+
+Example full_with_unused_slot :
+  let L := mk_layout [2] 1 0 in
+  let h := fun _ _ : nat => 0 in
+  match funnel_insert Nat.eqb L h (repeat None (capacity L)) 1 10 with
+  | Inserted t =>
+      nth_error t 1 = Some None /\
+      funnel_insert Nat.eqb L h t 1 20 = AlreadyPresent t /\
+      funnel_insert Nat.eqb L h t 2 20 = Full t
+  | _ => False
+  end.
+Proof. repeat split; reflexivity. Qed.
 
 End FunnelTable.

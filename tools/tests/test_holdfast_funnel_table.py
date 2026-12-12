@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Kernel-replay audit for mechanized Funnel Hashing in Rocq 9.3.0."""
+"""Replay the fixed-capacity [funnel model](../rocq/funnel_table.v) in Rocq."""
 
 from tests.harness import Case, ensure
 from tests.test_holdfast_graded import _replay
@@ -12,14 +12,16 @@ _FUNNEL_PROOFS = (
     "lookup_after_insert_hit",
     "insert_preserves_other_keys",
     "insert_full_fails_closed",
+    "insert_full_iff_probes_exhausted",
     "probe_steps_bounded",
     "demo_funnel_behavior",
+    "full_with_unused_slot",
 )
 
 
 def _replay_funnel_table() -> None:
     _replay("funnel_table", "FunnelTable", _FUNNEL_PROOFS, ())
-    ensure(len(_FUNNEL_PROOFS) == 9, "funnel theorem audit list mismatch")
+    ensure(len(_FUNNEL_PROOFS) == 11, "funnel theorem audit list mismatch")
 
 
 def cases() -> list[Case]:
