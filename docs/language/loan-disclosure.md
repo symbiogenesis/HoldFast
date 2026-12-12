@@ -89,10 +89,29 @@ The argument extends to independent components with different finite local
 alphabets. In any minimum local partition, merging two used classes must
 destroy the existence of a common schedule, since a successful merge would
 give a smaller partition. The downstream encoder must therefore be injective
-on the product of the used alphabets. The joint upper bound requires a
-producer that still has the private choices when it builds the batch.
+on the product of the used alphabets.
+[Separation of minimal classes](../../tools/rocq/loan_disclosure_factorization.v#minimum_alphabet_separates) ·
 [Projection of joint scripts](../../tools/rocq/loan_disclosure_factorization.v#project_joint_cleanup) ·
 [Injectivity after local tagging](../../tools/rocq/loan_disclosure_factorization.v#postencoding_injective_on_realizable_tuples)
+
+**How much local information suffices?** For the independent rings, a
+downstream encoder can attain the joint optimum of `n + 1` scripts with
+exactly `n + 1` local labels per component. Have each component report
+`min(j, n)`. Pick a cut `t` among `0, …, n` absent from these reports. Any
+child equal to `t` would have reported `t`, so the cut is safe. Each label
+also permits local cleanup by cutting at any other label. When `h > n + 1`,
+the last label groups several private choices.
+[Rocq upper bound](../../tools/rocq/loan_disclosure_batch.v#capped_labels_suffice)
+
+To see why each component needs at least that many labels, fix one
+component. For each of the `n + 1` scripts, choose an edge it violates there.
+If two chosen edges share a local label, that label rules out both scripts.
+The downstream encoder must use the same script for every private tuple
+with the same reports. Assign each of the other `n − 1` scripts a different
+remaining component and report the label of an edge it violates there.
+Independence makes the resulting reports feasible together, yet no script
+can serve them. Thus all `n + 1` chosen edges must have distinct labels.
+[Rocq lower bound](../../tools/rocq/loan_disclosure_batch.v#optimal_table_needs_distinct_labels)
 
 ## Inferring an interface from explicit routes
 

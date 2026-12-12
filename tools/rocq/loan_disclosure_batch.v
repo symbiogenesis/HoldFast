@@ -117,5 +117,85 @@ Proof.
     exists tag. split; [lia | exact legal].
 Qed.
 
+(* A public script may depend only on the local labels. Each feasible
+   tuple needs one script that works for every tuple with those labels. *)
+Definition covers_labels n (label : nat -> nat -> nat) (table : nat -> ranking) :=
+  forall route, valid_tuple n route -> exists tag, tag < S n /\
+    forall other, valid_tuple n other ->
+      (forall c, c < n -> label c (other c) = label c (route c)) ->
+      safe n other (table tag).
+
+Theorem capped_labels_suffice n : n < ring_size ->
+  covers_labels n (fun _ j => Nat.min j n) diagonal.
+Proof.
+  intros small route _. set (labels := fun c => Nat.min (route c) n).
+  destruct (encode_fresh n labels) as [bound avoids].
+  exists (encode n labels). split; [exact bound |].
+  intros other valid same. apply diagonal_safe; [exact valid | lia |].
+  intros c hc equal. apply (avoids c hc). unfold labels at 1.
+  rewrite <- (same c hc), equal. apply Nat.min_l. lia.
+Qed.
+
+Definition exchange a b i :=
+  if Nat.eq_dec i a then b else if Nat.eq_dec i b then a else i.
+
+Lemma exchange_twice a b i : exchange a b (exchange a b i) = i.
+Proof.
+  unfold exchange. destruct (Nat.eq_dec i a), (Nat.eq_dec i b);
+    repeat match goal with
+      | |- context [Nat.eq_dec ?x ?y] => destruct (Nat.eq_dec x y)
+      end; congruence.
+Qed.
+
+Lemma exchange_last n a i : a <= n -> i <= n -> i <> a -> exchange a n i < n.
+Proof. unfold exchange. destruct (Nat.eq_dec i a), (Nat.eq_dec i n); lia. Qed.
+
+(* If two rows fail on the same local label at c, assign the first to
+   c and omit the second. Two swaps assign all other rows bijectively
+   to the remaining coordinates. *)
+Theorem optimal_table_needs_distinct_labels n label table :
+  covers_labels n label table ->
+  forall c, c < n -> exists child,
+    (forall t, t <= n -> child t < ring_size) /\
+    (forall a b, a <= n -> b <= n ->
+      label c (child a) = label c (child b) -> a = b).
+Proof.
+  intros cover c hc. set (child := fun t => failing_route (table t c)).
+  exists child. split; [intros t _; exact (proj1 (failing_route_spec (table t c))) |].
+  intros a b ha hb same. destruct (Nat.eq_dec a b) as [equal|different]; [exact equal |].
+  exfalso. set (j := exchange b n a).
+  assert (hj : j < n) by (apply exchange_last; lia).
+  set (row := fun i => exchange b n (exchange c j i)).
+  assert (at_c : row c = a).
+  { unfold row. replace (exchange c j c) with j by
+      (unfold exchange; destruct (Nat.eq_dec c c); congruence).
+    apply exchange_twice. }
+  set (route := fun i => failing_route (table (row i) i)).
+  assert (valid : valid_tuple n route).
+  { intros i _. exact (proj1 (failing_route_spec (table (row i) i))). }
+  destruct (cover route valid) as [t [ht fits]].
+  destruct (Nat.eq_dec t b) as [->|other].
+  - set (alt := fun i => if Nat.eq_dec i c then child b else route i).
+    assert (bounded : valid_tuple n alt).
+    { intros i hi. unfold alt. destruct (Nat.eq_dec i c);
+        [exact (proj1 (failing_route_spec (table b c))) | now apply valid]. }
+    assert (unchanged : forall i, i < n -> label i (alt i) = label i (route i)).
+    { intros i _. unfold alt. destruct (Nat.eq_dec i c) as [->|]; [|reflexivity].
+      unfold route. rewrite at_c. symmetry. exact same. }
+    specialize (fits alt bounded unchanged c hc).
+    replace (alt c) with (child b) in fits by
+      (unfold alt; destruct (Nat.eq_dec c c); congruence).
+    unfold child in fits. pose proof (proj2 (failing_route_spec (table b c))). lia.
+  - set (i := exchange c j (exchange b n t)).
+    assert (hi : i < n).
+    { assert (bound : exchange b n t < n) by (apply exchange_last; lia).
+      unfold i, exchange at 1.
+      destruct (Nat.eq_dec (exchange b n t) c), (Nat.eq_dec (exchange b n t) j); lia. }
+    assert (assigned : row i = t) by (unfold row, i; now rewrite !exchange_twice).
+    specialize (fits route valid (fun _ _ => eq_refl) i hi).
+    unfold route in fits. rewrite assigned in fits.
+    pose proof (proj2 (failing_route_spec (table t i))). lia.
+Qed.
+
 End Rings.
 End LoanDisclosureBatch.
