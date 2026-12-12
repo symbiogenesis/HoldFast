@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from typing import Final, TypedDict, cast
 
-from toolchain import first_slice, parser, rocq_cache, solver_ledger
+from toolchain import first_slice, gallina_module_name, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.borrow_origins import ResultOutcome, ReturnPath
 from toolchain.elaborate_types import CheckedElaboration, RuntimeTyping, _parse_numeric_magnitude
@@ -119,6 +119,9 @@ PACKET_AUTHORED_BINDING_THEOREMS: Final[tuple[str, ...]] = (
 )
 
 PACKET_PREDICATE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_predicates", "binding_parses_authored_guard_inputs")
+PACKET_GUARD_SITE_THEOREMS: Final = (
+    "binding_guard_source_sites", "binding_guard_word_equations", "binding_guard_nonoverflow",
+)
 PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS: Final = ("binding_parses_authored_destination_writes",)
 PACKET_RETURN_SYNTAX_THEOREMS: Final = ("binding_parses_authored_returns",)
 PACKET_HELPER_SYNTAX_THEOREMS: Final = ("binding_parses_authored_helpers",)
@@ -207,10 +210,11 @@ _ERASURE_EXPORTS: Final = (
     "holdfast_d54_PrepareAndValidatePacket", "holdfast_d54_PrepareAndValidatePacket_post_dst",
 )
 
-_EXPECTED_GUARD_EXPRESSIONS: Final[dict[str, tuple[str, ...]]] = {
-    "ComputePacketChecksum": ("(4UL + i)",),
-    "PrepareAndValidatePacket": ("(4UL + payloadLen)",),
-}
+_PACKET_ADDITIONS: Final = (
+    ("ComputePacketChecksum", "i", 4),
+    ("PrepareAndValidatePacket", "payloadLen", 1),
+    ("PrepareAndValidatePacket", "payloadLen", 1),
+)
 
 _MUTATING_METHODS: Final[frozenset[str]] = frozenset({
     "Fill",
@@ -975,12 +979,13 @@ def _extract_pipeline_and_exits(
 
 
 def _collect_usize_addition_sites(
+    source: bytes,
     decls: Mapping[str, AstNode],
     checked: CheckedElaboration,
     observations: Sequence[Mapping[str, object]],
     lowered_c: str,
 ) -> list[JsonObject]:
-    ast_sites: list[tuple[str, list[int], int]] = []
+    ast_sites: list[tuple[str, AstNode]] = []
 
     def walk(fn_name: str, node: object) -> None:
         if isinstance(node, list):
@@ -996,9 +1001,7 @@ def _collect_usize_addition_sites(
             and isinstance(op := node.get("operator"), dict)
             and op.get("text") == "+"
         ):
-            span = cast("list[int]", node["span"])
-            op_start = cast("list[int]", op["span"])[0]
-            ast_sites.append((fn_name, span, op_start))
+            ast_sites.append((fn_name, node))
         for val in node.values():
             walk(fn_name, val)
 
@@ -1008,46 +1011,59 @@ def _collect_usize_addition_sites(
     if len(ast_sites) != 3:
         raise ValueError(f"expected 3 guarded usize addition sites, found {len(ast_sites)}")
 
-    obs_by_key = {
-        (cast("str", obs.get("declaration")), tuple(cast("Sequence[int]", obs.get("span", ())))): obs
-        for obs in observations
-        if obs.get("operation") == "+"
-    }
-
+    partial_ops = [obs for obs in observations if obs.get("operation") in ("+", "-", "*", "/", "%")]
+    if len(partial_ops) != len(ast_sites):
+        raise ValueError("diverged lowered C guard site count")
+    lowered = lowered_c.encode()
+    exports = solver_ledger.word_exports(checked.gallina)
+    module = gallina_module_name(checked.module)
+    cursor = witness = 0
     sites: list[JsonObject] = []
-    for idx, (fn_name, span, op_start) in enumerate(ast_sites):
+    for idx, ((fn_name, node), obs, expected) in enumerate(zip(ast_sites, partial_ops, _PACKET_ADDITIONS, strict=True)):
+        declaration, right, count = expected
+        span = cast("list[int]", node["span"])
+        start, end = span
+        left_span, right_span = (cast("list[int]", _unwrap_group(node[key])["span"]) for key in ("left", "right"))
+        op_start, op_end = cast("list[int]", cast("AstNode", node["operator"])["span"])
+        if (fn_name != declaration or _expression_shape(node) != ("+", 4, right)
+                or not 0 <= start == left_span[0] < left_span[1] <= op_start < op_end <= right_span[0] < right_span[1]
+                or right_span[1] != end or end > len(source)
+                or source[start:left_span[1]] != b"4" or source[right_span[0]:end] != right.encode()
+                or source[op_start:op_end] != b"+" or source[left_span[1]:right_span[0]].strip() != b"+"):
+            raise ValueError(f"diverged authored guard operands at {fn_name} {span}")
         fact = checked.integer_operations.get(op_start)
         if fact != ("+", "usize"):
             raise ValueError(
                 f"addition site at {fn_name} {span} lacks checked ('+', 'usize') fact: got {fact!r}"
             )
-        obs = obs_by_key.get((fn_name, tuple(span)))
-        if obs is None:
-            raise ValueError(f"diverged lowered C guard site: missing observation for {fn_name} {span}")
-        width = obs.get("width")
-        c_expr = obs.get("c_expression")
-        expected_exprs = _EXPECTED_GUARD_EXPRESSIONS.get(fn_name, ())
-        if (
-            width != "usize"
-            or not isinstance(c_expr, str)
-            or c_expr not in expected_exprs
-            or c_expr not in lowered_c
-        ):
-            raise ValueError(
-                f"diverged lowered C guard site at {fn_name} {span}: "
-                f"width={width!r}, c_expression={c_expr!r}"
-            )
+        c_expr = f"(4UL + {right})"
+        c_start = lowered.find(c_expr.encode(), cursor)
+        operands = [left_span, right_span]
+        if (obs.get("declaration") != fn_name or obs.get("kind") != "binary" or obs.get("operation") != "+"
+                or obs.get("width") != "usize" or obs.get("span") != span or obs.get("operand_spans") != operands
+                or obs.get("c_expression") != c_expr or c_start < 0):
+            raise ValueError(f"diverged lowered C guard site at {fn_name} {span}")
+        cursor = c_start + len(c_expr)
+        names = [f"holdfast_word_{start}_{end}_{index}" for index in range(witness, witness + count)]
+        if exports[witness:witness + count] != names:
+            raise ValueError(f"missing or misplaced word equations at {fn_name} {span}")
+        witness += count
         sites.append({
             "site_index": idx,
             "declaration": fn_name,
             "span": span,
+            "operand_spans": operands,
+            "guard_theorems": [f"{module}.{name}" for name in names],
             "operator": "+",
             "width": "usize",
             "operand_width_bits": 64,
             "guard_discharged": True,
             "lowered_c_tag": idx + 1,
             "c_expression": c_expr,
+            "c_span": [c_start, cursor],
         })
+    if len(exports) != witness:
+        raise ValueError("unexpected packet word equations")
     return sites
 
 
@@ -1188,7 +1204,9 @@ def _extract_core_from_artifacts(
             raise ValueError(f"missing contract block between signature and body of {name}")
         contract_blocks[name] = {"span": [left, right], "contract_hex": source_bytes[left:right].hex()}
     effects_by_fn, loan_summary = _extract_effects_and_loans(decls, checked, pipeline["return_paths"])
-    guard_sites = _collect_usize_addition_sites(decls, checked, observations, lowered_c)
+    guard_sites = _collect_usize_addition_sites(source_bytes, decls, checked, observations, lowered_c)
+    if first_slice.lower_to_c(source_bytes, parsed, checked=checked)[0] != lowered_c:
+        raise ValueError("packet guard sites require the exact regenerated lowering")
     module_proofs = _extract_module_proof_blocks(parsed)
 
     write_pkt8_writes = cast("list[str]", effects_by_fn["WritePacket8"]["writes"])
@@ -1223,6 +1241,7 @@ def _extract_core_from_artifacts(
         "runtime_projection_sha256": runtime_projection_sha256,
         "runtime_statement_count": len(pavp_stmts),
         "guarded_usize_add_sites": guard_sites,
+        "lowered_c_hex": lowered_c.encode().hex(),
         "effects": effects_by_fn,
         "loan_disposal_summary": loan_summary,
         "deployed_claims_closed": False,
@@ -1466,6 +1485,67 @@ Theorem binding_parses_packet_contracts :
 Proof. vm_compute. repeat split. Qed."""
 
 
+def _byte_term(raw: bytes) -> str:
+    # Bound the depth of the list notation expanded by Rocq.
+    chunks = ("[" + "; ".join(map(str, raw[i:i + 128])) + "]" for i in range(0, len(raw), 128))
+    return "List.concat [" + ";\n    ".join(chunks) + "]"
+
+
+def _guard_site_proof(core_report: JsonObject) -> str:
+    sites = cast("list[JsonObject]", core_report["guarded_usize_add_sites"])
+    helper = cast("dict[str, JsonObject]", core_report["helper_bodies"])["ComputePacketChecksum"]
+    guard = cast("list[JsonObject]", core_report["guard_headers"])[2]
+    loop_start, loop_stop = cast("list[int]", helper["span"])
+    guard_start, guard_stop = cast("list[int]", guard["condition_span"])
+    lowered = bytes.fromhex(cast("str", core_report["lowered_c_hex"]))
+    locations = []
+    for site in sites:
+        lhs, rhs = cast("list[list[int]]", site["operand_spans"])
+        start, end = cast("list[int]", site["c_span"])
+        locations.append(f"PacketWords.locate {lhs[0]} {lhs[1]} {rhs[0]} {rhs[1]} {start} {end}")
+    return f"""Definition lowered_c : list nat := {_byte_term(lowered)}.
+
+Theorem binding_guard_source_sites :
+  PacketWords.check packet_source lowered_c (core_guard_sites extracted_model)
+    [{"; ".join(locations)}] {loop_start} {loop_stop} {guard_start} {guard_stop} = true.
+Proof. vm_compute. reflexivity. Qed."""
+
+
+def _guard_word_proof(sites: list[JsonObject]) -> str:
+    # Each theorem must have the type of the actual checked operation, including
+    # the unrolled index or the widening of an arbitrary represented length byte.
+    witnesses = [f"FirstSlice.{name}" for site in sites for name in cast("list[str]", site["guard_theorems"])]
+    i0, i1, i2, i3, packet, destination = witnesses
+    return f"""Definition checked_offset (offset : nat) (rhs : holdfast_int 4) :=
+  let lhs := holdfast_nat_to_usize offset in
+  holdfast_int_chk_add 4 lhs rhs =
+    holdfast_Result_Ok (holdfast_int 4) holdfast_ArithmeticError (holdfast_int_add 4 lhs rhs).
+
+Theorem binding_guard_word_equations :
+  Forall (fun i => checked_offset (checksum_payload_offset extracted_checksum) (holdfast_nat_to_usize i))
+    (seq (checksum_start extracted_checksum) (checksum_limit extracted_checksum - checksum_start extracted_checksum)) /\\
+  (forall raw, checked_offset (length_packet_offset extracted_length) (holdfast_int_from 0 4 raw)) /\\
+  (forall raw, checked_offset (length_destination_offset extracted_length) (holdfast_int_from 0 4 raw)).
+Proof.
+  split.
+  - constructor; [exact {i0} |].
+    constructor; [exact {i1} |].
+    constructor; [exact {i2} |].
+    constructor; [exact {i3} | constructor].
+  - split; [exact {packet} | exact {destination}].
+Qed.
+
+Theorem binding_guard_nonoverflow inp :
+  ((length_payload_limit extracted_length <? pi_raw_len inp) = false ->
+    PacketWords.fits (length_packet_offset extracted_length) (pi_raw_len inp) /\\
+    PacketWords.fits (length_destination_offset extracted_length) (pi_raw_len inp)) /\\
+  (forall i, evaluate_length extracted_length inp = true ->
+    (i <? pi_raw_len inp) = true ->
+    PacketWords.fits (checksum_payload_offset extracted_checksum) i /\\
+    checksum_payload_offset extracted_checksum + i < pi_pkt_len inp).
+Proof. exact (PacketWords.guard_nonoverflow inp). Qed."""
+
+
 def _package_parsing_proof(core_report: JsonObject) -> str:
     """Join the separately parsed interface fragments to the complete source in Rocq."""
     packet_file = cast("JsonObject", core_report["packet_file"])
@@ -1479,11 +1559,6 @@ def _package_parsing_proof(core_report: JsonObject) -> str:
     bodies = {**cast("dict[str, JsonObject]", core_report["helper_bodies"]),
               "PrepareAndValidatePacket": cast("JsonObject", core_report["validator_body"])}
     blocks = cast("dict[str, JsonObject]", core_report["contract_blocks"])
-
-    def byte_term(raw: bytes) -> str:
-        # Bound the depth of the list notation expanded by Rocq.
-        chunks = ("[" + "; ".join(map(str, raw[i:i + 128])) + "]" for i in range(0, len(raw), 128))
-        return "List.concat [" + ";\n    ".join(chunks) + "]"
 
     terms = []
     for row in rows:
@@ -1506,9 +1581,9 @@ def _package_parsing_proof(core_report: JsonObject) -> str:
             cursor = right
         if cursor != stop:
             raise ValueError(f"incomplete packet file declaration for {name}")
-        terms.append(f"({start}%N, {stop}%N, {byte_term(bytes(raw))})")
+        terms.append(f"({start}%N, {stop}%N, {_byte_term(bytes(raw))})")
     declarations = ";\n    ".join(terms)
-    return f"""Definition packet_source : list nat := {byte_term(source)}.
+    return f"""Definition packet_source : list nat := {_byte_term(source)}.
 
 Definition declaration_at (source : list nat) (start stop : N) : GuardSyntax.source_fragment :=
   (start, stop, firstn (N.to_nat (stop - start)) (skipn (N.to_nat start) source)).
@@ -1847,6 +1922,10 @@ Proof.
   exact binding_guards_all_bound.
 Qed.
 
+{_guard_site_proof(core_report)}
+
+{_guard_word_proof(guards)}
+
 Theorem binding_framing_sites_present :
   length extracted_framing_sites = 3 /\\
   Forall (fun site => fst site < snd site) extracted_framing_sites.
@@ -1973,6 +2052,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         *(f"PacketAuthoredCore.{name}" for name in PACKET_AUTHORED_CORE_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_AUTHORED_BINDING_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_PREDICATE_SYNTAX_THEOREMS),
+        *(f"PacketAuthoredBinding.{name}" for name in PACKET_GUARD_SITE_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_RETURN_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_HELPER_SYNTAX_THEOREMS),
@@ -2427,6 +2507,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
         "core_theorems": list(PACKET_AUTHORED_CORE_THEOREMS),
         "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
         "predicate_syntax_theorems": list(PACKET_PREDICATE_SYNTAX_THEOREMS),
+        "guard_site_theorems": list(PACKET_GUARD_SITE_THEOREMS),
         "destination_write_syntax_theorems": list(PACKET_DESTINATION_WRITE_SYNTAX_THEOREMS),
         "return_syntax_theorems": list(PACKET_RETURN_SYNTAX_THEOREMS),
         "helper_syntax_theorems": list(PACKET_HELPER_SYNTAX_THEOREMS),

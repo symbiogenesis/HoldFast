@@ -334,6 +334,22 @@ def _extract_authored_core_case() -> None:
         [g["c_expression"] for g in guards] == ["(4UL + i)", "(4UL + payloadLen)", "(4UL + payloadLen)"],
         f"unexpected lowered C guard expressions: {guards!r}",
     )
+    lowered = bytes.fromhex(cast("str", report["lowered_c_hex"]))
+    ensure(sha256_bytes(lowered) == cast("dict[str, str]", report["source_package"])["lowered_c_sha256"],
+           "the guard reader must see the same C unit as the packet source package")
+    cursor = 0
+    for site, rhs, indices in zip(guards, (b"i", b"payloadLen", b"payloadLen"), (range(4), [4], [5]), strict=True):
+        start, end = cast("list[int]", site["span"])
+        left, right = cast("list[list[int]]", site["operand_spans"])
+        ensure(source[start:end] == b"4 + " + rhs and source[slice(*left)] == b"4" and source[slice(*right)] == rhs,
+               "addition must preserve both operand spans")
+        c_start, c_end = cast("list[int]", site["c_span"])
+        ensure(cursor <= c_start and lowered[c_start:c_end] == b"(4UL + " + rhs + b")",
+               "each addition must have its own ordered C expression")
+        ensure(site["guard_theorems"] == [
+            f"HoldFast_HoldFast_FirstSlice.holdfast_word_{start}_{end}_{i}" for i in indices
+        ], "each site must consume its own guard equations")
+        cursor = c_end
 
     effects = cast("dict[str, dict[str, object]]", report["effects"])
     pavp_eff = effects["PrepareAndValidatePacket"]
@@ -373,6 +389,9 @@ def _qualify_packet_source_core_case() -> None:
     ensure(rocq.get("axioms") == [], f"expected 0 axioms in PacketAuthoredBinding, got {rocq.get('axioms')!r}")
     ensure(rocq["predicate_syntax_theorems"] == ["binding_parses_authored_predicates", "binding_parses_authored_guard_inputs"],
            "Rocq must audit the authored guard headers and their input binding equalities")
+    ensure(rocq["guard_site_theorems"] == [
+        "binding_guard_source_sites", "binding_guard_word_equations", "binding_guard_nonoverflow",
+    ], "Rocq must audit the three additions and all six word equations")
     ensure(rocq["destination_write_syntax_theorems"] == ["binding_parses_authored_destination_writes"],
            "Rocq must audit the authored scrub and header-write equations")
     ensure(rocq["return_syntax_theorems"] == ["binding_parses_authored_returns"],
@@ -629,6 +648,26 @@ def _negative_controls_direct_case() -> None:
     with raises(ValueError, msg="diverged lowered C guard site must be refused") as exc6:
         packet_source_core._extract_core_from_artifacts(raw, parsed, checked, lowered_c, div_obs)
     ensure("diverged lowered C guard site" in str(exc6.exception), f"unexpected message: {exc6.exception}")
+
+    additions = [item for item in observations if item.get("operation") == "+"]
+    operand_swap = [{**item, "operand_spans": additions[2]["operand_spans"]} if item is additions[1] else item
+                    for item in observations]
+    for changed in (operand_swap, [*observations, additions[0]]):
+        with raises(ValueError, msg="reused guard operands or observations must refuse") as error:
+            packet_source_core._extract_core_from_artifacts(raw, parsed, checked, lowered_c, changed)
+        ensure("diverged lowered C guard site" in str(error.exception), str(error.exception))
+    changed_c = lowered_c.replace("(4UL + payloadLen)", "(3UL + payloadLen)", 1)
+    ensure(changed_c.count("(4UL + payloadLen)") == 1, "one intact copy must remain to challenge the guard check")
+    for candidate_c, reason in ((changed_c, "diverged lowered C guard site"),
+                                (changed_c + "/* (4UL + payloadLen) */", "exact regenerated lowering")):
+        with raises(ValueError, msg="a different C occurrence cannot justify the changed addition") as error:
+            packet_source_core._extract_core_from_artifacts(raw, parsed, checked, candidate_c, observations)
+        ensure(reason in str(error.exception), str(error.exception))
+    witness = solver_ledger.word_exports(checked.gallina)[0]
+    missing_witness = replace(checked, gallina=checked.gallina.replace(witness, "changed_name"))
+    with raises(ValueError, msg="a missing loop-index witness must refuse") as error:
+        packet_source_core._extract_core_from_artifacts(raw, parsed, missing_witness, lowered_c, observations)
+    ensure("missing or misplaced word equations" in str(error.exception), str(error.exception))
 
     origins = next(item for item in checked.borrow_origins if item.callable == "PrepareAndValidatePacket")
     *errors, success = origins.paths
