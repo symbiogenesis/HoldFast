@@ -1,6 +1,10 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-(* Fixed-capacity Funnel Hashing (Farach-Colton, Krapivin, Kuszmaul) for HoldFast's zero-heap static storage (slots stay immovable once written). *)
+(* A fixed-capacity model inspired by funnel hashing. Arbitrary hash
+   functions select one bucket per nonempty level, followed by a linear
+   overflow scan. Bounds concern logical probes. The published probability
+   bounds and physical storage costs lie outside this model.
+   [Verification strategy](../../docs/assurance/verification-strategy.md) *)
 
 From Stdlib Require Import List Arith.PeanoNat Bool.Bool.
 Import ListNotations.
@@ -261,58 +265,76 @@ Proof.
     + discriminate.
 Qed.
 
+Lemma insert_seq_no_reordering : forall {K V : Type} (eqb : K -> K -> bool)
+    (t : Table K V) probes k v t' i kv,
+  insert_seq eqb t probes k v = Inserted t' ->
+  nth_error t i = Some (Some kv) ->
+  nth_error t' i = Some (Some kv).
+Proof.
+  intros K V eqb t probes k v t' i kv Hins Hocc.
+  apply insert_seq_only_writes_empty in Hins as [widx [Hempty ->]].
+  rewrite nth_error_set_slot_other; [exact Hocc |].
+  intros Heq; subst. rewrite Hocc in Hempty. discriminate.
+Qed.
+
 Theorem insert_no_reordering : forall {K V : Type} (eqb : K -> K -> bool)
     (L : FunnelLayout) (h : nat -> K -> nat) (t : Table K V) k v t' i kv,
   funnel_insert eqb L h t k v = Inserted t' ->
   nth_error t i = Some (Some kv) ->
   nth_error t' i = Some (Some kv).
 Proof.
-  intros K V eqb L h t k v t' i kv Hins Hocc.
-  unfold funnel_insert in Hins.
-  apply insert_seq_only_writes_empty in Hins as [widx [Hempty ->]].
-  rewrite nth_error_set_slot_other; [exact Hocc |].
-  intros Heq; subst. rewrite Hocc in Hempty. discriminate.
+  intros K V eqb L h t k v t' i kv. apply insert_seq_no_reordering.
 Qed.
 
 (* ------------------------------------------------------------------ *)
 (* 5. Lookup hit after insertion & 6. Preservation of other keys      *)
 (* ------------------------------------------------------------------ *)
 
-Lemma lookup_seq_after_insert_hit : forall {K V : Type} (eqb : K -> K -> bool)
+(* Every probe preceding a successful write was occupied. Preserving those
+   slots and the written slot suffices for both lookup and reinsertion. *)
+Lemma insert_seq_stable_hit : forall {K V : Type} (eqb : K -> K -> bool)
     (eqb_refl : forall x, eqb x x = true)
-    t probes (k : K) (v : V) t',
-  lookup_seq eqb t probes k = None ->
+    t probes (k : K) (v : V) t' later w,
   insert_seq eqb t probes k v = Inserted t' ->
-  lookup_seq eqb t' probes k = Some v.
+  (forall i kv, nth_error t' i = Some (Some kv) -> nth_error later i = Some (Some kv)) ->
+  lookup_seq eqb later probes k = Some v /\
+  insert_seq eqb later probes k w = AlreadyPresent later.
 Proof.
   intros K V eqb eqb_refl t probes; induction probes as [|idx rest IH];
-    intros k v t' Hmiss Hins; simpl in *.
+    intros k v t' later w Hins Hkeep; simpl in *.
   - discriminate.
   - destruct (nth_error t idx) as [[ [k' v'] | ] | ] eqn:Hslot; try discriminate.
     + destruct (eqb k k') eqn:Heq; [discriminate|].
-      pose proof Hins as Hins_copy.
-      apply insert_seq_only_writes_empty in Hins as [widx [Hempty Ht']].
-      assert (Hneq : idx <> widx).
-      { intros ->. rewrite Hslot in Hempty. discriminate. }
-      rewrite Ht', nth_error_set_slot_other; [|exact Hneq].
-      simpl in Hmiss.
-      rewrite Hslot, Heq. rewrite Ht' in Hins_copy. eapply IH; [exact Hmiss | exact Hins_copy].
+      assert (Hlater : nth_error later idx = Some (Some (k', v'))).
+      { apply Hkeep. eapply insert_seq_no_reordering; eauto. }
+      rewrite Hlater, Heq. eapply IH; eauto.
     + inversion Hins; subst.
-      rewrite nth_error_set_slot_same.
-      * rewrite eqb_refl. reflexivity.
-      * eapply nth_error_Some_lt. exact Hslot.
+      assert (Hlater : nth_error later idx = Some (Some (k, v))).
+      { apply Hkeep, nth_error_set_slot_same. eapply nth_error_Some_lt. exact Hslot. }
+      rewrite Hlater, eqb_refl. split; reflexivity.
 Qed.
 
 Theorem lookup_after_insert_hit : forall {K V : Type} (eqb : K -> K -> bool)
     (eqb_refl : forall x, eqb x x = true)
     (L : FunnelLayout) (h : nat -> K -> nat) (t : Table K V) k v t',
-  funnel_lookup eqb L h t k = None ->
   funnel_insert eqb L h t k v = Inserted t' ->
   funnel_lookup eqb L h t' k = Some v.
 Proof.
-  intros K V eqb eqb_refl L h t k v t' Hmiss Hins.
-  unfold funnel_lookup, funnel_insert in *.
-  eapply lookup_seq_after_insert_hit; eauto.
+  intros K V eqb eqb_refl L h t k v t' Hins.
+  exact (proj1 (insert_seq_stable_hit eqb eqb_refl t (probe_sequence L h k)
+    k v t' t' v Hins (fun _ _ H => H))).
+Qed.
+
+Theorem reinsert_after_extension : forall {K V : Type} (eqb : K -> K -> bool)
+    (eqb_refl : forall x, eqb x x = true)
+    (L : FunnelLayout) (h : nat -> K -> nat) (t : Table K V) k v t' later w,
+  funnel_insert eqb L h t k v = Inserted t' ->
+  (forall i kv, nth_error t' i = Some (Some kv) -> nth_error later i = Some (Some kv)) ->
+  funnel_lookup eqb L h later k = Some v /\
+  funnel_insert eqb L h later k w = AlreadyPresent later.
+Proof.
+  intros K V eqb eqb_refl L h t k v t' later w.
+  apply insert_seq_stable_hit. exact eqb_refl.
 Qed.
 
 Lemma lookup_seq_preserved_at_set_empty : forall {K V : Type} (eqb : K -> K -> bool)
@@ -372,6 +394,35 @@ Proof.
   unfold funnel_insert in Hins. eapply insert_seq_full_unchanged; eauto.
 Qed.
 
+Theorem insert_full_iff_probes_exhausted : forall {K V : Type} (eqb : K -> K -> bool)
+    (L : FunnelLayout) (h : nat -> K -> nat) (t : Table K V) k v,
+  length t = capacity L ->
+  (funnel_insert eqb L h t k v = Full t <->
+   forall i, In i (probe_sequence L h k) ->
+     exists k' v', nth_error t i = Some (Some (k', v')) /\ eqb k k' = false).
+Proof.
+  intros K V eqb L h t k v Hlen.
+  assert (Hvalid : forall i, In i (probe_sequence L h k) -> i < length t).
+  { rewrite Hlen. apply probe_indices_in_bounds. }
+  unfold funnel_insert. revert Hvalid.
+  induction (probe_sequence L h k) as [|idx rest IH]; intros Hvalid; simpl.
+  - split; [intros _ i Hin; contradiction | reflexivity].
+  - specialize (IH (fun i Hin => Hvalid i (or_intror Hin))).
+    split.
+    + intros Hfull.
+      destruct (nth_error t idx) as [[[k' v']|]|] eqn:Hslot.
+      * destruct (eqb k k') eqn:Heq; [discriminate|].
+        intros i [<- | Hin].
+        -- exists k', v'. split; assumption.
+        -- exact (proj1 IH Hfull i Hin).
+      * discriminate.
+      * specialize (Hvalid idx (or_introl eq_refl)).
+        apply nth_error_Some in Hvalid. contradiction.
+    + intros Hall.
+      destruct (Hall idx (or_introl eq_refl)) as [k' [v' [Hslot Heq]]].
+      rewrite Hslot, Heq. apply IH. intros i Hin. apply Hall. right. exact Hin.
+Qed.
+
 Lemma probe_levels_length_le : forall {K : Type} b (h : nat -> K -> nat) k ls lvl off,
   length (probe_levels b h k ls lvl off) <= length ls * b.
 Proof.
@@ -414,5 +465,17 @@ Example demo_funnel_behavior :
 Proof.
   vm_compute. repeat split; reflexivity.
 Qed.
+
+Example full_with_unused_slot :
+  let L := mk_layout [2] 1 0 in
+  let h := fun _ _ : nat => 0 in
+  match funnel_insert Nat.eqb L h (repeat None (capacity L)) 1 10 with
+  | Inserted t =>
+      nth_error t 1 = Some None /\
+      funnel_insert Nat.eqb L h t 1 20 = AlreadyPresent t /\
+      funnel_insert Nat.eqb L h t 2 20 = Full t
+  | _ => False
+  end.
+Proof. repeat split; reflexivity. Qed.
 
 End FunnelTable.
