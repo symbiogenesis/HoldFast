@@ -489,7 +489,11 @@ def _verify_separate_packages(root: Path, *, replay_rocq: bool) -> dict[str, obj
         if client_unit is None or views_unit is None or forward_unit is None:
             raise ValueError("linked proof units required for separate-package trial")
 
-        rocq_package_audit: dict[str, object] = {"replayed": False}
+        rocq_package_audit: dict[str, object] = {
+            "replayed": False,
+            "reported_axioms": None,
+            "zero_axioms": None,
+        }
         if replay_rocq:
             units = [(name, src.encode("utf-8")) for name, src in packages.proof_sources(outputs).items()]
             client_exports = [
@@ -868,8 +872,8 @@ def qualify_opaque_loan_trial(root: Path, *, replay_rocq: bool = True) -> dict[s
             "kernel_profile_ok": not solver_ledger.ledger(source_text),
             "theorem_count": len(OPAQUE_LOAN_THEOREMS),
             "theorems": list(OPAQUE_LOAN_THEOREMS),
-            "reported_axioms": [],
-            "zero_axioms": True,
+            "reported_axioms": None,
+            "zero_axioms": None,
         }
 
     total_ns = time.perf_counter_ns() - t_total

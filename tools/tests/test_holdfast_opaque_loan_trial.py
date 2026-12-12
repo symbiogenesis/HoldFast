@@ -172,6 +172,12 @@ def _package_and_rocq_replay() -> None:
         ensure(rc == 0 and out_path.is_file(), f"CLI exited with {rc}")
         parsed = json.loads(out_path.read_text(encoding="utf-8"))
         ensure(parsed["trial"] == "Q25fg" and parsed["production_admission"] is False, f"bad CLI output: {parsed}")
+        ensure(parsed["rocq_replay"]["kernel_profile_ok"] is True, "skipped mode lost the static profile check")
+        for audit in (parsed["rocq_replay"], parsed["package_trial"]["rocq_package_audit"]):
+            ensure(
+                audit["replayed"] is False and audit["zero_axioms"] is None and audit["reported_axioms"] is None,
+                f"skipped audit reported a kernel verdict: {audit}",
+            )
 
 
 def cases() -> list[Case]:
