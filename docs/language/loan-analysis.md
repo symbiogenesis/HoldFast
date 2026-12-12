@@ -527,17 +527,23 @@ requirement list has at most as many entries as the public inventory.
 [Restoration theorem](../../tools/rocq/loan_restoration_interface.v#summary_script_exact) ·
 [Size bound](../../tools/rocq/loan_restoration_interface.v#summary_requirements_bounded)
 
-**Source-event budgets.** For one backing owner, associate each feasible
-route with the subset of returned handles that refer to that backing. Each
-handle has a fixed nonnegative count of a named event, such as a source read
-through the handle. The owner receives the sum over that route's subset. A
-finite, nonempty route summary admits exactly the same upper-bound queries as
-another summary if and only if their downward closures under subset inclusion
-are equal. Equivalently, retaining the inclusion-maximal subsets is sufficient.
-To distinguish different closures, ask for one event per handle in a subset
-that only one closure covers. Its bound is the subset's cardinality in that
-closure and strictly smaller in the other. Feasibility is tracked separately.
-[Budget characterization](../../tools/rocq/loan_trace_interface.v#budgets_characterize_downward_closure)
+**Source-event budgets.** For one backing owner, each feasible route gives
+the subset of returned handles that refer to that backing. A query assigns
+each handle a nonnegative integer count of a named event, such as a source
+read, and fixes those counts across routes. The budget holds if the sum over
+each route's subset stays within it.
+
+Two finite, nonempty summaries agree for **every** choice of counts and
+budget exactly when their downward closures agree. The downward closure
+contains every subset of a feasible handle set. Removing handles cannot
+increase the sum, so retaining only inclusion-maximal sets preserves every
+answer. Conversely, if only one closure contains a set `S`, assign one event
+to each handle in `S` and zero elsewhere. The tight bound is the size of `S`
+in that summary and strictly smaller in the other. Track feasibility
+separately because an empty summary and a summary containing only the empty
+set both admit every nonnegative budget.
+[Budget characterization](../../tools/rocq/loan_trace_interface.v#budgets_characterize_downward_closure) ·
+[Maximal sets](../../tools/rocq/opaque_loan_trial.v#downward_closure_maximal_subsets_exact)
 
 For example, two shared views can select one buffer each, swapping which view
 points to which buffer. A second implementation can select the same buffer
