@@ -10,7 +10,7 @@ from toolchain.ast import HoldFastError
 from toolchain.elaborate import _Elaborator
 from toolchain.elaborate_holes import AssertionGoalError
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
-from toolchain.elaborate_types import _BOOL, _NAT, _apps, _Binding, _constant, _term
+from toolchain.elaborate_types import _BOOL, _NAT, _apps, _Binding, _constant, _Term, _term
 from toolchain.proof_certificates import (
     MAX_POLY_DEGREE,
     MAX_POLY_VARS,
@@ -892,6 +892,24 @@ public lemma MultiFactByProp(bool p, bool q, bool r)
     ensure(raised.exception.kind == "type", f"unexpected error kind: {raised.exception}")
 
 
+def _affine_sum_shape() -> None:
+    def depth(proof: _Term) -> int:
+        head, args = _Elaborator.spine(proof)
+        if head != _constant("holdfast_affine_add"):
+            leaves.append(proof)
+            return 0
+        return 1 + max(depth(args[-2]), depth(args[-1]))
+
+    zero = _term("nat", value=0)
+    inputs = []
+    for size in range(1, proof_certificates._MAX_AFFINE_INPUTS + 1):
+        inputs.append(proof_certificates._AffineInput(zero, zero, zero, zero, _constant(f"p{size}")))
+        result = proof_certificates.NatAffineProver._combine_balanced(inputs)
+        leaves: list[_Term] = []
+        ensure(depth(result.proof) == (size - 1).bit_length(), f"unbalanced sum of {size} premises")
+        ensure(leaves == [item.proof for item in inputs], f"lost or repeated premise at size {size}")
+
+
 def _nat_affine_div_cut_certificates(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     source = b"""module NatAffineDivCut;
 public Nat ParityContra(Nat i, Nat n) {
@@ -921,15 +939,11 @@ public Nat Align8(Nat c, Nat a, Nat b) {
     return c;
 }
 
-public Nat BalancedChain(Nat a, Nat b, Nat c, Nat d, Nat e, Nat f) {
+public Nat BalancedSum(Nat a, Nat b, Nat c, Nat d, Nat e, Nat f) {
     if (a <= b) {
-        if (b <= c) {
-            if (c <= d) {
-                if (d <= e) {
-                    if (e <= f) {
-                        assert a <= f;
-                    }
-                }
+        if (c <= d) {
+            if (e <= f) {
+                assert a + c + e <= b + d + f;
             }
         }
     }
@@ -941,6 +955,14 @@ public Nat BalancedChain(Nat a, Nat b, Nat c, Nat d, Nat e, Nat f) {
             return elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True)).gallina
 
         gallina = check(source)
+        # The rational pass spends four pairs on ParityContra. The integer
+        # proof needs additional pairs from the same assertion budget.
+        with patch.object(proof_certificates, "MAX_NAT_AFFINE_PAIRS", 4), raises(AssertionGoalError) as exhausted:
+            check(source)
+        pending = exhausted.exception
+        ensure(pending.kind == "limit" and pending.goal.status == "unresolved"
+               and "4 pair combinations: i + 1 <= n" in pending.message,
+               f"integer cuts exceeded the shared affine search budget: {pending}")
         bad = b"""module NatAffineDivCutBad;
 public Nat TooLoose(Nat i, Nat n) {
     if (2 * i <= 2 * n + 2) {
@@ -951,6 +973,11 @@ public Nat TooLoose(Nat i, Nat n) {
 """
         with raises(HoldFastError, msg="2 * i <= 2 * n + 2 must not prove i <= n"):
             check(bad)
+        # No row admits a rounding cut. Retrying would spend the two
+        # combinations a second time and mask this failure as exhaustion.
+        with patch.object(proof_certificates, "MAX_NAT_AFFINE_PAIRS", 2), raises(AssertionGoalError) as loose:
+            check(bad)
+        ensure(loose.exception.kind == "type", f"redundant affine retry: {loose.exception}")
 
     module = elaborate.gallina_module_name("NatAffineDivCut")
     consumers = []
@@ -965,9 +992,9 @@ public Nat TooLoose(Nat i, Nat n) {
         ("align8", b"assert c <= b;",
          "forall c a b, Nat.leb (8 * a) (8 * b + 7) = true -> Nat.leb (8 * c) (8 * a + 7) = true -> "
          "Nat.leb c b = true"),
-        ("balanced_chain", b"assert a <= f;",
-         "forall a b c d e f, Nat.leb a b = true -> Nat.leb b c = true -> Nat.leb c d = true -> "
-         "Nat.leb d e = true -> Nat.leb e f = true -> Nat.leb a f = true"),
+        ("balanced_sum", b"assert a + c + e <= b + d + f;",
+         "forall a b c d e f, Nat.leb a b = true -> Nat.leb c d = true -> Nat.leb e f = true -> "
+         "Nat.leb (a + c + e) (b + d + f) = true"),
     ):
         start = source.index(assertion)
         end = start + len(assertion)
@@ -976,15 +1003,19 @@ public Nat TooLoose(Nat i, Nat n) {
         definition_start = gallina.index(f"Definition {name} :")
         definition_end = gallina.index(".\n", definition_start)
         definition = gallina[definition_start:definition_end]
-        if label != "balanced_chain":
+        if label == "balanced_sum":
+            ensure(definition.count("holdfast_affine_add ") == 3,
+                   "expected three additions combining the negated goal and three premises")
+        else:
             ensure("holdfast_affine_div_cut" in definition, f"{label} did not emit holdfast_affine_div_cut")
         if label == "align8":
-            good_k = "holdfast_affine_div_cut"
-            ensure("(8 : Corelib.Init.Datatypes.nat)" in definition, "align8 missing divisor 8")
-            tampered = gallina[:definition_start] + definition.replace(
-                "(8 : Corelib.Init.Datatypes.nat)", "(7 : Corelib.Init.Datatypes.nat)", 1,
-            ) + gallina[definition_end:]
-            ensure(good_k in tampered, "corruption check lost div_cut")
+            # Keep the statement and the reflected input inequalities intact.
+            # In this fixture the environment contains only variables.
+            cut = definition.index("holdfast_affine_div_cut ")
+            operand = definition.index("holdfast_npe_", cut)
+            divisor = definition.index("(8 : Corelib.Init.Datatypes.nat)", cut, operand)
+            digit = definition_start + divisor + 1
+            tampered = gallina[:digit] + "7" + gallina[digit + 1:]
         consumers.append(f"Example {label} : {statement} := {module}.{name}.\nPrint Assumptions {label}.\n")
     _replay_gallina("NatAffineDivCut", gallina, "".join(consumers), len(consumers), batch=batch)
     if tampered is None:
@@ -1000,6 +1031,7 @@ def cases() -> list[Case]:
     batch = rocq_cache.BatchChecker()
     return [
         Case("versioned-egraph-unit", _versioned_egraph_unit_cases),
+        Case("affine-sum-shape", _affine_sum_shape),
         Case("slotted-egraph-unit", _slotted_egraph_unit_cases),
         Case("mizar-equalizer-prechecker-unit-limits", _mizar_unit_limits),
         Case("egraph-congruence-and-branch-isolation",

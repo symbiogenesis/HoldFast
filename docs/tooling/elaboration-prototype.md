@@ -608,15 +608,22 @@ Gallina term applies the weighted inequalities and checks cancellation of
 the symbolic coefficients in Rocq. It uses the evidence for the actual
 guard arm, including strict and false comparisons.
 
-The fallback allows up to 256 pair combinations per assertion and bounds
-the input size and certificate weights. It reduces addition, successors
-and multiplication by small constants, combines premises in balanced $O(\log n)$
-addition trees, and applies bounded Chvátal-Gomory integer division cuts
-(`holdfast_affine_div_cut`) when rational combinations alone cannot close parity
-or alignment bounds (such as `2 * i <= 2 * n + 1` and `2 * n + 1 <= 2 * i`).
-Literals above 256 and products of symbolic terms are opaque, so they can cancel
-when identical. If the relaxation yields no certificate or the search exhausts its
-budget, the assertion needs another proof. [Proof search and replay under change](../assurance/workflow-contract.md#proof-search-and-replay-under-change)
+The [affine search](../../tools/toolchain/proof_certificates.py#NatAffineProver)
+shares a limit of 256 pair combinations per assertion across two passes.
+It first tries elimination without rounding. If that fails and a row permits
+rounding, the second pass can use up to eight Chvátal–Gomory cuts. For example,
+the two bounds `2 * i <= 2 * n + 1` and `2 * k <= 2 * i + 1` give
+`i <= n` and `k <= i` by integer division, hence `k <= n`. Rocq checks
+the divisor and the rounded inequality via `holdfast_affine_div_cut`.
+[Cut replay and corruption test](../../tools/tests/test_holdfast_proof_certificates.py#_nat_affine_div_cut_certificates)
+
+Each weighted sum of $n$ premises uses $n-1$ additions in a tree of depth
+$\lceil\log_2 n\rceil$ for $n \ge 1$. The search bounds input size and
+certificate weights. It reduces addition, successors and multiplication by
+small constants. Literals above 256 and products of symbolic terms are opaque
+and can cancel when identical. If neither pass finds a certificate or the
+budget runs out, the assertion needs another proof.
+[Proof search and replay under change](../assurance/workflow-contract.md#proof-search-and-replay-under-change)
 
 Equality and propositional checks also use bounded e-graph saturation,
 reflective natural semiring normalization and propositional search. A

@@ -336,18 +336,20 @@ Evaluate embedded surfaces and proof-producing builders for notation, rules, and
 
 Adoption depends on version, client theorem, generated-code boundary, transitive assumptions, licence, and measured benefit.
 
-#### 2025–2026 Algorithmic, Complexity, and Proof-Checking Breakthroughs
+#### Algorithms, complexity and proof checking
 
-HoldFast adopts 2025–2026 results only where they improve proof reconstruction, kernel-bypass safety, static-memory data structures, or analysis convergence without enlarging the TCB.
+HoldFast evaluates algorithms for proof reconstruction, kernel auditing,
+fixed-capacity storage and analysis convergence against the same trusted
+computing base.
 
 | Discovery | HoldFast integration | Assurance boundary |
 | --- | --- | --- |
-| Versioned E-Graphs (Cesario et al., PLDI 2026, [DOI 10.1145/3808249](https://doi.org/10.1145/3808249)) | [VersionedEGraph](../../tools/toolchain/proof_certificates.py) and [proof elaboration](../../tools/toolchain/elaborate_proofs.py) share branch equivalences via trail-backed `push_version`/`pop_version` scopes and emit shortest-path `Refl`/`Symm`/`Trans`/`Congr` terms; [VersionedEGraph.saturate_equalizer](../../tools/toolchain/proof_certificates.py), `NatPolyEqualizer`, and `PropositionalPrechecker` add bounded AC/property/reduction saturation, reflective `Nat` polynomial normalization via `holdfast_npoly_sound`, unit propagation, and bounded `bool_match` tableau reconstruction; [Slotted E-Graphs](https://doi.org/10.1145/3729326) (PLDI 2025, designed in [slotted e-graphs](../extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders)) and [Verified E-Graphs in Pyrosome](https://chlipala.net) (accepted POPL 2027) inform binder-aware and reflective-kernel extensions. | Untrusted producer checked by Rocq 9.3.0 (`Print Assumptions`, `rocqchk`); ill-typed dependent `Congr` args fall back cleanly. |
-| Certificate-producing arithmetic and proof skeletons (FLEX July 2026, CPC CAV 2026, and Ethos and Proof Skeletons IJCAR 2026) | `NatDifferenceProver`, `FixedIntOrderProver`, and the prelude lemmas reconstruct `nat` difference chains, fixed-width order chains, and unreachable-branch contradictions. [Certificate producers](../../tools/toolchain/proof_certificates.py) · [Prelude lemmas](../../tools/toolchain/elaborate_types.py) | Accepted certificates replay in Rocq with zero solver-trusted axioms. |
+| [Versioned E-Graphs](https://doi.org/10.1145/3808249) (Cesario et al., PLDI 2026) | [VersionedEGraph](../../tools/toolchain/proof_certificates.py#VersionedEGraph) scopes equalities by branch. [NatPolynomialEqualityProver](../../tools/toolchain/proof_certificates.py#NatPolynomialEqualityProver) normalizes natural polynomials and [PropositionalPrechecker](../../tools/toolchain/proof_certificates.py#PropositionalPrechecker) reconstructs bounded Boolean proofs. | Breadth-first search minimizes the number of edges in the recorded explanation graph. Congruence can expand one edge into several subproofs. Rocq checks the resulting term. [Slotted e-graphs](../extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders) and [verified saturation in Pyrosome](https://popl27.sigplan.org/details/POPL-2027-popl-research-papers/71/Verified-E-Graphs-for-Automating-Compiler-Verification) address binding and proof reconstruction. |
+| Certificate-producing arithmetic | [NatDifferenceLogicProver](../../tools/toolchain/proof_certificates.py#NatDifferenceLogicProver) and [FixedWidthIntOrderProver](../../tools/toolchain/proof_certificates.py#FixedWidthIntOrderProver) reconstruct comparison chains and contradictions. [NatAffineProver](../../tools/toolchain/proof_certificates.py#NatAffineProver) combines inequalities and can use integer cuts. | Rocq checks applications of the [prelude lemmas](../../tools/toolchain/elaborate_types.py) with zero solver-trusted axioms. [Replay and refusal tests](../../tools/tests/test_holdfast_proof_certificates.py) |
 | Rocq 9.2–9.3 `SProp` and sort polymorphism ([Rocq 9.3.0 sorts](https://rocq-prover.org/doc/V9.3.0/refman/language/core/sorts.html)) | Sort polymorphism across `Type`, `Prop`, and `SProp`, plus primitive projections and induction schemes for `SProp`. | HoldFast's minimal CIC policy excludes `SProp` and universe and sort polymorphism. The documented soundness bugs in relevance, squashing, and sort polymorphism motivate this restriction. [False computer-checked proofs](https://cr.yp.to/proofs/falseccp.html) |
 | [Trocq modular proof transfer](https://doi.org/10.1145/3737283) (Cohen, Crance, Mahboubi, TOPLAS 2025) | Expanded parametricity-based proof transfer in Rocq *without* univalence or extra axioms ([quotient and transfer design](../extensions/quotients-relational-sessions.md#surface-quotients-adaptt-and-trocq-transfer)). | Candidate for [representation-transfer comparison](workflow-contract.md#representation-transfer-comparison), subject to locked Rocq 9.3.0 compatibility, assumption audit, and package-trial benefit measurement. |
 | Kernel hardening and bypass auditing (Rocq #22382 / CVE-2026-72705, patched in 9.3.0) | The proof gate enforces the minimal CIC profile and permitted prover flags. Replay checks canonical statement digests and the `rocqchk -silent -o` context summary. The audit tracks applicable kernel bugs and the locked OCaml, Zarith, and GMP runtime. [Solver ledger](../../tools/toolchain/solver_ledger.py) · [Kernel runner](../../tools/toolchain/rocq_cache.py) · [Repository gate](../../tools/toolchain/checks.py) | `rocq c` and `rocqchk` share Rocq's kernel implementation. A standalone Python checker agrees with Rocq on closed minimal-CIC fixtures. Ordinary generated packages need a compatible producer before they can use this check. Contract adequacy still requires independent review. [Independent checker](../extensions/proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker) · [Replay evidence](completion-log.md#q25ew-qualify-independent-minimal-cic-second-proof-checker) |
-| Funnel & Elastic hashing (Farach-Colton, Krapivin, Kuszmaul, FOCS 2025, disproving Yao's 1985 conjecture) | [FunnelTable](../../tools/rocq/funnel_table.v) mechanizes fixed-capacity funnel layouts in Rocq 9.3.0 (bounds, level disjointness, non-reordering slot immutability, completeness, fail-closed exhaustion, bounded probes). | Targets extreme load ($\delta < 0.05$) in zero-heap immovable storage; linear probing still wins at moderate loads via locality. |
+| [Funnel hashing](https://arxiv.org/html/2501.02305v2#S3) | [FunnelTable](../../tools/rocq/funnel_table.v) models fixed-capacity storage with one bucket per nonempty level in each probe sequence and a linear overflow scan. | The [deterministic bound](../../tools/rocq/funnel_table.v#probe_steps_bounded) counts probe positions. The [expected cost result](#funnel-hashing-and-yaos-conjecture) uses additional assumptions. |
 | Reverse-postorder iterative dominators | [Loan CFG validation](../../tools/toolchain/loans.py) computes reachability + RPO in one DFS pass and converges dominators in 1–2 passes on reducible graphs. | Preserves exact dominators and irreducible-cycle refusals; diagnostic engine stays outside target certificates. |
 | Agentic Rocq proof-engineering loops (`rocq-mcp`, `ROCQ-MCP-EVOLVE`, `ProofCoder`, `RocqStar`, `AutoRocq`) | [Q25fp](completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) exposes HoldFast obligations and `rocq_cache` through the in-tree harness. The pinned WSL `pyrocq` and `rocq-mcp` bridge supports live proof steps. Design references include `ProofCoder`-style ([arXiv:2611.14106](https://arxiv.org/abs/2611.14106)) continuous reasoning, `ROCQ-MCP-EVOLVE` ([arXiv:2609.39544](https://arxiv.org/abs/2609.39544)) tool refinement, `RocqStar` ([arXiv:2505.22846](https://arxiv.org/abs/2505.22846)) premise retrieval, and proof golfing. `AutoRocq` ([arXiv:2511.17330](https://arxiv.org/abs/2511.17330), FSE 2026) is GPL-3.0 architecture-only. | The harness binds the statement digest, enforces the kernel profile, inspects assumptions and reruns `rocqchk` on the resulting proof. |
 | Single-copy omnisemantics & Octal TAL (Conoly et al., PLDI 2025, [arXiv:2504.15550](https://arxiv.org/abs/2504.15550); Song et al., CCS 2025) | `OwenConoly/semantics_relations` over MIT `mit-plv/bedrock2` proves functional correctness and constant-time leakage simultaneously across nondeterministic passes via omnisemantics without duplicating proofs into 2-execution self-composition; CCS 2025 Octal/SecSep partitions secret and public stack data via TAL. | Informs HoldFast's compiler-pass and TAL admission proofs (`Q25ao`, `Q25aq`, `Q25di`, `Q25ek`, `Q25eq`) over pinned CHERI/Sail semantics without importing Bedrock2's flat-memory model. |
@@ -355,12 +357,65 @@ HoldFast adopts 2025–2026 results only where they improve proof reconstruction
 | Permissive CHERI/Sail Rocq libraries (`Katamaran`, `Diaframe`, `Cerisier`) | `katamaran-project/katamaran` (BSD-2-Clause) provides verified $\mu$Sail/Sail symbolic execution in Rocq; `iris/diaframe` (BSD-3-Clause) provides `rocq-diaframe` bi-abduction automation; `logsem/cerisier` (PLDI 2026, BSD-3-Clause excluding `extra/`) models mixed trusted, untrusted, and attested CHERI-TrEE code natively in Iris/Rocq without `RobustDimSum`'s step-indexing clash. | Acceleration candidates for `Q25am`, `Q25an`, `Q25ap`, and extension laws, subject to locked Rocq 9.3.0 compatibility, assumption audits, and exact pinned-Sail subject binding. |
 | Hardware observational correctness & permissive refinement (`CHERIoT-Ibex`, MIT `Kami`) | [CHERIoT-Ibex observational correctness](https://arxiv.org/abs/2502.04738) (Ploix, Melham, Armstrong et al., Feb 2025) pairs Sail-to-SystemVerilog reference flows with unbounded observational equivalence and liveness; MIT `mit-plv/kami` informs modular Rocq LTS refinement while LGPL-2.1 `mit-plv/koika` is excluded from vendoring. | Clean-room Apache-2.0 rule HDL semantics and Sail-generated bisimulation skeletons still require full-scope agreement and hardware refinement proofs before retiring Sail or imported RTL. |
 
-**Evaluated 2025–2026 results not incorporated:**
+##### Funnel hashing and Yao's conjecture
 
-- **Unreviewed late-2026 AI-assisted complexity/math claims** (Oct 2026 ETH disproofs, Oct 2026 *The Unique Games Theorem*, Nov 2026 $\text{VP} \neq \text{VNP}$, Aaronson–Ambainis formalizations, Millennium claims): unreviewed preprints or non-compiler separations; operational bypass lesson is enforced in [the solver ledger](../../tools/toolchain/solver_ledger.py).
-- **Sub-sorting directed shortest paths** (Duan, Mao, Mao, Shu, Yin, STOC 2025, $O(m \log^{2/3} n)$): targets huge sparse graphs; HoldFast's bounded CFGs/proof graphs ($n \le 256$) and difference-logic cycle checks are faster with BFS/Bellman-Ford.
-- **Time-in-square-root-space simulation** (Ryan Williams, STOC 2025, $O(\sqrt{t \log t})$ via Cook–Mertz tree eval): algebraic overhead mismatches static-memory CHERI execution.
-- **Linear-time planar 4-coloring / near-linear Vizing edge coloring** (Inoue et al., FOCS 2026; STOC 2025): does not replace non-planar interference-graph register allocation in CHERI-CompCert.
+For greedy open addressing, Yao conjectured that uniform probing minimizes
+the worst-case expected probe count up to constant factors. At load
+$1-\delta$, that would require $\Omega(1/\delta)$ probes. Farach-Colton,
+Krapivin and Kuszmaul give a greedy funnel scheme with
+$O(\log^2(1/\delta))$ worst-case expected probes in their parameter range.
+This refutes the conjecture. Yao's amortized lower bound still holds.
+The paper treats non-greedy elastic hashing separately.
+[FOCS 2024, Theorems 1 and 2](https://ieee-focs.org/FOCS-2024-Papers/pdfs/FOCS2024-1oojWxXs5YAKfs3z3lBRMF/167400a594/167400a594.pdf#page=2)
+
+The Rocq model allows arbitrary hashes and layouts. Its probe list has at
+most `number of levels × bucket width + overflow size` entries. For a table
+of the declared capacity, [`Full`](../../tools/rocq/funnel_table.v#insert_full_iff_probes_exhausted)
+means every probed slot holds a nonmatching key. With two one-slot buckets
+and a constant hash, [one slot can remain empty](../../tools/rocq/funnel_table.v#full_with_unused_slot).
+Successful insertion [preserves occupied slots](../../tools/rocq/funnel_table.v#insert_no_reordering).
+With reflexive key comparison and the same probe sequence, [lookup and
+reinsertion](../../tools/rocq/funnel_table.v#reinsert_after_extension) still
+find the inserted key after further insertions. These proofs give no
+distributional or machine-time bound.
+
+##### External conjectures and proof evidence
+
+HoldFast assumes none of the following results. The links identify the
+statements reported by their authors and the models they concern.
+
+| Question | Scope of the external result |
+| --- | --- |
+| [Exponential Time Hypothesis](https://github.com/openai/math/blob/main/preprints/The-Exponential-Time-Hypothesis-is-False-October-25-2026/build/main_full_version.tex) | The preprint gives a subexponential algorithm in the number of variables for fixed-width SAT, including 3-SAT. This running time need not be polynomial. |
+| [Unique Games Conjecture](https://github.com/openai/math/blob/main/preprints/The-Unique-Games-Theorem-September-23-2026/build/sections/00-introduction.tex) | The reduction maps satisfiable 3-SAT instances to almost satisfiable games and unsatisfiable instances to games of low value. The alphabet size can depend on the two fixed gap parameters. |
+| [VP versus VNP](https://github.com/openai/math/blob/main/preprints/VP-and-VNP-are-different-November-23-2026/README.md) | The separation concerns arithmetic circuits over fields. It does not settle the Boolean [P versus NP problem](https://www.claymath.org/millennium/p-vs-np/). |
+| [Aaronson–Ambainis conjecture](https://github.com/physical-superintelligence/aaronson-ambainis) | For a bounded nonconstant polynomial on the Boolean cube, the paper and Lean development give a lower bound on the largest coordinate influence in terms of variance and degree. |
+
+An external proof can motivate a search technique. A HoldFast obligation still
+requires a proof of its own statement under its own hypotheses, with
+[Rocq replay](../tooling/elaboration-prototype.md#commands-and-acceptance)
+and an empty [solver ledger](../../tools/toolchain/solver_ledger.py).
+
+##### Algorithms outside the current implementation
+
+- [Duan et al.](https://arxiv.org/abs/2504.17033) compute single-source
+  distances on directed graphs with nonnegative real weights in
+  $O(m \log^{2/3} n)$ time for $m$ edges and $n$ vertices. HoldFast's
+  [difference logic](../../tools/toolchain/proof_certificates.py#NatDifferenceLogicProver)
+  uses signed offsets and must reconstruct a proof along a path or cycle.
+  A limit on search steps gives no general bound on the graph's vertex count.
+- [Williams](https://arxiv.org/abs/2502.17779) simulates a deterministic
+  multitape Turing machine running in time $t(n) \ge n$ using
+  $O(\sqrt{t \log t})$ space. A compiled program needs its own
+  [storage and timing evidence](#performance-is-an-artifact-claim).
+- For planar vertex four-coloring, Inoue et al. give an
+  [$O(n \log n)$ algorithm](https://arxiv.org/abs/2603.24880) at FOCS 2026
+  and a [linear-time algorithm](https://arxiv.org/abs/2610.39753) in a
+  subsequent preprint. [Assadi et al.](https://arxiv.org/abs/2410.05240)
+  give a randomized near-linear-time algorithm for coloring the edges of
+  a simple graph of maximum degree $\Delta$ with $\Delta + 1$ colors.
+  Register allocation colors vertices of a potentially nonplanar
+  interference graph under a fixed register budget.
 
 ### What a Golden Binary Can Mean
 
@@ -575,17 +630,27 @@ kernel-checkable certificates (immune to solver-version rot), while
 chains for language meta-theory and hardware refinement without porting
 formalizations across tools.
 
-An affine assertion certificate uses a nonnegative combination of scoped
-inequalities to refute the negated goal. Exact Farkas witnesses are also an
-output of the November 2026 LP preprint. Its dimension-based arithmetic step
-bound and the companion lower bound on polytope edge walks inform solver
-selection. Measure discovery and replay on source goals under the proof-search
-budget. A feasible rational relaxation leaves an integer goal open. Word
-operations require the representation and guard equations.
-[LP certificate formats](https://github.com/openai/math/blob/main/preprints/Strongly-polynomial-linear-programming-November-24-2026/build/introduction.tex) ·
-[Edge-distance result](https://github.com/openai/math/blob/main/lean/docs/380.md) ·
-[Proof-search contract](workflow-contract.md#proof-search-and-replay-under-change) ·
-[Arithmetic replay](../tooling/elaboration-prototype.md#commands-and-acceptance)
+The [SMT trial's Farkas checker](../../tools/rocq/smt_reflect.v#check_farkas_cert_sound)
+combines the premises and the integer negation of the goal with nonnegative
+integer weights. For rows of the form `expression ≤ 0`, the weighted sum
+must cancel every variable and leave a strictly positive constant.
+
+A rational solution need not be an integer counterexample. For example,
+`2i ≤ 2n + 1` and `2n + 1 ≤ 2i` admit `i = n + 1/2` over the rationals.
+Over the naturals, rounding yields `i ≤ n` and `n + 1 ≤ i`, a contradiction.
+The [affine prover](../../tools/toolchain/proof_certificates.py#NatAffineProver)
+can reconstruct these integer cuts. Rocq checks each rounding step and
+the final contradiction. Word operations additionally require representation
+and guard equations. [Arithmetic replay](../tooling/elaboration-prototype.md#commands-and-acceptance)
+
+The [linear programming preprint](https://github.com/openai/math/blob/main/preprints/Strongly-polynomial-linear-programming-November-24-2026/build/introduction.tex)
+reports a rational feasibility algorithm that returns a point or a Farkas
+certificate. Its operation count is polynomial in the numbers of constraints
+and variables. The companion [polynomial Hirsch result](https://github.com/openai/math/blob/main/lean/docs/380.md)
+gives simple polytopes with superpolynomial edge diameter in the number of
+facets. The latter restricts algorithms required to walk along edges between
+specified vertices. Neither result bounds HoldFast's certificate search or
+replay time. [Proof-search contract](workflow-contract.md#proof-search-and-replay-under-change)
 
 Equality checking uses canonical indices, normalization, and checked transports.
 Derived decidable equality can prove local uniqueness. Erasure requires a
