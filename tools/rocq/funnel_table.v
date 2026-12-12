@@ -265,43 +265,53 @@ Proof.
     + discriminate.
 Qed.
 
+Lemma insert_seq_no_reordering : forall {K V : Type} (eqb : K -> K -> bool)
+    (t : Table K V) probes k v t' i kv,
+  insert_seq eqb t probes k v = Inserted t' ->
+  nth_error t i = Some (Some kv) ->
+  nth_error t' i = Some (Some kv).
+Proof.
+  intros K V eqb t probes k v t' i kv Hins Hocc.
+  apply insert_seq_only_writes_empty in Hins as [widx [Hempty ->]].
+  rewrite nth_error_set_slot_other; [exact Hocc |].
+  intros Heq; subst. rewrite Hocc in Hempty. discriminate.
+Qed.
+
 Theorem insert_no_reordering : forall {K V : Type} (eqb : K -> K -> bool)
     (L : FunnelLayout) (h : nat -> K -> nat) (t : Table K V) k v t' i kv,
   funnel_insert eqb L h t k v = Inserted t' ->
   nth_error t i = Some (Some kv) ->
   nth_error t' i = Some (Some kv).
 Proof.
-  intros K V eqb L h t k v t' i kv Hins Hocc.
-  unfold funnel_insert in Hins.
-  apply insert_seq_only_writes_empty in Hins as [widx [Hempty ->]].
-  rewrite nth_error_set_slot_other; [exact Hocc |].
-  intros Heq; subst. rewrite Hocc in Hempty. discriminate.
+  intros K V eqb L h t k v t' i kv. apply insert_seq_no_reordering.
 Qed.
 
 (* ------------------------------------------------------------------ *)
 (* 5. Lookup hit after insertion & 6. Preservation of other keys      *)
 (* ------------------------------------------------------------------ *)
 
-Lemma lookup_seq_after_insert_hit : forall {K V : Type} (eqb : K -> K -> bool)
+(* Every probe preceding a successful write was occupied. Preserving those
+   slots and the written slot suffices for both lookup and reinsertion. *)
+Lemma insert_seq_stable_hit : forall {K V : Type} (eqb : K -> K -> bool)
     (eqb_refl : forall x, eqb x x = true)
-    t probes (k : K) (v : V) t',
+    t probes (k : K) (v : V) t' later w,
   insert_seq eqb t probes k v = Inserted t' ->
-  lookup_seq eqb t' probes k = Some v.
+  (forall i kv, nth_error t' i = Some (Some kv) -> nth_error later i = Some (Some kv)) ->
+  lookup_seq eqb later probes k = Some v /\
+  insert_seq eqb later probes k w = AlreadyPresent later.
 Proof.
   intros K V eqb eqb_refl t probes; induction probes as [|idx rest IH];
-    intros k v t' Hins; simpl in *.
+    intros k v t' later w Hins Hkeep; simpl in *.
   - discriminate.
   - destruct (nth_error t idx) as [[ [k' v'] | ] | ] eqn:Hslot; try discriminate.
     + destruct (eqb k k') eqn:Heq; [discriminate|].
-      pose proof (insert_seq_only_writes_empty eqb t rest k v t' Hins) as [widx [Hempty ->]].
-      assert (Hneq : idx <> widx).
-      { intros ->. rewrite Hslot in Hempty. discriminate. }
-      rewrite nth_error_set_slot_other, Hslot, Heq; [|exact Hneq].
-      eapply IH. exact Hins.
+      assert (Hlater : nth_error later idx = Some (Some (k', v'))).
+      { apply Hkeep. eapply insert_seq_no_reordering; eauto. }
+      rewrite Hlater, Heq. eapply IH; eauto.
     + inversion Hins; subst.
-      rewrite nth_error_set_slot_same.
-      * rewrite eqb_refl. reflexivity.
-      * eapply nth_error_Some_lt. exact Hslot.
+      assert (Hlater : nth_error later idx = Some (Some (k, v))).
+      { apply Hkeep, nth_error_set_slot_same. eapply nth_error_Some_lt. exact Hslot. }
+      rewrite Hlater, eqb_refl. split; reflexivity.
 Qed.
 
 Theorem lookup_after_insert_hit : forall {K V : Type} (eqb : K -> K -> bool)
@@ -310,8 +320,21 @@ Theorem lookup_after_insert_hit : forall {K V : Type} (eqb : K -> K -> bool)
   funnel_insert eqb L h t k v = Inserted t' ->
   funnel_lookup eqb L h t' k = Some v.
 Proof.
-  intros K V eqb eqb_refl L h t k v t'.
-  apply lookup_seq_after_insert_hit. exact eqb_refl.
+  intros K V eqb eqb_refl L h t k v t' Hins.
+  exact (proj1 (insert_seq_stable_hit eqb eqb_refl t (probe_sequence L h k)
+    k v t' t' v Hins (fun _ _ H => H))).
+Qed.
+
+Theorem reinsert_after_extension : forall {K V : Type} (eqb : K -> K -> bool)
+    (eqb_refl : forall x, eqb x x = true)
+    (L : FunnelLayout) (h : nat -> K -> nat) (t : Table K V) k v t' later w,
+  funnel_insert eqb L h t k v = Inserted t' ->
+  (forall i kv, nth_error t' i = Some (Some kv) -> nth_error later i = Some (Some kv)) ->
+  funnel_lookup eqb L h later k = Some v /\
+  funnel_insert eqb L h later k w = AlreadyPresent later.
+Proof.
+  intros K V eqb eqb_refl L h t k v t' later w.
+  apply insert_seq_stable_hit. exact eqb_refl.
 Qed.
 
 Lemma lookup_seq_preserved_at_set_empty : forall {K V : Type} (eqb : K -> K -> bool)
