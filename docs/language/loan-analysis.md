@@ -565,19 +565,29 @@ the composition. [Composition theorem](../../tools/rocq/loan_route_composition.v
 [Aliased actuals example](../../tools/rocq/loan_route_composition.v#merged_backing_distinguishes) ·
 [Shared choice example](../../tools/rocq/loan_route_composition.v#independence_matters)
 
-**Exact balance.** For each of `n` independent pairs of lanes, a callee
-chooses a route and charges one event to the selected lane. A continuation
-charges an event to the other lane of each pair. Exactly one event per lane
-is guaranteed precisely when the callee's charge and route agree at every
-pair. Each sound summary case formed as an independent product of a route
-set and a charge set can cover at most one of the `2^n` feasible pairs. A
-disjunction needs `2^n` such cases. The joint relation has a linear-size
-description using one shared bit and two fixed charge alternatives per pair.
-[Exact balance and lower bound](../../tools/rocq/loan_route_rectangles.v#complementary_lane_rectangle_lower_bound)
+**Exact balance.** A route is a string of `n` bits, one independent choice
+of left or right for each pair of lanes. The continuation charges one event
+to the opposite lane in each pair. To finish with exactly one event per lane,
+the callee must charge one event to each selected lane and zero to its
+partner. This rule also suffices. It describes the joint relation in linear
+space by sharing each choice bit between the route and its charge.
 
-The Rocq trials model public handles, fixed close and access scripts, and
-route-independent event demands within each public outcome. The exact balance
-trial models the arithmetic of a complementary continuation. Its execution
+A summary case that specifies a route set and a charge set independently
+admits their entire Cartesian product, called a rectangle. If it covers two
+different routes with their correct charges, it also admits the first route
+with the second route's charge. Wherever their bits differ, one lane gets
+two events and the other gets none. Thus a sound rectangle covers at most
+one route. Covering all `2^n` routes takes exactly `2^n` rectangles. To
+attain the bound, give each route its own rectangle containing just that
+route and its unique charge.
+[Balance criterion](../../tools/rocq/loan_route_rectangles.v#route_closed_exact) ·
+[Lower bound](../../tools/rocq/loan_route_rectangles.v#complementary_lane_rectangle_lower_bound) ·
+[Matching cover](../../tools/rocq/loan_route_rectangles.v#complementary_lane_rectangle_bound_attained)
+
+The restoration trial models public handles and fixed close and access
+scripts. The budget trial fixes event demands across routes within each
+public outcome. The exact balance trial allows route-dependent charges and
+models the arithmetic of a complementary continuation. Its execution
 would need a represented descriptor that supports the complementary operation
 and a checked proof of disjointness. These event counts belong to HoldFast's
 trace dimension. Relating them to a binder's `NatExact` or `NatBound` demand,
