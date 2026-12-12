@@ -7328,7 +7328,8 @@ the theorems and distinguishing examples with Rocq and `rocqchk`.
 
 Rocq connects complete close scripts to ranked public outcomes and checks
 obstruction size, hypergraph realization, the two-disjoint-edge reduction,
-the optimal joint ring encoder and injectivity after local tagging. A
+the optimal joint ring encoder, the minimum local alphabet for that optimum
+and injectivity after individually minimal local tagging. A
 permutation oracle covers 2,625 finite interfaces. A separately compiled
 C11 caller checks counter writeback and corrupted dispatch, including a
 three-ring batch with four tags and 64 private route tuples.
@@ -7336,17 +7337,22 @@ three-ring batch with four tags and 64 private route tuples.
 [Oracle](../../tools/tests/test_holdfast_loan_disclosure.py) ·
 [Native controls](../../tools/tests/test_holdfast_loan_disclosure_native.py)
 
-Partial delivery on 2026-12-03 (`holdfast-parser check-opaque-loans`):
-[opaque_loan_trial.v](../../tools/rocq/opaque_loan_trial.v)
-(`OpaqueLoanTrial`, 7 zero-axiom theorems under Rocq 9.3.0 + `rocqchk`) and
-[opaque_loan_trial.py](../../tools/toolchain/opaque_loan_trial.py) lock and
-verify separate `loan-views`, `loan-forward`, and `loan-client` packages, bind
-minimum cleanup tags via [loan_disclosure.py](../../tools/toolchain/loan_disclosure.py),
-compare independent-origin vs joint-route summaries across all 6 scenarios
-(`safe_close_order`, `unsafe_close_order`, `swapped_routes_hidden_vs_represented`,
-`coincident_aliased_actuals`, `forwarded_view_second_opaque_call`,
-`private_branch_joint_bound_violation`), and document sufficiency boundaries.
-Target-ABI purecap linking (`Q25aq`) remains open.
+The [package trial](../../tools/toolchain/opaque_loan_trial.py#qualify_opaque_loan_trial)
+checks `loan-views`, `loan-forward` and `loan-client` under a package lock.
+The client reads a single forwarded view, including a call with aliased
+arguments. A private refactor preserves the reported origin paths and
+a stale lock fails. Rocq and `rocqchk` audit the client exports and,
+separately, seven [finite-model theorems](../../tools/rocq/opaque_loan_trial.v)
+with no reported axioms.
+
+The [six comparisons](../../tools/toolchain/opaque_loan_trial.py#_compare_six_scenarios)
+use explicit routes for safe and unsafe orders, hidden and represented
+outcomes, aliased inputs, forwarding and a private branch that breaks a
+joint budget. The [cleanup tags](../../tools/toolchain/opaque_loan_trial.py#_evaluate_disclosure_and_abi)
+also use explicit fixtures. The package checks establish no correspondence
+between these multi-handle routes and the single-view sources. The 40-byte
+descriptor is a layout assumption. The [native dispatch trial](#q25fk-qualify-native-cleanup-tag-dispatch-at-a-fixed-descriptor-abi)
+measures a different, 104-byte descriptor.
 [Opaque loan controls](../../tools/tests/test_holdfast_opaque_loan_trial.py)
 
 ## Bounded HoldFast machine model checking

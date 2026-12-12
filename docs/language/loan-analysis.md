@@ -519,10 +519,16 @@ blocking that access to be closed. Each command has a fixed public target and
 the script accumulates the same closed handles on every feasible route where
 it can run. Access leaves the inventory and routes fixed. Consequently, the
 pointwise union of prerequisite sets accepts a script exactly when every
-route accepts it. If two private routes disagree
+route accepts it, provided the outcome has at least one feasible route.
+The [joint checker](../../tools/rocq/opaque_loan_trial.v#safe_close_order_accepted_all_routes)
+rejects an unknown tag even for an empty script. With a feasible tag, this
+check allows safe prefixes. A [complete cleanup](loan-disclosure.md#the-contract)
+also requires a permutation of the inventory. If two private routes disagree
 about which of two handles must close first, the combined interface permits
-neither initial close. A represented outcome can identify a route and recover
-its valid order. When every prerequisite is a public handle, each deduplicated
+neither initial close. If a public tag identifies the route, both the
+per-tag prerequisite union and the full joint summary recover its valid
+order. Comparing them requires giving both checkers the same tags.
+When every prerequisite is a public handle, each deduplicated
 requirement list has at most as many entries as the public inventory.
 [Restoration theorem](../../tools/rocq/loan_restoration_interface.v#summary_script_exact) ·
 [Size bound](../../tools/rocq/loan_restoration_interface.v#summary_requirements_bounded)
@@ -545,13 +551,21 @@ set both admit every nonnegative budget.
 [Budget characterization](../../tools/rocq/loan_trace_interface.v#budgets_characterize_downward_closure) ·
 [Maximal sets](../../tools/rocq/opaque_loan_trial.v#downward_closure_maximal_subsets_exact)
 
-For example, two shared views can select one buffer each, swapping which view
-points to which buffer. A second implementation can select the same buffer
-for both views. The per-handle possible and necessary origins agree. Reading
-once through each view has a tight bound of one event per backing for the
-first contract and two for the second.
+For example, two shared views can select different buffers in either order,
+or they can both select the same buffer, choosing either one. The two
+contracts agree on each view's possible and required origins. Reading once
+through each view gives a tight bound per buffer of one event for the first
+contract and two for the second. Independent origins give a bound of two
+in both cases.
 [Marginal comparison](../../tools/rocq/loan_trace_interface.v#swaps_and_aliases_agree_on_marginals) ·
 [Budget comparison](../../tools/rocq/loan_trace_interface.v#swaps_and_aliases_differ_on_joint_budget)
+
+Even [adding a single private branch](../../tools/rocq/opaque_loan_trial.v#private_branch_preserves_origins_violates_joint_bound)
+to the first contract can break its bound. Let that branch choose the first
+buffer for both views without changing the public tag. Each view could
+already select that buffer. The new branch lets the buffer receive both reads
+in one call. The finite model records a [required origin](../../tools/rocq/opaque_loan_trial.v#required_origin_iff)
+only for a nonempty route family in which every route has that origin.
 
 **Composition.** A caller may bind two shared formal inputs to the same
 actual backing. A query asks whether a single feasible forwarding map sends
@@ -611,10 +625,15 @@ for possible outcomes.
 [Dependent multiplicities](https://arxiv.org/abs/2507.08759v4) ·
 [Powerdomains and modality](https://doi.org/10.1016/0304-3975(85)90037-4)
 
-Replay with `python tools/run.py test --only test_holdfast_loan_interfaces --require-toolchain`
-on Windows, or use `python3` on Linux and WSL. The suite audits the named
-theorems and their kernel dependencies.
-[Replay suite](../../tools/tests/test_holdfast_loan_interfaces.py)
+In Linux or WSL, run the [interface laws](../../tools/tests/test_holdfast_loan_interfaces.py)
+and the [opaque loan trial](../../tools/tests/test_holdfast_opaque_loan_trial.py)
+with the native toolchain required. Each suite audits the named theorems
+and their kernel dependencies.
+
+```text
+python3 tools/run.py test --only holdfast_loan_interfaces --require-toolchain
+python3 tools/run.py test --only holdfast_opaque_loan_trial --require-toolchain
+```
 
 <a id="two-phase-receiver-trial"></a>
 
