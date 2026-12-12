@@ -71,8 +71,9 @@ class SourceSnapshot:
         if offset and source[offset - 1:offset + 1] == b"\r\n":
             raise ValueError("source byte offset splits CRLF")
         line = bisect_right(self._line_starts, offset) - 1
-        prefix = source[self._line_starts[line]:offset].decode("utf-8")
-        return {"line": line, "character": _utf16_length(prefix)}
+        start = self._line_starts[line]
+        column = offset - start if self.text.isascii() else _utf16_length(source[start:offset].decode("utf-8"))
+        return {"line": line, "character": column}
 
     def position_byte_offset(self, line: int, character: int) -> int:
         """Convert an LSP UTF-16 position to UTF-8, clamping past line end."""
@@ -81,7 +82,10 @@ class SourceSnapshot:
             raise ValueError("source position requires unsigned 31-bit coordinates")
         if line >= len(self._line_starts):
             raise ValueError("source position line out of bounds")
-        encoded = self._diagnostic_lines[line].encode("utf-16-le")
+        text = self._diagnostic_lines[line]
+        if text.isascii():
+            return self._line_starts[line] + min(character, len(text))
+        encoded = text.encode("utf-16-le")
         column = min(character, len(encoded) // 2)
         try:
             prefix = encoded[:column * 2].decode("utf-16-le")
@@ -94,4 +98,6 @@ class SourceSnapshot:
         lines = self._diagnostic_lines
         if not 1 <= line <= len(lines) or not 1 <= column <= len(lines[line - 1]) + 1:
             raise ValueError("producer diagnostic outside source")
-        return {"line": line - 1, "character": _utf16_length(lines[line - 1][:column - 1])}
+        text = lines[line - 1]
+        character = column - 1 if text.isascii() else _utf16_length(text[:column - 1])
+        return {"line": line - 1, "character": character}
