@@ -151,6 +151,13 @@ def _batch_against_explicit_routes() -> None:
         order = tuple(f"{i}:{p}" for i in range(2) for p in ring_close_order(3, cut))
         ensure(_accepts(order, edges), "the specialized decoder closed a parent early")
     ensure(len(synthesize(handles, routes).schedules) == 3, "general solver disagrees on the nine-route product")
+    wide = 1 << 100
+    ensure(ring_batch_tag(wide, (0, 1, 2)) == 3, "the final candidate must be available")
+    ensure(ring_batch_tag(wide, (wide - 1, 0, 0)) == 1, "large and repeated positions hid the first free cut")
+    for children in product(range(6), repeat=3):
+        labels = tuple(min(child, 3) for child in children)
+        cut = ring_batch_tag(6, labels)
+        ensure(cut not in children and cut == ring_batch_tag(6, children), "capping local labels changed the cut")
     for width, invalid in ((3, ()), (2, (0, 1)), (2, (2,)), (2, (-1,))):
         with raises(ValueError, msg="accepted an out-of-domain ring batch"):
             ring_batch_tag(width, invalid)
@@ -198,7 +205,8 @@ def cases() -> list[Case]:
         ), lane="toolchain"),
         Case("joint ring batches have exact minimum tag counts", partial(
             _replay, "loan_disclosure_batch", "LoanDisclosureBatch",
-            ("encode_fresh", "diagonal_table_covers", "small_table_fails", "joint_tag_alphabet_exact"),
+            ("encode_fresh", "diagonal_table_covers", "small_table_fails", "joint_tag_alphabet_exact",
+             "capped_labels_suffice", "optimal_table_needs_distinct_labels"),
             ("loan_disclosure_cycles",),
         ), lane="toolchain"),
         Case("postencoding optimal local cleanup tags is injective", partial(
