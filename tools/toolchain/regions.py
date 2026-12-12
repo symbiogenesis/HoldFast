@@ -310,20 +310,6 @@ class RegionSolver:
             add(pt)
         return points
 
-    def _closure_declared_outlives(self) -> set[tuple[str, str]]:
-        closure = set(self.declared_outlives)
-        for name in self.origins:
-            closure.add((name, name))
-        changed = True
-        while changed:
-            changed = False
-            for a, b in list(closure):
-                for c, d in list(closure):
-                    if b == c and (a, d) not in closure:
-                        closure.add((a, d))
-                        changed = True
-        return closure
-
     @staticmethod
     def _find_origin_chain(
         start: str,
@@ -535,7 +521,7 @@ class RegionSolver:
         # 4. Collect diagnostics with 3-span witnesses.
         diagnostics: list[RegionDiagnostic] = []
         seen_diags: set[tuple[str, str, str, str, tuple[str, ...]]] = set()
-        declared_closure = self._closure_declared_outlives()
+        declared_closure = transitive_closure(self.declared_outlives, self.origins)
 
         # 4a. Loan invalidation conflicts.
         for pt in points:

@@ -292,18 +292,6 @@ def expr_vars(expr: GradeExpr) -> set[int | str]:
 _expr_vars = expr_vars
 
 
-def _subst_expr(expr: GradeExpr, assignments: Mapping[int | str, GradeExpr]) -> GradeExpr:
-    if isinstance(expr, GradeLit):
-        return expr
-    if isinstance(expr, GradeVar):
-        return assignments.get(expr.var_id, expr)
-    if isinstance(expr, GradeAdd):
-        return GradeAdd(_subst_expr(expr.lhs, assignments), _subst_expr(expr.rhs, assignments))
-    if isinstance(expr, GradeMul):
-        return GradeMul(_subst_expr(expr.lhs, assignments), _subst_expr(expr.rhs, assignments))
-    return GradeJoin(_subst_expr(expr.lhs, assignments), _subst_expr(expr.rhs, assignments))
-
-
 def _expr_to_poly(expr: GradeExpr, domain: InferenceDomain) -> Poly | None:
     """Convert a join-free expression into canonical polynomial form, or None if join remains."""
     if isinstance(expr, GradeLit):
@@ -1206,9 +1194,9 @@ def solve_constraints(
             steps_used=0,
         )
 
-    all_meta_ids: set[int | str] = {m.id for m in metas}
+    constrained_ids: set[int | str] = set()
     for c in constraint_tuple:
-        all_meta_ids |= _expr_vars(c.lhs) | _expr_vars(c.rhs)
+        constrained_ids |= _expr_vars(c.lhs) | _expr_vars(c.rhs)
 
     active = [
         _ActiveConstraint(c, c.lhs, _effective_op(c.op, resolved_domain), c.rhs)
@@ -1219,10 +1207,12 @@ def solve_constraints(
     steps = 0
 
     def _apply_subst(expr: GradeExpr) -> GradeExpr:
-        env: dict[int | str, GradeExpr] = dict(symbolic)
-        for k, val in concrete.items():
-            env[k] = GradeLit(val)
-        return _subst_expr(expr, env)
+        if isinstance(expr, GradeLit):
+            return expr
+        if isinstance(expr, GradeVar):
+            key = expr.var_id
+            return GradeLit(concrete[key]) if key in concrete else symbolic.get(key, expr)
+        return type(expr)(_apply_subst(expr.lhs), _apply_subst(expr.rhs))
 
     while active:
         progress = False
@@ -1485,6 +1475,7 @@ def solve_constraints(
 
     # Resolve any remaining bounded inequalities when domain admits minimal satisfying assignments.
     if active and not domain_is_exact(resolved_domain):
+        all_meta_ids = constrained_ids | {m.id for m in metas}
         if resolved_domain == InferenceDomain.PRESENCE:
             # In Presence, remaining x <= y or x <= 1 permits zero.
             bounded_ok = True
@@ -1544,8 +1535,7 @@ def solve_constraints(
     # Check if declared metas remain completely unconstrained by any constraint.
     unconstrained = [
         m for m in metas
-        if m.id not in concrete and m.id not in symbolic
-        and all(m.id not in (_expr_vars(c.lhs) | _expr_vars(c.rhs)) for c in constraint_tuple)
+        if m.id not in concrete and m.id not in symbolic and m.id not in constrained_ids
     ]
     if unconstrained:
         residuals = tuple(
