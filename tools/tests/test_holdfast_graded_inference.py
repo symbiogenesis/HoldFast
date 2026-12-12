@@ -319,6 +319,13 @@ def _test_residuals_and_negative_controls() -> None:
     ensure(not under.ok and under.residuals[0].kind == "underconstrained",
            f"unconstrained meta should leave residual: {under}")
 
+    mixed = gi.solve_constraints(
+        [gi.GradeConstraint(gi.GradeVar(x), "eq", gi.GradeVar(x))],
+        gi.InferenceDomain.NAT_EXACT,
+        metas=(x, z),
+    )
+    ensure(mixed.residuals == under.residuals, f"only the absent meta should leave a residual: {mixed}")
+
     # Budget exhaustion
     exhausted = gi.solve_constraints(
         [gi.GradeConstraint(gi.GradeVar(x), "eq", gi.GradeLit(1))],
