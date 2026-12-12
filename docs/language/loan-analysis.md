@@ -519,7 +519,11 @@ blocking that access to be closed. Each command has a fixed public target and
 the script accumulates the same closed handles on every feasible route where
 it can run. Access leaves the inventory and routes fixed. Consequently, the
 pointwise union of prerequisite sets accepts a script exactly when every
-route accepts it. If two private routes disagree
+route accepts it, provided the outcome has at least one feasible route.
+The [joint checker](../../tools/rocq/opaque_loan_trial.v#safe_close_order_accepted_all_routes)
+rejects an unknown tag even for an empty script. With a feasible tag, this
+check allows safe prefixes. A [complete cleanup](loan-disclosure.md#the-contract)
+also requires a permutation of the inventory. If two private routes disagree
 about which of two handles must close first, the combined interface permits
 neither initial close. A represented outcome can identify a route and recover
 its valid order. When every prerequisite is a public handle, each deduplicated
@@ -611,10 +615,15 @@ for possible outcomes.
 [Dependent multiplicities](https://arxiv.org/abs/2507.08759v4) ·
 [Powerdomains and modality](https://doi.org/10.1016/0304-3975(85)90037-4)
 
-Replay with `python tools/run.py test --only test_holdfast_loan_interfaces --require-toolchain`
-on Windows, or use `python3` on Linux and WSL. The suite audits the named
-theorems and their kernel dependencies.
-[Replay suite](../../tools/tests/test_holdfast_loan_interfaces.py)
+In Linux or WSL, run the [interface laws](../../tools/tests/test_holdfast_loan_interfaces.py)
+and the [opaque loan trial](../../tools/tests/test_holdfast_opaque_loan_trial.py)
+with the native toolchain required. Each suite audits the named theorems
+and their kernel dependencies.
+
+```text
+python3 tools/run.py test --only holdfast_loan_interfaces --require-toolchain
+python3 tools/run.py test --only holdfast_opaque_loan_trial --require-toolchain
+```
 
 <a id="two-phase-receiver-trial"></a>
 
