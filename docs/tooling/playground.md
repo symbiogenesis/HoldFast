@@ -1,3 +1,4 @@
+<!-- seo-title: HoldFast Playground setup and local compiler guide -->
 <!-- description: Run the HoldFast Playground in a browser or with the native compiler. Explore editor setup, compile and evaluation modes, and proof diagnostics. -->
 
 # HoldFast browser playground
@@ -64,9 +65,22 @@ and Markdown documentation.
 [Agent index](https://symbiogenesis.github.io/HoldFast/llms.txt) ·
 [llms.txt proposal](https://llmstxt.org/)
 
-Use relative links, keep explicit anchors when renaming headings, and set title
-and search description with `seo-title` and `description` comments before the
-first heading. Label HoldFast fences `hf` for custom highlighting. Pinned
+Use relative links and keep explicit anchors when renaming headings. Write a
+page-specific summary in a `description` comment before the first heading.
+Use a `seo-title` comment there if the heading needs context in search results.
+The [site builder](../../tools/toolchain/site.py) adds the HoldFast name to
+titles that omit it. It generates the visible breadcrumb links and their
+[structured data](https://developers.google.com/search/docs/appearance/structured-data/breadcrumb)
+from the same path through the documentation index.
+
+The initial HTML includes the examples, tour and documentation links.
+Their visibility is independent of scroll position and JavaScript.
+The editor workspace uses `data-nosnippet` to keep its
+controls and transient diagnostics out of Google search snippets. The pages
+allow large image previews.
+[Search preview controls](https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag)
+
+Label HoldFast fences `hf` for custom highlighting. Pinned
 Pygments handles other recognized languages. Unlabeled and `text` render plain.
 
 Build into a new directory with `python tools/run.py holdfast-site --output out/site`.
@@ -85,8 +99,9 @@ python tools/run.py holdfast-site --smoke-browser PATH --browser-sha256 SHA256
 
 The smoke check serves the generated site under a Pages-style subdirectory,
 checks styling and an actual module worker round trip, and forces editor-load
-failure in a second browser session. Both sessions compile and evaluate the
-default example using same-origin assets. [Smoke harness](../../tools/toolchain/playground_browser.py)
+failure in a second browser session. Both sessions check section visibility
+before scrolling, then compile and evaluate the default example using
+same-origin assets. [Smoke harness](../../tools/toolchain/playground_browser.py)
 
 The sitemap lists public canonical URLs. Example URLs share the home canonical.
 
@@ -100,8 +115,8 @@ Search engines read `robots.txt` above the project directory, at the host root.
 
 Check each guide's crawl and canonical selection in URL Inspection. Compare
 impressions, clicks and average position by page and query in the Performance
-report, including `borrow checking`, `graded types`, `dependent types` and
-`formal verification`.
+report, including `HoldFast programming language`, `HoldFast tutorial`,
+`borrow checking`, `graded types`, `dependent types` and `formal verification`.
 [URL Inspection](https://support.google.com/webmasters/answer/9012289) ·
 [Performance report](https://support.google.com/webmasters/answer/7576553)
 
@@ -255,9 +270,9 @@ operation runs.
 ## Acceptance
 
 The [published page controls](../../tools/tests/test_holdfast_playground_search.py)
-check routes, canonical URLs, the sitemap, internal links and fragments,
-code rendering, and Markdown discovery and link resolution for the homepage
-and documentation.
+follow HTML links from the homepage to every canonical page. They check the
+sitemap, titles, descriptions, breadcrumb markup, example IDs, fragments,
+code rendering and Markdown discovery and link resolution.
 The [HTTP controls](../../tools/tests/test_holdfast_playground.py) exercise
 authentication, session isolation, real editor requests, bounded failures
 and stale-result handling. The

@@ -31,8 +31,12 @@ from toolchain.site_links import (
 from toolchain.site_markdown import rewrite_markdown
 
 SITE_URL = "https://symbiogenesis.github.io/HoldFast/"
-_SITE_NAME = "HoldFast Playground"
+_SITE_NAME = "HoldFast"
 _SITE_ID = SITE_URL + "#website"
+_LANGUAGE = {
+    "@type": "ComputerLanguage", "@id": SITE_URL + "#language", "name": "HoldFast",
+    "url": SITE_URL + "language/reference/",
+}
 _PREVIEW = "playground-preview.png"
 _HTML = "text/html; charset=utf-8"
 _HOME_APP = b'<script id="holdfast-app" '
@@ -170,7 +174,13 @@ def _homepage(html: bytes, *, with_monaco: bool) -> bytes:
         raise ValueError("site homepage needs one HoldFast app script")
     structured_data = _json_ld({
         "@type": "WebSite", "@id": _SITE_ID, "name": _SITE_NAME, "url": SITE_URL, "inLanguage": "en",
-        "mainEntity": {"@type": "WebApplication", "name": _SITE_NAME, "url": SITE_URL},
+        "about": _LANGUAGE,
+        "mainEntity": {
+            "@type": "WebApplication", "@id": SITE_URL + "#playground", "name": "HoldFast Playground",
+            "url": SITE_URL, "applicationCategory": "DeveloperApplication", "isAccessibleForFree": True,
+            "browserRequirements": "JavaScript enabled",
+            "description": "Edit HoldFast programs, evaluate expressions and inspect Gallina output in the browser.",
+        },
     })
     hints = _MONACO_HINTS if with_monaco else b""
     app = _HOME_APP + (b"data-monaco " if with_monaco else b"")
@@ -330,15 +340,16 @@ class _MarkdownArticleBuilder:
             if headline.startswith(accent):
                 headline = f'<span class="title-accent">{accent}</span>' + headline.removeprefix(accent)
         description = metadata.get("description", shorten(summary, width=160, placeholder="…"))
+        search_title = metadata.get("seo-title", title)
+        if _SITE_NAME.casefold() not in search_title.casefold():
+            search_title += f" | {_SITE_NAME}"
+        kind = "TechArticle"
         if source.endswith("/README.md"):
-            schema = {"@type": "CollectionPage", "name": title}
+            kind = "CollectionPage"
         elif route == "plan/":
-            schema = {"@type": "WebPage", "name": title}
-        else:
-            schema = {"@type": "TechArticle", "headline": title, "mainEntityOfPage": SITE_URL + quote(route)}
+            kind = "WebPage"
         return _page_html(
-            route=route, title=metadata.get("seo-title", f"{title} | HoldFast"),
-            description=description, schema=schema,
+            route=route, title=search_title, heading=title, description=description, kind=kind,
             intro=f'<h1 id="{anchor}">{headline}</h1>{lead}{actions}',
             toc=_table_of_contents(_section_headings(body)), content=self._render(body),
             source_url=self.paths.repository_source_url(source),
@@ -353,12 +364,41 @@ def _table_of_contents(headings: list[tuple[str, str]]) -> str:
     return f'<nav class="topic-toc" aria-label="On this page"><h2>On this page</h2><ul>\n{links}\n</ul></nav>'
 
 
-def _page_html(*, route: str, title: str, description: str, schema: dict[str, str], intro: str, toc: str,
+def _breadcrumbs(route: str, heading: str) -> tuple[str, dict[str, object]]:
+    trail = [("", _SITE_NAME)]
+    if route != "documentation/":
+        trail.append(("documentation/", "Documentation"))
+    if route.startswith("extensions/") and route != "extensions/":
+        trail.append(("extensions/", "Extension designs"))
+    trail.append((route, heading))
+    entries = []
+    items = []
+    for position, (path, label) in enumerate(trail, 1):
+        entries.append({"@type": "ListItem", "position": position, "name": label, "item": SITE_URL + quote(path)})
+        if path == route:
+            items.append(f'<li aria-current="page">{escape(label)}</li>')
+        else:
+            items.append(f'<li><a href="{escape(relative_route(route, path))}">{escape(label)}</a></li>')
+    nav = '<nav class="breadcrumbs" aria-label="Breadcrumb"><ol>' + "".join(items) + "</ol></nav>"
+    return nav, {"@type": "BreadcrumbList", "itemListElement": entries}
+
+
+def _page_html(*, route: str, title: str, heading: str, description: str, kind: str, intro: str, toc: str,
                content: str, source_url: str) -> str:
     url = SITE_URL + quote(route)
-    structured_data = _json_ld({
-        **schema, "url": url, "description": description, "inLanguage": "en", "isPartOf": {"@id": _SITE_ID},
-    })
+    breadcrumbs, trail = _breadcrumbs(route, heading)
+    schema: dict[str, object] = {
+        "@type": kind, "url": url, "description": description, "inLanguage": "en",
+        "isPartOf": {"@id": _SITE_ID}, "about": _LANGUAGE,
+    }
+    if kind == "TechArticle":
+        schema["headline"] = heading
+        schema["mainEntityOfPage"] = {"@type": "WebPage", "@id": url, "breadcrumb": trail}
+    else:
+        schema["name"] = heading
+        schema["breadcrumb"] = trail
+    structured_data = _json_ld(schema)
+    social_type = "article" if kind == "TechArticle" else "website"
     title, description = escape(title), escape(description)
     canonical = escape(url)
     home = escape(relative_route(route, ""))
@@ -379,15 +419,17 @@ def _page_html(*, route: str, title: str, description: str, schema: dict[str, st
     <meta name="referrer" content="no-referrer">
     <title>{title}</title>
     <meta name="description" content="{description}">
+    <meta name="robots" content="max-image-preview:large">
     <link rel="canonical" href="{canonical}">
     <link rel="describedby" href="{llms}">
     <link rel="alternate" type="text/markdown" href="index.md">
-    <meta property="og:type" content="article">
+    <meta property="og:type" content="{social_type}">
     <meta property="og:site_name" content="{_SITE_NAME}">
     <meta property="og:title" content="{title}">
     <meta property="og:description" content="{description}">
     <meta property="og:url" content="{canonical}">
     <meta property="og:image" content="{SITE_URL}{_PREVIEW}">
+    <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta property="og:image:alt" content="HoldFast Playground. Systems programming and formal proofs.">
@@ -410,7 +452,7 @@ def _page_html(*, route: str, title: str, description: str, schema: dict[str, st
     </header>
     <main class="topic-main">
         <article>
-            <header class="topic-intro">{intro}</header>
+            <header class="topic-intro">{breadcrumbs}{intro}</header>
             <div class="topic-content">
 {toc}
 {content}

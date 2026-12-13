@@ -7,18 +7,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <meta name="referrer" content="no-referrer">
-    <title>HoldFast Playground | Systems Programming and Formal Verification</title>
-    <meta name="description" content="Try HoldFast, a systems programming language with ownership, borrowing, and mathematical proofs. Run browser examples and explore local proof checks.">
+    <title>HoldFast Programming Language | Online Playground</title>
+    <meta name="description" content="Run HoldFast code in your browser. Explore ownership, borrow checking and dependent types in a systems programming language, then replay proofs locally with Rocq.">
+    <meta name="robots" content="max-image-preview:large">
     <link rel="canonical" href="https://symbiogenesis.github.io/HoldFast/">
     <link rel="describedby" href="./llms.txt">
     <link rel="alternate" type="text/markdown" href="./index.md">
     <link rel="icon" type="image/svg+xml" sizes="any" href="./holdfast-icon.svg">
     <meta property="og:type" content="website">
-    <meta property="og:site_name" content="HoldFast Playground">
-    <meta property="og:title" content="HoldFast Playground | Systems Programming and Formal Verification">
-    <meta property="og:description" content="Try HoldFast, a systems programming language with ownership, borrowing, and mathematical proofs. Run browser examples and explore local proof checks.">
+    <meta property="og:site_name" content="HoldFast">
+    <meta property="og:title" content="HoldFast Programming Language | Online Playground">
+    <meta property="og:description" content="Run HoldFast code in your browser. Explore ownership, borrow checking and dependent types in a systems programming language, then replay proofs locally with Rocq.">
     <meta property="og:url" content="https://symbiogenesis.github.io/HoldFast/">
     <meta property="og:image" content="https://symbiogenesis.github.io/HoldFast/playground-preview.png">
+    <meta property="og:image:type" content="image/png">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta property="og:image:alt" content="HoldFast Playground. Systems programming and formal proofs.">
@@ -84,9 +86,9 @@
                 <div class="intro-main">
                     <h1 id="page-title">HoldFast <span class="title-accent">Playground</span></h1>
                     <p id="intro-copy" class="intro-copy">
-                        HoldFast is a systems programming language with ownership, borrowing, and mathematical proofs.
-                        Edit an example, then select <strong>Run</strong> in the Console to evaluate an expression.
-                        Select <strong>Compile</strong> to see Gallina for the default example. <a href="#verification">See what each mode checks.</a>
+                        HoldFast is a systems programming language that puts code and mathematical proofs in the same file.
+                        In the default example, select <strong>Run</strong> to evaluate <code>Square(7)</code> and get <code>49</code>.
+                        Select <strong>Compile</strong> to see the Gallina translation. <a href="#verification">See what each mode checks.</a>
                     </p>
                     <div class="quick-picks" aria-label="Quick example loaders">
                         <span class="quick-label">Load an example</span>
@@ -176,7 +178,7 @@
             </div>
         </section>
 
-        <section id="playground" class="workspace" aria-label="HoldFast development workspace">
+        <section id="playground" class="workspace" aria-label="HoldFast development workspace" data-nosnippet>
             <div class="source-pane">
                 <div class="pane-toolbar">
                     <div class="file-tab">
@@ -462,7 +464,7 @@
         <section id="pillars" class="info-section" aria-labelledby="pillars-title">
             <div class="section-head">
                 <div>
-                    <h2 id="pillars-title">Runnable examples</h2>
+                    <h2 id="pillars-title">Runnable HoldFast examples</h2>
                 </div>
                 <p class="section-sub">Load an example, then choose a suggested expression in the Console to run it.</p>
             </div>
@@ -480,7 +482,7 @@
                         </span>
                         <div class="pillar-top">
                             <h3>Indexed vectors and proofs</h3>
-                            <p>A vector’s length is part of its type. A <code>Fin&lt;n&gt;</code> index selects one of its <code>n</code> positions.</p>
+                            <p>With <a href="./dependent-types/">dependent types</a>, a vector’s length is part of its type. A <code>Fin&lt;n&gt;</code> index selects one of its <code>n</code> positions.</p>
                         </div>
                     </div>
                     <pre class="compact-code"><code>public definition Vec&lt;TElement, length&gt; Copy&lt;TElement, ghost Nat length&gt;(
@@ -543,7 +545,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                     <div class="pillar-foot">
                         <button type="button" class="card-action-btn" data-load-example="ergonomics">Load records</button>
                         <button type="button" class="card-action-btn" data-load-example="generic">Load generic functions</button>
-                        <a class="spec-deep-link" href="./language/reference/">Reference</a>
+                        <a class="spec-deep-link" href="./language/reference/">Language reference</a>
                     </div>
                 </article>
 
@@ -577,9 +579,9 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
         <section id="tour" class="info-section" aria-labelledby="tour-title">
             <div class="section-head">
                 <div>
-                    <h2 id="tour-title">Systems language tour</h2>
+                    <h2 id="tour-title">Ownership and contracts in HoldFast</h2>
                 </div>
-                <p class="section-sub">These examples illustrate the <a href="https://github.com/symbiogenesis/HoldFast/blob/main/examples/dependent.hf">systems features in dependent.hf</a>. See the <a href="./language/first-release/">first-release contract</a> for qualification requirements.</p>
+                <p class="section-sub">In <a href="https://github.com/symbiogenesis/HoldFast/blob/main/examples/dependent.hf">these systems examples</a>, a function signature tells you who can change a value. Its contract tells you what must hold before and after the call.</p>
             </div>
 
             <div class="tour-grid">
@@ -592,7 +594,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                                     <path d="M8.5 11.5H18.5M15.5 8.5L18.5 11.5L15.5 14.5M19.5 16.5H9.5M12.5 13.5L9.5 16.5L12.5 19.5" stroke="#8faeff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
                                 </svg>
                             </span>
-                            <h3>Argument modes</h3>
+                            <h3>Borrowing and moves</h3>
                         </div>
                         <span class="expand-pill">
                             <span>Example</span>
@@ -602,7 +604,9 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                         </span>
                     </summary>
                     <p class="tour-body">
-                        Mark loan arguments with <code>in</code>, <code>ref</code>, or <code>out</code>, and ownership transfers with <code>move</code>. A method declaration supplies its receiver’s mode. <a href="./language/reference/#loans-and-parameter-modes">Loan rules</a>
+                        Use <code>in</code> to share read access, <code>ref</code> for exclusive access and <code>move</code> to transfer ownership.
+                        Here <code>out</code> requires <code>InitBounds</code> to initialize both values before returning normally.
+                        <a href="./borrow-checking/">Explore borrow checking</a> or read the <a href="./language/reference/#loans-and-parameter-modes">parameter rules</a>.
                     </p>
                     <pre class="compact-code"><code>public u32 SumInitializedBounds()
 {
@@ -655,7 +659,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                                     <circle cx="14" cy="14" r="1.75" fill="#ecc178" />
                                 </svg>
                             </span>
-                            <h3>Bounded loops</h3>
+                            <h3>Loop invariants</h3>
                         </div>
                         <span class="expand-pill">
                             <span>Example</span>
@@ -665,7 +669,9 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                         </span>
                     </summary>
                     <p class="tour-body">
-                        A half-open <code>low..high</code> range bounds a <code>foreach</code> loop. A <code>while</code> loop states its invariant and decreasing measure. <a href="./language/reference/#statements-and-control-flow">Loop rules</a>
+                        The invariant keeps <code>i</code> at or below <code>limit</code>. Each iteration reduces <code>limit - i</code>.
+                        When the loop stops, <code>i</code> must equal <code>limit</code>.
+                        <a href="./formal-verification/#contracts">Follow the proof of the loop contract</a> or read the <a href="./language/reference/#statements-and-control-flow">loop rules</a>.
                     </p>
                     <pre class="compact-code"><code>public usize CountUpTo(usize limit)
     requires limit &lt;= 8usize
@@ -689,6 +695,7 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                 <div>
                     <h2 id="verification-title">What the playground checks</h2>
                 </div>
+                <p class="section-sub">The first systems release is in development. For a worked example of <a href="./formal-verification/">formal verification</a>, see how the <a href="./tooling/packet-walkthrough/">FreeHold packet validator</a> handles a short header, a bad checksum and a valid payload.</p>
             </div>
             <dl class="check-modes">
                 <div>
@@ -748,6 +755,8 @@ public definition Counter Advance(Counter counter, Nat step) =&gt;
                 <div class="spec-col">
                     <h3>Compiler and assurance</h3>
                     <div class="spec-pills">
+                        <a href="./tooling/pure-prototype/">Pure compiler</a>
+                        <a href="./tooling/packet-walkthrough/">Packet validator walkthrough</a>
                         <a href="./assurance/verification-strategy/" title="Source correspondence, proof checking, and artifact qualification">Verification strategy</a>
                         <a href="./assurance/compiler-route-contract/" title="Retained compiler route and source-to-artifact correspondence">Compiler route contract</a>
                     </div>
