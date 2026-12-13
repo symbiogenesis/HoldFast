@@ -1839,6 +1839,7 @@ def main(argv: list[str] | None = None) -> int:
     diff.add_argument("baseline", type=Path)
     diff.add_argument("candidate", type=Path)
     diff.add_argument("--human", action="store_true", help="render a plain-text PR audit summary instead of JSON")
+    diff.add_argument("--semantic", action="store_true", help="replay directional clause implications in Rocq")
     c_sc = commands.add_parser(
         "spec-closure",
         help="extract, write, or check a canonical golden specification closure",
@@ -2595,7 +2596,7 @@ def main(argv: list[str] | None = None) -> int:
             with holdfast_parser.cached_build(root) as compiled:
                 old_tree = holdfast_parser.parse_source(compiled, baseline.data, surface=True)
                 new_tree = holdfast_parser.parse_source(compiled, candidate.data, surface=True)
-            output = contract_diff.compare(baseline.data, old_tree, candidate.data, new_tree)
+            output = contract_diff.compare(baseline.data, old_tree, candidate.data, new_tree, semantic=args.semantic)
             ensure_unchanged(baseline)
             ensure_unchanged(candidate)
         elif args.command == "qualify-dap-clients":

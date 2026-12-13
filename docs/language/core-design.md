@@ -240,6 +240,16 @@ enabling unrestricted SMT quantifier instantiation.
 Compare capacities 4 and 1,000,000,000 to check that sparse ranges stay symbolic.
 [Capacity-invariance gate](first-release.md#qualification)
 
+The [two lower bound searches](../../examples/lower_bound.hf) have a
+[bounded projection](../../tools/toolchain/lower_bound.py) from the complete
+parsed declarations to an integer-indexed read-only model. The
+[search proof](../../tools/rocq/lower_bound.v) works for every `usize`
+length, with an explicit comparison budget. It proves that a remaining width
+below `2^k` needs at most `k` comparisons. Both updates preserve the two
+quantified partitions. The example uses this projection because ordinary
+span elaboration supports byte elements and cannot yet check these `i64`
+and `usize` receivers.
+
 The checker tries conversion, resource and capture rules, reconstructed
 arithmetic, domain lemmas, then explicit proof. Every failed contract, loop, or
 arithmetic obligation reports its **clause role** (`precondition`,

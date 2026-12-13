@@ -30,6 +30,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python3 tools/run.py test --only holdfast_streaming_checksum --require-toolchain` | guest | Replay [streaming checksum laws and native controls](../docs/language/first-release.md#sequence-models-and-iteration) |
 | `python3 tools/run.py test --only holdfast_paired_sort --require-toolchain` | guest | Replay [paired sort laws and native controls](../docs/language/first-release.md#bounded-paired-sort) |
 | `python tools/run.py holdfast` | host / guest | Pure HoldFast prototype checker, formatter, linter, Gallina emitter, and generated-test runner |
+| `python tools/run.py holdfast audit SOURCE [--freeze-contracts BASELINE] [--ratchet LEDGER]` | guest | [Audit a standalone mathematical source](../docs/tooling/authoring-tools.md#compiler-commands-and-publication), replay proofs and compare the retained obligations and public interface |
 | `python tools/run.py holdfast-borrow-compare` | host / guest | Replay pinned Rust and optional Ante decisions and execute accepted observations for the [borrowing comparison](../docs/language/loan-analysis.md#conditional-borrowing-comparison) |
 | `python tools/run.py holdfast-borrow-compare --mfdd [CHOICES]` or `--research-origins` | host / guest | Run the [bounded join, projection and origin comparisons](../docs/language/loan-analysis.md#borrow-research-trials) |
 | `python tools/run.py holdfast-borrow-compare --cleanup-tags FILE` or `--cleanup-batch WIDTH CHILD ...` | host / guest | Synthesize a minimum cleanup alphabet for explicit loan routes or encode an [independent batch of rings](../docs/language/loan-disclosure.md) |
@@ -56,7 +57,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser lint FILE` | guest | Inspect mathematical source for declaration, binding, documentation, pattern, expression and contract warnings |
 | `python tools/run.py holdfast-parser lock-package WORKSPACE NAME REVISION --output LOCK` | guest | Resolve and bind the explicit local dependency closure for the [mathematical batch target](../docs/tooling/elaboration-prototype.md#locked-mathematical-packages) |
 | `python tools/run.py holdfast-parser build-package WORKSPACE LOCK [--output BUNDLE] [--borrow-origins]` | guest | Check the locked module graph, elaborate in dependency order and optionally publish the bound Gallina bundle or report [observed return origins](../docs/language/loan-analysis.md#borrow-research-trials) |
-| `python tools/run.py holdfast-parser diff-contract BASELINE CANDIDATE [--human]` | guest | Compare [authored public declarations and effect clauses](../docs/language/first-release.md#public-api-evolution) for one module and optionally render a plain-text PR audit summary |
+| `python tools/run.py holdfast-parser diff-contract BASELINE CANDIDATE [--semantic] [--human]` | guest | Compare [public contracts](../docs/language/first-release.md#public-api-evolution) and optionally replay both directions in Rocq or render a plain-text summary |
 | `python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK [--preset safe\|contracted\|complete] [--replay\|--verify-report FILE]` | guest | Evaluate a locked package and publish or cold-verify its [proof inventory](../docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) |
 | `python tools/run.py holdfast-parser compare-package-evidence B_WS B_LOCK C_WS C_LOCK [--human]` | guest | Compare locked package guarantees, transitive assumptions, and opaque client Rocq replay under the [upgrade contract](../docs/assurance/workflow-contract.md#reviewing-a-public-contract-change) |
 | `python tools/run.py holdfast-parser qualify-retained-caller` | guest | Cold-replay the same opaque caller proof with two locked providers and report the proof and provider identities |
@@ -296,7 +297,7 @@ evidence under `core` and checked theorems under `rocq`.
 | The validator and both helper contracts, from the end of each signature to the start of its body | `contract_blocks` | `contract_syntax_theorems` |
 | Complete file, ordered declaration spans and comparison with the four outcome definitions | `packet_file` | `package_theorems`, `outcome_theorems` |
 | Resolved operands, modes and typed erasure of the validator and its helpers | `packet_file`, `steps` | `package_theorems` |
-| Auxiliary functions, theorem statements, validator guarantees and byte restoration | `packet_file`, `contract_blocks`, `steps` | `package_theorems`, `reconstruction_theorems` |
+| Auxiliary functions, loop annotations, scenario post-states and views, validator guarantees and byte restoration | `packet_file`, `contract_blocks`, `steps` | `package_theorems`, `reconstruction_theorems` |
 | All three partial additions and their exact operands and emitted C spans | `guarded_usize_add_sites`, `lowered_c_hex` | `guard_site_theorems` |
 
 The [file checker](rocq/packet_package_syntax.v) accounts for the module,

@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Compare authored public declarations for review of a module upgrade."""
 
-from collections.abc import Sequence
+import json
+from collections import Counter
+from collections.abc import Iterator, Sequence
 from typing import cast
 
 from toolchain.hashing import sha256_bytes
@@ -19,14 +21,37 @@ def _name(node: Node) -> str:
     return text
 
 
+def _public_methods(ast: Node) -> dict[str, Node]:
+    """Project published methods even when the owner has a private name."""
+    methods: dict[str, Node] = {}
+    for owner in cast("Sequence[Node]", ast["declarations"]):
+        if owner["kind"] not in ("record", "distinct"):
+            continue
+        defaults = _contract_roles(owner["contracts"]).get("effects", [])
+        for member in cast("Sequence[Node]", owner["declarations"]):
+            if member["kind"] != "function" or "public" not in cast("list[Json]", member["modifiers"]):
+                continue
+            name = f"{_name(owner)}.{_name(member)}"
+            if name in methods:
+                raise ValueError(f"ambiguous public method '{name}'")
+            signature = dict(member)
+            del signature["body"]
+            signature["owner_generics"] = owner["generics"]
+            if defaults and "effects" not in _contract_roles(member["contracts"]):
+                signature["contracts"] = [*cast("list[Json]", member["contracts"]), *defaults]
+            methods[name] = signature
+    return methods
+
+
 def _interface(ast: Node) -> tuple[dict[str, Node], list[Node]]:
-    declarations: dict[str, Node] = {}
+    declarations = _public_methods(ast)
     resolution = []
     for declaration in cast("Sequence[Node]", ast["declarations"]):
         kind = declaration["kind"]
         if kind in ("import", "impl"):
             # These declarations can change the meaning of an unchanged spelling.
             resolution.append(declaration)
+            continue
         if "public" not in cast("list[Json]", declaration["modifiers"]):
             continue
         name = _name(declaration)
@@ -44,16 +69,38 @@ def _changes(before: Node, after: Node) -> Changes:
             for key in sorted(before.keys() | after.keys()) if before.get(key) != after.get(key)}
 
 
-def _contains_negation(node: object) -> bool:
-    if isinstance(node, dict):
-        if node.get("kind") == "unary":
-            op = node.get("operator")
-            if isinstance(op, dict) and op.get("text") == "!":
-                return True
-        return any(_contains_negation(value) for value in node.values())
-    if isinstance(node, list):
-        return any(_contains_negation(item) for item in node)
-    return False
+def _ungroup(node: Node) -> Node:
+    while node["kind"] == "group":
+        node = cast("Node", node["value"])
+    return node
+
+
+def _operator(node: Node) -> Json:
+    return cast("Node", node["operator"])["text"]
+
+
+def _conjuncts(node: Node) -> Iterator[Node]:
+    node = _ungroup(node)
+    if node["kind"] == "binary" and _operator(node) == "&&":
+        yield from _conjuncts(cast("Node", node["left"]))
+        yield from _conjuncts(cast("Node", node["right"]))
+    else:
+        yield node
+
+
+def _postconditions(clauses: list[Node], *, compound_only: bool = False) -> Counter[str]:
+    result: Counter[str] = Counter()
+    for clause in clauses:
+        parts = list(_conjuncts(cast("Node", clause["value"])))
+        if not compound_only or len(parts) > 1:
+            result.update(json.dumps(term, sort_keys=True) for term in parts)
+    return result
+
+
+def _prohibitions(clauses: list[Node]) -> set[str]:
+    return {json.dumps(item["value"], sort_keys=True)
+            for clause in clauses for raw in cast("Sequence[Node]", clause["values"])
+            if (item := _ungroup(raw))["kind"] == "unary" and _operator(item) == "!"}
 
 
 def _contract_roles(contracts: object) -> dict[str, list[Node]]:
@@ -78,9 +125,20 @@ def _review_entry(name: str, delta: Changes) -> tuple[dict[str, object], list[st
         if before_roles.get("requires", []) != after_roles.get("requires", []):
             flags.append("precondition-changed")
             notes.append("requires clause changed; verify old caller domains remain admitted")
+            if len(after_roles.get("requires", [])) > len(before_roles.get("requires", [])):
+                flags.append("requires-added")
+                notes.append("additional requires clause")
         if before_roles.get("ensures", []) != after_roles.get("ensures", []):
             flags.append("postcondition-changed")
             notes.append("ensures clause changed; verify downstream proofs remain discharged")
+            old = before_roles.get("ensures", [])
+            new = after_roles.get("ensures", [])
+            if len(new) < len(old):
+                flags.append("ensures-removed")
+                notes.append("fewer ensures clauses")
+            if _postconditions(old, compound_only=True) - _postconditions(new):
+                flags.append("ensures-conjunct-removed")
+                notes.append("a prior ensures conjunct is missing")
         if before_roles.get("restores", []) != after_roles.get("restores", []):
             flags.append("restores-changed")
             notes.append("restores clause changed; verify borrow-end invariants")
@@ -89,7 +147,7 @@ def _review_entry(name: str, delta: Changes) -> tuple[dict[str, object], list[st
         if before_eff != after_eff:
             flags.append("effects-changed")
             notes.append("effects clause changed; inspect footprint and policy bounds")
-            if _contains_negation(before_eff) and not _contains_negation(after_eff):
+            if _prohibitions(before_eff) - _prohibitions(after_eff):
                 flags.append("prohibition-removed")
                 notes.append("effect prohibition ('!') removed")
         other_roles = (set(before_roles) | set(after_roles)) - {"requires", "ensures", "restores", "effects"}
@@ -156,7 +214,7 @@ def format_human(report: dict[str, object]) -> str:
         f"  baseline : {report.get('baseline_sha256', '')}",
         f"  candidate: {report.get('candidate_sha256', '')}",
         f"  verdict  : {summary.get('compatibility_verdict', 'unverified-syntax-diff')} "
-        "(syntax diff only; replay check-upgrade and Rocq proofs for compatibility)",
+        "(module compatibility requires client replay)",
         "  risks    : " + (", ".join(flags) if flags else "none detected"),
     ]
     if entries:
@@ -167,10 +225,18 @@ def format_human(report: dict[str, object]) -> str:
             lines.append(f"  - {entry.get('declaration')} [{fields}]: {notes}")
     else:
         lines.append("Changes: none (trivia/implementation bodies only)")
+    if isinstance(semantic := report.get("semantic"), dict):
+        lines.append("Directional clause replay")
+        for row in cast("list[dict[str, object]]", semantic["clauses"]):
+            index = f" #{row['index']}" if row["index"] is not None else ""
+            reason = f" ({row['reason']})" if "reason" in row else ""
+            lines.append(f"  - {row['declaration']} {row['role']}{index}  {row['verdict']}{reason}")
     return "\n".join(lines)
 
 
-def compare(baseline: bytes, baseline_tree: Node, candidate: bytes, candidate_tree: Node) -> dict[str, object]:
+def compare(
+    baseline: bytes, baseline_tree: Node, candidate: bytes, candidate_tree: Node, *, semantic: bool = False,
+) -> dict[str, object]:
     old_ast = cast("Node", strip_spans(baseline_tree["ast"]))
     new_ast = cast("Node", strip_spans(candidate_tree["ast"]))
     module = _name(old_ast)
@@ -186,7 +252,7 @@ def compare(baseline: bytes, baseline_tree: Node, candidate: bytes, candidate_tr
     added = {name: after[name] for name in sorted(after.keys() - before.keys())}
     removed = {name: before[name] for name in sorted(before.keys() - after.keys())}
     resolution = {"before": old_resolution, "after": new_resolution} if old_resolution != new_resolution else {}
-    return {
+    report: dict[str, object] = {
         "schema": 1,
         "status": "authored-contract-diff",
         "module": module,
@@ -198,3 +264,8 @@ def compare(baseline: bytes, baseline_tree: Node, candidate: bytes, candidate_tr
         "resolution": resolution,
         "review_summary": _build_review_summary(added, removed, changed, bool(resolution)),
     }
+    if semantic:
+        from toolchain.contract_refinement import compare_clauses
+
+        report["semantic"] = compare_clauses(before, after, old_ast, new_ast, resolution_changed=bool(resolution))
+    return report

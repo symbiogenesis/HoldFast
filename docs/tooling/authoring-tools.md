@@ -88,7 +88,7 @@ the same formatter on demand.
 | `--format off` on check/emission | Explicitly select the ordinary source-preserving default. |
 | `--format write` on check/emission | Explicitly opt into formatting this invocation; this mode is never inherited as a hidden build or dependency setting. |
 | `holdfast lint SOURCE` | Report the supported lint set without rewriting. |
-| `holdfast audit SOURCE [--freeze-contracts BASELINE]` | Run the read-only verification-integrity gate without modifying files. |
+| `holdfast audit SOURCE [--freeze-contracts BASELINE] [--ratchet LEDGER]` | Check a standalone mathematical source and emit a reusable audit report. |
 | Editor formatting | Offer layout for a complete supported syntax tree, including buffers with semantic errors. The editor applies the proposed edit. |
 
 Pure `check` and `emit` accept `--no-lint`. Syntax, type and constant evaluation
@@ -104,14 +104,21 @@ output. Recompute semantic facts and emission from formatted bytes. Diagnostics
 and emitted hashes bind the compiled snapshot. A later I/O failure can leave
 formatted source with failed output publication.
 
-`holdfast audit` provides a single read-only verification-integrity gate
-combining: (1) an empty solver-trust ledger, zero open `?name` holes, and zero
-unapproved assumptions, (2) public-callable non-vacuity (`HOLDFAST116` denied),
-and (3) the monotonic per-declaration verification-tier ratchet (`obligations`).
-Passing `--freeze-contracts BASELINE` hard-fails if any existing public
-`requires`, `ensures`, `restores`, `~>`, or `invariant` clause changed, keeping
-human-reviewed contracts locked while authors or agents edit implementation
-bodies, loop invariants, and private lemmas.
+`holdfast audit` runs the mathematical checker and replays its exports with
+Rocq and `rocqchk`. It rejects open holes, solver trust, unapproved assumptions,
+missing proof exports and public caller domains the checker proves empty
+(`HOLDFAST116`). The JSON report binds the checked source and Gallina bytes.
+Read the per-declaration tiers in its `ledger` to distinguish established
+claims from deferred obligations and uncontracted declarations.
+
+An initial audit creates the ledger. Pass a retained successful audit or an
+`obligations` ledger to `--ratchet` to reject lost evidence on the next run.
+With `--freeze-contracts BASELINE`, supply a reviewed source file. The audit
+checks the existing public signatures, `requires`, `ensures`, `restores`,
+`~>`, invariants and specification dependencies before replay. It checks
+the candidate against the baseline obligations as well. Executable bodies,
+loop invariants and private proof steps can change. For an intentional
+interface change, review the [directional comparison](../language/first-release.md#public-api-evolution).
 
 ## Lint policy
 

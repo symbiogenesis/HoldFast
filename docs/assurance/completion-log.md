@@ -158,6 +158,12 @@ carry no completed hours.
 | Q25hg | I | 6 | 4–8 | n/a | n/a |
 | Q25hh | I | 6 | 3–9 | n/a | n/a |
 | Q25hi | I | 4 | 3–5 | n/a | n/a |
+| Q25gw | I | 26 | 13–39 | n/a | n/a |
+| Q25ho | I | 36 | 20–52 | n/a | n/a |
+| Q25hr | I | 12 | 8–16 | n/a | n/a |
+| Q25hs | I | 12 | 7–17 | n/a | n/a |
+| Q25ht | I | 6 | 3–9 | n/a | n/a |
+| Q25hu | I | 12 | 7–17 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -8310,7 +8316,7 @@ comparison remains under Q25eg.
 
 ## Q25gw · Qualify concise syntax refinements on their semantic consumers
 
-Partial evidence on 2026-12-04. The [concise surface forms](../language/surface-grammar.md#concise-syntax-refinements)
+Landed on 2026-12-12. The [concise surface forms](../language/surface-grammar.md#concise-syntax-refinements)
 preserve the existing proof and resource rules. Located parser nodes retain
 the authored syntax. Prototype checking compares the shorter and explicit
 forms without adding unchecked proof premises. Pattern alternatives initially
@@ -8324,7 +8330,17 @@ nested record reconstruction and C11 execution, contextual literal inference,
 unchanged-value postconditions, mathematical blocks, short proofs and
 explicit witnesses. The proof and contract controls replay the emitted
 terms through Rocq and refuse invalid witnesses and unavailable snapshots.
-Full production and client correspondence remain under [Q25gw](../../PLAN.md#q25gw).
+The [combined consumer](../../tools/tests/test_holdfast_concise.py) compares
+the concise and expanded forms through checked terms, loans, effects, Rocq
+and C11 at `-O0` and `-O2`. It checks both exits, reverse disposal, restored
+scratch writes, nested updates and the untouched suffix. Inline `out let`
+and `out var` retain initialization loans and the duty to handle every
+returned verdict, including record fields. Dropping a verdict or reading a
+new output in its own initializing call fails. Pure blocks preserve the exact
+grade certificate and explicit witnesses produce the ordinary proof terms.
+[Editor repairs](#q25gx-qualify-concise-syntax-formatting-and-incremental-editor-repairs) ·
+[Pattern grades](#q25hd-qualify-graded-closed-patterns-on-booleans-and-two-tag-enums) ·
+[Cleanup exits](#q25hh-qualify-scoped-disposal-loan-demands-on-returning-and-propagating-exits)
 
 The [quantifier guards](../language/surface-grammar.md#quantifier-guards)
 replay universal bounds and existential witnesses, including empty selections
@@ -8536,3 +8552,87 @@ synchronous lowering cases passed in WSL, including the twelve earlier
 decimal equations and rejection of the unsupported `:b2` specifier.
 [Text semantics](../language/first-release.md#bytes-and-text) ·
 [Interpolation cases](../../tools/tests/test_holdfast_sync_lowering.py)
+
+<a id="q25ho-qualify-directional-semantic-contract-diffs-and-contract-freeze-audit"></a>
+
+## Q25ho · Qualify directional semantic contract diffs and contract-freeze audit
+
+Landed on 2026-12-12. The [syntax comparison](../../tools/toolchain/contract_diff.py)
+flags an added premise, a removed guarantee, a missing conjunct and a dropped
+prohibition even if another prohibition remains. The
+[directional replay](../../tools/tests/test_holdfast_contract_diff.py)
+checks both implications or separating valuations under Rocq and `rocqchk`.
+The controls cover strengthening, weakening, equivalence, reordered guarantees,
+loan-end facts, inherited effects, named effect sets, incomparable predicates,
+unsupported arithmetic and kernel refusal.
+
+The [standalone audit](../../tools/tests/test_holdfast_contract_audit.py)
+checks public domains, the solver ledger, holes, proof exports, assumptions
+and the per-declaration ratchet. The freeze accepts implementation, private
+proof and loop repairs. It rejects changes to frozen clauses or dependencies,
+including changes to a public method on a private record. A silent axiom,
+missing export or source change during replay prevents publication.
+[Command scope](../tooling/authoring-tools.md#compiler-commands-and-publication) ·
+[Clause semantics](../language/first-release.md#public-api-evolution)
+
+<a id="q25hr-reconstruct-packet-loop-annotations-and-scenario-assertions"></a>
+
+## Q25hr · Reconstruct packet loop annotations and scenario assertions
+
+Landed on 2026-12-12. This part of Q25at carries 12 h (8–16), actual n/a.
+Q25at retains 46 h (28–64).
+
+Rocq derives the visited indices of both [annotated loops](../../tools/rocq/packet_auxiliary.v)
+and proves progress, checked 64-bit updates, write bounds, descriptor
+preservation and agreement with the fill. The [scenario checker](../../tools/rocq/packet_laws.v)
+connects all seven post-states to validator execution. It checks three
+successful view assertions and the six payload reads. Swapped reads fail on
+distinct bytes. All 17 [packet source cases](../../tools/tests/test_holdfast_packet_source_core.py)
+passed in WSL, including the 18 reconstruction theorems with zero axioms.
+
+<a id="q25hs-prove-the-range-laws-and-cut-for-the-projected-lower-bound-searches"></a>
+
+## Q25hs · Prove the range laws and cut for the projected lower bound searches
+
+Landed on 2026-12-12. This part of Q25hp carries 12 h (7–17), actual n/a.
+
+The [surface checker](../../tools/toolchain/lower_bound.py) matches both
+[searches](../../examples/lower_bound.hf), including the sortedness premise,
+half-open partitions, progress measure and updates. The
+[Rocq model](../../tools/rocq/lower_bound.v) proves range splitting, point
+extension, frame preservation, monotonicity, safe midpoint arithmetic and
+the cut on every readable sorted input with a represented length. Each step
+at least halves the remaining width. The result determines the first equal
+index or establishes absence. The [binding replay](../../tools/tests/test_holdfast_search_laws.py)
+checks both projected algorithms and all six edited variants against the
+model. The two declarations have ten entry and exit clauses, six invariants,
+two measures and no explicit proof steps. The model interprets elements as
+integers and keeps the source projection separate from general elaboration.
+
+<a id="q25ht-validate-clause-attributed-counterexamples-for-lower-bound-search"></a>
+
+## Q25ht · Validate clause-attributed counterexamples for lower bound search
+
+Landed on 2026-12-12. This part of Q25hq carries 6 h (3–9), actual n/a.
+Q25hq retains 26 h (15–37).
+
+The [search controls](../../tools/tests/test_holdfast_lower_bound.py)
+compare both projected searches with 1,008 independent lower-bound results.
+For each type the model validates three `Refuted` diagnostics. Adding the
+two high indices overflows. Setting `hi = mid - 1` loses the right partition
+on `[0, 1]` for key 1. Setting `lo = mid` stalls on `[0]` for key 1.
+Each diagnostic binds its role, source digest, clause and operation spans,
+model and observed values. A witness supplies no proof authority.
+
+<a id="q25hu-check-ordered-contract-premises-on-scalars-and-byte-spans"></a>
+
+## Q25hu · Check ordered contract premises on scalars and byte spans
+
+Landed on 2026-12-12. This part of Q25hp carries 12 h (7–17), actual n/a.
+After Q25hs and Q25hu, Q25hp retains 24 h (14–34).
+
+The [sequential cases](../../tools/tests/test_holdfast_sequential_contracts.py)
+use preceding clauses and guards to check byte indexing, subtraction and
+division. Rocq replays the located word obligations and the symbolic loop
+increment and decreasing subtraction. Reverse ordering, missing premises,
+an off-by-one bound and stalled progress exercise the rejection paths.
