@@ -622,7 +622,7 @@ class _GradedMixin:
         tagged_vars: list[int] = []
         zero_positions: list[int] = []
         for pos, (vid, cod, pname) in enumerate(chain):
-            if pname is not None and pname in zero_names:
+            if pname is not None and pname in zero_names and vid not in self.free(cod):
                 self.zero_type_use_vars.add(vid)
                 tagged_vars.append(vid)
                 zero_positions.append(pos)
@@ -666,7 +666,8 @@ class _GradedMixin:
             vname = self.render(_term("var", value=vid))
             tp = top_by_name.get(pname) if pname is not None else None
             is_dead = False
-            if tp is not None and tp.allowance in {"0", "false", "LZero", "AZero", "Lo"} and tp.uid in zero_uids:
+            if (tp is not None and tp.allowance in {"0", "false", "LZero", "AZero", "Lo"}
+                    and tp.uid in zero_uids and vid in self.zero_type_use_vars):
                 is_dead = True
             param_vars.append((vid, vname, vtype, is_dead))
             cur = self.resolve(cur.args[1])

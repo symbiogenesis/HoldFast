@@ -1622,7 +1622,7 @@ class _CoreLowerer:
             analyzer.env_types.update((uid, ty) for uid, _, ty in local_env.values())
             analyzer.env_types[xuid] = scrut_ty.inner
             motive_ty, _, _ = analyzer.infer(body)
-            if xuid in analyzer.ty_demand(motive_ty):
+            if analyzer._ty_uses_uid(motive_ty, xuid):
                 raise self.protocol.error("grade", "dependent Box elimination requires an expected result type", body_node)
         if kappa is None:
             kappa = analyzer.ty_demand(motive_ty).get(motive_uid, _gzero(self.domain))
@@ -1703,7 +1703,7 @@ class _CoreLowerer:
         analyzer.env_types.update({xuid: scrut_ty.fst_ty, yuid: snd_ty})
         bod_ty, uses, _ = analyzer.infer(bod_term)
         if motive_ty is None:
-            if {xuid, yuid}.intersection(analyzer.ty_demand(bod_ty)):
+            if any(analyzer._ty_uses_uid(bod_ty, uid) for uid in (xuid, yuid)):
                 raise self.protocol.error("grade", "dependent pair elimination requires an expected result type", body_node)
             motive_ty = bod_ty
         if kappa is None:
@@ -1766,7 +1766,7 @@ class _CoreLowerer:
             analyzer = _IRAnalyzer(self.domain)
             analyzer.env_types.update((uid, ty) for uid, _, ty in bod_env.values())
             bod_ty, _, _ = analyzer.infer(bod)
-            if {buid for buid, _, _ in binders}.intersection(analyzer.ty_demand(bod_ty)):
+            if any(analyzer._ty_uses_uid(bod_ty, buid) for buid, _, _ in binders):
                 raise self.protocol.error("grade", "dependent record elimination requires an expected result type", body_node)
             mot_ty = bod_ty
         return IRMatchRecord(scrut_ty.rec_id, _gone(self.domain), motive_uid, mot_ty, scrut_term, tuple(binders), bod)
@@ -2124,20 +2124,14 @@ class _CoreLowerer:
                 expected_type_uses=r_str if explicit_r else None,
             ))
 
-        # Build zero-type-use binders list from filled IR (parameters with total r == 0)
-        an_zero = _IRAnalyzer(self.domain)
-        _, _, _ = an_zero.infer(filled_term)
+        # Skipping substitution also requires absence from the rest of the telescope.
         zero_binders: list[tuple[int, str, list[int]]] = []
-        for uid, pname, pspan, _, _, _, _ in peeled_binders:
+        for pos, (uid, pname, pspan, _, _, _, _) in enumerate(peeled_binders):
             _, r_val, _ = param_meta_by_uid[uid]
             r_lit = _serialize_gexpr_rocq(r_val, self.domain, gvar_env)
-            # Note: also require not appearing in any subsequent parameter's annotation!
-            in_later_ann = any(
-                uid in an_zero.ty_demand(later_dom)
-                for later_uid, later_dom, _ in open_env_entries
-                if later_uid > uid
-            )
-            if r_lit in _BOUND_ZERO_VALUES and not in_later_ann:
+            if r_lit not in _BOUND_ZERO_VALUES or _IRAnalyzer._ty_uses_uid(open_ret_filled, uid):
+                continue
+            if not any(_IRAnalyzer._ty_uses_uid(dom, uid) for _, dom, _ in open_env_entries[pos + 1:]):
                 zero_binders.append((uid, pname, pspan))
 
         # Detect if closed check has omitted-r elimination divergence (`r_body != r_cod` in exact domain).
