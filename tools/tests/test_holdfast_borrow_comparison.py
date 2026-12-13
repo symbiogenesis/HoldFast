@@ -81,6 +81,57 @@ def _check_invalid_direct(compiled: parser.Build, source: bytes, snippet: str, m
     ensure(error.kind == "type" and snippet in error.message, f"unexpected failure for {msg}: {error}")
 
 
+def _indexed_owner_reads() -> None:
+    source = b"""module IndexedReads;
+private Nat Read(in Nat value) { return value; }
+public Nat Probe(ref Vec<Nat, 3> xs, Nat i, Nat j, Nat k, bool flag)
+    requires i < 3 && j < 3 && k < 3 && i != k
+{
+    let x = ref xs[i];
+    let saved = xs[j];
+    x = 7;
+    return saved;
+}
+"""
+    guarded = source.replace(b"i != k", b"i != k && i != j")
+    after_end = source.replace(b"    let saved = xs[j];\n    x = 7;", b"    x = 7;\n    let saved = xs[j];")
+    branch = source.replace(
+        b"let saved = xs[j];",
+        b"if (flag) { let left = ref xs[k]; } else { let right = ref xs[j]; }\n    let saved = x;",
+    )
+    nested = b"""module IndexedReadFields;
+public record Entry(Nat Key, Nat Value);
+public Nat Probe(ref Seq<Seq<Entry>> xs, Nat i, Nat j, Nat k)
+    requires i < xs.Count && j < xs[i].Count && k < xs[i].Count
+{
+    let x = ref xs[i][j].Key;
+    let saved = xs[i][k].Value;
+    x = 7;
+    return saved;
+}
+"""
+    same_field = nested.replace(b"[k].Value", b"[k].Key")
+    with parser.cached_build(TOOLS.parent) as compiled:
+        for valid in (
+            guarded, after_end, guarded.replace(b"xs[j]", b"Read(in xs[j])"),
+            source.replace(b"xs[i]", b"xs[0]").replace(b"xs[j]", b"xs[1]"),
+            branch.replace(b"i != k", b"i != k && i != j"),
+            nested, same_field.replace(b"k < xs[i].Count", b"k < xs[i].Count && j != k"),
+        ):
+            elaborate(valid, parser.parse_source(compiled, valid, surface=True))
+        for invalid in (
+            source, source.replace(b"xs[j]", b"Read(in xs[j])"),
+            source.replace(b"i != k", b"i != k && i <= j"),
+            source.replace(b"i != k", b"i != k && j >= i"),
+            source.replace(b"xs[i]", b"xs[0]").replace(b"xs[j]", b"xs[0]"),
+            same_field,
+        ):
+            _check_invalid_direct(compiled, invalid, "cannot prove indexed access to 'xs' is disjoint",
+                                  "owner read bypassed a live exclusive loan")
+        _check_invalid_direct(compiled, branch, "cannot prove indexed borrow 'x' is disjoint",
+                              "a guard from the first branch hid a conflict in the second")
+
+
 def _direct_indexed_borrows() -> None:
     source = (TOOLS / "tests" / "fixtures" / "direct-indexed-borrows.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
@@ -545,6 +596,8 @@ def _holdfast_comparison_fixtures_elaborate() -> None:
 def cases() -> list[Case]:
     return [
         Case("comparison fixture contracts and markers", _comparison_fixture_contracts, lane="any"),
+        Case("owner reads require separation while an exclusive element loan is live", _indexed_owner_reads,
+             lane="toolchain"),
         Case("guarded nested-row invalidation with peer and frame replay", _nested_indexed_invalidation,
              lane="toolchain"),
         Case("direct local indexed borrows with path-sensitive separation", _direct_indexed_borrows,

@@ -18,6 +18,7 @@ from toolchain.elaborate_types import (
     _UNIT,
     _USIZE,
     Node,
+    RuntimeSite,
     _app,
     _apps,
     _Binding,
@@ -27,6 +28,7 @@ from toolchain.elaborate_types import (
     _Term,
     _term,
     _UnionInfo,
+    runtime_site,
 )
 
 if TYPE_CHECKING:
@@ -138,6 +140,8 @@ class _BorrowMixin:
         self.used_refinements: list[str] = []
         self.discharged_overlap_sites: set[int] = set()
         self.discharged_containment_sites: set[int] = set()
+        self.indexed_read_positions: dict[RuntimeSite, _Binding] = {}
+        self.indexed_read_checks: dict[tuple[RuntimeSite, RuntimeSite], tuple[bool, tuple[str, ...]]] = {}
         self.emitted_loan_prelude_defs: set[str] = set()
         self.callable_return_source_names: dict[str, str] = {}
         self.callable_region_vars_by_emitted: dict[str, tuple[str, ...]] = {}
@@ -172,6 +176,8 @@ class _BorrowMixin:
         self.used_refinements.clear()
         self.discharged_overlap_sites.clear()
         self.discharged_containment_sites.clear()
+        self.indexed_read_positions.clear()
+        self.indexed_read_checks.clear()
 
     def _register_borrow_builtins(self: _Elaborator, bind_fn: Callable[[str, _Term, int], None]) -> None:
         """Register Outlives, LocalCell, and BorrowCell type/method symbols."""
@@ -2446,7 +2452,7 @@ class _BorrowMixin:
         w = self.whnf(term)
         head, args = self.spine(w)
         if head.kind == "const" and isinstance(head.value, str):
-            if head.value == "ne_nat" or head.value.startswith(("int_ne_", "<", ">", "int_lt_", "int_gt_")):
+            if head.value in {"ne_nat", "<", ">"} or head.value.startswith(("int_ne_", "int_lt_", "int_gt_")):
                 if len(args) == 2:
                     l_sym = self._term_to_loan_symbol(args[0])
                     r_sym = self._term_to_loan_symbol(args[1])
@@ -2622,11 +2628,35 @@ class _BorrowMixin:
             site,
         )
 
+    def _check_indexed_read_overlap(
+        self: _Elaborator, site: Node, origin: Node, owner: str,
+    ) -> bool:
+        target = site
+        if target["kind"] == "argument":
+            marked = self._unwrap_group(self.node(target["value"]))
+            if marked["kind"] != "unary":
+                return False
+            target = self._unwrap_group(self.node(marked["value"]))
+        fields: list[str] = []
+        while target["kind"] == "member":
+            fields.append(self.name(target["name"]))
+            target = self._unwrap_group(self.node(target["value"]))
+        if target["kind"] != "index":
+            return False
+        check = self.indexed_read_checks.get((runtime_site(target), runtime_site(origin)))
+        if check is None:
+            return False
+        separated, borrowed_fields = check
+        if not separated and self._places_overlap(tuple(reversed(fields)), borrowed_fields):
+            raise self.fail("type", f"cannot prove indexed access to '{owner}' is disjoint from its live exclusive borrow", site)
+        return True
+
     def _discharge_loan_obligations(
         self: _Elaborator,
         report: loans.Report,
         lowered: loans.LoweredFunction,
         fn_node: Node,
+        borrow_origins: dict[str, tuple[loans.Loan, Node]],
     ) -> None:
         """Discharge overlap, footprint-containment, restoration, and returned-loan-lifetime obligations."""
         closure = self._region_outlives_closure()
@@ -2638,8 +2668,11 @@ class _BorrowMixin:
                 site_span = cast("list[int]", site.get("span", [0, 0]))
                 site_off = site_span[0] if site_span else 0
                 if ob.kind == "overlap":
-                    # Discharged if proved disjoint by elaborator index/slice/field/shared_mut proofs
                     owner = ob.resources[0] if ob.resources else ""
+                    if self.indexed_read_checks and ob.resources:
+                        other = borrow_origins.get(loans.base_loan_name(ob.resources[-1]))
+                        if other is not None and self._check_indexed_read_overlap(site, other[1], owner):
+                            continue
                     if site_off in self.discharged_overlap_sites or owner in self.shared_ref_locals:
                         continue
                     # Check if any active proved disjointness fact covers this owner
