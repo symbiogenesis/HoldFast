@@ -2,9 +2,8 @@
 """Independent replay of guarded universal instantiation and partition laws."""
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import elaborate, parser, rocq_cache, solver_ledger
+from toolchain import elaborate, lower_bound, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
-from toolchain.elaborate_types import _MIDPOINT_PRELUDE
 
 _PARTITIONS = b"""module Partitions;
 public usize Split(in Span<byte> data, usize lo, usize pivot, usize hi, byte key)
@@ -84,11 +83,12 @@ def _check(source: bytes, expected: int, batch: rocq_cache.BatchChecker, *, brid
     audit = [f"Print Assumptions {module}.{name}." for name in names]
     count = len(names)
     if bridge:
-        audit.append(f"Import {module}.")
-        audit.append("From Stdlib Require Import Lia.")
-        audit.append(_MIDPOINT_PRELUDE)
-        audit.extend((TOOLS / "rocq" / name).read_text(encoding="utf-8")
-                     for name in ("lower_bound.v", "lower_bound_words.v"))
+        units = [("WordSearchPrelude.v", lower_bound.word_prelude())]
+        units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in ("lower_bound.v", "lower_bound_words.v"))
+        rocq_cache.materialize_units(batch.work_dir, units)
+        for name, _ in units:
+            batch.register(name.removesuffix(".v"))
+        audit.append("Require Import lower_bound_words.")
         for name in ("index_value", "value_index", "word_step", "simulation", "represented_search", "i64_cut", "usize_cut"):
             audit.append(f"Print Assumptions LowerBoundWords.{name}.")
             count += 1

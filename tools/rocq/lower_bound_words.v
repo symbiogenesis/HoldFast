@@ -3,6 +3,9 @@
 (* Interpret [the search](lower_bound.v) over the read functions and word
    order exported by [ordinary elaboration](../toolchain/elaborate_types.py).
    The simulation compares two fuel-bounded mathematical searches. *)
+From Stdlib Require Import ZArith Lia.
+Require Import lower_bound WordSearchPrelude.
+
 Module LowerBoundWords.
 Local Open Scope Z_scope.
 Import LowerBound.

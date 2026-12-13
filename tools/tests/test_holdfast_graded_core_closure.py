@@ -13,7 +13,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import first_slice
+from toolchain import first_slice, lower_bound
 from toolchain import graded_core_closure as gcc
 from toolchain.hashing import sha256_bytes
 
@@ -40,6 +40,8 @@ def _static_audit_and_carrier_digest() -> None:
     ensure(tree_audit["solver_trust_axioms"] == 0, f"unexpected axioms: {tree_audit!r}")
     tracked = cast("list[str]", tree_audit["tracked_files"])
     ensure("tools/rocq/graded_core_closure.v" in tracked, "graded_core_closure.v missing from tracked files")
+    ensure(tree_audit["word_search_importers"] == ["tools/rocq/lower_bound_words.v"],
+           f"unexpected word search dependencies: {tree_audit['word_search_importers']!r}")
     ensure(tree_audit["first_slice_importers"] == [
         "tools/rocq/packet_auxiliary.v",
         "tools/rocq/packet_laws.v",
@@ -162,10 +164,12 @@ def _native_rocq_closure_replay() -> None:
     tree_audit = cast("dict[str, object]", report["rocq_tree_audit"])
     tracked_files = cast("list[str]", tree_audit["tracked_files"])
     unit_names = cast("list[str]", full_tree["unit_names"])
-    expected_units = {Path(rel).stem for rel in tracked_files} | {gcc.CARRIER_UNIT, "FirstSlice"}
+    expected_units = {Path(rel).stem for rel in tracked_files} | {gcc.CARRIER_UNIT, "FirstSlice", "WordSearchPrelude"}
     ensure(set(unit_names) == expected_units, f"unexpected full-tree unit set: {unit_names!r}")
     ensure(full_tree["first_slice_gallina_sha256"] == sha256_bytes(first_slice.packet_gallina(root)),
            "full-tree replay checked different Gallina from the validator producer")
+    ensure(full_tree["word_search_prelude_sha256"] == sha256_bytes(lower_bound.word_prelude()),
+           "full-tree replay checked different word definitions from the search proof")
     ensure(full_tree["unit_count"] == len(unit_names), f"unit_count mismatch: {full_tree!r}")
     ensure(full_tree["tracked_count"] == len(tracked_files), f"tracked_count mismatch: {full_tree!r}")
     elapsed_s = full_tree["elapsed_s"]

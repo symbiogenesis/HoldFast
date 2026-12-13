@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from toolchain import parser
+from toolchain import elaborate_types, parser
 from toolchain.ast import SourceSites
 from toolchain.elaborate_types import _INT_SPECS
 from toolchain.hashing import sha256_bytes
@@ -30,6 +30,17 @@ _PREVIOUS = "mid - 1usize"
 _FORMS = ((_MID, _NEXT, "mid"), (_SUM_MID, _NEXT, "mid"), (_MID, _NEXT, _PREVIOUS), (_MID, "mid", "mid"))
 
 type Node = dict[str, parser.Json]
+
+
+def word_prelude() -> bytes:
+    """Build the [represented search](../rocq/lower_bound_words.v) dependency from the elaborator's definitions."""
+    return "\n".join((
+        elaborate_types._PRELUDE,
+        elaborate_types._WORD_SPAN_PRELUDE,
+        elaborate_types._EXTENT_PRELUDE,
+        elaborate_types._WORD_REPLAY_PRELUDE,
+        elaborate_types._MIDPOINT_PRELUDE,
+    )).encode("utf-8")
 
 
 @dataclass(frozen=True, slots=True)

@@ -33,6 +33,7 @@ from toolchain import (
     corpus,
     elaborate_types,
     first_slice,
+    lower_bound,
     proofenv,
     rocq_audit_shadow,
     rocq_cache,
@@ -185,6 +186,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
     expected_sha256 = carrier_sha256()
     carrier_src = carrier_bytes()
     packet_src = first_slice.packet_gallina(root)
+    search_src = lower_bound.word_prelude()
     compiler = [*proofenv.rocq_command(), "-q"]
     solver_ledger.check_prover_flags(compiler)
 
@@ -198,7 +200,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
                 f"{CARRIER_UNIT} SHA-256 mismatch: expected {expected_sha256}, got {verified_sha256}"
             )
 
-        units = [(f"{CARRIER_UNIT}.v", carrier_src), ("FirstSlice.v", packet_src)]
+        units = [(f"{CARRIER_UNIT}.v", carrier_src), ("FirstSlice.v", packet_src), ("WordSearchPrelude.v", search_src)]
         units.extend((Path(rel).name, (root / rel).read_bytes()) for rel in ordered_rels)
 
         rocq_cache.materialize_units(tmp_dir, units, compiler=compiler)
@@ -220,6 +222,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
         "unit_names": unit_names,
         "carrier_sha256": expected_sha256,
         "first_slice_gallina_sha256": sha256_bytes(packet_src),
+        "word_search_prelude_sha256": sha256_bytes(search_src),
         "rocqchk_axioms": rocqchk_axioms,
         "elapsed_s": elapsed_s,
     }
@@ -242,6 +245,7 @@ def audit_rocq_tree(root: Path, *, shadow: Path | None = None) -> dict[str, obje
 def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
     carrier_importers: list[str] = []
     packet_importers: list[str] = []
+    search_importers: list[str] = []
     for rel, data in sources.items():
         text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         solver_ledger.check_kernel_profile(text)
@@ -253,12 +257,15 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
             carrier_importers.append(rel)
         if "FirstSlice" in imports:
             packet_importers.append(rel)
+        if "WordSearchPrelude" in imports:
+            search_importers.append(rel)
     return {
         "tracked_count": len(sources),
         "tracked_files": list(sources),
         "carrier_importers": carrier_importers,
         "first_slice_importers": packet_importers,
-        "self_contained_count": len(sources) - len(set(carrier_importers).union(packet_importers)),
+        "word_search_importers": search_importers,
+        "self_contained_count": len(sources) - len(set(carrier_importers).union(packet_importers, search_importers)),
         "kernel_profile": "minimal-cic-clean",
         "solver_trust_axioms": 0,
     }
