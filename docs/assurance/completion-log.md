@@ -1717,6 +1717,14 @@ Landed: Tier A. Full review of consuming `owned`/`move` elaboration, general `in
 
 #### Q25ap · Establish contextual security preservation for the release closure
 
+The [entry bridge](../../tools/rocq/packet_entry_bridge.v) proves that successful
+little-endian decoding of the caller's last untagged stores supplies initialized
+fields and represented spans. The controls reject a tagged overwrite, shifted
+cursor, excessive extent and missing write permission. For all eight malformed
+capability cases the [development audit](../../tools/tests/test_holdfast_packet_entry_audit.py)
+checks the specific refusal branch and its scalar effects. The exact installed
+store history, live capability facts and raw-entry exclusion remain due.
+
 The abstract development guard and abstract foreign-entry layout now share a
 checked bridge. Given a decoded four-object guard acceptance, bounded 36-bit
 object ends, initialized descriptor fields and represented spans, the bridge
@@ -1827,6 +1835,12 @@ and exact-image admission remain open (`production_admission: false`).
 <a id="q25ar-integrate-and-recheck-prerequisite-producer-receipts"></a>
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
+
+The [handoff](../../tools/toolchain/verifiedos_handoff.py) independently blanks
+the 19 theorem intervals in the committed validator, checks the resulting
+digest and ordered names, and reconstructs the erasure units and replay mode.
+It also checks the lowered C against the package digest and requires all
+three guard theorems. [Substitution controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
 
 The handoff binds ten Rocq inputs for the packet composition. Its verifier
 recovers all 32 declaration names and spans from the committed source and
@@ -3798,6 +3812,21 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The [resolver](../../tools/rocq/packet_package_syntax.v) checks the validator,
+checksum and copy functions in separate typing contexts. The generated
+binding connects their erasure to the elaborated result and destination.
+The [arithmetic proof](../../tools/rocq/packet_authored_core.v) checks the
+three ordered addition sites and their operand and C intervals. The binding
+uses six word equations. Duplicate observations and a change to just the
+first of the two identical length additions refuse.
+
+After the 19 theorem declarations are blanked, Rocq checks coverage of the
+remaining 13 source declarations. Re-elaboration preserves all 24 computational
+exports, including specifications and mutable post-states. All 35 generated
+contract statements match after renumbering. Both sets of proofs undergo
+separate assumption audits.
+[File and erasure controls](../../tools/tests/test_holdfast_packet_source_core.py)
 
 The [file checker](../../tools/rocq/packet_package_syntax.v) proves consumption
 of the module, 32 declarations and gaps. Four auxiliary declarations and

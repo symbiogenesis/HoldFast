@@ -288,6 +288,8 @@ following source bytes against the projected operations.
 | Error union, returned record and the validator and two helper signatures through their declared effects | `declaration_headers` | `declaration_syntax_theorems` |
 | The validator and both helper contracts, from the end of each signature to the start of its body | `contract_blocks` | `contract_syntax_theorems` |
 | Complete file, ordered declaration spans and comparison with the four outcome definitions | `packet_file` | `package_theorems`, `outcome_theorems` |
+| Resolved operands, modes and typed erasure of the validator and its helpers | `packet_file`, `steps` | `package_theorems` |
+| All three partial additions and their exact operands and emitted C spans | `guarded_usize_add_sites`, `lowered_c_hex` | `guard_site_theorems` |
 
 The [file checker](rocq/packet_package_syntax.v) accounts for the module,
 32 declarations and all intervening bytes. The [outcome reader](rocq/packet_outcome_syntax.v)
@@ -301,12 +303,19 @@ functions. Adding six pure proof statements preserves their projections,
 normalized C11, elaborated results and three mutable-argument post-states.
 Four control edits each change a runtime expression in a different function.
 All four fail the projection check.
+The separate `module_erasure` record identifies the source without the 19
+theorem declarations and its elaboration. It lists 24 equalities between
+computational exports and the 35 contract witnesses audited in each version.
+`contract_statements_sha256` binds the matching statements after renumbering.
+The verifier regenerates the proof units and checks the recorded replay mode.
 Whole-file correspondence, general erasure and deployed behavior have separate
 acceptance criteria. [Packet proof and receipt contract](../docs/language/first-release.md#qualification-and-receipt-binding)
 
 The live handoff also retains the abstract guard-to-layout bridge audit under
 `local_producers.Q25ap.live_check.entry_bridge`, with its three proof source
-digests and explicit entry premises. The same live entry records the paths
+digests and explicit entry premises. Its `store_history` record names the
+additional premises and proofs for decoding the caller's descriptor writes.
+The same live entry records the paths
 and hashes of the compiler, simulator and model profile used by the audit in
 `target_tools`. They must agree with `verifiedos_tools` and with the attached
 packet receipt. If the receipt is supplied, its three target-tool paths
