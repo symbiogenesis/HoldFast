@@ -2035,6 +2035,20 @@ public byte ReadCell(in Seq<Seq<byte>> data, Nat row, Nat column)
     let rows = in data;
     return (rows[row])[column];
 }
+
+private Unit SetFrame(ref byte frame) { frame = 8u8; }
+
+public byte RewriteItems(ref Seq<Payload> items)
+    requires 1 < items.Count
+{
+    let collection = ref items;
+    collection[0] = Payload(3u8, 4u8);
+    let item = ref items[1];
+    SetFrame(ref item.Frame);
+    let field = ref item.Value;
+    field = 7u8;
+    return items[1].Value;
+}
 """
     invalid = source.replace(
         b"    let byte copied = (part.Data).Value;\n    let refreshed = ref owner.Body.Data.Value;",
@@ -2073,12 +2087,26 @@ public byte ReadCell(in Seq<Seq<byte>> data, Nat row, Nat column)
             elaborate(invalid, invalid_ast)
         ensure(failure.exception.kind == "type" and failure.exception.line == 10,
                f"wrong rejection for nested loan conflict: {failure.exception}")
+        bounded = b"""module BoundedLoan;
+public record Cap(byte Value) invariant Small: this.Value < 4u8;
+public Unit Write(ref Seq<Cap> items) requires 0 < items.Count {
+    let item = ref items[0];
+    item.Value = 3u8;
+}
+"""
+        elaborate(bounded, parser.parse_source(compiled, bounded, surface=True))
+        outside = bounded.replace(b"3u8", b"4u8")
+        with raises(HoldFastError, msg="indexed write bypassed the element invariant") as failure:
+            elaborate(outside, parser.parse_source(compiled, outside, surface=True))
+        ensure(failure.exception.kind == "type" and "invariant 'Small'" in failure.exception.message,
+               f"wrong rejection for an invalid indexed field update: {failure.exception}")
 
     [payload] = re.findall(r"^Definition (holdfast_d\d+_Payload_ctor) :", gallina, re.MULTILINE)
     [packet] = re.findall(r"^Definition (holdfast_d\d+_Packet_ctor) :", gallina, re.MULTILINE)
     [envelope] = re.findall(r"^Definition (holdfast_d\d+_Envelope_ctor) :", gallina, re.MULTILINE)
     [rewrite] = re.findall(r"^Definition (holdfast_d\d+_Rewrite) :", gallina, re.MULTILINE)
     [read_cell] = re.findall(r"^Definition (holdfast_d\d+_ReadCell) :", gallina, re.MULTILINE)
+    [rewrite_items] = re.findall(r"^Definition (holdfast_d\d+_RewriteItems) :", gallina, re.MULTILINE)
     proof = rf"""
 Import HoldFast_NestedProjectionLoans.
 Local Definition trial_byte (n : nat) := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
@@ -2093,9 +2121,16 @@ Theorem grouped_index_replay :
   let grid := holdfast_Seq_Singleton _ row in
   holdfast_int_to_nat 0 ({read_cell} grid 0 0) = 5.
 Proof. reflexivity. Qed.
+Theorem indexed_reborrow_writeback :
+  let entry x y := {payload} (trial_byte x) (trial_byte y) in
+  let pair a b := holdfast_Seq_Append _ (holdfast_Seq_Singleton _ a) (holdfast_Seq_Singleton _ b) in
+  let items := pair (entry 1 2) (entry 5 6) in
+  holdfast_int_to_nat 0 ({rewrite_items} items) = 7 /\
+  {rewrite_items}_post_items items = pair (entry 3 4) (entry 7 8).
+Proof. vm_compute. split; reflexivity. Qed.
 """
     _replay_view_proof(gallina, proof, "NestedProjectionLoans",
-                       ["nested_projection_replay", "grouped_index_replay"], batch=batch)
+                       ["nested_projection_replay", "grouped_index_replay", "indexed_reborrow_writeback"], batch=batch)
 
 
 def _loop_cursor_reborrow(*, batch: rocq_cache.BatchChecker | None = None) -> None:

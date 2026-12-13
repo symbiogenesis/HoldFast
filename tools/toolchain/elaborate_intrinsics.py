@@ -27,6 +27,7 @@ from toolchain.elaborate_types import (
     _apps,
     _Binding,
     _constant,
+    _IndexedLocalBorrow,
     _int_term,
     _InterfaceInfo,
     _InterfaceMethodSpec,
@@ -2127,6 +2128,14 @@ class _IntrinsicsMixin:
     def _read_indexed_place(
         self: _Elaborator, node: Node, environment: dict[str, _Binding], *, check_view: bool = False,
     ) -> tuple[_Binding, _Binding]:
+        element, index = self._indexed_element(node, environment, check_view=check_view)
+        if self.indexed_local_borrows and self.in_executable_function and not self.in_inline_proof:
+            self._record_indexed_read(node, index, environment)
+        return element, index
+
+    def _indexed_element(
+        self: _Elaborator, node: Node, environment: dict[str, _Binding], *, check_view: bool,
+    ) -> tuple[_Binding, _Binding]:
         self.site = node
         recv_node = self.node(node["value"])
         idx_node = self.node(node["index"])
@@ -2923,6 +2932,43 @@ class _IntrinsicsMixin:
         finally:
             del self.active_facts[saved_facts:]
 
+    def _indexed_positions_disjoint(
+        self: _Elaborator, info: _IndexedLocalBorrow, positions: tuple[tuple[_Term, _Term], ...],
+        environment: dict[str, _Binding],
+    ) -> bool:
+        borrowed = ((info.index_term, info.index_type), *((idx, ty) for _, idx, ty, _, _ in info.nested_indices))
+        goal = None
+        for (first, ty), (second, other_ty) in zip(borrowed, positions, strict=False):
+            if ty == other_ty:
+                distinct = _apps(_constant("ne_nat" if ty == _NAT else "int_ne_usize"), first, second)
+                goal = distinct if goal is None else _apps(_constant("||"), goal, distinct)
+        return goal is not None and self._prove_with_disjunctions(goal, environment)
+
+    def _record_indexed_read(
+        self: _Elaborator, node: Node, index: _Binding, environment: dict[str, _Binding],
+    ) -> None:
+        # Check with the terms and facts at the access. The CFG determines which grants are live.
+        self.indexed_read_positions[runtime_site(node)] = index
+        positions = [(index.term, index.type)]
+        root = self._unwrap_group(self.node(node["value"]))
+        while root["kind"] == "index":
+            outer = self.indexed_read_positions[runtime_site(root)]
+            positions.append((outer.term, outer.type))
+            root = self._unwrap_group(self.node(root["value"]))
+        if root["kind"] != "name":
+            return
+        owner = self.name(root["name"])
+        ordered = tuple(reversed(positions))
+        for info in self.indexed_local_borrows.values():
+            if info.mode != "ref" or info.owner != owner:
+                continue
+            key = (runtime_site(node), runtime_site(info.site))
+            proved = self._indexed_positions_disjoint(info, ordered, environment)
+            if key in self.indexed_read_checks:
+                proved = proved and self.indexed_read_checks[key][0]
+            fields = info.field_path if len(positions) == 1 + len(info.nested_indices) else ()
+            self.indexed_read_checks[key] = proved, fields
+
     def _check_indexed_local_borrow_access(
         self: _Elaborator, bname: str, environment: dict[str, _Binding], site: Node | None,
     ) -> None:
@@ -2951,36 +2997,18 @@ class _IntrinsicsMixin:
                     continue
                 if info.mode != "ref" and peer.mode != "ref":
                     continue
+                del self.active_facts[saved_facts:]
                 if any(
                     self._prove_bool_precondition(self._negate_bool_term(guard), environment)
                     for guard in peer.guards
                 ):
                     continue
-                self.active_facts[saved_facts:] = peer.guards
-                # Same-index disjoint record fields (when neither is a prefix of the other) are disjoint.
-                if (
-                    info.field_path
-                    and peer.field_path
-                    and not (
-                        info.field_path[: len(peer.field_path)] == peer.field_path
-                        or peer.field_path[: len(info.field_path)] == info.field_path
-                    )
-                ):
+                self.active_facts.extend(peer.guards)
+                if not self._places_overlap(info.field_path, peer.field_path):
                     continue
-                disj_parts: list[_Term] = []
-                if info.index_type == peer.index_type:
-                    ne = _constant("ne_nat") if info.index_type == _NAT else _constant("int_ne_usize")
-                    disj_parts.append(_apps(ne, info.index_term, peer.index_term))
-                for (a_ni, b_ni) in zip(info.nested_indices, peer.nested_indices, strict=False):
-                    if a_ni[2] == b_ni[2]:
-                        s_ne = _constant("ne_nat") if a_ni[2] == _NAT else _constant("int_ne_usize")
-                        disj_parts.append(_apps(s_ne, a_ni[1], b_ni[1]))
-                if disj_parts:
-                    goal = disj_parts[0]
-                    for dp in disj_parts[1:]:
-                        goal = _apps(_constant("||"), goal, dp)
-                    if self._prove_with_disjunctions(goal, environment):
-                        continue
+                positions = ((peer.index_term, peer.index_type), *((idx, ty) for _, idx, ty, _, _ in peer.nested_indices))
+                if self._indexed_positions_disjoint(info, positions, environment):
+                    continue
                 raise self.fail(
                     "type",
                     f"cannot prove indexed borrow '{bname}' is disjoint from overlapping borrow of '{info.owner}'",
