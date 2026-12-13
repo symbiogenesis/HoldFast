@@ -21,14 +21,37 @@ def _name(node: Node) -> str:
     return text
 
 
+def _public_methods(ast: Node) -> dict[str, Node]:
+    """Project published methods even when the owner has a private name."""
+    methods: dict[str, Node] = {}
+    for owner in cast("Sequence[Node]", ast["declarations"]):
+        if owner["kind"] not in ("record", "distinct"):
+            continue
+        defaults = _contract_roles(owner["contracts"]).get("effects", [])
+        for member in cast("Sequence[Node]", owner["declarations"]):
+            if member["kind"] != "function" or "public" not in cast("list[Json]", member["modifiers"]):
+                continue
+            name = f"{_name(owner)}.{_name(member)}"
+            if name in methods:
+                raise ValueError(f"ambiguous public method '{name}'")
+            signature = dict(member)
+            del signature["body"]
+            signature["owner_generics"] = owner["generics"]
+            if defaults and "effects" not in _contract_roles(member["contracts"]):
+                signature["contracts"] = [*cast("list[Json]", member["contracts"]), *defaults]
+            methods[name] = signature
+    return methods
+
+
 def _interface(ast: Node) -> tuple[dict[str, Node], list[Node]]:
-    declarations: dict[str, Node] = {}
+    declarations = _public_methods(ast)
     resolution = []
     for declaration in cast("Sequence[Node]", ast["declarations"]):
         kind = declaration["kind"]
         if kind in ("import", "impl"):
             # These declarations can change the meaning of an unchanged spelling.
             resolution.append(declaration)
+            continue
         if "public" not in cast("list[Json]", declaration["modifiers"]):
             continue
         name = _name(declaration)
@@ -66,14 +89,17 @@ def _conjuncts(node: Node) -> Iterator[Node]:
 
 
 def _postconditions(clauses: list[Node], *, compound_only: bool = False) -> Counter[str]:
-    return Counter(json.dumps(term, sort_keys=True) for clause in clauses
-                   if len(parts := list(_conjuncts(cast("Node", clause["value"])))) > int(compound_only)
-                   for term in parts)
+    result: Counter[str] = Counter()
+    for clause in clauses:
+        parts = list(_conjuncts(cast("Node", clause["value"])))
+        if not compound_only or len(parts) > 1:
+            result.update(json.dumps(term, sort_keys=True) for term in parts)
+    return result
 
 
 def _prohibitions(clauses: list[Node]) -> set[str]:
     return {json.dumps(item["value"], sort_keys=True)
-            for clause in clauses for raw in cast("list[Node]", clause["values"])
+            for clause in clauses for raw in cast("Sequence[Node]", clause["values"])
             if (item := _ungroup(raw))["kind"] == "unary" and _operator(item) == "!"}
 
 
@@ -188,7 +214,7 @@ def format_human(report: dict[str, object]) -> str:
         f"  baseline : {report.get('baseline_sha256', '')}",
         f"  candidate: {report.get('candidate_sha256', '')}",
         f"  verdict  : {summary.get('compatibility_verdict', 'unverified-syntax-diff')} "
-        "(syntax diff only; replay check-upgrade and Rocq proofs for compatibility)",
+        "(module compatibility requires client replay)",
         "  risks    : " + (", ".join(flags) if flags else "none detected"),
     ]
     if entries:
@@ -199,10 +225,18 @@ def format_human(report: dict[str, object]) -> str:
             lines.append(f"  - {entry.get('declaration')} [{fields}]: {notes}")
     else:
         lines.append("Changes: none (trivia/implementation bodies only)")
+    if isinstance(semantic := report.get("semantic"), dict):
+        lines.append("Directional clause replay")
+        for row in cast("list[dict[str, object]]", semantic["clauses"]):
+            index = f" #{row['index']}" if row["index"] is not None else ""
+            reason = f" ({row['reason']})" if "reason" in row else ""
+            lines.append(f"  - {row['declaration']} {row['role']}{index}  {row['verdict']}{reason}")
     return "\n".join(lines)
 
 
-def compare(baseline: bytes, baseline_tree: Node, candidate: bytes, candidate_tree: Node) -> dict[str, object]:
+def compare(
+    baseline: bytes, baseline_tree: Node, candidate: bytes, candidate_tree: Node, *, semantic: bool = False,
+) -> dict[str, object]:
     old_ast = cast("Node", strip_spans(baseline_tree["ast"]))
     new_ast = cast("Node", strip_spans(candidate_tree["ast"]))
     module = _name(old_ast)
@@ -218,7 +252,7 @@ def compare(baseline: bytes, baseline_tree: Node, candidate: bytes, candidate_tr
     added = {name: after[name] for name in sorted(after.keys() - before.keys())}
     removed = {name: before[name] for name in sorted(before.keys() - after.keys())}
     resolution = {"before": old_resolution, "after": new_resolution} if old_resolution != new_resolution else {}
-    return {
+    report: dict[str, object] = {
         "schema": 1,
         "status": "authored-contract-diff",
         "module": module,
@@ -230,3 +264,8 @@ def compare(baseline: bytes, baseline_tree: Node, candidate: bytes, candidate_tr
         "resolution": resolution,
         "review_summary": _build_review_summary(added, removed, changed, bool(resolution)),
     }
+    if semantic:
+        from toolchain.contract_refinement import compare_clauses
+
+        report["semantic"] = compare_clauses(before, after, old_ast, new_ast, resolution_changed=bool(resolution))
+    return report
