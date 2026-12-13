@@ -64,7 +64,8 @@ def _trace(case: str, symbols: dict[str, tuple[str, int]] = SYMBOLS, *, text: me
         _retired(call, dialect.encode("cjalr", [1, 14, 0], call)), f"X 1 1 {resume:016X}",
     ]
     truncated = case == "truncated"
-    for pc, word, effects in packet_protected._guard_steps(symbols, FRAME, truncated=truncated):
+    fault = packet_protected.TRUNCATED_PACKET if truncated else None
+    for pc, word, effects in packet_protected._guard_steps(symbols, FRAME, fault=fault):
         if truncated or pc < refused:
             records.extend((_retired(pc, word), *effects))
     if not truncated:

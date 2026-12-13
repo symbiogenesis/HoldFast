@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
+from tests.test_holdfast_packet_protected import BOUND_CHECK, GUARD, REFUSAL, SYMBOLS, _trace
 from toolchain import compiler_diff as cd
 from toolchain import (
     first_slice,
@@ -81,6 +82,16 @@ def _entry_bridge_proof_audit_case() -> None:
         "theorems": expected_theorems,
         "unit_sha256": {name: sha256((TOOLS / "rocq" / name).read_bytes()).hexdigest() for name in expected_units},
         "premises": expected_premises,
+        "store_history": {
+            "theorems": [
+                "decoded_descriptor_valid", "caller_stores_establish_entry",
+                "short_caller_stores_enter_layout", "invalid_caller_stores_refused",
+            ],
+            "premises": [
+                "decoded_tag_seal_and_permissions", "36_bit_address_bounds",
+                "exact_pre_entry_store_history", "successful_destination_and_packet_decoding",
+            ],
+        },
         "deployed_claims_closed": False,
     }, f"abstract guard-to-layout inventory changed: {offline!r}")
     replayed = packet_entry_audit.entry_bridge_proof_audit(ROOT, replay_rocq=True)
@@ -131,6 +142,37 @@ def _adversarial_guard_matrix_and_elf_case() -> None:
     blockers = cast("dict[str, str]", report["open_blockers"])
     for key in ("deployed_installation", "Q35*", "Q39", "Q25am", "Q25an", "Q25ao", "Q25ap", "Q25aq"):
         ensure(key in blockers, f"open_blockers missing {key!r}")
+
+
+def _refusal_trace_case() -> None:
+    trace = _trace("truncated")
+    verify = packet_entry_audit.verify_refusal_trace
+    observed = verify("truncated_packet", trace, SYMBOLS)
+    ensure(observed["guard_steps_executed"] == 62, "the packet length comparison must cause refusal")
+
+    def instruction_at(pc: int) -> int:
+        return next(i for i, record in enumerate(trace) if record.startswith(f"I {pc:016X} "))
+
+    length = instruction_at(BOUND_CHECK - 8) + 1
+    expected = instruction_at(BOUND_CHECK - 4) + 1
+    branch = instruction_at(BOUND_CHECK)
+    refusal = instruction_at(REFUSAL)
+    for name, changed, reason in (
+        ("truncated_result", trace, "unexpected scalar effects"),
+        ("sealed_packet", trace, "unexpected scalar effects"),
+        ("truncated_packet", [*trace[:length], "X 5 0 0000000000000028", *trace[length + 1:]],
+         "unexpected scalar effects"),
+        ("truncated_packet", [*trace[:expected], *trace[expected + 1:]], "unexpected scalar effects"),
+        ("truncated_packet", [*trace[:branch], *trace[refusal:]], "unexpected guard or refusal instruction"),
+        ("truncated_packet", [*trace[:instruction_at(GUARD + 8)], *trace[refusal:]],
+         "unexpected guard or refusal instruction"),
+        ("truncated_packet", [*trace[:refusal + 1], "X 5 0 0000000000000020", *trace[refusal + 1:]],
+         "unexpected scalar effects"),
+        ("short", trace, "expected a malformed-capability case"),
+    ):
+        with raises(ValueError, msg=f"{name}: misattributed refusal accepted") as failure:
+            verify(name, changed, SYMBOLS)
+        ensure(reason in str(failure.exception), f"{name}: unexpected refusal reason: {failure.exception}")
 
 
 def _raw_entry_export_refusal_case() -> None:
@@ -257,6 +299,13 @@ def _end_to_end_audit_with_rocq_and_sail_case() -> None:
                 ensure(observed["raw_reached"] is False, f"{case.name}: must not reach RAW")
                 ensure(observed["return_code"] == 1, f"{case.name}: expected refusal return code 1")
                 ensure(isinstance(observed["refusal_pc"], int), f"{case.name}: expected refusal_pc")
+                counts = {
+                    "untagged_arena": 2, "sealed_packet": 54, "shifted_cursor": 57, "misaligned_base": 59,
+                    "truncated_packet": 62, "truncated_result": 28, "writable_packet_perm": 65,
+                    "overlapping_arg_objects": 66,
+                }
+                ensure(observed["guard_steps_executed"] == counts[case.name],
+                       f"{case.name}: wrong guard branch caused refusal")
 
     stdout = io.StringIO()
     with redirect_stdout(stdout):
@@ -295,6 +344,8 @@ def cases() -> list[Case]:
              _entry_bridge_proof_audit_case, lane="toolchain"),
         Case("Q25ap 10-case protected-entry matrix and ELF guard encoding verification",
              _adversarial_guard_matrix_and_elf_case, lane="any"),
+        Case("Q25ap refusal traces identify the failing capability check and scalar effects",
+             _refusal_trace_case, lane="any"),
         Case("Q25ap raw-entry .globl export refusal control",
              _raw_entry_export_refusal_case, lane="any"),
         Case("Q25aq cold-branch 0x022180D7 scalar-profile detection with exact PC",
