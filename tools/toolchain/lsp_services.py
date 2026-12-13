@@ -19,9 +19,9 @@ from toolchain.ast import (
     Site,
     ValueType,
 )
+from toolchain.compiler_worker import run_json_worker
 from toolchain.documentation import DocumentationSource
 from toolchain.facts import MAX_COMPLETION_OPTIONS, MAX_OCCURRENCES, MAX_SYMBOLS, PureType
-from toolchain.lsp_worker import run_json_worker
 from toolchain.protocol_json import encode_message
 from toolchain.source import SourceSnapshot
 

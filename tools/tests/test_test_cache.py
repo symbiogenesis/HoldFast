@@ -311,14 +311,14 @@ def _subprocess_classifier_and_rocq_sources() -> None:
 
         py_exe = Path(sys.executable).resolve()
         tools_str = str(repo / "tools")
-        lsp_script = (
+        compiler_script = (
             f"import sys; sys.path.insert(0, {tools_str!r}); "
-            "from toolchain.lsp_worker import serve_batch; raise SystemExit(serve_batch())"
+            "from toolchain.compiler_worker import serve_batch; raise SystemExit(serve_batch())"
         )
-        lsp_imports, _, _, lsp_reasons = classify(py_exe, (str(py_exe), "-I", "-c", lsp_script), repo)
+        compiler_imports, _, _, compiler_reasons = classify(py_exe, (str(py_exe), "-I", "-c", compiler_script), repo)
         ensure(
-            not lsp_reasons and {"toolchain.lsp_worker", "toolchain.authoring_preview"} <= lsp_imports,
-            f"lsp_worker script classification failed: imports={lsp_imports!r} reasons={lsp_reasons!r}",
+            not compiler_reasons and {"toolchain.compiler_worker", "toolchain.authoring_preview"} <= compiler_imports,
+            f"compiler_worker script classification failed: imports={compiler_imports!r} reasons={compiler_reasons!r}",
         )
 
         pg_script = (

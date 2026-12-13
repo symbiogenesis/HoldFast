@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from typing import BinaryIO, Never, cast
 
 from toolchain import lsp_actions, lsp_discovery, lsp_proofs, lsp_workspace
+from toolchain.compiler_worker import run_json_worker
 from toolchain.lsp_format import Formatter, format_document, formatting_edits
 from toolchain.lsp_recovery import Completer, inspect_recovery, project_recovery
 from toolchain.lsp_rename import prepare, rename, valid_name
@@ -26,7 +27,6 @@ from toolchain.lsp_services import (
     validate_inspection,
 )
 from toolchain.lsp_tokens import semantic_token_edits
-from toolchain.lsp_worker import run_worker
 from toolchain.protocol_json import (
     FrameError,
     MessageError,
@@ -71,10 +71,12 @@ def _modified() -> Never:
 def diagnose(source: bytes) -> dict[str, object] | None:
     """Use the same interpreter and compiler checkout, without client-selected paths."""
     try:
-        raw = run_worker(source)
-        if raw.strip() == b"null":
+        reply = run_json_worker(source)
+        if set(reply) != {"diagnostic"}:
+            raise ValueError("invalid diagnostic response")
+        if reply["diagnostic"] is None:
             return None
-        result = decode_message(raw)
+        result = _object(reply["diagnostic"])
         if (set(result) != {"kind", "line", "column", "message"}
                 or not isinstance(result["kind"], str)
                 or result["kind"] not in {"syntax", "name", "type", "unsupported", "limit", "encoding"}

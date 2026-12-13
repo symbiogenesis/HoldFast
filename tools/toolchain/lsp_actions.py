@@ -4,9 +4,9 @@
 import hashlib
 from typing import cast
 
+from toolchain.compiler_worker import run_json_worker
 from toolchain.inspection import producer_identity
 from toolchain.lsp_services import InspectionError, QueryRange
-from toolchain.lsp_worker import run_json_worker
 from toolchain.source import SourceSnapshot
 
 METHOD = "textDocument/codeAction"

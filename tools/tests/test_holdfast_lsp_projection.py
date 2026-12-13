@@ -12,7 +12,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import Case, ensure
-from toolchain import HoldFastError, lsp_worker
+from toolchain import HoldFastError, compiler_worker
 from toolchain.lsp import Server
 from toolchain.lsp_services import InspectionError, inspect_document, project_worker_inspection
 from toolchain.protocol_json import MAX_BODY_BYTES, encode_message
@@ -140,7 +140,7 @@ def _worker_boundary() -> None:
     digest = hashlib.sha256(source).hexdigest()
     refused = {"status": "unavailable", "reason": "syntax", "source_sha256": digest}
     done = (0, json.dumps(refused).encode())
-    with patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=done) as run:
+    with patch("toolchain.compiler_worker._BATCH_WORKER.request", return_value=done) as run:
         ensure(inspect_document(b"source") == {"status": "unavailable", "reason": "syntax"},
                "worker JSON was not consumed")
         _, command, header, payload = run.call_args.args
@@ -156,9 +156,9 @@ def _worker_boundary() -> None:
                                {**refused, "source_sha256": hashlib.sha256(b"other").hexdigest()},
                                {**refused, "source_sha256": None},
                                {**refused, "source_sha256": [digest]})]):
-        with patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=done):
+        with patch("toolchain.compiler_worker._BATCH_WORKER.request", return_value=done):
             _refuses(lambda: inspect_document(b"source"), "bad worker output accepted")
-    with patch("toolchain.lsp_worker._BATCH_WORKER.request", side_effect=subprocess.TimeoutExpired("fixed", 5)):
+    with patch("toolchain.compiler_worker._BATCH_WORKER.request", side_effect=subprocess.TimeoutExpired("fixed", 5)):
         _refuses(lambda: inspect_document(b"source"), "worker timeout accepted")
 
 
@@ -170,14 +170,14 @@ def _inspection_worker_source_binding() -> None:
                                      ({"status": "ok", "symbols": ["x" * MAX_BODY_BYTES],
                                        "occurrences": []}, "unavailable", "inspection-limit")):
         output = BytesIO()
-        producer = (patch.object(lsp_worker, "inspect_source", side_effect=result)
+        producer = (patch.object(compiler_worker.PureSession, "inspect", side_effect=result)
                     if isinstance(result, HoldFastError) else
-                    patch.object(lsp_worker, "inspect_source", return_value=copy.deepcopy(result)))
+                    patch.object(compiler_worker.PureSession, "inspect", return_value=copy.deepcopy(result)))
         frame = f'{len(source)} ["--inspect"]\n'.encode() + source
-        with (patch.object(lsp_worker.sys, "stdin", SimpleNamespace(buffer=BytesIO(frame))),
-              patch.object(lsp_worker.sys, "stdout", SimpleNamespace(buffer=output)),
+        with (patch.object(compiler_worker.sys, "stdin", SimpleNamespace(buffer=BytesIO(frame))),
+              patch.object(compiler_worker.sys, "stdout", SimpleNamespace(buffer=output)),
               producer):
-            ensure(lsp_worker.serve_batch() == 0, "inspection worker failed to encode a bounded response")
+            ensure(compiler_worker.serve_batch() == 0, "inspection worker failed to encode a bounded response")
         output.seek(0)
         code, size = map(int, output.readline().split())
         body = output.read()
@@ -194,7 +194,7 @@ def _stale_inspection_transport_recovery() -> None:
     stale = {**original, "source_sha256": hashlib.sha256(_TEXT.replace("Demo", "OldM").encode()).hexdigest()}
     current = {**original, "source_sha256": hashlib.sha256(_TEXT.encode()).hexdigest()}
     outcomes = [(0, json.dumps(raw).encode()) for raw in (stale, current)]
-    with patch("toolchain.lsp_worker._BATCH_WORKER.request", side_effect=outcomes) as run:
+    with patch("toolchain.compiler_worker._BATCH_WORKER.request", side_effect=outcomes) as run:
         response = server.handle(_request("textDocument/hover", _params()))
         ensure(_error_code(response) == -32803 and not server._inspection_cache,
                "stale worker facts were published or cached against another source")
