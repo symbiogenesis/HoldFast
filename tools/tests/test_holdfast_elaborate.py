@@ -648,7 +648,7 @@ def _type_constraint(parameter: str, *bounds: Form) -> Form:
 def _modified(modifier: str, value_type: Form) -> Form:
     def form(fixture: _Fixture) -> Node:
         start = fixture.offset
-        fixture.write(modifier + " ")
+        fixture.write(("shared ref" if modifier == "shared_ref" else modifier) + " ")
         annotation = value_type(fixture)
         return fixture.node("modified_type", start, modifier=modifier, lifetime=None, type=annotation)
     return form
@@ -7484,6 +7484,22 @@ def _partial_natural_arithmetic() -> None:
         _refuses(closed, "type", message)
 
 
+def _stable_dependent_arguments() -> None:
+    for index_type in (_NAT, _type("usize"), _BOOL):
+        for mode in ("in", "shared_ref"):
+            for index in (_type("n"), _variable("n")):
+                fixture = _Fixture("DependentArgument")
+                payload = _NAT if index_type is _BOOL else _type("Vec", _NAT, _type("index"))
+                fixture.alias("Indexed", payload, (("ghost", "index", index_type),))
+                fixture.function("Read", _NAT, (
+                    ("n", _modified(mode, index_type)), ("value", _type("Indexed", index)),
+                ), _natural(0))
+                if mode == "in":
+                    elaborate(*fixture.response())
+                else:
+                    _refuses(fixture, "type", "as a dependent type index")
+
+
 def _speculative_normalization_rollback() -> None:
     elaborator = language._Elaborator(language._SurfaceSyntaxDecoder(b""))
     unknown = elaborator.meta(terms._NAT, {})
@@ -7540,6 +7556,7 @@ def cases() -> list[Case]:
             Case("concise-lambdas-and-expression-bodies", _concise_lambdas_and_expression_bodies),
             Case("ergonomic-source-token-coverage", _ergonomic_source_token_coverage),
             Case("dependent-vectors-and-finite-indices", _dependent_vectors_and_indices),
+            Case("stable-dependent-arguments", _stable_dependent_arguments),
             Case("first-class-proofs-and-false-neighbors", _proof_values_and_false_neighbors),
             Case("predicative-universes-and-rigid-scope", _universes_and_scope),
             Case("occurs-and-unresolved-inference", _occurs_and_unresolved_inference),

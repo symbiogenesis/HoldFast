@@ -1502,35 +1502,28 @@ class _Elaborator(
 
     def argument(self, node: Node, expected: _Term, environment: dict[str, _Binding]) -> _Term:
         self.site = node
+        natural = self.whnf(expected) == _NAT
         if node["kind"] == "type_argument":
             value = self.type(self.node(node["type"]), environment)
-            if self.whnf(expected) == _NAT and self.whnf(self.infer(value)) == _USIZE:
-                value = self.whnf(_app(_constant("int_to_nat_usize"), value))
-            if self.whnf(expected) == _NAT:
-                self._check_dependent_type_no_shared_mut(node, value, environment)
-            self.unify(self.infer(value), expected)
-            return value
-        if node["kind"] in {"type", "function_type", "group_type", "tuple_type", "computed_type"}:
+            actual = self.infer(value)
+        elif node["kind"] in {"type", "function_type", "group_type", "tuple_type", "computed_type"}:
             if node["kind"] == "type" and self.name(node["name"]) == "_" and not self.nodes(node["arguments"]):
                 return self.meta(expected, environment)
             value = self.type(node, environment, require_sort=False)
-            if self.whnf(expected) == _NAT and self.whnf(self.infer(value)) == _USIZE:
-                value = self.whnf(_app(_constant("int_to_nat_usize"), value))
-            if self.whnf(expected) == _NAT:
-                self._check_dependent_type_no_shared_mut(node, value, environment)
-            self.unify(self.infer(value), expected)
-            return value
-        if self.whnf(expected) == _NAT and not self._is_unsuffixed_int_expr(node):
-            expr_b = self.expression(node, environment)
-            self._check_dependent_type_no_shared_mut(node, expr_b.term, environment)
-            if self.whnf(expr_b.type) == _USIZE:
-                return self.whnf(_app(_constant("int_to_nat_usize"), expr_b.term))
-            self.unify(expr_b.type, expected)
-            return expr_b.term
-        checked_val = self.check(node, expected, environment)
-        if self.whnf(expected) == _NAT:
-            self._check_dependent_type_no_shared_mut(node, checked_val, environment)
-        return checked_val
+            actual = self.infer(value)
+        elif natural and not self._is_unsuffixed_int_expr(node):
+            expression = self.expression(node, environment)
+            value, actual = expression.term, expression.type
+        else:
+            value = self.check(node, expected, environment)
+            actual = None
+        if self.shared_ref_parameters or self.shared_ref_locals or self.shared_mut_written_owners:
+            self._check_dependent_type_no_shared_mut(node, value, environment)
+        if actual is not None:
+            if natural and self.whnf(actual) == _USIZE:
+                return self.whnf(_app(_constant("int_to_nat_usize"), value))
+            self.unify(actual, expected)
+        return value
 
     def static_argument(self, node: Node, expected: _Term, environment: dict[str, _Binding],
                         *, type_syntax: bool = False) -> _Term:
