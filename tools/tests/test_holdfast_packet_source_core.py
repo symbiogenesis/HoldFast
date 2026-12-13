@@ -472,6 +472,10 @@ def _qualify_packet_source_core_case() -> None:
         "retained_PrepareAndValidatePacket", "retained_PrepareAndValidatePacket_post_dst",
     } <= set(retained), "module erasure must cover every remaining computational definition")
     witnesses = cast("list[str]", module_erasure["contract_witnesses"])
+    equalities = cast("list[str]", module_erasure["contract_equalities"])
+    ensure(len(equalities) == 35 and equalities == [
+        "contract_" + name.split("_", 2)[2] for name in witnesses if name.startswith("Original.")
+    ], "each retained contract needs a kernel-checked proposition equality")
     ensure(len(witnesses) == len(set(witnesses)) == 70 and {
         "Original.holdfast_d54_PrepareAndValidatePacket_ensures_9",
         "Erased.holdfast_d42_PrepareAndValidatePacket_ensures_9",

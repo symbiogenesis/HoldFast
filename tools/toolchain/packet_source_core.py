@@ -2513,8 +2513,8 @@ def _verify_module_erasure(
             or not set(_ERASURE_EXPORTS) <= set(before.values())):
         raise ValueError("packet theorem erasure changed the export inventory")
     units = _shared_packet_units(clean.gallina, "PacketWithoutTheorems.v", checked.gallina)
-    # Contract witnesses are proofs. Audit both sets of obligations and
-    # compare every data, specification and executable definition by conversion.
+    # Compare computations and the propositions inhabited by contract
+    # witnesses by conversion. The witnesses themselves may differ.
     contracts = [name for name in after if "_restores_" in name or "_ensures_" in name]
     terms = [name for name in after if name not in contracts]
     if len(contracts) != 35 or len(terms) != 24:
@@ -2522,20 +2522,28 @@ def _verify_module_erasure(
     statements = _module_contract_statements(clean.gallina, before, contracts)
     if statements != _module_contract_statements(checked.gallina, after, contracts):
         raise ValueError("packet theorem erasure changed a contract statement")
+    # Rewrite the two largest applications before conversion so each
+    # postcondition can reuse the checked function equalities.
     comparison = [
         "Require PacketOriginal PacketWithoutTheorems.",
         "Module Original := PacketOriginal.HoldFast_HoldFast_FirstSlice.",
         "Module Erased := PacketWithoutTheorems.HoldFast_HoldFast_FirstSlice.",
+        "Definition statement {P : Prop} (_ : P) : Prop := P.",
         *(f"Definition retained_{name} : @Original.{before[name]} = @Erased.{after[name]} := eq_refl."
           for name in terms),
+        *(f"Definition contract_{name} : statement (@Original.{before[name]}) = "
+          f"statement (@Erased.{after[name]}).\n"
+          "Proof. cbv beta delta [statement]. try rewrite retained_PrepareAndValidatePacket.\n"
+          "  try rewrite retained_PrepareAndValidatePacket_post_dst. reflexivity. Qed." for name in contracts),
     ]
     units.append(("PacketModuleErasure.v", ("\n".join(comparison) + "\n").encode("utf-8")))
     theorems = [f"retained_{name}" for name in terms]
+    contract_equalities = [f"contract_{name}" for name in contracts]
     witnesses = [f"{module}.{table[name]}" for module, table in (("Original", before), ("Erased", after))
                  for name in contracts]
     if replay_rocq:
         axioms, _, _ = rocq_cache.verify_gallina_units(
-            units, audit_imports=("PacketModuleErasure",), theorem_refs=[*theorems, *witnesses],
+            units, audit_imports=("PacketModuleErasure",), theorem_refs=[*theorems, *contract_equalities, *witnesses],
             module_name="PacketModuleErasure", prefix="holdfast-packet-module-erasure-",
         )
         if axioms:
@@ -2547,6 +2555,7 @@ def _verify_module_erasure(
         "elaboration_sha256": sha256_bytes(checked.gallina.encode("utf-8")),
         "unit_sha256": {name: sha256_bytes(data) for name, data in units},
         "theorems": theorems,
+        "contract_equalities": contract_equalities,
         "contract_witnesses": witnesses,
         "contract_statements_sha256": json_digest(statements),
         "rocq_verified": replay_rocq,

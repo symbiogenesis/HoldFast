@@ -1445,6 +1445,7 @@ def _frontend_coverage_binding() -> None:
                     "source_sha256": hashing.sha256_bytes(erased_source),
                     "theorems": ["retained_PrepareAndValidatePacket_post_dst"],
                     "contract_statements_sha256": "b" * 64,
+                    "contract_equalities": ["contract_PrepareAndValidatePacket_ensures_0"],
                     "contract_witnesses": ["Original.holdfast_d54_PrepareAndValidatePacket_ensures_0"],
                     "unit_sha256": {"PacketModuleErasure.v": "e" * 64},
                     "rocq_verified": replay_rocq,
@@ -1602,7 +1603,8 @@ def _frontend_coverage_binding() -> None:
                 {key: value for key, value in bound.items() if key != "module_erasure"},
                 *({**bound, "module_erasure": {**erasure, key: value}}
                   for key, value in (("rocq_verified", False), ("unit_sha256", {}), ("theorems", []),
-                                     ("contract_statements_sha256", "f" * 64), ("contract_witnesses", []))),
+                                     ("contract_statements_sha256", "f" * 64), ("contract_witnesses", []),
+                                     ("contract_equalities", []))),
                 {**bound, "negative_controls": []},
                 {**bound, "pure_inline_proof_neighbor": {
                     **cast("dict[str, object]", bound["pure_inline_proof_neighbor"]),
