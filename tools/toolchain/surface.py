@@ -24,6 +24,8 @@ class Fixture:
     kinds: tuple[str, ...]
 
 
+_OPERATOR_LADDER = "1 ==> 2 <==> 3 || 4 && 5 == 6..7 | 8 ^ 9 & 10 + 11 * 12 |> (13)"
+
 POSITIVE: tuple[Fixture, ...] = (
     Fixture("runtime-syntax-conveniences", """// café: check authored UTF-8 byte spans.
 module RuntimeSyntax;
@@ -213,7 +215,7 @@ public Nat Grouped(Nat value)
     requires (let copy = value in Good(copy))
     ensures (forall (Nat item) => item == item)
     => value;
-public Fn(Nat) -> Nat Build() requires (ready) => item => item;
+public Fn(Nat) -> Nat Build() requires (ready) => (item) => item;
 public Unit Use() {
     let identity = item => item;
     let grouped = (value) => value;
@@ -429,8 +431,10 @@ domain Arithmetic {
     laws ArithmeticLaws;
 }
 """, ("operator", "function_type", "computed_type", "tuple", "member", "generic_application", "lambda", "domain")),
-    Fixture("shared-operator-precedence", """module OperatorPrecedence;
-definition Nat Ladder() => 1 ==> 2 <==> 3 || 4 && 5 == 6..7 | 8 ^ 9 & 10 + 11 * 12;
+    Fixture("shared-operator-precedence", f"""module OperatorPrecedence;
+definition Nat Ladder()
+    requires {_OPERATOR_LADDER}
+    => {_OPERATOR_LADDER};
 definition Nat Additive() => 20 - 6 + 2;
 definition Nat Multiplicative() => 24 / 4 % 3 * 2;
 definition Nat Disjunction() => 1 || 2 || 3;
@@ -1692,6 +1696,8 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("lowercase-constructor-pattern", b"module M; Unit F() { match (x) { some(y) => return; } }", "syntax"),
     ("qualified-lowercase-pattern", b"module M; Unit F() { match (x) { Result.none => return; } }", "syntax"),
     ("redundant-pattern-let", b"module M; Unit F() { let (let left, let right) = pair; }", "syntax"),
+    ("typed-binder-in-contract-operand", b"module M; Nat F() requires ready && (Nat x) => x;", "syntax"),
+    ("arithmetic-in-lambda-binder", b"module M; Nat F() => (x + 1) => x;", "syntax"),
     ("contract-let-needs-grouping", b"module M; Nat F() requires let x = 1 in x == 1 => 1;", "syntax"),
     ("contract-quantifier-needs-grouping", b"module M; Nat F() requires forall (Nat n) => n == n => 1;", "syntax"),
     ("quantifier-missing-guard", b"module M; theorem F() ensures forall (Nat n) when => true;", "syntax"),
@@ -2588,11 +2594,16 @@ def _concise_authoring_roles(source: bytes, result: dict[str, Json]) -> None:
         if group.get("kind") != "group" or _object(group.get("value"), "full-form contract").get("kind") != expected:
             raise ValueError("surface contract root lost its explicit full-expression grouping")
     built = _named(tree, "function", "Build")
-    condition = _contract_roles(built, ["requires"])[0]
-    if _object(condition.get("value"), "grouped name contract").get("kind") != "group":
-        raise ValueError("surface grouped predicate became a lambda telescope")
-    if _object(_object(built.get("body"), "returned lambda body").get("value"), "returned lambda").get("kind") != "lambda":
-        raise ValueError("surface returned lambda consumed its enclosing function arrow")
+    condition = _object(_contract_roles(built, ["requires"])[0].get("value"), "grouped name contract")
+    body = _object(built.get("body"), "returned lambda body")
+    callback = _object(body.get("value"), "returned lambda")
+    if (_explicit_shape(condition) != ["group", "ready"] or body.get("kind") != "expression_body"
+            or callback.get("kind") != "lambda" or _texts(callback.get("parameters")) != ["item"]
+            or _explicit_shape(callback.get("body")) != "item"):
+        raise ValueError("surface grouped predicate and lambda parameter lost their distinct roles")
+    _exact_span(source, condition, b"(ready)")
+    _exact_span(source, body, b"=> (item) => item;")
+    _exact_span(source, callback, b"(item) => item")
     function = _named(tree, "function", "Use")
     for local, names in (("identity", ["item"]), ("grouped", ["value"]),
                           ("combine", ["left", "right"])):
@@ -4467,9 +4478,9 @@ def _operator_expression_shape(value: Json) -> Json:
     kind = expression.get("kind")
     if kind == "nat":
         return ["nat", expression.get("value"), expression.get("suffix")]
-    if kind == "binary":
-        operator = _object(expression.get("operator"), "precedence symbol")
-        return [operator.get("text"), _operator_expression_shape(expression.get("left")),
+    if kind in {"binary", "pipe"}:
+        symbol = "pipe" if kind == "pipe" else _object(expression.get("operator"), "precedence symbol").get("text")
+        return [symbol, _operator_expression_shape(expression.get("left")),
                 _operator_expression_shape(expression.get("right"))]
     if kind == "range":
         return ["range", _operator_expression_shape(expression.get("start")),
@@ -4482,16 +4493,26 @@ def _operator_expression_shape(value: Json) -> Json:
     raise ValueError(f"unexpected operator-precedence AST role: {kind}")
 
 
-def _shared_precedence_roles(result: dict[str, Json]) -> None:
+def _shared_precedence_roles(source: bytes, result: dict[str, Json]) -> None:
     def n(value: int) -> Json:
         return ["nat", str(value), ""]
 
     arithmetic: Json = ["+", n(10), ["*", n(11), n(12)]]
     bitwise: Json = ["|", n(7), ["^", n(8), ["&", n(9), arithmetic]]]
-    comparison: Json = ["==", n(5), ["range", n(6), bitwise]]
+    pipeline: Json = ["pipe", ["range", n(6), bitwise], ["group", n(13)]]
+    comparison: Json = ["==", n(5), pipeline]
     logical: Json = ["||", n(3), ["&&", n(4), comparison]]
+    ladder: Json = ["==>", n(1), ["<==>", n(2), logical]]
+    definition = _named(result.get("ast"), "definition", "Ladder")
+    condition = _contract_roles(definition, ["requires"])[0]
+    after = 0
+    for owner in (condition, definition):
+        expression = _object(owner.get("value"), "operator ladder")
+        if _operator_expression_shape(expression) != ladder:
+            raise ValueError("surface mixed operator precedence differs in contract or body")
+        after = _exact_span(source, expression, _OPERATOR_LADDER.encode(), after=after)
+
     expected: dict[str, Json] = {
-        "Ladder": ["==>", n(1), ["<==>", n(2), logical]],
         "Additive": ["+", ["-", n(20), n(6)], n(2)],
         "Multiplicative": ["*", ["%", ["/", n(24), n(4)], n(3)], n(2)],
         "Prefixes": ["unary", "!", ["unary", "~", ["unary", "-", n(1)]]],
@@ -5267,6 +5288,7 @@ _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
     "expression-local-bindings": "_expression_binding_roles",
     "shared-syntax-primitives": "_shared_primitive_roles",
     "shared-operator-values": "_shared_operator_roles",
+    "shared-operator-precedence": "_shared_precedence_roles",
     "recursive-local-patterns": "_recursive_local_roles",
     "computed-types-and-family-application": "_computed_type_roles",
     "alias-and-effect-family-contracts": "_family_contract_roles",
@@ -5312,7 +5334,6 @@ _AST_FIXTURE_CHECKS: dict[str, str] = {
     "binder-initializer-errors-remain-syntax": "_binder_initializer_error_roles",
     "explicit-values-errors-remain-syntax": "_explicit_error_roles",
     "expressions-and-closures": "_propagation_member_role",
-    "shared-operator-precedence": "_shared_precedence_roles",
     "local-grade-errors-remain-syntax": "_local_grade_error_roles",
     "disposal-errors-remain-syntax": "_disposal_error_roles",
     "function-types-grades-and-contracts": "_type_roles",
