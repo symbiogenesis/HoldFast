@@ -10,20 +10,20 @@ from toolchain.parser_checked import _strip_comments_and_actions
 
 ASSETS = "tools/editor"
 TREE_SITTER_CONFLICTS = [
-    ["source_identifier", "value_identifier"],
-    ["postfix", "prefix"],
-    ["lead_prefix", "lead_postfix"],
-    ["type_modifier", "annotation_type"],
-    ["type_modifier", "annotation_type", "prefix_app"],
-    ["value_identifier", "annotation_path"],
-    ["lambda_parameter", "nonparen_atom"],
-    ["parameter_open", "parenthesized_type_bba64590cf"],
-    ["statement_expression", "local_kind"],
-    ["qualified_name_8511127614", "value_identifier"],
-    ["qualified_name_8511127614", "value_identifier", "annotation_path"],
-    ["statement_expression", "open_paren", "parenthesized_type_bba64590cf", "paren_atom_793832995c"],
-    ["statement_expression", "open_paren", "parenthesized_type_bba64590cf"],
-    ["qualified_name_8511127614", "annotation_path"],
+    ["s_identifier", "s_value_identifier"],
+    ["s_postfix(s_parameter_open)", "s_prefix(s_parameter_open)"],
+    ["s_prefix(LPAREN)", "s_postfix(LPAREN)"],
+    ["s_type_modifier", "s_annotation_type"],
+    ["s_type_modifier", "s_annotation_type", "s_prefix_app"],
+    ["s_value_identifier", "s_annotation_path"],
+    ["s_lambda_parameter", "s_nonparen_atom"],
+    ["s_parameter_open", "s_parenthesized_type(ANNOTATION_OPEN)"],
+    ["s_statement_expression", "s_local_kind"],
+    ["s_qualified_name(s_type_identifier)", "s_value_identifier"],
+    ["s_qualified_name(s_type_identifier)", "s_value_identifier", "s_annotation_path"],
+    ["s_statement_expression", "s_open_paren", "s_parenthesized_type(ANNOTATION_OPEN)", "s_paren_atom(LPAREN)"],
+    ["s_statement_expression", "s_open_paren", "s_parenthesized_type(ANNOTATION_OPEN)"],
+    ["s_qualified_name(s_type_identifier)", "s_annotation_path"],
 ]
 PUNCTUATION = {
     "LPAREN": "(", "RPAREN": ")", "LBRACE": "{", "RBRACE": "}", "LBRACKET": "[", "RBRACKET": "]",
@@ -147,10 +147,15 @@ def tree_sitter_grammar(root: Path) -> str:
                     elif text[cursor] == ")":
                         depth -= 1
                     if depth == 0 or (text[cursor] == "," and depth == 1):
-                        arguments.append(expr(text[start:cursor].strip(), substitutions))
+                        # Keep an unapplied rule as a symbol until its caller supplies arguments.
+                        actual = text[start:cursor].strip()
+                        if actual not in substitutions and actual in rules and rules[actual][0]:
+                            arguments.append(actual)
+                        else:
+                            arguments.append(expr(actual, substitutions))
                         start = cursor + 1
                     cursor += 1
-            if name in substitutions:
+            if name in substitutions and not arguments:
                 value = substitutions[name]
             elif name in terminals:
                 value = terminals[name]
@@ -170,6 +175,9 @@ def tree_sitter_grammar(root: Path) -> str:
                 item = arguments[0]
                 value = _js_call("seq", item, _js_call("repeat", _js_call("seq", '","', item)), _js_call("optional", '","'))
             else:
+                name = substitutions.get(name, name)
+                if name not in rules or len(rules[name][0]) != len(arguments):
+                    raise ValueError(f"unknown Menhir rule or wrong arity: {name} with {len(arguments)} arguments")
                 key = (name, tuple(arguments))
                 if key not in instances:
                     suffix = "_" + hashlib.sha256(repr(key).encode()).hexdigest()[:10] if arguments else ""
@@ -215,11 +223,20 @@ def tree_sitter_grammar(root: Path) -> str:
             break
     for name in nullable:
         emitted.pop(name)
+
+    # Resolve conflict members through the same specialization as the productions.
+    def conflict_member(rule: str) -> str:
+        reference = expr(rule, {})
+        if not reference.startswith("$.") or reference[2:] not in emitted:
+            raise ValueError(f"unreachable Tree-sitter conflict member: {rule}")
+        return reference
+
+    conflicts = ["[" + ", ".join(map(conflict_member, group)) + "]" for group in TREE_SITTER_CONFLICTS]
     lines = [_license_comment("//"), "// Generated from the canonical Menhir productions; regenerate with holdfast-highlight.",
              "module.exports = grammar({", "  name: 'holdfast',", "  word: $ => $.identifier,",
              "  extras: $ => [/\\s/, $.line_comment, $.block_comment],",
              "  externals: $ => [$.block_comment, $.raw_string, $.interpolated_string],",
-             "  conflicts: $ => [" + ", ".join("[" + ", ".join("$." + name for name in group) + "]" for group in TREE_SITTER_CONFLICTS) + "],",
+             "  conflicts: $ => [" + ", ".join(conflicts) + "],",
              "  rules: {"]
     for name, value in emitted.items():
         lines.append(f"    {name}: $ => {value},")
