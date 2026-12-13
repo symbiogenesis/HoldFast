@@ -856,8 +856,25 @@ and the classifier. With the entry permissions, the generated binding also
 checks the elaborated checksum, result projection, classification and validity.
 Reducing only the specification's payload limit to three preserves file
 coverage but disagrees with the unchanged validator on a four-byte payload.
-This recognizer is specific to the declared packet forms. Independent
-reconstruction of typing and erasure for the whole file remains open.
+For the validator and two helpers, the bounded resolver derives local types
+and checks each use against its binding, including its byte origin or loan
+mode. It checks the signatures, contracts and bodies of all three functions.
+Erasing the resolved operations produces the seven steps executed below.
+Replacing the magic byte with the flags byte passes file coverage but fails
+resolution. The arithmetic check binds each of the three additions to its
+operands, source and emitted C intervals and word equations. Both length
+checks use the same expression at distinct sites.
+
+The module erasure check replaces all 19 theorem declarations with spaces,
+retaining the original byte coordinates. Rocq checks coverage by the other
+13 declarations. Re-elaboration preserves 24 computational definitions by
+conversion, including the two types and their operations, specifications,
+functions and mutable post-states. The checker compares the 35 generated
+contract statements modulo binder and declaration numbering, then audits
+both sets of proofs separately. The C lowerer still requires the original
+laws and scenarios.
+Independent elaboration of proof blocks and correspondence to Clight remain open.
+
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with
 `pkt[4 + i]` and the accumulator return. The report records the authored

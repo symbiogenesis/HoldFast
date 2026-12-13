@@ -407,7 +407,8 @@ def _qualify_packet_source_core_case() -> None:
     ensure(rocq["package_theorems"] == [
         "binding_parses_packet_file", "binding_packet_file_coverage", "binding_parses_outcome_definitions",
         "binding_packet_outcome_equality", "binding_elaborated_outcome", "binding_caller_restoration",
-        "binding_reduced_limit_counterexample",
+        "binding_reduced_limit_counterexample", "binding_theorem_erasure_coverage",
+        "binding_resolves_packet", "binding_typed_packet_erasure", "binding_resolved_execution",
     ], "packet file audit must connect the exact source, classifier, caller and changed-specification control")
     ensure(rocq["outcome_theorems"] == [
         "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",
@@ -458,6 +459,23 @@ def _qualify_packet_source_core_case() -> None:
         ensure(packet_source_core._render_binding_rocq(changed) != binding,
                f"same-prefix runtime digest for {name} reused the binding")
 
+    module_erasure = cast("dict[str, object]", report["module_erasure"])
+    generated_erasure = cast("dict[str, object]", generated_report["module_erasure"])
+    ensure(module_erasure["rocq_verified"] is True and generated_erasure["rocq_verified"] is False
+           and {**generated_erasure, "rocq_verified": True} == module_erasure,
+           "offline reconstruction must recover the exact module erasure inputs")
+    retained = cast("list[str]", module_erasure["theorems"])
+    ensure(len(retained) == len(set(retained)) == 24 and {
+        "retained_ValidationError", "retained_ValidatedPacket_PayloadView", "retained_MakePacket8",
+        "retained_WritePacket8_post_pkt", "retained_PrepareSliceHeader_post_dst", "retained_SpecPacketOutcome",
+        "retained_PacketOutcome", "retained_CopyPacketToDst_post_dst", "retained_ComputePacketChecksum",
+        "retained_PrepareAndValidatePacket", "retained_PrepareAndValidatePacket_post_dst",
+    } <= set(retained), "module erasure must cover every remaining computational definition")
+    witnesses = cast("list[str]", module_erasure["contract_witnesses"])
+    ensure(len(witnesses) == len(set(witnesses)) == 70 and {
+        "Original.holdfast_d54_PrepareAndValidatePacket_ensures_9",
+        "Erased.holdfast_d42_PrepareAndValidatePacket_ensures_9",
+    } <= set(witnesses), "audit the 35 retained contract proofs in both elaborations")
     pure_neighbor = cast("dict[str, object]", report["pure_inline_proof_neighbor"])
     generated_neighbor = cast("dict[str, object]", generated_report["pure_inline_proof_neighbor"])
     ensure(pure_neighbor["rocq_verified"] is True and generated_neighbor["rocq_verified"] is False
@@ -468,6 +486,11 @@ def _qualify_packet_source_core_case() -> None:
            and neighbor_package["elaboration_sha256"] != package["elaboration_sha256"],
            "the erasure proof must bind a separately elaborated instrumented source")
     erasure_units = cast("dict[str, str]", pure_neighbor["unit_sha256"])
+    module_units = cast("dict[str, str]", module_erasure["unit_sha256"])
+    ensure(set(module_units) == {"HoldFastPrelude.v", "PacketOriginal.v", "PacketWithoutTheorems.v", "PacketModuleErasure.v"}
+           and module_units["PacketOriginal.v"] == erasure_units["PacketOriginal.v"]
+           and module_units["PacketWithoutTheorems.v"] != erasure_units["PacketOriginal.v"],
+           "module and inline erasure proofs must compare against the same original elaboration")
     ensure(set(erasure_units) == {"HoldFastPrelude.v", "PacketOriginal.v", "PacketInstrumented.v", "PacketProofErasure.v"}
            and erasure_units["HoldFastPrelude.v"] == sha256_bytes(rocq_cache.prelude_source())
            and erasure_units["PacketOriginal.v"] != erasure_units["PacketInstrumented.v"],
@@ -546,6 +569,21 @@ def _qualify_packet_source_core_case() -> None:
         and all(c.get("refused") is True for c in neg),
         f"negative controls mismatch: {neg!r}",
     )
+
+
+def _module_contract_erasure_case() -> None:
+    def statement(index: int, binder: int, other: str) -> dict[str, str]:
+        export = f"holdfast_d{index}_Check_ensures_0"
+        source = f"Definition {export} : (forall holdfast_v{binder} : nat, holdfast_v{binder} = {other}) :=\n"
+        return packet_source_core._module_contract_statements(
+            source, {"Check_ensures_0": export, "Count": f"holdfast_d{index - 1}_Count"}, ["Check_ensures_0"],
+        )
+
+    expected = statement(5, 10, "holdfast_d4_Count")
+    ensure(expected == statement(2, 7, "holdfast_d1_Count"), "erasure may renumber declarations and locals")
+    ensure(expected != statement(2, 7, "holdfast_v7"), "a reflexive substitute must change the contract")
+    with raises(ValueError, msg="a stale export number must refuse even with the same suffix"):
+        statement(2, 7, "holdfast_d4_Count")
 
 
 def _runtime_projection_erasure_case() -> None:
@@ -1096,6 +1134,17 @@ def _packet_file_source_replay() -> None:
     expected = [{"name": cast("dict[str, object]", decl["name"])["text"], "span": decl["span"]} for decl in declarations]
     ensure(len(expected) == 32 and packet_file == {"source_hex": source.hex(), "declarations": expected},
            "all file bytes and every parsed declaration interval must reach the proof")
+    blanked, removed = packet_source_core._erase_packet_theorems(core)
+    ensure(len(blanked) == len(source) and len(removed) == 19, "theorem erasure changed source coordinates")
+    for decl in declarations:
+        left, right = cast("list[int]", decl["span"])
+        expected_bytes = b" " * (right - left) if decl["kind"] == "theorem" else source[left:right]
+        ensure(blanked[left:right] == expected_bytes, "theorem erasure selected the wrong declaration")
+    proofs = cast("list[dict[str, object]]", core["module_proof_blocks"])
+    with raises(ValueError, msg="a retained definition cannot be erased as a theorem"):
+        packet_source_core._erase_packet_theorems({**core, "module_proof_blocks": [
+            {**proofs[0], "kind": "theorem"}, *proofs[1:],
+        ]})
     with raises(ValueError, msg="omitting a theorem declaration must refuse"):
         packet_source_core._package_parsing_proof({**core, "packet_file": {**packet_file, "declarations": rows[:-1]}})
     with raises(ValueError, msg="detaching the checksum body from its contract must refuse"):
@@ -1106,8 +1155,8 @@ def _packet_file_source_replay() -> None:
             **bodies, "ComputePacketChecksum": {**body, "span": [start + 1, stop + 1]},
         }})
 
-    proofs = [
-        "From Stdlib Require Import Lists.List NArith.NArith.",
+    goals = [
+        "From Stdlib Require Import Lists.List NArith.NArith Strings.String.",
         "Require Import packet_authored_core packet_package_syntax packet_outcome_syntax.",
         "Import ListNotations PacketAuthoredCore.",
         packet_source_core._package_parsing_proof(core),
@@ -1117,7 +1166,28 @@ def _packet_file_source_replay() -> None:
         "Goal checks_file (packet_source ++ [59]) = false. Proof. vm_compute. reflexivity. Qed.",
         "Goal PacketPackageSyntax.check packet_source (tl packet_declarations) = false.",
         "Proof. vm_compute. reflexivity. Qed.",
+        "Goal PacketPackageSyntax.scan true 0%N theorem_free_source (tl retained_declarations) = false.",
+        "Proof. vm_compute. reflexivity. Qed.",
+        "Definition rows_at (src : list nat) := map (fun row =>",
+        "  declaration_at src (fst (fst row)) (snd (fst row))) packet_declarations.",
+        "Goal PacketTyping.resolve (rows_at packet_source) = Some canonical_runtime_steps.",
+        "Proof. vm_compute. reflexivity. Qed.",
     ]
+    for needle, old, new in (
+        (b"dst[0] = magic;", b"magic", b"flags"),
+        (b"CopyPacketToDst(ref dst, in pkt", b"ref dst", b"ref pkt"),
+        (b"var u8 acc = 0x5A ^ rawLen;", b"rawLen", b"absent"),
+    ):
+        ensure(source.count(needle) == 1 and len(old) == len(new), f"ambiguous packet typing control {needle!r}")
+        index = source.index(needle) + needle.index(old)
+        values = "; ".join(map(str, new))
+        goals.extend((
+            f"Goal let changed := (firstn (N.to_nat {index}%N) packet_source ++ [{values}] ++",
+            f"  skipn (N.to_nat {index + len(new)}%N) packet_source)%list in",
+            "  PacketPackageSyntax.check changed (rows_at changed) = true /\\",
+            "  PacketTyping.resolve (rows_at changed) = None.",
+            "Proof. vm_compute. split; reflexivity. Qed.",
+        ))
     for anchor, replacement, check in (
         (b"module HoldFast.FirstSlice", b"X", "checks_file"),
         (b"public union ValidationError\n", b";", "checks_file"),
@@ -1131,7 +1201,7 @@ def _packet_file_source_replay() -> None:
     ):
         ensure(source.count(anchor) == 1 and anchor[-1:] != replacement, f"ambiguous packet control {anchor!r}")
         offset = source.index(anchor) + len(anchor) - 1
-        proofs.append(f"Goal {check} (firstn (N.to_nat {offset}%N) packet_source ++ "
+        goals.append(f"Goal {check} (firstn (N.to_nat {offset}%N) packet_source ++ "
                       f"{replacement[0]} :: skipn (N.to_nat {offset + 1}%N) packet_source) = false.\n"
                       "Proof. vm_compute. reflexivity. Qed.")
     with tempfile.TemporaryDirectory() as tmp:
@@ -1141,7 +1211,7 @@ def _packet_file_source_replay() -> None:
                 "packet_span_layout.v", "packet_authored_core.v", "packet_package_syntax.v", "packet_outcome_syntax.v",
             )
         ])
-        result = rocq_cache.compile_cached_unit(directory, "PacketFile.v", "\n".join(proofs).encode())
+        result = rocq_cache.compile_cached_unit(directory, "PacketFile.v", "\n".join(goals).encode())
         ensure(result.returncode == 0, f"packet file syntax and refusal controls failed: {result.stderr[-1500:]}")
 
 
@@ -1178,6 +1248,7 @@ def cases() -> list[Case]:
         Case("Q25at PacketAuthoredCore Rocq proofs (0 axioms under rocqchk)", _rocq_core_proofs_case, lane="toolchain"),
         Case("Q25at extract_authored_packet_core on examples/first_slice.hf", _extract_authored_core_case, lane="toolchain"),
         Case("Q25at qualify_packet_source_core end-to-end with PacketAuthoredBinding", _qualify_packet_source_core_case, lane="toolchain"),
+        Case("Q25at theorem erasure preserves contract statements across renumbering", _module_contract_erasure_case),
         Case("Q25at runtime syntax projection detects changes during erasure", _runtime_projection_erasure_case, lane="toolchain"),
         Case("Q25at packet source core negative refusal controls", _negative_controls_direct_case, lane="toolchain"),
         Case("Q25at authored predicate bytes, precedence, literal spelling and complete consumption",

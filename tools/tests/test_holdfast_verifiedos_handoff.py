@@ -1086,6 +1086,10 @@ def _entry_bridge_coverage_binding() -> None:
                 "rocq_verified": replay_rocq,
                 "axioms": [],
                 "theorems": ["guard_reach_raw_establishes_entry", "guard_reach_raw_metadata_and_backing"],
+                "store_history": {
+                    "theorems": ["caller_stores_establish_entry"],
+                    "premises": ["exact_pre_entry_store_history"],
+                },
                 "unit_sha256": dict(unit_sha256),
                 "premises": ["initialized_descriptor_fields", "represented_destination_and_packet_spans"],
                 "deployed_claims_closed": False,
@@ -1134,6 +1138,7 @@ def _entry_bridge_coverage_binding() -> None:
                     ("axioms", ["unexpected_axiom"]),
                     ("theorems", []),
                     ("premises", []),
+                    ("store_history", {"theorems": ["caller_stores_establish_entry"], "premises": []}),
                     ("unit_sha256", {**unit_sha256, "packet_span_layout.v": "0" * 64}),
                     ("unit_sha256", {unit: digest for unit, digest in unit_sha256.items()
                                      if unit != "packet_entry_bridge.v"}),
@@ -1282,6 +1287,7 @@ def _frontend_coverage_binding() -> None:
         validator = (root / examples[0]).read_bytes()
         package_theorems = list(packet_source_core.PACKET_PACKAGE_THEOREMS)
         outcome_theorems = list(packet_source_core.PACKET_OUTCOME_THEOREMS)
+        guard_theorems = ["binding_guard_source_sites", "binding_guard_word_equations", "binding_guard_nonoverflow"]
         declarations = []
         for raw in validator.split(b"\n\n")[1:]:
             declaration = raw.rstrip()
@@ -1289,6 +1295,12 @@ def _frontend_coverage_binding() -> None:
             start = validator.index(declaration)
             declarations.append({"name": name.decode("ascii"), "span": [start, start + len(declaration)]})
         packet_file = {"source_hex": validator.hex(), "declarations": declarations}
+        erased_source = validator
+        erased_theorems = []
+        for raw in validator.split(b"\n\n"):
+            if raw.startswith(b"public theorem "):
+                erased_theorems.append(raw.split(b"(")[0].split()[-1].decode("ascii"))
+                erased_source = erased_source.replace(raw.rstrip(), b" " * len(raw.rstrip()))
         destination_writes = []
         for statement in (
             b"dst.Fill(0, 8, 0x00);", b"dst[0] = magic;", b"dst[1] = rawLen;",
@@ -1374,8 +1386,9 @@ def _frontend_coverage_binding() -> None:
                     "source_sha256": example_sources[examples[0]],
                     "syntax_sha256": "1" * 64,
                     "elaboration_sha256": "2" * 64,
-                    "lowered_c_sha256": "3" * 64,
+                    "lowered_c_sha256": hashing.sha256_bytes(b"packet C"),
                 },
+                "lowered_c_hex": b"packet C".hex(),
                 "runtime_projection_sha256": {
                     "WritePacket8": "4" * 64,
                     "CopyPacketToDst": "5" * 64,
@@ -1427,6 +1440,15 @@ def _frontend_coverage_binding() -> None:
             ensure(path == root, f"packet source core used the wrong checkout: {path}")
             return {
                 **core_report,
+                "module_erasure": {
+                    "erased_theorems": erased_theorems,
+                    "source_sha256": hashing.sha256_bytes(erased_source),
+                    "theorems": ["retained_PrepareAndValidatePacket_post_dst"],
+                    "contract_statements_sha256": "b" * 64,
+                    "contract_witnesses": ["Original.holdfast_d54_PrepareAndValidatePacket_ensures_0"],
+                    "unit_sha256": {"PacketModuleErasure.v": "e" * 64},
+                    "rocq_verified": replay_rocq,
+                },
                 "pure_inline_proof_neighbor": {
                     **cast("dict[str, object]", core_report["pure_inline_proof_neighbor"]),
                     "rocq_verified": replay_rocq,
@@ -1448,6 +1470,7 @@ def _frontend_coverage_binding() -> None:
                     "declaration_syntax_theorems": declaration_theorems,
                     "contract_syntax_theorems": contract_theorems,
                     "package_theorems": package_theorems,
+                    "guard_site_theorems": guard_theorems,
                     "outcome_theorems": outcome_theorems,
                     **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
                 },
@@ -1533,11 +1556,17 @@ def _frontend_coverage_binding() -> None:
                 "declaration_syntax_theorems": declaration_theorems,
                 "contract_syntax_theorems": contract_theorems,
                 "package_theorems": package_theorems,
+                "guard_site_theorems": guard_theorems,
                 "outcome_theorems": outcome_theorems,
             }, str(audit))
             copy_contract = contract_blocks["CopyPacketToDst"]
+            erasure = cast("dict[str, object]", bound["module_erasure"])
             start, end = cast("list[int]", copy_contract["span"])
             for stale, refusal in (
+                ({**bound, "module_erasure": {**erasure, "source_sha256": hashing.sha256_bytes(validator)}},
+                 "module erasure differs from the pinned validator"),
+                ({**bound, "module_erasure": {**erasure, "erased_theorems": erased_theorems[1:]}},
+                 "module erasure differs from the pinned validator"),
                 ({**bound, "core": {**core, "packet_file": {**packet_file, "source_hex": validator[:-1].hex()}}},
                  "packet file bytes differ from the pinned validator"),
                 ({**bound, "core": {**core, "packet_file": {**packet_file, "declarations": declarations[:-1]}}},
@@ -1546,6 +1575,10 @@ def _frontend_coverage_binding() -> None:
                  "packet file or outcome theorem inventory differs"),
                 ({**bound, "rocq": {**audit, "outcome_theorems": []}},
                  "packet file or outcome theorem inventory differs"),
+                ({**bound, "rocq": {**audit, "guard_site_theorems": guard_theorems[:-1]}},
+                 "packet guard theorem inventory differs"),
+                ({**bound, "core": {**core, "lowered_c_hex": b"changed C".hex()}},
+                 "packet guard bytes differ from the lowered C"),
                 ({**bound, "core": {**core, "contract_blocks": {**contract_blocks, "CopyPacketToDst": {
                     "span": [start + 1, end], "contract_hex": validator[start + 1:end].hex(),
                 }}}}, "packet contract blocks differ from the pinned validator"),
@@ -1566,6 +1599,10 @@ def _frontend_coverage_binding() -> None:
                     _expect_refusal(partial(verify, replay_manifest, {**replayed, "packet_source_core": stale}), refusal)
             for forged in (
                 {**bound, "deployed_claims_closed": 0},
+                {key: value for key, value in bound.items() if key != "module_erasure"},
+                *({**bound, "module_erasure": {**erasure, key: value}}
+                  for key, value in (("rocq_verified", False), ("unit_sha256", {}), ("theorems", []),
+                                     ("contract_statements_sha256", "f" * 64), ("contract_witnesses", []))),
                 {**bound, "negative_controls": []},
                 {**bound, "pure_inline_proof_neighbor": {
                     **cast("dict[str, object]", bound["pure_inline_proof_neighbor"]),
@@ -1730,7 +1767,7 @@ def _check_frontend_receipt_attachment(
         "source_sha256": source_digest,
         "syntax_sha256": "1" * 64,
         "gallina_sha256": "2" * 64,
-        "lowered_c_sha256": "3" * 64,
+        "lowered_c_sha256": hashing.sha256_bytes(b"packet C"),
     }
 
     def bind(_root: Path, path: Path, *, ccomp_path: Path | None = None) -> dict[str, object]:

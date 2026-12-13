@@ -146,12 +146,23 @@ declaration and gap from the same source. The [outcome proof](../../tools/rocq/p
 compares the parsed specification and the projected result on all five exits.
 The binding replays the equality on the elaborated types and exhibits a
 counterexample when only the specification's payload limit changes.
+The [bounded resolver](../../tools/rocq/packet_package_syntax.v) checks
+operand types, modes and origins against the three function bodies. Its
+erased steps produce the elaborated result and destination. Removing all
+theorem declarations also preserves the computational exports under the
+[module erasure check](../language/first-release.md#qualification-and-receipt-binding).
+The handoff independently reconstructs the erased source from declaration
+intervals and checks the lowered C digest and arithmetic theorem inventory.
 The handoff reconstructs the body and statement spans, bytes, theorem inventories
 and comparison units and checks the recorded replay status. Q25ap records the
 [abstract entry bridge](../../tools/rocq/packet_entry_bridge.v) proof units,
 explicit premises, theorem inventory and replay verdict. Verification matches
 all three proof source digests to the committed closure and reconstructs the
-bridge's coverage without fresh kernel execution. The live entry audit records
+bridge's coverage without fresh kernel execution. The store-history theorem
+derives metadata initialization and span representation from successful
+little-endian decoding of the last stores to both descriptors. The machine
+interpretation still owes that history and the live capability premises.
+The live entry audit records
 the compiler, Sail simulator and model profile it actually used. Handoff
 creation checks these identities against the selected tools and any attached
 packet receipt. Offline verification checks the identities and execution modes.
