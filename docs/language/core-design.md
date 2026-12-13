@@ -248,10 +248,19 @@ length, with an explicit comparison budget. It proves that a remaining width
 below `2^k` needs at most `k` comparisons. Both updates preserve the two
 quantified partitions. The [word interpretation](../../tools/rocq/lower_bound_words.v)
 proves that search with the represented midpoint and typed span reads
-agrees with the integer model at every fuel bound. The ordinary elaborator
-checks the [branch contracts](../../tools/tests/test_holdfast_range_proofs.py)
+agrees with the integer model at every fuel bound.
+
+The ordinary elaborator recognizes the [partition search](../../tools/toolchain/elaborate_search.py)
+by its typed guard, sortedness premise, initial bounds, branch updates and
+decreasing width. Rocq checks both partitions and strict progress at the
+back edge of the generated fold. The fold takes the initial width as its
+iteration bound and stops changing state when the interval is empty. The
+[complete search replay](../../tools/tests/test_holdfast_lower_bound.py)
+proves that each emitted function returns the unique cut computed by the
+64-comparison search. This equality concerns results. The fold itself does
+not establish a bound on deployed execution time. The [range rules](../../tools/tests/test_holdfast_range_proofs.py)
 and [midpoint arithmetic](../../tools/tests/test_holdfast_midpoint.py)
-separately. The proof of the complete search still uses the projection.
+also replay independently.
 
 The checker tries conversion, resource and capture rules, reconstructed
 arithmetic, domain lemmas, then explicit proof. Every failed contract, loop, or

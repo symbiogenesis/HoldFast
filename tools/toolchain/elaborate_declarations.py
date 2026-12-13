@@ -4282,7 +4282,10 @@ class _DeclarationsMixin:
                             ens_prop = self.asserted_proposition(ens_val_node, post_env)
                         ens_proof: _Term | None
                         try:
-                            ens_proof = self._prove_proposition(ens_prop, post_env, post_req_facts, ens_contract)
+                            search = self.search_folds.get(body) if self.search_folds else None
+                            ens_proof = search.prove(self, ens_prop, call_term) if search is not None else None
+                            if ens_proof is None:
+                                ens_proof = self._prove_proposition(ens_prop, post_env, post_req_facts, ens_contract)
                         except HoldFastError as error:
                             self.reset_budget()
                             peeled_prop = ens_prop

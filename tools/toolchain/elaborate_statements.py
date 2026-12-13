@@ -12,6 +12,7 @@ from toolchain.elaborate_flow_lints import observe, range_loop, stable_loop_fact
 from toolchain.elaborate_holes import clause_observer, observe_clause
 from toolchain.elaborate_protocol import _ASSIGN_OPERATORS
 from toolchain.elaborate_resource_lints import _walk, lint_extra_lifts
+from toolchain.elaborate_search import Search, search_step
 from toolchain.elaborate_types import (
     _BOOL,
     _INT_SPECS,
@@ -2425,6 +2426,7 @@ class _StatementsMixin:
         env: dict[str, _Binding],
         _site: Node,
         phase: str,
+        search: Search | None = None,
     ) -> list[_Term]:
         proved_bools: list[_Term] = []
         for contract in contracts:
@@ -2445,7 +2447,7 @@ class _StatementsMixin:
                             contract,
                         )
                     proved_bools.append(c_val.term)
-                else:
+                elif search is None or search.partition(self, c_val.term, search.low, search.high) is None:
                     self._prove_proposition(c_val.term, env, (), contract)
             except HoldFastError as error:
                 observe_clause(self, error, "loop-invariant-entry" if phase == "entry" else "loop-invariant-maintenance",
@@ -3933,9 +3935,19 @@ class _StatementsMixin:
                 for k in list(sym_env):
                     if k in after_sym and k in self.mutable_locals:
                         step_env[k] = after_sym[k]
+                changed = [name for name in extended if name in self.mutable_locals
+                           and sym_env[name].term != step_env[name].term]
+                search = (search_step(self, extended, sym_env, step_env, changed, sym_cond, before_sym_m[0][1])
+                          if len(before_sym_m) == 1 else None)
                 if sym_ctrl != "break":
-                    established = self._check_loop_invariants(contracts, step_env, statement, "inductive step")
-                    self._check_loop_decreases(before_sym_m, step_env, "inductive step", established)
+                    established = self._check_loop_invariants(contracts, step_env, statement, "inductive step", search)
+                    if search is None:
+                        self._check_loop_decreases(before_sym_m, step_env, "inductive step", established)
+                    else:
+                        # The search lemma proves strict descent on both branches. Form the
+                        # new distance with the ordinary ordered-clause checks as well.
+                        with self._clause_facts(established):
+                            self._eval_loop_decreases(contracts, step_env)
             finally:
                 self.uninitialized_out_params = saved_uninit
                 del self.active_facts[saved_facts_len:]
@@ -3943,7 +3955,6 @@ class _StatementsMixin:
                 return cur_env
             if self._contains_break_statement(body_node):
                 raise self.fail("unsupported", "symbolic while break needs a represented early-exit state", statement)
-            changed = [name for name in extended if name in self.mutable_locals and sym_env[name].term != step_env[name].term]
             post_env = dict(extended)
             if len(changed) == 1:
                 name = changed[0]
@@ -3967,6 +3978,8 @@ class _StatementsMixin:
                 _, measure, spec = measures[0]
                 post_env = self._fold_loop(extended, sym_env, step_env, changed, self._loop_nat(measure, spec),
                                            self.fresh(_NAT), sym_cond)
+                if search is not None:
+                    self.search_folds[post_env[changed[0]].term] = search
             post_assumed = self._assume_loop_invariants(contracts, post_env)
             self.active_facts.extend(post_assumed)
             post_cond = self.check(cond_node, _BOOL, post_env)
