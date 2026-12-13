@@ -130,8 +130,7 @@ def file_identity(files: dict[str, Path]) -> str:
         executor = _hash_executor()
         reads: list[Future[tuple[str, int]]] = []
         try:
-            for path in unique_paths:
-                reads.append(executor.submit(_hash_runtime_file, path))
+            reads.extend(executor.submit(_hash_runtime_file, path) for path in unique_paths)
             results = [read.result() for read in reads]
         except BaseException:
             # Callers can remove the files as soon as we report a refusal.
