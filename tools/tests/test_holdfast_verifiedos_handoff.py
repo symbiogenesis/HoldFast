@@ -1287,6 +1287,7 @@ def _frontend_coverage_binding() -> None:
         validator = (root / examples[0]).read_bytes()
         package_theorems = list(packet_source_core.PACKET_PACKAGE_THEOREMS)
         outcome_theorems = list(packet_source_core.PACKET_OUTCOME_THEOREMS)
+        guard_theorems = ["binding_guard_source_sites", "binding_guard_word_equations", "binding_guard_nonoverflow"]
         declarations = []
         for raw in validator.split(b"\n\n")[1:]:
             declaration = raw.rstrip()
@@ -1385,8 +1386,9 @@ def _frontend_coverage_binding() -> None:
                     "source_sha256": example_sources[examples[0]],
                     "syntax_sha256": "1" * 64,
                     "elaboration_sha256": "2" * 64,
-                    "lowered_c_sha256": "3" * 64,
+                    "lowered_c_sha256": hashing.sha256_bytes(b"packet C"),
                 },
+                "lowered_c_hex": b"packet C".hex(),
                 "runtime_projection_sha256": {
                     "WritePacket8": "4" * 64,
                     "CopyPacketToDst": "5" * 64,
@@ -1466,6 +1468,7 @@ def _frontend_coverage_binding() -> None:
                     "declaration_syntax_theorems": declaration_theorems,
                     "contract_syntax_theorems": contract_theorems,
                     "package_theorems": package_theorems,
+                    "guard_site_theorems": guard_theorems,
                     "outcome_theorems": outcome_theorems,
                     **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
                 },
@@ -1551,6 +1554,7 @@ def _frontend_coverage_binding() -> None:
                 "declaration_syntax_theorems": declaration_theorems,
                 "contract_syntax_theorems": contract_theorems,
                 "package_theorems": package_theorems,
+                "guard_site_theorems": guard_theorems,
                 "outcome_theorems": outcome_theorems,
             }, str(audit))
             copy_contract = contract_blocks["CopyPacketToDst"]
@@ -1569,6 +1573,10 @@ def _frontend_coverage_binding() -> None:
                  "packet file or outcome theorem inventory differs"),
                 ({**bound, "rocq": {**audit, "outcome_theorems": []}},
                  "packet file or outcome theorem inventory differs"),
+                ({**bound, "rocq": {**audit, "guard_site_theorems": guard_theorems[:-1]}},
+                 "packet guard theorem inventory differs"),
+                ({**bound, "core": {**core, "lowered_c_hex": b"changed C".hex()}},
+                 "packet guard bytes differ from the lowered C"),
                 ({**bound, "core": {**core, "contract_blocks": {**contract_blocks, "CopyPacketToDst": {
                     "span": [start + 1, end], "contract_hex": validator[start + 1:end].hex(),
                 }}}}, "packet contract blocks differ from the pinned validator"),
@@ -1756,7 +1764,7 @@ def _check_frontend_receipt_attachment(
         "source_sha256": source_digest,
         "syntax_sha256": "1" * 64,
         "gallina_sha256": "2" * 64,
-        "lowered_c_sha256": "3" * 64,
+        "lowered_c_sha256": hashing.sha256_bytes(b"packet C"),
     }
 
     def bind(_root: Path, path: Path, *, ccomp_path: Path | None = None) -> dict[str, object]:

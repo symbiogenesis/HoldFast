@@ -790,6 +790,14 @@ def _check_packet_proof_subjects(root: Path, report: Mapping[str, object], sourc
     if (audit.get("package_theorems") != list(packet_source_core.PACKET_PACKAGE_THEOREMS)
             or audit.get("outcome_theorems") != list(packet_source_core.PACKET_OUTCOME_THEOREMS)):
         raise ValueError("handoff Q25at packet file or outcome theorem inventory differs")
+    if audit.get("guard_site_theorems") != [
+        "binding_guard_source_sites", "binding_guard_word_equations", "binding_guard_nonoverflow",
+    ]:
+        raise ValueError("handoff Q25at packet guard theorem inventory differs")
+    lowered = core.get("lowered_c_hex")
+    if (not isinstance(lowered, str) or len(lowered) % 2 or re.fullmatch(r"[0-9a-f]+", lowered) is None
+            or sha256_bytes(bytes.fromhex(lowered)) != package.get("lowered_c_sha256")):
+        raise ValueError("handoff Q25at packet guard bytes differ from the lowered C")
     headers = cast("dict[str, dict[str, object]]", core["declaration_headers"])
     bodies = {
         **cast("dict[str, dict[str, object]]", core["helper_bodies"]),
