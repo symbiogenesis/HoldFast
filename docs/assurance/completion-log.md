@@ -1848,6 +1848,13 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+The [Clight reader](../../tools/toolchain/packet_clight_dump.py) reconstructs
+the three additions from the retained typed dump during first-slice
+qualification and binding. [Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py)
+refuse a missing or reordered inventory and a changed literal with a new
+digest. The [expression proof](../../tools/README.md#packet-clight-additions)
+has a separate replay record.
+
 The [handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 bind the additional auxiliary, theorem, contract and resource proof sources.
 They refuse a dropped or substituted reconstruction theorem inventory even
@@ -3829,6 +3836,15 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The [Clight replay](../../tools/toolchain/packet_clight.py) checks
+`checksum_addition` and `length_additions` against the generated source
+binding and CompCert's expression evaluation rule. The six word equations
+cover the four selected indices and the two length sites. Both theorems
+depend on five external assumptions in a context with fifteen. Changing
+just the first length offset to five fails at the expression equality.
+[Binding controls](../../tools/tests/test_holdfast_packet_clight.py) ·
+[Scope and remaining premises](../language/first-release.md#qualification-and-receipt-binding)
 
 The [auxiliary checker](../../tools/rocq/packet_auxiliary.v) recovers the
 same four definitions before and after theorem removal. Replacing the last

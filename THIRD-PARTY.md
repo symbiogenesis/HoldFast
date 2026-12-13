@@ -388,6 +388,18 @@ harness.
 [Dape license](https://github.com/svaante/dape/blob/1d45904b40bfdbdbe0e29546a13d7859a478f710/LICENSE) ·
 [DAP license](https://github.com/microsoft/debug-adapter-protocol/blob/33b31f1f5243fc56bb531af1846974c383fe6877/License.txt)
 
+## FreeHold Clight proof replay
+
+The [packet replay](tools/README.md#packet-clight-additions) uses the
+external FreeHold Q39 compiler and rebuilds its Clight proof dependencies
+privately for evaluation. The selected compiler's `LICENSE` provides an
+LGPL-2.1-or-later option for the used library, common, C frontend and
+RISC-V units and identifies Flocq as LGPL-3.0-or-later. Its list of
+dual-licensed files excludes `security/Split.v`. The compiler's INRIA
+non-commercial terms apply to this evaluation. HoldFast distributes
+no compiler sources, compiled libraries or runtime code.
+[FreeHold compiler terms](https://github.com/symbiogenesis/FreeHold/blob/main/THIRD-PARTY.md#compcert-and-secomp)
+
 ## References evaluated for reuse
 
 [CoqEAL and Trocq](docs/assurance/verification-strategy.md#existing-tooling-and-implementation-owners)

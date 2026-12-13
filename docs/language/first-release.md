@@ -922,7 +922,18 @@ the ten guarantees and recover the scenario assertions. The indexed header
 writes agree with the retained helper through its final stores and returned
 slice. The C lowerer still requires the original laws and scenarios.
 These checks cover the fixed proof forms in the packet file. General
-frontend correspondence and the connection to Clight remain open.
+frontend correspondence and whole-function Clight evaluation remain open.
+
+For the three checked additions, the [Clight replay](../../tools/README.md#packet-clight-additions)
+uses the contained compiler's `eval_expr`. Given the represented operand in
+the corresponding temporary, the Clight value and the checked HoldFast word
+both represent the exact natural sum. The length proof requires only that the
+length byte passed the payload limit. This covers a later extent refusal.
+The checksum proof uses the successful length guard and the selected loop
+index and establishes that the sum lies within the packet. The separate
+compiler context has external assumptions. Binding the printed expressions
+to the internal Clight nodes, proving the temporary values and executing the
+consuming operations remain obligations.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with
