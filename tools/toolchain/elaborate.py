@@ -44,6 +44,7 @@ from toolchain.elaborate_types import (
     _EXTENT_PRELUDE,
     _HAS_META,
     _INT_SPECS,
+    _MIDPOINT_PRELUDE,
     _NAT,
     _PRELUDE,
     _PROP,
@@ -184,6 +185,7 @@ class _Elaborator(
         self.uses_extent_bound = False
         self.uses_affine_bound = False
         self.uses_word_span = False
+        self.uses_midpoint = False
         self.word_proofs: dict[tuple[int, int, str], str] = {}
         self.inline_assertions: list[tuple[tuple[int, int], str]] = []
         self.contextual_literal_types: dict[int, str] = {}
@@ -3753,6 +3755,8 @@ def _elaborate_module(
                 elaborator.output.append(witness)
             if elaborator.word_proofs:
                 elaborator.output.append(_WORD_REPLAY_PRELUDE)
+                if elaborator.uses_midpoint:
+                    elaborator.output.append(_MIDPOINT_PRELUDE)
                 if origins is not None:
                     owner = 0
                     for offset, (start, end, _) in sorted(enumerate(elaborator.word_proofs), key=lambda item: item[1][0]):

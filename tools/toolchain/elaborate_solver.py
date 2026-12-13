@@ -769,6 +769,25 @@ class _SolverMixin:
         syms.sort(key=repr)
         return (mask & ((1 << spec.bits) - 1), tuple(syms))
 
+    def _guarded_midpoint(self: _Elaborator, term: _Term, facts: list[_Term]) -> tuple[_Term, _Term] | None:
+        """Recognize the half-open midpoint under the matching strict path guard."""
+        add, parts = self.spine(self.resolve(term))
+        if add != _constant("int_add_usize") or len(parts) != 2:
+            return None
+        low, half = parts
+        div, quotient = self.spine(self.resolve(half))
+        spec = _INT_SPECS["usize"]
+        if div != _constant("int_div_usize") or len(quotient) != 2 or self.resolve(quotient[1]) != _int_term(spec, 2):
+            return None
+        sub, bounds = self.spine(self.resolve(quotient[0]))
+        if sub != _constant("int_sub_usize") or len(bounds) != 2 or bounds[1] != low:
+            return None
+        high = bounds[0]
+        if any(self._parse_cmp_fact_shape(fact) in {("lt", spec, low, high), ("gt", spec, high, low)}
+               for fact in facts):
+            return low, high
+        return None
+
     def _prove_comparison(
         self: _Elaborator,
         op_kind: str,
@@ -967,6 +986,12 @@ class _SolverMixin:
             elif f_op == "eq":
                 edges[ufl].append((ufr, False))
                 edges[ufr].append((ufl, False))
+
+        if spec == _INT_SPECS["usize"]:
+            for term in (uwl, uwr):
+                if (bounds := self._guarded_midpoint(term, facts)) is not None:
+                    edges[self._unwrap_numeric_subject(bounds[0])].append((term, False))
+                    edges[term].append((self._unwrap_numeric_subject(bounds[1]), True))
 
         def can_reach(start_node: _Term, target_node: _Term, need_strict: bool) -> bool:
             frontier = deque([(start_node, False, 0)])
