@@ -121,7 +121,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
 | `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
 | `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena and model-check the device-grant lifecycle. [Driver and target qualification](../PLAN.md#q25bs) |
-| `python tools/run.py holdfast-parser check-opaque-loans [--no-rocq]` | guest | Check origin paths in locked packages and compare independent and joint summaries on separate [finite route fixtures](../docs/assurance/completion-log.md#q25fg-evaluate-opaque-loan-interfaces-in-separate-checked-packages). `--no-rocq` skips the proof audits. |
+| `python tools/run.py holdfast-parser check-opaque-loans [--no-rocq]` | guest | Compare independent and joint summaries of [paired views](../docs/language/loan-analysis.md#opaque-loan-interfaces) under two package locks and replay their cleanup schedules in C11. `--no-rocq` skips the kernel audits. |
 | `python tools/run.py holdfast-parser check-native-ir [--no-rocq]` | guest | Lower the validator and copy service to stage-0 capability IR. Check coverage of nine rule families and report proof erasure and Rocq replay. [Native backend acceptance](../PLAN.md#q25dd) |
 | `python tools/run.py holdfast-parser check-grades SOURCE DEFINITION [--domain DOMAIN] [--infer-grades]` | guest | Report [graded computation and type demand](../docs/tooling/elaboration-prototype.md#pure-graded-source-replay). The default domain is `NatExact`. |
 | `python tools/run.py holdfast-parser emit-web SOURCE FUNCTION --output MODULE.mjs` | guest | Export one [Boolean function](../docs/tooling/pure-prototype.md#boolean-web-output) after exhaustive Node execution and kernel replay |
@@ -401,8 +401,10 @@ The [packet caller](rocq/packet_caller.v) connects the five modeled exits to
 destination reuse. On success a live view blocks the write until close.
 The source-core binding applies this law to the extracted validator.
 It also applies the [arena restoration theorem](rocq/packet_resources.v)
-under explicit byte-store and initialization premises. The
-`reconstruction_theorems` inventory includes those laws and their controls.
+under explicit byte-store and initialization premises. With represented
+spans and a bounded arena the [span proof](rocq/packet_resources.v#span_resources)
+connects the elaborated result, destination and returned loan to the backing
+bytes. The `reconstruction_theorems` inventory includes those laws and their controls.
 For Q25bb it reconstructs the committed copy-service source and ring-law
 digests, elaborated Gallina and generated live-ID binding, both theorem
 inventories, empty assumption inventories and recorded replay mode. The

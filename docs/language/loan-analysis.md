@@ -633,7 +633,37 @@ and a checked proof of disjointness. These event counts belong to HoldFast's
 trace dimension. Relating them to a binder's `NatExact` or `NatBound` demand,
 or to a machine observation, requires its own correspondence proof.
 [Resource dimensions](../extensions/graded-foundation.md#dimensions-and-lawful-domains) ·
-[Package trial](../../PLAN.md#q25fg)
+[Package trial](../assurance/completion-log.md#q25fg-evaluate-opaque-loan-interfaces-in-separate-checked-packages)
+
+**Paired package comparison.** The [provider](../../tools/tests/fixtures/loan-pairs.hf)
+returns two shared byte spans and one Boolean. Its cleanup protocol closes
+a returned subslice before the parent returned alongside it. This is a
+condition of this interface. Two direct views of the same input impose no
+such order. The provider chooses the tag while it still knows which field
+holds the subslice. The decoder uses one fixed script per tag. The public
+summary omits the mapping from input flags to routes. Neither those flags
+nor the descriptor addresses or lengths select a script. Under this rule
+hiding the tag makes complete cleanup impossible. The C probe checks lengths
+after dispatch to detect parent-first cleanup. A caller allowed to inspect
+other fields to select its order would need a separate minimality proof.
+The [observer](../../tools/tests/fixtures/loan-observer.hf) counts one byte
+read through each field when both are readable and nonempty. The fallback
+performs no byte reads. The budget comparison uses the successful path.
+
+The [projector](../../tools/toolchain/loan_pair_routes.py) enumerates Boolean
+choices and checks the return site and set of inputs against the loan analysis.
+Rocq checks field order, slice, tag and sampler against the generated functions.
+The client equations keep those functions opaque when checking argument aliases
+and forwarding through the [relay](../../tools/tests/fixtures/loan-relay.hf).
+The two choices in the forwarding trial are independent. A shared private
+choice would require a joint feasibility relation. The trial supports fixed
+two-field returns, literal tags and a single immediate subslice. It supplies
+no inference rule for unbounded inventories or arbitrary branch conditions.
+
+The [C11 probe](../../tools/tests/fixtures/loan-pair-abi.c) replays those routes
+with a separately compiled caller and a two-slot descriptor. It measures
+layout, table size and observations at the host ABI. It does not establish
+correspondence between the HoldFast compiler and a target executable.
 
 The comparison targets the precision and size of independently published
 loan summaries. Place Capability Graphs already encode path choices and

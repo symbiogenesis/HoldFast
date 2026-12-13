@@ -2,13 +2,13 @@
 """Q25fg separate-package opaque loan interface trial and Rocq replay driver.
 
 Checks borrow origins and client exports in locked HoldFast packages
-(`loan-views`, `loan-forward`, `loan-client`). Separate finite fixtures
-exercise cleanup tags and compare per-outcome origin and joint summaries.
+and compares independent and joint summaries on checked paired views.
+Separate finite fixtures exercise larger cleanup alphabets.
 
 Contract owners:
 - [Opaque loan interfaces](../../docs/language/loan-analysis.md#opaque-loan-interfaces)
 - [Loan disclosure](../../docs/language/loan-disclosure.md)
-- [Q25fg](../../PLAN.md#q25fg)
+- [Q25fg](../../docs/assurance/completion-log.md#q25fg-evaluate-opaque-loan-interfaces-in-separate-checked-packages)
 - [Rocq trial](../rocq/opaque_loan_trial.v)
 """
 
@@ -19,7 +19,7 @@ import json
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from itertools import permutations
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -28,6 +28,7 @@ from typing import Final, cast
 from toolchain import (
     borrow_origins,
     loan_disclosure,
+    loan_pair_routes,
     loans,
     mathematical_authoring,
     packages,
@@ -592,6 +593,56 @@ def _verify_separate_packages(root: Path, *, replay_rocq: bool) -> dict[str, obj
     }
 
 
+def _paired_packages(root: Path, compiled: parser.Build, ws: Path, *, changed: bool) -> tuple[
+    bytes, packages.Closure, dict[str, packages.CheckedElaboration],
+]:
+    fixtures = root / "tools/tests/fixtures"
+    for package, module, deps in (
+        ("pairs", "Pairs", ()), ("relay", "Relay", ("pairs",)), ("observer", "Observer", ("pairs", "relay")),
+    ):
+        source = (fixtures / f"loan-{package}.hf").read_text(encoding="utf-8")
+        if changed and package == "pairs":
+            source = source.replace("    if (swap)", "    if (extra) { return Pair(in a, in a, false); }\n    if (swap)", 1)
+        _, lock = _write_trial_package(
+            root, ws, f"loan-{package}", "v1", f"LoanTrial.{module}", source,
+            {f"loan-{dep}": "v1" for dep in deps}, compiled,
+        )
+    return packages.checked_modules(
+        root, ws, lock, observe_borrow_origins=True, linked_proofs=True, compiled=compiled,
+    )
+
+
+def _compare_packages(root: Path, *, replay_rocq: bool) -> tuple[dict[str, object], dict[str, dict[str, object]]]:
+    start = time.perf_counter_ns()
+    with TemporaryDirectory(prefix="holdfast-pair-packages-") as tmp, parser.cached_build(root) as compiled:
+        baseline, old, original = _paired_packages(root, compiled, Path(tmp) / "baseline", changed=False)
+        candidate, new, revised = _paired_packages(root, compiled, Path(tmp) / "candidate", changed=True)
+        if baseline == candidate or any(old.sources[m] != new.sources[m] for m in ("LoanTrial.Observer", "LoanTrial.Relay")):
+            raise ValueError("expected different locks with a fixed relay and observer")
+        base = loan_pair_routes.project(original)
+        changed = loan_pair_routes.project(revised)
+        if base["Forward"] != changed["Forward"]:
+            raise ValueError("relay routes changed")
+        sites = loan_pair_routes.read_sites(original["LoanTrial.Observer"])
+        if sites != loan_pair_routes.read_sites(revised["LoanTrial.Observer"]):
+            raise ValueError("source events changed")
+        disclosure = loan_pair_routes.cleanup(base)
+        if disclosure != loan_pair_routes.cleanup(changed):
+            raise ValueError("incompatible cleanup contracts")
+        paired: dict[str, object] = {
+            "baseline_lock_sha256": sha256_bytes(baseline), "candidate_lock_sha256": sha256_bytes(candidate),
+            "source_event": "successful Sample byte index", "source_read_spans": sites,
+            "baseline": loan_pair_routes.replay(original, base, replay_rocq=replay_rocq),
+            "candidate": loan_pair_routes.replay(revised, changed, replay_rocq=replay_rocq),
+            "cleanup": asdict(disclosure), "minimum_tags": len(disclosure.schedules),
+            "native": loan_pair_routes.native_probe(root, base, changed, disclosure),
+            "checking_ns": time.perf_counter_ns() - start,
+        }
+        scenarios = _compare_six_scenarios(base, changed, dict.fromkeys(sites, 1))
+        paired["comparison_passed"] = True
+    return paired, scenarios
+
+
 def _evaluate_disclosure_and_abi() -> dict[str, object]:
     """Solve fixture topologies and illustrate their tag costs with an assumed layout."""
     swapped_handles = ("v0", "v1")
@@ -663,47 +714,55 @@ def _time_check[T](fn: Callable[[], T]) -> tuple[T, int]:
     return res, time.perf_counter_ns() - t0
 
 
-def _compare_six_scenarios() -> dict[str, dict[str, object]]:
-    """Run all six Q25fg comparisons between independent-origin and joint summaries."""
-    handles = ("v0", "v1")
+def _routes(
+    paths: tuple[loan_pair_routes.RouteCase, ...], owners: tuple[str, ...], reads: dict[str, int],
+) -> tuple[RouteSpec, ...]:
+    """Expose unique feasible alternatives without private flags, code locations or path multiplicity."""
+    handles = loan_pair_routes.HANDLES
+    routes: dict[tuple[tuple[int, int], int | None, int], RouteSpec] = {}
+    for path in paths:
+        key = (path.roots, path.child, path.tag)
+        if key in routes:
+            continue
+        edges = () if path.child is None else ((handles[path.child], handles[1 - path.child]),)
+        backings = {owner: tuple(handle for handle, root in zip(handles, path.roots, strict=True) if i == root)
+                    for i, owner in enumerate(owners)}
+        routes[key] = RouteSpec(f"r{len(routes)}", path.tag, edges, backings, reads)
+    return tuple(routes.values())
+
+
+def _compare_six_scenarios(
+    base: loan_pair_routes.Paths, changed: loan_pair_routes.Paths, reads: dict[str, int],
+) -> dict[str, dict[str, object]]:
+    """Run both checkers with identical public outcomes and demands."""
+    handles = loan_pair_routes.HANDLES
     owners = ("o0", "o1")
     results: dict[str, dict[str, object]] = {}
-
-    # 1. safe_close_order
-    safe_routes = (
-        RouteSpec("safe_a", 0, (("v0", "v1"),), {"o0": ("v0",), "o1": ("v1",)}, {"v0": 1, "v1": 1}),
-        RouteSpec("safe_b", 0, (("v0", "v1"),), {"o0": ("v0",), "o1": ("v1",)}, {"v0": 1, "v1": 1}),
-    )
+    represented_routes = _routes(base["Nest"], owners, reads)
+    safe_routes = tuple(r for r in represented_routes if r.outcome == 0)
     safe_os = derive_origin_summary(handles, owners, safe_routes)
     safe_js = derive_joint_summary(handles, safe_routes)
-    safe_orig_ok, safe_orig_ns = _time_check(lambda: check_close_origin(safe_os, ("v0", "v1")))
-    safe_joint_ok, safe_joint_ns = _time_check(lambda: check_close_joint(safe_js, 0, ("v0", "v1")))
+    safe_orig_ok, safe_orig_ns = _time_check(lambda: check_close_origin(safe_os, handles))
+    safe_joint_ok, safe_joint_ns = _time_check(lambda: check_close_joint(safe_js, 0, handles))
     results["safe_close_order"] = {
-        "script": ["v0", "v1"],
+        "script": list(handles),
         "independent_origin": {"accepted": safe_orig_ok, "summary_bytes": _json_bytes(asdict(safe_os)), "check_ns": safe_orig_ns},
         "joint_route": {"accepted": safe_joint_ok, "summary_bytes": _json_bytes(asdict(safe_js)), "check_ns": safe_joint_ns},
         "both_accept": safe_orig_ok is True and safe_joint_ok is True,
     }
 
     # 2. unsafe_close_order
-    unsafe_orig_ok, unsafe_orig_ns = _time_check(lambda: check_close_origin(safe_os, ("v1", "v0")))
-    unsafe_joint_ok, unsafe_joint_ns = _time_check(lambda: check_close_joint(safe_js, 0, ("v1", "v0")))
+    unsafe_orig_ok, unsafe_orig_ns = _time_check(lambda: check_close_origin(safe_os, handles[::-1]))
+    unsafe_joint_ok, unsafe_joint_ns = _time_check(lambda: check_close_joint(safe_js, 0, handles[::-1]))
     results["unsafe_close_order"] = {
-        "script": ["v1", "v0"],
+        "script": list(handles[::-1]),
         "independent_origin": {"accepted": unsafe_orig_ok, "summary_bytes": _json_bytes(asdict(safe_os)), "check_ns": unsafe_orig_ns},
         "joint_route": {"accepted": unsafe_joint_ok, "summary_bytes": _json_bytes(asdict(safe_js)), "check_ns": unsafe_joint_ns},
         "both_refuse": unsafe_orig_ok is False and unsafe_joint_ok is False,
     }
 
     # 3. swapped_routes_hidden_vs_represented
-    hidden_routes = (
-        RouteSpec("swap_01", 0, (("v0", "v1"),), {"o0": ("v0",), "o1": ("v1",)}, {"v0": 1, "v1": 1}),
-        RouteSpec("swap_10", 0, (("v1", "v0"),), {"o0": ("v1",), "o1": ("v0",)}, {"v0": 1, "v1": 1}),
-    )
-    represented_routes = (
-        RouteSpec("swap_01", 0, (("v0", "v1"),), {"o0": ("v0",), "o1": ("v1",)}, {"v0": 1, "v1": 1}),
-        RouteSpec("swap_10", 1, (("v1", "v0"),), {"o0": ("v1",), "o1": ("v0",)}, {"v0": 1, "v1": 1}),
-    )
+    hidden_routes = tuple(replace(route, outcome=0) for route in represented_routes)
     hidden_os = derive_origin_summary(handles, owners, hidden_routes)
     hidden_js = derive_joint_summary(handles, hidden_routes)
     repr_os = _origins_by_outcome(handles, owners, represented_routes)
@@ -712,10 +771,10 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
     hidden_orig_any, hidden_orig_ns = _time_check(lambda: any(check_close_origin(hidden_os, p) for p in perms))
     hidden_joint_any, hidden_joint_ns = _time_check(lambda: any(check_close_joint(hidden_js, 0, p) for p in perms))
     repr_orig_ok, repr_orig_ns = _time_check(
-        lambda: check_close_origin(repr_os[0], ("v0", "v1")) and check_close_origin(repr_os[1], ("v1", "v0"))
+        lambda: check_close_origin(repr_os[0], handles) and check_close_origin(repr_os[1], handles[::-1])
     )
     repr_joint_ok, repr_joint_ns = _time_check(
-        lambda: check_close_joint(repr_js, 0, ("v0", "v1")) and check_close_joint(repr_js, 1, ("v1", "v0"))
+        lambda: check_close_joint(repr_js, 0, handles) and check_close_joint(repr_js, 1, handles[::-1])
     )
     results["swapped_routes_hidden_vs_represented"] = {
         "hidden_outcome_tag_bits": 0,
@@ -740,14 +799,8 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
     # 4. coincident_aliased_actuals (crossed/swapped vs grouped across 4 formals aliased to 2 actuals)
     formals = ("f0", "f1", "f2", "f3")
     alias_map = {"f0": "shared", "f1": "shared", "f2": "other", "f3": "other"}
-    crossed_routes = (
-        RouteSpec("cross_0", 0, (), {"f0": ("v0",), "f1": (), "f2": (), "f3": ("v1",)}, {"v0": 1, "v1": 1}),
-        RouteSpec("cross_1", 0, (), {"f0": (), "f1": ("v1",), "f2": ("v0",), "f3": ()}, {"v0": 1, "v1": 1}),
-    )
-    grouped_routes = (
-        RouteSpec("grp_0", 0, (), {"f0": ("v0",), "f1": ("v1",), "f2": (), "f3": ()}, {"v0": 1, "v1": 1}),
-        RouteSpec("grp_1", 0, (), {"f0": (), "f1": (), "f2": ("v0",), "f3": ("v1",)}, {"v0": 1, "v1": 1}),
-    )
+    crossed_routes = _routes(base["Cross"], formals, reads)
+    grouped_routes = _routes(base["Group"], formals, reads)
     crossed_js = derive_joint_summary(handles, crossed_routes)
     grouped_js = derive_joint_summary(handles, grouped_routes)
     crossed_os = derive_origin_summary(handles, formals, crossed_routes)
@@ -784,23 +837,13 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
     }
 
     # 5. forwarded_view_second_opaque_call
-    first_call = derive_joint_summary(
-        ("m0", "m1"),
-        (
-            RouteSpec("f_id", 0, (), {"o0": ("m0",), "o1": ("m1",)}, {"m0": 1, "m1": 1}),
-            RouteSpec("f_sw", 1, (), {"o0": ("m1",), "o1": ("m0",)}, {"m0": 1, "m1": 1}),
-        ),
-    )
-    second_call = derive_joint_summary(
-        handles,
-        (
-            RouteSpec("s_01", 0, (("v0", "v1"),), {"m0": ("v0",), "m1": ("v1",)}, {"v0": 1, "v1": 1}),
-            RouteSpec("s_10", 1, (("v1", "v0"),), {"m0": ("v1",), "m1": ("v0",)}, {"v0": 1, "v1": 1}),
-        ),
-    )
+    baseline_routes = _routes(base["Choose"], owners, reads)
+    branch_routes = _routes(changed["Choose"], owners, reads)
+    first_call = derive_joint_summary(handles, baseline_routes)
+    second_call = derive_joint_summary(handles, _routes(base["Forward"], handles, reads))
     first_os = _origins_by_outcome(first_call.public_handles, owners, first_call.routes)
     second_os = _origins_by_outcome(handles, first_call.public_handles, second_call.routes)
-    scripts = {0: ("v0", "v1"), 1: ("v1", "v0"), 2: ("v0", "v1"), 3: ("v1", "v0")}
+    scripts = {0: handles, 1: handles[::-1]}
     forwarded, orig_compose_ns = _time_check(lambda: _compose_origins(first_os, second_os))
     composed, joint_compose_ns = _time_check(lambda: compose_joint_summaries(first_call, second_call))
     (orig_bound, orig_scripts_ok), orig_fwd_ns = _time_check(
@@ -834,14 +877,6 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
 
     # 6. private_branch_joint_bound_violation
     budget = 1
-    baseline_routes = (
-        RouteSpec("b_01", 0, (), {"o0": ("v0",), "o1": ("v1",)}, {"v0": 1, "v1": 1}),
-        RouteSpec("b_10", 0, (), {"o0": ("v1",), "o1": ("v0",)}, {"v0": 1, "v1": 1}),
-    )
-    branch_routes = (
-        *baseline_routes,
-        RouteSpec("b_both", 0, (), {"o0": ("v0", "v1"), "o1": ()}, {"v0": 1, "v1": 1}),
-    )
     base_os = derive_origin_summary(handles, owners, baseline_routes)
     branch_os = derive_origin_summary(handles, owners, branch_routes)
     base_js = derive_joint_summary(handles, baseline_routes)
@@ -856,7 +891,7 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
     origin_identical = asdict(base_os) == asdict(branch_os)
 
     # Also verify downward-closure maximal subset reduction removes redundant subsets cleanly.
-    masks = ((True, False), (False, True), (False, False))
+    masks = tuple(tuple(h in route.backing_handles["o0"] for h in handles) for route in baseline_routes)
     max_masks = maximal_subsets(masks)
     results["private_branch_joint_bound_violation"] = {
         "budget": budget,
@@ -885,6 +920,14 @@ def _compare_six_scenarios() -> dict[str, dict[str, object]]:
         },
         "maximal_subsets_retained": [list(m) for m in max_masks],
     }
+    if not (safe_orig_ok and safe_joint_ok and not unsafe_orig_ok and not unsafe_joint_ok
+            and not hidden_orig_any and not hidden_joint_any and repr_orig_ok and repr_joint_ok
+            and orig_bound_swapped == orig_bound_grouped == 2 and (aliased_swapped, aliased_grouped) == (1, 2)
+            and orig_scripts_ok and composed_scripts_ok and set(forwarded) == set(scripts)
+            and len(composed.routes) == 4 and (orig_bound, composed_bound_o0) == (2, 1)
+            and origin_identical and base_orig_bound == branch_orig_bound == 2
+            and (base_joint_bound, branch_joint_bound) == (1, 2)):
+        raise ValueError("checked package summaries disagree with the six frozen client expectations")
     return results
 
 
@@ -924,9 +967,9 @@ def qualify_opaque_loan_trial(root: Path, *, replay_rocq: bool = True) -> dict[s
     """Run the Q25fg separate-package opaque loan interface trial and return its qualification record."""
     resolved_root = root.resolve()
     t_total = time.perf_counter_ns()
+    paired, scenarios = _compare_packages(resolved_root, replay_rocq=replay_rocq)
     package_evidence = _verify_separate_packages(resolved_root, replay_rocq=replay_rocq)
     disclosure_evidence = _evaluate_disclosure_and_abi()
-    scenarios = _compare_six_scenarios()
 
     if replay_rocq:
         rocq_replay = _replay_rocq_trial(resolved_root)
@@ -947,23 +990,23 @@ def qualify_opaque_loan_trial(root: Path, *, replay_rocq: bool = True) -> dict[s
 
     total_ns = time.perf_counter_ns() - t_total
     return {
-        "schema": 1,
+        "schema": 2,
         "trial": "Q25fg",
         "production_admission": False,
-        "decision": "compare-independent-origins-and-joint-routes-on-finite-fixtures",
+        "decision": "compare-independent-origins-and-joint-routes-on-locked-pairs",
         "evidence_scope": {
             "package_trial": "locked-source-borrow-origins-and-client-exports",
-            "scenarios": "explicit-route-fixtures",
+            "scenarios": "checked-paired-returns-and-guarded-source-reads",
             "disclosure_and_abi": "explicit-cleanup-fixtures-and-assumed-layout",
-            "routes_derived_from_packages": False,
+            "routes_derived_from_packages": True,
             "summary_bytes": "compact-json",
             "check_ns": "single-sample-query-time-including-composition-for-forwarding",
         },
         "open_dependencies": [
-            "Q25fg: derive and replay the route summaries from the checked package sources",
             "Q25aq: target-ABI purecap linking and capability-bound proof correspondence",
         ],
         "package_trial": package_evidence,
+        "paired_packages": paired,
         "disclosure_and_abi": disclosure_evidence,
         "scenarios": scenarios,
         "rocq_replay": rocq_replay,

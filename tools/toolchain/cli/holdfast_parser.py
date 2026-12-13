@@ -2285,7 +2285,7 @@ def main(argv: list[str] | None = None) -> int:
     c_arena_trial.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_opaque_loans = commands.add_parser(
         "check-opaque-loans",
-        help="check locked loan packages and compare independent and joint summaries on explicit routes",
+        help="compare independent and joint summaries derived from locked paired-view packages",
     )
     c_opaque_loans.set_defaults(report=_run_check_opaque_loans)
     c_opaque_loans.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
