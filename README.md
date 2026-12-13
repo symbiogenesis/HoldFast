@@ -12,10 +12,11 @@ The first systems release is in development. The FreeHold packet validator
 has source-level proofs. The bounded file checker resolves the validator and
 both helpers, checks their operand types and compares the parsed specification
 with all five modeled exits. Rocq checks the four auxiliary definitions
-and the statements of all 19 theorems. Removing those theorems preserves
-the computation and the 35 remaining contract statements. Reconstructing
-every intermediate proof step and proving correspondence through lowering
-remain open.
+and the statements of all 19 theorems. It proves that both annotated loops
+make progress and checks the destination on all seven scenarios, including
+the returned view on each success. Removing the theorems preserves the
+computation and the 35 remaining contract statements. General frontend
+correspondence and the connection to Clight remain open.
 Three properties still need proof on the deployed executable.
 Descriptors must be valid before the first metadata read. The
 result and destination bytes must match the contract on every exit. On

@@ -11,7 +11,9 @@ validated Sail simulator, alongside FreeHold scalar bring-up.
 **Proved at source.** The bounded parser covers all 32 declarations and every
 byte of the packet file. Rocq resolves operands, byte origins and borrow modes
 in the validator and both helpers. It checks four auxiliary definitions and
-the statements of all 19 theorems. Removing those declarations preserves all
+the statements of all 19 theorems. It checks the invariants and progress of
+both annotated loops, all seven scenario destinations and the three successful
+view assertions. Removing the 19 theorem declarations preserves all
 24 computational definitions and 35 contract propositions. The checker
 interprets the four outcome definitions and connects the resolved instructions
 to the elaborated result and destination on every exit. An independent classifier checks error
@@ -40,7 +42,7 @@ The [capacity example](#elapsed-time-and-staffing) covers the full backlog.
 
 | Owner | Work that can proceed before deployment | Hand off to the next proof |
 | --- | --- | --- |
-| [Frontend](#q25at) | Reconstruct the remaining proof steps, including loop annotations and the successful scenarios' view assertions, from the [checked declarations](tools/rocq/packet_laws.v). Relate the three checked additions and remaining operations to Clight evaluation. | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
+| [Frontend](#q25at) | Use the [reconstructed loops and scenarios](docs/assurance/completion-log.md#q25hr-reconstruct-packet-loop-annotations-and-scenario-assertions) to connect the checked file to erasure. Relate the three checked additions and remaining operations to Clight evaluation. | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
 | [Core](#q25as) and [resources](#q25an) | Relate the [arena writes and caller actions](tools/rocq/packet_resources.v) to the elaborated spans, including initialization, address correspondence and the destination loan. | Instantiate the byte and frame laws with the admitted carrier. Check immediate reuse on refusal and reject a write while the returned view is live. |
 | [Compiler](#q25ao), [context](#q25ap) and [admission](#q25aq) | Review the Clight call, purecap ABI, observations and adversarial contexts together. In parallel, prove how calls and failures compose, how protected entry establishes the descriptor premises, and how TAL and image validation compose, each against explicit producer statements. | Apply the proofs to the actual compiler, installed caller and linked bytes. Check raw-entry exclusion and the untaken-branch mutation on the release image. |
 | [Receipts](#q25ar) | Replay the packet evidence and frozen copy-service baseline. Collect the independent hosted and installation inputs for both clients as they arrive. | Publish each checked packet receipt immediately. Keep both [Q25aq](#q25aq) and Q25ar open for the second client. |
@@ -109,7 +111,7 @@ the frozen limits.
 
 Freeze the public laws and emission rules independently of the held-out
 adaptation. Record that adaptation once. Use its three change probes to
-collect the [package comparison](#q25eg) and [contract audit](#q25ho) inputs
+collect the [package comparison](#q25eg) and [contract audit](docs/assurance/completion-log.md#q25ho-qualify-directional-semantic-contract-diffs-and-contract-freeze-audit) inputs
 where the subjects match. For the private layout change, hold the caller
 proof and object fixed, verify both provider locks and call destinations,
 and admit each link separately. Keep the incompatible ABI and swapped
@@ -145,7 +147,7 @@ inventory, including exports neither client uses.
 | Both clients admitted, required language checks and first-hour trial passed | Close shared evidence coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
 | Independent hosted application and pinned host | Freeze the application, ABI and baseline ([Q25eh](#q25eh)). Use the common language rules and qualify the hosted runtime and bindings through their own evidence endpoint. Exercise the actual application workflow and recovery once those interfaces qualify ([Q25ei](#q25ei)). |
 
-Use one `LowerBound` implementation and its overflow, off-by-one and stalled
+Use the [lower bound searches](examples/lower_bound.hf) and their overflow, off-by-one and stalled
 loop variants for the [range lemmas](#q25hp), [diagnostics](#q25hq) and
 [search library](#q25hl). Keep the settings author's first-equal and missing-key
 expectations independent. Reuse the published lookup example for the installed
@@ -321,7 +323,7 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 <a id="q25at"></a>
 
-- [ ] **Q25at · Qualify checked synchronous frontend correspondence** · 58 h, range 36–80 · I
+- [ ] **Q25at · Qualify checked synchronous frontend correspondence** · 46 h, range 28–64 · I
   - **Owner** `core-frontend`
   - **Start** Use the [core-law interfaces](#q25as) and existing checked parser and elaborator, including mathematical elaboration, owned loans and effects.
   - **Check** Implement and independently qualify correspondence between the exact `SourcePackage`, its interpreted core and frontend erasure. Check resolution, reconstruction and arithmetic, loan, capture and effect derivations. For every partial word operation in the qualified subset, bind the guard proof to its source span, checked operand representation and emitted primitive. Report unknown facts and exhausted analysis budgets. Publish the checked validator subset as soon as it passes. For release qualification, compare inferred and explicit clients at the same interpretation and artifact endpoint, covering literal boundaries, ambiguous instances and unstable indices. [Contextual inference](docs/language/first-release.md#contextual-inference).
@@ -362,7 +364,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Rocq parses all five validator return statements in source order and checks the four error constructors, the copied count and the read-only destination view against the bounded projection. The handoff binds their ordered statement spans, bytes and theorem inventory. [Return syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Rocq parses the complete checksum and payload-copy helper bodies and the two validator call statements. The proof checks seed, loop guard and read offset, copy slices and count, borrow modes and the call order against the projected operations. [Helper syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Rocq checks the complete validator body against 21 ordered source fragments and parses the error union, returned record and three function signatures through their declared effects. It parses all 15 entry requirements for those functions, recognizes the validator's ten ordered guarantees and proves that the entry permissions and checked guards supply the two helpers' requirements. [Validator source evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
-  - The file proof resolves the validator and its helpers before and after theorem erasure. The [contract proof](tools/rocq/packet_contract.v) checks the ten guarantees on the surviving execution. Reducing the specification's payload limit alone breaks [outcome agreement](tools/rocq/packet_outcome_syntax.v). Finish independent reconstruction of intermediate assertions and loop proofs, then connect the checked operations to lowering semantics. [File evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - The file proof resolves the validator and its helpers before and after theorem erasure. The [contract proof](tools/rocq/packet_contract.v) checks the ten guarantees on the surviving execution. Reducing the specification's payload limit alone breaks [outcome agreement](tools/rocq/packet_outcome_syntax.v). The [loop and scenario proofs](docs/assurance/completion-log.md#q25hr-reconstruct-packet-loop-annotations-and-scenario-assertions) establish progress, write coverage, destination agreement and view assertions. Connect the checked operations to lowering semantics. [File evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
 
 <a id="q25cd"></a>
 
@@ -546,15 +548,9 @@ applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.m
 [LSP clients](#q25ci) · [Authoring checks](docs/tooling/authoring-tools.md#qualification) ·
 [Formatting and previews](docs/assurance/completion-log.md#q25ck-extend-canonical-formatting-lints-and-checked-previews)
 
-<a id="q25gw"></a>
-
-- [ ] **Q25gw · Qualify concise syntax refinements on their semantic consumers** · 26 h, range 13–39 · I
-  - **Owner** `frontend`
-  - **Start** Use the [concise syntax contract](docs/language/surface-grammar.md#concise-syntax-refinements) and the existing explicit forms as semantic oracles.
-  - **Check** Compare located parsing, checked elaboration and proof replay for negated and alternative patterns, immutable output locals, unchanged-value postconditions, pure definition blocks, short proofs, explicit witnesses, nested record updates and scoped disposal. Include nonbinding, overlapping-path, uninitialized-output, invalid-witness and cleanup-exit refusals. Compare applicable lowering, grade, loan and effect evidence with the explicit forms, and verify source-preserving formatting and editor recovery. Qualify contextual literals under [Q25as](#q25as) and [Q25at](#q25at). [Partial evidence](docs/assurance/completion-log.md#q25gw-qualify-concise-syntax-refinements-on-their-semantic-consumers)
-  - Nine concise-form edits produce a parser refusal and a recoverable editor tree. Restoring each token recovers the fresh tree and source-preserving formatting. [Editor recovery evidence](docs/assurance/completion-log.md#q25gx-qualify-concise-syntax-formatting-and-incremental-editor-repairs)
-  - Negated tests and alternative patterns on Booleans and two-tag enums replay with the same graded demand as their expanded forms. [Graded pattern evidence](docs/assurance/completion-log.md#q25hd-qualify-graded-closed-patterns-on-booleans-and-two-tag-enums)
-  - Scoped disposal keeps captured loans live through cleanup on early return and propagation. Explicit and concise cleanup agree on all five exit paths of the two-resource fixture. [Cleanup evidence](docs/assurance/completion-log.md#q25hh-qualify-scoped-disposal-loan-demands-on-returning-and-propagating-exits)
+[Concise syntax qualification](docs/assurance/completion-log.md#q25gw-qualify-concise-syntax-refinements-on-their-semantic-consumers)
+compares the selected forms with their explicit equivalents. Contextual literal
+inference still needs the release correspondence checks under [Q25at](#q25at).
 
 <a id="q25eg"></a>
 
@@ -575,28 +571,24 @@ applicable and refuse stale edits. [Diagnostics](docs/assurance/completion-log.m
   - The host-native trial binds both provider source locks and reuses the same frozen copy-service caller object across both private layouts. Once the [exact-artifact endpoint](#q25aq) is available, hold both the caller proof and object fixed across two purecap provider links. Check the public ABI and resolved destinations, and admit each image independently. [Host-native evidence](docs/assurance/completion-log.md#q25fm-bind-the-retained-native-caller-to-locked-provider-layouts) · [Compiled caller acceptance](docs/assurance/workflow-contract.md#reusing-a-compiled-caller)
   - A locked comparison reports a provably empty public caller domain at the declaration that owns the contradictory precondition. An unreachable private helper or postcondition antecedent leaves the public domain intact. [Caller-domain evidence](docs/assurance/completion-log.md#q25ha-qualify-public-caller-domain-vacuity-in-locked-package-comparisons)
   - Locked comparisons report declared foreign premises, their provenance, declaration scope and transitive owner paths on both sides of an upgrade. [Foreign assumption evidence](docs/assurance/completion-log.md#q25he-compare-declared-foreign-assumptions-across-locked-package-releases)
-  - Directional per-clause weakening/strengthening verdicts and contract-freeze checks compose with [Q25ho](#q25ho).
-
-<a id="q25ho"></a>
-
-- [ ] **Q25ho · Qualify directional semantic contract diffs and contract-freeze audit** · 36 h, range 20–52 · I
-  - **Owner** `package-evidence`
-  - **Start** Use `tools/toolchain/contract_diff.py`, `tools/toolchain/package_evidence.py`, `tools/toolchain/solver_ledger.py`, `tools/toolchain/obligations.py`, the [public API evolution contract](docs/language/first-release.md#public-api-evolution) and the [audit command contract](docs/tooling/authoring-tools.md#compiler-commands-and-publication).
-  - **Check** Extend `diff-contract` with structural weakening detection in syntax mode and directional semantic verdicts (`equivalent`, `compatible-refinement`, `breaking-weakening`, `breaking-strengthening`, `incomparable/unknown`) backed by checked refinement and Rocq implication replay for `requires`, `ensures`, `restores`, and `~>` effects. Ship unified `holdfast audit` (empty solver ledger, zero holes and unapproved assumptions, denied `HOLDFAST116` public-domain vacuity, monotonic `obligations` ratchet) with `--freeze-contracts <baseline>` refusing edits to existing public contracts while allowing body, loop-invariant, and private-lemma repairs. Verify on weakened postcondition, strengthened precondition, widened effect, vacuous precondition, and silent-assumption controls.
+  - Directional per-clause weakening/strengthening verdicts and contract-freeze checks compose with [Q25ho](docs/assurance/completion-log.md#q25ho-qualify-directional-semantic-contract-diffs-and-contract-freeze-audit).
 
 <a id="q25hp"></a>
 
-- [ ] **Q25hp · Qualify sequential contract well-formedness and bounded-range quantifier lemmas** · 48 h, range 28–68 · I
+- [ ] **Q25hp · Qualify sequential contract well-formedness and bounded-range quantifier lemmas** · 24 h, range 14–34 · I
   - **Owner** `frontend`
   - **Start** Use the [sequential contract rules](docs/language/reference.md#contracts), the [bounded-range quantifier normal form](docs/language/core-design.md#refinement-effects-and-staging), and the `LowerBound` contract in [public standard library](docs/language/first-release.md#public-standard-library).
   - **Check** Discharge indexing, subtraction, and divisor well-formedness in `requires`, `ensures`, and `invariant` clauses from preceding sibling clauses and `when`/`==>`/`&&` guards without manual proof-argument threading. Recognize bounded-range `forall (usize i) when lo <= i < hi => P(i)` in the domain-lemma tier and reconstruct zero-axiom Rocq proofs for range splitting, point extension, sorted monotonicity, and frame preservation. Qualify on `LowerBound` over sorted `Span<i64>` and `Span<usize>` (including `(lo + hi) / 2` overflow refusal and off-by-one `hi = mid - 1` invariant-maintenance refusal) and record spec-to-proof ratio and friction breakdown under the [comparison protocol](docs/assurance/workflow-contract.md#measurement-record-and-sampling).
+  - The [bounded search replay](docs/assurance/completion-log.md#q25hs-prove-the-range-laws-and-cut-for-the-projected-lower-bound-searches) checks both parsed programs against a symbolic Rocq model. Complete automatic domain-lemma selection and general elaboration for signed and unsigned spans, then repeat the authoring measurements at that endpoint.
+  - [Sequential formation](docs/assurance/completion-log.md#q25hu-check-ordered-contract-premises-on-scalars-and-byte-spans) covers the supported scalar and byte-span examples. Extend the same obligations to the two search element types and reconstruct the quantified induction steps.
 
 <a id="q25hq"></a>
 
-- [ ] **Q25hq · Qualify clause-attributed refuted-vs-unproved diagnostics** · 32 h, range 18–46 · I
+- [ ] **Q25hq · Qualify clause-attributed refuted-vs-unproved diagnostics** · 26 h, range 15–37 · I
   - **Owner** `core-diagnostics`
   - **Start** Use the [two-channel diagnostic contract](docs/language/core-design.md#refinement-effects-and-staging), [LSP diagnostics](docs/tooling/tooling-protocols.md#language-server-protocol), and the existing `?name` goal projection and SMT trial producers.
   - **Check** Attribute failed contract, loop, and arithmetic obligations to exact clause roles (`precondition`, `postcondition`, `loop-invariant-entry`, `loop-invariant-maintenance`, `decreases-termination`, `representability`). Emit model-validated untrusted counterexample witnesses for `Refuted` decidable and SMT failures (including `(lo + hi) / 2` overflow and `lo = mid` non-termination) and normalized residual goal states (active path hypotheses and remaining proposition) for `Unproved` budget or incomplete failures across CLI, SARIF, and LSP. Refuse treating any counterexample or timeout as proof authority.
+  - The [lower bound controls](docs/assurance/completion-log.md#q25ht-validate-clause-attributed-counterexamples-for-lower-bound-search) produce located model witnesses for three failures on both element types. Connect the diagnostics to general obligation producers, residual goals and the three publication formats.
 
 ### Language extensions
 

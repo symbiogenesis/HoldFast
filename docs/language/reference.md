@@ -431,13 +431,15 @@ establish each exported `requires` clause, and the implementation establishes
 each `ensures` clause for inputs satisfying those requirements.
 [Exported contracts](../extensions/assurance-profiles.md#exported-contracts-and-scratch-claims)
 
-**Sequential contract well-formedness (D).** `requires`, `ensures`, and
+**Sequential contract well-formedness (M for selected clauses, D in general).** `requires`, `ensures`, and
 `invariant` clauses are checked left-to-right in declaration order, and across
 `when`, `==>`, and `&&` guards. Earlier clauses and guard true-paths supply
 bounds, subtraction, and divisor premises for subsequent clauses—for example,
 `ensures idx <= a.Length` discharges `a[i]` indexing in a following
 `ensures (forall (usize i) when i < idx => a[i] < key)` without threading
-explicit dependent proof arguments.
+explicit dependent proof arguments. The [checked cases](../../tools/tests/test_holdfast_sequential_contracts.py)
+cover byte spans and `usize` operations. A later clause cannot justify an
+earlier access.
 [Quantifier guards](surface-grammar.md#quantifier-guards) ·
 [Refinement rules](core-design.md#refinement-effects-and-staging)
 
