@@ -28,8 +28,9 @@ a host-native baseline.
 [Hosted application profile](docs/language/application-profile.md) ·
 [Assurance policy](docs/extensions/assurance-profiles.md#scope-and-the-governing-rule)
 
-Try the [HoldFast Playground](https://symbiogenesis.github.io/HoldFast/) and its
-guides to [borrow checking](https://symbiogenesis.github.io/HoldFast/borrow-checking/),
+Write your first function in the [HoldFast Playground](https://symbiogenesis.github.io/HoldFast/)
+with the [browser tutorial](https://symbiogenesis.github.io/HoldFast/getting-started/).
+Explore [borrow checking](https://symbiogenesis.github.io/HoldFast/borrow-checking/),
 [graded types](https://symbiogenesis.github.io/HoldFast/graded-types/),
 [dependent types](https://symbiogenesis.github.io/HoldFast/dependent-types/),
 [effects](https://symbiogenesis.github.io/HoldFast/effect-system/), and
