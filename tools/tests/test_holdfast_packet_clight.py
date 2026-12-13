@@ -8,7 +8,9 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
+from tests.test_holdfast_packet_clight_dump import CLIGHT_DUMP
 from toolchain import packet_clight, solver_ledger
+from toolchain.hashing import sha256_bytes
 
 type Record = dict[str, object]
 
@@ -55,6 +57,37 @@ def _sites() -> None:
             packet_clight._bind_sites(core, {**lowering, "partial_word_guards": altered}, emitted, dump)
 
 
+def _recompilation() -> None:
+    core: Record = {"lowered_c_hex": b"int main(void) {return 0;}".hex()}
+    program = {"name": "first_slice", "source_sha256": "c", "preprocessed_sha256": "cpp"}
+    target: Record = {"programs": [program], "asm_sha256": "asm", "clight_sha256": sha256_bytes(CLIGHT_DUMP)}
+    with (tempfile.TemporaryDirectory() as temp, patch.object(packet_clight.env, "typed_ccomp_flag", return_value="-typed"),
+          patch.object(packet_clight.compiler_diff, "compile_c") as compile_c):
+        work = Path(temp)
+        path = work / "first_slice/first_slice.light.c"
+        path.parent.mkdir()
+        path.write_bytes(CLIGHT_DUMP)
+        result = compile_c.return_value
+        result.preprocessed.source_sha256 = "c"
+        result.preprocessed.sha256 = "cpp"
+        result.stream_sha256 = "asm"
+        compiler = work / "ccomp"
+        packet_clight._recompile(work, compiler, core, target, CLIGHT_DUMP)
+        compile_c.assert_called_once_with([str(compiler), "-typed", "-dclight"], work / "first_slice.c", path.parent)
+        ensure((work / "first_slice.c").read_bytes().hex() == core["lowered_c_hex"], "wrong compiler input")
+        for change in ({"asm_sha256": "other"}, {"programs": [{**program, "source_sha256": "other"}]},
+                       {"programs": [{**program, "preprocessed_sha256": "other"}]}):
+            with raises(ValueError, msg="recompiled input or output differs"):
+                packet_clight._recompile(work, compiler, core, {**target, **change}, CLIGHT_DUMP)
+        altered = CLIGHT_DUMP.replace(b"4LLU +", b"5LLU +", 1)
+        with raises(ValueError, msg="changed dump and digest disagree with fresh output"):
+            packet_clight._recompile(work, compiler, core, {**target, "clight_sha256": sha256_bytes(altered)}, altered)
+        oversized = bytes(packet_clight._DUMP_LIMIT + 1)
+        path.write_bytes(oversized)
+        with raises(ValueError, msg="oversized dump with a matching digest"):
+            packet_clight._retained_dump(work, {"clight_sha256": sha256_bytes(oversized)})
+
+
 def _assumptions() -> None:
     expected = ("compcert.riscV.Archi.ptr64", "Stdlib.Logic.Classical_Prop.classic")
     audit = "Axioms:\nArchi.ptr64 : bool\nClassical_Prop.classic : forall P : Prop, P \\/ ~ P"
@@ -82,6 +115,7 @@ def _changed_compiler() -> None:
 def cases() -> list[Case]:
     return [
         Case("Clight additions consume the ordered guard witnesses and exact spans", _sites),
+        Case("Clight replay requires byte agreement with a fresh compilation", _recompilation),
         Case("Clight replay checks the exact assumption inventory", _assumptions),
         Case("Clight replay refuses compiler drift before compiling imported code", _changed_compiler),
     ]

@@ -9,15 +9,19 @@ from pathlib import Path
 from typing import Final, cast
 
 from toolchain import (
+    compiler_diff,
     corpus,
+    env,
     first_slice,
     packet_bundle,
+    packet_clight_dump,
     packet_source_core,
+    parser,
     proofenv,
     rocq_cache,
     solver_ledger,
 )
-from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.hashing import file_sha256, read_bounded, sha256_bytes
 from toolchain.jsonutil import json_digest
 
 type Record = dict[str, object]
@@ -26,6 +30,7 @@ type Record = dict[str, object]
 # sealed source subset, never from the supplied Makefile or object files.
 _CCOMP: Final = "72f7895dafb721732fbc31c8cd48fd0ac9d900dadc4f704405a5bd5d133cce7a"
 _CLOSURE: Final = "751eb671b43997e5cf1153105d8ed77dcb95156ff408b5ead659016184a62105"
+_DUMP_LIMIT: Final = 1024 * 1024
 _UNITS: Final = {
     "lib": "Axioms Coqlib Floats IEEE754_extra Integers Intv Maps Zbits",
     "common": "AST Builtins Builtins0 Errors Events Globalenvs Linking Memdata Memory Memtype Smallstep Values",
@@ -253,6 +258,47 @@ def _replay(work: Path, compiler: Path, units: list[tuple[str, bytes]], proof: s
     }
 
 
+def _proof_inputs(root: Path) -> tuple[Record, list[tuple[str, bytes]]]:
+    """Reconstruct the same units as the [source audit](packet_source_core.py#qualify_packet_source_core)."""
+    source = parser.read_source(root / first_slice.EXAMPLE)
+    with parser.cached_build(root) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    checked = first_slice._elaborate_packet(source, parsed)
+    operations: list[Record] = []
+    lowered, _ = first_slice.lower_to_c(source, parsed, checked=checked, observations=operations)
+    core = packet_source_core._extract_core_from_artifacts(source, parsed, checked, lowered, operations)
+    erasure, _, _ = packet_source_core._module_erasure_units(root, core, checked)
+    return core, [
+        *erasure,
+        *((name, (root / "tools/rocq" / name).read_bytes()) for name in packet_source_core.PACKET_PROOF_UNITS),
+        ("PacketAuthoredBinding.v", packet_source_core._render_binding_rocq(core).encode()),
+    ]
+
+
+def _retained_dump(directory: Path, target: Record) -> bytes:
+    path = packet_bundle.subject(directory, "first_slice/first_slice.light.c")
+    with path.open("rb") as stream:
+        dump = read_bounded(stream, _DUMP_LIMIT)
+    if len(dump) > _DUMP_LIMIT or sha256_bytes(dump) != target["clight_sha256"]:
+        raise ValueError("packet Clight dump changed or exceeds its size bound")
+    return dump
+
+
+def _recompile(work: Path, compiler: Path, core: Record, target: Record, dump: bytes) -> None:
+    """Feed only regenerated source to the pinned compiler, including for a transported receipt."""
+    source = work / "first_slice.c"
+    source.write_bytes(bytes.fromhex(cast("str", core["lowered_c_hex"])))
+    result = compiler_diff.compile_c([str(compiler), env.typed_ccomp_flag(), "-dclight"], source, work / "first_slice")
+    if result.stream is None:
+        raise ValueError(f"packet Clight recompilation failed: {result.output}")
+    programs = cast("list[Record]", target["programs"])
+    original = next(program for program in programs if program["name"] == "first_slice")
+    if (result.preprocessed.source_sha256 != original["source_sha256"]
+            or result.preprocessed.sha256 != original["preprocessed_sha256"]
+            or result.stream_sha256 != target["asm_sha256"] or _retained_dump(work, target) != dump):
+        raise ValueError("packet recompilation differs from the retained C, Clight or assembly")
+
+
 def qualify(root: Path, receipt: Path, ccomp: Path) -> Record:
     """Consume a verified development receipt and replay the expression proofs in a separate kernel context."""
     compiler = ccomp.resolve(strict=True)
@@ -271,18 +317,15 @@ def qualify(root: Path, receipt: Path, ccomp: Path) -> Record:
     if any(closure.get(path) != sha for path, sha in cast("dict[str, str]", binding["inputs"]).items()):
         raise ValueError("packet Clight receipt has inputs outside the committed source closure")
     directory = report_path.parent / "artifacts" if portable else Path(cast("str", report["directory"]))
-    dump = packet_bundle.subject(directory, "first_slice/first_slice.light.c").read_bytes()
-    if sha256_bytes(dump) != target["clight_sha256"]:
-        raise ValueError("packet Clight changed after receipt verification")
-    core, checked = packet_source_core.checked_packet_core(root, (root / first_slice.EXAMPLE).read_bytes())
-    joined, proof = _bind_sites(
-        core, cast("Record", report["lowering_provenance"]), cast("list[Record]", target["clight_addition_sites"]), dump,
-    )
-    units, _, _ = packet_source_core.binding_units(root, core, checked)
+    dump = _retained_dump(directory, target)
+    emitted = packet_clight_dump.addition_sites(dump)
+    core, units = _proof_inputs(root)
+    joined, proof = _bind_sites(core, cast("Record", report["lowering_provenance"]), emitted, dump)
     for name, data in units:
         if name in packet_source_core.PACKET_PROOF_UNITS and closure.get(f"tools/rocq/{name}") != sha256_bytes(data):
             raise ValueError(f"packet Clight proof {name} differs from the committed source")
     with tempfile.TemporaryDirectory(dir=first_slice._work_root(root), prefix="clight-") as tmp:
+        _recompile(Path(tmp), compiler, core, target, dump)
         replay = _replay(Path(tmp), compiler.parent, units, proof)
     if (file_sha256(compiler) != _CCOMP or file_sha256(report_path) != digest
             or file_sha256(directory / "first_slice/first_slice.light.c") != target["clight_sha256"]
@@ -292,7 +335,8 @@ def qualify(root: Path, receipt: Path, ccomp: Path) -> Record:
         "schema": 1, "scope": "holdfast-packet-clight-additions", "producer_revision": revision,
         "source_closure_sha256": json_digest(closure),
         "receipt_sha256": digest, "source_package": core["source_package"], "ccomp_sha256": _CCOMP,
-        "clight_sha256": target["clight_sha256"], "sites": joined, "rocq": replay,
+        "clight_sha256": target["clight_sha256"], "assembly_sha256": target["asm_sha256"],
+        "compiler_replayed": True, "sites": joined, "rocq": replay,
         "premises": [
             "The printed expressions represent the corresponding typed Clight nodes and temporary identifiers.",
             "Each typed builtin supplies the represented source operand on the selected path.",
