@@ -1206,6 +1206,18 @@ class _IntrinsicsMixin:
             abs_checked = f"({checked_op} {spec.tag} {abs_args})"
             equality = f"{abs_checked} = holdfast_Result_Ok (holdfast_int {spec.tag}) holdfast_ArithmeticError {abs_raw}"
 
+        expanded = self._expand_word_replay_facts(facts)
+        # A loop guard i < limit certifies i + 1 even when limit is not
+        # an operand. Keep that word and its range in the replay telescope.
+        if operation == "add" and not spec.signed:
+            for fact in expanded:
+                cmp = self._parse_cmp_fact_shape(fact)
+                if cmp is None or cmp[1] != spec or cmp[0] not in {"lt", "gt"}:
+                    continue
+                lower, upper = (cmp[2], cmp[3]) if cmp[0] == "lt" else (cmp[3], cmp[2])
+                if lower in operands and upper.kind == "var":
+                    replay_vars[cast("int", upper.value)] = spec
+
         binders = []
         arguments = []
         steps = []
@@ -1267,7 +1279,7 @@ class _IntrinsicsMixin:
         premises = []
         replay_var_set = set(replay_vars)
         seen_premises: set[tuple[str, _IntSpec, _Term, _Term]] = set()
-        for fact in self._expand_word_replay_facts(facts):
+        for fact in expanded:
             rewritten = rewrite_term(fact)
             comparison = self._parse_cmp_fact_shape(rewritten)
             if comparison is None or not self.free(rewritten) <= replay_var_set:

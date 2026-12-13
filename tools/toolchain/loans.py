@@ -4317,6 +4317,8 @@ class _FunctionLowerer:
         callee = _ast_node(expr["callee"])
         args = _ast_nodes(expr.get("arguments", []))
         arg_loans: list[tuple[str, Mode, Place, bool]] = []
+        outputs: list[dict[str, object]] = []
+        overwritten: set[str] = set()
         transferred_results: list[str] = []
         captured_handles: list[str] = []
 
@@ -4407,6 +4409,9 @@ class _FunctionLowerer:
                 else:
                     amode = "value"
                     aval = arg
+                if aval.get("kind") == "out_variable":
+                    outputs.append(aval)
+                    continue
                 if amode == "value":
                     borrow_info = _extract_borrow_expr(aval)
                     if borrow_info is not None:
@@ -4416,6 +4421,10 @@ class _FunctionLowerer:
                     amode = "shared_mut"
                 if amode in {"in", "ref", "out", "shared_mut"}:
                     loan_mode = self._normalize_borrow_mode(amode)
+                    if amode == "out":
+                        target = self._unwrap_group_expr(aval)
+                        if target is not None and _is_ident(target):
+                            overwritten.update(self._visible_result_paths(_id_text(target["name"])))
                     retained = arg_index == returned_ref_arg
                     if not retained and _is_ident(aval):
                         aname = _id_text(aval["name"])
@@ -4472,6 +4481,20 @@ class _FunctionLowerer:
         for name in transferred_results:
             current = self._use_result(current, name)
 
+        # The fresh names enter scope together. Give each its own initialization
+        # loan only after evaluating all other arguments.
+        for output in outputs:
+            self.current_site = output
+            name = _id_text(output["name"])
+            self._record_index_shadow(name)
+            self.handles.pop(name, None)
+            self._register_owner(name, borrowed=False)
+            place = Place(name)
+            loan_name = self._fresh_loan("arg")
+            current = self._emit_borrow_handle(current, loan_name, name, place, "exclusive", "arg_borrow", scoped=True)
+            arg_loans.append((loan_name, "exclusive", place, True))
+        self.current_site = expr
+
         if reserve_receiver:
             live_args = tuple(dict.fromkeys(name for name, _, _, _ in arg_loans))
             receiver_names = {loan.name for loan in receiver_loans}
@@ -4512,6 +4535,7 @@ class _FunctionLowerer:
             if loan.scoped:
                 current = self._emit(current, Drop(loan.name), "call_receiver_drop")
         self.current_site = expr
+        current = self._result_event(current, "new", overwritten)
         if returned_ref_handle is not None:
             return current, (returned_ref_handle,)
         return current, () if scalar_result else tuple(captured_handles)
@@ -5038,7 +5062,9 @@ class _FunctionLowerer:
             if kind in {"expression", "expression_statement"}:
                 expr = _ast_node(stmt.get("expression") or stmt["value"])
                 current, _ = self._lower_expr(current, expr)
-                return current
+                paths = self.result_bindings.get(id(stmt), set())
+                self.visible_results.update(paths)
+                return self._result_event(current, "new", paths)
 
             if kind == "assert":
                 expr = _ast_node(stmt.get("expression") or stmt["value"])
