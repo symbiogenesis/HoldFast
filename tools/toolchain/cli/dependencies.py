@@ -11,7 +11,8 @@ import subprocess
 import sys
 import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -144,6 +145,19 @@ def _stage(root: Path, section: str, review: Reviewer, *,
     return findings, before != _patch(root)
 
 
+@contextmanager
+def _validation_checkout(root: Path) -> Generator[Path]:
+    """Give source-closure checks a matching HEAD without changing the upgrade diff."""
+    revision = _git(root, "-c", "user.name=HoldFast dependency audit", "-c", "user.email=audit@example.invalid",
+                    "stash", "create").decode().strip()
+    checkout = root.parent / "verify"
+    _git(root, "worktree", "add", "--detach", "--quiet", str(checkout), revision)
+    try:
+        yield checkout
+    finally:
+        _git(root, "worktree", "remove", "--force", str(checkout))
+
+
 def _validate(root: Path, log: Path) -> bool:
     python = Path(sys.executable)
     uv = dependency_python.validation_uv(root)
@@ -160,11 +174,11 @@ def _validate(root: Path, log: Path) -> bool:
     workflows = bool(_git(root, "diff", "--name-only", "-z", "HEAD", "--", ".github"))
     manifest = _git(root, "diff", "--no-ext-diff", "--unified=0", "HEAD", "--", "tools/pyproject.toml")
     workflows |= bool(re.search(rb'^[-+].*"zizmor==', manifest, re.MULTILINE))
-    with log.open("ab") as stream:
+    with _validation_checkout(root) as checkout, log.open("ab") as stream:
         stream.write(b"\n== HoldFast candidate validation\n")
         stream.flush()
         try:
-            result = subprocess.run([str(python), "tools/run.py", "validate"], cwd=root, env=env,
+            result = subprocess.run([str(python), "tools/run.py", "validate"], cwd=checkout, env=env,
                                     stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
                                     timeout=3_000, check=False)
             if result.returncode != 0:
@@ -173,7 +187,7 @@ def _validate(root: Path, log: Path) -> bool:
                 tool = ["wsl", "-u", "root", "-e", "uv"] if sys.platform == "win32" else [str(uv) if uv else "uv"]
                 result = subprocess.run([*tool, "run", "--isolated", "--project", "tools", "--locked", "--only-group",
                                          "workflows", "zizmor", "--offline", "--strict-collection", ".github"],
-                                        cwd=root, env=env, stdin=subprocess.DEVNULL, stdout=stream,
+                                        cwd=checkout, env=env, stdin=subprocess.DEVNULL, stdout=stream,
                                         stderr=subprocess.STDOUT, timeout=300, check=False)
                 if result.returncode:
                     stream.write(b"\nFAIL zizmor: workflow validation did not pass\n")
@@ -235,8 +249,9 @@ def _upgrade(root: Path, reviewers: dict[str, Reviewer]) -> list[Finding]:
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=output, prefix="validate-", suffix=".log", delete=False) as stream:
         log = Path(stream.name)
-    persistent = Path.home() if sys.platform == "linux" and "native" in reviewers else None
-    with tempfile.TemporaryDirectory(prefix="holdfast-dependency-candidate-", dir=persistent) as target:
+    # Keep the validation interpreter outside the system temporary directory for provenance checks.
+    workspace = Path.home() if sys.platform == "linux" and "native" in reviewers else output
+    with tempfile.TemporaryDirectory(prefix="stage-", dir=workspace) as target:
         stage = Path(target).resolve() / "checkout"
         _git(root, "worktree", "add", "--detach", "--quiet", str(stage), baseline)
         try:

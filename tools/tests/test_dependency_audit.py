@@ -2,6 +2,7 @@
 """Dependency audits retain exact coverage and publish only validated upgrades."""
 
 import tempfile
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
@@ -144,7 +145,16 @@ def _upgrade_transaction() -> None:
             return [Finding("bad", "package", "1", "2", "applied", "test")]
 
         def validate(stage: Path, _log: Path) -> bool:
-            return (stage / "bad").read_text(encoding="utf-8").strip() == "1"
+            before = dependencies._patch(stage)
+            with dependencies._validation_checkout(stage) as checkout:
+                ensure(not dependencies._git(checkout, "status", "--porcelain"),
+                       "dependency validation did not receive a clean snapshot")
+                for name in ("good", "bad"):
+                    ensure((checkout / name).read_bytes() == (stage / name).read_bytes(),
+                           "dependency validation checked a different pin")
+                passed = (checkout / "bad").read_text(encoding="utf-8").strip() == "1"
+            ensure(dependencies._patch(stage) == before, "validation consumed the staged upgrade")
+            return passed
 
         with patch.object(dependencies, "_validate", side_effect=validate):
             findings = dependencies._upgrade(root, {"good": good, "bad": bad})
@@ -195,6 +205,7 @@ def _native_candidate_uses_replayed_switches() -> None:
         opam_workspace.mkdir()
         log = workspace / "validation.log"
         with (patch.object(dependencies, "_git", side_effect=[b"tools/opam/menhir.lock\0", b"", b""]),
+              patch.object(dependencies, "_validation_checkout", return_value=nullcontext(stage)),
               patch.object(dependencies.dependency_python, "validation_uv", return_value=None),
               patch.object(dependencies.subprocess, "run") as run):
             run.return_value.returncode = 0
@@ -205,6 +216,7 @@ def _native_candidate_uses_replayed_switches() -> None:
                "ordinary validation lost the replayed switches or proof cache")
 
         with (patch.object(dependencies, "_git", return_value=b""),
+              patch.object(dependencies, "_validation_checkout", return_value=nullcontext(stage)),
               patch.object(dependencies.dependency_python, "validation_uv", return_value=None),
               patch.object(dependencies.subprocess, "run") as run):
             run.return_value.returncode = 0
