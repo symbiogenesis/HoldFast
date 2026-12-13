@@ -326,6 +326,20 @@ def indexed_record_export(identity: str, source_sha256: str, declaration: Node) 
     return RecordExport(identity, source_sha256, declaration)
 
 
+def _grade_parameter_domain(
+    protocol: _SurfaceSyntaxDecoder, parameter: Node, custom_domains: Mapping[str, CustomDomainSpec],
+) -> GradeDomain | CustomDomainSpec:
+    domain = cast("Node | None", parameter["type"])
+    if domain is None or domain["kind"] != "type" or domain["arguments"]:
+        raise protocol.error("unsupported", "grade parameters require a named grade domain", parameter)
+    name = _name(domain["name"])
+    if name in GradeDomain:
+        return GradeDomain(name)
+    if name in custom_domains:
+        return custom_domains[name]
+    raise protocol.error("unsupported", f"unknown grade domain '{name}'", domain)
+
+
 def _valid_box_record(declaration: Node, domain: GradeDomain) -> bool:
     generics = cast("list[Node]", declaration["generics"])
     parameters = cast("list[Node]", declaration["parameters"])
@@ -353,7 +367,7 @@ def _valid_box_record(declaration: Node, domain: GradeDomain) -> bool:
                     and _name(arg0_val["name"]) == qname):
                 grade_ok = True
     return (
-        grade_domain["kind"] == "type" and _name(grade_domain["name"]) == domain.value
+        grade_domain["kind"] == "type" and not grade_domain["arguments"] and _name(grade_domain["name"]) == domain.value
         and field_type is not None and field_type["kind"] == "type"
         and _name(field_type["name"]) == _name(first_generic["name"])
         and grade_ok
@@ -492,6 +506,12 @@ class _CoreLowerer:
             role=role,
         )
         return actual_uid
+
+    def _check_grade_parameter(self, parameter: Node) -> None:
+        domain = _grade_parameter_domain(self.protocol, parameter, self.custom_domains)
+        if domain != self.domain:
+            expected = self.domain.name if isinstance(self.domain, CustomDomainSpec) else self.domain.value
+            raise self.protocol.error("unsupported", f"grade parameter requires the {expected} grade domain", parameter)
 
     def _parse_gexpr(self, node: Node, gvars: Mapping[str, int]) -> GExpr:
         kind = node["kind"]
@@ -636,6 +656,7 @@ class _CoreLowerer:
         for gnode in generics:
             gname = _name(gnode["name"])
             if gnode["mode"] == "grade":
+                self._check_grade_parameter(gnode)
                 rec_gvars[gname] = len(rec_gvars)
                 rec_generics.append(("grade", gname, None))
             elif gnode["mode"] == "type":
@@ -885,9 +906,9 @@ class _CoreLowerer:
                     base = cast("Node", callee["value"])
                     box_name = self._callee_path(base)
                     if field == "Value" and box_name is not None and self._is_box_name(box_name, base):
-                        targs = cast("list[Node]", callee["arguments"])
-                        q_g = self._parse_gexpr(_type_arg(targs[1]), gvars)
-                        arg_val = cast("Node", cast("list[Node]", target["arguments"])[0]["value"])
+                        inner_t, q_g, arg_val = self._box_constructor(target, callee, env, gvars)
+                        if not isinstance(inner_t, IRNat):
+                            raise self.protocol.error("grade", "Box index projection requires a Nat payload", target)
                         return IRIdxProm(q_g, self._lower_idx(arg_val, env, gvars))
                 elif ((path := self._callee_path(callee)) is not None
                       and (spec := self._resolve_record_spec(path, callee)) is not None):
@@ -1395,6 +1416,22 @@ class _CoreLowerer:
                 raise self.protocol.error("unsupported", "labeled constructor arguments are not supported in graded checking", argument)
         return [cast("Node", argument["value"]) for argument in arguments]
 
+    def _box_constructor(
+        self,
+        call: Node,
+        callee: Node,
+        env: Mapping[str, tuple[int, str, IRTy]],
+        gvars: Mapping[str, int],
+    ) -> tuple[IRTy, GExpr, Node]:
+        targs = cast("list[Node]", callee["arguments"])
+        if len(targs) != 2:
+            raise self.protocol.error("grade", "Box requires payload type and grade", callee)
+        args = self._positional_constructor_values(cast("list[Node]", call["arguments"]))
+        if len(args) != 1:
+            raise self.protocol.error("grade", "Box requires one payload argument", call)
+        inner = self._lower_type(_type_arg(targs[0]), env, gvars)
+        return inner, self._parse_gexpr(_type_arg(targs[1]), gvars), args[0]
+
     def _record_constructor_values(self, spec: _RecordSpec, arguments: list[Node], site: Node) -> list[Node]:
         if len(arguments) != len(spec.fields):
             raise self.protocol.error("grade", f"record '{spec.name}' expects {len(spec.fields)} arguments", site)
@@ -1434,11 +1471,8 @@ class _CoreLowerer:
             base = cast("Node", callee["value"])
             bname = self._callee_path(base)
             if bname is not None and self._is_box_name(bname, base):
-                args = self._positional_constructor_values(arguments)
-                targs = cast("list[Node]", callee["arguments"])
-                q_g = self._parse_gexpr(_type_arg(targs[1]), gvars)
-                inner_t = self._lower_type(_type_arg(targs[0]), env, gvars)
-                return IRPromote(q_g, self._lower_expr(args[0], env, gvars, expected_ty=inner_t)), None
+                inner_t, q_g, payload = self._box_constructor(node, callee, env, gvars)
+                return IRPromote(q_g, self._lower_expr(payload, env, gvars, expected_ty=inner_t)), None
             if bname is not None and (spec := self._resolve_record_spec(bname, base)) is not None:
                 targs = cast("list[Node]", callee["arguments"])
                 args = self._record_constructor_values(spec, arguments, node)
@@ -1913,6 +1947,7 @@ class _CoreLowerer:
             gname = _name(gp["name"])
             gmode = cast("str", gp["mode"])
             if gmode == "grade":
+                self._check_grade_parameter(gp)
                 gvars[gname] = next_gv
                 next_gv += 1
                 self.annotations.add(id(gp))

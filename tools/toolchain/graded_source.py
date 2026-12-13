@@ -35,6 +35,7 @@ from toolchain.graded_lowerer import (
     RecordResolver,
     _CoreLowerer,
     _Definition,
+    _grade_parameter_domain,
     _local_box,
     _Parameter,
     _stable_capture_graph,
@@ -180,7 +181,10 @@ class ModuleReplay:
             # Lift Box-only restriction: allow `<grade q : D>` and graded fields/constructors.
             ann_ids: set[int] = set()
             for node in syntax_nodes(declaration):
-                if (node["kind"] == "generic_parameter" and node["mode"] == "grade") or node.get("grade") is not None:
+                if node["kind"] == "generic_parameter" and node["mode"] == "grade":
+                    _grade_parameter_domain(protocol, node, self.custom_domains)
+                    ann_ids.add(id(node))
+                elif node.get("grade") is not None:
                     ann_ids.add(id(node))
             has_field_grade = declaration["kind"] == "record" and any(
                 field.get("grade") is not None for field in cast("list[Node]", declaration["parameters"])
@@ -242,11 +246,7 @@ class ModuleReplay:
         domain: GradeDomain | CustomDomainSpec | None = None
         callable_input = False
         for gg in grade_generics:
-            dtype = cast("Node", gg["type"])
-            dname = _name(dtype["name"])
-            gg_dom: GradeDomain | CustomDomainSpec = (
-                GradeDomain(dname) if dname in GradeDomain else self.custom_domains[dname]
-            )
+            gg_dom = _grade_parameter_domain(protocol, gg, self.custom_domains)
             if domain is None:
                 domain = gg_dom
             elif gg_dom != domain:

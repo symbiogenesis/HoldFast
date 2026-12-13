@@ -99,8 +99,57 @@ public definition Nat Result() => {expr};
                 ensure(status == 1 and not output and "graded record operations require" in error, error)
 
 
+def _grade_parameter_domains() -> None:
+    generic = """module Grades;
+definition Nat Read<grade q : NatBound>(Nat n @ q) => 0;
+"""
+    record = """module Grades;
+record Packed<grade q : NatBound>(Nat Value @ q);
+definition Nat Read(Packed<2> item @ NatBound(1)) => item.Value;
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-grade-parameters-") as temporary:
+        path = Path(temporary) / "Grades.hf"
+        for source in (generic, record):
+            path.write_text(source, encoding="utf-8")
+            for status, output, error in (_source_command(path, "Read", "--domain", "NatBound"), _elaborate_command(path)):
+                ensure(status == 0 and output, error)
+            _refuse(path, source.replace("q : NatBound", "q : Unknown"), "unknown grade domain 'Unknown'", "NatBound")
+            path.write_text(source.replace("q : NatBound", "q : NatExact"), encoding="utf-8")
+            status, output, error = _source_command(path, "Read", "--domain", "NatBound")
+            ensure(status == 1 and not output and "requires the NatBound grade domain" in error, error)
+            if source == record:
+                status, output, error = _elaborate_command(path)
+                ensure(status == 1 and not output and "requires the NatBound grade domain" in error, error)
+
+
+def _box_arity() -> None:
+    header = """module Arity;
+record Box<T, grade q : NatExact>(T Value @ q);
+"""
+    value = "definition Nat Read(Nat n @ NatExact(1)) => Box<Nat, 1>(n).Value;"
+    index = """definition Vec<Nat, (Box<Nat, 1>(n).Value)> Read(
+    Nat n @ NatExact(0), Vec<Nat, (Box<Nat, 1>(n).Value)> data @ NatExact(1)) => data;
+"""
+    with tempfile.TemporaryDirectory(prefix="holdfast-graded-box-arity-") as temporary:
+        path = Path(temporary) / "Arity.hf"
+        for body in (value, index):
+            path.write_text(header + body, encoding="utf-8")
+            for status, output, error in (_source_command(path, "Read"), _elaborate_command(path)):
+                ensure(status == 0 and output, error)
+            for call, reason in (
+                ("Box<Nat>(n)", "payload type and grade"),
+                ("Box<Nat, 1, 1>(n)", "payload type and grade"),
+                ("Box<Nat, 1>()", "one payload argument"),
+                ("Box<Nat, 1>(n, n)", "one payload argument"),
+            ):
+                _refuse(path, header + body.replace("Box<Nat, 1>(n)", call), reason)
+        _refuse(path, header + index.replace("Box<Nat, 1>", "Box<bool, 1>"), "requires a Nat payload")
+
+
 def cases() -> list[Case]:
     return [
         Case("record projections check field allowances and the full receiver", _record_projection, lane="toolchain"),
         Case("locked clients preserve graded record interfaces", _locked_record_projection, lane="toolchain"),
+        Case("grade parameters retain their declared domain", _grade_parameter_domains, lane="toolchain"),
+        Case("Box construction has fixed arity in computations and indices", _box_arity, lane="toolchain"),
     ]
