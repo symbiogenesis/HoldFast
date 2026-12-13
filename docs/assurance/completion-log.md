@@ -3842,6 +3842,21 @@ is the default qualification profile, with no broader `--full` verdict.
 
 #### Q25at · Qualify checked synchronous frontend correspondence
 
+The [Q39 replay](../../tools/README.md#packet-clight-additions) matches 32
+builtin producers across the read helper, checksum and validator to the
+compiler's ordered value declarations. The five Rocq theorems check the
+16 expression operands against those identifiers, names and types. Replacing
+the packet sum's identifier with the destination sum's identifier fails in
+the kernel even though both hold unsigned words. The assumption inventories
+remain five per theorem and fifteen across the recursive check.
+The [site checker](../../tools/toolchain/packet_clight_sites.py) matches 774
+operations to labeled instructions and their registers. Both compilations
+produce the same Clight dump. Removing the checked labels recovers the
+retained assembly byte for byte. These observations rely on Q39's declaration
+order and leave unprinted annotations and builtin semantics open.
+[Operand controls](../../tools/tests/test_holdfast_packet_clight.py) ·
+[Instruction controls](../../tools/tests/test_holdfast_packet_clight_sites.py)
+
 The [Clight replay](../../tools/toolchain/packet_clight.py) checks
 `checksum_addition` and `length_additions` against the generated source
 binding and CompCert's expression evaluation rule. The six word equations

@@ -20,9 +20,11 @@ connects the retained operations to the re-elaborated validator's result
 and destination on every exit. Given initialized, represented spans in the
 [arena model](tools/rocq/packet_resources.v), Rocq connects the destination
 and returned view to their backing bytes and checks when the caller may
-write again. A separate [Clight proof](tools/README.md#packet-clight-additions)
-checks length widening, three additions, five comparisons and the selected
-checksum byte under explicit assumptions about temporaries and memory.
+write again. The [Clight replay](tools/README.md#packet-clight-additions)
+uses the FreeHold compiler's temporary identifiers to check length widening,
+three additions, five comparisons and the selected checksum byte. The proofs
+assume the declared operands have the expected values and the packet bytes
+match memory.
 General frontend correspondence, builtin execution and the remaining
 Clight operations are open.
 Three properties still need proof on the deployed executable.

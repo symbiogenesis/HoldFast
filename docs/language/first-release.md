@@ -950,9 +950,14 @@ packet in a 36-bit arena, the proof requires a byte sequence covering the
 declared length. It identifies the element at the selected index and proves
 that a CompCert byte load at the calculated address returns that value if
 the block represents the sequence. The separate
-compiler context has external assumptions. The proof still needs the map
-from printed expressions to internal Clight nodes, the memory representation
-and execution of the typed builtins, calls and control flow.
+compiler context has external assumptions. The replay pairs each printed
+register with its identifier in the compiler's ordered value declarations.
+Rocq checks the name, identifier and declared type of each operand before
+using the identifier in the temporary environment. This relies on the Q39
+printer and typed record describing the same program in declaration order.
+The record omits some expression annotations and the numeric span structure
+tag. Full node correspondence, memory representation and execution of the
+typed builtins, calls and control flow remain open.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with

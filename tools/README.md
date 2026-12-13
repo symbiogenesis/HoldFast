@@ -117,7 +117,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser proof-harness [--qualify \| --serve-mcp] [--no-rocq]` | guest | Run the [Q25fp](../docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) agentic Rocq proof-engineering harness, `pyrocq`/`rocq-mcp` interactive stepping, premise search, proof golfing, and stdio MCP server |
 | `python tools/run.py holdfast-parser smt-trial [--qualify \| --replay FILE] [--smt-bin-dir DIR] [--no-rocq]` | guest | Run the [Q25fe](../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) Apache-2.0 reflective SMT certificate checker trial (`SmtReflect`) plus WSL `cvc5`/`Carcara`/`Ethos`/`Z3` qualification, or replay a retained bundle |
 | `python tools/run.py holdfast-parser check-packet-source-core [--no-rocq]` | guest | Check the [packet validator and helper bodies](#freehold-packet-pilot-replay) against their projected operations and report the Rocq replay status. |
-| `python tools/run.py holdfast-parser check-packet-clight RECEIPT --ccomp FILE` | guest | Prove the [packet sums, guards and checksum read offset](#packet-clight-additions) using the contained compiler's Clight semantics |
+| `python tools/run.py holdfast-parser check-packet-clight RECEIPT --ccomp FILE` | guest | Check the [typed packet operands, sums, guards and checksum read offset](#packet-clight-additions) using the contained compiler's Clight semantics |
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
 | `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
 | `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena and model-check the device-grant lifecycle. [Driver and target qualification](../PLAN.md#q25bs) |
@@ -477,6 +477,24 @@ checksum read or one of the two ordered length comparisons. Its
 checksum site also records the read call's pointer arguments and the
 byte displacement in `holdfast_span_read`.
 
+The [site checker](toolchain/packet_clight_sites.py) compiles the same
+preprocessed bytes again with the Q39 typed record enabled. The two Clight
+dumps must match byte for byte. Each recorded operation must have exactly one
+symbolic site with the same signature, effects and operation. The instruction
+following its label must use the recorded registers. Removing just those
+labels must recover the original assembly digest. The `typed_record` result
+includes the operation and instruction counts and the hashes of both records.
+The source record includes the compiler path in its argument vector, so
+moving the compiler can change both record hashes.
+
+The [declaration reader](toolchain/packet_clight_dump.py#typed_temporaries)
+checks the read helper, checksum function and validator. It pairs parameters
+and registers with the typed function's ordered values and checks the
+fresh results against the builtin operations in reverse declaration order.
+`typed_temporaries` gives the identifier, printed type, scalar kind, function
+and operation for each producer in the checked fragments. Rocq looks up the
+16 expression operands by identifier and checks their printed names and types.
+
 For kernel replay, pass the local receipt or an exported packet bundle and
 the FreeHold Q39 `qual-v2-1` executable in its compiler source tree. Run
 from the clean committed checkout that produced the receipt.
@@ -501,18 +519,21 @@ and the corresponding C and Clight spans.
 | `checksum_guards` | Under the successful length guard, the loop bound and payload test jointly select exactly the indices below the payload length. |
 | `checksum_read` | Clight evaluates the three read arguments and the signed byte displacement. With the [represented span](rocq/packet_span_layout.v) in a 36-bit arena, the offset selects the source byte under a pointwise CompCert memory premise. |
 
-The kernel must reject a changed packet offset, reversed limit comparison
-and doubled read stride separately. The [dump controls](tests/test_holdfast_packet_clight_dump.py)
+The kernel must separately reject a changed packet offset, reversed limit
+comparison, doubled read stride and substitution of the destination sum's
+temporary identifier in the packet sum. The [dump controls](tests/test_holdfast_packet_clight_dump.py)
 also check the cursor field, pointer arguments and read helper's return.
 
 Each theorem uses five external assumptions. They cover the compiler's
 pointer-width parameter, classical logic, functional extensionality and
 two real-number library decision principles. The recursive kernel check
 allows exactly fifteen named assumptions across the imported context.
-The source-only audit remains separate. Printed names still need a map
-to Clight identifiers and the typed builtins must deliver the represented
-operands. The caller must establish the byte projection. Executing the
-builtins, branches and function calls remains open.
+The source-only audit remains separate. The proof relies on the compiler's
+declaration order and the agreement of unprinted type annotations and the
+span structure tag with the reconstructed nodes. The caller must establish
+the byte projection. Further proofs must show that the builtins deliver
+the represented operands and that the branches and calls execute as
+specified. The instruction comparison leaves machine effects open.
 [Proof boundary](../docs/language/first-release.md#qualification-and-receipt-binding) ·
 [External compiler terms](../THIRD-PARTY.md#freehold-clight-proof-replay)
 
