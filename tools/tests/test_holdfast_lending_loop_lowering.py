@@ -88,11 +88,11 @@ def _qualify_end_to_end_case() -> None:
         "C11 output differed between -O0 and -O2",
     )
 
-    if lending_loop_lowering.VERIFIEDOS_CCOMP_DEFAULT.is_file():
+    if lending_loop_lowering.FREEHOLD_CCOMP_DEFAULT.is_file():
         compcert_sail = cast("dict[str, object]", exec_rep["compcert_sail"])
         ensure(
             compcert_sail.get("available") is True and compcert_sail.get("exit_code") == 0,
-            f"expected VerifiedOS ccomp compile success, got {compcert_sail!r}",
+            f"expected FreeHold ccomp compile success, got {compcert_sail!r}",
         )
 
 

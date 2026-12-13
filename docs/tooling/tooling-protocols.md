@@ -31,7 +31,7 @@ The compiler is the server's sole source of syntax, resolution, types, elaborati
 and source maps. Reuse `core-diagnostics` judgments. HoldFast-server qualification is
 separate from the Rocq editor and R-05-018a workflow.
 [Contextual diagnostics](../language/core-design.md#typed-holes-and-invalidation) ·
-[R-05-018a](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-018a)
+[R-05-018a](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-018a)
 
 Versioned semantic snapshots serve analysis, refactoring and generation. Link
 generated definitions to the request, generator, instantiation and source inputs.
@@ -45,23 +45,23 @@ supported scope and completion in standard metadata or a hash-bound manifest.
 The HoldFast wrapper checks freshness and completion against the requested
 inputs before handing the export to an independent consumer for format interpretation.
 
-Host development uses stdio with separate logs. Resident VerifiedOS services
+Host development uses stdio with separate logs. Resident FreeHold services
 use delegated compartment transport and supervision. Scope document and debug
 access to delegated workspaces and targets. URIs, settings and protocol
 capabilities confer no file, process, network or hardware authority. Fix protocol
 and features at composition, advertise that profile and refuse incompatible offers.
-[VerifiedOS transport](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/userspace-porting.md#zed-the-reference-editor) ·
-[R-12-043a](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-12-043a)
+[FreeHold transport](https://github.com/symbiogenesis/FreeHold/blob/main/docs/implementation/userspace-porting.md#zed-the-reference-editor) ·
+[R-12-043a](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-12-043a)
 
 Host development tools provide untrusted diagnostics. Before admitting a resident
 attacker-facing endpoint or interchange reader, inventory exact framing, encoding,
 schema profile and descriptor identities. Admission requires verified copy-once
 Narcissus parsing, its lowering and independent descriptor review. Bounded JSON
 libraries and successful transcripts supply no such evidence.
-[Wire-format inventory](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/assurance/wire-format-inventory.md) ·
-[R-05-042](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-042) ·
-[R-05-043](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-043) ·
-[R-05-046](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-046)
+[Wire-format inventory](https://github.com/symbiogenesis/FreeHold/blob/main/docs/assurance/wire-format-inventory.md) ·
+[R-05-042](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-042) ·
+[R-05-043](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-043) ·
+[R-05-046](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-046)
 
 The priced host slices leave resident profiles and parser selection open.
 [Tooling plan](../../PLAN.md#tooling-and-metaprogramming) · [Scope](../../PLAN.md#planning-basis-and-scope)
@@ -120,7 +120,7 @@ Keep diagnostics and hover available to standard clients. A richer proof view
 can use a versioned, capability-advertised extension with a schema, source and
 dependency identities, statuses and cancellation. Recovery, holes and cached
 goals are presentation only. Report a completed batch verdict with its exact
-artifact and environment evidence. [Batch acceptance](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-018a)
+artifact and environment evidence. [Batch acceptance](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-018a)
 
 ## Compiler inspection API
 
@@ -699,10 +699,10 @@ reported unavailable, never reconstructed as live authority from an integer.
 Mutation, arbitrary command execution, reverse execution, data breakpoints and
 hot reload remain unadvertised unless separately contracted and qualified.
 
-VerifiedOS's [debug lifecycle](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-15-078) excludes production Debug
+FreeHold's [debug lifecycle](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-15-078) excludes production Debug
 Module access. Development/RMA entry retains
-[authenticated authorization and crypto-erase](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-15-079).
-The [trigger-module exclusion](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-15-079a) applies in every lifecycle
+[authenticated authorization and crypto-erase](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-15-079).
+The [trigger-module exclusion](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-15-079a) applies in every lifecycle
 state: no hardware breakpoints or watchpoints may be assumed. Use simulator
 breakpoints or bounded external single-step/PC comparison on an authorized target,
 reporting the latter's cost and limits. Never patch executable memory or add a
@@ -790,10 +790,10 @@ Validate addresses against the final image, including dead elimination and
 instruction encoding, rather than an intermediate object alone.
 
 Keep ELF/DWARF readers in producer/debug compartments under
-[R-13-010](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-13-010). Symbols, debug and unwind metadata stay outside
+[R-13-010](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-13-010). Symbols, debug and unwind metadata stay outside
 execution SRAM under R-13-010c. The package contract governs whether they live
 in host sidecars or the authenticated store.
-[VerifiedOS requirements register](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/requirements-register.md#131-the-admitted-artifact) No loader,
+[FreeHold requirements register](https://github.com/symbiogenesis/FreeHold/blob/main/docs/requirements-register.md#131-the-admitted-artifact) No loader,
 install-path parser, admission certificate or capability authority is introduced
 by a debug sidecar.
 

@@ -338,7 +338,7 @@ def build_case_assembly(case_name: str, *, export_guard: bool = True) -> str:
 
 
 def raw_stub_assembly(*, export_raw_entry: bool = False) -> str:
-    """Self-contained purecap FramingShort raw entry for when VerifiedOS ccomp is absent."""
+    """Self-contained purecap FramingShort raw entry for when FreeHold ccomp is absent."""
     lines = [".text"]
     if export_raw_entry:
         lines.append(f".globl {packet_protected.RAW}")
@@ -1007,8 +1007,8 @@ def audit_packet_entry(
         },
         "open_blockers": {
             "deployed_installation": "Protected-entry service and toolchain are not installed on a deployed target",
-            "Q35*": "VerifiedOS kernel and capability obligations remain external and open",
-            "Q39": "VerifiedOS integration obligations remain external and open",
+            "Q35*": "FreeHold kernel and capability obligations remain external and open",
+            "Q39": "FreeHold integration obligations remain external and open",
             "Q25am": "Machine-logic operational adequacy on qualified canonical Sail remains open",
             "Q25an": "Concrete CHERI-RISC-V byte, frame, initialization, and scoped-resource laws over canonical Sail remain open",
             "Q25ao": "Compilation preservation remains open",
@@ -1021,7 +1021,7 @@ def audit_packet_entry(
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for the Q25ap/Q25aq protected-entry audit."""
     parser = argparse.ArgumentParser(description="Audit protected packet entry exclusion, guards, and scalar profile.")
-    parser.add_argument("--ccomp", type=Path, default=None, help="Path to VerifiedOS typed CompCert executable")
+    parser.add_argument("--ccomp", type=Path, default=None, help="Path to FreeHold typed CompCert executable")
     parser.add_argument("--simulator", type=Path, default=None, help="Path to sail_riscv_sim executable")
     parser.add_argument("--profile", type=Path, default=None, help="Path to verifiedos.json configuration")
     parser.add_argument("--no-rocq", action="store_true", help="Skip Rocq/rocqchk replay")

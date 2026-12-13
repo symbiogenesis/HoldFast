@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Serialized VerifiedOS 498127d6 copy-service core in HoldFast.
+// Serialized FreeHold 498127d6 copy-service core in HoldFast.
 // Contract owners: [Q25bb](../PLAN.md#q25bb) and [Frozen client header](../tools/tests/fixtures/q25bb-copy-client.h).
 module Examples.CopyService;
 

@@ -66,17 +66,17 @@ COPY_SERVICE_THEOREMS: Final[tuple[str, ...]] = (
 )
 
 PENDING_EXTERNAL_PRODUCERS: Final[dict[str, str]] = {
-    "Q35*": "VerifiedOS qualified Sail emitter, production support, bindings, and kernel-closed replay",
+    "Q35*": "FreeHold qualified Sail emitter, production support, bindings, and kernel-closed replay",
     "Q39": (
-        "VerifiedOS Q39-i qualified the locked purecap compiler builds and consumer replays. "
+        "FreeHold Q39-i qualified the locked purecap compiler builds and consumer replays. "
         "Q39-ii still requires passing Host CI and cold Guest CI for the settled compiler and consumers."
     ),
     "Q43": (
-        "VerifiedOS Q43-i qualified unchanged complete-tier compiler reuse locally. "
+        "FreeHold Q43-i qualified unchanged complete-tier compiler reuse locally. "
         "Q43-ii still requires passing Host CI and cold Guest CI for the settled reuse inputs."
     ),
     "M7.1": (
-        "VerifiedOS M7.1d-i qualified the standalone copy-service product. The trial still requires the "
+        "FreeHold M7.1d-i qualified the standalone copy-service product. The trial still requires the "
         "authenticated installed image and capability wiring (M7.1a-ii / M7.1d-ii), qualified per-case cycles, "
         "installed per-class storage peaks, and independent exact-image admission (M7.1c and Q2c)."
     ),
@@ -1007,7 +1007,7 @@ def run_adapter_footprint_control(
                 )
                 if comp_res.exit_code != 0:
                     raise RuntimeError(
-                        f"VerifiedOS ccomp footprint compilation failed: {comp_res.output}"
+                        f"FreeHold ccomp footprint compilation failed: {comp_res.output}"
                     )
                 compcert_report: dict[str, object] = {
                     "available": True,
@@ -1020,7 +1020,7 @@ def run_adapter_footprint_control(
             else:
                 compcert_report = {
                     "available": False,
-                    "reason": "VerifiedOS ccomp executable not available",
+                    "reason": "FreeHold ccomp executable not available",
                 }
         else:
             compcert_report = {"available": False, "reason": "skipped on fault-injection control"}
@@ -1069,7 +1069,7 @@ def run_frozen_c_client(
                     resolved_ccomp, ccomp_sha, c_path, tmp_dir / "ccomp",
                 )
                 if comp_res.exit_code != 0:
-                    raise RuntimeError(f"VerifiedOS ccomp compilation failed: {comp_res.output}")
+                    raise RuntimeError(f"FreeHold ccomp compilation failed: {comp_res.output}")
                 fp_path = tmp_dir / "q25bb-adapter-footprint.c"
                 fp_path.write_text(_ADAPTER_FOOTPRINT_C, encoding="utf-8", newline="")
                 fp_comp_res = _compile_bound_ccomp(
@@ -1077,7 +1077,7 @@ def run_frozen_c_client(
                 )
                 if fp_comp_res.exit_code != 0:
                     raise RuntimeError(
-                        f"VerifiedOS ccomp footprint compilation failed: {fp_comp_res.output}"
+                        f"FreeHold ccomp footprint compilation failed: {fp_comp_res.output}"
                     )
                 compcert_report: dict[str, object] = {
                     "available": True,
@@ -1093,7 +1093,7 @@ def run_frozen_c_client(
             else:
                 compcert_report = {
                     "available": False,
-                    "reason": "VerifiedOS ccomp executable not available",
+                    "reason": "FreeHold ccomp executable not available",
                 }
         else:
             compcert_report = {"available": False, "reason": "skipped on fault-injection control"}
@@ -1940,7 +1940,7 @@ def qualify_copy_service(
 
 def main(argv: list[str] | None = None) -> int:
     argp = argparse.ArgumentParser(description="Run Q25bb independent copy-service trial")
-    argp.add_argument("--ccomp", type=Path, default=None, help="Optional path to VerifiedOS ccomp executable")
+    argp.add_argument("--ccomp", type=Path, default=None, help="Optional path to FreeHold ccomp executable")
     argp.add_argument("--skip-rocq", action="store_true", help="Skip Rocq compilation/rocqchk replay")
     parsed_args = argp.parse_args(argv)
     root = Path(__file__).resolve().parents[2]

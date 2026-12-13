@@ -78,12 +78,12 @@ CONFORMANCE_FIXTURES: Final[tuple[str, ...]] = (
     "tools/toolchain/packet_example.c",
 )
 
-EXTERNAL_VERIFIEDOS_BLOCKERS: Final[dict[str, str]] = {
+EXTERNAL_FREEHOLD_BLOCKERS: Final[dict[str, str]] = {
     **sync_lowering.PENDING_EXTERNAL_PRODUCERS,
     "Q25ap": "contextual preservation and protected foreign entry linkage on target hardware",
-    "Q35*": "VerifiedOS target ISA/capability admission and binary verification obligations",
-    "Q39": "VerifiedOS exact-image TAL and admission sign-off",
-    "M7.1": "VerifiedOS held-out staging client S target realization",
+    "Q35*": "FreeHold target ISA/capability admission and binary verification obligations",
+    "Q39": "FreeHold exact-image TAL and admission sign-off",
+    "M7.1": "FreeHold held-out staging client S target realization",
 }
 
 GUARANTEE_ENDPOINTS: Final[dict[str, dict[str, object]]] = {
@@ -108,9 +108,9 @@ GUARANTEE_ENDPOINTS: Final[dict[str, dict[str, object]]] = {
         "admitted_locally": False,
         "claim": (
             "Deployed CHERI-RISC-V exact-image admission, TAL certificate, "
-            "and external VerifiedOS Q35*/Q39/M7.1/Q25am-Q25aq target acceptance"
+            "and external FreeHold Q35*/Q39/M7.1/Q25am-Q25aq target acceptance"
         ),
-        "blocking_external_items": sorted(EXTERNAL_VERIFIEDOS_BLOCKERS),
+        "blocking_external_items": sorted(EXTERNAL_FREEHOLD_BLOCKERS),
     },
 }
 
@@ -497,7 +497,7 @@ def build_release_closure(
         "format": CLOSURE_FORMAT,
         "schema": CLOSURE_SCHEMA,
         "exact_image_admitted": PENDING_ENDPOINT,
-        "pending_external_blockers": dict(sorted(EXTERNAL_VERIFIEDOS_BLOCKERS.items())),
+        "pending_external_blockers": dict(sorted(EXTERNAL_FREEHOLD_BLOCKERS.items())),
         "guarantee_endpoints": GUARANTEE_ENDPOINTS,
         "notices": list(REQUIRED_NOTICES),
         "categories": categories,
@@ -535,7 +535,7 @@ def _check_claim_boundary(manifest: Mapping[str, object]) -> dict[str, str]:
     if exact_flag != PENDING_ENDPOINT:
         raise ValueError(
             f"refusing over-claimed release closure: exact_image_admitted={exact_flag!r}, "
-            f"expected {PENDING_ENDPOINT!r} while external VerifiedOS blockers remain open"
+            f"expected {PENDING_ENDPOINT!r} while external FreeHold blockers remain open"
         )
 
     raw_blockers = manifest.get("pending_external_blockers")
@@ -546,10 +546,10 @@ def _check_claim_boundary(manifest: Mapping[str, object]) -> dict[str, str]:
         if not isinstance(key, str) or not isinstance(val, str) or not val:
             raise ValueError(f"invalid pending_external_blockers entry: {key!r}: {val!r}")
         blockers[key] = val
-    missing_blockers = set(EXTERNAL_VERIFIEDOS_BLOCKERS) - set(blockers)
+    missing_blockers = set(EXTERNAL_FREEHOLD_BLOCKERS) - set(blockers)
     if missing_blockers:
         raise ValueError(
-            f"release closure omitted open external VerifiedOS blockers: {sorted(missing_blockers)}"
+            f"release closure omitted open external FreeHold blockers: {sorted(missing_blockers)}"
         )
 
     endpoints = _as_object(manifest.get("guarantee_endpoints"), "guarantee_endpoints")
@@ -891,7 +891,7 @@ def qualify_release_closure(
         "artifact_count": built_a["artifact_count"],
         "replay_rocq": replay_rocq,
         "exact_image_admitted": PENDING_ENDPOINT,
-        "pending_external_blockers": dict(sorted(EXTERNAL_VERIFIEDOS_BLOCKERS.items())),
+        "pending_external_blockers": dict(sorted(EXTERNAL_FREEHOLD_BLOCKERS.items())),
         "guarantee_endpoints": GUARANTEE_ENDPOINTS,
         "walkthrough": manifest_a["walkthrough"],
         "package_claims": verified_a["package_claims"],

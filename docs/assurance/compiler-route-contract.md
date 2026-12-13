@@ -1,7 +1,7 @@
 # Compiler route comparison
 
 The first systems release lowers through CHERI-C/Clight and CHERI-CompCert.
-VerifiedOS selected a direct HoldFast backend for later resident distribution.
+FreeHold selected a direct HoldFast backend for later resident distribution.
 Comparing the two routes requires proofs over the same canonical machine,
 including adversarial linked contexts, and admission of each exact image.
 [Release boundary](../language/first-release.md#release-boundary) ·
@@ -33,7 +33,7 @@ comparison.
 
 ## Baseline identity and evidence
 
-Bind each producer's revision, dependency closure, build recipe, theorem subjects/assumptions, and binary digest at entry. Check concrete CHERI/Sail coverage using the [VerifiedOS foundation map](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/hardware/cheri-foundation-map.md) and [the compiler plan](https://github.com/symbiogenesis/VerifiedOS/blob/main/PLAN.md#m1-toolchain-spine-incl-the-cheri-compcert-prerequisite). [Workflow baselines](workflow-contract.md#clients-and-baseline-evidence)
+Bind each producer's revision, dependency closure, build recipe, theorem subjects/assumptions, and binary digest at entry. Check concrete CHERI/Sail coverage using the [FreeHold foundation map](https://github.com/symbiogenesis/FreeHold/blob/main/docs/hardware/cheri-foundation-map.md) and [the compiler plan](https://github.com/symbiogenesis/FreeHold/blob/main/PLAN.md#m1-toolchain-spine-incl-the-cheri-compcert-prerequisite). [Workflow baselines](workflow-contract.md#clients-and-baseline-evidence)
 
 ## Equivalent artifact endpoint
 
@@ -79,7 +79,7 @@ Bind each claim's law, exact image and entry point, target/ABI, callers and obse
 [evidence](workflow-contract.md#review-and-evidence-endpoints). Record the TCB, kernel, machine/hardware/runtime/FFI premises, checked transforms,
 untrusted tools and premise-to-claim paths for [changed assumptions](workflow-contract.md#reviewing-a-public-contract-change).
 
-The local `verifiedos-handoff` readiness manifest hashes the checkout bytes for
+The local `freehold-handoff` readiness manifest hashes the checkout bytes for
 every tracked file named by the recorded HoldFast revision. This includes
 parser and proof-tool support, locked dependencies and replay inputs. Creation
 and offline verification require those bytes to match the Git blobs at that
@@ -204,10 +204,10 @@ from the checked packet lowering and requires its SHA-256 to match the report
 and retained C bytes. It checks the ordered preprocessing and assembly
 commands against the selected compiler and their retained process logs.
 The attachment also binds the three retained assembly, ELF
-and trace subjects to the same validator revision and tool identities. VerifiedOS
+and trace subjects to the same validator revision and tool identities. FreeHold
 can replay the traces independently using the bound report digest and producer
 revision. The manifest reports the packet's deployed claims as pending.
-[VerifiedOS pilot replay](../../tools/README.md#verifiedos-packet-pilot-replay)
+[FreeHold pilot replay](../../tools/README.md#freehold-packet-pilot-replay)
 
 The protected-entry development report lists the ELF digest, linked entry and
 return path, and observed outcome for each bounded case. It states the machine,
@@ -249,7 +249,7 @@ indirect calls to the [handwritten baseline](workflow-contract.md#cost-of-the-ve
 
 **Direct arm.** Prove transport to explicit-memory capability IR at the same boundary, compose bounded emission rules, and verify/validate optimization/allocation before the same Sail/admission endpoint. Explicit blocks are default; SSA requires proved conversion, phi/parallel moves, and capability-preserving allocation (charged here; no general frontend, LLVM path, or optimization framework is commissioned).
 
-The closed producer grammar binds encodings/primitives solely via the selected [profile](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/hardware/isa-profile.md) and R-05-023b Sail clauses: input constructor, emitted term, entry/exit representations, consumed/restored frame, word-arithmetic premises, effects/observations, termination/cost duties, and Sail-simulation Rocq constant (missing constants block the rule).
+The closed producer grammar binds encodings/primitives solely via the selected [profile](https://github.com/symbiogenesis/FreeHold/blob/main/docs/hardware/isa-profile.md) and R-05-023b Sail clauses: input constructor, emitted term, entry/exit representations, consumed/restored frame, word-arithmetic premises, effects/observations, termination/cost duties, and Sail-simulation Rocq constant (missing constants block the rule).
 
 | Rule family | Permitted form | Required proof obligations and refusing neighbor |
 | --- | --- | --- |
@@ -342,7 +342,7 @@ the joint total.
 | Obligation | Clight route ownership and credit | Direct route ownership and credit |
 | --- | --- | --- |
 | Exact source and interpreted core | Shared source/interpretation owners | Same shared owners and missing prerequisites |
-| Primitive, representation and restoration laws | [Foundation map](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/hardware/cheri-foundation-map.md#foundation-ownership-ledger) `machine-logic`, `byte-instance`, `scoped-resources` owners; credit checked subject laws | Reuse matching subjects; bounded replacement lemmas must state exact replaced obligation + checked substitute (machine + arbitrary-context parts remain) |
+| Primitive, representation and restoration laws | [Foundation map](https://github.com/symbiogenesis/FreeHold/blob/main/docs/hardware/cheri-foundation-map.md#foundation-ownership-ledger) `machine-logic`, `byte-instance`, `scoped-resources` owners; credit checked subject laws | Reuse matching subjects; bounded replacement lemmas must state exact replaced obligation + checked substitute (machine + arbitrary-context parts remain) |
 | Decoder realization and source-to-imperative/Clight transport | Q2b owns P + `source-transport` decision; M7.1 owns S (excess scope needs owner extension pre-entry) | Same P/S behavior/baselines; direct graph-to-IR + representation transport needs compiler owner's separate estimate (`unpriced`); reuse source interpretation |
 | Capability carrier, permissions, ABI, narrowing and functional backend | Incumbent M1.2 children (canonical cells + acceptance credit) | Reuse only compatibly qualified subjects; direct selection/alloc/emission/composition unpriced |
 | Optimization and required target completeness | M1.3/M1.3a + R-18-014 owners with capability/leakage duties | Reuse same owners or price compatible port (no separate speed-only checker/stream) |
@@ -368,7 +368,7 @@ Track owner, inputs, check, consumer, and separated `establishment`/`remaining_p
 
 ## Alternative route approval
 
-[R-05-043](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-043) mandates Clight for synthesized decoders; alternative intermediates require checked evidence for descriptor transport, fixed-dest init, copy-once, failures, bounded representation, source-to-Sail refinement, automated construction, and bounded runtime:
+[R-05-043](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-043) mandates Clight for synthesized decoders; alternative intermediates require checked evidence for descriptor transport, fixed-dest init, copy-once, failures, bounded representation, source-to-Sail refinement, automated construction, and bounded runtime:
 
 | Existing duty | Evidence or decision owed before any substitution |
 | --- | --- |
@@ -386,7 +386,7 @@ A reviewer inspects and replays both pinned routes. Inaccessible dependencies bl
 Read file and transitive licenses before incorporation and after changes. Check inspection/replay, commercial use, compiler redistribution, preambles
 and helpers. Removal requires absence from the implementation and proof closure. Reused passes keep their terms. Commercial rebuilding must account
 for dual-licensed Clight files, TCB and Rust duties, Vélus and the oracle environment.
-[CompCert/SECOMP](https://github.com/symbiogenesis/VerifiedOS/blob/main/THIRD-PARTY.md#compcert-and-secomp) · [Tool
+[CompCert/SECOMP](https://github.com/symbiogenesis/FreeHold/blob/main/THIRD-PARTY.md#compcert-and-secomp) · [Tool
 inventory](../../THIRD-PARTY.md#development-tools-contained-by-use)
 
 ## Readiness decision

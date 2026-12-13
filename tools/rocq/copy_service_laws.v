@@ -3,7 +3,7 @@
 From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List NArith.NArith Lia.
 Import ListNotations.
 
-(* Serialized VerifiedOS 498127d6 copy-service laws for Q25bb.
+(* Serialized FreeHold 498127d6 copy-service laws for Q25bb.
    Contract owners:
    - [Q25bb](../../PLAN.md#q25bb)
    - [Frozen client header](../../tools/tests/fixtures/q25bb-copy-client.h) *)

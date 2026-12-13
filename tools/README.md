@@ -98,7 +98,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-extension-clients [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25bg](../PLAN.md#q25bg) handler embedding, [Q25bi](../PLAN.md#q25bi) scalar-counter `MUT-CLIENT`, and [Q25bl](../PLAN.md#q25bl) cell protocols locally |
 | `python tools/run.py holdfast-parser qualify-release-closure [--output DIR \| --verify DIR] [--no-rocq]` | guest | Qualify the [offline release closure](#offline-release-closure) or verify a retained bundle and cold-replay its locked package claims |
 | `python tools/run.py holdfast-parser rehearse-maintenance [--no-rocq]` | guest | Rehearse [Q25bd](../PLAN.md#q25bd) supported-release upgrade, semantic cache invalidation, Rocq advisory triage, package diff, and rollback |
-| `python tools/run.py holdfast-parser verifiedos-handoff [--output FILE] [--verify FILE] [--packet-receipt FILE] [--protected-entry-report FILE] [--ccomp FILE] [--simulator FILE] [--profile FILE] [--live] [--no-rocq]` | guest | Build or verify a [VerifiedOS readiness handoff](#verifiedos-packet-pilot-replay) with the tracked source closure, local producer statuses, external blockers and optional packet evidence |
+| `python tools/run.py holdfast-parser freehold-handoff [--output FILE] [--verify FILE] [--packet-receipt FILE] [--protected-entry-report FILE] [--ccomp FILE] [--simulator FILE] [--profile FILE] [--live] [--no-rocq]` | guest | Build or verify a [FreeHold readiness handoff](#freehold-packet-pilot-replay) with the tracked source closure, local producer statuses, external blockers and optional packet evidence |
 | `python tools/run.py holdfast-parser emit-dwarf --control CONTROL --output DIR` | guest | Emit and verify an exact-image DWARF v4 debug sidecar and bound manifest for a packet control ([DWARF contract](../docs/tooling/tooling-protocols.md#dwarf-native-debug-information)) |
 | `python tools/run.py holdfast-parser verify-dwarf SIDECAR MANIFEST EXECUTABLE` | guest | Verify an exact-image DWARF v4 sidecar, build-id, `SHF_ALLOC == 0`, and optional `readelf` output against an ELF |
 | `python tools/run.py holdfast-parser dap` | guest | Serve read-only Debug Adapter Protocol over `simulator_debug` and exact-image DWARF sidecars ([DAP contract](../docs/tooling/tooling-protocols.md#debug-adapter-protocol)) |
@@ -113,7 +113,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-arithmetic SOURCE` | guest | Replay [partial word-operation equations](../docs/tooling/elaboration-prototype.md) and audit their kernel assumptions |
 | `python tools/run.py holdfast-parser proof-harness [--qualify \| --serve-mcp] [--no-rocq]` | guest | Run the [Q25fp](../docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) agentic Rocq proof-engineering harness, `pyrocq`/`rocq-mcp` interactive stepping, premise search, proof golfing, and stdio MCP server |
 | `python tools/run.py holdfast-parser smt-trial [--qualify \| --replay FILE] [--smt-bin-dir DIR] [--no-rocq]` | guest | Run the [Q25fe](../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) Apache-2.0 reflective SMT certificate checker trial (`SmtReflect`) plus WSL `cvc5`/`Carcara`/`Ethos`/`Z3` qualification, or replay a retained bundle |
-| `python tools/run.py holdfast-parser check-packet-source-core [--no-rocq]` | guest | Check the [packet validator and helper bodies](#verifiedos-packet-pilot-replay) against their projected operations and report the Rocq replay status. |
+| `python tools/run.py holdfast-parser check-packet-source-core [--no-rocq]` | guest | Check the [packet validator and helper bodies](#freehold-packet-pilot-replay) against their projected operations and report the Rocq replay status. |
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
 | `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
 | `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena and model-check the device-grant lifecycle. [Driver and target qualification](../PLAN.md#q25bs) |
@@ -258,12 +258,14 @@ Verify those bundles with `--no-rocq`.
 [Claim inventory contract](../docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) ·
 [Release acceptance](../PLAN.md#q25bc)
 
-### VerifiedOS packet pilot replay
+<a id="verifiedos-packet-pilot-replay"></a>
+
+### FreeHold packet pilot replay
 
 Use the pinned HoldFast checkout in Linux or WSL with the [native toolchain](#native-tooling)
-and the [contained VerifiedOS compiler](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/contracts/contained-compiler-reuse.md).
+and the [contained FreeHold compiler](https://github.com/symbiogenesis/FreeHold/blob/main/docs/implementation/contracts/contained-compiler-reuse.md).
 Set `VOS_BUILD_DIR` to the matching Sail build directory and `VOS_MODEL` to
-the VerifiedOS model source. Run the replay from the committed HoldFast
+the FreeHold model source. Run the replay from the committed HoldFast
 checkout. Use absolute guest paths and an existing directory for the report.
 
 ```sh
@@ -333,10 +335,10 @@ build directory for this checkout. Keep its associated output directory and
 tools available for verification.
 
 ```sh
-python3 tools/run.py holdfast-parser verifiedos-handoff --live \
+python3 tools/run.py holdfast-parser freehold-handoff --live \
     --packet-receipt /path/to/holdfast-first-slice/qualification.json \
-    --output /path/to/verifiedos-handoff.json
-python3 tools/run.py holdfast-parser verifiedos-handoff --verify /path/to/verifiedos-handoff.json
+    --output /path/to/freehold-handoff.json
+python3 tools/run.py holdfast-parser freehold-handoff --verify /path/to/freehold-handoff.json
 ```
 
 The compiler-backed receipt supplies the CompCert, simulator and profile
@@ -356,9 +358,9 @@ python3 tools/run.py holdfast-parser first-slice-bindings /path/to/holdfast-firs
     --export-bundle /path/to/portable-packet
 python3 tools/run.py holdfast-parser first-slice-bindings /path/to/portable-packet \
     --ccomp /path/to/ccomp
-python3 tools/run.py holdfast-parser verifiedos-handoff --verify /path/to/verifiedos-handoff.json \
+python3 tools/run.py holdfast-parser freehold-handoff --verify /path/to/freehold-handoff.json \
     --export-bundle /path/to/portable-handoff
-python3 tools/run.py holdfast-parser verifiedos-handoff --verify /path/to/portable-handoff \
+python3 tools/run.py holdfast-parser freehold-handoff --verify /path/to/portable-handoff \
     --ccomp /path/to/ccomp
 ```
 
@@ -418,11 +420,11 @@ Set `protected_report` to the original `report.json` path. Creation and
 verification check the report against the committed validator, target tools
 and retained replay files. The packet receipt binding regenerates the protected
 entry C component from the same checked elaboration. The report and retained
-component must both match its digest. For the independent VerifiedOS replay,
+component must both match its digest. For the independent FreeHold replay,
 use the verified `protected_entry.report_sha256` for `report_sha256` and
 `git_revision` for `holdfast_revision`.
-[VerifiedOS Python environment](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/README.md#python-environment) ·
-[VerifiedOS reader](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/vos/holdfast_q25ba.py)
+[FreeHold Python environment](https://github.com/symbiogenesis/FreeHold/blob/main/tools/README.md#python-environment) ·
+[FreeHold reader](https://github.com/symbiogenesis/FreeHold/blob/main/tools/vos/holdfast_q25ba.py)
 
 Keep the protected component's preprocessing and assembly logs when moving
 the report. The bundle exporter copies both. Verification checks the ordered
@@ -439,12 +441,12 @@ prints the recovered scope as `protected_entry_scope` with
 `packet-protected-entry`.
 
 ```sh
-python3 tools/run.py holdfast-parser verifiedos-handoff --live \
+python3 tools/run.py holdfast-parser freehold-handoff --live \
     --packet-receipt /path/to/holdfast-first-slice/qualification.json \
     --protected-entry-report "$protected_report" \
-    --output /path/to/verifiedos-handoff.json
-python3 tools/run.py holdfast-parser verifiedos-handoff --verify /path/to/verifiedos-handoff.json
-/path/to/venv-linux/bin/python /path/to/VerifiedOS/tools/vos/holdfast_q25ba.py \
+    --output /path/to/freehold-handoff.json
+python3 tools/run.py holdfast-parser freehold-handoff --verify /path/to/freehold-handoff.json
+/path/to/venv-linux/bin/python /path/to/FreeHold/tools/vos/holdfast_q25ba.py \
     --protected-entry "$protected_report" --report-sha256 "$report_sha256" \
     --producer-revision "$holdfast_revision"
 ```
@@ -465,12 +467,12 @@ Q39-ii and Q43-ii hosted verdicts, M7.1 installed baseline and envelopes, and
 M7.1c and Q2c admission requirements.
 [Source](../examples/copy_service.hf) · [Qualifier](toolchain/copy_service_trial.py)
 
-To replay the frozen VerifiedOS baseline in Linux or WSL, supply the local
-VerifiedOS Git directory and prepared C header and use a native C compiler on PATH.
-[Frozen preparation recipe](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/README.md#standalone-source-preparation)
+To replay the frozen FreeHold baseline in Linux or WSL, supply the local
+FreeHold Git directory and prepared C header and use a native C compiler on PATH.
+[Frozen preparation recipe](https://github.com/symbiogenesis/FreeHold/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/README.md#standalone-source-preparation)
 
 ```console
-python3 tools/run.py holdfast-copy-trial --verifiedos-git-dir /path/to/VerifiedOS/.git --prepared-header /path/to/prepared/include/copy_service_config.h
+python3 tools/run.py holdfast-copy-trial --freehold-git-dir /path/to/FreeHold/.git --prepared-header /path/to/prepared/include/copy_service_config.h
 ```
 
 The checker reads pinned source and verifies the header digest. It syntax-checks
@@ -611,12 +613,12 @@ python3 tools/run.py holdfast-parser support --archive menhir.tar
 ```
 
 Full validation also needs Node.js, `readelf` from `binutils`, and the
-VerifiedOS `sail_riscv_sim` executable with its `config/verifiedos.json` profile.
-Provision the simulator with the VerifiedOS model build. HoldFast resolves it
+FreeHold `sail_riscv_sim` executable with its `config/verifiedos.json` profile.
+Provision the simulator with the FreeHold model build. HoldFast resolves it
 under `VOS_BUILD_DIR` or the guest build directory for the current worktree.
 Set `VOS_BUILD_DIR` to use an existing build from another checkout. If the profile
 is kept in the model source, set `VOS_MODEL` to that source directory.
-[VerifiedOS model build](https://github.com/symbiogenesis/VerifiedOS/blob/main/model/README.md#building-the-model-from-source)
+[FreeHold model build](https://github.com/symbiogenesis/FreeHold/blob/main/model/README.md#building-the-model-from-source)
 
 ## Dependency and version policy
 

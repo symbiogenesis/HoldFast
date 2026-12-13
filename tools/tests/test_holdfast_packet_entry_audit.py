@@ -315,7 +315,7 @@ def _end_to_end_audit_with_rocq_and_sail_case() -> None:
 
 
 def _ccomp_backed_audit_case() -> None:
-    ccomp = first_slice.default_verifiedos_ccomp()
+    ccomp = first_slice.default_freehold_ccomp()
     if ccomp is None:
         return
     report = packet_entry_audit.audit_packet_entry(ROOT, ccomp_path=ccomp, replay_rocq=False)

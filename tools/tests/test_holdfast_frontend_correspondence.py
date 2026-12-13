@@ -21,7 +21,7 @@ from toolchain.elaborate_types import CheckedElaboration
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
-CCOMP_PATH: Final = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
+CCOMP_PATH: Final = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 
 def _rocq_proofs_case() -> None:
@@ -124,7 +124,7 @@ def _qualify_end_to_end_case() -> None:
             compcert = cast("dict[str, object]", exec_rep["compcert_sail"])
             ensure(
                 compcert.get("available") is True and compcert.get("exit_code") == 0,
-                f"VerifiedOS ccomp failed for {pair['name']}: {compcert!r}",
+                f"FreeHold ccomp failed for {pair['name']}: {compcert!r}",
             )
 
     pw_fix = cast("dict[str, object]", report["partial_word_fixture"])

@@ -15,7 +15,7 @@ never resumed. Multi-shot and shallow handlers require a separate client and
 measured benefit over bounded control flow.
 
 Async computations can own dormant state, run sequentially or spawn structured
-children. On VerifiedOS, lower them to a finite reaction graph with explicit
+children. On FreeHold, lower them to a finite reaction graph with explicit
 cleanup and poll sites. The lowering proves the exit, cooperative execution
 and scheduling requirements in R-05-100, R-07-037a and R-11-006. Each operation
 uses its declared authority and graph transitions.
@@ -73,7 +73,7 @@ A handler capability is a shared duplicable loan authorizing `perform` only (cap
 - Track retained capabilities transitively: use requires every capture in scope (including closures read through cells), and operation argument/reply types cannot carry body-bound capabilities (matching Effekt's [capture discipline](https://effekt-lang.org/tour/captures)).
 - Operation arguments may lend the clause part of the body's frames (resolved against `k`'s invocation frame), ending before `resume`, clone, rehandle, or `dispose` (neither `Dup`, rehandle, nor reply retains it).
 
-Effect-polymorphic handlers cannot intercept operations performed through capability parameters—blocking accidental handling, preserving parametricity, enforcing [object-capability R-04-003](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-04-003), and permitting $O(1)$ slot lookup independent of nesting. Simulation is still required against Affect/Hazel's first-matching-handler semantics; named/lexical precedents cover different theorems:
+Effect-polymorphic handlers cannot intercept operations performed through capability parameters—blocking accidental handling, preserving parametricity, enforcing [object-capability R-04-003](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-04-003), and permitting $O(1)$ slot lookup independent of nesting. Simulation is still required against Affect/Hazel's first-matching-handler semantics; named/lexical precedents cover different theorems:
 
 | Source | Checked result |
 | --- | --- |
@@ -128,7 +128,7 @@ Scopes/continuations own frames; dropping a handle does not detach scope members
 
 One-shot capture transfers existing frame ownership once under `Suspend` without clone templates or shallow holes. For the deferred cloning/rehandling candidate only: delimiter-to-running frames form a capture segment whose internal refs (including nested handler capabilities and deep delimiters) are delimiter-relative from entry; `Dup` copies the template into a fresh clone frame without rewriting, resolving slot+incarnation through that frame's capability (shallow delimiters use the rehandler hole; specialization fixes nesting bounds and base capabilities; absolute refs may target only external storage under its permission, failing `Capture`/`Suspend`/`Dup` if pointing inside). Stack-address systems require heavier machinery: Lexa aborts multi-shot resumptions containing handlers and allows one uncopied segment ([Virtualizing Continuations](https://cs.uwaterloo.ca/~yizhou/papers/multilexa-pldi2026.pdf)), while [the strategy](../assurance/verification-strategy.md#general-handlers-with-resource-safe-resumptions) notes Effekt's active-copy global and Virtualizing Continuations' software MMU.
 
-Task PC states refine R-08-046's frame-pool lifecycle, while [IDL profile](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/idl-profile.md#43-the-ring-schema-and-its-lifecycle) and [RingContract.v](https://github.com/symbiogenesis/VerifiedOS/blob/main/proofs/RingContract.v) own request-slot states and terminal statuses (task completion, ring reclamation, and reader release remain distinct).
+Task PC states refine R-08-046's frame-pool lifecycle, while [IDL profile](https://github.com/symbiogenesis/FreeHold/blob/main/docs/languages/idl-profile.md#43-the-ring-schema-and-its-lifecycle) and [RingContract.v](https://github.com/symbiogenesis/FreeHold/blob/main/proofs/RingContract.v) own request-slot states and terminal statuses (task completion, ring reclamation, and reader release remain distinct).
 
 | Source event | Frame and scope transition |
 | --- | --- |
@@ -228,7 +228,7 @@ The final checkpoint arbitrates cancellation before a bounded no-capture/no-susp
 | [Trio](https://trio.readthedocs.io/en/stable/reference-core.html) | Child inherits nursery cancellation and raises `Cancelled` at first checkpoint. |
 | [Swift SE-0504](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0504-task-cancellation-shields.md) | Outside shields, `addTask` creates an immediately cancelled child (`addTaskUnlessCancelled` starts none); shields start uncancelled. |
 
-Unlike Kotlin's [`NonCancellable`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-non-cancellable/), HoldFast gives marked registrations `cancelled` without body effects and runs cleanup sequentially ([R-05-065](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-065) favors sequential cleanup whose `B_cleanup` fits the terminal bound; declared service requests may still overlap waits before await).
+Unlike Kotlin's [`NonCancellable`](https://kotlinlang.org/api/kotlinx.coroutines/kotlinx-coroutines-core/kotlinx.coroutines/-non-cancellable/), HoldFast gives marked registrations `cancelled` without body effects and runs cleanup sequentially ([R-05-065](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-065) favors sequential cleanup whose `B_cleanup` fits the terminal bound; declared service requests may still overlap waits before await).
 
 | Exit | Resource and control duty |
 | --- | --- |
@@ -247,7 +247,7 @@ R-12-100 completion retains no DMA capability; reclamation also requires all R-1
 
 Retained for the deferred multi-shot search extension (not needed by first async service or one-shot handlers, which still need work/frame/disposal bounds via the common derivation). Public higher-order handler contracts state `Work` and `Frames` bounds via ghost params and `requires`/`ensures` (e.g., `SearchBudget` in [`BestScore`](../assurance/verification-strategy.md#handlers-with-accountable-continuations)), binding callback model, captures, clauses, and resumption across all reply histories/nested choices/exits (invalidated by callback/handler edits). `Search.ExpansionFits(body.Model, budget)` denotes checked compositional evidence, not an assumed Boolean or renamed postcondition; failed inference leaves an open goal.
 
-`Work` counts callback/handler steps, resumptions, cloning, and disposal (adding sequentially, taking worst case across alternatives; `d` binary choices can reach `2^d` leaves despite local `resumes(0..2)`). `PeakFrames` counts max simultaneous live source frames/continuations/envs (not total resumptions). Source summaries confer no pool capacity: lowering connects to layouts/slots/metadata ([R-08-045](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-08-045), [R-08-047](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-08-047), [R-05-102](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-102), [R-08-017](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-08-017); source step ≠ target cycle). `HA-resume-dispose`, `HA-suspend-scope`, and `HA-lowering-erasure` test nested choice, sequential frame reuse, and simultaneous clones, rejecting single-branch-max summaries, omitted callback/disposal work, stale summaries, and live-frame counts used as byte/time evidence.
+`Work` counts callback/handler steps, resumptions, cloning, and disposal (adding sequentially, taking worst case across alternatives; `d` binary choices can reach `2^d` leaves despite local `resumes(0..2)`). `PeakFrames` counts max simultaneous live source frames/continuations/envs (not total resumptions). Source summaries confer no pool capacity: lowering connects to layouts/slots/metadata ([R-08-045](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-08-045), [R-08-047](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-08-047), [R-05-102](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-102), [R-08-017](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-08-017); source step ≠ target cycle). `HA-resume-dispose`, `HA-suspend-scope`, and `HA-lowering-erasure` test nested choice, sequential frame reuse, and simultaneous clones, rejecting single-branch-max summaries, omitted callback/disposal work, stale summaries, and live-frame counts used as byte/time evidence.
 
 ## Bounds and progress premises
 
@@ -281,8 +281,8 @@ subgraph summary, under the enclosing task's mask budget.
 Progress requires admitted worst-case execution time, activation cadence, live
 generations, bounded quiescence and bounded delivery. An unbounded or unavailable
 peer needs a bounded failure or teardown path for a hard progress claim. Bind
-witness units to the actual service timing contract. [Ring timing model](https://github.com/symbiogenesis/VerifiedOS/blob/main/proofs/RingContract.v) ·
-[Copy service model](https://github.com/symbiogenesis/VerifiedOS/blob/main/proofs/CopyRingService.v)
+witness units to the actual service timing contract. [Ring timing model](https://github.com/symbiogenesis/FreeHold/blob/main/proofs/RingContract.v) ·
+[Copy service model](https://github.com/symbiogenesis/FreeHold/blob/main/proofs/CopyRingService.v)
 
 <a id="qualification"></a>
 

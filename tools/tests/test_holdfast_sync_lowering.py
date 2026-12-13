@@ -770,7 +770,7 @@ int main(void) {
     )
     ensure(exec_report["stdout"] == expected, f"first_slice parity mismatch:\n{exec_report['stdout']!r}")
     compcert_sail = exec_report["compcert_sail"]
-    if first_slice.default_verifiedos_ccomp() is not None:
+    if first_slice.default_freehold_ccomp() is not None:
         ensure(
             isinstance(compcert_sail, dict)
             and compcert_sail["available"] is True

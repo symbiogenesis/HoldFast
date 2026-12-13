@@ -532,7 +532,7 @@ public lemma AddZero(Nat n)
 Executable failure uses an explicit `Result` or `union` case. Operations prove
 freedom from unexpected traps under their entry conditions. The target classifies
 environmental faults.
-[R-05-100](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-100) ·
+[R-05-100](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-100) ·
 [Loans and control flow](core-design.md#loans-and-control-flow)
 Checked arithmetic returns `Result<T, ArithmeticError>`. Widening with
 `T.From(x)` returns `T` directly. `T.TryFrom(x)` checks the range and returns

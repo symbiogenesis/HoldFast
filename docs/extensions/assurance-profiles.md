@@ -16,8 +16,8 @@ the declared release boundary.
 
 The locked mathematical package checker reports evidence for the source
 closure. Binary admission requires separate artifact evidence under the
-platform's assurance tiers and certification rules. [Assurance tiers](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-13-011) ·
-[Certification](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-13-014)
+platform's assurance tiers and certification rules. [Assurance tiers](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-13-011) ·
+[Certification](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-13-014)
 
 ## Four concerns that one strictness setting conflates
 
@@ -25,7 +25,7 @@ platform's assurance tiers and certification rules. [Assurance tiers](https://gi
 | --- | --- | --- |
 | Authoring experience | Which concepts does the developer manipulate? | Application, systems and optional proof interfaces within [one language](../assurance/verification-strategy.md#feature-decisions) |
 | Assurance policy | Which properties must this build establish? | The preset's explicit obligation set below |
-| Execution profile | Which operations and resource behavior are permitted? | A target profile and its [required guarantee theorems](../assurance/verification-strategy.md#required-guarantees-not-feature-flags); VerifiedOS's bounded profile is the first instance. A preset cannot introduce excluded GC, threads, exceptions or dynamic allocation. A hosted target is a separate deliverable. |
+| Execution profile | Which operations and resource behavior are permitted? | A target profile and its [required guarantee theorems](../assurance/verification-strategy.md#required-guarantees-not-feature-flags); FreeHold's bounded profile is the first instance. A preset cannot introduce excluded GC, threads, exceptions or dynamic allocation. A hosted target is a separate deliverable. |
 | Evidence endpoint | Which representation does the claim concern? | [Source-verified, artifact-connected or production-qualified](../assurance/verification-strategy.md#expected-developer-experience), with explicit assumptions |
 
 A build reports properties, scope, assumptions and endpoint. Source-level Complete supplies no machine-code theorem; a safety-certified executable need not prove every aspect of application intent.
@@ -72,7 +72,7 @@ required endpoint. Helpers may be covered by enclosing proofs or automatic
 analysis. A service can run indefinitely and still prove progress for each
 admitted request. Name timing, termination, deadlock freedom, safety and
 information flow separately. Record approved foundational and environmental
-assumptions. [Assumption policy](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-164)
+assumptions. [Assumption policy](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-164)
 
 ### Default obligations
 
@@ -123,7 +123,7 @@ evidence; `Unestablished` is never an accepted contract status.
 | Conditional | Result depends on a declared external assumption | Consumers carrying that assumption into their own reports |
 | Unestablished | No accepted evidence; scratch or unfinished build only | No accepted exported contract or use as a proof premise, safe-elimination justification or optimization fact |
 
-Tests and measurements establish no universal theorem. A solver timeout is no counterexample; unchecked unsatisfiability is no accepted proof. Checked success promises neither universal parsing nor inexhaustible allocation: invalid input and [bounded-pool exhaustion](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-08-046) remain explicit outcomes.
+Tests and measurements establish no universal theorem. A solver timeout is no counterexample; unchecked unsatisfiability is no accepted proof. Checked success promises neither universal parsing nor inexhaustible allocation: invalid input and [bounded-pool exhaustion](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-08-046) remain explicit outcomes.
 
 An ordinary sorter may export an array without sortedness. An opaque sorted-array invariant requires a verified algorithm, verified validation or approved assumption; disabling verification cannot manufacture that stronger value through a safe interface. Mutable abstractions must also control invalidating writes. Validation of one snapshot licenses no later write or alias, under the [snapshot rules](interior-mutability.md#snapshots-and-dependent-indices). Verus's ignored code, external specifications and assumed contracts provide a trust-accounting precedent in [the survey](../assurance/verification-strategy.md#what-the-rust-verifiers-contribute).
 
@@ -193,7 +193,7 @@ Unresolved editor/scratch annotations cannot influence accepted typing or compil
 
 ## What complete coverage must mean
 
-Complete requires property-by-boundary coverage, following the platform's [coverage matrix](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/assurance/coverage-matrix.md), rather than an annotation percentage. Each cell cites discharge evidence; an empty discharge fails. [Coverage changes](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/assurance/coverage-matrix.md#4-how-to-read-a-cell-and-how-to-change-one) start from requirements.
+Complete requires property-by-boundary coverage, following the platform's [coverage matrix](https://github.com/symbiogenesis/FreeHold/blob/main/docs/assurance/coverage-matrix.md), rather than an annotation percentage. Each cell cites discharge evidence; an empty discharge fails. [Coverage changes](https://github.com/symbiogenesis/FreeHold/blob/main/docs/assurance/coverage-matrix.md#4-how-to-read-a-cell-and-how-to-change-one) start from requirements.
 
 | Dimension | Example requirement | Easily missed obligation |
 | --- | --- | --- |
@@ -204,7 +204,7 @@ Complete requires property-by-boundary coverage, following the platform's [cover
 | Security | Policy confines authority and information | Functional equivalence and memory safety imply neither guarantee |
 | Executable correspondence | Source properties hold of shipped image | Connect lowering, optimization, linkage and runtime |
 
-The closure includes reachable implementations, generic instantiations, dynamic selections, dependencies, generated code and relevant runtime components. Exclusions require explicit environmental/boundary models; plugins or foreign implementations must satisfy them or trigger requalification. Requirement IDs map to formal statements and evidence. Review checks inconsistent preconditions, unreachable success and vacuity; its judgment remains a [recorded residual](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#17-residual-risks-the-honest-ceiling). Witnesses and negatives do not prove requirement completeness, and a specification generated from code proves no intent.
+The closure includes reachable implementations, generic instantiations, dynamic selections, dependencies, generated code and relevant runtime components. Exclusions require explicit environmental/boundary models; plugins or foreign implementations must satisfy them or trigger requalification. Requirement IDs map to formal statements and evidence. Review checks inconsistent preconditions, unreachable success and vacuity; its judgment remains a [recorded residual](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#17-residual-risks-the-honest-ceiling). Witnesses and negatives do not prove requirement completeness, and a specification generated from code proves no intent.
 
 ## Meanings no preset may reinterpret
 
@@ -212,10 +212,10 @@ The closure includes reachable implementations, generic instantiations, dynamic 
 | --- | --- | --- |
 | Use count, memory permission, information-flow label, cost | [Graded foundation](graded-foundation.md#dimensions-and-lawful-domains) | Cost/security grants ownership; idempotent use means single use |
 | Transitive continuation captures | [Handler rules](handlers-async.md#handler-lookup-capture-and-return) | Storage duplicates an exclusive loan/token or permits dropping cleanup/erasure duties |
-| Cancellation request, terminal result, safe reuse | [Cancellation](handlers-async.md#cancellation-commit-and-all-exits), [typed protocol](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-12-097) | `cancelled` frees backing before device/participant access ends |
+| Cancellation request, terminal result, safe reuse | [Cancellation](handlers-async.md#cancellation-commit-and-all-exits), [typed protocol](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-12-097) | `cancelled` frees backing before device/participant access ends |
 | Historical snapshot, current contents | [Mutability](interior-mutability.md#snapshots-and-dependent-indices) | An observed refinement survives arbitrary interference |
 | Ghost data, runtime witnesses | [Erasure](graded-foundation.md#inference-specialization-and-admission) | Erase execution-needed indices or make bounds checks/dynamic indexing free |
-| Pool capacity | [Bounded pools](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-08-046) | Treat exhaustion as impossible |
+| Pool capacity | [Bounded pools](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-08-046) | Treat exhaustion as impossible |
 
 Mutable dependencies require stable snapshots or invariant protocols under every preset. Continuations, frames, queues and cleanup still fit the resource/scheduling model; hiding proofs behind an API hides no obligation.
 
@@ -236,7 +236,7 @@ A syntax- and CHERI-independent planner consumes ordinary instances and returns 
 | Optimality/approximation | Objective relation to the specified feasible set | A conservative graph's optimum may differ from the program's |
 | Preservation | Lowering/deployment preserve lifetime, representation and resources | Packing removes no retained authority, nonborrowable reservations or workload-bound duty |
 
-The [research agenda](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/background/static-memory-research.md) owns capacity questions, certificate checking, constraint encoding, source relation and deployment connections. These integrations need not wait for the complete language.
+The [research agenda](https://github.com/symbiogenesis/FreeHold/blob/main/docs/background/static-memory-research.md) owns capacity questions, certificate checking, constraint encoding, source relation and deployment connections. These integrations need not wait for the complete language.
 
 ## Erasure, compilation and the release record
 
@@ -265,8 +265,8 @@ project_added_axioms = "reject"
 approved_environment = "spec/environment-assumptions"
 
 [execution]
-profile = "verifiedos-bounded"
-profile_definition = "profiles/verifiedos-bounded"
+profile = "freehold-bounded"
+profile_definition = "profiles/freehold-bounded"
 runtime_validation = "explicit-and-budgeted"
 
 [evidence]
@@ -325,4 +325,4 @@ endpoint beside the declaration.
 
 ## Design references
 
-SPARK's [usage scenarios](https://docs.adacore.com/spark2014-docs/html/ug/en/usage_scenarios.html), [Dafny's contracts and ghost material](https://dafny.org/dafny/DafnyRef/DafnyRef) and [Verus's trust accounting](https://verus-lang.github.io/verus/guide/tcb.html) supply adoption patterns and vocabulary, with wider assessment in the [research landscape](../assurance/verification-strategy.md#research-landscape) and source/licence readings in the [proof inventory](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/assurance/proof-reuse.md).
+SPARK's [usage scenarios](https://docs.adacore.com/spark2014-docs/html/ug/en/usage_scenarios.html), [Dafny's contracts and ghost material](https://dafny.org/dafny/DafnyRef/DafnyRef) and [Verus's trust accounting](https://verus-lang.github.io/verus/guide/tcb.html) supply adoption patterns and vocabulary, with wider assessment in the [research landscape](../assurance/verification-strategy.md#research-landscape) and source/licence readings in the [proof inventory](https://github.com/symbiogenesis/FreeHold/blob/main/docs/assurance/proof-reuse.md).

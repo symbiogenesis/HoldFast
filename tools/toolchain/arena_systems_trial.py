@@ -30,7 +30,7 @@ from toolchain.hashing import sha256_bytes
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 ROCQ_DIR: Final = TOOLS_DIR / "rocq"
 ARENA_SYSTEMS_TRIAL_V: Final = ROCQ_DIR / "arena_systems_trial.v"
-VERIFIEDOS_CCOMP_PATH: Final = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
+FREEHOLD_CCOMP_PATH: Final = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 ARENA_SYSTEMS_THEOREMS: Final[tuple[str, ...]] = (
     "alloc_aligned_disjoint_and_bounded",
@@ -669,8 +669,8 @@ def _resolve_optional_ccomp(ccomp_path: Path | None) -> Path | None:
     resolved = first_slice._resolve_ccomp(ccomp_path)
     if resolved is not None:
         return resolved
-    if ccomp_path is None and VERIFIEDOS_CCOMP_PATH.is_file():
-        return VERIFIEDOS_CCOMP_PATH.resolve()
+    if ccomp_path is None and FREEHOLD_CCOMP_PATH.is_file():
+        return FREEHOLD_CCOMP_PATH.resolve()
     return None
 
 
@@ -868,7 +868,7 @@ def _run_c_arena_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
             )
             comp_res = compiler_diff.compile_c([str(resolved_ccomp)], ccomp_c, tmp_dir / "ccomp_out")
             if comp_res.exit_code != 0:
-                raise RuntimeError(f"VerifiedOS CompCert failed on Q25bs oracle: {comp_res.output}")
+                raise RuntimeError(f"FreeHold CompCert failed on Q25bs oracle: {comp_res.output}")
             compcert_sail: dict[str, object] = {
                 "available": True,
                 "ccomp": str(resolved_ccomp),
@@ -879,7 +879,7 @@ def _run_c_arena_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
         else:
             compcert_sail = {
                 "available": False,
-                "reason": "VerifiedOS ccomp executable not available",
+                "reason": "FreeHold ccomp executable not available",
             }
 
     return {
@@ -947,7 +947,7 @@ def main(argv: list[str] | None = None) -> int:
         "--ccomp",
         type=Path,
         default=None,
-        help="Optional VerifiedOS CompCert 3.17 ccomp executable path",
+        help="Optional FreeHold CompCert 3.17 ccomp executable path",
     )
     ap.add_argument(
         "--no-rocq",

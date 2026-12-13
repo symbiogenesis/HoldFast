@@ -1,12 +1,12 @@
-<!-- description: The implementation and release plan for HoldFast, including the VerifiedOS packet validator pilot and milestones for compiler and proof qualification. -->
+<!-- description: The implementation and release plan for HoldFast, including the FreeHold packet validator pilot and milestones for compiler and proof qualification. -->
 
 # HoldFast Plan and Backlog
 
 ## Current execution
 
-**First milestone.** Qualify the [VerifiedOS packet validator](#q25ba) on its
+**First milestone.** Qualify the [FreeHold packet validator](#q25ba) on its
 exact deployed executable through C/Clight, contained CHERI-CompCert and the
-validated Sail simulator, alongside VerifiedOS scalar bring-up.
+validated Sail simulator, alongside FreeHold scalar bring-up.
 
 **Proved at source.** The bounded parser covers all 32 declarations and every
 byte of the packet file. Rocq resolves operands, byte origins and borrow modes
@@ -24,7 +24,7 @@ The source proofs have zero solver-trusted obligations.
 file through erasure. For the exact image, prove the result and destination
 bytes on every exit, descriptor validity before the first metadata read, and
 the authority of the returned view.
-[VerifiedOS sequencing](https://github.com/symbiogenesis/VerifiedOS/blob/main/PLAN.md#sequencing) ·
+[FreeHold sequencing](https://github.com/symbiogenesis/FreeHold/blob/main/PLAN.md#sequencing) ·
 [Authored validator](examples/first_slice.hf) ·
 [Deployed claims](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 
@@ -32,7 +32,7 @@ the authority of the returned view.
 
 Start with the whole-file proof. Run the other rows alongside it as their
 inputs arrive. Use `inventory.blocking_dependencies` from
-[`holdfast-parser first-slice`](tools/README.md#verifiedos-packet-pilot-replay)
+[`holdfast-parser first-slice`](tools/README.md#freehold-packet-pilot-replay)
 to find the first missing producer for each claim. When blocked, record the
 owner and the exact evidence needed to resume. Pick another ready proof or
 [release task](#holdfast-first-release-delivery) while waiting.
@@ -58,32 +58,32 @@ law blocks the dependent claim even when the conditional proof passes.
 1. **Bind each pilot revision.** Regenerate the compiler-backed packet receipt
    and protected-entry replay for that commit. Reuse the paired emulator check
    at its recorded inputs and regenerate the pair if a model, toolchain or
-   generator input changes. VerifiedOS recorded independent replay of both clients
+   generator input changes. FreeHold recorded independent replay of both clients
    at `ad7cbdb`. The consumer must review the changed proof sources, generated
    binding and theorem inventories before selecting a new pin.
-   [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay) ·
-   [VerifiedOS packet replay](https://github.com/symbiogenesis/VerifiedOS/blob/dc35f1726ff231987fac35e08fca7cfe80722f2a/docs/implementation/retained-evidence/holdfast-q25ba-ad7cbdb-20261212/manifest.json) ·
+   [Packet replay handoff](tools/README.md#freehold-packet-pilot-replay) ·
+   [FreeHold packet replay](https://github.com/symbiogenesis/FreeHold/blob/dc35f1726ff231987fac35e08fca7cfe80722f2a/docs/implementation/retained-evidence/holdfast-q25ba-ad7cbdb-20261212/manifest.json) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
-   [Emulator isolation](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
+   [Emulator isolation](https://github.com/symbiogenesis/FreeHold/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)
-2. **Qualify the canonical machine and byte laws.** VerifiedOS owes Q35o hosted
+2. **Qualify the canonical machine and byte laws.** FreeHold owes Q35o hosted
    emitter qualification and Q35n-ii and Q35q production support qualification,
    including census, controls and cold re-import. On that support, Q35p must
    qualify the bindings and Q35b-ii must supply strict whole-term replay, size
-   and exact assumption closure. VerifiedOS closed F-480 under R-06-011 and
+   and exact assumption closure. FreeHold closed F-480 under R-06-011 and
    R-05-164 by admitting the 31 named floating-point axioms solely for the
    canonical Sail term and proofs that load it. With the qualified machine
    inputs, `machine-logic` closes
    [Q25am](#q25am), then `concrete-resources` establishes [Q25an](#q25an).
-   [Canonical assumption policy](https://github.com/symbiogenesis/VerifiedOS/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/assurance/canonical-machine-term.md#5-undeclared-axioms-and-how-each-can-leave) ·
-   [Q35 emission requirements](https://github.com/symbiogenesis/VerifiedOS/blob/fd6e2ba3fd862bc3c6baba08bcc772dbf3507ccd/docs/assurance/sail-rocq-emission.md#remaining-acceptance) ·
-   [Q35p binding requirements](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/assurance/sail-memory-bindings.md#bound-and-remaining-acceptance)
+   [Canonical assumption policy](https://github.com/symbiogenesis/FreeHold/blob/1118513eb489aa68ac3338191c6891f257fc6438/docs/assurance/canonical-machine-term.md#5-undeclared-axioms-and-how-each-can-leave) ·
+   [Q35 emission requirements](https://github.com/symbiogenesis/FreeHold/blob/fd6e2ba3fd862bc3c6baba08bcc772dbf3507ccd/docs/assurance/sail-rocq-emission.md#remaining-acceptance) ·
+   [Q35p binding requirements](https://github.com/symbiogenesis/FreeHold/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/assurance/sail-memory-bindings.md#bound-and-remaining-acceptance)
 3. **Join the validator proofs at the deployed image.** Close the
    validator-specific core and frontend evidence in parallel with the retained
    compiler refinement ([Q25ao](#q25ao)) as their inputs pass. The compiler
    refinement joins M1.2g, Q35j and Q35d. Q35d requires the Q39-ii hosted
    compiler verdicts and laws from Q35k and Q35l, still blocked by Q35m's
-   dependency refusals. VerifiedOS readiness also awaits Q43-ii hosted
+   dependency refusals. FreeHold readiness also awaits Q43-ii hosted
    qualification and the authenticated M7.1 installation. Establish contextual
    preservation ([Q25ap](#q25ap)), obtain
    exact-image admission ([Q25aq](#q25aq)), and bind each checked receipt to the
@@ -93,7 +93,7 @@ law blocks the dependent claim even when the conditional proof passes.
 ### Independent copy-service trial
 
 Prepare the [Q25bb](#q25bb) baseline in parallel with the pilot.
-VerifiedOS M7.1d-i has the qualified standalone copy-service product.
+FreeHold M7.1d-i has the qualified standalone copy-service product.
 Before adapting the client, obtain the hosted Q39 and Q43
 verdicts, authenticated installed image and capability wiring (M7.1a/d-ii),
 and exact-image baseline evidence (M7.1c/e, Q2c and the artifact-admission owners).
@@ -103,8 +103,8 @@ with [locked packages](docs/assurance/completion-log.md#q25ax-implement-locked-p
 [checked lowering receipts](#q25az). Require the client's own admission receipt
 and decide broader adoption from matched workflow and target evidence under
 the frozen limits.
-[Copy-service admission handoff](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/contracts/production-admission.md#first-case-eligibility-and-consumer-disposition) ·
-[Installed admission foundations](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/PLAN.md#production-admission-foundations) ·
+[Copy-service admission handoff](https://github.com/symbiogenesis/FreeHold/blob/main/docs/implementation/contracts/production-admission.md#first-case-eligibility-and-consumer-disposition) ·
+[Installed admission foundations](https://github.com/symbiogenesis/FreeHold/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/PLAN.md#production-admission-foundations) ·
 [Adoption criteria](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption)
 
 Freeze the public laws and emission rules independently of the held-out
@@ -119,12 +119,12 @@ receipt controls. A client used to design the interface loses held-out status.
 
 ### Resident distribution
 
-VerifiedOS selected the [direct HoldFast backend](#q25dd) for resident
+FreeHold selected the [direct HoldFast backend](#q25dd) for resident
 distribution. M1.10 qualifies that closure after M8a; selection does not
 qualify native emission, final-byte preservation or the distributable runtime.
 Resident rebuilding also requires [verified self-hosting](#q25dk).
 The [whole-system migration](#holdfast-whole-system-authoring-proposal) has its
-own acceptance gates. [Resident backend decision](https://github.com/symbiogenesis/VerifiedOS/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/comparisons/resident-backend-distribution.md#7-resident-route-decision)
+own acceptance gates. [Resident backend decision](https://github.com/symbiogenesis/FreeHold/blob/60dfaa9608414d668ba00b105cfa1702e1c4a267/docs/implementation/comparisons/resident-backend-distribution.md#7-resident-route-decision)
 
 ### HoldFast first-release delivery
 
@@ -276,7 +276,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - The [entry bridge](tools/rocq/packet_entry_bridge.v) derives initialization and span representation from the caller's last writes when both descriptors decode successfully. Bind the store history, decoded capabilities, guard outcome and address bounds to the installed caller before its first metadata read. [Entry evidence](docs/assurance/completion-log.md#q25ap-establish-contextual-security-preservation-for-the-release-closure)
   - `tools/rocq/packet_span_layout.v` now proves 19 zero-axiom theorems under `rocqchk` (adding result-object disjoint write safety, returned-view narrowing authority, writable/packet-origin view refusals, truncated result bounds, misaligned/shifted/writable-packet guard refusals, and the packet `usize` addition bound), and `verify_guard_elf` checks the exact guard and refusal encodings in the linked ELF (`tools/tests/test_holdfast_packet_protected.py`); deployed installation, raw-entry exclusion and exact-image admission remain open. [Layout and guard evidence](docs/assurance/completion-log.md#q25ap-establish-contextual-security-preservation-for-the-release-closure)
   - The compiled development replay checks each retired guard instruction's scalar effects against the caller layout, including role permissions and object ends. It checks the capability call and that both entry outcomes return through its original link. [Guard effect replay](docs/assurance/completion-log.md#q25ap-establish-contextual-security-preservation-for-the-release-closure)
-  - `tools/rocq/packet_entry_exclusion.v` (`PacketEntryExclusion`, 9 zero-axiom theorems under `rocqchk`) and `tools/toolchain/packet_entry_audit.py` (`holdfast-parser audit-packet-entry`, [Entry audit controls](tools/tests/test_holdfast_packet_entry_audit.py)) check the 10-case adversarial protected-entry guard matrix in RV64 CHERI ELFs and Sail, `.symtab` raw-entry exclusion (`__holdfast_packet_checked_entry` global, `__holdfast_packet_raw_entry` local) with a `.globl` refusal control, and open deployed installation / `Q35*` / `Q39` / `Q25am`–`Q25aq` blockers. `localize_component_exports` strips CompCert component `.globl` exports before linking behind `__holdfast_packet_checked_entry`, so `audit-packet-entry --ccomp` also passes on VerifiedOS's Q39 qualified `qual-v2-1` compiler (`72f7895dafb...`, `ccomp_used: true`, `rocq_verified: true`, `sail_executed: true`). [Entry exclusion evidence](docs/assurance/completion-log.md#q25ap-establish-contextual-security-preservation-for-the-release-closure)
+  - `tools/rocq/packet_entry_exclusion.v` (`PacketEntryExclusion`, 9 zero-axiom theorems under `rocqchk`) and `tools/toolchain/packet_entry_audit.py` (`holdfast-parser audit-packet-entry`, [Entry audit controls](tools/tests/test_holdfast_packet_entry_audit.py)) check the 10-case adversarial protected-entry guard matrix in RV64 CHERI ELFs and Sail, `.symtab` raw-entry exclusion (`__holdfast_packet_checked_entry` global, `__holdfast_packet_raw_entry` local) with a `.globl` refusal control, and open deployed installation / `Q35*` / `Q39` / `Q25am`–`Q25aq` blockers. `localize_component_exports` strips CompCert component `.globl` exports before linking behind `__holdfast_packet_checked_entry`, so `audit-packet-entry --ccomp` also passes on FreeHold's Q39 qualified `qual-v2-1` compiler (`72f7895dafb...`, `ccomp_used: true`, `rocq_verified: true`, `sail_executed: true`). [Entry exclusion evidence](docs/assurance/completion-log.md#q25ap-establish-contextual-security-preservation-for-the-release-closure)
 
 <a id="q25aq"></a>
 
@@ -296,7 +296,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - **Start** Identify the revisions of the local and externally supplied producers.
   - **Check** Bind each independently checked receipt to its source closure, canonical model, assumptions, tool versions and target. Replay locally and review applicable user-supplied Host CI and Guest CI verdicts. Missing receipts and skipped or canceled runs leave their guarantees pending. Publish the validator's receipts before the second-client trial. Close when every declared producer and client is covered.
   - Apply the [deployed-claim evidence](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) at both client endpoints. Substitute a host packet run for deployed evidence. The report must identify missing proofs of descriptor validity before the first metadata read, the packet result and returned-view authority.
-  - Regenerate the compiler-backed packet receipt and protected-entry report at the committed pilot revision. Verify the handoff against the tracked source, proof inputs, tools, linked images and replay records. The [handoff commands](tools/README.md#verifiedos-packet-pilot-replay) describe which inputs each check needs.
+  - Regenerate the compiler-backed packet receipt and protected-entry report at the committed pilot revision. Verify the handoff against the tracked source, proof inputs, tools, linked images and replay records. The [handoff commands](tools/README.md#freehold-packet-pilot-replay) describe which inputs each check needs.
   - The first-slice inventory and handoff expose Q39 and Q43 hosted compiler qualification and reuse verdicts and the M7.1 authenticated installed packet path and image admission as pending. [Producer prerequisites](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - Live entry audits use the attached receipt's compiler, simulator and model-profile paths even when ambient defaults differ. Conflicting explicit identities and substituted audit results refuse. [Receipt binding evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
   - The producer census requires each present primary and optional sibling to match the committed source closure. Staged-only, untracked and newly appearing producer inputs refuse rather than qualify. [Producer census evidence](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts)
@@ -372,7 +372,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - **Check** Interpret and lower the [receiver phases](docs/language/core-design.md#two-phase-receiver-borrows). Run the [receiver qualification cases](docs/language/loan-analysis.md#two-phase-receiver-trial) through checked source correspondence and lowering. Replay argument order, activation, cancellation and restoration, including the first conflicting access in nearby invalid cases.
   - CFG reservation/activation analysis (`tools/toolchain/loans.py`) and mathematical Rocq replay cover computed receivers, side-effecting argument evaluation, failure before activation, and conflicting-mutation negatives ([Two-phase receiver replay](tools/tests/test_holdfast_loan_returns.py#_two_phase_receiver_replay)); target lowering remains open.
   - Fixed-field compound receiver views preserve a disjoint loan and update only the selected fields. Qualify indexed and mixed-mode footprints on an independent client when required. [Compound receiver evidence](docs/assurance/completion-log.md#q25cd-qualify-two-phase-receiver-borrowing-for-the-first-release)
-  - `tools/rocq/two_phase_lowering.v` (`TwoPhaseLowering`, 8 zero-axiom theorems under `rocqchk`), `tools/toolchain/two_phase_lowering.py` (`holdfast-parser check-two-phase-lowering`), `tools/toolchain/sync_lowering.py` two-phase lowering with `two_phase_calls` receipts, 4 negative conflict controls, `-O0`/`-O2` C11 and VerifiedOS CompCert 3.17 assembly (`188` lines without `-fstruct-passing`), plus [Two-phase lowering controls](tools/tests/test_holdfast_two_phase_lowering.py) pass locally; external [Q25am](#q25am)–[Q25aq](#q25aq) remain open. [Lowering evidence](docs/assurance/completion-log.md#q25cd-qualify-two-phase-receiver-borrowing-for-the-first-release).
+  - `tools/rocq/two_phase_lowering.v` (`TwoPhaseLowering`, 8 zero-axiom theorems under `rocqchk`), `tools/toolchain/two_phase_lowering.py` (`holdfast-parser check-two-phase-lowering`), `tools/toolchain/sync_lowering.py` two-phase lowering with `two_phase_calls` receipts, 4 negative conflict controls, `-O0`/`-O2` C11 and FreeHold CompCert 3.17 assembly (`188` lines without `-fstruct-passing`), plus [Two-phase lowering controls](tools/tests/test_holdfast_two_phase_lowering.py) pass locally; external [Q25am](#q25am)–[Q25aq](#q25aq) remain open. [Lowering evidence](docs/assurance/completion-log.md#q25cd-qualify-two-phase-receiver-borrowing-for-the-first-release).
 
 <a id="q25av"></a>
 
@@ -442,12 +442,12 @@ its shared owner, leaving the concrete Q35 obligations open.
   - **Owner** `holdfast-package-trial`
   - **Start** Use the independently selected copy-service client and its frozen public observations. Run the trial once the [validator](#q25ba), [packages](docs/assurance/completion-log.md#q25ax-implement-locked-package-and-build-closure), represented-library runtime receipts and [general lowering](#q25az) are ready.
   - **Check** Exercise imports, instances, receiver snapshots, partial initialization, exhaustion and resource-returning success and error exits. At the same endpoint, measure annotations, first useful diagnostic, checking latency, review, repair and target costs for a contract change, a preserving refactor and a representation change using explicit Rocq relations. Obtain this client's own admission receipt before acceptance. [Adoption protocol](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption).
-  - **Before adapting the client** Obtain the hosted Q39 compiler and Q43-ii reuse verdicts. Authenticate the installed baseline image and its capability wiring, and obtain exact-image admission evidence including Q2c. Freeze the qualified image, producer, benefit thresholds and per-class resource and timing envelopes. These include qualified per-case cycles and installed per-class storage peaks. [Copy-service admission](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/docs/implementation/contracts/production-admission.md#first-case-eligibility-and-consumer-disposition)
-  - **Frozen source baseline** Use the existing serialized VerifiedOS copy-service client at [`498127d6`](https://github.com/symbiogenesis/VerifiedOS/tree/498127d6be3d1a70581ba4a9cc025c2d923e66f7). Its [public C interface](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/include/vos_copy_service.h) supplies quiescent generation initialization, submit and take. Use the [Gallina reference](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/proofs/CopyRingService.v), [ring declaration](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/interfaces/ring-reference.json) and [fixed controls](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/test/fixed_controls.h) to freeze FIFO order, the staged source snapshot, initialized output prefix and untouched suffix, and unchanged caller outputs for empty, full, stale-generation, duplicate and too-small refusals. Keep the 64-slot capacity, 256-position wire index and declared operation payload bounds. Preserve the caller's two disjoint views across submit and take. The overlapping sibling must fail the caller check because the existing C contract requires disjoint extents.
-  - Use the same [scalar purecap adapter and layout](https://github.com/symbiogenesis/VerifiedOS/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/README.md#scalar-target-comparison) on both routes. Hold the existing concurrency and notification adapters fixed outside the serialized trial. Apply the [predeclared accounting and decision thresholds](docs/assurance/workflow-contract.md#accounting-and-decision-thresholds) at the matched endpoint. The target campaign gives finite comparison evidence.
-  - The [independent caller](tools/tests/fixtures/q25bb-copy-client.c) freezes the public observations and the disjoint and overlapping caller inputs. The native replay at the frozen VerifiedOS revision passes and rejects changes to the payload boundary, staged prefix, untouched suffix and refusal output. [Partial evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial).
+  - **Before adapting the client** Obtain the hosted Q39 compiler and Q43-ii reuse verdicts. Authenticate the installed baseline image and its capability wiring, and obtain exact-image admission evidence including Q2c. Freeze the qualified image, producer, benefit thresholds and per-class resource and timing envelopes. These include qualified per-case cycles and installed per-class storage peaks. [Copy-service admission](https://github.com/symbiogenesis/FreeHold/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/docs/implementation/contracts/production-admission.md#first-case-eligibility-and-consumer-disposition)
+  - **Frozen source baseline** Use the existing serialized FreeHold copy-service client at [`498127d6`](https://github.com/symbiogenesis/FreeHold/tree/498127d6be3d1a70581ba4a9cc025c2d923e66f7). Its [public C interface](https://github.com/symbiogenesis/FreeHold/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/include/vos_copy_service.h) supplies quiescent generation initialization, submit and take. Use the [Gallina reference](https://github.com/symbiogenesis/FreeHold/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/proofs/CopyRingService.v), [ring declaration](https://github.com/symbiogenesis/FreeHold/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/interfaces/ring-reference.json) and [fixed controls](https://github.com/symbiogenesis/FreeHold/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/test/fixed_controls.h) to freeze FIFO order, the staged source snapshot, initialized output prefix and untouched suffix, and unchanged caller outputs for empty, full, stale-generation, duplicate and too-small refusals. Keep the 64-slot capacity, 256-position wire index and declared operation payload bounds. Preserve the caller's two disjoint views across submit and take. The overlapping sibling must fail the caller check because the existing C contract requires disjoint extents.
+  - Use the same [scalar purecap adapter and layout](https://github.com/symbiogenesis/FreeHold/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/README.md#scalar-target-comparison) on both routes. Hold the existing concurrency and notification adapters fixed outside the serialized trial. Apply the [predeclared accounting and decision thresholds](docs/assurance/workflow-contract.md#accounting-and-decision-thresholds) at the matched endpoint. The target campaign gives finite comparison evidence.
+  - The [independent caller](tools/tests/fixtures/q25bb-copy-client.c) freezes the public observations and the disjoint and overlapping caller inputs. The native replay at the frozen FreeHold revision passes and rejects changes to the payload boundary, staged prefix, untouched suffix and refusal output. [Partial evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial).
   - The [copy-service acceptance cases](examples/copy_service.cases.toml) group local native observations, cold proof replay and the overlapping-loan refusal. Use the [package case runner](docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) from the same checkout as the package inputs.
-  - At `d52b107`, VerifiedOS reproduced the nine frozen preparation outputs. All 16 development ELFs, normalized Sail traces and five native-to-target exits matched `8cb76e0`. Both fixed placements matched the standalone service on 5,436 executable bytes and eight public ABI offsets. [Copy-service replay manifest](https://github.com/symbiogenesis/VerifiedOS/blob/d73b497dba16e2c5eb57eb8d98d8188b863a9832/docs/implementation/retained-evidence/holdfast-q25bb-pin-d52b107-20261206/manifest.json) · [Earlier replays](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
+  - At `d52b107`, FreeHold reproduced the nine frozen preparation outputs. All 16 development ELFs, normalized Sail traces and five native-to-target exits matched `8cb76e0`. Both fixed placements matched the standalone service on 5,436 executable bytes and eight public ABI offsets. [Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/d73b497dba16e2c5eb57eb8d98d8188b863a9832/docs/implementation/retained-evidence/holdfast-q25bb-pin-d52b107-20261206/manifest.json) · [Earlier replays](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The local copy-service trial binds the authored live request-ID scan to membership in the represented queue. Native controls reject a live duplicate across wire-index wrap and accept reuse of a consumed ID. The trial also covers the frozen caller at `-O0` and `-O2`, four caller fault controls and five locked package-evolution cases. [Local trial evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The serialized HoldFast trial adapter checks submit eligibility before reading caller bytes and transfers only the accepted payload on submit and take. The footprint control observes staging and caller buffers across success and refusal. [Adapter evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The copy-service replay binds one compiler digest across the frozen caller and adapter-footprint compilations. Its report lists the outstanding hosted and installed prerequisites. [Local trial evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
@@ -469,7 +469,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Publish the [replayable claim inventory](docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) for each locked package at its evidenced endpoint. Check coverage from the locked declarations, including exports unused by the acceptance clients.
   - The offline mathematical bundle publishes and cold-replays source claim inventories for both example packages. Apply the release coverage check to the admitted client closures when they are available. [Package claim evidence](docs/assurance/completion-log.md#q25fh-publish-and-replay-locked-release-package-claims)
   - The offline verifier checks the full artifact and conformance inventories and replays the packet walkthrough from the bundled inputs. Cold installation of the supported release remains due. [Bundle replay evidence](docs/assurance/completion-log.md#q25fl-verify-the-offline-release-artifact-inventory-and-packet-walkthrough)
-  - `tools/toolchain/release_closure.py` (`holdfast-parser qualify-release-closure`, [Release closure tests](tools/tests/test_holdfast_release_maintenance.py)) builds and verifies a deterministic offline release closure (`manifest.json`, cold reproducibility across clean builds, packet walkthrough C11 traces, explicit guarantee endpoints, and negative verifier controls); external VerifiedOS exact-image admission and independent release review remain open. [Partial evidence](docs/assurance/completion-log.md#q25bc-publish-a-supported-and-reproducible-release-closure)
+  - `tools/toolchain/release_closure.py` (`holdfast-parser qualify-release-closure`, [Release closure tests](tools/tests/test_holdfast_release_maintenance.py)) builds and verifies a deterministic offline release closure (`manifest.json`, cold reproducibility across clean builds, packet walkthrough C11 traces, explicit guarantee endpoints, and negative verifier controls); external FreeHold exact-image admission and independent release review remain open. [Partial evidence](docs/assurance/completion-log.md#q25bc-publish-a-supported-and-reproducible-release-closure)
 
 <a id="q25bd"></a>
 
@@ -650,7 +650,7 @@ observation model and executable at its declared endpoint.
   - **Start** Freeze the client, target, declassification and attacker observations. Use the relevant machine, compiler and exact-image producers.
   - **Check** Replay independent equal and unequal tag cases and reject an early-exit implementation through its differing trace. Report every claimed observation at the target endpoint. If the interface promises erasure, qualify the covered storage and copies on every exit. [Secret-processing client](docs/language/systems-profile.md#secret-processing-client)
   - Unify functional and constant-time proofs via PLDI 2025 single-copy omnisemantics, CCS 2025 Octal stack separation, and [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness).
-  - `examples/tag_verify.hf` ([tag_verify.hf](examples/tag_verify.hf)), `tools/rocq/secret_tag_verify.v` (`SecretTagVerify`, 7 zero-axiom theorems under Rocq 9.3.0 + `rocqchk`), and `tools/toolchain/secret_tag_trial.py` (`holdfast-parser check-secret-tag`, [Secret tag controls](tools/tests/test_holdfast_secret_tag_trial.py)) qualify `VerifyTag` and `ZeroizeTag` across Rocq, `sync_lowering`, freestanding C11 (`-O0`/`-O2`), VerifiedOS CompCert 3.17, and 3 negative controls (`early_exit_comparator_refused`, `incomplete_zeroization_refused`, `policy_undeclared_declassification_refused`); target microarchitectural/speculative leakage and exact-image admission (`Q25aq`) remain open. [Tag verification evidence](docs/assurance/completion-log.md#q25ek-qualify-functional-and-target-leakage-claims-for-tag-verification)
+  - `examples/tag_verify.hf` ([tag_verify.hf](examples/tag_verify.hf)), `tools/rocq/secret_tag_verify.v` (`SecretTagVerify`, 7 zero-axiom theorems under Rocq 9.3.0 + `rocqchk`), and `tools/toolchain/secret_tag_trial.py` (`holdfast-parser check-secret-tag`, [Secret tag controls](tools/tests/test_holdfast_secret_tag_trial.py)) qualify `VerifyTag` and `ZeroizeTag` across Rocq, `sync_lowering`, freestanding C11 (`-O0`/`-O2`), FreeHold CompCert 3.17, and 3 negative controls (`early_exit_comparator_refused`, `incomplete_zeroization_refused`, `policy_undeclared_declassification_refused`); target microarchitectural/speculative leakage and exact-image admission (`Q25aq`) remain open. [Tag verification evidence](docs/assurance/completion-log.md#q25ek-qualify-functional-and-target-leakage-claims-for-tag-verification)
 
 <a id="q25be"></a>
 
@@ -712,7 +712,7 @@ observation model and executable at its declared endpoint.
 
 - [ ] **Q25bi · Qualify the combined mutation client** · 20 h, range 10–30 · I
   - **Owner:** `mutation-client`. **Start:** mutation-laws and its actual frontend/runtime support. **Check:** Run the existing MUT-CLIENT predicate with independent scalar-counter behavior, interference, commit/reuse and negative neighbors; source syntax alone earns no verdict.
-  - `tools/rocq/extension_clients.v` (`mut_client_linearization_sound`, `mut_client_double_add_refused`, `mut_client_pre_join_reuse_refused`, 0 axioms under `rocqchk`) and `tools/toolchain/extension_clients.py` (`holdfast-parser check-extension-clients`, [Extension client controls](tools/tests/test_holdfast_extension_clients.py)) execute the freestanding C11 (`-O0`/`-O2`) and VerifiedOS CompCert 3.17 scalar-counter `MUT-CLIENT` oracle with 3 caught fault controls locally; CHERI/Ztso target transport ([Q25bt](#q25bt)) remains open. [Partial evidence](docs/assurance/completion-log.md#q25bi-qualify-the-combined-mutation-client).
+  - `tools/rocq/extension_clients.v` (`mut_client_linearization_sound`, `mut_client_double_add_refused`, `mut_client_pre_join_reuse_refused`, 0 axioms under `rocqchk`) and `tools/toolchain/extension_clients.py` (`holdfast-parser check-extension-clients`, [Extension client controls](tools/tests/test_holdfast_extension_clients.py)) execute the freestanding C11 (`-O0`/`-O2`) and FreeHold CompCert 3.17 scalar-counter `MUT-CLIENT` oracle with 3 caught fault controls locally; CHERI/Ztso target transport ([Q25bt](#q25bt)) remains open. [Partial evidence](docs/assurance/completion-log.md#q25bi-qualify-the-combined-mutation-client).
   - The local C11 counter now checks exact `AddOnce` allowance identity and preserves the cell and token on refusal. [Allowance replay](docs/assurance/completion-log.md#q25fw-qualify-exact-addonce-allowance-consumption-in-the-local-counter)
   - The local counter refuses retirement at the generation limit and checks that the preceding generation's handle expires after successful retirement. [Generation boundary replay](docs/assurance/completion-log.md#q25gb-qualify-generation-exhaustion-in-the-local-counter)
 
@@ -953,7 +953,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 - [ ] **Q25cq · Emit and qualify exact-image native debug information** · 144 h, range 80–208 · I
   - **Owner:** `holdfast-dwarf`. **Start:** Executable backend, fixed purecap ABI and compiler-owned maps. **Check:** Meet the [DWARF contract](docs/tooling/tooling-protocols.md#dwarf-native-debug-information) for scopes/types/locations/inlining/unwind and capability metadata in independent readers, including optimized-away values, malformed sections and stale-image refusal.
   - `tools/toolchain/dwarf_debug.py` (`holdfast-parser emit-dwarf` / `verify-dwarf`) emits ELF64 RISC-V DWARF v4 sidecars (`0x8048` user language code, `SHF_ALLOC == 0`, `.note.gnu.build-id` SHA-256 binding, CIE/FDE unwind, locationless erased ghost terms) verified by `/usr/bin/readelf` and [DWARF/DAP controls](tools/tests/test_holdfast_dwarf_dap.py) across the packet assembly controls; general C/Clight backend DWARF emission remains open. [Partial evidence](docs/assurance/completion-log.md#q25cq-emit-and-qualify-exact-image-native-debug-information).
-  - `tools/toolchain/sync_dwarf.py` (`holdfast-parser emit-sync-dwarf`) emits ELF64 RISC-V DWARF v4 sidecars (`holdfast-sync-dwarf-sidecar-v1`) for general `sync_lowering` modules with optional VerifiedOS `ccomp` metadata, `/usr/bin/readelf` checks, and stale/malformed/`SHF_ALLOC` refusals verified in [Sync DWARF and inspection controls](tools/tests/test_holdfast_sync_dwarf_inspect.py); external target-image [Q25am](#q25am)–[Q25aq](#q25aq) remain open. [Sync DWARF evidence](docs/assurance/completion-log.md#q25cq-emit-and-qualify-exact-image-native-debug-information).
+  - `tools/toolchain/sync_dwarf.py` (`holdfast-parser emit-sync-dwarf`) emits ELF64 RISC-V DWARF v4 sidecars (`holdfast-sync-dwarf-sidecar-v1`) for general `sync_lowering` modules with optional FreeHold `ccomp` metadata, `/usr/bin/readelf` checks, and stale/malformed/`SHF_ALLOC` refusals verified in [Sync DWARF and inspection controls](tools/tests/test_holdfast_sync_dwarf_inspect.py); external target-image [Q25am](#q25am)–[Q25aq](#q25aq) remain open. [Sync DWARF evidence](docs/assurance/completion-log.md#q25cq-emit-and-qualify-exact-image-native-debug-information).
 
 <a id="q25cz"></a>
 
@@ -1008,7 +1008,7 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 - [ ] **Q25dd · Define and admit the native compiler interpretations** · 200 h, range 110–290 · X
   - **Owner:** `native-ir`. **Start:** Accepted source interpretation, target contract and reviewed replacement duties. **Check:** Define the selected native IRs, source/IR meanings, pass interfaces and admission subjects under the [native compiler contract](docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting); independently review the complete pipeline scope before implementation.
   - Use PLDI 2025 first-class semantic IR dialects, single-copy omnisemantics, and a minimal unoptimized Stage-0 bootstrap IR.
-  - VerifiedOS selected the direct backend for resident distribution. Independent Stage 0 review covered both client exports, static calls, borrow modes and frame slots. The abstract evaluator has eight zero-axiom theorems. [Stage 0 evidence and frozen reports](docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
+  - FreeHold selected the direct backend for resident distribution. Independent Stage 0 review covered both client exports, static calls, borrow modes and frame slots. The abstract evaluator has eight zero-axiom theorems. [Stage 0 evidence and frozen reports](docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
   - Prove the interpretation of the IR actually emitted for both clients. [Instruction selection and linkage](#q25dh) also require qualified Q35p and Q35b machine inputs. M1.10 qualification and [resident rebuilding](#q25dk) remain open.
 
 <a id="q25de"></a>
@@ -1086,7 +1086,7 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
   client. The [public standard library and installed developer workflow](#first-release-standard-library-and-developer-experience)
   ship with the Windows and Linux host tools. Resident protocol
   endpoints and resident compiler rebuilding have separate scopes.
-- **Shared work.** VerifiedOS retains its machine-logic, byte-instance,
+- **Shared work.** FreeHold retains its machine-logic, byte-instance,
   scoped-resource, compiler, security and admission owners. The
   [foundation cells](#shared-foundation-and-retained-route) price only residual
   HoldFast needs beyond the booked Q35/M1/TAL slices. Summing both projects'
@@ -1094,7 +1094,7 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
   other whole-system proofs remain with their owners.
 - **Conditional scope.** Optional migrations use the first-party software,
   proofs, configuration and authored hardware at
-  [VerifiedOS revision 3529ecd](https://github.com/symbiogenesis/VerifiedOS/tree/3529ecd08b8288b004d71766066b0c3367b9cb40)
+  [FreeHold revision 3529ecd](https://github.com/symbiogenesis/FreeHold/tree/3529ecd08b8288b004d71766066b0c3367b9cb40)
   and the HoldFast implementation at `0354004` as the reuse baseline. Freeze the
   selected paths, theorem subjects, target features and permitted generated or
   imported artifacts at entry. Reprice additions. The estimates exclude a new

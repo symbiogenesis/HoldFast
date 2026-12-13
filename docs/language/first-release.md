@@ -4,7 +4,7 @@
 
 See the [language reference](reference.md) for prototype support, the
 [delivery plan](../../PLAN.md#holdfast-first-release-delivery) for implementation,
-and the [VerifiedOS requirements register](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/requirements-register.md)
+and the [FreeHold requirements register](https://github.com/symbiogenesis/FreeHold/blob/main/docs/requirements-register.md)
 for platform admission.
 
 ## Release boundary
@@ -43,7 +43,7 @@ Located syntax and binding and resource derivations feed checked interpretation
 and source correspondence. The kernel checks the interpretation and laws for
 the exact source closure. Typing the generated term leaves separate obligations
 for source meaning, concrete CHERI laws, representation, lowering, final bytes
-and admission. [Untrusted-elaboration boundary](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-020a)
+and admission. [Untrusted-elaboration boundary](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-020a)
 
 The first client uses caller-supplied storage and the [synchronous core](core-design.md).
 Later bounded pools require an actual allocator, manifest, exhaustion and
@@ -95,7 +95,7 @@ evidence endpoints. Precision claims cover the tested workload.
 Constant evaluation, runtime code and all assurance presets share these rules.
 The target determines runtime representations. Its bridge must prove the
 binding to explicit conversions, total ordinary arithmetic and named modular
-and saturating operations. [Integer policy](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-144)
+and saturating operations. [Integer policy](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-144)
 
 | Surface or operation | First-release meaning |
 | --- | --- |
@@ -468,7 +468,7 @@ erased `Model : Seq<T>` and a law `Nat(Length) == Model.Count`. Contracts use
 predicates such as `requires items.Model.All(x => x > 0)`, backed by proved
 sequence lemmas and the [bounded refinement rules](core-design.md#refinement-effects-and-staging).
 Codecs must establish the intended format and meet the
-[initialization requirement](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-124).
+[initialization requirement](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-124).
 
 [Collection loops](surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration)
 use `IBoundedIterable<C, T>`, which refines `ISequenceModel<C, T>` with a
@@ -594,7 +594,7 @@ reclaiming scratch storage while a list refers into it and accepts copying the
 data to the list's own backing before ending the scratch loan and reusing the
 storage.
 [Bounded-pool milestone](../../PLAN.md#q25bx) ·
-[R-08-046](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-08-046) ·
+[R-08-046](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-08-046) ·
 [Arena rollback comparison](https://onurgumus.github.io/zero-csharp/concepts/memory.html#the-restore-hazard)
 
 ### Scoped cleanup and receiver calls
@@ -777,9 +777,9 @@ and linkage evidence above.
 
 The receipt binding report publishes `source_proof_audit` with the retained
 export and solver-trust counts, statement digest, and the classifier and
-layout theorem lists and statement digests. A compiler-backed VerifiedOS
+layout theorem lists and statement digests. A compiler-backed FreeHold
 handoff binds this same audit under its packet replay entry.
-[Packet replay handoff](../../tools/README.md#verifiedos-packet-pilot-replay)
+[Packet replay handoff](../../tools/README.md#freehold-packet-pilot-replay)
 
 `python tools/run.py holdfast-parser first-slice` runs fresh proof and
 execution checks. [Qualification implementation](../../tools/toolchain/first_slice.py)
@@ -791,7 +791,7 @@ execution checks. [Qualification implementation](../../tools/toolchain/first_sli
 | Entry layout proof | `rocq c` and `rocqchk` check 19 abstract guard, descriptor, backing span, result-object, returned-view and `usize` non-overflow laws. The `packet_span_layout` receipt records the audited theorem names and statement digest. |
 | Capacity and refusals | Equal proof structure and inference/reduction work at capacities 8 and 10⁹; negative fixtures parse without `/*error*/` and fail at expected line/col/category/message. |
 | Capability execution | Handwritten purecap checks 4-byte view has data-load permission only; Sail rejects writable-view variant, traps store through narrowed view, and reproduces bounds/tag traps. |
-| Optional CompCert execution | Lower validator/drivers to Clight/C, run CompCert `-interp` and Sail purecap images across passing paths and mutated view origin/write-perm/payload/padding/checksum/clearing controls (`--ccomp /abs/path/to/ccomp` requires it; otherwise `compcert_sail.available: false`). [Compiler build contract](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/contracts/contained-compiler-reuse.md) |
+| Optional CompCert execution | Lower validator/drivers to Clight/C, run CompCert `-interp` and Sail purecap images across passing paths and mutated view origin/write-perm/payload/padding/checksum/clearing controls (`--ccomp /abs/path/to/ccomp` requires it; otherwise `compcert_sail.available: false`). [Compiler build contract](https://github.com/symbiogenesis/FreeHold/blob/main/docs/implementation/contracts/contained-compiler-reuse.md) |
 | Guest C11 regression | System C11 `-O0`/`-O2` checks all 5 exits and verifies cursor, base, length, tag, permissions before payload reads (refusing input-pointing empty/4-byte cursors and writable views). |
 | Inline proof erasure | [Native regression](../../tools/tests/test_holdfast_packet_erasure.py) adds assertion/proof to checksum, replays module, and verifies identical guest binaries at `-O0`/`-O2` (false assertion fails elaboration). |
 
@@ -957,23 +957,23 @@ A binding match reports `status: matched` and `proof_replayed: false`.
 `missing_deployed_evidence` lists the functional result, pre-metadata entry
 descriptor validity and returned-view authority claims that still need
 exact-image evidence. `inventory.blocking_dependencies` names the open
-VerifiedOS prerequisites and the local validator obligations for machine
+FreeHold prerequisites and the local validator obligations for machine
 interpretation, byte and loan laws, the synchronous core, frontend
 correspondence, compiler refinement, contextual preservation and admission.
 [Deployed evidence](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) ·
 [Exact executable acceptance](../../PLAN.md#q25ba)
 
-For the VerifiedOS pilot, generate the receipt with `first-slice --ccomp`.
-`verifiedos-handoff --packet-receipt` checks and records the resulting receipt
+For the FreeHold pilot, generate the receipt with `first-slice --ccomp`.
+`freehold-handoff --packet-receipt` checks and records the resulting receipt
 and derives the target tool identities from it. When a consumer at the same
 pinned revision has different checkout or tool paths, export a portable bundle
 with `first-slice-bindings <receipt.json> --export-bundle <dir>` or
-`verifiedos-handoff --verify <manifest.json> --export-bundle <dir>`, then verify
+`freehold-handoff --verify <manifest.json> --export-bundle <dir>`, then verify
 the exported directory (passing `--ccomp` when the local compiler path differs).
 Portable checks retain the producer revision, exact tool/image digests, and
 `proof_replayed: false`, and do not substitute for explicit fresh or cold replay
 when required.
-[VerifiedOS pilot replay](../../tools/README.md#verifiedos-packet-pilot-replay)
+[FreeHold pilot replay](../../tools/README.md#freehold-packet-pilot-replay)
 
 The packet observer checks each recorded read of the backing arena or either
 input descriptor against the preceding writes to those bytes. It also checks

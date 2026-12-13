@@ -33,7 +33,7 @@ from toolchain.hashing import sha256_bytes
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 ROCQ_DIR: Final = TOOLS_DIR / "rocq"
 GRADED_LOWERING_ERASURE_V: Final = ROCQ_DIR / "graded_lowering_erasure.v"
-VERIFIEDOS_CCOMP_PATH: Final = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
+FREEHOLD_CCOMP_PATH: Final = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 ROCQ_DEPENDENCIES: Final[tuple[str, ...]] = (
     "graded_pure",
@@ -284,12 +284,12 @@ int main(void) {
 
 
 def _resolve_optional_ccomp(ccomp_path: Path | None) -> Path | None:
-    """Resolve explicit ``ccomp_path`` or gate cleanly on optional VerifiedOS ``ccomp``."""
+    """Resolve explicit ``ccomp_path`` or gate cleanly on optional FreeHold ``ccomp``."""
     resolved = first_slice._resolve_ccomp(ccomp_path)
     if resolved is not None:
         return resolved
-    if ccomp_path is None and VERIFIEDOS_CCOMP_PATH.is_file():
-        return VERIFIEDOS_CCOMP_PATH.resolve()
+    if ccomp_path is None and FREEHOLD_CCOMP_PATH.is_file():
+        return FREEHOLD_CCOMP_PATH.resolve()
     return None
 
 

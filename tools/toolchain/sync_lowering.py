@@ -73,7 +73,7 @@ PENDING_EXTERNAL_PRODUCERS: Final[dict[str, str]] = {
     "Q25am": "machine-logic operational/resource interpretation and adequacy on qualified canonical Sail",
     "Q25an": "concrete CHERI-RISC-V byte, frame, initialization, and scoped-resource laws over canonical Sail",
     "Q25ao": "retained source-to-target Clight/CompCert refinement through CHERI-CompCert to canonical Sail",
-    "Q25aq": "independently checked TAL and exact-image admission receipt (VerifiedOS Q35/Q39)",
+    "Q25aq": "independently checked TAL and exact-image admission receipt (FreeHold Q35/Q39)",
 }
 
 
@@ -4528,7 +4528,7 @@ def verify_lowered_c(
             if comp_res.exit_code != 0:
                 raise RuntimeError(f"CompCert compilation failed: {comp_res.output}")
         else:
-            compcert_sail = {"available": False, "reason": "VerifiedOS ccomp executable not available"}
+            compcert_sail = {"available": False, "reason": "FreeHold ccomp executable not available"}
 
     return {
         "module": lowered.module_name,

@@ -28,7 +28,7 @@ from toolchain import (
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 LENDING_LOOP_LOWERING_V: Final = TOOLS_DIR / "rocq" / "lending_loop_lowering.v"
-VERIFIEDOS_CCOMP_DEFAULT: Final = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
+FREEHOLD_CCOMP_DEFAULT: Final = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 LENDING_LOOP_LOWERING_THEOREMS: Final[tuple[str, ...]] = (
     "lending_filter_hit_exit_preserves_writeback_frame_and_restores",
@@ -363,13 +363,13 @@ int main(void) {{
 
 
 def resolve_ccomp(ccomp_path: Path | None) -> Path | None:
-    """Resolve an explicit or VerifiedOS-installed CompCert ``ccomp`` binary."""
+    """Resolve an explicit or FreeHold-installed CompCert ``ccomp`` binary."""
     if ccomp_path is not None:
         if not ccomp_path.is_file():
-            raise ValueError(f"--ccomp requires the VerifiedOS typed compiler executable at {ccomp_path}")
+            raise ValueError(f"--ccomp requires the FreeHold typed compiler executable at {ccomp_path}")
         return ccomp_path.resolve()
-    if VERIFIEDOS_CCOMP_DEFAULT.is_file():
-        return VERIFIEDOS_CCOMP_DEFAULT.resolve()
+    if FREEHOLD_CCOMP_DEFAULT.is_file():
+        return FREEHOLD_CCOMP_DEFAULT.resolve()
     return first_slice._resolve_ccomp(None)
 
 

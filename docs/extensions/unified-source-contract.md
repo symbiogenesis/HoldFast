@@ -74,7 +74,7 @@ can retire:
   progress, adversarial-context isolation, permitted leakage and resource bounds
   wherever the component's accepted claim includes them.
 
-The [foundation map](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/hardware/cheri-foundation-map.md#required-connections)
+The [foundation map](https://github.com/symbiogenesis/FreeHold/blob/main/docs/hardware/cheri-foundation-map.md#required-connections)
 owns missing concrete laws; generic separation logic or surface syntax supplies
 no CHERI instance. VST may remain internal. Its replacement needs sound rules and
 connections to the admitted machine logic, preserving every discharged obligation.
@@ -285,7 +285,7 @@ reviewed scope decision; silently omitting a difficult operation is no replaceme
 Supply one admitted machine closure, parameterized by actual platform variation,
 with explicit configuration, core class and hart identities. Every consumer resolves
 that closure and declared instances, without private transcriptions. Resolve the
-[canonical term's open configuration question](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/assurance/canonical-machine-term.md#2-generation-identity)
+[canonical term's open configuration question](https://github.com/symbiogenesis/FreeHold/blob/main/docs/assurance/canonical-machine-term.md#2-generation-identity)
 before admission. A one-hart term covers only that configuration.
 
 Prove agreement across the entire selected scope against the pinned Sail
@@ -319,7 +319,7 @@ rules and cycles/schedules.
 Its semantics/compiler need checked connections to the admitted hardware interpretation
 and exact synthesis input. Initial Kami/Kôika elaboration or RTL generation is
 permitted; generation alone meets neither connection. The
-[RTL boundary](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/assurance/rtl-correspondence-boundary.md) distinguishes source
+[RTL boundary](https://github.com/symbiogenesis/FreeHold/blob/main/docs/assurance/rtl-correspondence-boundary.md) distinguishes source
 circuit theorems from synthesized artifacts.
 
 Because `mit-plv/koika` is LGPL-2.1, HoldFast vendors no Kôika source; its
@@ -367,7 +367,7 @@ Replacement admission covers anchor identity and provenance under R-05-019
 through R-05-019c, R-05-020's conditions and all affected compiler, primitive,
 binary-validation and hardware obligations, including R-05-023 through
 R-05-023b, R-05-026, R-13-017 and R-15-090 through R-15-092. The
-[VerifiedOS admission process](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-18-034)
+[FreeHold admission process](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-18-034)
 governs the change to the accepted route.
 
 ## Qualification cases

@@ -47,7 +47,7 @@ OXC = "oxc-project/oxc"
 PERFETTO = "google/perfetto"
 PERFETTO_FILES = "https://commondatastorage.googleapis.com/perfetto-luci-artifacts"
 ANTE = "jfecher/ante"
-VERIFIEDOS = "symbiogenesis/VerifiedOS"
+FREEHOLD = "symbiogenesis/FreeHold"
 NATIVE_TOOLS = ("opam", "cc", "make", "pkg-config", "readelf")
 _OCAML_COMPILER = "ocaml-base-compiler"
 _OPAM_UPGRADE = {_OCAML_COMPILER, "dune"}
@@ -312,10 +312,10 @@ def _ante_cargo_findings(root: Path) -> list[Finding]:
 def _copy_service_finding(root: Path) -> Finding:
     revision = _constant(root, COPY_TRIAL, "BASELINE")
     digest = _constant(root, COPY_TRIAL, "CONFIG_SHA256")
-    source = f"https://github.com/{VERIFIEDOS}/blob/{revision}/copy-service/README.md#standalone-source-preparation"
+    source = f"https://github.com/{FREEHOLD}/blob/{revision}/copy-service/README.md#standalone-source-preparation"
     detail = f"{_SNAPSHOT} Prepared configuration SHA-256: {digest}."
-    finding = _observe("snapshot", "VerifiedOS copy-service", revision, source,
-                       lambda: _git_revision(VERIFIEDOS), detail, snapshot=True)
+    finding = _observe("snapshot", "FreeHold copy-service", revision, source,
+                       lambda: _git_revision(FREEHOLD), detail, snapshot=True)
     return replace(finding, detail=detail) if finding.status == "current" else finding
 
 
@@ -442,11 +442,11 @@ def _ambient_findings(root: Path) -> list[Finding]:
         Finding("snapshot", "Rocq kernel advisory register", _constant(root, PROOFENV, "ROCQ_VERSION"), "", "manual",
                 "https://github.com/rocq-prover/rocq/blob/master/dev/doc/critical-bugs.md",
                 "Review applicability to the locked proof features and replay policy alongside OSV advisories."),
-        Finding("snapshot", "VerifiedOS model and Sail simulator", os.environ.get("VOS_MODEL", "external producer checkout"),
-                "", "manual", "https://github.com/symbiogenesis/VerifiedOS/blob/main/model/README.md",
+        Finding("snapshot", "FreeHold model and Sail simulator", os.environ.get("VOS_MODEL", "external producer checkout"),
+                "", "manual", f"https://github.com/{FREEHOLD}/blob/main/model/README.md",
                 "The producer owns the exact model revision and simulator bytes. Replay the target profile on a refresh."),
-        Finding("snapshot", "VerifiedOS CHERI CompCert", "external producer-controlled baseline", "", "manual",
-                "https://github.com/symbiogenesis/VerifiedOS/blob/main/THIRD-PARTY.md",
+        Finding("snapshot", "FreeHold CHERI CompCert", "external producer-controlled baseline", "", "manual",
+                f"https://github.com/{FREEHOLD}/blob/main/THIRD-PARTY.md",
                 "A compatible producer build and replay are needed for new evidence."),
     ))
     return findings

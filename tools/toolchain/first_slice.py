@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Replay validator Rocq proofs, C lowering, optional VerifiedOS CompCert and Sail controls.
+"""Replay validator Rocq proofs, C lowering, optional FreeHold CompCert and Sail controls.
 [Evidence scope](../../docs/language/first-release.md#first-slice-qualification)
 """
 
@@ -1305,7 +1305,7 @@ def build_foundation_inventory(trusted: tuple[solver_ledger.TrustedObligation, .
         "missing_deployed_evidence": _unqualified_deployed_claims(),
         "blocking_dependencies": {
             "Q35b / Q35o / Q35p": (
-                "VerifiedOS reports a strict Rocq 9.3.0 whole-term build and kernel assumption audit of "
+                "FreeHold reports a strict Rocq 9.3.0 whole-term build and kernel assumption audit of "
                 "canonical rv64d.v with private tag-outcome support. The sequential emulator isolation check "
                 "passed for its frozen inputs. F-480 is closed under R-06-011 and R-05-164, which admit the "
                 "31 named floating-point axioms solely for the emitted canonical Sail term and proofs loading it. "
@@ -1331,15 +1331,15 @@ def build_foundation_inventory(trusted: tuple[solver_ledger.TrustedObligation, .
                 "bridge remain open."
             ),
             "Q39": (
-                "VerifiedOS Q39-i qualified the locked purecap compiler builds and consumer replays. "
+                "FreeHold Q39-i qualified the locked purecap compiler builds and consumer replays. "
                 "Q39-ii still requires passing Host CI and cold Guest CI for the settled compiler and consumers."
             ),
             "Q43": (
-                "VerifiedOS Q43 demonstrates unchanged complete-tier compiler reuse locally. "
+                "FreeHold Q43 demonstrates unchanged complete-tier compiler reuse locally. "
                 "Q43-ii still requires passing Host CI and cold Guest CI for the settled complete-tier reuse inputs."
             ),
             "M7.1": (
-                "VerifiedOS owes the authenticated installed packet validator image, composition-bound import sentry, "
+                "FreeHold owes the authenticated installed packet validator image, composition-bound import sentry, "
                 "IDL layout and caller authority derivation, raw-entry exclusion, and exact-image admission."
             ),
             "Q25am": (
@@ -2659,15 +2659,15 @@ def _verify_retained_scalar_cold_branch(row: object, directory: Path, artifacts:
         raise ValueError("purecap error-branch control changed the passing Sail trace")
 
 
-def default_verifiedos_ccomp() -> Path | None:
-    """Return the first installed VerifiedOS typed CompCert binary from `DEFAULT_CCOMP_CANDIDATES`."""
+def default_freehold_ccomp() -> Path | None:
+    """Return the first installed FreeHold typed CompCert binary from `DEFAULT_CCOMP_CANDIDATES`."""
     return _resolve_ccomp(None)
 
 
 def _resolve_ccomp(ccomp_path: Path | None) -> Path | None:
     if ccomp_path is not None:
         if not ccomp_path.is_file():
-            raise ValueError(f"--ccomp requires the VerifiedOS typed compiler executable at {ccomp_path}")
+            raise ValueError(f"--ccomp requires the FreeHold typed compiler executable at {ccomp_path}")
         return ccomp_path.resolve()
     for candidate in DEFAULT_CCOMP_CANDIDATES:
         path = Path(candidate)

@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 import tempfile
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from typing import cast
 from unittest.mock import patch
@@ -21,12 +24,13 @@ from toolchain import (
     solver_ledger,
     sync_lowering,
 )
+from toolchain.cli import holdfast_copy_trial
 from toolchain.commands import BY_NAME
 from toolchain.hashing import file_sha256, sha256_bytes
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
-VERIFIEDOS_CCOMP = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
+FREEHOLD_CCOMP = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 _ADAPTER_FOOTPRINT = """\
 #include <assert.h>
 #include <string.h>
@@ -81,6 +85,12 @@ int main(void)
 
 def _host_assets_and_profiles() -> None:
     ensure(BY_NAME["holdfast-copy-trial"].guest_only([]), "the native baseline must run in WSL on Windows")
+    for option in ("--freehold-git-dir", "--verifiedos-git-dir"):
+        with patch.object(holdfast_copy_trial, "_replay", return_value={}) as replay, redirect_stdout(StringIO()):
+            status = holdfast_copy_trial.main([option, "repo.git", "--prepared-header", "config.h", "--cc", sys.executable])
+            ensure(status == 0, f"copy-service replay failed with {option}")
+            replay.assert_called_once_with(Path("repo.git").resolve(), Path("config.h").resolve(), Path(sys.executable).resolve())
+
     hf_path = ROOT / copy_service_trial.COPY_SERVICE_EXAMPLE
     laws_path = ROOT / copy_service_trial.COPY_SERVICE_LAWS_V
     ensure(hf_path.is_file(), f"missing {hf_path}")
@@ -271,10 +281,10 @@ def _is_sha256_hex(value: object) -> bool:
 
 
 def _compcert_target_replay_binding() -> None:
-    if not VERIFIEDOS_CCOMP.is_file():
+    if not FREEHOLD_CCOMP.is_file():
         return
-    expected_ccomp_sha = file_sha256(VERIFIEDOS_CCOMP)
-    report = copy_service_trial.qualify_copy_service(ROOT, ccomp_path=VERIFIEDOS_CCOMP, replay_rocq=False)
+    expected_ccomp_sha = file_sha256(FREEHOLD_CCOMP)
+    report = copy_service_trial.qualify_copy_service(ROOT, ccomp_path=FREEHOLD_CCOMP, replay_rocq=False)
     ensure(
         report["pending_external_producers"] == dict(copy_service_trial.PENDING_EXTERNAL_PRODUCERS),
         "pending_external_producers must stay intact",

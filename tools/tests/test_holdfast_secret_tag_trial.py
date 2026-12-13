@@ -21,7 +21,7 @@ from toolchain import (
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
-VERIFIEDOS_CCOMP = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
+FREEHOLD_CCOMP = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 
 def _host_assets_profiles_and_ifc_policy() -> None:
@@ -145,7 +145,7 @@ def _c11_oracle_functional_traces_zeroize_and_negative_controls() -> None:
 
 
 def _full_qualify_secret_tag_and_compcert() -> None:
-    ccomp_arg = VERIFIEDOS_CCOMP if VERIFIEDOS_CCOMP.is_file() else None
+    ccomp_arg = FREEHOLD_CCOMP if FREEHOLD_CCOMP.is_file() else None
     report = secret_tag_trial.qualify_secret_tag(ROOT, ccomp_path=ccomp_arg, replay_rocq=True)
 
     ensure(report["schema"] == 1 and report["item"] == "Q25ek" and report["accepted"] is True, f"bad report: {report}")
@@ -213,7 +213,7 @@ def cases() -> list[Case]:
             lane="toolchain",
         ),
         Case(
-            "Q25ek full qualify_secret_tag report and VerifiedOS CompCert 3.17 oracle",
+            "Q25ek full qualify_secret_tag report and FreeHold CompCert 3.17 oracle",
             _full_qualify_secret_tag_and_compcert,
             lane="toolchain",
         ),
