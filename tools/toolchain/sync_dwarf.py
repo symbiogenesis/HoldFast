@@ -836,7 +836,7 @@ def emit_sync_debug_bundle(
             **_extract_ccomp_instruction_metadata(comp_res.stream),
         }
     else:
-        ccomp_meta = {"available": False, "reason": "VerifiedOS ccomp executable not available"}
+        ccomp_meta = {"available": False, "reason": "FreeHold ccomp executable not available"}
 
     text_sec = next(sec for sec in sections if sec.name == ".text")
     text_addr = text_sec.addr

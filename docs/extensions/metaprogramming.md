@@ -129,8 +129,8 @@ length remains represented in the generated program. The format description fixe
 the encoding independently of record layout. The codec must establish its requested
 bounds, failure and correspondence laws, and specialization must establish its
 preservation obligations. Production parsers follow the
-[required Narcissus lowering](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-043)
-and [independent descriptor review](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-046).
+[required Narcissus lowering](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-043)
+and [independent descriptor review](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-046).
 
 ### Frozen schema-1 description protocol
 
@@ -154,7 +154,7 @@ schema-1 typed introspection protocol (`DESCRIPTION_PROTOCOL_SCHEMA = 1`) over
   `WireFormat` against the frozen `Packet` descriptor, derive and elaborate the
   codec through `HygieneScope` and `elaborate.elaborate` with zero solver
   axioms, emit freestanding C11 via `emit_codec_c11`, and verify `-O0`/`-O2`
-  execution (and optional VerifiedOS `ccomp`) against an independent wire-byte
+  execution (and optional FreeHold `ccomp`) against an independent wire-byte
   oracle and mutually-agreeing wrong-codec controls.
 
 ## Hygienic construction and composition
@@ -281,7 +281,7 @@ Compile-time derivation covers many finite serialization, dispatch and registry
 uses of runtime reflection. Data or schemas first discovered during execution
 need explicit runtime descriptors, a confined interpreter or a later build; no
 compile-time construct makes unknown information available earlier. The
-[native admission rules](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-02-008) still govern executable updates.
+[native admission rules](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-02-008) still govern executable updates.
 
 Compiler services expose located syntax, resolved symbols, types, elaboration,
 dependencies, generated definitions and diagnostics to analyzers and tools. They

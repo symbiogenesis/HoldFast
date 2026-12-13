@@ -52,10 +52,10 @@ PENDING_EXTERNAL_PRODUCERS: Final[dict[str, str]] = {
     "Q25an": "concrete CHERI-RISC-V byte, frame, initialization, and scoped-resource laws over canonical Sail",
     "Q25ao": "retained source-to-target Clight/CompCert refinement through CHERI-CompCert to canonical Sail",
     "Q25ap": "contextual security preservation at the installed purecap service endpoint",
-    "Q25aq": "independently checked TAL and exact-image admission receipt (VerifiedOS Q35/Q39)",
+    "Q25aq": "independently checked TAL and exact-image admission receipt (FreeHold Q35/Q39)",
 }
 
-_FALLBACK_VERIFIEDOS_CCOMP: Final = first_slice.QUALIFIED_Q39_CCOMP
+_FALLBACK_FREEHOLD_CCOMP: Final = first_slice.QUALIFIED_Q39_CCOMP
 _EXTRA_HELPERS_END: Final = "#endif /* HOLDFAST_SYNC_EXTRA_HELPERS_H */"
 _FORBIDDEN_CT_LOOP_TOKEN_RE: Final = re.compile(r"\b(?:return|break|goto|if)\b")
 
@@ -650,7 +650,7 @@ def _run_compcert_oracle(
     if resolved_ccomp is None:
         return {
             "available": False,
-            "reason": "VerifiedOS ccomp executable not available",
+            "reason": "FreeHold ccomp executable not available",
         }
 
     ccomp_sha = file_sha256(resolved_ccomp)
@@ -673,7 +673,7 @@ def _run_compcert_oracle(
             tmp_dir / "compile_pos",
         )
         if comp_res.exit_code != 0:
-            raise RuntimeError(f"VerifiedOS ccomp compilation failed: {comp_res.output}")
+            raise RuntimeError(f"FreeHold ccomp compilation failed: {comp_res.output}")
 
         interp_pos = compiler_diff.interpret_c(
             [str(resolved_ccomp), "-Wp,-ffreestanding"],
@@ -993,7 +993,7 @@ def qualify_secret_tag(
 
 def main(argv: list[str] | None = None) -> int:
     argp = argparse.ArgumentParser(description="Run Q25ek secret-tag verification and zeroization trial")
-    argp.add_argument("--ccomp", type=Path, default=None, help="Optional path to VerifiedOS ccomp executable")
+    argp.add_argument("--ccomp", type=Path, default=None, help="Optional path to FreeHold ccomp executable")
     argp.add_argument("--skip-rocq", action="store_true", help="Skip Rocq compilation/rocqchk replay")
     parsed_args = argp.parse_args(argv)
     root = Path(__file__).resolve().parents[2]

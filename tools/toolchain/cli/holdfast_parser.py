@@ -1718,8 +1718,8 @@ def _run_first_slice_bindings(root: Path, args: argparse.Namespace) -> dict[str,
     return output
 
 
-def _run_verifiedos_handoff(root: Path, args: argparse.Namespace) -> dict[str, object]:
-    from toolchain import verifiedos_handoff
+def _run_freehold_handoff(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import verifiedos_handoff as handoff
 
     if args.export_bundle is not None and args.verify is None:
         raise ValueError("--export-bundle requires --verify with the original producer manifest")
@@ -1729,7 +1729,7 @@ def _run_verifiedos_handoff(root: Path, args: argparse.Namespace) -> dict[str, o
         if args.protected_entry_report is not None and args.output is None:
             raise ValueError("--protected-entry-report supplies a report when building a handoff manifest")
         if args.output is not None:
-            verifiedos_handoff.build_verifiedos_handoff(
+            handoff.build_handoff(
                 root,
                 output_path=args.output,
                 ccomp_path=args.ccomp,
@@ -1743,11 +1743,11 @@ def _run_verifiedos_handoff(root: Path, args: argparse.Namespace) -> dict[str, o
         elif args.ccomp is not None and not args.verify.is_dir():
             raise ValueError("--ccomp selects the consumer compiler for a portable handoff bundle")
         if args.export_bundle is not None or args.verify.is_dir():
-            return verifiedos_handoff.verify_verifiedos_handoff(
+            return handoff.verify_handoff(
                 root, args.verify, ccomp_path=args.ccomp, export_bundle=args.export_bundle,
             )
-        return verifiedos_handoff.verify_verifiedos_handoff(root, args.verify)
-    return verifiedos_handoff.build_verifiedos_handoff(
+        return handoff.verify_handoff(root, args.verify)
+    return handoff.build_handoff(
         root,
         output_path=args.output,
         ccomp_path=args.ccomp,
@@ -1902,7 +1902,7 @@ def main(argv: list[str] | None = None) -> int:
     codec.add_argument("--requester-module", help="enforces module privacy when distinct from the defining module")
     codec.add_argument("--emit-source", action="store_true", help="include generated HoldFast source in JSON output")
     codec.add_argument("--qualify", action="store_true", help="run the Q25cx frozen description protocol and C11/CompCert codec qualification")
-    codec.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable (used with --qualify)")
+    codec.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable (used with --qualify)")
     codec.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay (used with --qualify)")
     math_insp = commands.add_parser(
         "inspect-math", help="export or offline-verify versioned mathematical compiler inspection snapshots",
@@ -2087,14 +2087,14 @@ def main(argv: list[str] | None = None) -> int:
         help="qualify Q25bb copy-service Rocq laws, C11/CompCert ABI replay, fault controls, and evolution",
     )
     c_copy_svc.set_defaults(report=_run_qualify_copy_service)
-    c_copy_svc.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_copy_svc.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     c_copy_svc.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_two_phase = commands.add_parser(
         "check-two-phase-lowering",
         help="qualify Q25cd two-phase receiver lowering with Rocq proofs and C11/CompCert execution",
     )
     c_two_phase.set_defaults(report=_run_check_two_phase_lowering)
-    c_two_phase.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_two_phase.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     c_two_phase.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_rel_eff = commands.add_parser(
         "check-release-effects",
@@ -2113,7 +2113,7 @@ def main(argv: list[str] | None = None) -> int:
     c_emit_sync_dwarf.set_defaults(report=_run_emit_sync_dwarf)
     c_emit_sync_dwarf.add_argument("source", type=Path, help="HoldFast synchronous source file")
     c_emit_sync_dwarf.add_argument("--output", required=True, type=Path, help="destination bundle directory")
-    c_emit_sync_dwarf.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_emit_sync_dwarf.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     c_insp_low = commands.add_parser(
         "inspect-lowering",
         help="export or offline-verify a lowering inspection snapshot for a synchronous module",
@@ -2129,21 +2129,21 @@ def main(argv: list[str] | None = None) -> int:
         help="qualify Q25at checked synchronous frontend correspondence across Rocq, modules, and C11",
     )
     c_frontend_corr.set_defaults(report=_run_check_frontend_correspondence)
-    c_frontend_corr.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_frontend_corr.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     c_frontend_corr.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_lending_loops = commands.add_parser(
         "check-lending-loops",
         help="qualify Q25fa carried-loan and lending-loop lowering with Rocq and C11/CompCert",
     )
     c_lending_loops.set_defaults(report=_run_check_lending_loops)
-    c_lending_loops.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_lending_loops.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     c_lending_loops.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_graded_erasure = commands.add_parser(
         "check-graded-erasure",
         help="qualify Q25be graded lowering and erasure with Rocq and C11/CompCert",
     )
     c_graded_erasure.set_defaults(report=_run_check_graded_erasure)
-    c_graded_erasure.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_graded_erasure.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     c_graded_erasure.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_graded_core = commands.add_parser(
         "check-graded-core",
@@ -2221,23 +2221,23 @@ def main(argv: list[str] | None = None) -> int:
         help="run Q25ap/Q25aq protected-entry exclusion audit across Rocq, ELF symtab, scalar profile, and Sail",
     )
     c_pkt_audit.set_defaults(report=_run_audit_packet_entry)
-    c_pkt_audit.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
-    c_pkt_audit.add_argument("--simulator", type=Path, help="optional VerifiedOS sail_riscv_sim executable")
-    c_pkt_audit.add_argument("--profile", type=Path, help="optional VerifiedOS profile JSON")
+    c_pkt_audit.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
+    c_pkt_audit.add_argument("--simulator", type=Path, help="optional FreeHold sail_riscv_sim executable")
+    c_pkt_audit.add_argument("--profile", type=Path, help="optional FreeHold profile JSON")
     c_pkt_audit.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_secret_tag = commands.add_parser(
         "check-secret-tag",
         help="qualify Q25ek constant-time authentication tag verification, trace equivalence, and zeroization",
     )
     c_secret_tag.set_defaults(report=_run_check_secret_tag)
-    c_secret_tag.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_secret_tag.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     c_secret_tag.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_arena_trial = commands.add_parser(
         "check-arena-trial",
         help="qualify Q25bs fixed-capacity bump arena and async device-grant lifecycle trial",
     )
     c_arena_trial.set_defaults(report=_run_check_arena_trial)
-    c_arena_trial.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_arena_trial.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     c_arena_trial.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_opaque_loans = commands.add_parser(
         "check-opaque-loans",
@@ -2256,7 +2256,7 @@ def main(argv: list[str] | None = None) -> int:
         help="qualify Q25bg handler embedding, Q25bi scalar-counter MUT-CLIENT, and Q25bl cell protocols locally",
     )
     c_ext_clients.set_defaults(report=_run_check_extension_clients)
-    c_ext_clients.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable")
+    c_ext_clients.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     c_ext_clients.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_rel_closure = commands.add_parser(
         "qualify-release-closure",
@@ -2273,29 +2273,29 @@ def main(argv: list[str] | None = None) -> int:
     )
     c_maint_reh.set_defaults(report=_run_rehearse_maintenance)
     c_maint_reh.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
-    c_vos_handoff = commands.add_parser(
-        "verifiedos-handoff",
-        help="build or strictly verify a Q25ar schema-1 VerifiedOS readiness handoff manifest",
+    c_handoff = commands.add_parser(
+        "freehold-handoff", aliases=["verifiedos-handoff"],
+        help="build or strictly verify a Q25ar schema-1 FreeHold readiness handoff manifest",
     )
-    c_vos_handoff.set_defaults(report=_run_verifiedos_handoff)
-    c_vos_handoff.add_argument("--output", type=Path, help="atomically write schema-1 handoff manifest JSON")
-    c_vos_handoff.add_argument("--verify", type=Path, help="verify a producer manifest or portable handoff directory")
-    c_vos_handoff.add_argument(
+    c_handoff.set_defaults(report=_run_freehold_handoff)
+    c_handoff.add_argument("--output", type=Path, help="atomically write schema-1 handoff manifest JSON")
+    c_handoff.add_argument("--verify", type=Path, help="verify a producer manifest or portable handoff directory")
+    c_handoff.add_argument(
         "--export-bundle",
         type=Path,
         metavar="NEW_DIRECTORY",
         help="publish the verified manifest with its original packet evidence",
     )
-    c_vos_handoff.add_argument("--ccomp", type=Path, help="optional VerifiedOS ccomp executable to bind")
-    c_vos_handoff.add_argument("--simulator", type=Path, help="optional VerifiedOS Sail simulator executable to bind")
-    c_vos_handoff.add_argument("--profile", type=Path, help="optional VerifiedOS Sail JSON profile to bind")
-    c_vos_handoff.add_argument("--packet-receipt", type=Path, help="bind a compiler-backed first-slice replay receipt")
-    c_vos_handoff.add_argument(
+    c_handoff.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable to bind")
+    c_handoff.add_argument("--simulator", type=Path, help="optional FreeHold Sail simulator executable to bind")
+    c_handoff.add_argument("--profile", type=Path, help="optional FreeHold Sail JSON profile to bind")
+    c_handoff.add_argument("--packet-receipt", type=Path, help="bind a compiler-backed first-slice replay receipt")
+    c_handoff.add_argument(
         "--protected-entry-report", type=Path,
         help="bind a retained protected entry report to the compiler-backed packet replay",
     )
-    c_vos_handoff.add_argument("--live", action="store_true", help="run live local producer checks while building")
-    c_vos_handoff.add_argument("--no-rocq", action="store_true", help="skip Rocq replay during --live checks")
+    c_handoff.add_argument("--live", action="store_true", help="run live local producer checks while building")
+    c_handoff.add_argument("--no-rocq", action="store_true", help="skip Rocq replay during --live checks")
     c_emit_dwarf = commands.add_parser(
         "emit-dwarf", help="emit and verify an exact-image DWARF v4 debug sidecar for a packet control",
     )
@@ -2370,12 +2370,12 @@ def main(argv: list[str] | None = None) -> int:
         "first-slice",
         help="replay packet-validator source proofs in Rocq and assembly controls in Sail",
     )
-    first_slice.add_argument("--ccomp", type=Path, help="require compiler replay with this VerifiedOS typed ccomp")
+    first_slice.add_argument("--ccomp", type=Path, help="require compiler replay with this FreeHold typed ccomp")
     first_slice.add_argument("--trace", action="store_true", help="retain a bounded packet compiler timeline alongside the receipt")
     protected = commands.add_parser(
         "packet-protected-entry", help="run the compiled development packet entry with a bounded Sail caller",
     )
-    protected.add_argument("--ccomp", type=Path, required=True, help="the contained VerifiedOS typed ccomp")
+    protected.add_argument("--ccomp", type=Path, required=True, help="the contained FreeHold typed ccomp")
     packet = commands.add_parser("packet-example", help="run a packet through the validator and display the destination bytes")
     packet.add_argument("packet", type=_packet_bytes, metavar="HEX", help="up to eight hexadecimal bytes")
     packet.add_argument("--source", type=Path, default=Path(_FIRST_SLICE_EXAMPLE), help="validator source to elaborate and run")

@@ -677,7 +677,7 @@ def check_module_correspondence(
         }
 
     verified = _verify_lowered_module_receipt(source, ast_root, checked, lowered)
-    compcert_compile: JsonObject = {"available": False, "reason": "VerifiedOS ccomp executable not available"}
+    compcert_compile: JsonObject = {"available": False, "reason": "FreeHold ccomp executable not available"}
     if resolved_ccomp is not None:
         with tempfile.TemporaryDirectory(prefix="holdfast-frontend-corr-ccomp-") as tmp:
             tmp_dir = Path(tmp)

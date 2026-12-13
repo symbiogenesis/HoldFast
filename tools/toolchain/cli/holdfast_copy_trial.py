@@ -100,7 +100,8 @@ def _replay(git_dir: Path, prepared_header: Path, cc: Path) -> dict[str, object]
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verifiedos-git-dir", required=True, type=Path, help="local VerifiedOS Git directory")
+    parser.add_argument("--freehold-git-dir", "--verifiedos-git-dir", required=True, type=Path,
+                        help="local FreeHold Git directory")
     parser.add_argument("--prepared-header", required=True, type=Path, help="copy_service_config.h from the frozen recipe")
     parser.add_argument("--cc", default="cc", help="native C compiler executable (default: cc)")
     args = parser.parse_args(argv)
@@ -109,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"holdfast-copy-trial: C compiler unavailable: {args.cc}", file=sys.stderr)
         return 1
     try:
-        report = _replay(args.verifiedos_git_dir.resolve(), args.prepared_header.resolve(), Path(compiler).resolve())
+        report = _replay(args.freehold_git_dir.resolve(), args.prepared_header.resolve(), Path(compiler).resolve())
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"holdfast-copy-trial: {error}", file=sys.stderr)
         return 1

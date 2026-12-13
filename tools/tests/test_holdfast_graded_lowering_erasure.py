@@ -80,7 +80,7 @@ def _qualify_end_to_end_case() -> None:
     )
 
     compcert = cast("dict[str, object]", exec_rep["compcert_sail"])
-    if graded_lowering_erasure.VERIFIEDOS_CCOMP_PATH.is_file():
+    if graded_lowering_erasure.FREEHOLD_CCOMP_PATH.is_file():
         ensure(compcert.get("available") is True, f"expected CompCert available: {compcert!r}")
         ensure(compcert.get("exit_code") == 0, f"CompCert compilation failed: {compcert!r}")
     else:

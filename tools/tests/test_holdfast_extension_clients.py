@@ -132,8 +132,8 @@ def _q25bg_handler_embedding_replay_case() -> None:
 
 def _q25bi_mut_client_c11_compcert_case() -> None:
     ccomp = (
-        extension_clients.VERIFIEDOS_CCOMP_PATH
-        if extension_clients.VERIFIEDOS_CCOMP_PATH.is_file()
+        extension_clients.FREEHOLD_CCOMP_PATH
+        if extension_clients.FREEHOLD_CCOMP_PATH.is_file()
         else None
     )
     report = extension_clients.qualify_q25bi_mut_client(ccomp_path=ccomp, replay_rocq=True)
@@ -224,8 +224,8 @@ def _q25bl_source_bound_case() -> None:
 
 def _end_to_end_extension_clients_case() -> None:
     ccomp = (
-        extension_clients.VERIFIEDOS_CCOMP_PATH
-        if extension_clients.VERIFIEDOS_CCOMP_PATH.is_file()
+        extension_clients.FREEHOLD_CCOMP_PATH
+        if extension_clients.FREEHOLD_CCOMP_PATH.is_file()
         else None
     )
     report = extension_clients.qualify_extension_clients(

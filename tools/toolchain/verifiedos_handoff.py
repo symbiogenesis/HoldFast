@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Q25ar VerifiedOS readiness handoff manifest builder and strict receipt/claim verifier.
+"""Q25ar FreeHold readiness handoff manifest builder and strict receipt/claim verifier.
 
 Contract owners:
 - [Q25ar](../../PLAN.md#q25ar)
@@ -445,7 +445,7 @@ def _tool_identity(label: str, path: Path | None) -> dict[str, str] | None:
         return None
     resolved = path.resolve()
     if not resolved.is_file():
-        raise ValueError(f"VerifiedOS {label} not found at {path}")
+        raise ValueError(f"FreeHold {label} not found at {path}")
     return {
         "path": str(resolved),
         "sha256": file_sha256(resolved),
@@ -465,11 +465,11 @@ def _bind_packet_replay(
             raise ValueError(f"packet replay input differs from the committed HoldFast source closure: {path}")
     execution = cast("dict[str, object]", binding["execution_inputs"])
     if execution["compcert_available"] is not True:
-        raise ValueError("VerifiedOS packet replay requires a first-slice receipt with CompCert execution")
+        raise ValueError("FreeHold packet replay requires a first-slice receipt with CompCert execution")
     files = cast("dict[str, dict[str, str]]", execution["files"])
     component_digest = binding["protected_component_sha256"]
     if not isinstance(component_digest, str):
-        raise TypeError("VerifiedOS packet replay is missing the checked protected component digest")
+        raise TypeError("FreeHold packet replay is missing the checked protected component digest")
     if source_core is not None:
         _check_packet_source_package(source_core, binding)
     return _PacketReplay({
@@ -501,7 +501,7 @@ def _check_packet_source_package(source_core: Mapping[str, object], binding: Map
 def _q25bb_deployed_claim_descriptions() -> dict[str, str]:
     return {
         "copy_service_installed_wiring": (
-            "Authenticated installed copy-service image and capability wiring on the VerifiedOS target (M7.1a/d)"
+            "Authenticated installed copy-service image and capability wiring on the FreeHold target (M7.1a/d)"
         ),
         "copy_service_target_envelopes": (
             "Measured target cycle and per-class storage envelopes for the installed copy-service image (M7.1c/e)"
@@ -1317,7 +1317,7 @@ def _collect_local_producers(
     live_checks: dict[str, dict[str, object] | None] = {}
     if run_live_checks:
         def run(spec: ProducerSpec) -> dict[str, object]:
-            # The [consumer](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/vos/holdfast_pin_replay.py)
+            # The [consumer](https://github.com/symbiogenesis/FreeHold/blob/main/tools/vos/holdfast_pin_replay.py)
             # supplies precomputed checks for the configured toolchain using the default call signature.
             if spec.item == "Q25ap" and (simulator_path is not None or profile_path is not None):
                 return _run_producer_live_check(spec, root, ccomp_path=ccomp_path, replay_rocq=replay_rocq,
@@ -1360,7 +1360,7 @@ def _collect_local_producers(
     return ledger
 
 
-def build_verifiedos_handoff(
+def build_handoff(
     root: Path,
     *,
     output_path: Path | None = None,
@@ -1372,13 +1372,13 @@ def build_verifiedos_handoff(
     run_live_checks: bool = False,
     replay_rocq: bool = False,
 ) -> dict[str, object]:
-    """Build a schema-1 content-addressed VerifiedOS readiness handoff manifest."""
+    """Build a schema-1 content-addressed FreeHold readiness handoff manifest."""
     resolved_root = root.resolve(strict=True)
     if protected_entry_path is not None and packet_receipt_path is None:
         raise ValueError("a protected entry report requires a compiler-backed packet receipt")
     git_revision = _git_revision(resolved_root)
     source_closure = _compute_source_closure(resolved_root, git_revision)
-    verifiedos_tools: ToolIdentities = {
+    target_tools: ToolIdentities = {
         "ccomp": _tool_identity("ccomp", ccomp_path),
         "simulator": _tool_identity("simulator", simulator_path),
         "profile": _tool_identity("profile", profile_path),
@@ -1389,14 +1389,14 @@ def build_verifiedos_handoff(
         if output_path is not None and output_path.resolve() == packet_receipt_path:
             raise ValueError("handoff output would overwrite the packet receipt")
         packet_replay = _bind_packet_replay(resolved_root, packet_receipt_path, source_closure)
-        for name, tool in verifiedos_tools.items():
+        for name, tool in target_tools.items():
             if tool is not None and tool != packet_replay.tools[name]:
-                raise ValueError(f"VerifiedOS {name} does not match the packet replay tool identity")
-        verifiedos_tools = packet_replay.tools
+                raise ValueError(f"FreeHold {name} does not match the packet replay tool identity")
+        target_tools = packet_replay.tools
 
-    compiler = verifiedos_tools["ccomp"]
-    simulator = verifiedos_tools["simulator"]
-    profile = verifiedos_tools["profile"]
+    compiler = target_tools["ccomp"]
+    simulator = target_tools["simulator"]
+    profile = target_tools["profile"]
     local_producers = _collect_local_producers(
         resolved_root, source_closure,
         ccomp_path=None if compiler is None else Path(compiler["path"]),
@@ -1418,18 +1418,18 @@ def build_verifiedos_handoff(
         _verify_copy_service_coverage(resolved_root, copy_live, source_closure, replay_rocq=replay_rocq)
     entry_live = local_producers["Q25ap"]["live_check"]
     if isinstance(entry_live, Mapping):
-        actual_tools = _verify_verifiedos_tools(entry_live.get("target_tools"))
-        if any(tool is not None and tool != actual_tools[name] for name, tool in verifiedos_tools.items()):
-            raise ValueError("handoff Q25ap target tools differ from the selected VerifiedOS tools")
-        verifiedos_tools = actual_tools
-        _verify_entry_tool_modes(entry_live, verifiedos_tools)
+        actual_tools = _verify_target_tools(entry_live.get("target_tools"))
+        if any(tool is not None and tool != actual_tools[name] for name, tool in target_tools.items()):
+            raise ValueError("handoff Q25ap target tools differ from the selected FreeHold tools")
+        target_tools = actual_tools
+        _verify_entry_tool_modes(entry_live, target_tools)
         _verify_entry_bridge(resolved_root, entry_live, source_closure, replay_rocq=replay_rocq)
     if run_live_checks and packet_receipt_path is not None:
         rebound = _bind_packet_replay(
             resolved_root, packet_receipt_path, source_closure, source_core=source_core,
         )
         if rebound != packet_replay:
-            raise ValueError("VerifiedOS packet replay changed during live handoff checks")
+            raise ValueError("FreeHold packet replay changed during live handoff checks")
     protected_entry = None
     if protected_entry_path is not None and packet_replay is not None:
         protected_entry_path = protected_entry_path.resolve(strict=True)
@@ -1437,14 +1437,14 @@ def build_verifiedos_handoff(
             raise ValueError("handoff output would overwrite the protected entry report")
         protected_entry = packet_protected.bind_report(
             protected_entry_path, revision=git_revision, source_sha256=source_closure[first_slice.EXAMPLE],
-            component_sha256=packet_replay.protected_component_sha256, tool_identities=verifiedos_tools,
+            component_sha256=packet_replay.protected_component_sha256, tool_identities=target_tools,
         )
     payload: dict[str, object] = {
         "schema": SCHEMA_VERSION,
         "scope": SCOPE,
         "git_revision": git_revision,
         "source_closure": source_closure,
-        "verifiedos_tools": verifiedos_tools,
+        "verifiedos_tools": target_tools,
         "packet_replay": None if packet_replay is None else packet_replay.manifest_entry,
         "local_producers": local_producers,
         "deployed_claims": _expected_deployed_claims(),
@@ -1539,8 +1539,8 @@ def _verify_blocking_dependencies(manifest: Mapping[str, object]) -> dict[str, s
     return dict(expected)
 
 
-def _verify_verifiedos_tools(raw_tools: object, *,
-                            local_files: Mapping[str, dict[str, str]] | None = None) -> ToolIdentities:
+def _verify_target_tools(raw_tools: object, *,
+                         local_files: Mapping[str, dict[str, str]] | None = None) -> ToolIdentities:
     if not isinstance(raw_tools, Mapping) or set(raw_tools) != set(_TARGET_TOOLS):
         raise ValueError("handoff manifest verifiedos_tools structure is malformed")
     verified: ToolIdentities = {}
@@ -1550,7 +1550,7 @@ def _verify_verifiedos_tools(raw_tools: object, *,
             verified[tool_name] = None
             continue
         if not isinstance(entry, Mapping) or set(entry.keys()) != {"path", "sha256"}:
-            raise ValueError(f"handoff manifest VerifiedOS tool entry {tool_name!r} is malformed")
+            raise ValueError(f"handoff manifest FreeHold tool entry {tool_name!r} is malformed")
         path_raw = entry.get("path")
         digest = entry.get("sha256")
         if (
@@ -1559,16 +1559,16 @@ def _verify_verifiedos_tools(raw_tools: object, *,
             or not isinstance(digest, str)
             or _SHA256_RE.fullmatch(digest) is None
         ):
-            raise ValueError(f"handoff manifest VerifiedOS tool identity {tool_name!r} is malformed")
+            raise ValueError(f"handoff manifest FreeHold tool identity {tool_name!r} is malformed")
         if local_files is not None and tool_name not in local_files:
-            raise ValueError(f"local VerifiedOS {tool_name} is missing")
+            raise ValueError(f"local FreeHold {tool_name} is missing")
         tool_path = Path(path_raw) if local_files is None else Path(local_files[tool_name]["path"])
         if not tool_path.is_file():
-            raise ValueError(f"recorded VerifiedOS {tool_name} is missing at {tool_path}")
+            raise ValueError(f"recorded FreeHold {tool_name} is missing at {tool_path}")
         actual_digest = file_sha256(tool_path)
         if actual_digest != digest:
             raise ValueError(
-                f"recorded VerifiedOS {tool_name} SHA-256 changed at {tool_path}: "
+                f"recorded FreeHold {tool_name} SHA-256 changed at {tool_path}: "
                 f"expected {digest}, got {actual_digest}"
             )
         verified[tool_name] = {"path": path_raw, "sha256": digest}
@@ -1580,7 +1580,7 @@ def _verify_entry_tool_modes(live_check: Mapping[str, object], tools: ToolIdenti
             or live_check.get("ccomp_used") is not (tools["ccomp"] is not None)
             or live_check.get("sail_executed") is not (tools["simulator"] is not None)
             or live_check.get("sail_executed") is not (tools["profile"] is not None)):
-        raise ValueError("handoff Q25ap target tool identities or execution modes differ from the VerifiedOS tools")
+        raise ValueError("handoff Q25ap target tool identities or execution modes differ from the FreeHold tools")
 
 
 def _verify_packet_replay(
@@ -1777,9 +1777,9 @@ def _verify_local_producers(
     }
 
 
-def verify_verifiedos_handoff(root: Path, manifest_path: Path, *, ccomp_path: Path | None = None,
-                            export_bundle: Path | None = None) -> dict[str, object]:
-    """Strictly verify a VerifiedOS readiness handoff manifest against `root`."""
+def verify_handoff(root: Path, manifest_path: Path, *, ccomp_path: Path | None = None,
+                   export_bundle: Path | None = None) -> dict[str, object]:
+    """Strictly verify a FreeHold readiness handoff manifest against `root`."""
     resolved_root = root.resolve(strict=True)
     bundle = manifest_path.absolute() if manifest_path.is_dir() else None
     if bundle is not None:
@@ -1831,7 +1831,7 @@ def verify_verifiedos_handoff(root: Path, manifest_path: Path, *, ccomp_path: Pa
 
     local_files = (cast("dict[str, dict[str, str]]", first_slice._execution_inputs(ccomp_path)["files"])
                    if bundle is not None else None)
-    tools = _verify_verifiedos_tools(manifest.get("verifiedos_tools"), local_files=local_files)
+    tools = _verify_target_tools(manifest.get("verifiedos_tools"), local_files=local_files)
     producers = _verify_local_producers(resolved_root, manifest, actual_closure)
     entry_live = producers["Q25ap"]["live_check"]
     if isinstance(entry_live, Mapping):

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Behavioral and adversarial refusal tests for Q25ar VerifiedOS readiness handoff."""
+"""Behavioral and adversarial refusal tests for Q25ar FreeHold readiness handoff."""
 
 from __future__ import annotations
 
@@ -34,9 +34,9 @@ from toolchain import (
     packet_protected,
     packet_source_core,
     parser,
-    verifiedos_handoff,
 )
 from toolchain import compiler_diff as cd
+from toolchain import verifiedos_handoff as handoff
 from toolchain.hashing import file_sha256
 from toolchain.jsonutil import json_digest
 
@@ -150,8 +150,8 @@ def _expect_refusal(action: Callable[[], object], expected_fragment: str) -> Non
 
 def _manifest_generation_and_roundtrip() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-roundtrip-") as temporary:
-        out_path = Path(temporary) / "nested" / "verifiedos-handoff.json"
-        manifest = verifiedos_handoff.build_verifiedos_handoff(ROOT, output_path=out_path)
+        out_path = Path(temporary) / "nested" / "freehold-handoff.json"
+        manifest = handoff.build_handoff(ROOT, output_path=out_path)
         ensure(out_path.is_file(), "atomic export did not publish handoff manifest")
         disk_manifest = json.loads(out_path.read_text(encoding="utf-8"))
         ensure(disk_manifest == manifest, "written manifest differs from returned manifest")
@@ -202,9 +202,9 @@ def _manifest_generation_and_roundtrip() -> None:
             ensure(entry.get("live_check") is None, f"{item} live_check should be None by default")
 
         deployed = cast("dict[str, dict[str, object]]", manifest["deployed_claims"])
-        for claim in verifiedos_handoff.Q25BA_DEPLOYED_CLAIMS:
+        for claim in handoff.Q25BA_DEPLOYED_CLAIMS:
             ensure(deployed["Q25ba"][claim] is False, f"Q25ba.{claim} must be False")
-        for claim in verifiedos_handoff.Q25BB_DEPLOYED_CLAIMS:
+        for claim in handoff.Q25BB_DEPLOYED_CLAIMS:
             ensure(deployed["Q25bb"][claim] is False, f"Q25bb.{claim} must be False")
         ensure(manifest["production_admission"] is False, "production_admission must be False")
         ensure(manifest["artifact_accepted"] is False, "artifact_accepted must be False")
@@ -214,14 +214,14 @@ def _manifest_generation_and_roundtrip() -> None:
         )
 
         blockers = cast("dict[str, str]", manifest["blocking_dependencies"])
-        for blocker in verifiedos_handoff.REQUIRED_EXTERNAL_BLOCKERS:
+        for blocker in handoff.REQUIRED_EXTERNAL_BLOCKERS:
             ensure(
                 isinstance(blockers.get(blocker), str) and bool(blockers[blocker].strip()),
                 f"missing required external blocker {blocker!r}",
             )
 
         packet_blockers = cast("dict[str, str]", first_slice.build_foundation_inventory()["blocking_dependencies"])
-        ensure("Q43" in verifiedos_handoff.REQUIRED_EXTERNAL_BLOCKERS, "handoff does not require Q43")
+        ensure("Q43" in handoff.REQUIRED_EXTERNAL_BLOCKERS, "handoff does not require Q43")
         for item in ("Q39", "Q43"):
             ensure(blockers[item] == packet_blockers[item], f"handoff lost the packet's {item} prerequisite")
         ensure(blockers["M7.1"].startswith(packet_blockers["M7.1"])
@@ -229,7 +229,7 @@ def _manifest_generation_and_roundtrip() -> None:
                and "installed per-class storage peaks" in blockers["M7.1"],
                "handoff lost an installed packet or copy-service prerequisite")
 
-        verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path)
+        verified = handoff.verify_handoff(ROOT, out_path)
         ensure(verified["status"] == "matched", f"expected matched status, got {verified!r}")
         ensure(verified["manifest_sha256"] == manifest["manifest_sha256"], "verified digest mismatch")
         ensure(verified["packet_replay"] is None, "inventory-only verification reports a packet replay")
@@ -264,27 +264,27 @@ def _check_source_closure_format(object_format: str) -> None:
         _pin_sources(root, object_format, source.name, later_source.name)
         subprocess.run(["git", "update-index", "--assume-unchanged", "--", source.name], cwd=root, check=True)
 
-        manifest = verifiedos_handoff.build_verifiedos_handoff(root, output_path=output)
-        verified = verifiedos_handoff.verify_verifiedos_handoff(root, output)
+        manifest = handoff.build_handoff(root, output_path=output)
+        verified = handoff.verify_handoff(root, output)
         ensure(verified["status"] == "matched", "committed source failed verification")
 
         source.write_bytes(modified)
         later_source.write_bytes(modified)
         refusal = f"differs from Git revision {manifest['git_revision']}: {source.name}"
-        _expect_refusal(lambda: verifiedos_handoff.build_verifiedos_handoff(root), refusal)
+        _expect_refusal(lambda: handoff.build_handoff(root), refusal)
         later_source.write_bytes(original)
         closure = cast("dict[str, str]", manifest["source_closure"])
         closure[source.name] = hashlib.sha256(modified).hexdigest()
         _write_manifest(output, _resign(manifest))
-        _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(root, output), refusal)
+        _expect_refusal(lambda: handoff.verify_handoff(root, output), refusal)
 
         source.write_bytes(original)
         with patch.object(
-            verifiedos_handoff, "_collect_local_producers",
+            handoff, "_collect_local_producers",
             side_effect=lambda *_args, **_kwargs: source.write_bytes(modified),
         ):
             _expect_refusal(
-                lambda: verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True),
+                lambda: handoff.build_handoff(root, run_live_checks=True),
                 refusal,
             )
 
@@ -302,7 +302,7 @@ def _check_source_closure_format(object_format: str) -> None:
             ["git", "replace", str(manifest["git_revision"]), alternate],
             cwd=root, check=True, capture_output=True,
         )
-        _expect_refusal(lambda: verifiedos_handoff.build_verifiedos_handoff(root), refusal)
+        _expect_refusal(lambda: handoff.build_handoff(root), refusal)
 
         # Warm racily-clean cache hit must still detect edits and file symlinks.
         subprocess.run(["git", "replace", "-d", str(manifest["git_revision"])], cwd=root, check=True, capture_output=True)
@@ -346,12 +346,12 @@ def _producer_census_requires_committed_modules() -> None:
         module.write_bytes(b"# committed producer fixture\n")
         _pin_sources(root, "sha1", frontend)
 
-        manifest = verifiedos_handoff.build_verifiedos_handoff(root, output_path=output)
+        manifest = handoff.build_handoff(root, output_path=output)
         closure = cast("dict[str, str]", manifest["source_closure"])
         producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
         ensure(producers["Q25at"]["module_sha256"] == closure[frontend], "committed producer lost its identity")
         ensure(producers["Q25as"]["present"] is False, "absent producer unexpectedly present")
-        ensure(verifiedos_handoff.verify_verifiedos_handoff(root, output)["status"] == "matched",
+        ensure(handoff.verify_handoff(root, output)["status"] == "matched",
                "committed producer census failed to verify")
 
         for relative in (unpinned_primary, unpinned_sibling):
@@ -360,11 +360,11 @@ def _producer_census_requires_committed_modules() -> None:
             if relative == unpinned_sibling:
                 subprocess.run(["git", "add", "--", relative], cwd=root, check=True, capture_output=True)
             refusal = f"producer is outside the committed source closure: {relative}"
-            with patch.object(verifiedos_handoff, "_run_producer_live_check",
+            with patch.object(handoff, "_run_producer_live_check",
                               side_effect=AssertionError("uncommitted producer should not be run")):
-                _expect_refusal(partial(verifiedos_handoff.build_verifiedos_handoff, root, run_live_checks=True),
+                _expect_refusal(partial(handoff.build_handoff, root, run_live_checks=True),
                                 refusal)
-                _expect_refusal(partial(verifiedos_handoff.build_verifiedos_handoff, root), refusal)
+                _expect_refusal(partial(handoff.build_handoff, root), refusal)
 
             substituted = copy.deepcopy(manifest)
             entries = cast("dict[str, dict[str, object]]", substituted["local_producers"])
@@ -376,30 +376,30 @@ def _producer_census_requires_committed_modules() -> None:
             else:
                 entries["Q25at"]["optional_sibling_modules"] = {relative: file_sha256(path)}
             _write_manifest(output, _resign(substituted))
-            _expect_refusal(partial(verifiedos_handoff.verify_verifiedos_handoff, root, output), refusal)
+            _expect_refusal(partial(handoff.verify_handoff, root, output), refusal)
             path.unlink()
 
         def arrived_during_live_check(*_args: object, **_kwargs: object) -> dict[str, object]:
             (root / unpinned_sibling).write_bytes(b"# producer appeared during replay\n")
             return {"ran": True, "accepted": False}
 
-        with patch.object(verifiedos_handoff, "_run_producer_live_check", side_effect=arrived_during_live_check):
-            _expect_refusal(partial(verifiedos_handoff.build_verifiedos_handoff, root, run_live_checks=True),
+        with patch.object(handoff, "_run_producer_live_check", side_effect=arrived_during_live_check):
+            _expect_refusal(partial(handoff.build_handoff, root, run_live_checks=True),
                             f"producer is outside the committed source closure: {unpinned_sibling}")
 
 
-def _optional_verifiedos_tool_bindings() -> None:
+def _optional_target_tool_bindings() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-tools-") as temporary:
         tmp = Path(temporary)
         fake_ccomp = tmp / "ccomp"
         fake_sim = tmp / "sail_riscv_sim"
-        fake_profile = tmp / "verifiedos.json"
+        fake_profile = tmp / "profile.json"
         fake_ccomp.write_bytes(b"fake-ccomp-binary-v1")
         fake_sim.write_bytes(b"fake-sail-sim-v1")
-        fake_profile.write_text('{"profile":"verifiedos-rv64d-purecap"}\n', encoding="utf-8")
+        fake_profile.write_text('{"profile":"freehold-rv64d-purecap"}\n', encoding="utf-8")
 
         manifest_path = tmp / "handoff-tools.json"
-        manifest = verifiedos_handoff.build_verifiedos_handoff(
+        manifest = handoff.build_handoff(
             ROOT,
             output_path=manifest_path,
             ccomp_path=fake_ccomp,
@@ -419,13 +419,13 @@ def _optional_verifiedos_tool_bindings() -> None:
             tools["profile"]["sha256"] == hashlib.sha256(fake_profile.read_bytes()).hexdigest(),
             "profile sha256 mismatch",
         )
-        verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path)
+        verified = handoff.verify_handoff(ROOT, manifest_path)
         ensure(verified["status"] == "matched", f"expected matched with tools, got {verified!r}")
 
         # Modifying a recorded tool invalidates verification.
         fake_sim.write_bytes(b"fake-sail-sim-v2-tampered")
         _expect_refusal(
-            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            lambda: handoff.verify_handoff(ROOT, manifest_path),
             "simulator",
         )
         fake_sim.write_bytes(b"fake-sail-sim-v1")
@@ -433,7 +433,7 @@ def _optional_verifiedos_tool_bindings() -> None:
         # Deleting a recorded tool invalidates verification.
         fake_ccomp.unlink()
         _expect_refusal(
-            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            lambda: handoff.verify_handoff(ROOT, manifest_path),
             "ccomp",
         )
         fake_ccomp.write_bytes(b"fake-ccomp-binary-v1")
@@ -441,7 +441,7 @@ def _optional_verifiedos_tool_bindings() -> None:
         # Modifying the profile invalidates verification.
         fake_profile.write_text('{"profile":"tampered"}\n', encoding="utf-8")
         _expect_refusal(
-            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            lambda: handoff.verify_handoff(ROOT, manifest_path),
             "profile",
         )
 
@@ -490,10 +490,10 @@ def _packet_receipt_bindings() -> None:
                   "proof_replayed": False}
         output = root / "handoff.json"
         with patch.object(first_slice, "verify_bindings", return_value=binding) as verify:
-            manifest = verifiedos_handoff.build_verifiedos_handoff(
+            manifest = handoff.build_handoff(
                 ROOT, output_path=output, packet_receipt_path=receipt,
             )
-            checked = verifiedos_handoff.verify_verifiedos_handoff(ROOT, output)
+            checked = handoff.verify_handoff(ROOT, output)
             ensure(verify.call_count == 2, "build and verification must each bind the packet receipt")
             verify.assert_called_with(ROOT, receipt)
             for report in (manifest, checked):
@@ -503,18 +503,18 @@ def _packet_receipt_bindings() -> None:
 
             for altered in ({"receipt_sha256": "0" * 64}, {"proof_replayed": True}):
                 _write_manifest(output, _resign({**manifest, "packet_replay": {**replay, **altered}}))
-                _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "packet")
+                _expect_refusal(lambda: handoff.verify_handoff(ROOT, output), "packet")
 
             for changed_audit in ({}, {**proof_audit, "solver_trusted_count": False},
                                   {**proof_audit, "statements_sha256": "0" * 64}):
                 altered_replay = {**replay, "source_proof_audit": changed_audit}
                 _write_manifest(output, _resign({**manifest, "packet_replay": altered_replay}))
-                _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "source proof audit")
+                _expect_refusal(lambda: handoff.verify_handoff(ROOT, output), "source proof audit")
 
             other_simulator = root / "different-simulator"
             other_simulator.write_bytes(b"different")
             _expect_refusal(
-                lambda: verifiedos_handoff.build_verifiedos_handoff(
+                lambda: handoff.build_handoff(
                     ROOT, packet_receipt_path=receipt, simulator_path=other_simulator,
                 ),
                 "simulator",
@@ -523,12 +523,12 @@ def _packet_receipt_bindings() -> None:
                 "path": str(other_simulator), "sha256": hashlib.sha256(b"different").hexdigest(),
             }
             _write_manifest(output, _resign({**manifest, "verifiedos_tools": {**tools, "simulator": other_tool}}))
-            _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "tool identity")
+            _expect_refusal(lambda: handoff.verify_handoff(ROOT, output), "tool identity")
 
             _write_manifest(output, manifest)
             verify.side_effect = ValueError("first-slice receipt source inputs or producer revision changed")
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output),
+                lambda: handoff.verify_handoff(ROOT, output),
                 "producer revision changed",
             )
 
@@ -538,17 +538,17 @@ def _packet_receipt_bindings() -> None:
         }
         with patch.object(first_slice, "verify_bindings", return_value={**binding, "execution_inputs": host_execution}):
             _expect_refusal(
-                lambda: verifiedos_handoff.build_verifiedos_handoff(ROOT, packet_receipt_path=receipt), "CompCert",
+                lambda: handoff.build_handoff(ROOT, packet_receipt_path=receipt), "CompCert",
             )
         with patch.object(first_slice, "verify_bindings", return_value={**binding, "inputs": {source: "0" * 64}}):
             _expect_refusal(
-                lambda: verifiedos_handoff.build_verifiedos_handoff(ROOT, packet_receipt_path=receipt), source,
+                lambda: handoff.build_handoff(ROOT, packet_receipt_path=receipt), source,
             )
 
         entry_path = root / "report.json"
         entry_report: dict[str, object] = {
             "scope": packet_protected.REPORT_SCOPE,
-            "producer_revision": verifiedos_handoff._git_revision(ROOT),
+            "producer_revision": handoff._git_revision(ROOT),
             "source_sha256": source_digest,
             "component_sha256": component_digest,
             "directory": str(root),
@@ -573,18 +573,18 @@ def _packet_receipt_bindings() -> None:
         )
         _write_manifest(entry_path, entry_report)
         _expect_refusal(
-            lambda: verifiedos_handoff.build_verifiedos_handoff(ROOT, protected_entry_path=entry_path),
+            lambda: handoff.build_handoff(ROOT, protected_entry_path=entry_path),
             "compiler-backed packet receipt",
         )
         with patch.object(first_slice, "verify_bindings", return_value=binding):
-            attached = verifiedos_handoff.build_verifiedos_handoff(
+            attached = handoff.build_handoff(
                 ROOT, output_path=output, packet_receipt_path=receipt, protected_entry_path=entry_path,
             )
             protected_entry = {
                 "report": str(entry_path), "report_sha256": hashlib.sha256(entry_path.read_bytes()).hexdigest(),
             }
             ensure(attached["protected_entry"] == protected_entry, "handoff lost protected entry identity")
-            verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, output)
+            verified = handoff.verify_handoff(ROOT, output)
             ensure(verified["protected_entry"] == protected_entry, "verification lost protected entry identity")
             scope = cast("dict[str, object]", verified["protected_entry_scope"])
             ensure(scope["endpoint"] == packet_protected.REPORT_SCOPE, "changed protected-entry endpoint")
@@ -603,23 +603,23 @@ def _packet_receipt_bindings() -> None:
                 **entry_report, "execution_scope": {**scope, "validation": "simulator-observed", "premises": {}},
             })
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "execution scope",
+                lambda: handoff.verify_handoff(ROOT, output), "execution scope",
             )
             _write_manifest(entry_path, entry_report)
             _write_manifest(output, _resign({**attached, "packet_replay": None}))
-            _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "packet receipt")
+            _expect_refusal(lambda: handoff.verify_handoff(ROOT, output), "packet receipt")
             _write_manifest(output, attached)
             _write_manifest(entry_path, {**entry_report, "producer_revision": "0" * 40})
-            _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "revision")
+            _expect_refusal(lambda: handoff.verify_handoff(ROOT, output), "revision")
             component.write_bytes(b"changed component")
             _write_manifest(entry_path, {
                 **entry_report, "component_sha256": hashlib.sha256(component.read_bytes()).hexdigest(),
             })
             resigned_entry = {**protected_entry, "report_sha256": hashlib.sha256(entry_path.read_bytes()).hexdigest()}
             _write_manifest(output, _resign({**attached, "protected_entry": resigned_entry}))
-            _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "checked packet lowering")
+            _expect_refusal(lambda: handoff.verify_handoff(ROOT, output), "checked packet lowering")
             _expect_refusal(
-                lambda: verifiedos_handoff.build_verifiedos_handoff(
+                lambda: handoff.build_handoff(
                     ROOT, packet_receipt_path=receipt, protected_entry_path=entry_path,
                 ),
                 "checked packet lowering",
@@ -630,7 +630,7 @@ def _packet_receipt_bindings() -> None:
             short_elf = root / "short.elf"
             original_elf = short_elf.read_bytes()
             short_elf.write_bytes(b"changed ELF")
-            _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output), "short.elf")
+            _expect_refusal(lambda: handoff.verify_handoff(ROOT, output), "short.elf")
             short_elf.write_bytes(original_elf)
 
             _protected_replay_refusals(root, entry_path, entry_report, attached, output)
@@ -710,7 +710,7 @@ def _protected_replay_refusals(
         _write_manifest(report_path, changed)
         attachment = {"report": str(report_path), "report_sha256": file_sha256(report_path)}
         _write_manifest(manifest_path, _resign({**manifest, "protected_entry": attachment}))
-        _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path), expected)
+        _expect_refusal(lambda: handoff.verify_handoff(ROOT, manifest_path), expected)
 
     verify_changed({**report, "cases": {**cases, "short": {**short, "outcome": "descriptor-refused"}}},
                    "observation differs")
@@ -774,7 +774,7 @@ def _adversarial_refusals() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-refusals-") as temporary:
         tmp = Path(temporary)
         manifest_path = tmp / "handoff.json"
-        base = verifiedos_handoff.build_verifiedos_handoff(ROOT, output_path=manifest_path)
+        base = handoff.build_handoff(ROOT, output_path=manifest_path)
 
         # 1. Tampered manifest_sha256.
         tampered_digest = copy.deepcopy(base)
@@ -782,7 +782,7 @@ def _adversarial_refusals() -> None:
         tampered_digest["manifest_sha256"] = ("0" if orig_sha[0] != "0" else "1") + orig_sha[1:]
         _write_manifest(manifest_path, tampered_digest)
         _expect_refusal(
-            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            lambda: handoff.verify_handoff(ROOT, manifest_path),
             "manifest_sha256 mismatch",
         )
 
@@ -793,7 +793,7 @@ def _adversarial_refusals() -> None:
         ensure(dup_text != raw_text, "failed to inject duplicate JSON key")
         manifest_path.write_text(dup_text, encoding="utf-8")
         _expect_refusal(
-            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            lambda: handoff.verify_handoff(ROOT, manifest_path),
             "duplicate JSON key",
         )
 
@@ -809,7 +809,7 @@ def _adversarial_refusals() -> None:
             cast("dict[str, str]", stale_src["source_closure"])[rel] = "a" * 64
             _write_manifest(manifest_path, _resign(stale_src))
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                lambda: handoff.verify_handoff(ROOT, manifest_path),
                 f"source_closure digests do not match checkout: {rel}",
             )
 
@@ -817,15 +817,15 @@ def _adversarial_refusals() -> None:
         del cast("dict[str, str]", missing_transitive_input["source_closure"])["tools/toolchain/parser/lexer.mll"]
         _write_manifest(manifest_path, _resign(missing_transitive_input))
         _expect_refusal(
-            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            lambda: handoff.verify_handoff(ROOT, manifest_path),
             "source_closure digests do not match checkout: tools/toolchain/parser/lexer.mll",
         )
 
         # 4. Stale git revision.
         _write_manifest(manifest_path, base)
-        with patch.object(verifiedos_handoff, "_git_revision", return_value="b" * 40):
+        with patch.object(handoff, "_git_revision", return_value="b" * 40):
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                lambda: handoff.verify_handoff(ROOT, manifest_path),
                 "git_revision",
             )
 
@@ -834,7 +834,7 @@ def _adversarial_refusals() -> None:
         cast("dict[str, dict[str, object]]", stale_prod["local_producers"])["Q25bb"]["module_sha256"] = "c" * 64
         _write_manifest(manifest_path, _resign(stale_prod))
         _expect_refusal(
-            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            lambda: handoff.verify_handoff(ROOT, manifest_path),
             "Q25bb",
         )
 
@@ -842,7 +842,7 @@ def _adversarial_refusals() -> None:
         cast("dict[str, dict[str, object]]", closed_prod["local_producers"])["Q25bb"]["local_status"] = "closed"
         _write_manifest(manifest_path, _resign(closed_prod))
         _expect_refusal(
-            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            lambda: handoff.verify_handoff(ROOT, manifest_path),
             "Q25bb has invalid local_status",
         )
 
@@ -852,26 +852,26 @@ def _adversarial_refusals() -> None:
         }
         _write_manifest(manifest_path, _resign(fabricated_live))
         _expect_refusal(
-            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            lambda: handoff.verify_handoff(ROOT, manifest_path),
             "Q25bb has an unexpected live_check",
         )
 
         # 6. Host-for-deployed claim substitution for both Q25ba and Q25bb (all 6 claims).
-        for claim in verifiedos_handoff.Q25BA_DEPLOYED_CLAIMS:
+        for claim in handoff.Q25BA_DEPLOYED_CLAIMS:
             sub = copy.deepcopy(base)
             cast("dict[str, dict[str, object]]", sub["deployed_claims"])["Q25ba"][claim] = True
             _write_manifest(manifest_path, _resign(sub))
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                lambda: handoff.verify_handoff(ROOT, manifest_path),
                 claim,
             )
 
-        for claim in verifiedos_handoff.Q25BB_DEPLOYED_CLAIMS:
+        for claim in handoff.Q25BB_DEPLOYED_CLAIMS:
             sub = copy.deepcopy(base)
             cast("dict[str, dict[str, object]]", sub["deployed_claims"])["Q25bb"][claim] = True
             _write_manifest(manifest_path, _resign(sub))
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                lambda: handoff.verify_handoff(ROOT, manifest_path),
                 claim,
             )
 
@@ -881,7 +881,7 @@ def _adversarial_refusals() -> None:
                 cast("dict[str, dict[str, object]]", extra_claim["deployed_claims"])[client]["unexpected"] = value
                 _write_manifest(manifest_path, _resign(extra_claim))
                 _expect_refusal(
-                    lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                    lambda: handoff.verify_handoff(ROOT, manifest_path),
                     f"unexpected deployed claims: {client}.unexpected",
                 )
 
@@ -889,7 +889,7 @@ def _adversarial_refusals() -> None:
         cast("dict[str, object]", extra_client["deployed_claims"])["Q25zz"] = {"unexpected": True}
         _write_manifest(manifest_path, _resign(extra_client))
         _expect_refusal(
-            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            lambda: handoff.verify_handoff(ROOT, manifest_path),
             "unexpected deployed claims: Q25zz",
         )
 
@@ -900,27 +900,27 @@ def _adversarial_refusals() -> None:
         ] = "host packet example printed Ok"
         _write_manifest(manifest_path, _resign(sub_desc))
         _expect_refusal(
-            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+            lambda: handoff.verify_handoff(ROOT, manifest_path),
             "Q25ba.descriptions",
         )
 
         # 7. Unqualified top-level admission flags set to True.
-        for flag in verifiedos_handoff.REQUIRED_ADMISSION_FLAGS:
+        for flag in handoff.REQUIRED_ADMISSION_FLAGS:
             bad_flag = copy.deepcopy(base)
             bad_flag[flag] = True
             _write_manifest(manifest_path, _resign(bad_flag))
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                lambda: handoff.verify_handoff(ROOT, manifest_path),
                 flag,
             )
 
         # 8. Stripped blocking_dependencies (removing any required external blocker).
-        for blocker in verifiedos_handoff.REQUIRED_EXTERNAL_BLOCKERS:
+        for blocker in handoff.REQUIRED_EXTERNAL_BLOCKERS:
             stripped = copy.deepcopy(base)
             del cast("dict[str, str]", stripped["blocking_dependencies"])[blocker]
             _write_manifest(manifest_path, _resign(stripped))
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, manifest_path),
+                lambda: handoff.verify_handoff(ROOT, manifest_path),
                 blocker,
             )
 
@@ -934,7 +934,7 @@ def _packet_core_coverage_binding() -> None:
         module.parent.mkdir(parents=True)
         module.write_bytes((ROOT / relative).read_bytes())
         _pin_sources(root, "sha1", relative)
-        manifest = verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True, replay_rocq=False)
+        manifest = handoff.build_handoff(root, run_live_checks=True, replay_rocq=False)
         producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
         core = producers["Q25as"]
         baseline = cast("dict[str, object]", core["live_check"])
@@ -942,7 +942,7 @@ def _packet_core_coverage_binding() -> None:
         def verify(live: dict[str, object]) -> dict[str, object]:
             core["live_check"] = live
             _write_manifest(output, _resign(manifest))
-            return verifiedos_handoff.verify_verifiedos_handoff(root, output)
+            return handoff.verify_handoff(root, output)
 
         with patch.object(core_soundness.CoreSoundnessChecker, "verify_in_rocq", side_effect=AssertionError):
             ensure(verify(baseline)["status"] == "matched", "host packet model coverage was refused")
@@ -1023,11 +1023,11 @@ def _copy_service_coverage_binding() -> None:
                 producers["Q25bb"]["live_check"] = live
                 _write_manifest(output, _resign(manifest))
                 with patch.object(copy_service_trial, "qualify_copy_service", side_effect=AssertionError):
-                    return verifiedos_handoff.verify_verifiedos_handoff(root, output)
+                    return handoff.verify_handoff(root, output)
 
             with patch.object(copy_service_trial, "qualify_copy_service", side_effect=qualify):
                 for replay_rocq in (False, True):
-                    manifest = verifiedos_handoff.build_verifiedos_handoff(
+                    manifest = handoff.build_handoff(
                         root, run_live_checks=True, replay_rocq=replay_rocq,
                     )
                     producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
@@ -1063,7 +1063,7 @@ def _copy_service_coverage_binding() -> None:
                     ensure(verify(manifest, baseline)["status"] == "matched", "unchanged source-law coverage was refused")
                 render.return_value = "Definition different_binding := 2.\n"
                 _expect_refusal(
-                    lambda: verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True),
+                    lambda: handoff.build_handoff(root, run_live_checks=True),
                     "Q25bb copy-service source-law coverage differs",
                 )
 
@@ -1121,7 +1121,7 @@ def _entry_bridge_coverage_binding() -> None:
             patch.object(packet_entry_audit, "entry_bridge_proof_audit", side_effect=bridge, create=True) as proof,
         ):
             for replay_rocq in (False, True):
-                manifest = verifiedos_handoff.build_verifiedos_handoff(
+                manifest = handoff.build_handoff(
                     root, run_live_checks=True, replay_rocq=replay_rocq,
                 )
                 producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
@@ -1132,7 +1132,7 @@ def _entry_bridge_coverage_binding() -> None:
                     entries = cast("dict[str, dict[str, object]]", manifest["local_producers"])
                     entries["Q25ap"]["live_check"] = live
                     _write_manifest(output, _resign(manifest))
-                    return verifiedos_handoff.verify_verifiedos_handoff(root, output)
+                    return handoff.verify_handoff(root, output)
 
                 ensure(verify(baseline)["status"] == "matched", "entry bridge coverage was refused")
                 ensure(coverage == bridge(root, replay_rocq=replay_rocq), str(coverage))
@@ -1161,7 +1161,7 @@ def _entry_bridge_coverage_binding() -> None:
                     _expect_refusal(partial(verify, baseline),
                                     "Q25ap entry bridge proof units differ from the committed sources")
                     _expect_refusal(
-                        partial(verifiedos_handoff.build_verifiedos_handoff, root, run_live_checks=True,
+                        partial(handoff.build_handoff, root, run_live_checks=True,
                                 replay_rocq=replay_rocq),
                         "Q25ap entry bridge proof units differ from the committed sources",
                     )
@@ -1198,7 +1198,7 @@ def _entry_target_tools() -> None:
                 },
             }
 
-        build = partial(verifiedos_handoff.build_verifiedos_handoff, root, run_live_checks=True, output_path=output)
+        build = partial(handoff.build_handoff, root, run_live_checks=True, output_path=output)
         with patch.object(packet_entry_audit, "audit_packet_entry", side_effect=audit):
             discovered = build(profile_path=selected["profile"])
             ensure(discovered["verifiedos_tools"] == {
@@ -1208,7 +1208,7 @@ def _entry_target_tools() -> None:
                              profile_path=selected["profile"])
             expected = {role: identity(path) for role, path in selected.items()}
             ensure(manifest["verifiedos_tools"] == expected, "entry audit used different target tools")
-            verified = verifiedos_handoff.verify_verifiedos_handoff(root, output)
+            verified = handoff.verify_handoff(root, output)
             ensure(verified["verifiedos_tools"] == expected, "verified target tool selection changed")
 
             producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
@@ -1221,15 +1221,15 @@ def _entry_target_tools() -> None:
             ):
                 producers["Q25ap"]["live_check"] = bad
                 _write_manifest(output, _resign(manifest))
-                _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(root, output),
+                _expect_refusal(lambda: handoff.verify_handoff(root, output),
                                 "Q25ap target tool")
 
             receipt = root / "qualification.json"
             receipt.write_bytes(b"qualified packet")
-            packet = verifiedos_handoff._PacketReplay({}, dict(expected), "a" * 64)
+            packet = handoff._PacketReplay({}, dict(expected), "a" * 64)
             cached = dict(baseline)
 
-            with patch.object(verifiedos_handoff, "_bind_packet_replay", return_value=packet):
+            with patch.object(handoff, "_bind_packet_replay", return_value=packet):
                 inherited = build(packet_receipt_path=receipt)
                 ensure(inherited["verifiedos_tools"] == expected, "live audit did not inherit receipt target tools")
                 live_checks = cast("dict[str, dict[str, object]]", inherited["local_producers"])
@@ -1240,7 +1240,7 @@ def _entry_target_tools() -> None:
                 _expect_refusal(lambda: build(packet_receipt_path=receipt, profile_path=ambient_profile),
                                 "profile does not match the packet replay tool identity")
 
-            def precomputed(spec: verifiedos_handoff.ProducerSpec, root: Path, *,
+            def precomputed(spec: handoff.ProducerSpec, root: Path, *,
                             ccomp_path: Path | None, replay_rocq: bool,
                             simulator_path: Path | None = None, profile_path: Path | None = None) -> dict[str, object]:
                 ensure(root == receipt.parent and not replay_rocq, "wrong precomputed checkout or replay mode")
@@ -1250,14 +1250,14 @@ def _entry_target_tools() -> None:
                 return cached
 
             with (
-                patch.object(verifiedos_handoff, "_bind_packet_replay", return_value=packet),
-                patch.object(verifiedos_handoff, "_run_producer_live_check", precomputed),
+                patch.object(handoff, "_bind_packet_replay", return_value=packet),
+                patch.object(handoff, "_run_producer_live_check", precomputed),
             ):
                 ensure(build(packet_receipt_path=receipt)["verifiedos_tools"] == expected,
                        "receipt-backed handoff refused the matching precomputed entry audit")
                 cached["target_tools"] = {**expected, "simulator": identity(ambient)}
                 _expect_refusal(lambda: build(packet_receipt_path=receipt),
-                                "Q25ap target tools differ from the selected VerifiedOS tools")
+                                "Q25ap target tools differ from the selected FreeHold tools")
 
 
 def _frontend_coverage_binding() -> None:
@@ -1488,9 +1488,9 @@ def _frontend_coverage_binding() -> None:
             patch.object(frontend_correspondence, "qualify_frontend_correspondence", return_value=report),
             patch.object(packet_source_core, "qualify_packet_source_core", side_effect=qualify_core) as qualify,
         ):
-            manifest = verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True, replay_rocq=False)
+            manifest = handoff.build_handoff(root, run_live_checks=True, replay_rocq=False)
             report["rocq_verified"] = True
-            replay_manifest = verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True, replay_rocq=True)
+            replay_manifest = handoff.build_handoff(root, run_live_checks=True, replay_rocq=True)
         ensure([call.kwargs for call in qualify.call_args_list] == [{"replay_rocq": False}, {"replay_rocq": True}],
                str(qualify.call_args_list))
 
@@ -1503,11 +1503,11 @@ def _frontend_coverage_binding() -> None:
             ):
                 refusal = "packet composition proof units differ"
                 _expect_refusal(
-                    lambda: verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True, replay_rocq=True),
+                    lambda: handoff.build_handoff(root, run_live_checks=True, replay_rocq=True),
                     refusal,
                 )
                 _write_manifest(output, replay_manifest)
-                _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(root, output), refusal)
+                _expect_refusal(lambda: handoff.verify_handoff(root, output), refusal)
 
         _check_frontend_receipt_attachment(root, output, examples[0], example_sources[examples[0]], report, qualify_core)
 
@@ -1520,7 +1520,7 @@ def _frontend_coverage_binding() -> None:
             candidate_producers = cast("dict[str, dict[str, object]]", candidate["local_producers"])
             candidate_producers["Q25at"]["live_check"] = live
             _write_manifest(output, _resign(candidate))
-            return verifiedos_handoff.verify_verifiedos_handoff(root, output)
+            return handoff.verify_handoff(root, output)
 
         with (
             patch.object(frontend_correspondence, "qualify_frontend_correspondence", side_effect=AssertionError),
@@ -1607,7 +1607,7 @@ def _frontend_coverage_binding() -> None:
                     patch.object(packet_source_core, "qualify_packet_source_core", return_value=stale),
                 ):
                     _expect_refusal(
-                        lambda: verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True), refusal,
+                        lambda: handoff.build_handoff(root, run_live_checks=True), refusal,
                     )
                     _expect_refusal(partial(verify, replay_manifest, {**replayed, "packet_source_core": stale}), refusal)
             for forged in (
@@ -1798,7 +1798,7 @@ def _check_frontend_receipt_attachment(
         shutil.copyfile(path, target / "qualification.json")
 
     def build() -> dict[str, object]:
-        return verifiedos_handoff.build_verifiedos_handoff(
+        return handoff.build_handoff(
             root, output_path=output, packet_receipt_path=receipt, run_live_checks=True, replay_rocq=True,
         )
 
@@ -1811,11 +1811,11 @@ def _check_frontend_receipt_attachment(
         patch.object(first_slice, "_execution_inputs", return_value=execution),
     ):
         manifest = build()
-        verified = verifiedos_handoff.verify_verifiedos_handoff(root, output, export_bundle=bundle)
+        verified = handoff.verify_handoff(root, output, export_bundle=bundle)
         ensure(verified["status"] == "matched", "matching packet source package was refused")
         receipt.unlink()
         consumer_ccomp = root / "ccomp"
-        relocated = verifiedos_handoff.verify_verifiedos_handoff(root, bundle, ccomp_path=consumer_ccomp)
+        relocated = handoff.verify_handoff(root, bundle, ccomp_path=consumer_ccomp)
         ensure(relocated["status"] == "matched", "matching bundled packet source package was refused")
 
         bundled_receipt = bundle / "packet" / "qualification.json"
@@ -1831,9 +1831,9 @@ def _check_frontend_receipt_attachment(
             updated = {**manifest, "packet_replay": {**replay, "receipt_sha256": file_sha256(receipt)}}
             _write_manifest(output, _resign(updated))
             _write_manifest(bundle / "handoff.json", _resign(updated))
-            _expect_refusal(lambda: verifiedos_handoff.verify_verifiedos_handoff(root, output), refusal)
+            _expect_refusal(lambda: handoff.verify_handoff(root, output), refusal)
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(root, bundle, ccomp_path=consumer_ccomp), refusal,
+                lambda: handoff.verify_handoff(root, bundle, ccomp_path=consumer_ccomp), refusal,
             )
 
 
@@ -1846,17 +1846,17 @@ def _packet_foundation_coverage_binding() -> None:
         module.parent.mkdir(parents=True)
         module.write_bytes((ROOT / relative).read_bytes())
         _pin_sources(root, "sha1", relative)
-        manifest = verifiedos_handoff.build_verifiedos_handoff(root, run_live_checks=True)
+        manifest = handoff.build_handoff(root, run_live_checks=True)
         producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
         packet = producers["Q25ba"]
         baseline = cast("dict[str, object]", packet["live_check"])
-        claims = sorted(verifiedos_handoff.Q25BA_DEPLOYED_CLAIMS)
+        claims = sorted(handoff.Q25BA_DEPLOYED_CLAIMS)
         ensure(baseline["missing_deployed_claims"] == claims, str(baseline))
 
         def verify(live: dict[str, object]) -> dict[str, object]:
             packet["live_check"] = live
             _write_manifest(output, _resign(manifest))
-            return verifiedos_handoff.verify_verifiedos_handoff(root, output)
+            return handoff.verify_handoff(root, output)
 
         ensure(verify(baseline)["status"] == "matched", "packet foundation inventory was refused")
         for field, changed in (
@@ -1874,7 +1874,7 @@ def _packet_foundation_coverage_binding() -> None:
 
 
 def _opaque_loan_replay_modes() -> None:
-    spec = verifiedos_handoff._PRODUCER_SPEC_BY_ITEM["Q25fg"]
+    spec = handoff._PRODUCER_SPEC_BY_ITEM["Q25fg"]
     skipped: dict[str, object] = {"replayed": False, "zero_axioms": None, "reported_axioms": None}
     audited: dict[str, object] = {"replayed": True, "zero_axioms": True, "reported_axioms": []}
 
@@ -1886,8 +1886,8 @@ def _opaque_loan_replay_modes() -> None:
             "rocq_replay": {"kernel_profile_ok": True, **trial},
             "package_trial": {"rocq_package_audit": client},
         }
-        with patch.object(verifiedos_handoff, "_call_attr", return_value=report):
-            result = verifiedos_handoff._run_producer_live_check(spec, ROOT, ccomp_path=None, replay_rocq=replay)
+        with patch.object(handoff, "_call_attr", return_value=report):
+            result = handoff._run_producer_live_check(spec, ROOT, ccomp_path=None, replay_rocq=replay)
         ensure(result["accepted"] is accepted and result["rocq_replayed"] is (accepted and replay), str(result))
 
     for replay, expected, wrong in ((False, skipped, audited), (True, audited, skipped)):
@@ -1900,8 +1900,8 @@ def _opaque_loan_replay_modes() -> None:
 
 def _live_checks_handoff() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-live-") as temporary:
-        out_path = Path(temporary) / "verifiedos-handoff-live.json"
-        manifest = verifiedos_handoff.build_verifiedos_handoff(
+        out_path = Path(temporary) / "freehold-handoff-live.json"
+        manifest = handoff.build_handoff(
             ROOT,
             output_path=out_path,
             run_live_checks=True,
@@ -1952,7 +1952,7 @@ def _live_checks_handoff() -> None:
         effects_live["accepted"] = True
         _write_manifest(out_path, _resign(manifest))
         _expect_refusal(
-            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path),
+            lambda: handoff.verify_handoff(ROOT, out_path),
             "release effect qualification requires Rocq replay",
         )
         effects_live["accepted"] = False
@@ -1972,7 +1972,7 @@ def _live_checks_handoff() -> None:
             q25ba_live is not None and q25ba_live.get("check") == "foundation-inventory",
             f"Q25ba live check should identify its foundation inventory, got {q25ba_live!r}",
         )
-        verified = verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path)
+        verified = handoff.verify_handoff(ROOT, out_path)
         ensure(verified["status"] == "matched", f"live-check manifest verification failed: {verified!r}")
         ensure(verified["packet_source_core"] == frontend_live["packet_source_core"],
                "live handoff verification omitted the packet source-core evidence")
@@ -1983,7 +1983,7 @@ def _live_checks_handoff() -> None:
             live["rocq_verified"] = True
             _write_manifest(out_path, _resign(manifest))
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path),
+                lambda: handoff.verify_handoff(ROOT, out_path),
                 f"{item} has inconsistent Rocq replay status",
             )
             live["rocq_verified"] = False
@@ -1991,17 +1991,17 @@ def _live_checks_handoff() -> None:
         cast("dict[str, object]", q25ba_live)["accepted"] = True
         _write_manifest(out_path, _resign(manifest))
         _expect_refusal(
-            lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, out_path),
+            lambda: handoff.verify_handoff(ROOT, out_path),
             "Q25ba live_check asserts pending packet acceptance",
         )
 
 
 def _live_frontend_refusal() -> None:
-    spec = next(spec for spec in verifiedos_handoff.PRODUCER_SPECS if spec.item == "Q25at")
+    spec = next(spec for spec in handoff.PRODUCER_SPECS if spec.item == "Q25at")
     ccomp = Path("ccomp")
     report = {"accepted": False, "rocq_verified": False}
     with patch.object(frontend_correspondence, "qualify_frontend_correspondence", return_value=report) as qualify:
-        live = verifiedos_handoff._run_producer_live_check(spec, ROOT, ccomp_path=ccomp, replay_rocq=True)
+        live = handoff._run_producer_live_check(spec, ROOT, ccomp_path=ccomp, replay_rocq=True)
     qualify.assert_called_once_with(ROOT, ccomp_path=ccomp, replay_rocq=True)
     ensure(live["accepted"] is False and live["rocq_verified"] is False, str(live))
 
@@ -2070,7 +2070,7 @@ def _portable_handoff_bundle() -> None:
         }
         entry_report: dict[str, object] = {
             "scope": packet_protected.REPORT_SCOPE,
-            "producer_revision": verifiedos_handoff._git_revision(ROOT),
+            "producer_revision": handoff._git_revision(ROOT),
             "source_sha256": source_digest,
             "component_sha256": component_digest,
             "directory": str(producer),
@@ -2105,14 +2105,14 @@ def _portable_handoff_bundle() -> None:
             patch.object(first_slice, "export_bundle", side_effect=fake_export_bundle),
             patch.object(first_slice, "_execution_inputs", return_value=local_execution),
         ):
-            attached = verifiedos_handoff.build_verifiedos_handoff(
+            attached = handoff.build_handoff(
                 ROOT, output_path=output, packet_receipt_path=receipt, protected_entry_path=entry_path,
             )
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output, ccomp_path=local_ccomp),
+                lambda: handoff.verify_handoff(ROOT, output, ccomp_path=local_ccomp),
                 "portable handoff bundle",
             )
-            verifiedos_handoff.verify_verifiedos_handoff(ROOT, output, export_bundle=bundle_dir)
+            handoff.verify_handoff(ROOT, output, export_bundle=bundle_dir)
             ensure(
                 (bundle_dir / "handoff.json").is_file()
                 and (bundle_dir / "packet" / "qualification.json").is_file()
@@ -2120,11 +2120,11 @@ def _portable_handoff_bundle() -> None:
                 "exported handoff bundle omitted required files",
             )
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, output, export_bundle=bundle_dir),
+                lambda: handoff.verify_handoff(ROOT, output, export_bundle=bundle_dir),
                 "already exists",
             )
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(
+                lambda: handoff.verify_handoff(
                     ROOT, bundle_dir, export_bundle=workspace / "reexport",
                 ),
                 "original producer manifest",
@@ -2133,7 +2133,7 @@ def _portable_handoff_bundle() -> None:
             no_packet = producer / "no_packet.json"
             _write_manifest(no_packet, _resign({**attached, "packet_replay": None}))
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(
+                lambda: handoff.verify_handoff(
                     ROOT, no_packet, export_bundle=workspace / "no_packet_bundle",
                 ),
                 "compiler-backed packet receipt",
@@ -2142,7 +2142,7 @@ def _portable_handoff_bundle() -> None:
             # Remove the producer workspace so verification relies solely on the portable bundle.
             shutil.rmtree(producer)
 
-            relocated = verifiedos_handoff.verify_verifiedos_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp)
+            relocated = handoff.verify_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp)
             ensure(
                 relocated["status"] == "matched"
                 and relocated["artifact_accepted"] is False
@@ -2156,7 +2156,7 @@ def _portable_handoff_bundle() -> None:
             original_log = compile_log.read_bytes()
             compile_log.write_bytes(b"other compiler output")
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
+                lambda: handoff.verify_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
                 "packet_component.compile.log",
             )
             compile_log.write_bytes(original_log)
@@ -2164,7 +2164,7 @@ def _portable_handoff_bundle() -> None:
             # Tampering local tool bytes, bundled ELF, bundled report, or bundled manifest must fail.
             local_ccomp.write_bytes(b"tampered-ccomp")
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
+                lambda: handoff.verify_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
                 "SHA-256 changed",
             )
             local_ccomp.write_bytes(b"ccomp")
@@ -2173,7 +2173,7 @@ def _portable_handoff_bundle() -> None:
             original_elf = short_elf.read_bytes()
             short_elf.write_bytes(b"tampered elf")
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
+                lambda: handoff.verify_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
                 "short.elf",
             )
             short_elf.write_bytes(original_elf)
@@ -2182,7 +2182,7 @@ def _portable_handoff_bundle() -> None:
             original_report = bundled_report.read_bytes()
             bundled_report.write_bytes(original_report + b" ")
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
+                lambda: handoff.verify_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
                 "report identity changed",
             )
             bundled_report.write_bytes(original_report)
@@ -2192,7 +2192,7 @@ def _portable_handoff_bundle() -> None:
             parsed_manifest["manifest_sha256"] = "0" * 64
             bundled_manifest.write_text(json.dumps(parsed_manifest), encoding="utf-8")
             _expect_refusal(
-                lambda: verifiedos_handoff.verify_verifiedos_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
+                lambda: handoff.verify_handoff(ROOT, bundle_dir, ccomp_path=local_ccomp),
                 "manifest_sha256",
             )
 
@@ -2207,39 +2207,39 @@ def cases() -> list[Case]:
         Case("Q25ar packet foundation inventory live coverage binding", _packet_foundation_coverage_binding),
         Case("Q25ar opaque loan package and model replay modes agree", _opaque_loan_replay_modes),
         Case(
-            "Q25ar VerifiedOS handoff manifest generation and clean round-trip",
+            "Q25ar FreeHold handoff manifest generation and clean round-trip",
             _manifest_generation_and_roundtrip,
         ),
         Case(
-            "Q25ar VerifiedOS handoff requires the committed bytes of its source revision",
+            "Q25ar FreeHold handoff requires the committed bytes of its source revision",
             _source_closure_requires_committed_bytes,
         ),
         Case(
-            "Q25ar VerifiedOS producer census requires committed module and sibling identities",
+            "Q25ar FreeHold producer census requires committed module and sibling identities",
             _producer_census_requires_committed_modules,
         ),
         Case(
-            "Q25ar VerifiedOS optional tool identity bindings and tampering refusals",
-            _optional_verifiedos_tool_bindings,
+            "Q25ar FreeHold optional tool identity bindings and tampering refusals",
+            _optional_target_tool_bindings,
         ),
         Case(
-            "Q25ar VerifiedOS handoff binds and rechecks a compiler-backed packet receipt",
+            "Q25ar FreeHold handoff binds and rechecks a compiler-backed packet receipt",
             _packet_receipt_bindings,
         ),
         Case(
-            "Q25ar VerifiedOS portable handoff bundle export and verification",
+            "Q25ar FreeHold portable handoff bundle export and verification",
             _portable_handoff_bundle,
         ),
         Case(
-            "Q25ar VerifiedOS handoff adversarial claim, blocker, and digest refusals",
+            "Q25ar FreeHold handoff adversarial claim, blocker, and digest refusals",
             _adversarial_refusals,
         ),
         Case(
-            "Q25ar VerifiedOS handoff propagates the live frontend qualification verdict",
+            "Q25ar FreeHold handoff propagates the live frontend qualification verdict",
             _live_frontend_refusal,
         ),
         Case(
-            "Q25ar VerifiedOS handoff live producer checks without Rocq replay",
+            "Q25ar FreeHold handoff live producer checks without Rocq replay",
             _live_checks_handoff,
             lane="toolchain",
         ),

@@ -710,9 +710,9 @@ def _qualify_codec_derivation_c11_and_ccomp_case() -> None:
            "C11 codec output differed between -O0 and -O2")
 
     compcert = cast("dict[str, object]", c11["compcert_sail"])
-    if meta_construction.VERIFIEDOS_CCOMP_PATH.is_file():
+    if meta_construction.FREEHOLD_CCOMP_PATH.is_file():
         ensure(compcert.get("available") is True and compcert.get("exit_code") == 0,
-               f"VerifiedOS ccomp failed on derived codec C11: {compcert!r}")
+               f"FreeHold ccomp failed on derived codec C11: {compcert!r}")
 
     with raises(ValueError, msg="missing explicit ccomp_path must be refused"):
         qualify_codec_derivation(

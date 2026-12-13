@@ -19,7 +19,7 @@ training. [e-means paper, §4.3](https://arxiv.org/html/2611.09501v1#S4.SS3)
 A search-index or quantization-codebook client could exercise explicit storage,
 dimension and index invariants, finite iteration, mutable reductions and
 numerical refinement. HoldFast qualification covers the language and lowering the
-client needs. [VerifiedOS consumer and target assessment](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/performance/e-means-assessment.md#consumer-selection-and-acceptance)
+client needs. [FreeHold consumer and target assessment](https://github.com/symbiogenesis/FreeHold/blob/main/docs/performance/e-means-assessment.md#consumer-selection-and-acceptance)
 
 ## Selection and prerequisites
 

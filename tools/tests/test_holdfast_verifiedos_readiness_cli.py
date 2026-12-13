@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""CLI dispatch and end-to-end qualification controls for VerifiedOS readiness subcommands."""
+"""CLI dispatch and end-to-end qualification controls for FreeHold readiness subcommands."""
 
 from __future__ import annotations
 
@@ -30,13 +30,13 @@ from toolchain import (
     release_effects,
     sync_dwarf,
     two_phase_lowering,
-    verifiedos_handoff,
 )
+from toolchain import verifiedos_handoff as handoff
 from toolchain.cli import holdfast_parser as cli
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
-VERIFIEDOS_CCOMP = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
+FREEHOLD_CCOMP = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 
 
 def _invoke(arguments: list[str]) -> tuple[int, str, str]:
@@ -69,7 +69,7 @@ def _help_and_dispatch_controls() -> None:
         ("derive-codec", ("--qualify", "--ccomp", "--no-rocq")),
         ("qualify-release-closure", ("--output", "--no-rocq")),
         ("rehearse-maintenance", ("--no-rocq",)),
-        ("verifiedos-handoff", (
+        ("freehold-handoff", (
             "--output", "--verify", "--export-bundle", "--packet-receipt", "--protected-entry-report", "--ccomp",
             "--simulator", "--profile", "--live", "--no-rocq",
         )),
@@ -327,11 +327,11 @@ def _help_and_dispatch_controls() -> None:
         vh_rep: dict[str, object] = {"schema": 1, "scope": "holdfast-verifiedos-handoff-v1"}
         vh_ver: dict[str, object] = {"schema": 1, "status": "matched"}
         with (
-            patch.object(verifiedos_handoff, "build_verifiedos_handoff", return_value=vh_rep) as mock_vh_build,
-            patch.object(verifiedos_handoff, "verify_verifiedos_handoff", return_value=vh_ver) as mock_vh_verify,
+            patch.object(handoff, "build_handoff", return_value=vh_rep) as mock_vh_build,
+            patch.object(handoff, "verify_handoff", return_value=vh_ver) as mock_vh_verify,
         ):
             code, out, err = _invoke([
-                "verifiedos-handoff",
+                "freehold-handoff",
                 "--output",
                 str(handoff_out),
                 "--verify",
@@ -349,7 +349,7 @@ def _help_and_dispatch_controls() -> None:
                 "--live",
                 "--no-rocq",
             ])
-            ensure(code == 0 and not err, f"verifiedos-handoff dispatch failed: {err}")
+            ensure(code == 0 and not err, f"freehold-handoff dispatch failed: {err}")
             ensure(
                 mock_vh_build.call_args.args == (ROOT,)
                 and mock_vh_build.call_args.kwargs == {
@@ -362,56 +362,57 @@ def _help_and_dispatch_controls() -> None:
                     "run_live_checks": True,
                     "replay_rocq": False,
                 },
-                f"unexpected verifiedos-handoff build call: {mock_vh_build.call_args}",
+                f"unexpected freehold-handoff build call: {mock_vh_build.call_args}",
             )
             ensure(
                 mock_vh_verify.call_args.args == (ROOT, handoff_out),
-                f"unexpected verifiedos-handoff verify call: {mock_vh_verify.call_args}",
+                f"unexpected freehold-handoff verify call: {mock_vh_verify.call_args}",
             )
-            ensure(json.loads(out) == vh_ver, "verifiedos-handoff stdout mismatch")
+            ensure(json.loads(out) == vh_ver, "freehold-handoff stdout mismatch")
             mock_vh_build.reset_mock()
-            mock_vh_verify.reset_mock()
-            code, out, err = _invoke(["verifiedos-handoff", "--verify", str(handoff_out)])
-            ensure(code == 0 and not err, f"verifiedos-handoff standalone verify failed: {err}")
-            mock_vh_build.assert_not_called()
-            mock_vh_verify.assert_called_once_with(ROOT, handoff_out)
-            ensure(json.loads(out) == vh_ver, "verifiedos-handoff standalone verify stdout mismatch")
+            for command in ("freehold-handoff", "verifiedos-handoff"):
+                mock_vh_verify.reset_mock()
+                code, out, err = _invoke([command, "--verify", str(handoff_out)])
+                ensure(code == 0 and not err, f"{command} standalone verify failed: {err}")
+                mock_vh_build.assert_not_called()
+                mock_vh_verify.assert_called_once_with(ROOT, handoff_out)
+                ensure(json.loads(out) == vh_ver, f"{command} standalone verify stdout mismatch")
 
             export_dir = temp_dir / "handoff-bundle"
             mock_vh_verify.reset_mock()
             code, out, err = _invoke([
-                "verifiedos-handoff", "--verify", str(handoff_out), "--export-bundle", str(export_dir),
+                "freehold-handoff", "--verify", str(handoff_out), "--export-bundle", str(export_dir),
             ])
-            ensure(code == 0 and not err, f"verifiedos-handoff --export-bundle dispatch failed: {err}")
+            ensure(code == 0 and not err, f"freehold-handoff --export-bundle dispatch failed: {err}")
             mock_vh_verify.assert_called_once_with(
                 ROOT, handoff_out, ccomp_path=None, export_bundle=export_dir,
             )
-            ensure(json.loads(out) == vh_ver, "verifiedos-handoff --export-bundle stdout mismatch")
+            ensure(json.loads(out) == vh_ver, "freehold-handoff --export-bundle stdout mismatch")
 
             bundle_dir = temp_dir / "existing-bundle"
             bundle_dir.mkdir()
             mock_vh_verify.reset_mock()
             code, out, err = _invoke([
-                "verifiedos-handoff", "--verify", str(bundle_dir), "--ccomp", str(fake_ccomp),
+                "freehold-handoff", "--verify", str(bundle_dir), "--ccomp", str(fake_ccomp),
             ])
-            ensure(code == 0 and not err, f"verifiedos-handoff bundle --ccomp dispatch failed: {err}")
+            ensure(code == 0 and not err, f"freehold-handoff bundle --ccomp dispatch failed: {err}")
             mock_vh_verify.assert_called_once_with(
                 ROOT, bundle_dir, ccomp_path=fake_ccomp, export_bundle=None,
             )
-            ensure(json.loads(out) == vh_ver, "verifiedos-handoff bundle --ccomp stdout mismatch")
+            ensure(json.loads(out) == vh_ver, "freehold-handoff bundle --ccomp stdout mismatch")
 
-            code, out, err = _invoke(["verifiedos-handoff", "--export-bundle", str(export_dir)])
+            code, out, err = _invoke(["freehold-handoff", "--export-bundle", str(export_dir)])
             ensure(code == 1 and not out and "--export-bundle requires --verify" in err, err)
 
             handoff_out.write_text("{}", encoding="utf-8")
             code, out, err = _invoke([
-                "verifiedos-handoff", "--verify", str(handoff_out), "--ccomp", str(fake_ccomp),
+                "freehold-handoff", "--verify", str(handoff_out), "--ccomp", str(fake_ccomp),
             ])
             ensure(code == 1 and not out and "portable handoff bundle" in err, err)
 
 
 def _qualify_copy_service_cli_end_to_end() -> None:
-    ccomp_args = ["--ccomp", str(VERIFIEDOS_CCOMP)] if VERIFIEDOS_CCOMP.is_file() else []
+    ccomp_args = ["--ccomp", str(FREEHOLD_CCOMP)] if FREEHOLD_CCOMP.is_file() else []
     code, out, err = _invoke(["qualify-copy-service", "--no-rocq", *ccomp_args])
     ensure(code == 0 and not err, f"qualify-copy-service --no-rocq failed ({code}): {err}")
     payload = json.loads(out)
@@ -420,7 +421,7 @@ def _qualify_copy_service_cli_end_to_end() -> None:
     faults = cast("dict[str, dict[str, object]]", payload["fault_controls"])
     ensure(all(entry.get("caught") is True for entry in faults.values()), f"uncaught fault controls: {faults!r}")
 
-    if VERIFIEDOS_CCOMP.is_file():
+    if FREEHOLD_CCOMP.is_file():
         compcert = cast("dict[str, object]", cast("dict[str, object]", payload["frozen_c_client"])["compcert"])
         ensure(
             compcert.get("available") is True
@@ -431,7 +432,7 @@ def _qualify_copy_service_cli_end_to_end() -> None:
 
 
 def _check_two_phase_and_release_effects_cli_end_to_end() -> None:
-    ccomp_args = ["--ccomp", str(VERIFIEDOS_CCOMP)] if VERIFIEDOS_CCOMP.is_file() else []
+    ccomp_args = ["--ccomp", str(FREEHOLD_CCOMP)] if FREEHOLD_CCOMP.is_file() else []
     code, out, err = _invoke(["check-two-phase-lowering", "--no-rocq", *ccomp_args])
     ensure(code == 0 and not err, f"check-two-phase-lowering --no-rocq failed ({code}): {err}")
     tp_payload = json.loads(out)
@@ -440,7 +441,7 @@ def _check_two_phase_and_release_effects_cli_end_to_end() -> None:
     ensure(len(cast("list[object]", tp_payload["two_phase_calls"])) >= 7, "expected >=7 two_phase_calls")
     ensure(len(cast("list[object]", tp_payload["negative_controls"])) == 4, "expected 4 negative controls")
 
-    if VERIFIEDOS_CCOMP.is_file():
+    if FREEHOLD_CCOMP.is_file():
         csail = cast("dict[str, object]", cast("dict[str, object]", tp_payload["execution"])["compcert_sail"])
         ensure(
             csail.get("available") is True
@@ -462,7 +463,7 @@ def _check_two_phase_and_release_effects_cli_end_to_end() -> None:
 def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
     first_slice_hf = ROOT / "examples" / "first_slice.hf"
     copy_service_hf = ROOT / "examples" / "copy_service.hf"
-    ccomp_args = ["--ccomp", str(VERIFIEDOS_CCOMP)] if VERIFIEDOS_CCOMP.is_file() else []
+    ccomp_args = ["--ccomp", str(FREEHOLD_CCOMP)] if FREEHOLD_CCOMP.is_file() else []
     with tempfile.TemporaryDirectory(prefix="holdfast-vos-dwarf-insp-") as temporary:
         temp_dir = Path(temporary)
         dwarf_dir = temp_dir / "sync_dwarf"
@@ -533,7 +534,7 @@ def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
         ensure(bad_payload.get("status") == "refused" and bad_payload.get("code") == "unsupported-operation",
                f"expected unsupported-operation refusal: {bad_payload!r}")
 
-        if VERIFIEDOS_CCOMP.is_file():
+        if FREEHOLD_CCOMP.is_file():
             dw_ccomp = cast("dict[str, object]", dw_payload["ccomp"])
             ensure(dw_ccomp.get("available") is True and dw_ccomp.get("exit_code") == 0,
                    f"unexpected emit-sync-dwarf ccomp block: {dw_ccomp!r}")
@@ -549,7 +550,7 @@ def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
                     "--receipt",
                     str(out_rec),
                     "--ccomp",
-                    str(VERIFIEDOS_CCOMP),
+                    str(FREEHOLD_CCOMP),
                 ])
                 ensure(code_ls == 0 and not err_ls, f"lower-sync --ccomp failed on {label} ({code_ls}): {err_ls}")
                 ls_payload = json.loads(out_ls)
@@ -558,7 +559,7 @@ def _emit_sync_dwarf_and_inspect_lowering_cli_end_to_end() -> None:
 
 
 def _phase2_lowering_and_graded_cli_end_to_end() -> None:
-    ccomp_args = ["--ccomp", str(VERIFIEDOS_CCOMP)] if VERIFIEDOS_CCOMP.is_file() else []
+    ccomp_args = ["--ccomp", str(FREEHOLD_CCOMP)] if FREEHOLD_CCOMP.is_file() else []
 
     code_fe, out_fe, err_fe = _invoke(["check-frontend-correspondence", "--no-rocq", *ccomp_args])
     ensure(code_fe == 0 and not err_fe, f"check-frontend-correspondence failed ({code_fe}): {err_fe}")
@@ -585,7 +586,7 @@ def _phase2_lowering_and_graded_cli_end_to_end() -> None:
 
 
 def _phase2_meta_and_extensions_cli_end_to_end() -> None:
-    ccomp_args = ["--ccomp", str(VERIFIEDOS_CCOMP)] if VERIFIEDOS_CCOMP.is_file() else []
+    ccomp_args = ["--ccomp", str(FREEHOLD_CCOMP)] if FREEHOLD_CCOMP.is_file() else []
 
     code_hyg, out_hyg, err_hyg = _invoke(["check-hygiene", "--no-rocq"])
     ensure(code_hyg == 0 and not err_hyg, f"check-hygiene failed ({code_hyg}): {err_hyg}")
@@ -633,13 +634,13 @@ def _phase2_release_and_handoff_cli_end_to_end() -> None:
 
         handoff_file = temp_dir / "handoff.json"
         code_vh, out_vh, err_vh = _invoke([
-            "verifiedos-handoff",
+            "freehold-handoff",
             "--output",
             str(handoff_file),
             "--verify",
             str(handoff_file),
         ])
-        ensure(code_vh == 0 and not err_vh, f"verifiedos-handoff failed ({code_vh}): {err_vh}")
+        ensure(code_vh == 0 and not err_vh, f"freehold-handoff failed ({code_vh}): {err_vh}")
         vh_payload = json.loads(out_vh)
         ensure(
             vh_payload.get("status") == "matched"
@@ -652,7 +653,7 @@ def _phase2_release_and_handoff_cli_end_to_end() -> None:
         tampered = json.loads(handoff_file.read_text(encoding="utf-8"))
         tampered["production_admission"] = True
         handoff_file.write_text(json.dumps(tampered, indent=2) + "\n", encoding="utf-8")
-        code_bad_vh, _, err_bad_vh = _invoke(["verifiedos-handoff", "--verify", str(handoff_file)])
+        code_bad_vh, _, err_bad_vh = _invoke(["freehold-handoff", "--verify", str(handoff_file)])
         ensure(
             code_bad_vh == 1 and "FAIL holdfast-parser" in err_bad_vh,
             f"tampered handoff should fail with exit 1, got {code_bad_vh}: {err_bad_vh}",
@@ -662,7 +663,7 @@ def _phase2_release_and_handoff_cli_end_to_end() -> None:
 def cases() -> list[Case]:
     return [
         Case(
-            "holdfast-parser VerifiedOS readiness subcommands help and dispatch",
+            "holdfast-parser FreeHold readiness subcommands help and dispatch",
             _help_and_dispatch_controls,
         ),
         Case(

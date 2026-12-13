@@ -72,7 +72,7 @@ def _claim_boundary_and_triage_host_controls() -> None:
 
     valid_boundary = {
         "exact_image_admitted": release_closure.PENDING_ENDPOINT,
-        "pending_external_blockers": dict(release_closure.EXTERNAL_VERIFIEDOS_BLOCKERS),
+        "pending_external_blockers": dict(release_closure.EXTERNAL_FREEHOLD_BLOCKERS),
         "guarantee_endpoints": copy.deepcopy(release_closure.GUARANTEE_ENDPOINTS),
     }
     blockers = release_closure._check_claim_boundary(valid_boundary)

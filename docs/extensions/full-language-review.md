@@ -166,7 +166,7 @@ services and adapters it needs. [Compiler inspection contract](../tooling/toolin
 
 ### Frontend admission
 
-[R-05-020a](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-020a)
+[R-05-020a](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-020a)
 requires untrusted elaboration with kernel rechecking under R-05-009. The
 extension judgments state substitution, dependency, ownership, exit and erasure
 obligations over the elaboration's image in the selected semantic anchor.

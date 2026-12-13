@@ -74,8 +74,8 @@ def _arena_lifecycle_model_check_case() -> None:
 
 def _c11_oracle_and_fault_controls_case() -> None:
     ccomp = (
-        arena_systems_trial.VERIFIEDOS_CCOMP_PATH
-        if arena_systems_trial.VERIFIEDOS_CCOMP_PATH.is_file()
+        arena_systems_trial.FREEHOLD_CCOMP_PATH
+        if arena_systems_trial.FREEHOLD_CCOMP_PATH.is_file()
         else None
     )
     report = arena_systems_trial.qualify_arena_trial(ROOT, ccomp_path=ccomp, replay_rocq=True)

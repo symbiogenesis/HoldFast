@@ -74,11 +74,11 @@ def load(*, toolchain: bool = True) -> Environment:
 
 
 def target_findings() -> list[str]:
-    """List missing files for tests that execute the VerifiedOS Sail simulator."""
+    """List missing files for tests that execute the FreeHold Sail simulator."""
     loaded = load(toolchain=False)
     missing = []
     if not loaded.simulator.is_file() or not os.access(loaded.simulator, os.X_OK):
-        missing.append(f"executable VerifiedOS Sail simulator at {loaded.simulator}")
+        missing.append(f"executable FreeHold Sail simulator at {loaded.simulator}")
     if not loaded.profile.is_file() or not os.access(loaded.profile, os.R_OK):
-        missing.append(f"readable VerifiedOS simulator profile at {loaded.profile}")
+        missing.append(f"readable FreeHold simulator profile at {loaded.profile}")
     return missing

@@ -8,7 +8,7 @@ what its caller must establish with `requires` and what it guarantees on
 return with `ensures`. A block that opens a named invariant must restore it
 on exit.
 
-The first systems release is in development. The VerifiedOS packet validator
+The first systems release is in development. The FreeHold packet validator
 has source-level proofs. The bounded file checker resolves the validator and
 both helpers, checks their operand types and compares the parsed specification
 with all five modeled exits. Rocq checks the four auxiliary definitions

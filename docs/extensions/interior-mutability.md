@@ -24,8 +24,8 @@ belongs in `Delta`. Stable identity `r` and historical snapshots can index
 
 The concurrent candidate uses private packets and tasks with an atomic scalar
 counter. Qualify it with a client and proof over the selected memory model.
-[Atomic profile](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-15-026)
-· [Exclusive-access constraints](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-096a)
+[Atomic profile](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-15-026)
+· [Exclusive-access constraints](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-096a)
 
 ### Interpretation commitment
 
@@ -61,7 +61,7 @@ Nest in acyclic order over disjoint footprints and frame unborrowed resources.
 
 A local opening permits no interfering activation before close. A concurrent invariant opens only for a proved logically atomic operation or a proved exclusive ownership phase; an indivisible AMO does not make surrounding code atomic. Close consumes its debt once, restores the current representation and ends interior loans before return.
 
-Seal representation primitives against forged handles, casts, exposed fields and untyped bypasses in source and final code. Load/store capability permission alone proves no ownership state. [R-05-096b](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-096b) still requires binary splits and the manifest join. Shared scalar capabilities are privately injected at composition; a received integer identity grants none.
+Seal representation primitives against forged handles, casts, exposed fields and untyped bypasses in source and final code. Load/store capability permission alone proves no ownership state. [R-05-096b](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-096b) still requires binary splits and the manifest join. Shared scalar capabilities are privately injected at composition; a received integer identity grants none.
 
 ## Local cells
 
@@ -127,7 +127,7 @@ for the synchronous release.
 
 Qualification requires ownership, opening, closing and capture laws for every
 exit, including suspension and cancellation, plus local-domain and artifact
-exclusivity evidence. [Ante design comparison](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/background/architectural-alternatives.md#ante-place-sensitive-mutation-and-invalidation)
+exclusivity evidence. [Ante design comparison](https://github.com/symbiogenesis/FreeHold/blob/main/docs/background/architectural-alternatives.md#ante-place-sensitive-mutation-and-invalidation)
 
 ## Transfer, sharing and lifecycle eligibility
 
@@ -142,7 +142,7 @@ Eligibility is transitive through fields, instantiated parameters, environments,
 | `Transfer(v,d1,d2)` | Sender loses access before receiver gains it; every retained field is transferable and remains live. Cross-compartment transfer conforms to the fixed grant/manifest protocol. |
 | `Share(v,D)` | All participants have separately justified operation rights; the contents representation, permitted interference and observation policy remain sound under simultaneous use. |
 
-Default `LocalCell`/`BorrowCell` have no cross-domain `Share`. Moving a quiescent cell requires no guards, loans or open debt, loss of old-domain handles, and proved domain/storage transfer/rebinding. Wrappers, grades, callbacks and hidden local/thread-local state bypass none of these. [Ambient-state exclusion](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-05-039) includes caches, registries and lazy initialization behind pure-looking methods.
+Default `LocalCell`/`BorrowCell` have no cross-domain `Share`. Moving a quiescent cell requires no guards, loans or open debt, loss of old-domain handles, and proved domain/storage transfer/rebinding. Wrappers, grades, callbacks and hidden local/thread-local state bypass none of these. [Ambient-state exclusion](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-039) includes caches, registries and lazy initialization behind pure-looking methods.
 
 Shared scalar capabilities stay in private participant environments. Shared mutable memory holds only declared scalars, never capabilities, capability-bearing closures/continuations or task frames. Private stable storage may hold a capability-bearing continuation; transferring it needs a proved fixed-authority-graph protocol, not a pointer serialized into a shared cell.
 
@@ -150,19 +150,19 @@ Shared scalar capabilities stay in private participant environments. Shared muta
 
 `ConcurrentCell(c,g,S,P)` declares state machine `P`, interference, participant roles, scalar representation `S`, rights and linearization/release points. Each operation proves its functional relation, invariant preservation, published resource transfer and observations. An atomic success is one transition at its proved point; failures establish declared unchanged/partial state, not implicit rollback.
 
-The target is [Ztso](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-15-004) with [whole-path ordering](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-15-015a). The [Sail AMO implementation](https://github.com/symbiogenesis/VerifiedOS/blob/main/model/model/extensions/A/zaamo_insts.sail) decodes `AMOADD`, adds a word and writes it; [memory access](https://github.com/symbiogenesis/VerifiedOS/blob/main/model/model/sys/mem.sail) classifies accesses. These are inspected subjects, not checked HoldFast atomic laws or a concurrent-logic instance.
+The target is [Ztso](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-15-004) with [whole-path ordering](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-15-015a). The [Sail AMO implementation](https://github.com/symbiogenesis/FreeHold/blob/main/model/model/extensions/A/zaamo_insts.sail) decodes `AMOADD`, adds a word and writes it; [memory access](https://github.com/symbiogenesis/FreeHold/blob/main/model/model/sys/mem.sail) classifies accesses. These are inspected subjects, not checked HoldFast atomic laws or a concurrent-logic instance.
 
 Lowering names the same pinned Sail term, width/alignment, capability load/store permissions, PMA support, tags, `aq`/`rl` and observations. Distinguish ordinary memory, MMIO and DMA. Forbid widening across neighbors, synthesized CAS/LR-SC, locking `libatomic`, unsupported capability atomics and non-atomic aliases into atomic footprints.
 
 ### Immutable publication and reclamation
 
-The [SPSC lifecycle](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-12-094) permits exclusive initialization, consumes writing at publication, grants immutable reader access and restores writing only after all readers/device holders end or are revoked with quiescence. Shared descriptors contain scalar indices/lengths; receivers resolve private tables and validate generation, extent and rights.
+The [SPSC lifecycle](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-12-094) permits exclusive initialization, consumes writing at publication, grants immutable reader access and restores writing only after all readers/device holders end or are revoked with quiescence. Shared descriptors contain scalar indices/lengths; receivers resolve private tables and validate generation, extent and rights.
 
-Publication orders payload stores and producer loads before the publication-index store; consumption orders the observing load before subsequent descriptor/payload loads and consumer stores. Prove these store-to-store/load-to-store and load-to-load/load-to-store edges from Ztso, compiler preservation and per-hart fabric ordering. The [fence-free ring contract](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-12-008) requires that proof; annotations supply none.
+Publication orders payload stores and producer loads before the publication-index store; consumption orders the observing load before subsequent descriptor/payload loads and consumer stores. Prove these store-to-store/load-to-store and load-to-load/load-to-store edges from Ztso, compiler preservation and per-hart fabric ordering. The [fence-free ring contract](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-12-008) requires that proof; annotations supply none.
 
 Ztso lacks general store-to-later-load ordering. Reclamation needs terminal acknowledgments and ownership transitions; local store-then-load proves no peer stop. A protocol needing that edge must prove a legal drain fence's semantics/bound or use another protocol. Fences cannot repair overlapping non-atomic authority. Guard release, publication, cancel acceptance, terminal completion and reuse remain distinct.
 
-[R-12-099](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-12-099) changes generation before restart/revocation reuse, invalidating old handles/queued indices. Equal indices/counts prove no freshness: retire all old-generation rights. [R-08-046](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-08-046) also retains quarantine, revocation and sweep where applicable.
+[R-12-099](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-12-099) changes generation before restart/revocation reuse, invalidating old handles/queued indices. Equal indices/counts prove no freshness: retire all old-generation rights. [R-08-046](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-08-046) also retains quarantine, revocation and sweep where applicable.
 
 ## Concrete scalar service and composed client
 
@@ -186,7 +186,7 @@ The AMO commits counter arithmetic only (no payload publication, stable current 
 
 ### Cancellation, completion and reset
 
-Under [R-12-097](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-12-097), final checkpoint, AMO, and private committed-receipt store form one bounded no-suspend/no-capture/no-reentry/no-source-failure region with sticky cancellation (arrivals between checkpoint and AMO decide postcommit).
+Under [R-12-097](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-12-097), final checkpoint, AMO, and private committed-receipt store form one bounded no-suspend/no-capture/no-reentry/no-source-failure region with sticky cancellation (arrivals between checkpoint and AMO decide postcommit).
 
 | Reachable outcome | Cell and resource result |
 | --- | --- |
@@ -216,7 +216,7 @@ Ordinary outcome-indexed exits restore invariants and end guards without unprove
 | Cleanup failure | Default close/release are total; fallible external cleanup needs an explicit quarantined terminal state and proved containment (never ordinary reusable ownership). |
 | Panic, trap, environmental fail-stop | Prove trap absence under premises (no unwinding); external faults stop domain/session with revocation/quiescence without assuming source closing. |
 
-Map local steps, checkpoints, cleanup/publication, joins, and quiescence to [R-07-037a](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-07-037a) and [R-11-006](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/spec.md#r-11-006), composing elapsed bounds `Lcheckpoint`, `Lcleanup`, `Ljoin`, `Lterminal` (direct helpers share enclosing state/bounds without an extra child term; postcommit has its own bound; no-checkpoint AMO region must fit locally). Progress names admitted activations and service/HAL bounds without hidden fairness, spinning, or hardware-recovery substitution.
+Map local steps, checkpoints, cleanup/publication, joins, and quiescence to [R-07-037a](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-07-037a) and [R-11-006](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-11-006), composing elapsed bounds `Lcheckpoint`, `Lcleanup`, `Ljoin`, `Lterminal` (direct helpers share enclosing state/bounds without an extra child term; postcommit has its own bound; no-checkpoint AMO region must fit locally). Progress names admitted activations and service/HAL bounds without hidden fairness, spinning, or hardware-recovery substitution.
 
 ## Qualification cases and rejection neighbors
 
@@ -273,7 +273,7 @@ Applies to the selected elaboration image and exact source correspondence ([Exte
 
 Local qualification for `Q25bi` (`MUT-CLIENT`) and `Q25bl` (`cell-frontend`) is provided by [`ExtensionClients`](../../tools/rocq/extension_clients.v) (13 zero-axiom theorems under Rocq 9.3.0 and `rocqchk`, without importing `graded_cbv_span_carrier`), [`extension_clients.py`](../../tools/toolchain/extension_clients.py), and [extension-client tests](../../tools/tests/test_holdfast_extension_clients.py):
 
-- `Q25bi` (`MUT-CLIENT`): proves `mut_client_linearization_sound`, `mut_client_double_add_refused`, and `mut_client_pre_join_reuse_refused` in Rocq, and runs a freestanding C11 (`-O0`/`-O2`) and VerifiedOS CompCert 3.17 scalar-counter oracle covering `AddOnce` linear conservation, both linearization orders (`3 + 2 = 5` and `2 + 3 = 5`), precommit cancellation, postcommit `too_late`, and stale-generation `not_live`.
+- `Q25bi` (`MUT-CLIENT`): proves `mut_client_linearization_sound`, `mut_client_double_add_refused`, and `mut_client_pre_join_reuse_refused` in Rocq, and runs a freestanding C11 (`-O0`/`-O2`) and FreeHold CompCert 3.17 scalar-counter oracle covering `AddOnce` linear conservation, both linearization orders (`3 + 2 = 5` and `2 + 3 = 5`), precommit cancellation, postcommit `too_late`, and stale-generation `not_live`.
   C11 controls exercise double commit, unbudgeted increment, and pre-join reuse.
   Further controls change a live request's amount within the aggregate budget
   and attempt cancellation with a wrong amount, cell, request or generation,

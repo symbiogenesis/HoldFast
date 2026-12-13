@@ -43,7 +43,7 @@ MAX_NODES = 4096
 MAX_DEPTH = 64
 
 META_HYGIENE_V: Final[Path] = Path(__file__).resolve().parents[1] / "rocq" / "meta_hygiene.v"
-VERIFIEDOS_CCOMP_PATH: Final[Path] = first_slice.default_verifiedos_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
+FREEHOLD_CCOMP_PATH: Final[Path] = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
 META_HYGIENE_THEOREMS: Final[tuple[str, ...]] = (
     "type_id_eqb_refl",
     "type_id_eqb_eq",
@@ -1470,8 +1470,8 @@ def _resolve_optional_ccomp(ccomp_path: Path | None) -> Path | None:
     resolved = first_slice._resolve_ccomp(ccomp_path)
     if resolved is not None:
         return resolved
-    if ccomp_path is None and VERIFIEDOS_CCOMP_PATH.is_file():
-        return VERIFIEDOS_CCOMP_PATH.resolve()
+    if ccomp_path is None and FREEHOLD_CCOMP_PATH.is_file():
+        return FREEHOLD_CCOMP_PATH.resolve()
     return None
 
 
@@ -2282,7 +2282,7 @@ private union HiddenPacket
     else:
         raise AssertionError("missing length bound derivation unexpectedly succeeded")
 
-    # Freestanding C11 emission + -O0/-O2 execution + optional VerifiedOS ccomp
+    # Freestanding C11 emission + -O0/-O2 execution + optional FreeHold ccomp
     c_source = emit_codec_c11(derivation)
     lowered_codec = sync_lowering.LoweredModule(
         module_name="Net_Wire_PacketCodec",

@@ -81,7 +81,7 @@ computer-language-definition and IPR policies. The schema remains an external
 development input checked by the existing locked `jsonschema` library; its
 contents are not relicensed or vendored into this tree. No upstream schema,
 reader, dependency source, wheel or native binary is copied into the tracked
-tree, compiler runtime, or a HoldFast/VerifiedOS image. Retained reports contain
+tree, compiler runtime, or a HoldFast/FreeHold image. Retained reports contain
 HoldFast-authored fixtures, observed records and tool identities. This use is
 limited to local development qualification.
 
@@ -212,7 +212,7 @@ Project, with the file-specific Chromium BSD notice, syntaqlite Apache-2.0
 notice, public-domain parser-grammar declaration and Niels Provos BSD notice
 stated in that same file. The reader runs only as an independent local
 development tool; no upstream source, executable, library or wrapper is copied
-into the tracked tree, compiler runtime or a HoldFast/VerifiedOS image. This record
+into the tracked tree, compiler runtime or a HoldFast/FreeHold image. This record
 does not authorize a distribution closure.
 
 The harness accepts these exact official standalone prebuilts, checking bytes
@@ -248,7 +248,7 @@ its executable has SHA-256
 `6329ea4be486c26ef87fdc45ead60c1b1fb9ffab62fe9bd295932ec8e0645751`.
 Generated parser C, Tree-sitter runtime headers, compiled language libraries and
 the CLI remain in isolated/ignored development directories with upstream
-notices; none is copied into tracked source or a HoldFast/VerifiedOS image. The
+notices; none is copied into tracked source or a HoldFast/FreeHold image. The
 tracked grammar, queries and external scanner are original Apache-2.0 work.
 
 The lexical consumer is Microsoft's VS Code tokenization engine
@@ -269,7 +269,7 @@ Their pinned JavaScript/Wasm implementation bytes and release metadata are
 checked by the [qualifier](tools/toolchain/highlight_qualification.py).
 Packages and notices remain externally provisioned local development tools;
 no upstream JavaScript, Wasm, package or Node runtime is vendored, added to the
-Python environment or distributed in the syntax extension or a HoldFast/VerifiedOS
+Python environment or distributed in the syntax extension or a HoldFast/FreeHold
 image. The harness records the selected Node executable and refuses changed
 runtime bytes before publishing the report.
 

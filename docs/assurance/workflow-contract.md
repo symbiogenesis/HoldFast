@@ -275,7 +275,7 @@ The package trial's representation-change probe begins with standard Rocq relati
 a ring descriptor copied into it once. **S (private service staging)** is the
 held-out client. It copies from a disjoint source into private storage.
 
-Use the [VerifiedOS foundation map](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/hardware/cheri-foundation-map.md) for producers, representations, and gaps; [DescriptorCheck](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/bedrock2-lowering/DescriptorCheck.v) models the read-only header check, and [CopyRingService](https://github.com/symbiogenesis/VerifiedOS/blob/main/proofs/CopyRingService.v) specifies abstract read counts/extent. Entry requires runnable byte-copy baselines at the endpoint, checked CHERI byte and scoped resource laws, and actual ring/staging declarations. Freeze immutable revisions and digests; mark missing inputs `unavailable`.
+Use the [FreeHold foundation map](https://github.com/symbiogenesis/FreeHold/blob/main/docs/hardware/cheri-foundation-map.md) for producers, representations, and gaps; [DescriptorCheck](https://github.com/symbiogenesis/FreeHold/blob/main/tools/bedrock2-lowering/DescriptorCheck.v) models the read-only header check, and [CopyRingService](https://github.com/symbiogenesis/FreeHold/blob/main/proofs/CopyRingService.v) specifies abstract read counts/extent. Entry requires runnable byte-copy baselines at the endpoint, checked CHERI byte and scoped resource laws, and actual ring/staging declarations. Freeze immutable revisions and digests; mark missing inputs `unavailable`.
 
 ### Freeze and independence
 
@@ -349,7 +349,7 @@ Before candidate proofs start, an independent reviewer freezes expected bytes/st
 - Receiver-relative offset/length boundaries and word-width wraparound (retain proof case and report unexecutable large cases as unavailable rather than shrinking inputs).
 - Destination residue distinct from source bytes, nonempty surrounding frames, adjacent disjoint ranges, and rejected overlap; verify source and frame bytes on all exits.
 
-Freeze syntactically valid wrong-store, off-by-one, omitted-fill, bad-failure-result, and second-image mutations reaching target obligations; classify malformed/stillborn, intended kill, unrelated failure, timeout, unsupported, and survivor (any survivor fails). Use [oracle, seed and QuickChick](https://github.com/symbiogenesis/VerifiedOS/blob/main/tools/README.md#the-three-generators-and-what-each-answers) where supported with independent spec review and test guards kept out of theorem premises. Name per-guarantee theorems (dropping a frame theorem while keeping op laws must fail P); profile flags and source ownership alone give no adversarial isolation.
+Freeze syntactically valid wrong-store, off-by-one, omitted-fill, bad-failure-result, and second-image mutations reaching target obligations; classify malformed/stillborn, intended kill, unrelated failure, timeout, unsupported, and survivor (any survivor fails). Use [oracle, seed and QuickChick](https://github.com/symbiogenesis/FreeHold/blob/main/tools/README.md#the-three-generators-and-what-each-answers) where supported with independent spec review and test guards kept out of theorem premises. Name per-guarantee theorems (dropping a frame theorem while keeping op laws must fail P); profile flags and source ownership alone give no adversarial isolation.
 
 ### Change and weakening probes
 
@@ -502,7 +502,7 @@ Measure code bytes, stack, per-class peak storage, runtime/alloc support, and me
 
 Requires accepted workflow results, reviewed fault model where applicable, and compiler/optimization/assembly/link/image/admission evidence at the [exact artifact endpoint](compiler-route-contract.md#equivalent-artifact-endpoint). Promote the exact exercised optimized image bound to fresh source, image validation, admission, resource, and security evidence (any byte/relocation/link/config change invalidates and blocks until renewed; digest checks identity only; never recompile/patch/rewrite accepted bytes).
 
-Apply [Q1's limits](https://github.com/symbiogenesis/VerifiedOS/blob/main/docs/implementation/contracts/product-gate.md#2-the-limits) keeping `host_elapsed`, `target_model_cycles`, `fpga_observed`, and `silicon_measured` separate (latency/operating-point evidence needed to convert cycles to wall time; pilot proves no unexercised product workload).
+Apply [Q1's limits](https://github.com/symbiogenesis/FreeHold/blob/main/docs/implementation/contracts/product-gate.md#2-the-limits) keeping `host_elapsed`, `target_model_cycles`, `fpga_observed`, and `silicon_measured` separate (latency/operating-point evidence needed to convert cycles to wall time; pilot proves no unexercised product workload).
 
 ## Review and evidence endpoints
 
