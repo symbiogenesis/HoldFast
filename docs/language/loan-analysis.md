@@ -29,6 +29,15 @@ range proof.
 [Receiver timing](core-design.md#two-phase-receiver-borrows) ·
 [Fixtures](../../tools/tests/test_holdfast_loans.py#_located_receiver_timing)
 
+For [inline outputs](surface-grammar.md#concise-syntax-refinements), argument
+evaluation precedes the fresh initialization loans. Each output has its own
+owner. The call writes through the loan and closes it before the first local
+read. The checker takes any [verdict duties](reference.md#errors-and-failure)
+from the checked output type, including individual fields in a record. A later
+`out` call on a mutable local requires the previous verdicts to have been
+handled and leaves the replacement verdicts due.
+[Output controls](../../tools/tests/test_holdfast_concise.py)
+
 Names must be unambiguous per path. Children stay within parent footprints
 and shared parents grant only shared children. Validation rejects missing
 references, duplicate node identities, malformed edges, self-loops, irreducible

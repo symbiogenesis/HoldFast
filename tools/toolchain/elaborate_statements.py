@@ -1848,9 +1848,15 @@ class _StatementsMixin:
                 if self.whnf(result.type) != _UNIT:
                     raise self.fail("type", "a standalone inline 'out' local call must return Unit", expr_node)
                 self._consume_call_updates(updated, statement)
+                paths: set[str] = set()
                 for target in outputs:
-                    if self.name(target["name"]) not in updated:
+                    name = self.name(target["name"])
+                    if name not in updated:
                         raise self.fail("type", "inline 'out' local requires an 'out' parameter", target)
+                    if self.in_executable_function:
+                        paths.update(self._result_paths(name, updated[name].type))
+                if paths:
+                    self.result_bindings[id(statement)] = paths
                 return updated
             path = self._dotted_member_path(callee)
             if path is None and callee["kind"] == "generic_application":
