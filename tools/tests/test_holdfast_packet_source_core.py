@@ -409,6 +409,7 @@ def _qualify_packet_source_core_case() -> None:
         "binding_packet_outcome_equality", "binding_elaborated_outcome", "binding_caller_restoration",
         "binding_reduced_limit_counterexample", "binding_theorem_erasure_coverage",
         "binding_resolves_packet", "binding_typed_packet_erasure", "binding_resolved_execution",
+        "binding_retained_resolution", "binding_retained_contract",
     ], "packet file audit must connect the exact source, classifier, caller and changed-specification control")
     ensure(rocq["outcome_theorems"] == [
         "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",
@@ -434,7 +435,7 @@ def _qualify_packet_source_core_case() -> None:
     package = cast("dict[str, str]", core["source_package"])
     proof_units = ("packet_span_layout.v", "packet_authored_core.v", "packet_source_correspondence.v",
                    "packet_elaborated_execution.v", "packet_package_syntax.v", "packet_outcome_syntax.v",
-                   "sync_core.v", "packet_caller.v")
+                   "sync_core.v", "packet_caller.v", "packet_contract.v")
     expected_units = {
         "FirstSlice.v": package["elaboration_sha256"],
         **{name: sha256_bytes((TOOLS / "rocq" / name).read_bytes()) for name in proof_units},
@@ -1219,6 +1220,32 @@ def _packet_file_source_replay() -> None:
         ensure(result.returncode == 0, f"packet file syntax and refusal controls failed: {result.stderr[-1500:]}")
 
 
+def _contract_interpretation_refusals() -> None:
+    unit = "packet_contract.v"
+    proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
+    start = proof.count("\n", 0, proof.index("Theorem elaborated_guarantees")) + 1
+    end = proof.count("\n", 0, proof.index("Qed.", proof.index("Theorem elaborated_guarantees"))) + 1
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(directory, [
+            ("FirstSlice.v", first_slice.packet_gallina(ROOT)),
+            *((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
+                "packet_span_layout.v", "packet_authored_core.v", "packet_source_correspondence.v",
+                "packet_elaborated_execution.v", unit,
+            )),
+        ])
+        for old, new in (
+            ("holdfast_Span_Slice E.byte dst", "holdfast_Span_Slice E.byte pkt"),
+            ("read dst i = read before i", "read dst i = read pkt i"),
+            ("C.prefix_model dst 8", "C.prefix_model dst 7"),
+        ):
+            ensure(proof.count(old) == 1, f"ambiguous contract interpretation control: {old}")
+            failed = rocq_cache.compile_cached_unit(directory, "Changed.v", proof.replace(old, new).encode())
+            site = re.search(r'File "(?:\./)?Changed\.v", line (\d+)', failed.stderr)
+            ensure(failed.returncode > 0 and site is not None and start <= int(site[1]) <= end,
+                   f"{new} must fail at the contract witness: {failed.stderr[-1200:]}")
+
+
 def _elaborated_execution_refusals() -> None:
     unit = "packet_elaborated_execution.v"
     proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
@@ -1273,6 +1300,8 @@ def cases() -> list[Case]:
              _contract_source_replay, lane="toolchain"),
         Case("Q25at packet file consumption, declaration coverage and outcome resolution",
              _packet_file_source_replay, lane="toolchain"),
+        Case("Q25at validator contract witnesses refuse wrong view owner, old state and scrub length",
+             _contract_interpretation_refusals, lane="toolchain"),
         Case("Q25at elaborated execution refuses changed view owner, copy source and error result",
              _elaborated_execution_refusals, lane="toolchain"),
     ]

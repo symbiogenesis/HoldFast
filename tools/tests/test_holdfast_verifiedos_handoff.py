@@ -105,6 +105,7 @@ EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
     "tools/rocq/packet_package_syntax.v",
     "tools/rocq/packet_outcome_syntax.v",
     "tools/rocq/packet_caller.v",
+    "tools/rocq/packet_contract.v",
     "tools/rocq/copy_service_laws.v",
     "tools/rocq/runtime_primitives.v",
     "tools/rocq/runtime_ownership.v",
@@ -1266,6 +1267,7 @@ def _frontend_coverage_binding() -> None:
             "packet_span_layout.v", "packet_source_correspondence.v",
             "packet_authored_core.v", "packet_elaborated_execution.v",
             "packet_package_syntax.v", "packet_outcome_syntax.v", "sync_core.v", "packet_caller.v",
+            "packet_contract.v",
         )
         examples = ("examples/first_slice.hf", "examples/copy_service.hf", "examples/word_count.hf")
         sources = (frontend, source_core, *examples)

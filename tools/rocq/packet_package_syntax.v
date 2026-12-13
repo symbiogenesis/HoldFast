@@ -672,7 +672,15 @@ Record subprogram := functions {
 }.
 
 Definition parse (rows : list source_fragment) : option subprogram :=
-  match firstn 2 rows, firstn 3 (skipn 22 rows) with
+  (* Theorem erasure removes twelve span laws before the call closure and
+     seven scenarios after it. Both layouts use the same resolver. *)
+  let functions_at :=
+    match List.length rows with
+    | 32 => firstn 3 (skipn 22 rows)
+    | 13 => skipn 10 rows
+    | _ => []
+    end in
+  match firstn 2 rows, functions_at with
   | [errors; packet], [copy; sum; entry] =>
     take types from declaration_headers_after 0%N [errors; packet] in
     if list_eq_dec header_eq types (firstn 2 packet_interface) then

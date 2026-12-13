@@ -135,6 +135,7 @@ PACKET_PACKAGE_THEOREMS: Final = (
     "binding_packet_outcome_equality", "binding_elaborated_outcome", "binding_caller_restoration",
     "binding_reduced_limit_counterexample", "binding_theorem_erasure_coverage",
     "binding_resolves_packet", "binding_typed_packet_erasure", "binding_resolved_execution",
+    "binding_retained_resolution", "binding_retained_contract",
 )
 PACKET_OUTCOME_THEOREMS: Final = (
     "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",
@@ -142,7 +143,7 @@ PACKET_OUTCOME_THEOREMS: Final = (
 PACKET_PROOF_UNITS: Final = (
     "packet_source_correspondence.v", "packet_span_layout.v", "packet_authored_core.v",
     "packet_elaborated_execution.v", "packet_package_syntax.v", "packet_outcome_syntax.v",
-    "sync_core.v", "packet_caller.v",
+    "sync_core.v", "packet_caller.v", "packet_contract.v",
 )
 
 _PACKET_INTERFACE: Final = (
@@ -1755,6 +1756,7 @@ From Stdlib Require Import Strings.String Arith.PeanoNat Bool.Bool Lists.List NA
 Import ListNotations.
 Require Import packet_authored_core packet_source_correspondence packet_elaborated_execution.
 Require Import packet_package_syntax packet_outcome_syntax packet_caller.
+Require Import packet_contract.
 Import PacketAuthoredCore FirstSlice.HoldFast_HoldFast_FirstSlice.
 Open Scope nat_scope.
 
@@ -1857,6 +1859,11 @@ Proof. vm_compute. reflexivity. Qed.
 Theorem binding_typed_packet_erasure :
   T.typed_erasure packet_source packet_declarations (erase_proof_steps (core_steps extracted_model)).
 Proof. apply T.resolve_sound; [exact binding_parses_packet_file | exact binding_resolves_packet]. Qed.
+
+Theorem binding_retained_resolution :
+  T.resolve retained_declarations = T.resolve packet_declarations /\\
+  firstn 4 (skipn 6 retained_declarations) = outcome_definitions.
+Proof. vm_compute. split; reflexivity. Qed.
 
 Module O := PacketOutcomeSyntax.
 
@@ -2066,6 +2073,18 @@ Theorem binding_resolved_execution dst pkt :
 Proof.
   rewrite binding_resolves_packet. cbn iota. rewrite E.erase_steps_run.
   exact (binding_elaborated_execution dst pkt).
+Qed.
+
+Theorem binding_retained_contract :
+  PacketContract.satisfies entry_contract (fun dst pkt =>
+    match T.resolve retained_declarations with
+    | Some steps => E.run steps dst pkt (C.byte_literal 0) extracted_expected_checksum_offset
+    | None => None
+    end).
+Proof.
+  apply PacketContract.execution_contract.
+  - exact (proj2 (proj2 binding_parses_packet_contracts)).
+  - intros dst pkt. rewrite (proj1 binding_retained_resolution). apply binding_resolved_execution.
 Qed.
 
 Theorem binding_elaborated_classifier dst pkt :
