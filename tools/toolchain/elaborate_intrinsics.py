@@ -938,6 +938,15 @@ class _IntrinsicsMixin:
                 )
         return False
 
+    def _midpoint_addition(
+        self: _Elaborator, left: _Term, right: _Term, facts: list[_Term],
+    ) -> Literal["middle", "advance"] | None:
+        if self._guarded_midpoint(_apps(_constant("int_add_usize"), left, right), facts) is not None:
+            return "middle"
+        if right == _int_term(_INT_SPECS["usize"], 1) and self._guarded_midpoint(left, facts) is not None:
+            return "advance"
+        return None
+
     def _certify_word_operation(
         self: _Elaborator, operation: str, spec: _IntSpec, operands: tuple[_Term, ...],
         environment: dict[str, _Binding], node: Node,
@@ -960,6 +969,19 @@ class _IntrinsicsMixin:
         if not variables:
             statement = equality
             script = "reflexivity."
+        elif (operation == "add" and spec == _INT_SPECS["usize"]
+              and (step := self._midpoint_addition(operands[0], operands[1], self._expand_bool_facts(facts)))):
+            self.uses_midpoint = True
+            if step == "middle":
+                inputs = "lo (holdfast_int_div 4 (holdfast_int_sub 4 hi lo) (holdfast_nat_to_usize 2))"
+                projection = "proj1 H"
+            else:
+                inputs = "(HoldFastMidpoint.middle lo hi) (holdfast_nat_to_usize 1)"
+                projection = "proj2 (proj2 (proj2 H))"
+            statement = (f"forall lo hi, holdfast_int_lt 4 lo hi = true -> holdfast_int_chk_add 4 {inputs} = "
+                         f"holdfast_Result_Ok (holdfast_int 4) holdfast_ArithmeticError (holdfast_int_add 4 {inputs})")
+            script = ("intros lo hi G. pose proof (HoldFastMidpoint.midpoint lo hi G) as H. "
+                      f"exact ({projection}).")
         elif (widened := self._widened_byte_equation(operation, spec, operands)) is not None:
             statement, script = widened
         elif operation == "mul" and not spec.signed and (
@@ -1361,6 +1383,8 @@ class _IntrinsicsMixin:
         if l_lo > l_hi or r_lo > r_hi:
             return
         if operator == "+":
+            if spec == _INT_SPECS["usize"] and self._midpoint_addition(left, right, facts) is not None:
+                return
             lo = l_lo + r_lo
             hi = l_hi + r_hi
             for fact in facts:

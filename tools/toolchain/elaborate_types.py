@@ -5014,3 +5014,134 @@ Lemma wrap_shl_ok : forall tag a c,
 Proof. intros tag a c H. destruct (shift_amount tag c H) as [k E]. unfold holdfast_checked_wrap_shl. now rewrite E. Qed.
 End HoldFastWordReplay.
 """
+
+_MIDPOINT_PRELUDE = r"""
+From Stdlib Require Import ZArith.
+Module HoldFastMidpoint.
+Import HoldFastUnsigned HoldFastWordReplay.
+Local Open Scope Z_scope.
+
+Lemma subtract a b :
+  holdfast_bits_len a = holdfast_bits_len b -> big b 0 <= big a 0 ->
+  holdfast_bits_len (holdfast_bits_sub a b) = holdfast_bits_len a /\
+  big (holdfast_bits_sub a b) 0 = big a 0 - big b 0.
+Proof.
+  intros L Bound. unfold holdfast_bits_sub. split.
+  - rewrite holdfast_bits_rev_length, holdfast_bits_sub_lsb_length; now rewrite !holdfast_bits_rev_length.
+  - change 0 with (little holdfast_bnil) in Bound |- *. rewrite <- !rev_value in Bound |- *.
+    unfold holdfast_bits_rev. rewrite holdfast_bits_rev_acc_rev. cbn [holdfast_bits_rev_acc].
+    set (u := holdfast_bits_rev_acc a holdfast_bnil) in *.
+    set (v := holdfast_bits_rev_acc b holdfast_bnil) in *.
+    assert (E : holdfast_bits_len u = holdfast_bits_len v).
+    { unfold u, v. now rewrite !holdfast_bits_rev_acc_length, L. }
+    pose proof (little_sum_cases v (holdfast_bits_sub_lsb u v false) false
+      ltac:(now rewrite holdfast_bits_sub_lsb_length)) as H.
+    cbv zeta in H. rewrite holdfast_bits_sub_add_lsb in H by assumption.
+    pose proof (little_range (holdfast_bits_sub_lsb u v false)) as R.
+    rewrite holdfast_bits_sub_lsb_length, E in R by assumption. cbn [digit] in H. rewrite <- (rev_value b holdfast_bnil). fold v. lia.
+Qed.
+
+(* The live remainder fits in the low k bits of the k+1 bit register. *)
+Lemma bring_down k r x :
+  holdfast_bits_len r = S k -> big r 0 < capacity k ->
+  holdfast_bits_len (holdfast_bits_snoc (holdfast_bits_tail r) x) = S k /\
+  big (holdfast_bits_snoc (holdfast_bits_tail r) x) 0 = 2 * big r 0 + digit x.
+Proof.
+  destruct r as [|h t]; [discriminate |]. intros L B. injection L as L. subst k.
+  cbn [holdfast_bits_tail big] in *. rewrite snoc_length, big_snoc.
+  rewrite (big_prefix t (2 * 0 + digit h)) in B |- *.
+  pose proof (big_range t). destruct h; cbn [digit] in *; intuition lia.
+Qed.
+
+Lemma divide_bits k d :
+  holdfast_bits_len d = S k -> 0 < big d 0 < capacity k ->
+  forall n r q, holdfast_bits_len r = S k -> 0 <= big r 0 < big d 0 ->
+  let qr := holdfast_bits_divmod_acc n d r q in
+  holdfast_bits_len (fst qr) = (holdfast_bits_len n + holdfast_bits_len q)%nat /\
+  big n (big d 0 * little q + big r 0) = big d 0 * big (fst qr) 0 + big (snd qr) 0 /\
+  0 <= big (snd qr) 0 < big d 0.
+Proof.
+  intros L D n. induction n as [|x n IH]; intros r q R B; cbv zeta.
+  - cbn [holdfast_bits_divmod_acc fst snd big holdfast_bits_len Nat.add].
+    rewrite holdfast_bits_rev_length. assert (E : big (holdfast_bits_rev q) 0 = little q).
+    { change 0 with (little holdfast_bnil). rewrite <- rev_value.
+      change (little (holdfast_bits_rev (holdfast_bits_rev q)) = little q).
+      now rewrite holdfast_bits_rev_rev. }
+    rewrite E. auto.
+  - destruct (bring_down k r x R ltac:(lia)) as [T V].
+    cbn [holdfast_bits_divmod_acc holdfast_bits_len big].
+    set (t := holdfast_bits_snoc (holdfast_bits_tail r) x) in *.
+    assert (X : 0 <= digit x <= 1) by (destruct x; cbn [digit]; lia).
+    pose proof (bits_le d t ltac:(congruence)) as Compare.
+    destruct (holdfast_bits_ule d t) eqn:C.
+    + destruct (subtract t d ltac:(congruence) ltac:(intuition lia)) as [Len Diff].
+      specialize (IH (holdfast_bits_sub t d) (holdfast_bcons true q) ltac:(congruence) ltac:(lia)).
+      cbv zeta in IH. cbn [holdfast_bits_len little digit] in IH.
+      rewrite Nat.add_succ_r in IH. rewrite Nat.add_succ_l.
+      replace (2 * (big d 0 * little q + big r 0) + digit x)
+        with (big d 0 * (1 + 2 * little q) + big (holdfast_bits_sub t d) 0) by nia. exact IH.
+    + assert (lt : big t 0 < big d 0) by (intuition (try discriminate; lia)).
+      specialize (IH t (holdfast_bcons false q) T ltac:(lia)).
+      cbv zeta in IH. cbn [holdfast_bits_len little digit] in IH.
+      rewrite Nat.add_succ_r in IH. rewrite Nat.add_succ_l.
+      replace (2 * (big d 0 * little q + big r 0) + digit x)
+        with (big d 0 * (0 + 2 * little q) + big t 0) by nia. exact IH.
+Qed.
+
+Lemma divide tag a b :
+  holdfast_tag_signed tag = false -> 0 < unsigned tag b ->
+  unsigned tag (holdfast_int_div tag a b) = unsigned tag a / unsigned tag b.
+Proof.
+  intros S B. pose proof (range tag b) as Bound.
+  unfold holdfast_int_div. rewrite nonzero by lia.
+  unfold holdfast_int_magnitude, holdfast_int_negative. rewrite S.
+  cbn [holdfast_and holdfast_xorb holdfast_not].
+  unfold unsigned in *. set (u := holdfast_int_bits tag a). set (v := holdfast_int_bits tag b) in *.
+  assert (U : holdfast_bits_len u = holdfast_tag_bits tag) by apply holdfast_int_width.
+  assert (V : holdfast_bits_len v = holdfast_tag_bits tag) by apply holdfast_int_width.
+  pose proof (divide_bits (holdfast_tag_bits tag) (holdfast_bcons false v)
+    ltac:(cbn [holdfast_bits_len]; congruence)
+    ltac:(change (0 < big v 0 < capacity (holdfast_tag_bits tag)); lia)
+    u (holdfast_bcons false (holdfast_bits_zero_like u)) holdfast_bnil
+    ltac:(cbn [holdfast_bits_len]; now rewrite zero_length, U)
+    ltac:(change (0 <= big (holdfast_bits_zero_like u) 0 < big v 0); rewrite zero_value; lia)) as H.
+  cbv zeta in H. set (qr := holdfast_bits_divmod_acc _ _ _ _) in H.
+  change (big (holdfast_word_bits (holdfast_bits_word (holdfast_tag_bits tag) (fst qr))) 0 =
+    big u 0 / big v 0).
+  destruct H as [W [Eq Rem]]. cbn [holdfast_bits_len] in W.
+  rewrite Nat.add_0_r, U in W. rewrite holdfast_bits_word_exact by exact W.
+  change (big u (big v 0 * 0 + big (holdfast_bits_zero_like u) 0) =
+    big v 0 * big (fst qr) 0 + big (snd qr) 0) in Eq.
+  rewrite zero_value, Z.mul_0_r in Eq. apply Z.div_unique with (r := big (snd qr) 0).
+  - left. exact Rem.
+  - exact Eq.
+Qed.
+
+Definition middle lo hi := holdfast_int_add 4 lo
+  (holdfast_int_div 4 (holdfast_int_sub 4 hi lo) (holdfast_nat_to_usize 2)).
+
+Lemma midpoint lo hi : holdfast_int_lt 4 lo hi = true ->
+  let half := holdfast_int_div 4 (holdfast_int_sub 4 hi lo) (holdfast_nat_to_usize 2) in
+  holdfast_int_chk_add 4 lo half = holdfast_Result_Ok _ _ (middle lo hi) /\
+  unsigned 4 (middle lo hi) = unsigned 4 lo + (unsigned 4 hi - unsigned 4 lo) / 2 /\
+  unsigned 4 lo <= unsigned 4 (middle lo hi) < unsigned 4 hi /\
+  holdfast_int_chk_add 4 (middle lo hi) (holdfast_nat_to_usize 1) =
+    holdfast_Result_Ok _ _ (holdfast_int_add 4 (middle lo hi) (holdfast_nat_to_usize 1)).
+Proof.
+  intros G. apply (proj1 (lt 4 lo hi eq_refl)) in G.
+  assert (Diff : unsigned 4 (holdfast_int_sub 4 hi lo) = unsigned 4 hi - unsigned 4 lo).
+  { unfold unsigned in *. rewrite holdfast_int_sub_bits.
+    apply (proj2 (subtract (holdfast_int_bits 4 hi) (holdfast_int_bits 4 lo)
+      ltac:(now rewrite !holdfast_int_width) ltac:(lia))). }
+  assert (Two : unsigned 4 (holdfast_nat_to_usize 2) = 2) by reflexivity.
+  pose proof (divide 4 (holdfast_int_sub 4 hi lo) (holdfast_nat_to_usize 2) eq_refl ltac:(lia)) as Q.
+  rewrite Diff, Two in Q. pose proof (range 4 hi).
+  pose proof (Z.div_mod (unsigned 4 hi - unsigned 4 lo) 2 ltac:(lia)).
+  pose proof (Z.mod_pos_bound (unsigned 4 hi - unsigned 4 lo) 2 ltac:(lia)).
+  cbv zeta. unfold middle. split; [apply add_ok; [reflexivity | lia] |].
+  rewrite sum by lia. split; [lia |]. split; [lia |].
+  apply add_ok; [reflexivity |]. rewrite sum by lia.
+  change (unsigned 4 (holdfast_nat_to_usize 1)) with 1. lia.
+Qed.
+End HoldFastMidpoint.
+"""
