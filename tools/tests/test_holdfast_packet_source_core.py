@@ -552,6 +552,21 @@ def _qualify_packet_source_core_case() -> None:
     )
 
 
+def _module_contract_erasure_case() -> None:
+    def statement(index: int, binder: int, other: str) -> dict[str, str]:
+        export = f"holdfast_d{index}_Check_ensures_0"
+        source = f"Definition {export} : (forall holdfast_v{binder} : nat, holdfast_v{binder} = {other}) :=\n"
+        return packet_source_core._module_contract_statements(
+            source, {"Check_ensures_0": export, "Count": f"holdfast_d{index - 1}_Count"}, ["Check_ensures_0"],
+        )
+
+    expected = statement(5, 10, "holdfast_d4_Count")
+    ensure(expected == statement(2, 7, "holdfast_d1_Count"), "erasure may renumber declarations and locals")
+    ensure(expected != statement(2, 7, "holdfast_v7"), "a reflexive substitute must change the contract")
+    with raises(ValueError, msg="a stale export number must refuse even with the same suffix"):
+        statement(2, 7, "holdfast_d4_Count")
+
+
 def _runtime_projection_erasure_case() -> None:
     source = parser.read_source(ROOT / packet_source_core.EXAMPLE_RELPATH)
     with parser.cached_build(ROOT) as compiled:
@@ -1194,6 +1209,7 @@ def cases() -> list[Case]:
         Case("Q25at PacketAuthoredCore Rocq proofs (0 axioms under rocqchk)", _rocq_core_proofs_case, lane="toolchain"),
         Case("Q25at extract_authored_packet_core on examples/first_slice.hf", _extract_authored_core_case, lane="toolchain"),
         Case("Q25at qualify_packet_source_core end-to-end with PacketAuthoredBinding", _qualify_packet_source_core_case, lane="toolchain"),
+        Case("Q25at theorem erasure preserves contract statements across renumbering", _module_contract_erasure_case),
         Case("Q25at runtime syntax projection detects changes during erasure", _runtime_projection_erasure_case, lane="toolchain"),
         Case("Q25at packet source core negative refusal controls", _negative_controls_direct_case, lane="toolchain"),
         Case("Q25at authored predicate bytes, precedence, literal spelling and complete consumption",

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from collections.abc import Mapping, Sequence
 from functools import partial
 from pathlib import Path
@@ -20,6 +21,7 @@ from typing import Final, TypedDict, cast
 from toolchain import first_slice, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.borrow_origins import ResultOutcome, ReturnPath
+from toolchain.diagnostic_session import _alpha_normalize_gallina
 from toolchain.elaborate_types import CheckedElaboration, RuntimeTyping, _parse_numeric_magnitude
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes, json_digest
@@ -2373,6 +2375,32 @@ def _shared_packet_units(clean: str, filename: str, neighbor: str) -> list[tuple
     return units
 
 
+def _module_contract_statements(gallina: str, exports: Mapping[str, str], contracts: Sequence[str]) -> dict[str, str]:
+    """Compare the bounded emitter's one-line types modulo declaration and binder numbering."""
+    references = {export: name for name, export in exports.items()}
+    statements = {}
+    for line in gallina.splitlines():
+        if not line.startswith("Definition holdfast_d"):
+            continue
+        header, _, body = line.partition(" : ")
+        name = references.get(header.removeprefix("Definition "))
+        if name is None or name not in contracts:
+            continue
+        if not body.endswith(" :=") or name in statements:
+            raise ValueError(f"malformed packet contract statement for {name}")
+
+        def resolve(match: re.Match[str]) -> str:
+            if (target := references.get(match[0])) is None:
+                raise ValueError(f"unresolved packet contract reference {match[0]}")
+            return f"declaration#{target}"
+
+        statement = re.sub(r"\bholdfast_d[0-9]+_\w+\b", resolve, body[:-3])
+        statements[name] = _alpha_normalize_gallina(statement)
+    if list(statements) != list(contracts):
+        raise ValueError("incomplete packet contract statement inventory")
+    return statements
+
+
 def _verify_module_erasure(
     root: Path, core: JsonObject, clean: CheckedElaboration, *, replay_rocq: bool,
 ) -> JsonObject:
@@ -2409,6 +2437,11 @@ def _verify_module_erasure(
     # compare every data, specification and executable definition by conversion.
     contracts = [name for name in after if "_restores_" in name or "_ensures_" in name]
     terms = [name for name in after if name not in contracts]
+    if len(contracts) != 35 or len(terms) != 24:
+        raise ValueError("incomplete packet erasure comparison")
+    statements = _module_contract_statements(clean.gallina, before, contracts)
+    if statements != _module_contract_statements(checked.gallina, after, contracts):
+        raise ValueError("packet theorem erasure changed a contract statement")
     comparison = [
         "Require PacketOriginal PacketWithoutTheorems.",
         "Module Original := PacketOriginal.HoldFast_HoldFast_FirstSlice.",
@@ -2435,6 +2468,7 @@ def _verify_module_erasure(
         "unit_sha256": {name: sha256_bytes(data) for name, data in units},
         "theorems": theorems,
         "contract_witnesses": witnesses,
+        "contract_statements_sha256": json_digest(statements),
         "rocq_verified": replay_rocq,
     }
 
