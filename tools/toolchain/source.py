@@ -65,6 +65,11 @@ class SourceIndex:
         object.__setattr__(self, "_starts", byte_line_starts(self.source))
         object.__setattr__(self, "_columns", tuple(_Columns.build(line) for line in lines))
 
+    @property
+    def physical_line_count(self) -> int:
+        """Count authored lines, excluding an empty final cursor line after a terminator."""
+        return len(self._starts) - int(self._starts[-1] == len(self.source))
+
     def line_col(self, offset: int) -> tuple[int, int]:
         """Convert a byte boundary to a one-based line and code-point column."""
         if not valid_source_offset(offset, self.source):

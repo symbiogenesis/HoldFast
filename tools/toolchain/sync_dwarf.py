@@ -34,6 +34,7 @@ from toolchain import (
 )
 from toolchain.atomic import publish_report
 from toolchain.hashing import sha256_bytes
+from toolchain.source import SourceIndex
 
 MANIFEST_SCHEMA: Final = "holdfast-sync-dwarf-sidecar-v1"
 DWARF_VERSION: Final = dwarf_debug.DWARF_VERSION
@@ -94,15 +95,6 @@ def default_readelf() -> Path | None:
     return Path(found) if found is not None else None
 
 
-def _line_col_for_offset(source: bytes, offset: int) -> tuple[int, int]:
-    clamped = max(0, min(offset, len(source)))
-    prefix = source[:clamped].replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-    line = prefix.count(b"\n") + 1
-    last_nl = prefix.rfind(b"\n")
-    col = len(prefix[last_nl + 1 :].decode("utf-8", errors="replace")) + 1
-    return line, col
-
-
 def _unique_erased_vars(
     erased_sites: Sequence[Mapping[str, object]],
     subprogram_names: set[str],
@@ -140,7 +132,7 @@ def _unique_erased_vars(
 
 
 def _build_sync_asm_and_metadata(
-    source_bytes: bytes,
+    index: SourceIndex,
     lowered: sync_lowering.LoweredModule,
 ) -> tuple[
     str,
@@ -242,7 +234,7 @@ def _build_sync_asm_and_metadata(
         high_pc = min(next_addrs) if next_addrs else text_end
         sig = sig_by_name[fn_name]
         span = cast("Sequence[int]", sig["span"])
-        decl_line, _ = _line_col_for_offset(source_bytes, int(span[0]))
+        decl_line, _ = index.line_col(span[0])
         subprograms.append(
             dwarf_debug.SubprogramInfo(
                 name=fn_name,
@@ -791,7 +783,8 @@ def emit_sync_debug_bundle(
     if ledger := solver_ledger.ledger(checked.gallina):
         raise ValueError(f"{source_path} relies on solver axioms: {ledger}")
 
-    lowered = sync_lowering.lower_module(source_bytes, parsed, checked=checked)
+    index = SourceIndex(source_bytes)
+    lowered = sync_lowering.lower_module(index, parsed, checked=checked)
     receipt = lowered.receipt
 
     (
@@ -803,7 +796,7 @@ def emit_sync_debug_bundle(
         line_entries,
         epilogue_lc_pcs,
         line_map_records,
-    ) = _build_sync_asm_and_metadata(source_bytes, lowered)
+    ) = _build_sync_asm_and_metadata(index, lowered)
 
     stem = re.sub(r"[^A-Za-z0-9_.-]", "_", lowered.module_name)
     exe_path = output_dir / f"{stem}.elf"
@@ -909,7 +902,7 @@ def emit_sync_debug_bundle(
             "name": bound_src_path.name,
             "size": len(source_bytes),
             "sha256": source_sha256,
-            "lines": len(source_bytes.decode("utf-8").splitlines()),
+            "lines": index.physical_line_count,
         },
         "lowered_c": {
             "name": c_path.name,
