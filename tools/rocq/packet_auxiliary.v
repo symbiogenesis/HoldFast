@@ -200,10 +200,14 @@ Definition inhabited_span (p : program) :=
 Definition clear (h : header) (dst : span) :=
   holdfast_Span_Fill byte dst (size 0) (len dst) (literal (fill h)).
 
-Definition prepare_slice (h : header) (dst : span) :=
-  let post := fold_left (fun s op => holdfast_Span_Write byte s (size (fst op)) (literal (snd op)))
-    (stores h) (clear h dst) in
+Definition write_header (ops : list (nat * nat)) (dst : span) :=
+  fold_left (fun s op => holdfast_Span_Write byte s (size (fst op)) (literal (snd op))) ops dst.
+
+Definition finish_header (h : header) (cleared : span) :=
+  let post := write_header (stores h) cleared in
   (holdfast_Span_ReadOnly byte (holdfast_Span_Slice byte post (size (offset h)) (size (count h))), post).
+
+Definition prepare_slice (h : header) (dst : span) := finish_header h (clear h dst).
 
 Definition write_range (val : byte) (dst : span) (indices : list (holdfast_int 4)) :=
   fold_left (fun s i => holdfast_Span_Write byte s i val) indices dst.
@@ -376,6 +380,70 @@ Definition loop_law (h : header) :=
 Lemma loop_law_sound h : loop_law h.
 Proof.
   intros dst rd wr. apply Loop.loop_annotations; [exact rd | exact wr | apply holdfast_int_le_refl].
+Qed.
+
+(* Compare the loop's indexed writes with the symbolic fill all the way
+   through the two header stores and the returned read-only slice. *)
+Local Abbreviation metadata := PacketSourceCorrespondence.descriptor_metadata.
+Definition agrees (x y : span) := metadata x = metadata y /\ forall i, read x i = read y i.
+
+Lemma header_writes_agree ops x y :
+  agrees x y -> agrees (write_header ops x) (write_header ops y).
+Proof.
+  unfold write_header. revert x y. induction ops as [|[idx val] tail IH]; intros x y same.
+  - exact same.
+  - cbn [fold_left]. apply IH. destruct same as [meta bytes]. split; [exact meta |].
+    intro i. change ((if holdfast_int_eq 4 i (size idx) then literal val else read x i) =
+                     (if holdfast_int_eq 4 i (size idx) then literal val else read y i)).
+    now rewrite bytes.
+Qed.
+
+Definition header_agrees (h : header) (view post : span -> span) :=
+  forall dst, can_read dst = true -> can_write dst = true ->
+    holdfast_int_ge 4 (len dst) (size (required h)) = true ->
+    let steps := Loop.indices (len dst) in
+    let cleared := write_range (literal (fill h)) dst steps in
+    let '(v, d) := finish_header h cleared in
+    Loop.trace dst (len dst) (literal (fill h)) (size 0) dst steps /\
+    agrees d (post dst) /\ agrees v (view dst).
+
+Theorem header_execution h view post :
+  loop_law h ->
+  (forall dst, prepare_slice h dst = (view dst, post dst)) ->
+  header_agrees h view post.
+Proof.
+  intros law exports dst rd wr _ steps cleared.
+  destruct (law dst rd wr) as [trace [_ bytes]].
+  assert (same : agrees cleared (clear h dst)).
+  { split; [|exact bytes]. unfold cleared, steps. generalize (Loop.indices (len dst)).
+    intro indices. change (metadata (write_range (literal (fill h)) dst indices) = metadata dst).
+    clear trace bytes rd wr steps cleared. revert dst. induction indices as [|i tail IH]; intro dst.
+    - reflexivity.
+    - exact (IH (holdfast_Span_Write byte dst i (literal (fill h)))). }
+  pose proof (header_writes_agree (stores h) _ _ same) as writes.
+  specialize (exports dst). unfold prepare_slice, finish_header in exports.
+  injection exports as <- <-. split; [exact trace |]. split; [exact writes |].
+  destruct writes as [meta values]. split.
+  - unfold metadata in *. cbn [holdfast_Span_ReadOnly holdfast_Span_Slice holdfast_Span_Base
+      holdfast_Span_Length holdfast_Span_Tag holdfast_Span_PermRead holdfast_Span_PermWrite].
+    injection meta as base _ tag read_perm _. now rewrite base, tag, read_perm.
+  - intro i. exact (values (holdfast_int_add 4 (size (offset h)) i)).
+Qed.
+
+(* Omitting the last clear leaves the four returned bytes and descriptor
+   unchanged. A caller inspecting its destination can still tell. *)
+Theorem header_control :
+  let h := prepare canonical in
+  let dst := holdfast_Span_Write byte (holdfast_Span_AllocZeroed byte (size 0) (size 8))
+    (size 7) (literal 1) in
+  let short := finish_header h (write_range (literal 0) dst (Loop.indices (size 7))) in
+  let complete := prepare_slice h dst in
+  metadata (fst short) = metadata (fst complete) /\
+  Forall (fun i => read (fst short) (size i) = read (fst complete) (size i)) [0; 1; 2; 3] /\
+  ~ agrees (snd short) (snd complete).
+Proof.
+  intros h dst short complete. split; [reflexivity |]. split; [repeat constructor |].
+  intros [_ bytes]. specialize (bytes (size 7)). vm_compute in bytes. discriminate.
 Qed.
 
 Definition same_exports (p : program) :=

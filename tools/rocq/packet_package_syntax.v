@@ -94,6 +94,51 @@ Inductive item :=
 
 Definition lex (s : string) := tokens (list_ascii_of_string s) [].
 
+Definition theorem_row (row : source_fragment) :=
+  same_list String.eqb (firstn 2 (tokens (map ascii_of_nat (snd row)) [])) (lex "public theorem").
+
+Definition retained rows := filter (fun row => negb (theorem_row row)) rows.
+
+Definition blank row := if theorem_row row then repeat 32 (List.length (snd row)) else snd row.
+
+(* A second successful scan still permits changes to gaps and comments.
+   Rebuild the exact erased bytes from the checked [packet](../../examples/first_slice.hf),
+   replacing only theorem bodies, including their signatures, with spaces. *)
+Fixpoint blank_theorems (cursor : N) (source : list nat) (rows : list source_fragment) :=
+  match rows with
+  | [] => source
+  | row :: rest =>
+    let '(start, stop, _) := row in
+    let gap := firstn (N.to_nat (start - cursor)) source in
+    let tail := skipn (N.to_nat (stop - cursor)) source in
+    (gap ++ blank row ++ blank_theorems stop tail rest)%list
+  end.
+
+(* Compare one declaration at a time, keeping conversion depth bounded
+   by the largest individual declaration. *)
+Fixpoint check_blanks (cursor : N) (source erased : list nat) (rows : list source_fragment) :=
+  match rows with
+  | [] => same_list Nat.eqb erased source
+  | row :: rest =>
+    let '(start, stop, bytes) := row in
+    let n := N.to_nat (start - cursor) in
+    let body := skipn n erased in
+    same_list Nat.eqb (firstn n erased) (firstn n source) &&
+    same_list Nat.eqb (firstn (List.length bytes) body) (blank row) &&
+    check_blanks stop (skipn (N.to_nat (stop - cursor)) source)
+      (skipn (List.length bytes) body) rest
+  end.
+
+Lemma check_blanks_sound cursor source erased rows :
+  check_blanks cursor source erased rows = true -> erased = blank_theorems cursor source rows.
+Proof.
+  revert cursor source erased. induction rows as [|[[start stop] bytes] rest IH]; intros cursor source erased.
+  - apply same_bytes.
+  - cbn [check_blanks blank_theorems]. repeat rewrite andb_true_iff.
+    intros [[gap body] tail]. apply same_bytes in gap. apply same_bytes in body. apply IH in tail.
+    rewrite <- gap, <- body, <- tail. now rewrite !firstn_skipn.
+Qed.
+
 (* The first outer closing brace or semicolon terminates the declaration.
    A definition with a match expression still needs its final semicolon. *)
 Fixpoint single_declaration (block : bool) (stack ts : list string) {struct ts} : bool :=
@@ -671,7 +716,7 @@ Record subprogram := functions {
   entry_ops : list operation
 }.
 
-Definition parse (rows : list source_fragment) : option subprogram :=
+Definition closure (rows : list source_fragment) :=
   (* Theorem erasure removes twelve span laws before the call closure and
      seven scenarios after it. Both layouts use the same resolver. *)
   let functions_at :=
@@ -680,8 +725,11 @@ Definition parse (rows : list source_fragment) : option subprogram :=
     | 13 => skipn 10 rows
     | _ => []
     end in
-  match firstn 2 rows, functions_at with
-  | [errors; packet], [copy; sum; entry] =>
+  (firstn 2 rows, functions_at).
+
+Definition parse (rows : list source_fragment) : option subprogram :=
+  match closure rows with
+  | ([errors; packet], [copy; sum; entry]) =>
     take types from declaration_headers_after 0%N [errors; packet] in
     if list_eq_dec header_eq types (firstn 2 packet_interface) then
       take c from read_function copy
@@ -696,7 +744,7 @@ Definition parse (rows : list source_fragment) : option subprogram :=
       take validator from validator_body_ops program offsets v in
       Some (functions copy_code sum_code validator)
     else None
-  | _, _ => None
+  | _ => None
   end.
 
 Definition resolve rows :=
@@ -722,6 +770,35 @@ Proof.
     eqn:types; [|discriminate].
   repeat rewrite andb_true_iff in types. intros [= <-]. destruct types as [[C S] V].
   split; [exact cover|]. split; [exact inventory|]. exists p. repeat split; auto using infer_sound.
+Qed.
+
+(* Erasure preserves even the operations that emit no steps, including local
+   bindings and borrow checks inside the two helpers. *)
+Module P := PacketPackageSyntax.
+
+Definition file_erasure source rows erased steps :=
+  typed_erasure source rows steps /\
+  erased = P.blank_theorems 0%N source rows /\
+  P.covers true 0%N erased (P.retained rows) /\
+  exists p, parse rows = Some p /\ parse (P.retained rows) = Some p /\
+    well_typed copier (copy_ops p) /\ well_typed checksum (checksum_ops p) /\
+    well_typed caller (entry_ops p) /\ erase (entry_ops p) = steps /\
+    resolve (P.retained rows) = Some steps.
+
+Theorem file_erasure_sound source rows erased steps :
+  typed_erasure source rows steps ->
+  resolve rows = Some steps ->
+  P.check_blanks 0%N source erased rows = true ->
+  P.covers true 0%N erased (P.retained rows) ->
+  closure (P.retained rows) = closure rows ->
+  file_erasure source rows erased steps.
+Proof.
+  intros typed resolved bytes covered selected. split; [exact typed |].
+  assert (parsed : parse (P.retained rows) = parse rows) by (unfold parse; now rewrite selected).
+  split; [now apply P.check_blanks_sound |]. split; [exact covered |].
+  destruct typed as [_ [_ [p [original [copy [sum [entry same]]]]]]].
+  exists p. rewrite parsed. repeat split; try assumption.
+  unfold resolve. now rewrite parsed.
 Qed.
 
 (* The controls vary a receiver, a borrow, a width or a byte origin
