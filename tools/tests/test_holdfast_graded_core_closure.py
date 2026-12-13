@@ -40,8 +40,11 @@ def _static_audit_and_carrier_digest() -> None:
     ensure(tree_audit["solver_trust_axioms"] == 0, f"unexpected axioms: {tree_audit!r}")
     tracked = cast("list[str]", tree_audit["tracked_files"])
     ensure("tools/rocq/graded_core_closure.v" in tracked, "graded_core_closure.v missing from tracked files")
-    ensure(tree_audit["first_slice_importers"] == [first_slice.PACKET_SOURCE_PROOF.source],
-           "validator correspondence consumer missing from the tracked import audit")
+    ensure(tree_audit["first_slice_importers"] == [
+        "tools/rocq/packet_auxiliary.v",
+        "tools/rocq/packet_laws.v",
+        first_slice.PACKET_SOURCE_PROOF.source,
+    ], f"unexpected first-slice importers: {tree_audit['first_slice_importers']!r}")
     ensure(
         tree_audit["carrier_importers"] == _EXPECTED_CARRIER_IMPORTERS,
         f"unexpected carrier importers: {tree_audit['carrier_importers']!r}",
