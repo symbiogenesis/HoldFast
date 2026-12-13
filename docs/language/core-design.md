@@ -1,3 +1,4 @@
+<!-- seo-title: HoldFast core language rules for ownership and proofs -->
 <!-- description: Read the HoldFast synchronous core contract for dependent values, ownership and reborrowing, resource-indexed exits, and checked compiler evidence. -->
 
 # Bounded language core and qualification contract

@@ -1,3 +1,5 @@
+<!-- description: Find completed HoldFast milestones, source and proof checks, partial results, and the measured development times behind the project estimates. -->
+
 # HoldFast Completion Log
 
 Landing and partial qualification evidence. Early entries come from

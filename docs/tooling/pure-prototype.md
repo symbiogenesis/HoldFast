@@ -1,3 +1,6 @@
+<!-- seo-title: Compiling pure HoldFast functions to Gallina -->
+<!-- description: Compile a HoldFast module that uses natural numbers and booleans, inspect the Gallina output, and evaluate expressions in the Playground. -->
+
 # Pure HoldFast translation prototype
 
 The pure compiler translates explicit `Nat` and `bool` functions and constants

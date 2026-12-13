@@ -1,3 +1,4 @@
+<!-- seo-title: HoldFast language server setup and LSP features -->
 <!-- description: Connect an editor over LSP 3.17 and use HoldFast diagnostics, navigation, formatting, inlay hints, and semantic tokens for the checked pure subset. -->
 
 # HoldFast host language server prototype

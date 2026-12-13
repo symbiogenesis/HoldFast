@@ -1,3 +1,4 @@
+<!-- seo-title: Graded dependent types in the HoldFast core -->
 <!-- description: Learn how HoldFast tracks computation and type use separately with natural grades, and how broader grading domains are modeled and qualified. -->
 
 # Graded dependent foundation

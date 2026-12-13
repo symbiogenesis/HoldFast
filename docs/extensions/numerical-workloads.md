@@ -1,3 +1,4 @@
+<!-- seo-title: Proposed e-means clustering trial | HoldFast -->
 <!-- description: Review a proposed e-means clustering pilot and the arithmetic, reproducibility, and resource guarantees required before it can qualify in HoldFast. -->
 
 # Deferred numerical workload candidates

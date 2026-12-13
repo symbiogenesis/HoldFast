@@ -1,3 +1,4 @@
+<!-- seo-title: Resource credits, interaction trees and layouts | HoldFast -->
 <!-- description: Explore HoldFast prototypes for amortized work budgets, guarded interaction trees for reactive services, and proofs for packed CHERI layouts. -->
 
 # Linear resource credits, guarded interaction trees, and bit-level layouts

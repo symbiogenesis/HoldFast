@@ -1,3 +1,6 @@
+<!-- seo-title: Effect handlers, async and ownership across languages | HoldFast -->
+<!-- description: Compare approaches to effect handlers and async cancellation across languages, then see how C# unions and Swift spans relate to HoldFast. -->
+
 # Handler, async and surface design comparisons
 
 These comparisons identify technical approaches relevant to the

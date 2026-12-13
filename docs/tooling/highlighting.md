@@ -1,3 +1,6 @@
+<!-- seo-title: HoldFast syntax highlighting with Tree-sitter and TextMate -->
+<!-- description: Set up syntax highlighting for HoldFast files in VS Code or a Tree-sitter editor. Learn how to regenerate the grammars and test incomplete edits. -->
+
 # HoldFast editor syntax assets
 
 Tree-sitter and TextMate color complete or incomplete source without a language

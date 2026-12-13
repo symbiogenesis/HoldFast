@@ -1,3 +1,4 @@
+<!-- seo-title: Quotients, relational contracts and session types | HoldFast -->
 <!-- description: Explore partial equivalence relations for quotients, axiom-free proof transfer, constant-time relational contracts, and session choreographies. -->
 
 # Surface quotients, relational contracts, and session choreographies

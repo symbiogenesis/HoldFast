@@ -1,3 +1,6 @@
+<!-- seo-title: HoldFast parsing with Menhir and Rocq -->
+<!-- description: Build the Rocq-extracted parser for the pure HoldFast compiler, parse wider syntax with Menhir, and inspect source locations in the JSON output. -->
+
 # HoldFast development parser qualification
 
 The Rocq-extracted parser serves the pure compiler. The Menhir code backend
