@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import json
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import loan_disclosure, opaque_loan_trial, rocq_cache, solver_ledger
+from toolchain import loan_disclosure, loan_pair_routes, opaque_loan_trial, parser, solver_ledger
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -46,7 +47,34 @@ def _pure_comparisons_and_disclosure() -> None:
     ensure(phys["descriptor_bytes"] == 40 and phys["descriptor_bits"] == 320, f"unexpected descriptor size: {phys}")
     ensure(phys["q25fk_native_descriptor_bytes"] == 104 and phys["q25fk_native_tag_offset"] == 96, f"unexpected ABI: {phys}")
 
-    scenarios = opaque_loan_trial._compare_six_scenarios()
+    # Negative controls: duplicate close and cyclic single route must refuse.
+    safe_js = opaque_loan_trial.derive_joint_summary(
+        ("v0", "v1"),
+        (opaque_loan_trial.RouteSpec("r", 0, (("v0", "v1"),), {"o0": ("v0",)}, {"v0": 1}),),
+    )
+    ensure(opaque_loan_trial.check_close_joint(safe_js, 0, ("v0", "v0")) is False, "duplicate close must refuse")
+    ensure(opaque_loan_trial.check_close_joint(safe_js, 99, ("v0", "v1")) is False, "unknown tag must refuse")
+    with raises(ValueError):
+        loan_disclosure.synthesize(("v0", "v1"), {"cyc": (("v0", "v1"), ("v1", "v0"))})
+
+
+def _forwarding_uses_returned_handles() -> None:
+    first = opaque_loan_trial.RouteSpec("first", 2, (), {"owner": ("mid",)}, {"mid": 5})
+    second = opaque_loan_trial.RouteSpec(
+        "second", 3, (("child", "parent"),), {"mid": ("child", "parent")}, {"child": 1, "parent": 2},
+    )
+    order = ("child", "parent")
+    forwarded = opaque_loan_trial._compose_origins(
+        opaque_loan_trial._origins_by_outcome(("mid",), ("owner",), (first,)),
+        opaque_loan_trial._origins_by_outcome(order, ("mid",), (second,)),
+    )
+    ensure(set(forwarded) == {11}, f"incorrect public tag composition: {forwarded}")
+    ensure(opaque_loan_trial.max_backing_events_origin(forwarded[11], "owner") == 3, "used intermediate demand")
+    ensure(opaque_loan_trial.check_close_origin(forwarded[11], order), "lost returned handles")
+    ensure(not opaque_loan_trial.check_close_origin(forwarded[11], order[::-1]), "lost final close prerequisites")
+
+
+def _check_scenarios(scenarios: dict[str, dict[str, object]]) -> None:
     ensure(
         set(scenarios) == set(opaque_loan_trial.SCENARIO_NAMES),
         f"scenario mismatch: {sorted(scenarios)} vs {sorted(opaque_loan_trial.SCENARIO_NAMES)}",
@@ -87,8 +115,8 @@ def _pure_comparisons_and_disclosure() -> None:
     fwd_sc = scenarios["forwarded_view_second_opaque_call"]
     fwd_orig = cast("dict[str, object]", fwd_sc["independent_origin"])
     ensure(
-        fwd_orig["composed_outcome_count"] == 4
-        and fwd_orig["max_backing_bound_o0"] == 1
+        fwd_orig["composed_outcome_count"] == 2
+        and fwd_orig["max_backing_bound_o0"] == 2
         and fwd_orig["preserves_tag_correlated_close_orders"] is True,
         f"forwarded origin mismatch: {fwd_orig}",
     )
@@ -121,53 +149,58 @@ def _pure_comparisons_and_disclosure() -> None:
         f"unexpected maximal subsets: {pb_sc}",
     )
 
-    # Negative controls: duplicate close and cyclic single route must refuse.
-    safe_js = opaque_loan_trial.derive_joint_summary(
-        ("v0", "v1"),
-        (opaque_loan_trial.RouteSpec("r", 0, (("v0", "v1"),), {"o0": ("v0",)}, {"v0": 1}),),
-    )
-    ensure(opaque_loan_trial.check_close_joint(safe_js, 0, ("v0", "v0")) is False, "duplicate close must refuse")
-    ensure(opaque_loan_trial.check_close_joint(safe_js, 99, ("v0", "v1")) is False, "unknown tag must refuse")
-    with raises(ValueError):
-        loan_disclosure.synthesize(("v0", "v1"), {"cyc": (("v0", "v1"), ("v1", "v0"))})
 
-
-def _forwarding_uses_returned_handles() -> None:
-    first = opaque_loan_trial.RouteSpec("first", 2, (), {"owner": ("mid",)}, {"mid": 5})
-    second = opaque_loan_trial.RouteSpec(
-        "second", 3, (("child", "parent"),), {"mid": ("child", "parent")}, {"child": 1, "parent": 2},
-    )
-    order = ("child", "parent")
-    forwarded = opaque_loan_trial._compose_origins(
-        opaque_loan_trial._origins_by_outcome(("mid",), ("owner",), (first,)),
-        opaque_loan_trial._origins_by_outcome(order, ("mid",), (second,)),
-    )
-    ensure(set(forwarded) == {11}, f"incorrect public tag composition: {forwarded}")
-    ensure(opaque_loan_trial.max_backing_events_origin(forwarded[11], "owner") == 3, "used intermediate demand")
-    ensure(opaque_loan_trial.check_close_origin(forwarded[11], order), "lost returned handles")
-    ensure(not opaque_loan_trial.check_close_origin(forwarded[11], order[::-1]), "lost final close prerequisites")
+def _projection_refusals() -> None:
+    with tempfile.TemporaryDirectory() as tmp, parser.cached_build(ROOT) as compiled:
+        _, _, outputs = opaque_loan_trial._paired_packages(ROOT, compiled, Path(tmp), changed=False)
+        base = loan_pair_routes.project(outputs)
+        # Same union of origins and same tag, but a different field assignment.
+        first, *rest = base["Choose"]
+        stale = {**base, "Choose": (replace(first, roots=(1, 0)), *rest)}
+        with raises(RuntimeError) as failure:
+            loan_pair_routes.replay(outputs, stale, replay_rocq=True)
+        ensure("Unable to unify" in str(failure.exception) and "_Choose" in str(failure.exception),
+               f"unexpected proof refusal: {failure.exception}")
+        nested, other = base["Nest"]
+        with raises(ValueError):
+            loan_pair_routes.cleanup({**base, "Nest": (replace(nested, tag=1), other)})
+        with raises(ValueError):
+            loan_pair_routes.cleanup({**base, "Nest": (replace(nested, child=None), other)})
+        provider = outputs["LoanTrial.Pairs"]
+        with raises(ValueError):
+            loan_pair_routes.project({**outputs, "LoanTrial.Pairs": replace(provider, borrow_origins=())})
+        observer = outputs["LoanTrial.Observer"]
+        with raises(ValueError):
+            loan_pair_routes.read_sites(replace(observer, syntax=observer.syntax.replace(b'"Second"', b'"First"')))
 
 
 def _package_and_rocq_replay() -> None:
-    v_bytes = (ROOT / opaque_loan_trial.OPAQUE_LOAN_TRIAL_V).read_bytes()
-    axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
-        [("opaque_loan_trial.v", v_bytes)],
-        audit_imports=("opaque_loan_trial",),
-        theorem_refs=[f"OpaqueLoanTrial.{name}" for name in opaque_loan_trial.OPAQUE_LOAN_THEOREMS],
-        module_name="OpaqueLoanTrial",
-        allowed_axioms=(),
-        audit_filename="AuditOpaqueLoanTrial.v",
-        prefix="holdfast-q25fg-audit-",
-    )
-    ensure(not axioms, f"opaque_loan_trial.v reported unexpected axioms: {axioms}")
-    ensure(compile_ns > 0 and chk_ns > 0, "expected positive Rocq compile and rocqchk timings")
-
     report = opaque_loan_trial.qualify_opaque_loan_trial(ROOT, replay_rocq=True)
-    ensure(report["schema"] == 1 and report["trial"] == "Q25fg", f"unexpected header: {report}")
+    ensure(report["schema"] == 2 and report["trial"] == "Q25fg", f"unexpected header: {report}")
     ensure(report["production_admission"] is False, "production_admission must remain False")
     scope = cast("dict[str, object]", report["evidence_scope"])
-    ensure(scope["routes_derived_from_packages"] is False, "fixture routes claimed package derivation")
-    ensure(scope["scenarios"] == "explicit-route-fixtures", str(scope))
+    ensure(scope["routes_derived_from_packages"] is True, "missing checked package routes")
+    _check_scenarios(cast("dict[str, dict[str, object]]", report["scenarios"]))
+    paired = cast("dict[str, object]", report["paired_packages"])
+    ensure(paired["baseline_lock_sha256"] != paired["candidate_lock_sha256"], "unchanged package lock")
+    ensure(paired["minimum_tags"] == 2, str(paired["cleanup"]))
+    native = cast("dict[str, object]", paired["native"])
+    ensure(native["descriptor_bytes"] == 40 and native["tag_offset"] == 32 and native["dispatch_bytes"] == 4
+           and native["rows_per_lock"] == 18 and native["wrong_tag_refused"] is True, str(native))
+    inputs = []
+    for side in ("baseline", "candidate"):
+        result = cast("dict[str, object]", paired[side])
+        ensure(result["replayed"] is True and result["reported_axioms"] == [] and result["zero_axioms"] is True,
+               f"missing kernel replay: {side}")
+        ensure(len(cast("list[str]", result["equations"])) == 18, "missing producer or client equation")
+        sources = cast("dict[str, str]", result["modules"])
+        inputs.append((sources["LoanTrial.Observer"], sources["LoanTrial.Relay"]))
+        routes = cast("dict[str, list[dict[str, object]]]", result["routes"])
+        for route in routes["Choose"]:
+            swap, extra = cast("tuple[bool, bool]", route["flags"])
+            expected = (0, 0) if extra and side == "candidate" else ((1, 0) if swap else (0, 1))
+            ensure(route["roots"] == expected, f"unexpected paired view: {route}")
+    ensure(inputs[0] == inputs[1], "comparison changed observer or relay")
 
     deps = cast("list[str]", report["open_dependencies"])
     ensure(any("Q25aq" in item for item in deps), f"expected Q25aq open dependency: {deps}")
@@ -215,7 +248,8 @@ def _package_and_rocq_replay() -> None:
         parsed = json.loads(out_path.read_text(encoding="utf-8"))
         ensure(parsed["trial"] == "Q25fg" and parsed["production_admission"] is False, f"bad CLI output: {parsed}")
         ensure(parsed["rocq_replay"]["kernel_profile_ok"] is True, "skipped mode lost the static profile check")
-        for audit in (parsed["rocq_replay"], parsed["package_trial"]["rocq_package_audit"]):
+        for audit in (parsed["rocq_replay"], parsed["package_trial"]["rocq_package_audit"],
+                      parsed["paired_packages"]["baseline"], parsed["paired_packages"]["candidate"]):
             ensure(
                 audit["replayed"] is False and audit["zero_axioms"] is None and audit["reported_axioms"] is None,
                 f"skipped audit reported a kernel verdict: {audit}",
@@ -224,6 +258,8 @@ def _package_and_rocq_replay() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("Q25fg rejects missing backings, duplicated reads, stale routes and corrupt tags",
+             _projection_refusals, lane="toolchain"),
         Case("Q25fg forwarding composes origin facts with final handles and demands", _forwarding_uses_returned_handles),
         Case(
             "Q25fg opaque loan comparisons, disclosure tag bounds, and private-branch control",

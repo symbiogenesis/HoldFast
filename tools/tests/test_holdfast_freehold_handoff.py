@@ -1893,13 +1893,16 @@ def _opaque_loan_replay_modes() -> None:
     skipped: dict[str, object] = {"replayed": False, "zero_axioms": None, "reported_axioms": None}
     audited: dict[str, object] = {"replayed": True, "zero_axioms": True, "reported_axioms": []}
 
-    def check(replay: bool, trial: dict[str, object], client: dict[str, object], *, accepted: bool) -> None:
+    def check(replay: bool, trial: dict[str, object], client: dict[str, object], *, accepted: bool,
+              override: dict[str, object] | None = None) -> None:
         report = {
+            "schema": 2,
             "trial": "Q25fg",
             "production_admission": False,
             "decision": "fixture-comparison",
             "rocq_replay": {"kernel_profile_ok": True, **trial},
             "package_trial": {"rocq_package_audit": client},
+            "paired_packages": {"baseline": client, "candidate": client, "comparison_passed": True, **(override or {})},
         }
         with patch.object(handoff, "_call_attr", return_value=report):
             result = handoff._run_producer_live_check(spec, ROOT, ccomp_path=None, replay_rocq=replay)
@@ -1908,6 +1911,8 @@ def _opaque_loan_replay_modes() -> None:
     for replay, expected, wrong in ((False, skipped, audited), (True, audited, skipped)):
         check(replay, expected, expected, accepted=True)
         check(replay, {**expected, "kernel_profile_ok": False}, expected, accepted=False)
+        for mismatch in ({"baseline": wrong}, {"candidate": {}}, {"comparison_passed": False}):
+            check(replay, expected, expected, accepted=False, override=dict(mismatch))
         for invalid in (wrong, {}, {**expected, "zero_axioms": not replay}, {**expected, "reported_axioms": ["A"]}):
             check(replay, invalid, expected, accepted=False)
             check(replay, expected, invalid, accepted=False)

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+module LoanTrial.Pairs;
+
+public record Pair<region 'r>(in<'r> Span<byte> First, in<'r> Span<byte> Second, bool Tag);
+
+public Pair<'r> Choose<region 'r>(
+    in<'r> Span<byte> a, in<'r> Span<byte> b, bool swap, bool extra
+)
+    ~> reads(a, b)
+{
+    if (swap) {
+        return Pair(in b, in a, false);
+    }
+    return Pair(in a, in b, false);
+}
+
+public Pair<'r> Nest<region 'r>(
+    in<'r> Span<byte> a, in<'r> Span<byte> b, bool swap
+)
+    ~> reads(a, b)
+    requires a.CanRead && b.CanRead
+    requires a.Length >= 1usize && b.Length >= 1usize
+{
+    if (swap) {
+        let child = b.Slice(0usize, 1usize);
+        return Pair(in b, in child, true);
+    }
+    let child = a.Slice(0usize, 1usize);
+    return Pair(in child, in a, false);
+}
+
+public Pair<'r> Cross<region 'r>(
+    in<'r> Span<byte> a, in<'r> Span<byte> b, in<'r> Span<byte> c, in<'r> Span<byte> d, bool swap
+)
+    ~> reads(a, b, c, d)
+{
+    if (swap) {
+        return Pair(in c, in b, false);
+    }
+    return Pair(in a, in d, false);
+}
+
+public Pair<'r> Group<region 'r>(
+    in<'r> Span<byte> a, in<'r> Span<byte> b, in<'r> Span<byte> c, in<'r> Span<byte> d, bool swap
+)
+    ~> reads(a, b, c, d)
+{
+    if (swap) {
+        return Pair(in c, in d, false);
+    }
+    return Pair(in a, in b, false);
+}

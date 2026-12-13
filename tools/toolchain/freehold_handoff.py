@@ -424,7 +424,8 @@ PRODUCER_SPECS: Final[tuple[ProducerSpec, ...]] = (
         module_path="tools/toolchain/opaque_loan_trial.py",
         import_name="toolchain.opaque_loan_trial",
         cli_command="python3 tools/run.py holdfast-parser check-opaque-loans",
-        default_status="local-qualified-pending-external",
+        default_status="closed",
+        optional_sibling_paths=("tools/toolchain/loan_pair_routes.py",),
     ),
     ProducerSpec(
         item="Q25fp",
@@ -1228,6 +1229,7 @@ def _run_producer_live_check(
         trial = res.get("rocq_replay")
         package = res.get("package_trial")
         client = package.get("rocq_package_audit") if isinstance(package, dict) else None
+        paired = res.get("paired_packages")
 
         def matches_mode(audit: object) -> bool:
             if not isinstance(audit, dict) or audit.get("replayed") is not replay_rocq:
@@ -1239,6 +1241,11 @@ def _run_producer_live_check(
 
         accepted = bool(
             res.get("trial") == "Q25fg"
+            and res.get("schema") == 2
+            and isinstance(paired, dict)
+            and matches_mode(paired.get("baseline"))
+            and matches_mode(paired.get("candidate"))
+            and paired.get("comparison_passed") is True
             and res.get("production_admission") is False
             and bool(res.get("decision"))
             and isinstance(trial, dict)

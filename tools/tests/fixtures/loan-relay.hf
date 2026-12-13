@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: Apache-2.0
+module LoanTrial.Relay;
+
+import LoanTrial.Pairs as Pairs;
+
+public Pairs.Pair<'r> Forward<region 'r>(in<'r> Span<byte> a, in<'r> Span<byte> b, bool swap)
+    ~> reads(a, b)
+{
+    if (swap) {
+        return Pairs.Pair(in b, in a, true);
+    }
+    return Pairs.Pair(in a, in b, false);
+}

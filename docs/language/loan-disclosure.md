@@ -262,7 +262,8 @@ The proof assumes an exact family of feasible routes, monotone close
 operations and a caller with no additional way to inspect the topology.
 A library-owned destructor, readiness queries, route-dependent close results,
 or shared backing between batch components changes the contract. The native
-fixture constructs the ring routes from counter wiring. Inferring routes
-from HoldFast source, checking separate package evolution and measuring the
-representation on an independently authored client remain open in the
-[package trial](../../PLAN.md#q25fg).
+fixture constructs the ring routes from counter wiring. The separate
+[paired package trial](loan-analysis.md#opaque-loan-interfaces) derives two
+opposing cleanup orders from the checked source and replays both on the
+same compiled caller. Its two-handle layout and measurements apply only to
+that interface.

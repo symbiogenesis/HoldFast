@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: Apache-2.0
+module LoanTrial.Observer;
+
+import LoanTrial.Pairs as Pairs;
+import LoanTrial.Relay as Relay;
+
+public byte Sample<region 'r>(Pairs.Pair<'r> p)
+{
+    if (p.First.CanRead && 0usize < p.First.Length && p.Second.CanRead && 0usize < p.Second.Length) {
+        return p.First[0usize] ^ p.Second[0usize];
+    }
+    return 0u8;
+}
+
+public byte Chosen<region 'r>(in<'r> Span<byte> x, in<'r> Span<byte> y, bool reverse, bool extra)
+    ~> reads(x, y), calls(Pairs.Choose, Sample)
+{
+    return Sample(Pairs.Choose(in x, in y, reverse, extra));
+}
+
+public byte Chained<region 'r>(in<'r> Span<byte> x, in<'r> Span<byte> y, bool reverse, bool extra, bool flip)
+    ~> reads(x, y), calls(Pairs.Choose, Relay.Forward, Sample)
+{
+    let p = Pairs.Choose(in x, in y, reverse, extra);
+    let q = Relay.Forward(in p.First, in p.Second, flip);
+    return Sample(q);
+}
+
+public byte Crossed<region 'r>(in<'r> Span<byte> x, in<'r> Span<byte> y, bool reverse)
+    ~> reads(x, y), calls(Pairs.Cross, Sample)
+{
+    return Sample(Pairs.Cross(in x, in x, in y, in y, reverse));
+}
+
+public byte Grouped<region 'r>(in<'r> Span<byte> x, in<'r> Span<byte> y, bool reverse)
+    ~> reads(x, y), calls(Pairs.Group, Sample)
+{
+    return Sample(Pairs.Group(in x, in x, in y, in y, reverse));
+}
+
+public byte Nested<region 'r>(in<'r> Span<byte> x, in<'r> Span<byte> y, bool reverse)
+    ~> reads(x, y), calls(Pairs.Nest, Sample)
+    requires x.CanRead && y.CanRead
+    requires x.Length >= 1usize && y.Length >= 1usize
+{
+    return Sample(Pairs.Nest(in x, in y, reverse));
+}
