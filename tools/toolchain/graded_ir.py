@@ -1630,7 +1630,7 @@ def _to_gi_expr(g: GExpr, domain: GradeDomain | CustomDomainSpec, sec_is_presenc
 
 def _to_inference_domain(domain: GradeDomain | CustomDomainSpec) -> gi.InferenceDomain:
     if isinstance(domain, CustomDomainSpec):
-        return gi.InferenceDomain.NAT_BOUND if domain.subgraded else gi.InferenceDomain.NAT_EXACT
+        domain = domain.projection
     if domain == GradeDomain.SECURITY:
         return gi.InferenceDomain.PRESENCE
     return gi.coerce_domain(domain)

@@ -6,9 +6,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import cast, override
+from typing import TYPE_CHECKING, cast, override
 
 from toolchain.elaborate_types import Node
+
+if TYPE_CHECKING:
+    from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 
 
 class GradeDomain(StrEnum):
@@ -126,21 +129,14 @@ _DOMAIN_SPECS: dict[GradeDomain, _DomainSpec] = {
 
 @dataclass(frozen=True)
 class CustomDomainSpec:
-    """Projection descriptor for a user-defined `domain` declaration."""
+    """A declared name whose operations match a checked built-in domain."""
 
     name: str
-    rocq_name: str
-    carrier_key: str
-    zero_expr: str
-    one_expr: str
-    add_expr: str
-    mul_expr: str
-    allows_expr: str
-    allowsb_expr: str
-    eqb_expr: str
-    subgraded: bool = True
-    gallina_prelude: str = ""
-    sample_values: tuple[str, ...] = ()
+    projection: GradeDomain
+
+    @property
+    def one_expr(self) -> str:
+        return _DOMAIN_SPECS[self.projection].one
 
 
 _PRIMITIVES = frozenset({"Nat", "bool", "Vec", "Type", *GradeDomain})
@@ -173,8 +169,84 @@ def _span(node: Node) -> list[int]:
     return cast("list[int]", node["span"])
 
 
-def _domain_spec(domain: GradeDomain) -> _DomainSpec:
-    return _DOMAIN_SPECS[domain]
+def _domain_spec(domain: GradeDomain | CustomDomainSpec) -> _DomainSpec:
+    return _DOMAIN_SPECS[domain.projection if isinstance(domain, CustomDomainSpec) else domain]
+
+
+def _domain_expression(node: Node, parameters: tuple[str, ...]) -> object:
+    """Compare primitive operations modulo parentheses and parameter names."""
+    match node:
+        case {"kind": "group", "value": value}:
+            return _domain_expression(cast("Node", value), parameters)
+        case {"kind": "nat", "suffix": "", "value": value}:
+            return str(value)
+        case {"kind": "bool", "value": value}:
+            return "true" if value else "false"
+        case {"kind": "name", "name": {"text": str(name)}} if name in parameters:
+            return parameters.index(name)
+        case {"kind": "unary", "operator": {"text": op}, "value": value}:
+            return op, _domain_expression(cast("Node", value), parameters)
+        case {"kind": "binary", "operator": {"text": op}, "left": left, "right": right}:
+            return (op, _domain_expression(cast("Node", left), parameters),
+                    _domain_expression(cast("Node", right), parameters))
+        case _:
+            return None
+
+
+def _project_domain(protocol: _SurfaceSyntaxDecoder, declaration: Node) -> CustomDomainSpec:
+    """Recognize only the [checked operations](../rocq/graded_domains.v) in source."""
+    name = _name(declaration["name"])
+    if name in GradeDomain or declaration["generics"] or declaration["contracts"]:
+        raise protocol.error("unsupported", f"unsupported grade domain declaration '{name}'", declaration)
+    entries: dict[str, Node] = {}
+    for entry in cast("list[Node]", declaration["entries"]):
+        role = cast("str", entry["role"])
+        if role in entries:
+            raise protocol.error("protocol", f"duplicate '{role}' entry in domain '{name}'", entry)
+        entries[role] = cast("Node", entry["value"])
+
+    carrier = entries.get("carrier")
+    match carrier:
+        case {"kind": "type", "arguments": [], "name": {"text": "Nat"}}:
+            projection = GradeDomain.BOUND
+            expected = {"add": ("+", 0, 1), "mul": ("*", 0, 1), "admits": ("<=", 0, 1), "interpret": 0}
+        case {"kind": "type", "arguments": [], "name": {"text": "bool"}}:
+            projection = GradeDomain.PRESENCE
+            expected = {"add": ("||", 0, 1), "mul": ("&&", 0, 1),
+                        "admits": ("||", ("!", 0), 1), "interpret": ("!=", 0, "0")}
+        case _:
+            raise protocol.error("unsupported", f"unsupported carrier for grade domain '{name}'", carrier or declaration)
+    spec = _domain_spec(projection)
+    for role, shape in {"zero": spec.zero, "one": spec.one, **expected, "laws": "true"}.items():
+        value = entries.get(role)
+        if value is None:
+            if role in {"interpret", "laws"}:
+                continue
+            raise protocol.error("type", f"domain '{name}' requires a '{role}' entry", declaration)
+        parameters: tuple[str, ...] = ()
+        body = value
+        if role in expected:
+            params = cast("list[Node]", value["parameters"]) if value["kind"] == "lambda" else []
+            parameters = tuple(_name(p["name"]) for p in params)
+            arity = 1 if role == "interpret" else 2
+            param_type = "Nat" if role == "interpret" else _name(carrier["name"])
+            if (len(params) != arity or len(set(parameters)) != arity or "_" in parameters
+                    or any(p["grade"] is not None or p.get("const") or not _domain_parameter(p, param_type) for p in params)):
+                raise protocol.error("unsupported", f"unsupported '{role}' parameters in grade domain '{name}'", value)
+            body = cast("Node", value["body"])
+        if _domain_expression(body, parameters) != shape:
+            raise protocol.error(
+                "unsupported", f"grade domain '{name}' requires '{role}' to match {projection.value}", value,
+            )
+    return CustomDomainSpec(name, projection)
+
+
+def _domain_parameter(node: Node, expected: str) -> bool:
+    match node["type"]:
+        case {"kind": "type", "arguments": [], "name": {"text": name}}:
+            return name == expected
+        case _:
+            return False
 
 
 def domain_carrier_key(domain: GradeDomain) -> str:
@@ -184,11 +256,7 @@ def domain_carrier_key(domain: GradeDomain) -> str:
 
 def _rocq_grade_sort_value(domain: GradeDomain | CustomDomainSpec, raw_lit: int | bool | str) -> str:
     if isinstance(domain, CustomDomainSpec):
-        if isinstance(raw_lit, bool):
-            return "true" if raw_lit else "false"
-        if isinstance(raw_lit, int):
-            return domain.zero_expr if raw_lit == 0 else domain.one_expr if raw_lit == 1 else str(raw_lit)
-        return raw_lit
+        domain = domain.projection
     spec = _domain_spec(domain)
     if domain in (GradeDomain.EXACT, GradeDomain.BOUND):
         if isinstance(raw_lit, bool):
@@ -261,7 +329,7 @@ def _rocq_grade_sort_value(domain: GradeDomain | CustomDomainSpec, raw_lit: int 
 
 def _add_grades(domain: GradeDomain | CustomDomainSpec, a: str, b: str) -> str:
     if isinstance(domain, CustomDomainSpec):
-        return f"(@add {domain.rocq_name} {a} {b})"
+        domain = domain.projection
     if domain in (GradeDomain.EXACT, GradeDomain.BOUND):
         if a.isdigit() and b.isdigit():
             return str(int(a) + int(b))
@@ -285,7 +353,7 @@ def _add_grades(domain: GradeDomain | CustomDomainSpec, a: str, b: str) -> str:
 
 def _mul_grades(domain: GradeDomain | CustomDomainSpec, a: str, b: str) -> str:
     if isinstance(domain, CustomDomainSpec):
-        return f"(@mul {domain.rocq_name} {a} {b})"
+        domain = domain.projection
     if domain in (GradeDomain.EXACT, GradeDomain.BOUND):
         if a.isdigit() and b.isdigit():
             return str(int(a) * int(b))
@@ -315,7 +383,7 @@ def _join_grades(domain: GradeDomain | CustomDomainSpec, a: str, b: str) -> str:
     if a == b:
         return a
     if isinstance(domain, CustomDomainSpec):
-        return f"(@gjoin {domain.rocq_name} {a} {b})"
+        domain = domain.projection
     if domain == GradeDomain.BOUND and a.isdigit() and b.isdigit():
         return str(max(int(a), int(b)))
     if domain == GradeDomain.PRESENCE:
@@ -333,7 +401,7 @@ def _allows_concrete(domain: GradeDomain | CustomDomainSpec, actual: str, expect
     if actual == expected:
         return True
     if isinstance(domain, CustomDomainSpec):
-        return False
+        domain = domain.projection
     if domain == GradeDomain.BOUND and actual.isdigit() and expected.isdigit():
         return int(actual) <= int(expected)
     if domain == GradeDomain.PRESENCE:
@@ -435,22 +503,17 @@ class GHole(GExpr):
 
 
 def _gzero(domain: GradeDomain | CustomDomainSpec) -> GExpr:
-    if isinstance(domain, CustomDomainSpec):
-        return GLit(domain.zero_expr)
     return GLit(_domain_spec(domain).zero)
 
 
 def _gone(domain: GradeDomain | CustomDomainSpec) -> GExpr:
-    if isinstance(domain, CustomDomainSpec):
-        return GLit(domain.one_expr)
     return GLit(_domain_spec(domain).one)
 
 
 def _is_gzero(expr: GExpr, domain: GradeDomain | CustomDomainSpec) -> bool:
     if isinstance(expr, GLit):
         lit = _rocq_grade_sort_value(domain, expr.value)
-        z = domain.zero_expr if isinstance(domain, CustomDomainSpec) else _domain_spec(domain).zero
-        return lit == z
+        return lit == _domain_spec(domain).zero
     return False
 
 

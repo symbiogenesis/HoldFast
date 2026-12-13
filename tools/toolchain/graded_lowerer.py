@@ -35,6 +35,7 @@ from toolchain.graded_domains import (
     _is_gzero,
     _name,
     _nat_val,
+    _project_domain,
     _rocq_grade_sort_value,
     _span,
     _type_arg,
@@ -456,32 +457,8 @@ class _CoreLowerer:
             elif kind == "inductive":
                 self.inductives[_name(decl["name"])] = decl
             elif kind == "domain":
-                dname = _name(decl["name"])
-                if dname not in self.custom_domains:
-                    entries = {
-                        cast("str", e["role"]): cast("Node", e["value"])
-                        for e in cast("list[Node]", decl["entries"])
-                    }
-                    carrier_node = entries.get("carrier")
-                    carrier_name = (
-                        _name(carrier_node["name"])
-                        if carrier_node is not None and carrier_node["kind"] == "type"
-                        else "Nat"
-                    )
-                    if carrier_name == "bool":
-                        self.custom_domains[dname] = CustomDomainSpec(
-                            name=dname, rocq_name="PresenceJoin", carrier_key="bool",
-                            zero_expr="false", one_expr="true", add_expr="orb", mul_expr="andb",
-                            allows_expr="fun a b => implb a b = true", allowsb_expr="implb",
-                            eqb_expr="Bool.eqb", subgraded=True,
-                        )
-                    else:
-                        self.custom_domains[dname] = CustomDomainSpec(
-                            name=dname, rocq_name="NatBoundJoin", carrier_key="nat",
-                            zero_expr="0", one_expr="1", add_expr="Nat.add", mul_expr="Nat.mul",
-                            allows_expr="Nat.le", allowsb_expr="Nat.leb",
-                            eqb_expr="Nat.eqb", subgraded=True,
-                        )
+                projected = _project_domain(protocol, decl)
+                self.custom_domains[projected.name] = projected
 
     def _fresh_uid(self) -> int:
         uid = self._uid_counter[0]

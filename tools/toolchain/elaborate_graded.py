@@ -24,6 +24,7 @@ from toolchain.elaborate_types import (
     _term,
     _ZeroTypeUseSummary,
 )
+from toolchain.graded_domains import _project_domain
 
 if TYPE_CHECKING:
     from toolchain.elaborate import _Elaborator
@@ -186,29 +187,10 @@ class _GradedMixin:
         else:
             self.private_symbols.add(name)
 
-        # Register CustomDomainSpec when carrier is nat or bool so graded_source can replay against it.
-        if carrier_key in {"nat", "bool"}:
-            z_g = self.render(zero_term)
-            o_g = self.render(one_term)
-            add_g = self.render(add_term)
-            mul_g = self.render(mul_term)
-            adm_g = self.render(admits_term)
-            rocq_name, eqb_expr = (
-                ("NatBoundJoin", "Nat.eqb") if carrier_key == "nat" else ("PresenceJoin", "Bool.eqb")
-            )
-            self.custom_grade_domains[name] = graded_source.CustomDomainSpec(
-                name=name,
-                rocq_name=rocq_name,
-                carrier_key=carrier_key,
-                zero_expr=z_g,
-                one_expr=o_g,
-                add_expr=add_g,
-                mul_expr=mul_g,
-                allows_expr=adm_g,
-                allowsb_expr=adm_g,
-                eqb_expr=eqb_expr,
-                subgraded=True,
-            )
+        projected = _project_domain(self.protocol, node)
+        if carrier_key != graded_source.domain_carrier_key(projected.projection):
+            raise self.fail("unsupported", f"grade domain '{name}' has an incompatible carrier", carrier_node)
+        self.custom_grade_domains[name] = projected
 
     def _inductive_declaration(self: _Elaborator, node: Node, first_meta: int) -> None:
         """Elaborate first-class `inductive` indexed family with graded constructors and eliminator."""
