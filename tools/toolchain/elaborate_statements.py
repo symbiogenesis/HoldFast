@@ -990,11 +990,7 @@ class _StatementsMixin:
             if tname in self.prophecy_borrows:
                 self._apply_prophecy_write(tname, _Binding(rhs_term, cur_b.type), updated, statement)
                 return updated
-            if tname in self.local_borrows:
-                self._apply_borrow_write(tname, _Binding(rhs_term, cur_b.type), updated, statement)
-                return updated
-            if tname in self.indexed_local_borrows:
-                self._apply_indexed_borrow_write(tname, _Binding(rhs_term, cur_b.type), updated, statement)
+            if self._write_through_borrow(tname, _Binding(rhs_term, cur_b.type), updated, statement):
                 return updated
             rec_head, rec_targs = self.spine(self.whnf(cur_b.type))
             if (
@@ -1145,11 +1141,7 @@ class _StatementsMixin:
                     )
 
                 new_col_m = apply_member_at_chain(cur_b, 0)
-                if rname in self.local_borrows:
-                    self._apply_borrow_write(rname, new_col_m, updated, statement)
-                    return updated
-                if rname in self.indexed_local_borrows:
-                    self._apply_indexed_borrow_write(rname, new_col_m, updated, statement)
+                if self._write_through_borrow(rname, new_col_m, updated, statement):
                     return updated
                 updated[rname] = new_col_m
                 self._refresh_local_borrows(updated, statement)
@@ -1229,16 +1221,9 @@ class _StatementsMixin:
                     final_fields.append(_apps(_constant(rf.proj_const), *type_args, cur_b.term))
             self._consume_call_updates(updated, statement)
             new_rec_term = _apps(_constant(record_info.ctor_const), *type_args, *final_fields)
-            if rname in self.local_borrows:
-                self._apply_borrow_write(rname, _Binding(new_rec_term, cur_b.type), updated, statement)
+            self._check_field_write_invariants(rname, record_info, type_args, new_rec_term, updated, statement)
+            if self._write_through_borrow(rname, _Binding(new_rec_term, cur_b.type), updated, statement):
                 return updated
-            if rname in self.indexed_local_borrows:
-                self._apply_indexed_borrow_write(rname, _Binding(new_rec_term, cur_b.type), updated, statement)
-                return updated
-            lifted = self.lifted_invariants.get(rname, set())
-            self._check_record_invariants(
-                record_info, type_args, new_rec_term, updated, statement, exclude_clauses=lifted
-            )
             self._clear_partial_move_on_write(rname, (fname,))
             self._invalidate_prophecy_borrows_for_owner(rname)
             updated[rname] = _Binding(new_rec_term, cur_b.type)
@@ -1328,11 +1313,7 @@ class _StatementsMixin:
                     )
 
                 new_nested = apply_nested_write(cur_b, 0)
-                if rname in self.indexed_local_borrows:
-                    self._apply_indexed_borrow_write(rname, new_nested, updated, statement)
-                    return updated
-                if rname in self.local_borrows:
-                    self._apply_borrow_write(rname, new_nested, updated, statement)
+                if self._write_through_borrow(rname, new_nested, updated, statement):
                     return updated
                 updated[rname] = new_nested
                 return updated
@@ -1466,8 +1447,7 @@ class _StatementsMixin:
                     "indexed assignment target must have type Span<byte>, Slots<T, capacity>, Seq<T> or Vec<T, n>",
                     target,
                 )
-            if rname in self.indexed_local_borrows:
-                self._apply_indexed_borrow_write(rname, new_col_b, updated, statement)
+            if self._write_through_borrow(rname, new_col_b, updated, statement):
                 return updated
             updated[rname] = new_col_b
             if head == _constant("Span") and rname in self.slice_views:
@@ -1499,13 +1479,29 @@ class _StatementsMixin:
             return cast("str", cast("Node", val["name"]).get("text")), False
         return None, False
 
-    def _apply_borrow_write(
+    def _check_field_write_invariants(
+        self: _Elaborator, name: str, record: _RecordInfo, args: list[_Term], term: _Term,
+        updated: dict[str, _Binding], site: Node,
+    ) -> None:
+        # Whole-record aliases check the owner's unlifted clauses during writeback.
+        if name in self.local_borrows and not self.local_borrows[name][2]:
+            return
+        self._check_record_invariants(
+            record, args, term, updated, site, exclude_clauses=self.lifted_invariants.get(name, set())
+        )
+
+    def _write_through_borrow(
         self: _Elaborator,
         bname: str,
         new_binding: _Binding,
         updated: dict[str, _Binding],
         site_node: Node,
-    ) -> None:
+    ) -> bool:
+        if bname in self.indexed_local_borrows:
+            self._apply_indexed_borrow_write(bname, new_binding, updated, site_node)
+            return True
+        if bname not in self.local_borrows:
+            return False
         bmode, owner_name, field_path = self.local_borrows[bname]
         if bmode not in {"ref", "shared_ref"}:
             raise self.fail(
@@ -1548,6 +1544,8 @@ class _StatementsMixin:
                 exclude_clauses=lifted,
             )
             updated[owner_name] = _Binding(new_rec_term, owner_b.type)
+        if owner_name in self.indexed_local_borrows:
+            self._apply_indexed_borrow_write(owner_name, updated[owner_name], updated, site_node)
         self._clear_partial_move_on_write(owner_name, field_path)
         if bmode == "shared_ref" or owner_name in self.shared_ref_locals:
             written_ty = updated[owner_name].type if not field_path else new_binding.type
@@ -1563,6 +1561,7 @@ class _StatementsMixin:
             self._refresh_shared_mut_aliases(owner_name, updated, site_node)
         else:
             self._refresh_local_borrows(updated, site_node)
+        return True
 
     def _apply_indexed_borrow_write(
         self: _Elaborator,
@@ -1661,11 +1660,7 @@ class _StatementsMixin:
         )
         new_owner_term = build_nested(owner_b.term, all_levels)
         new_owner_b = _Binding(new_owner_term, owner_b.type)
-        if info.owner in self.indexed_local_borrows:
-            self._apply_indexed_borrow_write(info.owner, new_owner_b, updated, site_node)
-        elif info.owner in self.local_borrows:
-            self._apply_borrow_write(info.owner, new_owner_b, updated, site_node)
-        else:
+        if not self._write_through_borrow(info.owner, new_owner_b, updated, site_node):
             updated[info.owner] = new_owner_b
             if info.collection_kind == "span" and info.owner in self.slice_views:
                 self._restore_slice_view_to_parent(
@@ -1770,11 +1765,7 @@ class _StatementsMixin:
             if vname in updated:
                 if vname in self.frozen_collections:
                     raise self.fail("type", f"cannot mutate frozen collection '{vname}'", site)
-                if vname in self.indexed_local_borrows:
-                    self._apply_indexed_borrow_write(vname, new_binding, updated, site)
-                    return True
-                if vname in self.local_borrows:
-                    self._apply_borrow_write(vname, new_binding, updated, site)
+                if self._write_through_borrow(vname, new_binding, updated, site):
                     return True
                 self.uninitialized_out_params.discard(vname)
                 updated[vname] = new_binding
@@ -1823,13 +1814,9 @@ class _StatementsMixin:
                                 else:
                                     final_fields.append(_apps(_constant(rf.proj_const), *type_args, cur_b.term))
                             new_rec_term = _apps(_constant(record_info.ctor_const), *type_args, *final_fields)
-                            if rname in self.local_borrows:
-                                self._apply_borrow_write(rname, _Binding(new_rec_term, cur_b.type), updated, site)
+                            self._check_field_write_invariants(rname, record_info, type_args, new_rec_term, updated, site)
+                            if self._write_through_borrow(rname, _Binding(new_rec_term, cur_b.type), updated, site):
                                 return True
-                            lifted = self.lifted_invariants.get(rname, set())
-                            self._check_record_invariants(
-                                record_info, type_args, new_rec_term, updated, site, exclude_clauses=lifted
-                            )
                             updated[rname] = _Binding(new_rec_term, cur_b.type)
                             self._refresh_local_borrows(updated, site)
                             return True
