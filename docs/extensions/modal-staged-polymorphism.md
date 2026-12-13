@@ -27,7 +27,7 @@ carried in `Delta`.
 Order the five modal axes componentwise. The relation `a <= b` means a value
 of mode `a` can be used where mode `b` is expected.
 
-| Axis | Subtyping order (`from <= to`) | Role in HoldFast |
+| Axis | Subtyping order | Role in HoldFast |
 | --- | --- | --- |
 | `Locality` | `Global <= Local` | Global values can be used in region-scoped blocks. Local values require a crossing proof to escape. |
 | `Uniqueness` | `Unique <= Aliased` | Unique values can satisfy an aliased interface. A loan still requires its own resource evidence. |

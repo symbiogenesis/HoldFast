@@ -276,9 +276,10 @@ its results under `local_producers.Q25at.live_check.packet_source_core`, omittin
 the Rocq timing measurements. The report's
 `rocq.unit_sha256` identifies the replayed validator, classifier, layout and
 execution proofs, authored core and generated binding. The binding checks the
-following source bytes against the projected operations.
+following source bytes against the projected operations. The report lists
+evidence under `core` and checked theorems under `rocq`.
 
-| Authored source | Evidence in `core` | Checked theorems in `rocq` |
+| Authored source | Core evidence | Checked Rocq theorems |
 | --- | --- | --- |
 | Framing, header, length and checksum conditions | `guard_headers` | `predicate_syntax_theorems` |
 | Destination scrub and four ordered header writes | `destination_write_statements` | `destination_write_syntax_theorems` |
