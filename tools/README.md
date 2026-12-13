@@ -465,11 +465,12 @@ python3 tools/run.py holdfast-parser freehold-handoff --verify /path/to/freehold
 ### Packet Clight additions
 
 Keep the [compiler-backed receipt](#freehold-packet-pilot-replay) and its
-artifacts together. The receipt's `compcert_sail.clight_addition_sites`
-records the printed temporaries, their producers, expression byte spans and
-the three consumers. Both qualification and receipt verification check the
-checksum read and the ordered packet and destination length comparisons
-in the [typed dump](toolchain/packet_clight_dump.py).
+artifacts together. The separate replay verifies the receipt and compiles
+the regenerated C with the reviewed compiler. It checks the C, preprocessed
+input, [typed dump](toolchain/packet_clight_dump.py) and assembly against the
+retained evidence. Each `sites[].clight` entry in the replay result records
+the temporary, its producer, expression byte span and consumer for the
+checksum read or one of the two ordered length comparisons.
 
 For kernel replay, pass the local receipt or an exported packet bundle and
 the FreeHold Q39 `qual-v2-1` executable in its compiler source tree. Run

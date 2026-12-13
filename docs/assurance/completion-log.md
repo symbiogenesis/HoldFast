@@ -1848,12 +1848,13 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+The [expression replay](../../tools/README.md#packet-clight-additions)
+verifies the first-slice receipt and recompiles the regenerated packet C.
 The [Clight reader](../../tools/toolchain/packet_clight_dump.py) reconstructs
-the three additions from the retained typed dump during first-slice
-qualification and binding. [Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py)
-refuse a missing or reordered inventory and a changed literal with a new
-digest. The [expression proof](../../tools/README.md#packet-clight-additions)
-has a separate replay record.
+three additions from the retained typed dump. [Replay controls](../../tools/tests/test_holdfast_packet_clight.py)
+reject reordered or missing sites, a changed literal with a new digest,
+and differences in source, preprocessed input or assembly. The replay
+records the evidence separately from FreeHold's reviewed packet producers.
 
 The [handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 bind the additional auxiliary, theorem, contract and resource proof sources.

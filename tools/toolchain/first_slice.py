@@ -33,7 +33,6 @@ from toolchain import (
     graded_source,
     image,
     packet_bundle,
-    packet_clight_dump,
     packet_entry,
     packet_runtime,
     packet_trace,
@@ -139,7 +138,6 @@ PACKET_SOURCE_PROOF: Final = PacketProof("packet_source_correspondence", "Packet
 PACKET_PROOFS: Final = (PACKET_SPAN_PROOF, PACKET_SOURCE_PROOF)
 
 RECEIPT_BYTES: Final = 16 * 1024 * 1024
-CLIGHT_BYTES: Final = 1024 * 1024
 ARTIFACT_ENTRIES: Final = 4_096
 ARTIFACT_BYTES: Final = 256 * 1024 * 1024
 PURECAP_CASES: Final = (("pass", "pass", 0), ("bounds-trap", "trap", cd.TRAP_BASE + 28),
@@ -864,14 +862,9 @@ def _derive_compilation(programs: object, files: dict[str, object], directory: P
             or not isinstance(compiler_file.get("sha256"), str)
             or str(clight) not in artifacts or str(assembly) not in artifacts):
         raise ValueError("first-slice receipt CompCert subjects changed")
-    with clight.open("rb") as stream:
-        dump = read_bounded(stream, CLIGHT_BYTES)
-    if len(dump) > CLIGHT_BYTES or _sha256(dump) != artifacts[str(clight)]:
-        raise ValueError("first-slice Clight dump changed or exceeds its size bound")
     compiler: dict[str, object] = {
         "available": True, "ccomp_path": compiler_file["path"], "ccomp_sha256": compiler_file["sha256"],
         "clight_path": str(clight), "clight_sha256": artifacts[str(clight)],
-        "clight_addition_sites": packet_clight_dump.addition_sites(dump),
         "asm_sha256": artifacts[str(assembly)],
         "programs": programs, "perturbed_controls": [
             {"name": label, "check_id": check, "verdict": "fail", "target_code": check, "interp_code": check}

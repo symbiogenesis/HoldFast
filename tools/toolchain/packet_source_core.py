@@ -1277,17 +1277,12 @@ def extract_authored_packet_core(
 ) -> JsonObject:
     """Parse, elaborate, lower, and extract the authored core representation for ``first_slice``."""
     raw = parser.read_source(root / EXAMPLE_RELPATH) if source_bytes is None else source_bytes
-    return checked_packet_core(root, raw)[0]
-
-
-def checked_packet_core(root: Path, raw: bytes) -> tuple[JsonObject, CheckedElaboration]:
-    """Keep the exact elaboration used for both the source and compiler proof units."""
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, raw, surface=True)
     checked = first_slice._elaborate_packet(raw, parsed)
     observations: list[dict[str, object]] = []
     lowered_c, _ = first_slice.lower_to_c(raw, parsed, checked=checked, observations=observations)
-    return _extract_core_from_artifacts(raw, parsed, checked, lowered_c, observations), checked
+    return _extract_core_from_artifacts(raw, parsed, checked, lowered_c, observations)
 
 
 def _predicate_term(shape: object) -> str:
@@ -2774,19 +2769,6 @@ def _verify_pure_inline_proof_neighbor(
     }
 
 
-def binding_units(
-    root: Path, core_report: JsonObject, checked: CheckedElaboration,
-) -> tuple[list[tuple[str, bytes]], list[str], JsonObject]:
-    """Generate the same theorem-free and authored binding for every consumer."""
-    erasure_units, erasure_refs, module_erasure = _module_erasure_units(root, core_report, checked)
-    proof_dir = root / "tools" / "rocq"
-    return [
-        *erasure_units,
-        *((name, (proof_dir / name).read_bytes()) for name in PACKET_PROOF_UNITS),
-        ("PacketAuthoredBinding.v", _render_binding_rocq(core_report).encode("utf-8")),
-    ], erasure_refs, module_erasure
-
-
 def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonObject:
     """Qualify the authored core and identify the generated binding by its digest.
 
@@ -2807,11 +2789,18 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
     pure_neighbor = _verify_pure_inline_proof_neighbor(
         root, source_bytes, core_report, checked, lowered_c, replay_rocq=replay_rocq,
     )
-    units, erasure_refs, module_erasure = binding_units(root, core_report, checked)
+    erasure_units, erasure_refs, module_erasure = _module_erasure_units(root, core_report, checked)
     negative_controls = _run_negative_controls(
         root, source_bytes, parsed, checked, lowered_c, observations
     )
 
+    binding_text = _render_binding_rocq(core_report)
+    proof_dir = root / "tools" / "rocq"
+    units = [
+        *erasure_units,
+        *((name, (proof_dir / name).read_bytes()) for name in PACKET_PROOF_UNITS),
+        ("PacketAuthoredBinding.v", binding_text.encode("utf-8")),
+    ]
     unit_sha256 = {name: sha256_bytes(data) for name, data in units}
     rocq_report: JsonObject = {
         **(_replay_rocq_binding(units, erasure_refs) if replay_rocq else {"rocq_verified": False, "axioms": []}),
