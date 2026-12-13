@@ -1010,12 +1010,12 @@ def _classify_subprocess(
         resolved_py = Path(sys.executable).resolve()
         if exe_path == resolved_py and len(argv) == 4 and argv[1] == "-I" and argv[2] == "-c":
             tools_str = str(repo_root / "tools")
-            lsp_script = (
+            compiler_script = (
                 f"import sys; sys.path.insert(0, {tools_str!r}); "
-                "from toolchain.lsp_worker import serve_batch; raise SystemExit(serve_batch())"
+                "from toolchain.compiler_worker import serve_batch; raise SystemExit(serve_batch())"
             )
-            if argv[3] == lsp_script:
-                runtime_imports.update(("toolchain.lsp_worker", "toolchain.authoring_preview"))
+            if argv[3] == compiler_script:
+                runtime_imports.update(("toolchain.compiler_worker", "toolchain.authoring_preview"))
                 return
             pg_prefix = (
                 f"import sys; sys.path.insert(0, {tools_str!r}); from pathlib import Path; "

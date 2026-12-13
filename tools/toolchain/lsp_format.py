@@ -6,8 +6,8 @@ import subprocess
 from collections.abc import Callable
 
 from toolchain.ast import MAX_SOURCE_BYTES
+from toolchain.compiler_worker import run_json_worker
 from toolchain.lsp_services import InspectionError
-from toolchain.lsp_worker import run_json_worker
 from toolchain.protocol_json import encode_message
 from toolchain.source import SourceSnapshot
 

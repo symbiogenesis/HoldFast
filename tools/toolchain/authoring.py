@@ -11,7 +11,7 @@ from typing import cast
 import toolchain as holdfast
 from toolchain import ast as syntax
 from toolchain import concrete
-from toolchain.source import SourceSnapshot
+from toolchain.source import SourceIndex
 
 STYLE_VERSION = 1
 LINT_CODES = frozenset({"HOLDFAST100", "HOLDFAST101", "HOLDFAST102", "HOLDFAST103", "HOLDFAST105"})
@@ -316,14 +316,13 @@ def _bare_binding_sites(source: bytes) -> tuple[syntax.Site, ...]:
 
 def preview_bindings(source: bytes) -> bytes:
     """Check a candidate containing only explicit immutable-binding insertions."""
-    snapshot = SourceSnapshot("holdfast:binding-preview", 0, syntax.source_text(source), 1)
     types = {token.site: token.text.encode("ascii") for token in holdfast._tokens(source)
              if token.text in {"Nat", "bool"}}
+    index = SourceIndex(source)
     offsets: list[int] = []
     for site in _bare_binding_sites(source):
         try:
-            position = snapshot.diagnostic_position(site.line, site.column)
-            offset = snapshot.position_byte_offset(position["line"], position["character"])
+            offset = index.byte_offset(site.line, site.column)
         except ValueError as error:
             raise syntax.HoldFastError("lint-preview", 1, 1,
                                    "binding insertion site is outside the checked source") from error
@@ -350,10 +349,8 @@ def assist_loan_argument(source: bytes, line: int, column: int, mode: str) -> by
     if mode not in {"in", "ref", "out"}:
         raise syntax.HoldFastError("lint-preview", line, column, f"unsupported loan mode '{mode}'")
     text = syntax.source_text(source)
-    snapshot = SourceSnapshot("holdfast:loan-assist", 0, text, 1)
     try:
-        position = snapshot.diagnostic_position(line, column)
-        offset = snapshot.position_byte_offset(position["line"], position["character"])
+        offset = SourceIndex(source).byte_offset(line, column)
     except ValueError as error:
         raise syntax.HoldFastError("lint-preview", line, column, "loan argument site is outside source") from error
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -388,10 +385,9 @@ def assist_effects_clause(source: bytes, line: int, column: int, effects: tuple[
         if not _EFFECT_ITEM.fullmatch(item):
             raise syntax.HoldFastError("lint-preview", line, column, "effects assist requires valid effect items")
         cleaned.append(item)
-    snapshot = SourceSnapshot("holdfast:effects-assist", 0, syntax.source_text(source), 1)
+    syntax.source_text(source)
     try:
-        position = snapshot.diagnostic_position(line, column)
-        offset = snapshot.position_byte_offset(position["line"], position["character"])
+        offset = SourceIndex(source).byte_offset(line, column)
     except ValueError as error:
         raise syntax.HoldFastError("lint-preview", line, column, "effects insertion site is outside source") from error
     bound = ", ".join(sorted(set(cleaned))) or "none"

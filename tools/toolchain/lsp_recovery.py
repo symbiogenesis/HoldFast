@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import cast
 
+from toolchain.compiler_worker import run_json_worker
 from toolchain.completion import repair_span
 from toolchain.lsp_discovery import project_discovery
 from toolchain.lsp_services import (
@@ -13,7 +14,6 @@ from toolchain.lsp_services import (
     Position,
     validate_inspection,
 )
-from toolchain.lsp_worker import run_json_worker
 from toolchain.protocol_json import encode_message
 from toolchain.source import SourceSnapshot
 

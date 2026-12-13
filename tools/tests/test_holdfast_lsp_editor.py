@@ -176,7 +176,7 @@ def _formatter_transport_and_limits() -> None:
     valid = _format(snapshot.source)
     ensure(formatting_edits(snapshot, valid) == _edits((1, 32)), "valid format worker result was refused")
     success = (0, json.dumps(valid).encode())
-    with patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=success) as worker:
+    with patch("toolchain.compiler_worker._BATCH_WORKER.request", return_value=success) as worker:
         ensure(format_document(snapshot.source) == valid, "valid worker transport was refused")
         _, command, header, payload = worker.call_args.args
         ensure(command[:3] == [sys.executable, "-I", "-c"] and len(command) == 4
@@ -194,11 +194,11 @@ def _formatter_transport_and_limits() -> None:
                  (0, b"x" * (MAX_BODY_BYTES + 1)),
                  (0, b'{"status":"ok","status":"ok"}')):
         with (
-            patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=done),
+            patch("toolchain.compiler_worker._BATCH_WORKER.request", return_value=done),
             raises(InspectionError, msg="invalid format worker transport was accepted"),
         ):
             format_document(snapshot.source)
-    with patch("toolchain.lsp_worker._BATCH_WORKER.request", side_effect=subprocess.TimeoutExpired("worker", 5)):
+    with patch("toolchain.compiler_worker._BATCH_WORKER.request", side_effect=subprocess.TimeoutExpired("worker", 5)):
         server = _server()
         server.formatter = format_document
         _error(server, "textDocument/formatting", _params(True), -32803)

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""One bounded pure-prototype check, run by the host language server's worker."""
+"""Bounded, isolated pure compiler queries for host tools."""
 
 import hashlib
 import json
@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import cast
 
-from toolchain import MAX_SOURCE_BYTES, HoldFastError, inspect_source, translate
+from toolchain import MAX_SOURCE_BYTES, HoldFastError
 from toolchain._isolated_worker import (
     IsolatedBatchWorker,
     cast_str_list,
@@ -20,24 +20,25 @@ from toolchain.authoring import format_source
 from toolchain.completion import recover
 from toolchain.concrete import parts
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message
+from toolchain.pure_session import PureSession
 
 _BATCH_WORKER = IsolatedBatchWorker()
 _WORKER_TIMEOUT_SECONDS = 5
 
 
 def reset_worker() -> None:
-    """Terminate the persistent isolated LSP batch worker if active."""
+    """Terminate the isolated compiler worker and release its session."""
     _BATCH_WORKER.reset()
 
 
 def run_worker(source: bytes, *args: str) -> bytes:
-    """Run one isolated compiler operation with the language server's time and output bounds."""
+    """Run one isolated compiler operation with fixed time and output bounds."""
     bounded = source[:MAX_SOURCE_BYTES + 1]
     args_json = json.dumps(list(args), ensure_ascii=True, separators=(",", ":")).encode("utf-8")
     header = f"{len(bounded)} ".encode("ascii") + args_json + b"\n"
     tools = str(Path(__file__).resolve().parents[1])
     script = (f"import sys; sys.path.insert(0, {tools!r}); "
-              "from toolchain.lsp_worker import serve_batch; raise SystemExit(serve_batch())")
+              "from toolchain.compiler_worker import serve_batch; raise SystemExit(serve_batch())")
     return _BATCH_WORKER.run(
         command=[sys.executable, "-I", "-c", script],
         key=worker_env_key(max_body_bytes=MAX_BODY_BYTES),
@@ -56,7 +57,7 @@ def run_json_worker(
     pop_source_sha256: bool = True,
     mismatch_message: str = "Worker result differs from the current source",
 ) -> dict[str, object]:
-    """Run the isolated LSP worker and decode/verify its JSON response."""
+    """Run the isolated compiler worker and verify its JSON response."""
     result = decode_message(run_worker(source, *args))
     if verify_source_sha256:
         digest = result.pop("source_sha256", None) if pop_source_sha256 else result.get("source_sha256")
@@ -65,17 +66,17 @@ def run_json_worker(
     return result
 
 
-def _execute(source: bytes, argv_tail: list[str]) -> tuple[int, bytes]:
+def _execute(session: PureSession, source: bytes, argv_tail: list[str]) -> tuple[int, bytes]:
     result: dict[str, object]
     match argv_tail:
         case []:
             error_data = None
             try:
-                translate(source)
+                session.translate(source)
             except HoldFastError as error:
                 error_data = {"kind": error.kind, "line": error.line, "column": error.column,
                               "message": error.message[:4096]}
-            return 0, json.dumps(error_data, ensure_ascii=True).encode("utf-8")
+            result = {"diagnostic": error_data}
         case ["--comparison-action", first, last]:
             # The preview consumes the snapshot worker, which imports this entry point.
             from toolchain.authoring_preview import selection
@@ -102,8 +103,8 @@ def _execute(source: bytes, argv_tail: list[str]) -> tuple[int, bytes]:
                 result = {"status": "unavailable", "reason": error.kind}
         case [("--inspect" | "--inspect-snapshot" | "--inspect-completion") as mode]:
             try:
-                result = inspect_source(source, syntax_tree=mode == "--inspect-snapshot",
-                                        completion_options=mode == "--inspect-completion")
+                result = session.inspect(source, syntax_tree=mode == "--inspect-snapshot",
+                                         completion_options=mode == "--inspect-completion")
                 if mode == "--inspect-snapshot":
                     result["concrete"] = parts(source)
             except HoldFastError as error:
@@ -125,6 +126,7 @@ def serve_batch() -> int:
     """Process length-framed compiler requests sequentially in an isolated worker."""
     stdin = sys.stdin.buffer
     stdout = sys.stdout.buffer
+    session = PureSession()
     while line := stdin.readline(8192):
         parsed = decode_header_pair(line)
         if parsed is None:
@@ -139,6 +141,6 @@ def serve_batch() -> int:
             argv_tail = cast_str_list(json.loads(raw_args))
         except ValueError:
             return 2
-        code, body = _execute(source, argv_tail)
+        code, body = _execute(session, source, argv_tail)
         write_batch_reply(stdout, code, body)
     return 0

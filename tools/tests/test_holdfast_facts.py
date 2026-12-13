@@ -7,14 +7,8 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import Case, ensure
-from toolchain import (
-    HoldFastError,
-    inspect_source,
-    translate,
-)
-from toolchain import (
-    lsp_worker as holdfast_lsp_worker,
-)
+from toolchain import HoldFastError, compiler_worker, inspect_source, translate
+from toolchain.pure_session import PureSession
 
 _SOURCE = """module Facts;
 public Nat Step(Nat x) {
@@ -150,8 +144,10 @@ def _inspection_limits_only() -> None:
 
 
 def _worker(source: bytes, inspect: bool) -> tuple[int, object]:
-    code, body = holdfast_lsp_worker._execute(source, ["--inspect"] if inspect else [])
-    return code, json.loads(body)
+    code, body = compiler_worker._execute(PureSession(), source, ["--inspect"] if inspect else [])
+    result = json.loads(body)
+    ensure(result["source_sha256"] == hashlib.sha256(source).hexdigest(), "unbound worker result")
+    return code, result if inspect else result["diagnostic"]
 
 
 def _worker_modes_and_output_bound() -> None:
@@ -166,7 +162,7 @@ def _worker_modes_and_output_bound() -> None:
     code, diagnostic = _worker(source, False)
     ensure(code == 0 and isinstance(diagnostic, dict) and diagnostic.get("kind") == "type",
            "existing worker diagnostics changed")
-    with patch.object(holdfast_lsp_worker, "MAX_BODY_BYTES", 256):
+    with patch.object(compiler_worker, "MAX_BODY_BYTES", 256):
         code, result = _worker(_SOURCE.encode(), True)
         ensure((code, result) ==
                (0, {"status": "unavailable", "reason": "inspection-limit", "source_sha256": digest}),

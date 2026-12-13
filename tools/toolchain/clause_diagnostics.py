@@ -61,8 +61,7 @@ def _failure(snapshot: SourceSnapshot, error: HoldFastError, observed: list[Fail
     if error.source_span:
         span = error.source_span
     else:
-        point = snapshot.diagnostic_position(error.line, error.column)
-        start = snapshot.position_byte_offset(point["line"], point["character"])
+        start = snapshot.index.byte_offset(error.line, error.column)
         span = (start, start)
     return Finding(span, "Incomplete" if error.kind in {"unsupported", "limit", "timeout", "inference"} else "Rejected",
                    None, error.kind, error.message, [])

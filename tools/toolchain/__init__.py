@@ -4,7 +4,7 @@
 """
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from importlib import import_module
 from typing import TYPE_CHECKING, cast
@@ -237,15 +237,13 @@ class _Elaborator:
         self.lint_facts = lint_facts
         self.lint_error: HoldFastError | None = None
 
-    def copy(self) -> _Elaborator:
-        cloned = _Elaborator()
-        cloned.functions = dict(self.functions)
-        cloned.constants = dict(self.constants)
-        cloned.static_work = self.static_work
-        cloned.guard_evaluation_exhausted = self.guard_evaluation_exhausted
-        cloned.specialization_depth = self.specialization_depth
-        cloned.fresh_argument = self.fresh_argument
-        return cloned
+    def declaration(self, declaration: syntax.Function | syntax.Constant) -> str:
+        if self.decisions is not None:
+            prefix = "c_" if isinstance(declaration, syntax.Constant) else "f_"
+            self.decisions.function = prefix + declaration.name.text
+        if isinstance(declaration, syntax.Constant):
+            return self.constant(declaration)
+        return self.function(declaration)
 
     def _declare(self, name: syntax.Name, kind: SymbolKind, detail: str, value_type: PureType, *,
                  inferred: bool | None = None) -> int | None:
@@ -809,6 +807,13 @@ def gallina_module_name(name: str) -> str:
 def _translate(source: bytes, module: syntax.Module, facts: Facts | None = None, *,
                elaborator: _Elaborator | None = None, trace: Recorder | None = None) -> Translation:
     elaborator = _Elaborator(facts) if elaborator is None else elaborator
+    return _emit_module(source, module, elaborator.declaration, trace=trace)
+
+
+def _emit_module(source: bytes, module: syntax.Module,
+                 define: Callable[[syntax.Function | syntax.Constant], str], *,
+                 trace: Recorder | None = None) -> Translation:
+    """Bind each emission to the current bytes and charge every definition in order."""
     name = module.name.text
     emitted_module = gallina_module_name(name)
     # REUSE-IgnoreStart
@@ -823,17 +828,13 @@ def _translate(source: bytes, module: syntax.Module, facts: Facts | None = None,
         raise _error("limit", "pure translation exceeds its output byte budget", module.name.site)
     definitions: list[str] = []
     for declaration in module.declarations:
-        is_constant = isinstance(declaration, syntax.Constant)
-        if elaborator.decisions is not None:
-            elaborator.decisions.function = ("c_" if is_constant else "f_") + declaration.name.text
         if trace is None:
-            definition = (elaborator.constant(declaration) if isinstance(declaration, syntax.Constant)
-                          else elaborator.function(declaration))
+            definition = define(declaration)
         else:
-            with trace.declaration(declaration.name.text, "constant" if is_constant else "function",
+            kind = "constant" if isinstance(declaration, syntax.Constant) else "function"
+            with trace.declaration(declaration.name.text, kind,
                                    declaration.name.site.line, declaration.name.site.column):
-                definition = (elaborator.constant(declaration) if isinstance(declaration, syntax.Constant)
-                              else elaborator.function(declaration))
+                definition = define(declaration)
         # ASCII identifiers and omitted comments keep output ASCII. Budget separators and footer before another definition.
         output_bytes += len(definition) + (2 if definitions else 0)
         if output_bytes > MAX_OUTPUT_BYTES:
@@ -841,13 +842,6 @@ def _translate(source: bytes, module: syntax.Module, facts: Facts | None = None,
         definitions.append(definition)
     gallina = header + "\n\n".join(definitions) + footer
     return Translation(name, gallina)
-
-
-_LAST_ELABORATED: tuple[tuple[bytes, int, int, int, int], _Elaborator] | None = None
-
-
-def _budget_key(source: bytes) -> tuple[bytes, int, int, int, int]:
-    return (source, MAX_OUTPUT_BYTES, MAX_STATIC_WORK, MAX_STATIC_DEPTH, MAX_EXPRESSION_DEPTH)
 
 
 def parse_module(source: bytes, *, trace: Recorder | None = None) -> syntax.Module:
@@ -884,19 +878,15 @@ def check_source(source: bytes, *, lint: bool = False) -> CheckedSource:
 
 def translate(source: bytes, *, trace: Recorder | None = None) -> Translation:
     """Validate the complete bounded source through the Rocq-extracted checked parser."""
-    global _LAST_ELABORATED  # noqa: PLW0603
-    elaborator = _Elaborator()
     if trace is None:
-        translated = _translate(source, parse_module(source), elaborator=elaborator)
-    else:
-        with trace.span("compile"):
-            trace.counter("source_bytes", len(source))
-            with trace.span("parse"):
-                module = parse_module(source, trace=trace)
-            with trace.span("elaborate-and-emit"):
-                translated = _translate(source, module, elaborator=elaborator, trace=trace)
-            trace.counter("gallina_bytes", len(translated.gallina.encode("utf-8")))
-    _LAST_ELABORATED = (_budget_key(source), elaborator.copy())
+        return _translate(source, parse_module(source))
+    with trace.span("compile"):
+        trace.counter("source_bytes", len(source))
+        with trace.span("parse"):
+            module = parse_module(source, trace=trace)
+        with trace.span("elaborate-and-emit"):
+            translated = _translate(source, module, trace=trace)
+        trace.counter("gallina_bytes", len(translated.gallina.encode("utf-8")))
     return translated
 
 
@@ -904,14 +894,12 @@ def evaluate(source: bytes, expression: str, value_type: ValueType) -> StaticEva
     """Check the source and evaluate one closed constant with the bounded static evaluator.
     [Playground contract](../../docs/tooling/playground.md#browser-behavior)
     """
-    global _LAST_ELABORATED  # noqa: PLW0603
-    key = _budget_key(source)
-    if _LAST_ELABORATED is not None and _LAST_ELABORATED[0] == key:
-        elaborator = _LAST_ELABORATED[1].copy()
-    else:
-        elaborator = _Elaborator()
-        _translate(source, parse_module(source), elaborator=elaborator)
-        _LAST_ELABORATED = (key, elaborator.copy())
+    elaborator = _Elaborator()
+    _translate(source, parse_module(source), elaborator=elaborator)
+    return _evaluate_probe(elaborator, expression, value_type)
+
+
+def _evaluate_probe(elaborator: _Elaborator, expression: str, value_type: ValueType) -> StaticEvaluation:
     if value_type not in {"Nat", "bool"}:
         raise HoldFastError("type", 1, 1, "expression: expected Nat or bool result type")
     if len(expression.encode("utf-8")) > 4096:

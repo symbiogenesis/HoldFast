@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Independent refusal and recovery controls at the LSP producer/edit boundary."""
 
+import hashlib
 import json
 from contextlib import redirect_stderr
 from io import StringIO
@@ -66,17 +67,23 @@ def _clamped_reversed_edit_rollback() -> None:
                "valid full replacement and ordered clamped edit failed recovery")
 
 
+def _reply(diagnostic: object, source: bytes = _SOURCE) -> bytes:
+    return json.dumps({"diagnostic": diagnostic, "source_sha256": hashlib.sha256(source).hexdigest()}).encode()
+
+
 def _malformed_diagnostic_worker() -> None:
     valid = {"kind": "type", "line": 1, "column": 1, "message": "chosen diagnostic"}
-    variants = [b'{"kind":"type","line":1,"line":1,"column":1,"message":"duplicate"}',
-                b"null" + b" " * MAX_BODY_BYTES,
-                b'{"kind":"type","line":1,"column":1,"message":"\\ud800"}',
-                *[json.dumps({**valid, **changed}).encode() for changed in (
+    variants = [_reply(valid).replace(b'"line": 1', b'"line": 1, "line": 1'),
+                _reply(None) + b" " * MAX_BODY_BYTES,
+                _reply({**valid, "message": "\ud800"}),
+                _reply(valid, b"stale"), _reply(None, b"stale"), _reply([]),
+                b'{"diagnostic": null}', b"null", json.dumps(valid).encode(),
+                *[_reply({**valid, **changed}) for changed in (
                     {"line": 0}, {"line": 2}, {"column": 0}, {"column": len(_SOURCE) + 2},
                     {"line": True}, {"column": 1.0}, {"kind": ""}, {"kind": "unknown"},
                     {"kind": "x" * (MAX_BODY_BYTES - 100)})]]
     for raw in variants:
-        with patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=(0, raw)):
+        with patch("toolchain.compiler_worker._BATCH_WORKER.request", return_value=(0, raw)):
             result = diagnose(_SOURCE)
         if result is None:
             raise AssertionError("malformed worker output erased its failure diagnostic")
@@ -84,20 +91,20 @@ def _malformed_diagnostic_worker() -> None:
                and result.get("line") == result.get("column") == 1,
                f"malformed worker output escaped its boundary: {raw[:120]!r}")
         encode_message(result)
-    for raw, expected in ((b" \r\nnull\t", None), (json.dumps(valid).encode(), valid)):
-        with patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=(0, raw)):
+    for raw, expected in ((b" \r\n" + _reply(None) + b"\t", None), (_reply(valid), valid)):
+        with patch("toolchain.compiler_worker._BATCH_WORKER.request", return_value=(0, raw)):
             ensure(diagnose(_SOURCE) == expected, "valid diagnostic worker output was refused")
 
 
 def _worker_failure_keeps_overlay_synchronized() -> None:
-    invalid = (0, b'{"kind":"type","line":999,"column":1,"message":"bad site"}')
+    invalid = (0, _reply({"kind": "type", "line": 999, "column": 1, "message": "bad site"}))
     server = Server()
-    with patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=invalid):
+    with patch("toolchain.compiler_worker._BATCH_WORKER.request", return_value=invalid):
         _open(server, _SOURCE.decode())
     ensure(_URI not in server.desynchronized and server.documents[_URI].text == _SOURCE.decode(),
            "malformed producer coordinates desynchronized the valid client overlay")
     valid = {"kind": "type", "line": 1, "column": 26, "message": "chosen type error"}
-    with patch("toolchain.lsp_worker._BATCH_WORKER.request", return_value=(0, json.dumps(valid).encode())):
+    with patch("toolchain.compiler_worker._BATCH_WORKER.request", return_value=(0, _reply(valid))):
         replies = server.handle(_notice("textDocument/didSave", {"textDocument": {"uri": _URI}}))
     params = cast("dict[str, object]", replies[0]["params"])
     diagnostics = cast("list[dict[str, object]]", params["diagnostics"])
