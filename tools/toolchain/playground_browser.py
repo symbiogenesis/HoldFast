@@ -32,6 +32,8 @@ window.addEventListener('load', async () => {
   const withEditor = location.pathname === '/HoldFast/';
   try {
     await waitFor(() => $('connection-label').textContent === 'In-browser engine ready');
+    result.visibleBeforeScroll = ['pillars', 'tour', 'verification', 'specifications']
+      .every(id => $(id).checkVisibility({opacityProperty: true, visibilityProperty: true}));
     if (withEditor) {
       await waitFor(() => document.querySelector('#editor .monaco-editor') && $('source-fallback').hidden);
       result.styled = Array.from(document.styleSheets).some(sheet => sheet.href?.endsWith('/monaco/editor.css'));
@@ -117,7 +119,7 @@ def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
                         extra_args=("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",),
                     )
                     observed = trace_browser.read_observation(result.stdout)
-                    expected |= {"compiled": True, "evaluated": True, "sameOrigin": True}
+                    expected |= {"compiled": True, "evaluated": True, "sameOrigin": True, "visibleBeforeScroll": True}
                     if observed != expected:
                         raise ValueError(f"unexpected browser smoke observations on {route}: {observed}")
                     observations[route] = observed

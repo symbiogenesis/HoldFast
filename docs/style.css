@@ -1303,17 +1303,6 @@ kbd {
     border-top: 1px solid #20293b;
 }
 
-.reveal-ready .info-section {
-    opacity: 0;
-    transform: translateY(14px);
-    transition: opacity 0.45s var(--ease-out), transform 0.45s var(--ease-out);
-}
-
-.reveal-ready .info-section.is-visible {
-    opacity: 1;
-    transform: translateY(0);
-}
-
 .section-head {
     display: flex;
     align-items: flex-end;
@@ -1802,12 +1791,5 @@ kbd {
     }
     .shortcut-hint {
         display: none;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .reveal-ready .info-section {
-        opacity: 1 !important;
-        transform: none !important;
     }
 }
