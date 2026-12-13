@@ -34,6 +34,7 @@ from toolchain import (
     packet_protected,
     packet_source_core,
     parser,
+    rocq_cache,
 )
 from toolchain import compiler_diff as cd
 from toolchain import freehold_handoff as handoff
@@ -1284,9 +1285,14 @@ def _frontend_coverage_binding() -> None:
         for unit in proof_units:
             (proof_dir / unit).write_text(f"(* fixture for {unit} *)\n", encoding="utf-8")
         _pin_sources(root, "sha1", *sources, *(f"tools/rocq/{unit}" for unit in proof_units))
+        common_units = {
+            "HoldFastPrelude.v": hashing.sha256_bytes(rocq_cache.prelude_source()),
+            "FirstSlice.v": "3" * 64,
+        }
+        module_units = {**common_units, "PacketWithoutTheorems.v": "4" * 64, "PacketModuleErasure.v": "e" * 64}
         unit_sha256 = {
             **{unit: file_sha256(proof_dir / unit) for unit in proof_units},
-            "FirstSlice.v": "2" * 64,
+            **module_units,
             "PacketAuthoredBinding.v": "a" * 64,
         }
         example_sources = {path: file_sha256(root / path) for path in examples}
@@ -1437,7 +1443,7 @@ def _frontend_coverage_binding() -> None:
                 "runtime_projection_identical": True,
                 "normalized_c11_identical": True,
                 "erased_steps_identical": True,
-                "unit_sha256": {"PacketProofErasure.v": "d" * 64},
+                "unit_sha256": {**common_units, "PacketProofErasure.v": "d" * 64},
                 "theorems": ["equal_holdfast_d54_PrepareAndValidatePacket_post_dst"],
             },
             "negative_controls": [{"name": "checksum_payload_offset", "refused": True}],
@@ -1449,12 +1455,13 @@ def _frontend_coverage_binding() -> None:
                 **core_report,
                 "module_erasure": {
                     "erased_theorems": erased_theorems,
+                    "original_elaboration_sha256": "2" * 64,
                     "source_sha256": hashing.sha256_bytes(erased_source),
                     "theorems": ["retained_PrepareAndValidatePacket_post_dst"],
                     "contract_statements_sha256": "b" * 64,
                     "contract_equalities": ["contract_PrepareAndValidatePacket_ensures_0"],
                     "contract_witnesses": ["Original.holdfast_d54_PrepareAndValidatePacket_ensures_0"],
-                    "unit_sha256": {"PacketModuleErasure.v": "e" * 64},
+                    "unit_sha256": module_units,
                     "rocq_verified": replay_rocq,
                 },
                 "pure_inline_proof_neighbor": {
@@ -1573,6 +1580,13 @@ def _frontend_coverage_binding() -> None:
             erasure = cast("dict[str, object]", bound["module_erasure"])
             start, end = cast("list[int]", copy_contract["span"])
             for stale, refusal in (
+                ({**bound, "module_erasure": {**erasure, "original_elaboration_sha256": "0" * 64}},
+                 "erasure proof units differ from the packet elaboration"),
+                ({**bound, "module_erasure": {**erasure, "unit_sha256": {**module_units, "FirstSlice.v": "0" * 64}}},
+                 "erasure proof units differ from the packet elaboration"),
+                ({**bound, "module_erasure": {
+                    **erasure, "unit_sha256": {**module_units, "PacketWithoutTheorems.v": "0" * 64},
+                }}, "composition proof units differ"),
                 ({**bound, "module_erasure": {**erasure, "source_sha256": hashing.sha256_bytes(validator)}},
                  "module erasure differs from the pinned validator"),
                 ({**bound, "module_erasure": {**erasure, "erased_theorems": erased_theorems[1:]}},

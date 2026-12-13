@@ -773,8 +773,18 @@ def _check_packet_proof_subjects(root: Path, report: Mapping[str, object], sourc
     core = cast("Mapping[str, object]", report["core"])
     package = cast("Mapping[str, object]", core["source_package"])
     audit = cast("Mapping[str, object]", report["rocq"])
+    erasure = report.get("module_erasure")
+    neighbor = report.get("pure_inline_proof_neighbor")
+    units = erasure.get("unit_sha256") if isinstance(erasure, Mapping) else None
+    inline = neighbor.get("unit_sha256") if isinstance(neighbor, Mapping) else None
+    if (not isinstance(erasure, Mapping) or not isinstance(units, Mapping) or not isinstance(inline, Mapping)
+            or erasure.get("original_elaboration_sha256") != package.get("elaboration_sha256")
+            or set(units) != {"HoldFastPrelude.v", "FirstSlice.v", "PacketWithoutTheorems.v", "PacketModuleErasure.v"}
+            or units.get("HoldFastPrelude.v") != sha256_bytes(rocq_cache.prelude_source())
+            or any(units[name] != inline.get(name) for name in ("HoldFastPrelude.v", "FirstSlice.v"))):
+        raise ValueError("handoff Q25at erasure proof units differ from the packet elaboration")
     expected = {
-        "FirstSlice.v": package.get("elaboration_sha256"),
+        **units,
         "PacketAuthoredBinding.v": audit.get("binding_sha256"),
         **{Path(path).name: source_closure.get(path) for path in _PACKET_COMPOSITION_PROOFS},
     }
