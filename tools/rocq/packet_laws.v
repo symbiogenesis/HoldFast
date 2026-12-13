@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import Strings.Ascii Strings.String Lists.List Bool.Bool NArith.NArith Numbers.DecimalString.
-Require Import FirstSlice packet_authored_core packet_package_syntax packet_source_correspondence.
+Require Import FirstSlice packet_authored_core packet_package_syntax packet_source_correspondence packet_auxiliary.
 Import ListNotations HoldFast_HoldFast_FirstSlice PacketAuthoredCore.GuardSyntax.
 
 (* Reconstruct the exported obligations of the [packet theorems](../../examples/first_slice.hf).
@@ -9,12 +9,13 @@ Import ListNotations HoldFast_HoldFast_FirstSlice PacketAuthoredCore.GuardSyntax
    match and the proposition to check from the same typed expressions. The
    kernel must accept each elaborated witness at the reconstructed type.
    Check the named existential witness and both capacity assertions as well.
-   Check scenario validity, errors and success counts via the classifier.
-   The remaining view assertions and loop annotations are matched as syntax. *)
+   Compare each scenario's normalized post-state and view assertions to the
+   validator's actual destination and returned value. *)
 Module PacketLaws.
 
 Local Open Scope string_scope.
 Module P := PacketPackageSyntax.
+Module A := PacketAuxiliary.
 Local Abbreviation B := (holdfast_int 0).
 Local Abbreviation U := (holdfast_int 4).
 Local Abbreviation Span := (holdfast_Span B).
@@ -175,12 +176,34 @@ Definition fill_span (start count : term U) (value : term B) :=
 Definition fill_loop :=
   let bound := word "bound" in
   let after := fill_span (num 0) bound (byte "fillByte") in
-  direct "LawLoopFramePreservesDisjointSuffix" [Ref "s"; Size "bound"; Size "frameIdx"; Byte "fillByte"]
+  let exported := direct "LawLoopFramePreservesDisjointSuffix" [Ref "s"; Size "bound"; Size "frameIdx"; Byte "fillByte"]
     [holds (rw s); holds (le bound (len s)); holds (between bound frame (len s))]
     (holds (both (unchanged s after) (frame_byte s after frame)))
     ("foreach (let i in 0..bound) invariant i <= bound invariant " ++ text (rw s) ++
      " && " ++ text (stable s s) ++ " invariant " ++ text (frame_byte s s frame) ++
-     " decreases bound - i { s[i] = fillByte; }").
+     " decreases bound - i { s[i] = fillByte; }") in
+  (fst exported, snd exported /\ forall e,
+    run (rw s) e = true -> run (le bound (len s)) e = true ->
+    run (between bound frame (len s)) e = true ->
+    let steps := A.Loop.indices (run bound e) in
+    let final := A.write_range (bytes e "fillByte") (run s e) steps in
+    A.Loop.trace (run s e) (run bound e) (bytes e "fillByte") (size 0) (run s e) steps /\
+    A.invariant (run s e) final /\
+    (forall i, holdfast_Span_Read B final i = holdfast_Span_Read B (run after e) i) /\
+    holdfast_Span_Read B final (run frame e) = run (read s frame) e).
+
+Theorem fill_loop_witness : snd fill_loop.
+Proof.
+  split; [intro; exact holdfast_d24_LawLoopFramePreservesDisjointSuffix |].
+  intros e rights fits outside steps final.
+  destruct (A.Loop.loop_annotations (run s e) (words e "bound") (bytes e "fillByte")
+    (holdfast_and_left _ _ rights) (holdfast_and_right _ _ rights) fits) as [trace [meta same]].
+  split; [exact trace |]. split; [exact meta |]. split; [exact same |].
+  unfold final, steps. rewrite same.
+  pose proof (holdfast_d24_LawLoopFramePreservesDisjointSuffix
+    (run s e) (words e "bound") (run frame e) (bytes e "fillByte") rights fits outside) as post.
+  exact (holdfast_int_eq_true 0 _ _ (holdfast_and_right _ _ post)).
+Qed.
 
 Definition fill_command (start count : term U) (value : term B) :=
   ("s.Fill(" ++ text start ++ ", " ++ text count ++ ", " ++ text value ++ ");",
@@ -285,7 +308,7 @@ Proof.
   - intro. exact holdfast_d21_LawAllocZeroedRead.
   - intro. exact holdfast_d22_LawReadOverWriteSame.
   - intro. exact holdfast_d23_LawReadOverWriteOther.
-  - intro. exact holdfast_d24_LawLoopFramePreservesDisjointSuffix.
+  - exact fill_loop_witness.
   - intro. exact holdfast_d25_LawFillAndFrame.
   - intro. exact holdfast_d26_LawSymbolicFillFrame.
   - intro. exact holdfast_d27_LawSliceMetadataAndRead.
@@ -327,11 +350,122 @@ Proof.
   destruct (validate d p) as [[[] | [[] | [[] | []]]] | [count view]]; split; reflexivity.
 Qed.
 
-Definition packet name params pre verdict expected post :=
-  let exported := direct name ([Ref "dst"; Shared "pkt"] ++ params)%list pre (holds post)
-    ("let outcome = PrepareAndValidatePacket(ref dst, in pkt); assert " ++ verdict ++ ";") in
+Local Abbreviation destination := holdfast_d54_PrepareAndValidatePacket_post_dst.
+
+Definition copied_state d p count :=
+  let cleared := holdfast_Span_Fill B d (size 0) (size 8) (byte_value 0) in
+  let put prior n := holdfast_Span_Write B prior (size n) (value p n) in
+  copy (put (put (put (put cleared 0) 1) 2) 3) p count.
+
+Definition post_state d p outcome :=
+  match outcome with
+  | C.FramingShort => d
+  | C.Accepted n => copied_state d p n
+  | _ => holdfast_Span_Fill B d (size 0) (size 8) (byte_value 0)
+  end.
+
+Definition payload d n := holdfast_Span_ReadOnly B (holdfast_Span_Slice B d (size 4) n).
+
+Theorem scenario_execution d p :
+  destination d p = post_state d p (C.classify d p) /\
+  match C.classify d p with
+  | C.Accepted n => validate d p = inr (n, payload (destination d p) n)
+  | _ => True
+  end.
+Proof.
+  let cleared := constr:(post_state d p C.BadMagicOrFlags) in
+  let count := constr:(C.payload_length p) in
+  let copied := constr:(copied_state d p count) in
+  let framing := constr:(C.bad_framing d p) in
+  let header := constr:(C.bad_header p) in
+  let extent := constr:(C.bad_length d p) in
+  let check := constr:(C.bad_checksum p) in
+  let after := constr:(if framing then d else if header then cleared else
+                       if extent then cleared else if check then cleared else copied) in
+  let result := constr:(if framing then inl (holdfast_d1_ValidationError_FramingShort tt)
+                        else if header then inl (holdfast_d2_ValidationError_BadMagicOrFlags tt)
+                        else if extent then inl (holdfast_d3_ValidationError_LengthOutOfBounds tt)
+                        else if check then inl (holdfast_d4_ValidationError_ChecksumRejected tt)
+                        else inr (count, payload copied count)) in
+  change (after = post_state d p (C.classify d p) /\
+          match C.classify d p with
+          | C.Accepted n => result = inr (n, payload after n)
+          | _ => True
+          end);
+  unfold C.classify;
+  destruct framing; [repeat split |]; destruct header; [repeat split |];
+  destruct extent; [repeat split |]; destruct check; repeat split.
+Qed.
+
+Definition view := name_span "payloadView".
+Definition inspect_view e d n v assertion :=
+  run assertion (bindings (set (set (spans e) "dst" d) "payloadView" v)
+    (set (words e) "copied" n) (bytes e)) = true.
+
+Record scenario := expect {
+  claim : string;
+  verdict : C.packet_exit;
+  view_assertion : term bool
+}.
+
+Definition rejected exit :=
+  let reason := match exit with
+    | C.FramingShort => "FramingShort" | C.BadMagicOrFlags => "BadMagicOrFlags"
+    | C.LengthOutOfBounds => "LengthOutOfBounds" | C.ChecksumRejected => "ChecksumRejected"
+    | C.Accepted _ => ""
+    end in
+  expect (P.rejected reason) exit (literal "false" false).
+
+Definition accepted count (check_base : bool) (reads : list (nat * string)) :=
+  let n := num count in
+  let copied := equ (word "copied") n in
+  let start := if check_base then both copied (equ (base view) (add (base dst) (num 4))) else copied in
+  let rights := both (both (both start (equ (len view) n)) (rd view)) (neg (wr view)) in
+  let assertion := fold_left (fun a op => both a (eqb (read view (num (fst op))) (byte (snd op)))) reads rights in
+  expect ("SpecPacketValid(in old(dst), in pkt) && match (outcome) {" ++
+          " Ok(ValidatedPacket(copied, payloadView)) => " ++ text assertion ++ ", Err(_) => false }")
+    (C.Accepted (size count)) assertion.
+
+Definition scenario_holds e spec after :=
+  let d := run dst e in
+  let p := run pkt e in
+  observation d p (verdict spec) /\ destination d p = run after e /\
+  match validate d p with
+  | inl _ => True
+  | inr (n, v) => inspect_view e (destination d p) n v (view_assertion spec)
+  end.
+
+Lemma prove_scenario e spec after :
+  let d := run dst e in
+  let p := run pkt e in
+  holdfast_Span_CanRead B d = true -> holdfast_Span_CanWrite B d = true ->
+  holdfast_Span_CanRead B p = true ->
+  C.classify d p = verdict spec ->
+  post_state d p (verdict spec) = run after e ->
+  match verdict spec with
+  | C.Accepted n => inspect_view e (run after e) n (payload (run after e) n) (view_assertion spec)
+  | _ => True
+  end -> scenario_holds e spec after.
+Proof.
+  intros d p rd wr rp classified same checked.
+  pose proof (classify_observation d p _ rd wr rp classified) as observed.
+  destruct (scenario_execution d p) as [post result].
+  rewrite classified in post, result. rewrite same in post.
+  split; [exact observed |]. split; [exact post |].
+  change (match validate d p with
+          | inl _ => True
+          | inr (n, v) => inspect_view e (destination d p) n v (view_assertion spec)
+          end).
+  destruct observed as [seen _]. destruct (verdict spec);
+    try (destruct (validate d p) as [err|[n v]]; [exact I | discriminate seen]).
+  now rewrite result, post.
+Qed.
+
+Definition packet name params pre spec after (post : term Span -> term bool) :=
+  let exported := direct name ([Ref "dst"; Shared "pkt"] ++ params)%list pre (holds (post after))
+    ("let outcome = PrepareAndValidatePacket(ref dst, in pkt); assert " ++ claim spec ++ ";") in
   (fst exported, snd exported /\ forall e,
-     fold_right (fun x rest => run x e -> rest) (observation (run dst e) (run pkt e) expected) pre).
+     fold_right (fun x rest => run x e -> rest) (scenario_holds e spec after) pre).
 
 Definition incoming minimum := holds (both (rd pkt) (ge (len pkt) (num minimum))).
 Definition separate := holds (disjoint dst pkt).
@@ -345,17 +479,16 @@ Definition framed after post := both post (frame_byte dst after frame).
 Definition check_byte := read pkt (num 2).
 Definition seed := octet "0x5A" 90 eq_refl.
 Definition max_payload := octet "0x04" 4 eq_refl.
-Definition view_base := " && payloadView.Base == dst.Base + 4".
-Definition view_bytes := " && payloadView[0] == b0 && payloadView[1] == b1".
+Definition view_bytes := [(0, "b0"); (1, "b1")].
 
 Definition empty_packet :=
   let after := accepted_destination 0 zero seed in
   let header d p := both (both (both p (is_byte d 1 zero)) (is_byte d 2 seed)) (is_byte d 3 flags) in
-  let first := header after (both (unchanged dst after) (is_byte after 0 magic)) in
   packet "ValidateEmptyPacketOk" [Size "frameIdx"]
     [bounded; incoming 4; separate; holds (header pkt (is_byte pkt 0 magic)); suffix]
-    (P.accepted "0" view_base "") (C.Accepted (size 0))
-    (framed after (both (both first (is_byte after 4 zero)) (is_byte after 7 zero))).
+    (accepted 0 true []) after
+    (fun d => let first := header d (both (unchanged dst d) (is_byte d 0 magic)) in
+      framed d (both (both first (is_byte d 4 zero)) (is_byte d 7 zero))).
 
 Definition full_packet :=
   let raw := max_payload in
@@ -363,13 +496,12 @@ Definition full_packet :=
   let check := group (xor (group (xor seed raw)) (group sum)) in
   let after := accepted_destination 4 raw check in
   let last d x := both (both x (is_byte d 6 (byte "b2"))) (is_byte d 7 (byte "b3")) in
-  let first := both (both (stable dst after) (is_byte after 4 (byte "b0"))) (is_byte after 5 (byte "b1")) in
   packet "ValidateFullPacketOk" [Byte "b0"; Byte "b1"; Byte "b2"; Byte "b3"; Size "frameIdx"]
     [bounded; incoming 8; separate; header_len raw; holds (last pkt (two_bytes pkt));
      equal check_byte check; suffix]
-    (P.accepted "4" view_base (view_bytes ++ " && payloadView[2] == b2 && payloadView[3] == b3"))
-    (C.Accepted (size 4))
-    (framed after (last after first)).
+    (accepted 4 true (view_bytes ++ [(2, "b2"); (3, "b3")])) after
+    (fun d => let first := both (both (stable dst d) (is_byte d 4 (byte "b0"))) (is_byte d 5 (byte "b1")) in
+      framed d (last d first)).
 
 Definition partial_packet (accepts : bool) :=
   let raw := octet "0x02" 2 eq_refl in
@@ -380,31 +512,31 @@ Definition partial_packet (accepts : bool) :=
   let pre := [enough; incoming 6; separate; header_len raw; holds (two_bytes pkt); condition; suffix] in
   if accepts then
     let after := accepted_destination 2 raw check in
-    packet "ValidatePartialPacketScrubsStaleAndTrailingBytes" params pre (P.accepted "2" "" view_bytes)
-      (C.Accepted (size 2))
-      (framed after (both (both (two_bytes after) (is_byte after 6 zero)) (is_byte after 7 zero)))
+    packet "ValidatePartialPacketScrubsStaleAndTrailingBytes" params pre (accepted 2 false view_bytes) after
+      (fun d => framed d (both (both (two_bytes d) (is_byte d 6 zero)) (is_byte d 7 zero)))
   else
-    let meta := both (stable dst scrub) (wr scrub) in
-    let cleared n := is_byte scrub n zero in
-    packet "RejectChecksumScrubsDestinationAndRestores" params pre (P.rejected "ChecksumRejected") C.ChecksumRejected
-      (framed scrub (both (both (both (both meta (cleared 0)) (cleared 4)) (cleared 5)) (cleared 7))).
+    packet "RejectChecksumScrubsDestinationAndRestores" params pre (rejected C.ChecksumRejected) scrub
+      (fun d => let meta := both (stable dst d) (wr d) in
+        let cleared n := is_byte d n zero in
+        framed d (both (both (both (both meta (cleared 0)) (cleared 4)) (cleared 5)) (cleared 7))).
 
 Definition short_packet :=
   packet "RejectFramingShort" [Size "idx"]
     [holds (rw dst); holds (both (rd pkt) (lt (len pkt) (num 4))); holds (lt idx (len dst))]
-    (P.rejected "FramingShort") C.FramingShort (both (both (stable dst dst) (wr dst)) (frame_byte dst dst idx)).
+    (rejected C.FramingShort) dst (fun d => both (both (stable dst d) (wr d)) (frame_byte dst d idx)).
 
 Definition bad_magic :=
   let bad := binary " != " (holdfast_int_ne 0) (read pkt (num 0)) magic in
   packet "RejectBadMagic" [Size "frameIdx"] [enough; incoming 4; separate; holds bad; suffix]
-    (P.rejected "BadMagicOrFlags") C.BadMagicOrFlags (framed scrub (both (is_byte scrub 0 zero) (is_byte scrub 7 zero))).
+    (rejected C.BadMagicOrFlags) scrub (fun d => framed d (both (is_byte d 0 zero) (is_byte d 7 zero))).
 
 Definition bad_length :=
   let large_count := binary " > " (holdfast_int_gt 0) (read pkt (num 1)) max_payload in
   let bad := both (both (is_byte pkt 0 magic) (is_byte pkt 3 flags)) large_count in
-  let first := both (equ (len scrub) (old (len dst))) (is_byte scrub 0 zero) in
   packet "RejectLengthOutOfBounds" [Size "frameIdx"] [enough; incoming 4; separate; holds bad; suffix]
-    (P.rejected "LengthOutOfBounds") C.LengthOutOfBounds (framed scrub (both first (is_byte scrub 7 zero))).
+    (rejected C.LengthOutOfBounds) scrub (fun d =>
+      let first := both (equ (len d) (old (len dst))) (is_byte d 0 zero) in
+      framed d (both first (is_byte d 7 zero))).
 
 Definition packet_laws :=
   [empty_packet; full_packet; partial_packet true; short_packet; bad_magic; bad_length; partial_packet false].
@@ -473,7 +605,16 @@ Local Ltac open_scenario :=
     pose proof (holdfast_and_left _ _ h) as a; pose proof (holdfast_and_right _ _ h) as b; clear h
   | h : holdfast_int_eq 0 _ _ = true |- _ => apply holdfast_int_eq_true in h
   end;
-  apply classify_observation; [assumption | assumption | assumption |]; unfold C.classify.
+  apply prove_scenario; cbn [verdict accepted rejected run dst pkt name_span];
+    [assumption | assumption | assumption | unfold C.classify |
+     cbv beta iota zeta delta [post_state copied_state C.read_byte];
+     repeat match goal with h : holdfast_Span_Read _ _ _ = _ |- _ => rewrite h end;
+     reflexivity |
+     try exact I; unfold inspect_view;
+     cbv beta iota zeta delta [view_assertion accepted view_bytes List.app fold_left fst snd
+       run both binary eqb equ add base len rd wr neg attribute read name_span byte word view dst num literal];
+     repeat first [assumption | apply holdfast_and_intro];
+     first [reflexivity | apply holdfast_int_eq_of_eq; first [reflexivity | assumption]]].
 
 Local Ltac framed_packet :=
   open_scenario;
@@ -569,5 +710,21 @@ Proof.
   specialize (witness example_env example_span (size 0) (size 1) example_byte eq_refl).
   vm_compute in witness. discriminate.
 Qed.
+
+(* Keep the destination, count, verdict and permissions fixed and swap only
+   the two reads in the successful assertion. *)
+Theorem view_controls :
+  let d := holdfast_Span_AllocZeroed B (size 0) (size 9) in
+  let p := holdfast_d9_MakePacket8 (size 16) (byte_value 86) (byte_value 2) (byte_value 91)
+    (byte_value 1) (byte_value 1) (byte_value 2) (byte_value 0) (byte_value 0) in
+  let e := bindings (fun _ => d) (fun _ => size 8)
+    (set (fun _ => byte_value 2) "b0" (byte_value 1)) in
+  match validate d p with
+  | inl _ => False
+  | inr (n, v) =>
+      let passes ops := inspect_view e (destination d p) n v (view_assertion (accepted 2 false ops)) in
+      passes view_bytes /\ ~ passes [(1, "b0"); (0, "b1")]
+  end.
+Proof. vm_compute. split; [reflexivity | discriminate]. Qed.
 
 End PacketLaws.

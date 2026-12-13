@@ -417,6 +417,8 @@ def _qualify_packet_source_core_case() -> None:
         "PacketTyping.resolve_sound", "PacketTyping.typing_controls",
         "PacketContract.elaborated_guarantees", "PacketContract.execution_contract",
         "PacketAuxiliary.check_sound", "PacketAuxiliary.auxiliary_controls",
+        "PacketAuxiliary.Loop.loop_annotations", "PacketAuxiliary.Loop.loop_controls",
+        "PacketLaws.fill_loop_witness", "PacketLaws.scenario_execution", "PacketLaws.view_controls",
         "PacketLaws.span_witnesses", "PacketLaws.packet_witnesses", "PacketLaws.check_sound", "PacketLaws.law_controls",
         "PacketResources.arena_preservation", "PacketResources.resource_restoration", "PacketResources.resource_controls",
     ], "the reconstruction audit must include both proofs and controls")
@@ -1197,6 +1199,14 @@ def _packet_file_source_replay() -> None:
          "PacketAuxiliary.parse changed = Some PacketAuxiliary.changed_last_argument /\\ "
          "PacketAuxiliary.check changed = false"),
         (b"let roView = dst.Slice(0, 4)", b"4", b"3", "PacketAuxiliary.check changed = false"),
+        (b"decreases dst.Length - i", b"-", b"+", "PacketAuxiliary.check changed = false"),
+        (b"invariant i <= bound", b"<=", b"< ", "PacketLaws.check changed = false"),
+        (b"decreases bound - i", b"-", b"+", "PacketLaws.check changed = false"),
+        (b"payloadView[3] == b3", b"b3", b"b2", "PacketLaws.check changed = false"),
+        (b"copied == 0\n                    && payloadView.Base == dst.Base + 4",
+         b"+ 4", b"+ 3", "PacketLaws.check changed = false"),
+        (b"copied == 2\n                    && payloadView.Length == 2",
+         b"Length == 2", b"Length == 4", "PacketLaws.check changed = false"),
         (b"s[writeIdx] = val;", b"writeIdx", b"readIdx ", "PacketLaws.check changed = false"),
         (b"pkt[2] == ((0x5A ^ 0x02)", b"==", b"!=", "PacketLaws.check changed = false"),
     ):

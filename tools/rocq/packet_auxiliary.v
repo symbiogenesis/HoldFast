@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Strings.String Arith.PeanoNat Bool.Bool Lists.List.
+From Stdlib Require Import Strings.String Arith.PeanoNat Bool.Bool Lists.List ZArith.BinInt Lia.
 Require Import FirstSlice packet_authored_core packet_package_syntax packet_source_correspondence.
 Import ListNotations PacketAuthoredCore.GuardSyntax HoldFast_HoldFast_FirstSlice.
 
@@ -205,44 +205,177 @@ Definition prepare_slice (h : header) (dst : span) :=
     (stores h) (clear h dst) in
   (holdfast_Span_ReadOnly byte (holdfast_Span_Slice byte post (size (offset h)) (size (count h))), post).
 
-Definition iterate (h : header) (dst : span) (indices : list (holdfast_int 4)) :=
-  fold_left (fun s i => holdfast_Span_Write byte s i (literal (fill h))) indices dst.
+Definition write_range (val : byte) (dst : span) (indices : list (holdfast_int 4)) :=
+  fold_left (fun s i => holdfast_Span_Write byte s i val) indices dst.
 
 Definition invariant (before after : span) :=
   len after = len before /\
   holdfast_Span_Base byte after = holdfast_Span_Base byte before /\
   can_read after = can_read before /\ can_write after = can_write before.
 
-Definition loop_law (h : header) :=
-  forall dst indices,
-    let after := iterate h dst indices in
-    invariant dst after /\ invariant dst (clear h dst) /\
-    forall i, (In i indices <-> holdfast_in_extent i (size 0) (len dst) = true) ->
-      read after i = read (clear h dst) i.
-
-Lemma iterate_read h dst indices i :
-  read (iterate h dst indices) i =
-    if existsb (holdfast_int_eq 4 i) indices then literal (fill h) else read dst i.
+Lemma iterate_read val dst indices i :
+  read (write_range val dst indices) i =
+    if existsb (holdfast_int_eq 4 i) indices then val else read dst i.
 Proof.
-  unfold iterate. revert dst. induction indices as [|j tail IH]; intro dst; [reflexivity |].
+  unfold write_range. revert dst. induction indices as [|j tail IH]; intro dst; [reflexivity |].
   cbn [fold_left existsb]. rewrite IH.
   cbn [holdfast_Span_Read holdfast_Span_Write holdfast_Span_Store holdfast_store_lookup].
   destruct (holdfast_int_eq 4 i j), (existsb (holdfast_int_eq 4 i) tail); reflexivity.
 Qed.
 
-Lemma loop_law_sound h : loop_law h.
+(* Both [annotated loops](../../examples/first_slice.hf) start at zero.
+   Derive their index sequence from the bound and the checked increment.
+   Every step preserves every byte beyond the bound, including a caller's
+   frame index. The induction is symbolic even for the billion-byte case. *)
+Module Loop.
+Local Open Scope Z_scope.
+Module W := HoldFastWordReplay.
+Local Abbreviation rank := (W.unsigned 4).
+Local Abbreviation less := (holdfast_int_lt 4).
+Local Abbreviation le := (holdfast_int_le 4).
+Local Abbreviation remaining := (holdfast_int_sub 4).
+Definition advance i := holdfast_int_add 4 i (size 1).
+
+Lemma decrease bound i :
+  rank i <= rank bound -> rank (remaining bound i) = rank bound - rank i.
 Proof.
-  intros dst indices after. split.
-  { unfold after, iterate. clear after. revert dst.
-    induction indices as [|i tail IH]; intro dst; [repeat split |].
-    exact (IH (holdfast_Span_Write byte dst i (literal (fill h)))). }
-  split; [repeat split |].
-  intros i membership. unfold after. rewrite iterate_read.
-  assert (test : existsb (holdfast_int_eq 4 i) indices = holdfast_in_extent i (size 0) (len dst)).
+  intro bound_ok. pose proof (W.sum_cases 4 i (remaining bound i)) as cases.
+  cbv zeta in cases. rewrite holdfast_int_sub_add in cases.
+  pose proof (W.range 4 (remaining bound i)) as limit. rewrite W.full_capacity in limit.
+  lia.
+Qed.
+
+Lemma successor i bound :
+  rank i < rank bound ->
+  holdfast_int_chk_add 4 i (size 1) = holdfast_Result_Ok _ _ (advance i) /\
+  rank (advance i) = rank i + 1.
+Proof.
+  intro active. pose proof (W.range 4 bound).
+  assert (one : rank (size 1) = 1) by reflexivity.
+  split; [apply W.add_ok; [reflexivity | lia] |].
+  unfold advance. rewrite W.sum by lia. lia.
+Qed.
+
+Fixpoint visits i fuel :=
+  match fuel with O => [] | S n => i :: visits (advance i) n end.
+
+Definition indices bound := visits (size 0) (Z.to_nat (rank bound)).
+
+Definition annotations before bound i current :=
+  le i bound = true /\ invariant before current /\
+  can_read current = true /\ can_write current = true /\
+  (forall j, le bound j = true -> read current j = read before j) /\
+  holdfast_int_chk_sub 4 bound i = holdfast_Result_Ok _ _ (remaining bound i).
+
+Fixpoint trace before bound val i current steps : Prop :=
+  annotations before bound i current /\
+  match steps with
+  | [] => i = bound
+  | j :: rest =>
+      j = i /\ less i bound = true /\ less i (len current) = true /\
+      holdfast_int_chk_add 4 i (size 1) = holdfast_Result_Ok _ _ (advance i) /\
+      less (remaining bound (advance i)) (remaining bound i) = true /\
+      trace before bound val (advance i) (holdfast_Span_Write byte current j val) rest
+  end.
+
+Lemma walk before bound val fuel i current :
+  le bound (len before) = true ->
+  rank i + Z.of_nat fuel = rank bound ->
+  annotations before bound i current ->
+  trace before bound val i current (visits i fuel) /\
+  forall j, In j (visits i fuel) <-> rank i <= rank j < rank bound.
+Proof.
+  intros fits. revert i current.
+  induction fuel as [|fuel IH]; intros i current count inv.
+  - split.
+    + split; [exact inv |]. apply holdfast_int_le_antisym; apply W.le; [reflexivity | lia | reflexivity | lia].
+    + intro j. cbn [visits In]. lia.
+  - destruct (successor i bound ltac:(lia)) as [increment next].
+    pose proof inv as [_ [meta [rd [wr [frame _]]]]].
+    assert (active : less i bound = true) by (apply W.lt; [reflexivity | lia]).
+    assert (step : annotations before bound (advance i) (holdfast_Span_Write byte current i val)).
+    { split; [apply W.le; [reflexivity | lia] |].
+      split; [exact meta |]. split; [exact rd |]. split; [exact wr |]. split.
+      - intros j past. rewrite holdfast_Span_Read_write_other_ne; [now apply frame |].
+        unfold holdfast_int_ne. destruct (holdfast_int_eq 4 i j) eqn:eq; [|reflexivity].
+        apply holdfast_int_eq_true in eq. subst j.
+        exact (holdfast_int_lt_le_contra _ 4 _ _ active past).
+      - apply W.sub_ok; [reflexivity | lia]. }
+    destruct (IH (advance i) _ ltac:(lia) step) as [tail members].
+    split.
+    + split; [exact inv |].
+      split; [reflexivity |]. split; [exact active |]. split.
+      * rewrite (proj1 meta). exact (holdfast_int_lt_le_trans 4 _ _ _ active fits).
+      * split; [exact increment |]. split; [|exact tail].
+        apply W.lt; [reflexivity |]. rewrite !decrease by lia. lia.
+    + intro j. cbn [visits In]. rewrite members. split.
+      * intros [-> | in_tail]; lia.
+      * intro inside. destruct (Z.eq_dec (rank i) (rank j)) as [same | diff]; [left | right; lia].
+        apply holdfast_int_le_antisym; apply W.le; [reflexivity | lia | reflexivity | lia].
+Qed.
+
+Theorem loop_annotations dst bound val :
+  can_read dst = true -> can_write dst = true -> le bound (len dst) = true ->
+  trace dst bound val (size 0) dst (indices bound) /\
+  invariant dst (write_range val dst (indices bound)) /\
+  forall i, read (write_range val dst (indices bound)) i =
+            read (holdfast_Span_Fill byte dst (size 0) bound val) i.
+Proof.
+  intros rd wr fits. pose proof (W.range 4 bound).
+  assert (zero : rank (size 0) = 0) by reflexivity.
+  assert (initial : annotations dst bound (size 0) dst).
+  { split; [apply W.le; [reflexivity | lia] |]. split; [repeat split |].
+    split; [exact rd |]. split; [exact wr |]. split; [intros; reflexivity |].
+    apply W.sub_ok; [reflexivity | lia]. }
+  destruct (walk dst bound val (Z.to_nat (rank bound)) (size 0) dst fits ltac:(lia) initial) as [run visits_all].
+  split; [exact run |]. split.
+  { clear run visits_all initial rd wr fits. generalize (indices bound). intro steps.
+    revert dst. induction steps as [|i tail IH]; intro dst; [repeat split |].
+    exact (IH (holdfast_Span_Write byte dst i val)). }
+  intro i. rewrite iterate_read.
+  assert (membership : In i (indices bound) <-> holdfast_in_extent i (size 0) bound = true).
+  { unfold indices. rewrite visits_all.
+    change (rank (size 0) <= rank i < rank bound <-> (le (size 0) i && less i bound)%bool = true).
+    now rewrite andb_true_iff, (W.le 4 _ _ eq_refl), (W.lt 4 _ _ eq_refl). }
+  assert (test : existsb (holdfast_int_eq 4 i) (indices bound) = holdfast_in_extent i (size 0) bound).
   { apply Bool.eq_true_iff_eq. rewrite existsb_exists, <- membership. split.
     - intros [j [present eq]]. now rewrite (holdfast_int_eq_true 4 i j eq).
     - intro present. exists i. split; [exact present | apply holdfast_int_eq_refl]. }
   rewrite test. reflexivity.
+Qed.
+
+Theorem loop_controls :
+  let d := holdfast_Span_AllocZeroed byte (size 0) (size 3) in
+  let check := trace d (size 2) (literal 1) (size 0) d in
+  check [size 0; size 1] /\
+  ~ check [size 0; size 0] /\
+  ~ check [size 0] /\
+  ~ check [size 0; size 1; size 2] /\
+  ~ annotations d (size 2) (size 1) (holdfast_Span_Write byte d (size 2) (literal 1)).
+Proof.
+  intros d check. unfold check. split.
+  - exact (proj1 (loop_annotations d (size 2) (literal 1) eq_refl eq_refl eq_refl)).
+  - repeat split.
+    1-3: intros [_ [_ [_ [_ [_ [_ [_ bad]]]]]]].
+    + destruct bad as [duplicate _]. vm_compute in duplicate. discriminate duplicate.
+    + vm_compute in bad. discriminate bad.
+    + destruct bad as [_ [_ [_ [_ [_ [_ [_ [overrun _]]]]]]]].
+      vm_compute in overrun. discriminate overrun.
+    + intros [_ [_ [_ [_ [frame _]]]]]. specialize (frame (size 2) eq_refl).
+      vm_compute in frame. discriminate frame.
+Qed.
+End Loop.
+
+Definition loop_law (h : header) :=
+  forall dst, can_read dst = true -> can_write dst = true ->
+    let steps := Loop.indices (len dst) in
+    let after := write_range (literal (fill h)) dst steps in
+    Loop.trace dst (len dst) (literal (fill h)) (size 0) dst steps /\
+    invariant dst after /\ forall i, read after i = read (clear h dst) i.
+
+Lemma loop_law_sound h : loop_law h.
+Proof.
+  intros dst rd wr. apply Loop.loop_annotations; [exact rd | exact wr | apply holdfast_int_le_refl].
 Qed.
 
 Definition same_exports (p : program) :=
