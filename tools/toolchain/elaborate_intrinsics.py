@@ -1216,8 +1216,16 @@ class _IntrinsicsMixin:
                 if cmp is None or cmp[1] != spec or cmp[0] not in {"lt", "gt"}:
                     continue
                 lower, upper = (cmp[2], cmp[3]) if cmp[0] == "lt" else (cmp[3], cmp[2])
-                if lower in operands and upper.kind == "var":
+                if lower not in operands:
+                    continue
+                if upper.kind == "var":
                     replay_vars[cast("int", upper.value)] = spec
+                elif upper not in abstracted and self.spine(upper)[0] == _constant("Span_Length"):
+                    # Retain the guard even when its bound is a projection.
+                    # Reuse the same symbol at every occurrence of that length.
+                    fresh_id = fresh_base + len(abstracted)
+                    abstracted[upper] = _term("var", value=fresh_id)
+                    replay_vars[fresh_id] = spec
 
         binders = []
         arguments = []

@@ -3913,8 +3913,10 @@ class _StatementsMixin:
                     sym_env[mname] = _Binding(self.fresh(m_ty), m_ty)
             sym_cond = self.check(cond_node, _BOOL, sym_env)
             saved_facts_len = len(self.active_facts)
-            self.active_facts.append(sym_cond)
+            # The loop may exit before reaching the body. Its guard is
+            # unavailable when checking formation of the head invariants.
             assumed = self._assume_loop_invariants(contracts, sym_env)
+            self.active_facts.append(sym_cond)
             self.active_facts.extend(assumed)
             try:
                 before_sym_m = self._eval_loop_decreases(contracts, sym_env)

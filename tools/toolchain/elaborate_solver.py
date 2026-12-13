@@ -948,6 +948,14 @@ class _SolverMixin:
             if f_spec is None or not f_spec.signed:
                 edges[zero_subj].append((ufl, False))
                 edges[zero_subj].append((ufr, False))
+            # A strict bound at the next index also gives an inclusive
+            # bound at the current index. Keep the original edge as well.
+            if f_spec == _INT_SPECS["usize"] and f_op in {"lt", "gt"}:
+                index, limit = (ufl, f_r) if f_op == "lt" else (ufr, f_l)
+                head, operands = self.spine(self.whnf(limit))
+                if (head == _constant("int_add_usize") and len(operands) == 2
+                        and self.whnf(operands[1]) == _int_term(f_spec, 1)):
+                    edges[index].append((self._unwrap_numeric_subject(operands[0]), False))
             if f_op == "lt":
                 edges[ufl].append((ufr, True))
             elif f_op == "le":

@@ -1645,6 +1645,8 @@ class _DeclarationsMixin:
         self.fix_names.update(mod.fix_names)
         existing_out = set(self.output)
         if self.proof_unit is None:
+            if mod.uses_word_span:
+                self.uses_word_span = True
             if mod.uses_extent_bound or mod.word_proofs:
                 self.uses_extent_bound = True
             for line in mod.output:
