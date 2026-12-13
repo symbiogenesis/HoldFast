@@ -55,5 +55,38 @@ public definition bool Added() => true;
         ensure(code == 1 and not out and "same module" in err, "accepted unrelated modules as revisions")
 
 
+def _structural_risks() -> None:
+    original = b"""module Review;
+public Nat Check(Nat x)
+    ensures result > 0 && (result >= x && result <= x + 1)
+    ensures result != 3
+    ~> none, !calls(Emit), !calls(Log) => x;
+"""
+    revised = b"""module Review;
+public Nat Check(Nat x)
+    requires x > 0
+    ensures result >= x && result > 0
+    ~> none, !calls(Log) => x;
+"""
+    with tempfile.TemporaryDirectory() as temp:
+        old, new = Path(temp) / "old.hf", Path(temp) / "new.hf"
+        old.write_bytes(original)
+        new.write_bytes(revised)
+        code, out, err = _invoke(["diff-contract", str(old), str(new)])
+        ensure(code == 0 and not err, err)
+        summary = json.loads(out)["review_summary"]
+        risks = {"requires-added", "ensures-removed", "ensures-conjunct-removed", "prohibition-removed"}
+        ensure(risks <= set(summary["risk_flags"]), f"missed structural losses: {summary}")
+        ensure(summary["compatibility_verdict"] == "unverified-syntax-diff", "syntax granted compatibility")
+        new.write_bytes(original.replace(b"result >= x && result <= x + 1", b"result <= x + 1 && result >= x")
+                        .replace(b"!calls(Emit), !calls(Log)", b"!calls(Log), !calls(Emit)"))
+        code, out, err = _invoke(["diff-contract", str(old), str(new)])
+        ensure(code == 0 and not err and not risks.intersection(json.loads(out)["review_summary"]["risk_flags"]),
+               f"reordering reported as loss: {err or out}")
+
+
 def cases() -> list[Case]:
-    return [Case("diff authored public contracts and authority without granting compatibility", _public_changes, lane="toolchain")]
+    return [
+        Case("diff authored public contracts and authority without granting compatibility", _public_changes, lane="toolchain"),
+        Case("detect structural contract losses among surviving clauses", _structural_risks, lane="toolchain"),
+    ]
