@@ -138,7 +138,7 @@ PACKET_PACKAGE_THEOREMS: Final = (
     "binding_retained_resolution", "binding_retained_contract",
     "binding_auxiliary_erasure", "binding_packet_laws", "binding_resource_restoration",
     "binding_typed_file_erasure", "binding_erased_execution", "binding_erased_header",
-    "binding_erased_scenarios", "binding_reconstructed_packet",
+    "binding_erased_scenarios", "binding_erased_resources", "binding_reconstructed_packet",
 )
 PACKET_RECONSTRUCTION_THEOREMS: Final = (
     "PacketTyping.resolve_sound", "PacketTyping.typing_controls",
@@ -150,6 +150,7 @@ PACKET_RECONSTRUCTION_THEOREMS: Final = (
     "PacketLaws.fill_loop_witness", "PacketLaws.scenario_execution", "PacketLaws.view_controls",
     "PacketLaws.span_witnesses", "PacketLaws.packet_witnesses", "PacketLaws.check_sound", "PacketLaws.law_controls",
     "PacketResources.arena_preservation", "PacketResources.resource_restoration", "PacketResources.resource_controls",
+    "PacketResources.span_classifier", "PacketResources.span_resources", "PacketResources.span_controls",
 )
 PACKET_OUTCOME_THEOREMS: Final = (
     "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",
@@ -2165,6 +2166,14 @@ Proof.
   exact binding_packet_laws.
 Qed.
 
+Theorem binding_erased_resources :
+  PacketResources.execution_resources extracted_model erased_run.
+Proof.
+  apply PacketResources.span_resources; [exact binding_erasure_canonical |].
+  intros dst pkt. rewrite <- binding_erased_execution, E.erase_steps_run.
+  exact (binding_elaborated_execution dst pkt).
+Qed.
+
 Theorem binding_reconstructed_packet :
   L.reconstructed_for packet_declarations erased_code /\\
   erased_header /\\
@@ -2176,7 +2185,8 @@ Theorem binding_reconstructed_packet :
        erased_run dst pkt) /\\
     PacketContract.satisfies entry_contract erased_run /\\
     (forall inp, eval_steps inp init_exec_state steps = eval_authored_core extracted_model inp) /\\
-    PacketResources.restores extracted_model.
+    PacketResources.restores extracted_model /\\
+    PacketResources.execution_resources extracted_model erased_run.
 Proof.
   split; [exact binding_erased_scenarios |].
   split; [exact binding_erased_header |].
@@ -2191,7 +2201,8 @@ Proof.
     + exact (proj2 (proj2 binding_parses_packet_contracts)).
     + intros dst pkt. rewrite <- binding_erased_execution, E.erase_steps_run.
       exact (binding_elaborated_execution dst pkt).
-  - split; [apply authored_core_proof_erasure_preserves_semantics | exact binding_resource_restoration].
+  - split; [apply authored_core_proof_erasure_preserves_semantics |].
+    exact (conj binding_resource_restoration binding_erased_resources).
 Qed.
 
 Theorem binding_elaborated_classifier dst pkt :
