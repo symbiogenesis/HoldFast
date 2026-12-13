@@ -1466,4 +1466,73 @@ Qed.
 
 End GuardSyntax.
 
+Module PacketWords.
+
+Local Open Scope string_scope.
+Local Open Scope nat_scope.
+
+(* The two length additions have identical operands. Distinguish their
+   occurrences in both the [validator](../../examples/first_slice.hf) and
+   the [lowering](../toolchain/first_slice.py) by ordered, disjoint spans. *)
+Record locations := locate {
+  lhs_start : nat; lhs_end : nat;
+  rhs_start : nat; rhs_end : nat;
+  c_start : nat; c_end : nat
+}.
+
+Definition fragment (source : list nat) (start stop : nat) :=
+  map ascii_of_nat (firstn (stop - start) (skipn start source)).
+
+Definition matches (source lowered : list nat) (index : nat) (operand : string)
+    (site : AuthoredGuardSite) (pos : locations) : bool :=
+  (site_index site =? index) && (lowered_c_tag site =? S index) &&
+  (source_start site =? lhs_start pos) && (source_end site =? rhs_end pos) &&
+  (lhs_end pos <? rhs_start pos) && (rhs_end pos <=? List.length source) &&
+  String.eqb (string_of_list_ascii (fragment source (lhs_start pos) (lhs_end pos))) "4" &&
+  (match GuardSyntax.tokens (fragment source (lhs_end pos) (rhs_start pos)) [] with
+   | ["+"] => true | _ => false end) &&
+  String.eqb (string_of_list_ascii (fragment source (rhs_start pos) (rhs_end pos))) operand &&
+  (c_end pos <=? List.length lowered) &&
+  String.eqb (string_of_list_ascii (fragment lowered (c_start pos) (c_end pos)))
+    ("(4UL + " ++ operand ++ ")")%string.
+
+Definition check (source lowered : list nat) (sites : list AuthoredGuardSite)
+    (positions : list locations) (loop_start loop_stop guard_start guard_stop : nat) :=
+  match sites, positions with
+  | [loop; packet; destination], [i; pkt; dst] =>
+      (loop_start <=? source_start loop) && (source_end loop <=? loop_stop) &&
+      (loop_stop <=? guard_start) && (guard_start <=? source_start packet) &&
+      (source_end packet <=? source_start destination) && (source_end destination <=? guard_stop) &&
+      (c_end i <=? c_start pkt) && (c_end pkt <=? c_start dst) &&
+      matches source lowered 0 "i" loop i &&
+      matches source lowered 1 "payloadLen" packet pkt &&
+      matches source lowered 2 "payloadLen" destination dst
+  | _, _ => false
+  end.
+
+Definition fits (offset count : nat) := (N.of_nat offset + N.of_nat count < 2 ^ 64)%N.
+
+(* Both length additions can run before the full length test succeeds.
+   The first disjunct alone must suffice, even on a length refusal. *)
+Theorem guard_nonoverflow inp :
+  ((length_payload_limit canonical_length <? pi_raw_len inp) = false ->
+    fits (length_packet_offset canonical_length) (pi_raw_len inp) /\
+    fits (length_destination_offset canonical_length) (pi_raw_len inp)) /\
+  (forall i, evaluate_length canonical_length inp = true ->
+    (i <? pi_raw_len inp) = true ->
+    fits (checksum_payload_offset canonical_checksum) i /\
+    checksum_payload_offset canonical_checksum + i < pi_pkt_len inp).
+Proof.
+  assert (safe : forall n, n <= 4 -> fits 4 n).
+  { intros n bound. apply Layout.packet_usize_add_no_overflow. lia. }
+  split.
+  - intro allowed. apply Nat.ltb_ge in allowed. split; apply safe; exact allowed.
+  - intros i allowed selected. apply Nat.ltb_lt in selected.
+    apply authored_length_guards_payload_extents in allowed as [limit [packet _]].
+    cbn [canonical_length length_payload_limit length_packet_offset] in limit, packet.
+    cbn [canonical_checksum checksum_payload_offset]. split; [apply safe |]; lia.
+Qed.
+
+End PacketWords.
+
 End PacketAuthoredCore.
