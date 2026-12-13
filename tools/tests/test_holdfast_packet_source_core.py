@@ -412,7 +412,7 @@ def _qualify_packet_source_core_case() -> None:
         "binding_retained_resolution", "binding_retained_contract",
         "binding_auxiliary_erasure", "binding_packet_laws", "binding_resource_restoration",
         "binding_typed_file_erasure", "binding_erased_execution", "binding_erased_header",
-        "binding_erased_scenarios", "binding_reconstructed_packet",
+        "binding_erased_scenarios", "binding_erased_resources", "binding_reconstructed_packet",
     ], "packet file audit must connect the exact source, classifier, caller and changed-specification control")
     ensure(rocq["reconstruction_theorems"] == [
         "PacketTyping.resolve_sound", "PacketTyping.typing_controls",
@@ -424,6 +424,7 @@ def _qualify_packet_source_core_case() -> None:
         "PacketLaws.fill_loop_witness", "PacketLaws.scenario_execution", "PacketLaws.view_controls",
         "PacketLaws.span_witnesses", "PacketLaws.packet_witnesses", "PacketLaws.check_sound", "PacketLaws.law_controls",
         "PacketResources.arena_preservation", "PacketResources.resource_restoration", "PacketResources.resource_controls",
+        "PacketResources.span_classifier", "PacketResources.span_resources", "PacketResources.span_controls",
     ], "the reconstruction audit must include both proofs and controls")
     ensure(rocq["outcome_theorems"] == [
         "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",

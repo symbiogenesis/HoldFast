@@ -754,6 +754,19 @@ The installed linkage must restrict untrusted callers to the checked entry
 and keep the raw entry unreachable to them.
 [Packet span layout](../../tools/rocq/packet_span_layout.v)
 
+The [arena proof](../../tools/rocq/packet_resources.v) relates the
+elaborated spans to one backing store. It assumes matching entry extents,
+permissions and initialized bytes, a 36-bit address bound and a byte-store
+law that preserves other addresses and write access. Under those premises,
+the validator after theorem erasure and the arena model agree on all five
+outcomes. Rocq checks the address and value of every destination and packet
+byte after the call. On success, the read-only view starts four bytes into
+the destination and covers exactly the copied payload. A live view blocks
+owner writes even when empty. Closing it invalidates further reads through
+that loan and restores owner writes. Refusals permit immediate reuse.
+The admitted machine must still supply the backing store and entry premises.
+[Source replay](../../tools/README.md#freehold-packet-pilot-replay)
+
 The [guard-to-layout bridge](../../tools/rocq/packet_entry_bridge.v) derives
 the protected entry predicate and metadata and backing access laws from
 acceptance by the abstract entry guard, given decoded capability fields,
