@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Report open goals from a diagnostic-only mathematical elaboration."""
 
+from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain.ast import HoldFastError, Site
-from toolchain.elaborate_types import _SORT, Node, _Binding, _Meta, _Term
+from toolchain.elaborate_types import _SORT, Node, _Binding, _IntSpec, _Meta, _Term
 
 if TYPE_CHECKING:
     from toolchain.elaborate import _Elaborator
@@ -18,6 +19,42 @@ MAX_ASSERTION_COMPARISON_BYTES = 16_384
 _UNREACHED = "Checking did not reach this site"
 _EMPTY = "Empty local context"
 _CONTEXT_LIMIT = "Local context exceeds the diagnostic budget"
+
+
+type ClauseRole = Literal["precondition", "postcondition", "loop-invariant-entry",
+                          "loop-invariant-maintenance", "decreases-termination", "representability", "assertion"]
+
+
+@dataclass(frozen=True)
+class FailedClause:
+    error: HoldFastError
+    checker: _Elaborator
+    role: ClauseRole
+    span: tuple[int, int]
+    goal: _Term
+    hypotheses: tuple[_Term, ...]
+    environment: dict[str, _Binding]
+    arithmetic: tuple[str, _IntSpec, _Term] | None
+    operation: tuple[int, int] | None
+
+
+# A speculative proof can fail and be retried. Only consume the observation if
+# the identical exception reaches the outer diagnostic boundary.
+clause_observer: ContextVar[list[FailedClause] | None] = ContextVar("clause_observer", default=None)
+
+
+def observe_clause(checker: _Elaborator, error: HoldFastError, role: ClauseRole, node: Node,
+                   goal: _Term, environment: dict[str, _Binding], *, extra: tuple[_Term, ...] = (),
+                   arithmetic: tuple[str, _IntSpec, _Term] | None = None, operation: Node | None = None) -> None:
+    observer = clause_observer.get()
+    if observer is not None and error.kind in {"type", "limit"}:
+        start, end = cast("list[int]", node["span"])
+        operation_span = None
+        if operation is not None:
+            first, last = cast("list[int]", operation["span"])
+            operation_span = first, last
+        observer[:] = [FailedClause(error, checker, role, (start, end), goal,
+                                    (*checker.active_facts, *extra), environment.copy(), arithmetic, operation_span)]
 
 
 @dataclass(frozen=True)
@@ -244,6 +281,9 @@ class HoleInspection:
             except HoldFastError:
                 # Normalization has the same bound as elaboration. An open goal survives exhaustion.
                 pass
+        if failure.source_span is not None and clause_observer.get() is not None:
+            observe_clause(self.elaborator, error, "assertion", {"span": list(failure.source_span)},
+                           expected, environment, extra=tuple(f.type for f in facts))
         return error
 
     def _resolved_types(self) -> None:

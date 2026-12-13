@@ -282,6 +282,7 @@ class _Elaborator(
         self.active_interface_ensures: dict[tuple[str, tuple[_Term, ...]], dict[str, tuple[tuple[int, ...], tuple[_Term, ...]]]] = {}
         self.callable_where_constraints: dict[str, tuple[tuple[int, ...], tuple[tuple[str, tuple[_Term, ...]], ...]]] = {}
         self.var_preconditions: dict[int, list[tuple[tuple[int, ...], _Term]]] = {}
+        self.precondition_sites: dict[str | int, list[Node]] = {}
         self.fn_contracts: dict[int, _FnContract] = {}
         self.expected_call_type: _Term | None = None
         self.module_name: str = ""
@@ -2568,20 +2569,22 @@ class _Elaborator(
             self._check_record_invariants(rinfo, callee_gen_args, term, environment, call_site)
         if callee_head.kind == "const" and callee_head.value in self.callable_preconditions:
             full_args = callee_gen_args + val_args
-            for param_ids, req_term in self.callable_preconditions[callee_head.value]:
+            for index, (param_ids, req_term) in enumerate(self.callable_preconditions[callee_head.value]):
                 if len(full_args) >= len(param_ids):
                     inst_req = req_term
                     for pid, arg_val in zip(param_ids, full_args, strict=False):
                         inst_req = self.substitute(inst_req, pid, arg_val)
-                    self._check_precondition_term(inst_req, environment, call_site)
+                    sites = self.precondition_sites.get(callee_head.value)
+                    self._check_precondition_term(inst_req, environment, call_site, sites[index] if sites is not None else None)
         if callee_head.kind == "var" and cast("int", callee_head.value) in self.var_preconditions:
             full_args_v = callee_gen_args + val_args
-            for param_ids, req_term in self.var_preconditions[cast("int", callee_head.value)]:
+            for index, (param_ids, req_term) in enumerate(self.var_preconditions[cast("int", callee_head.value)]):
                 if len(full_args_v) >= len(param_ids):
                     inst_req = req_term
                     for pid, arg_val in zip(param_ids, full_args_v, strict=False):
                         inst_req = self.substitute(inst_req, pid, arg_val)
-                    self._check_precondition_term(inst_req, environment, call_site)
+                    sites = self.precondition_sites.get(callee_head.value)
+                    self._check_precondition_term(inst_req, environment, call_site, sites[index] if sites is not None else None)
         if (
             callee_head.kind == "const"
             and isinstance(callee_head.value, str)

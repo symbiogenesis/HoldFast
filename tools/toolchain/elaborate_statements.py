@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Literal, cast
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_flow_lints import branch as lint_branch
 from toolchain.elaborate_flow_lints import observe, range_loop, stable_loop_fact, while_entry
+from toolchain.elaborate_holes import clause_observer, observe_clause
 from toolchain.elaborate_protocol import _ASSIGN_OPERATORS
 from toolchain.elaborate_resource_lints import _walk, lint_extra_lifts
 from toolchain.elaborate_types import (
@@ -2448,16 +2449,21 @@ class _StatementsMixin:
             c_val_node = self.node(contract["value"])
             c_val = self._loop_clause(c_val_node, env, proved_bools)
             c_label = f" '{self.name(contract['name'])}'" if contract.get("name") is not None else ""
-            if self.whnf(c_val.type) == _BOOL:
-                if not self._prove_bool_precondition(c_val.term, env):
-                    raise self.fail(
-                        "type",
-                        f"loop invariant{c_label} could not be established on loop {phase}",
-                        contract,
-                    )
-                proved_bools.append(c_val.term)
-            else:
-                self._prove_proposition(c_val.term, env, (), contract)
+            try:
+                if self.whnf(c_val.type) == _BOOL:
+                    if not self._prove_bool_precondition(c_val.term, env):
+                        raise self.fail(
+                            "type",
+                            f"loop invariant{c_label} could not be established on loop {phase}",
+                            contract,
+                        )
+                    proved_bools.append(c_val.term)
+                else:
+                    self._prove_proposition(c_val.term, env, (), contract)
+            except HoldFastError as error:
+                observe_clause(self, error, "loop-invariant-entry" if phase == "entry" else "loop-invariant-maintenance",
+                               contract, c_val.term, env, extra=tuple(proved_bools))
+                raise
         if phase == "entry":
             self._lint_identical_loop_invariants(contracts)
         return proved_bools
@@ -2515,11 +2521,13 @@ class _StatementsMixin:
             if m_spec is not None and m_spec.signed:
                 nonneg = _apps(_constant(f"int_ge_{m_spec.name}"), m_b.term, _int_term(m_spec, 0))
                 if not self._prove_bool_precondition(nonneg, env):
-                    raise self.fail(
+                    error = self.fail(
                         "type",
                         "signed loop 'decreases' termination measure could not be proved non-negative",
                         contract,
                     )
+                    observe_clause(self, error, "decreases-termination", contract, nonneg, env)
+                    raise error
             measures.append((contract, m_b.term, m_spec))
         return measures
 
@@ -2550,11 +2558,24 @@ class _StatementsMixin:
             lt_op = f"int_lt_{bj_spec.name}" if bj_spec is not None else "<"
             if self._prove_bool_precondition(_apps(_constant(lt_op), aj_term, bj_term), after_env):
                 return
-        raise self.fail(
+        error = self.fail(
             "type",
             f"loop 'decreases' termination measure could not be proved to strictly decrease on {phase}",
             before_measures[0][0],
         )
+        if clause_observer.get() is not None:
+            goal = None
+            for (_, before, spec), (_, after, _) in reversed(list(zip(before_measures, after_measures, strict=True))):
+                less = _apps(_constant(f"int_lt_{spec.name}" if spec else "<"), after, before)
+                if goal is None:
+                    goal = less
+                else:
+                    same = _apps(_constant(f"int_eq_{spec.name}" if spec else "eq_nat"), after, before)
+                    goal = _apps(_constant("||"), less, _apps(_constant("&&"), same, goal))
+            if goal is not None:
+                observe_clause(self, error, "decreases-termination", before_measures[0][0], goal, after_env,
+                               extra=tuple(established))
+        raise error
 
     def _elaborate_non_returning_block(
         self: _Elaborator,

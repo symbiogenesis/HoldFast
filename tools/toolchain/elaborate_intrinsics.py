@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Literal, cast
 from toolchain import loans
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_flow_lints import checked_operation, report, short_circuit
+from toolchain.elaborate_holes import observe_clause
 from toolchain.elaborate_solver import _NEGATE_INT_FLIP, _NEGATE_NAT_FLIP
 from toolchain.elaborate_types import (
     _BOOL,
@@ -1767,7 +1768,12 @@ class _IntrinsicsMixin:
                     _apps(_constant(f"int_{bit_map[operator]}_{spec.name}"), left.term, right.term), spec.const
                 )
             if operator in {"+", "-", "*", "/", "%"}:
-                self._check_int_arith_precondition(operator, spec, left.term, right.term, environment, node)
+                try:
+                    self._check_int_arith_precondition(operator, spec, left.term, right.term, environment, node)
+                except HoldFastError as error:
+                    observe_clause(self, error, "representability", node, left.term, environment,
+                                   arithmetic=(operator, spec, right.term))
+                    raise
                 arith_map = {"+": "add", "-": "sub", "*": "mul", "/": "div", "%": "rem"}
                 return self._certify_word_operation(arith_map[operator], spec, (left.term, right.term), environment, node)
             raise self.fail("type", f"operator '{operator}' is not defined on integer type '{spec.name}'", node)
@@ -1787,19 +1793,23 @@ class _IntrinsicsMixin:
         if operator == "-":
             condition = _apps(_constant("<="), right.term, left.term)
             if not self._prove_bool_precondition(condition, environment):
-                raise self.fail(
+                error = self.fail(
                     "type",
                     "Nat subtraction requires proof that the left operand is at least the right operand. "
                     "Use Nat.SaturatingSub to clamp at zero",
                     cast("Node", node["operator"]),
                 )
+                observe_clause(self, error, "representability", node, condition, environment)
+                raise error
         elif operator in {"/", "%"}:
             condition = _apps(_constant("ne_nat"), right.term, _term("nat", value=0))
             if not self._prove_bool_precondition(condition, environment):
                 operation = "division" if operator == "/" else "remainder"
-                raise self.fail(
+                error = self.fail(
                     "type", f"Nat {operation} requires proof of a nonzero divisor", cast("Node", node["operator"])
                 )
+                observe_clause(self, error, "representability", node, condition, environment)
+                raise error
         return _Binding(_apps(binding.term, left.term, right.term), signature.args[1])
 
     def _elaborate_comparison_pair(

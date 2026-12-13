@@ -9,6 +9,7 @@ from toolchain.ast import HoldFastError
 from toolchain.borrow_origins import observe as observe_return_origins
 from toolchain.elaborate_descriptor_lints import DescriptorContractLints
 from toolchain.elaborate_flow_lints import ghost_parameters, report
+from toolchain.elaborate_holes import clause_observer, observe_clause
 from toolchain.elaborate_resource_lints import (
     lint_effect_entries,
     lint_local_modes,
@@ -3769,6 +3770,8 @@ class _DeclarationsMixin:
                 param_ids = tuple(cast("int", v.value) for v in [*generic_vars, *param_vars])
                 if call_requirements:
                     self.var_preconditions[cast("int", self_var.value)] = [(param_ids, req) for req in call_requirements]
+                    if clause_observer.get() is not None:
+                        self.precondition_sites[self_var.value] = requires_clauses
                 body_env = dict(environment)
                 if name not in body_env:
                     body_env[name] = self_binding
@@ -4208,6 +4211,8 @@ class _DeclarationsMixin:
                 )
             if call_requirements and self_var is not None:
                 self.callable_preconditions[emitted] = self.var_preconditions[cast("int", self_var.value)]
+                if clause_observer.get() is not None:
+                    self.precondition_sites[emitted] = requires_clauses
             span_u8 = _app(_constant("Span"), _U8)
             auto_restores_params: list[tuple[str, Node]] = []
             restored_properties: dict[str, frozenset[str]] = {}
@@ -4288,7 +4293,7 @@ class _DeclarationsMixin:
                         ens_proof: _Term | None
                         try:
                             ens_proof = self._prove_proposition(ens_prop, post_env, post_req_facts, ens_contract)
-                        except HoldFastError:
+                        except HoldFastError as error:
                             self.reset_budget()
                             peeled_prop = ens_prop
                             peeled_env = dict(post_env)
@@ -4321,6 +4326,8 @@ class _DeclarationsMixin:
                                 self.reset_budget()
                                 proved_alt = self._prove_bool_expr_with_domain_solver(ens_val_node, post_env)
                             if not proved_alt:
+                                observe_clause(self, error, "postcondition", ens_contract, ens_prop, post_env,
+                                               extra=(*earlier, *(f.type for f in post_req_facts)))
                                 raise
                             ens_proof = None
                         self._emit_obligation(

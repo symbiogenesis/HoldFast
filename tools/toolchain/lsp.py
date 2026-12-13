@@ -149,6 +149,7 @@ class Server:
     def __init__(self, checker: Checker | None = None, inspector: Inspector | None = None,
                  formatter: Formatter | None = None, completer: Completer | None = None,
                  *, proof_compiler: lsp_proofs.Compiler | None = None,
+                 clause_checker: Callable[[SourceSnapshot], list[dict[str, object]]] | None = None,
                  workspace_lookup: lsp_workspace.Lookup | None = None,
                  workspace_symbols: lsp_workspace.Symbols | None = None) -> None:
         self.checker = diagnose if checker is None else checker
@@ -156,6 +157,7 @@ class Server:
         self.completer = inspect_recovery if completer is None and inspector is None else completer
         self.formatter = format_document if formatter is None else formatter
         self.proof_compiler = proof_compiler
+        self.clause_checker = clause_checker
         self.workspace_lookup = workspace_lookup
         self.workspace_symbols = workspace_symbols
         self.documents: dict[str, SourceSnapshot] = {}
@@ -255,7 +257,11 @@ class Server:
 
     def _diagnostic_notification(self, snapshot: SourceSnapshot) -> dict[str, object]:
         diagnostics: list[dict[str, object]] = []
-        result = self.checker(snapshot.source)
+        if self.clause_checker is not None:
+            diagnostics = self.clause_checker(snapshot)
+            result = None
+        else:
+            result = self.checker(snapshot.source)
         if result is not None:
             position = snapshot.diagnostic_position(cast("int", result["line"]),
                                                     cast("int", result["column"]))
@@ -564,9 +570,11 @@ class Server:
 def serve(input_stream: BinaryIO, output_stream: BinaryIO,
           *, transcript: list[dict[str, object]] | None = None,
           proof_compiler: lsp_proofs.Compiler | None = None,
+          clause_checker: Callable[[SourceSnapshot], list[dict[str, object]]] | None = None,
           workspace_lookup: lsp_workspace.Lookup | None = None,
           workspace_symbols: lsp_workspace.Symbols | None = None) -> int:
-    server = Server(proof_compiler=proof_compiler, workspace_lookup=workspace_lookup, workspace_symbols=workspace_symbols)
+    server = Server(proof_compiler=proof_compiler, clause_checker=clause_checker,
+                    workspace_lookup=workspace_lookup, workspace_symbols=workspace_symbols)
     try:
         while server.exit_code is None:
             raw = read_frame(input_stream)
