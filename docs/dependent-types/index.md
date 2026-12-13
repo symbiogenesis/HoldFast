@@ -51,6 +51,9 @@ In **Console**, enter an expression, set **Result type** to `Nat`, and select
 
 For an external index, check that it is below `n` before constructing a
 `Fin<n>` for use with `At` on a `Vec<T, n>`.
+Two values of `Fin<n>` can still select the same element. When one loan
+permits a write, [borrowing two rows](../borrow-checking/index.md#disjoint-loans)
+also requires evidence that their indices differ.
 
 <a id="dependent-functions"></a>
 

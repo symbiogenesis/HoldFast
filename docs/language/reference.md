@@ -180,6 +180,7 @@ A proof or a claim about deployed behavior requires its own applicable evidence.
 | `Fn(Nat n @ NatExact(q)) -> B` and `NatBound(q)` | Natural computation grades with separately reconstructed type uses. [Supported grade fragment](../tooling/elaboration-prototype.md#default-grade-checking) | M (pure definitions), D |
 | `ghost T` | Erased, duplicable specification data with no computation use | M |
 | `tracked T` | Erased resource evidence that cannot be copied | S |
+| `Fn`, `FnMut`, `FnOnce` callbacks | Call mode, parameter modes and [bound regions](../tooling/elaboration-prototype.md#types-calls-and-proofs) must agree | M (selected forms) |
 | `Fn`, `FnMut`, `FnOnce` with `captures C` | Shared-call, exclusive-call and consuming-call function types with their capture sets | S |
 
 Use explicit `T.From(x)` for infallible widening and `T.TryFrom(x)` for a
@@ -373,6 +374,7 @@ public Nat CountTo(Nat limit)
 | `owned T x` / `move x` | Consuming transfer; the moved-from binding is unusable | M |
 | `in T x` / `in place` | Shared-read loan | M |
 | `ref T x` / `ref place` | Initialized exclusive loan | M |
+| `shared ref T x` / `shared ref place` | Aliased mutation of [shape-stable storage](loan-analysis.md#symbolic-span-separation). A write can invalidate facts about the value even when the shape stays fixed. | M (selected forms) |
 | `out T x` / `out place` | Initialization loan: no read before initialization, initialized on every normal return | M |
 | `out var x`, `out let x` | Declares a fresh output local in a standalone `Unit` call. Its type comes from the `out` parameter and its scope begins after the call; `let` prevents subsequent rebinding | M (checked callee output) |
 | Receiver `this`, `ref this.Payload`, `in this.Payload` | The receiver and a receiver loan limited to a named [fixed-field view](loan-analysis.md#two-phase-receiver-trial) | M (fixed fields) |
@@ -570,7 +572,7 @@ grade-directed tools follow the [graded selection protocol](../extensions/graded
 
 | Construct | Extension | Status |
 | --- | --- | --- |
-| User-defined `domain` declarations and grade parameters over those domains | [Graded foundation](../extensions/graded-foundation.md) | S |
+| User-defined `domain` declarations and grade parameters over those domains | [Concrete aliases for two built-in domains](../tooling/elaboration-prototype.md#general-modal-domains-sums-and-type-grade-replay) · [Graded foundation](../extensions/graded-foundation.md) | M (concrete aliases), S (general case) |
 | `effect`, `handle`, `resume`, `dispose`, `rehandle`, `shallow` | [Handlers](../extensions/handlers-async.md) | S |
 | `async`, `scope`, `spawn`, `await`, `commit`, `on cancel` | [Structured tasks](../extensions/handlers-async.md) | S |
 | Cells, snapshots and local aliases | [Interior mutability](../extensions/interior-mutability.md#local-qualification-evidence-q25bi-and-q25bl) | M (local cells with deeply immutable, authority-free payloads), D (concurrent protocols) |

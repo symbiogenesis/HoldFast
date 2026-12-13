@@ -433,10 +433,10 @@ def _binary(operator: str, left: Form, right: Form) -> Form:
 
 
 def _function_type(parameters: tuple[Parameter, ...], result: Form,
-                   effects: tuple[Form, ...] = (), *, contracts: tuple[Form, ...] = ()) -> Form:
+                   effects: tuple[Form, ...] = (), *, contracts: tuple[Form, ...] = (), mode: str = "Fn") -> Form:
     def form(fixture: _Fixture) -> Node:
         start = fixture.offset
-        fixture.write("Fn")
+        fixture.write(mode)
         params = fixture.parameters(parameters)
         fixture.write(" -> ")
         output = result(fixture)
@@ -452,7 +452,7 @@ def _function_type(parameters: tuple[Parameter, ...], result: Form,
                 clauses.append(clause(fixture))
                 fixture.write("; ")
             fixture.write("}")
-        return fixture.node("function_type", start, mode="Fn", generics=[], parameters=params,
+        return fixture.node("function_type", start, mode=mode, generics=[], parameters=params,
                             result=output, captures=None, effects=effect_nodes, contracts=clauses)
     return form
 
@@ -648,7 +648,7 @@ def _type_constraint(parameter: str, *bounds: Form) -> Form:
 def _modified(modifier: str, value_type: Form) -> Form:
     def form(fixture: _Fixture) -> Node:
         start = fixture.offset
-        fixture.write(modifier + " ")
+        fixture.write(("shared ref" if modifier == "shared_ref" else modifier) + " ")
         annotation = value_type(fixture)
         return fixture.node("modified_type", start, modifier=modifier, lifetime=None, type=annotation)
     return form
@@ -7403,11 +7403,6 @@ def _consuming_ownership_general_loans_and_closed_effects() -> None:
         else:
             _refuses(adapter, "type", "callback precondition is stronger")
 
-    mode = _Fixture("CallbackMode")
-    mode.function("Consume", _NAT, (("n", _modified("owned", _NAT)),), _variable("n"))
-    mode.function("AsFn", callback, (), _variable("Consume"))
-    _refuses(mode, "type", "ownership or loan modes differ")
-
     for failure in ("", "pre", "post", "effects", "invocation"):
         scalar = _Fixture("ScalarCallbackContract")
         x = _variable("x")
@@ -7484,6 +7479,60 @@ def _partial_natural_arithmetic() -> None:
         _refuses(closed, "type", message)
 
 
+def _callback_modes() -> None:
+    plain = _function_type((("n", _NAT),), _NAT)
+    for modifier in ("owned", "shared_ref", "in", "ref"):
+        parameters = (("n", _modified(modifier, _NAT)),)
+        named = _Fixture("CallbackMode")
+        named.function("Read", _NAT, parameters, _variable("n"))
+        named.function("AsFn", plain, (), _variable("Read"))
+        _refuses(named, "type", "ownership or loan modes differ")
+
+        if modifier != "owned":
+            annotated = _Fixture("AnnotatedLambda")
+            annotated.function("AsFn", plain, (), _lambda(parameters, _variable("n")))
+            _refuses(annotated, "type", "ownership or loan modes differ")
+
+            inferred = _Fixture("InferredLambda")
+            inferred.function("Read", _function_type(parameters, _NAT), (),
+                              _inferred_lambda(("n",), _variable("n")))
+            elaborate(*inferred.response())
+
+            direct = _Fixture("DirectLambda")
+            direct.function("Run", _NAT, (), _call(_group(_lambda(parameters, _variable("n"))), _natural(1)))
+            _refuses(direct, "type", "call-site argument modifier")
+
+    for modifier in ("out", "owned"):
+        unsupported = _Fixture("UncheckedTransfer")
+        transfer = _function_type((("n", _modified(modifier, _NAT)),), _NAT)
+        unsupported.function("Discard", transfer, (), _inferred_lambda(("n",), _natural(0)))
+        _refuses(unsupported, "unsupported", "lambda parameters")
+
+    for mode in ("FnMut", "FnOnce"):
+        restricted = _function_type((("n", _NAT),), _NAT, mode=mode)
+        forward = _Fixture("Forward")
+        forward.function("Keep", restricted, (("f", restricted),), _variable("f"))
+        elaborate(*forward.response())
+        forward.function("AsFn", plain, (("f", restricted),), _variable("f"))
+        _refuses(forward, "type", "call modes differ")
+
+
+def _stable_dependent_arguments() -> None:
+    for index_type in (_NAT, _type("usize"), _BOOL):
+        for mode in ("in", "shared_ref"):
+            for index in (_type("n"), _variable("n")):
+                fixture = _Fixture("DependentArgument")
+                payload = _NAT if index_type is _BOOL else _type("Vec", _NAT, _type("index"))
+                fixture.alias("Indexed", payload, (("ghost", "index", index_type),))
+                fixture.function("Read", _NAT, (
+                    ("n", _modified(mode, index_type)), ("value", _type("Indexed", index)),
+                ), _natural(0))
+                if mode == "in":
+                    elaborate(*fixture.response())
+                else:
+                    _refuses(fixture, "type", "as a dependent type index")
+
+
 def _speculative_normalization_rollback() -> None:
     elaborator = language._Elaborator(language._SurfaceSyntaxDecoder(b""))
     unknown = elaborator.meta(terms._NAT, {})
@@ -7540,6 +7589,8 @@ def cases() -> list[Case]:
             Case("concise-lambdas-and-expression-bodies", _concise_lambdas_and_expression_bodies),
             Case("ergonomic-source-token-coverage", _ergonomic_source_token_coverage),
             Case("dependent-vectors-and-finite-indices", _dependent_vectors_and_indices),
+            Case("stable-dependent-arguments", _stable_dependent_arguments),
+            Case("callbacks-preserve-call-and-parameter-modes", _callback_modes),
             Case("first-class-proofs-and-false-neighbors", _proof_values_and_false_neighbors),
             Case("predicative-universes-and-rigid-scope", _universes_and_scope),
             Case("occurs-and-unresolved-inference", _occurs_and_unresolved_inference),

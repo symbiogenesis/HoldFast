@@ -67,6 +67,11 @@ and demand preservation in modeled cases and checks a multi-binder fixture.
 [Metatheory audit](../../tools/tests/test_holdfast_graded_metatheory.py) ·
 [Frontend skip benchmark](../../tools/tests/test_holdfast_graded.py#_q25cb_zero_type_use_skip_and_benchmark)
 
+For modal types, a promotion by grade zero can hide a free index from the
+weighted demand row. The [core irrelevance theorem](../../tools/rocq/graded_core_meta_irrelevance.v#core_zero_type_use_irrelevance)
+excludes such promotions. The [frontend check](../tooling/elaboration-prototype.md#general-modal-domains-sums-and-type-grade-replay)
+also checks for free occurrences before skipping substitution.
+
 ### Audio routing candidate
 
 `StereoRoute` specializes a pure router (`(period + 1) + (period + 1)` stereo length, plus channel-label count). The ungraded baseline checks a pointwise Rocq result equation; graded replay checks the dependent signature and demands:

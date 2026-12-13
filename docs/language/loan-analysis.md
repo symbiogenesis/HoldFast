@@ -402,6 +402,20 @@ outside the implemented comparison subset for this case.
 [HoldFast replay](../../tools/tests/test_holdfast_borrow_comparison.py#_lending_pair_cursor) ·
 [Rust fixture](../../tools/tests/fixtures/lending_pair_cursor.rs)
 
+The mathematical elaborator counts reads and writes through `shared ref`
+parameters against the declared effect bounds. An interface call uses a
+type-qualified method and an explicit writable argument, as in
+`byte.Reset(shared ref slot)`. A later read of `slot` observes the write.
+[Shared mutation replay](../../tools/tests/test_holdfast_loan_returns.py#_shared_mut_and_ante_beat_proofs)
+
+While an exclusive element loan is live, an indexed read through the owner
+needs separation from that loan at the read site. A guard `i <= j` permits
+equality, and a guard from a sibling branch supplies no evidence. Writes
+through a collection alias or a reborrowed element field update the owner
+and preserve the untouched fields.
+[Indexed owner reads](../../tools/tests/test_holdfast_borrow_comparison.py#_indexed_owner_reads) ·
+[Nested writeback](../../tools/tests/test_holdfast_loan_returns.py#_nested_projection_loans)
+
 The mathematical elaborator, [region solver](../../tools/toolchain/regions.py),
 and [loan analyzer](../../tools/toolchain/loans.py) also exercise these cases.
 
