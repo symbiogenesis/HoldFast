@@ -36,6 +36,8 @@ of the current module.
 
 ## Learn the language
 
+- [Getting started with HoldFast](getting-started/index.md) walks you through
+  writing a function, finding a counterexample, and preventing division by zero.
 - [Effect system](effect-system/index.md) covers read, write, and call bounds.
 - [Borrow checking](borrow-checking/index.md) covers ownership transfers, loan
   modes, and lifetimes.

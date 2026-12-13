@@ -2,6 +2,9 @@
 
 # HoldFast documentation
 
+Start with the [HoldFast tutorial](getting-started/index.md) to write a
+function in the browser, test an edge case, and fix a division guard.
+
 <a id="language-guides"></a>
 
 <a id="language"></a>
