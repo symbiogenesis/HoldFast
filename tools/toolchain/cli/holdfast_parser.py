@@ -636,6 +636,29 @@ def _run_inspect_math(root: Path, args: argparse.Namespace) -> dict[str, object]
     return snapshot.export()
 
 
+def _run_diagnose_clauses(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import clause_diagnostics, math_inspection, sarif
+    from toolchain.source import SourceSnapshot
+
+    source = read_source(args.source)
+    snapshot = SourceSnapshot(args.source.resolve().as_uri(), 1, source.data.decode("utf-8"), 1)
+    with holdfast_parser.cached_build(root) as compiled:
+        producer = str(math_inspection.producer_identity(root, compiled)["version"])
+        report = clause_diagnostics.report(compiled, snapshot, producer=producer, max_models=args.max_models,
+                                           smt=args.smt, as_sarif=args.format == "sarif")
+    if args.schema is not None:
+        if args.format != "sarif":
+            raise ValueError("--schema requires --format sarif")
+        sarif.validate_schema(report, args.schema)
+    if args.reader is not None:
+        if args.schema is None:
+            raise ValueError("--reader requires --schema")
+        clause_diagnostics.verify_reader(args.reader, report)
+        sarif.check_schema_current(args.schema)
+    ensure_unchanged(source)
+    return report
+
+
 def _run_diagnose_session(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import diagnostic_session
 
@@ -1917,6 +1940,14 @@ def main(argv: list[str] | None = None) -> int:
     math_insp.add_argument("--gallina", type=Path, help="verify exact Gallina bytes and enable generated-origin queries")
     math_insp.add_argument("--query", type=Path, help="bounded JSON query request")
     math_insp.add_argument("--output", type=Path, help="atomically export the snapshot JSON")
+    clauses = commands.add_parser("diagnose-clauses", help="Inspect failed source obligations and untrusted witnesses")
+    clauses.set_defaults(report=_run_diagnose_clauses)
+    clauses.add_argument("source", type=Path)
+    clauses.add_argument("--format", choices=["json", "sarif"], default="json")
+    clauses.add_argument("--schema", type=Path, help="validate the export against the pinned SARIF 2.1.0 schema")
+    clauses.add_argument("--reader", type=Path, help="check independent import using pinned offline SARIF wheels")
+    clauses.add_argument("--max-models", type=int, default=128, help="bounded scalar candidate count (0 to 1024)")
+    clauses.add_argument("--smt", action="store_true", help="use Z3 for linear scalar counterexamples")
     diag_sess = commands.add_parser(
         "diagnose-session", help="run contextual hole, budget-residual, loan-conflict, and Rocq replay diagnostics",
     )

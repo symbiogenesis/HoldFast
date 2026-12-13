@@ -153,7 +153,13 @@ def _declaration(name: str, element: str, midpoint: str, advance: str, retreat: 
 
 def project(compiled: parser.Build, source: bytes) -> tuple[Algorithm, ...]:
     """Parse exact source and require all declarations, predicates, and statements in order."""
-    parsed = parser.parse_source(compiled, source, surface=True)
+    return project_parsed(source, parser.parse_source(compiled, source, surface=True))
+
+
+def project_parsed(source: bytes, parsed: dict[str, parser.Json]) -> tuple[Algorithm, ...]:
+    """Reuse the immediately preceding surface parse for diagnostic publication."""
+    if parsed.get("source_sha256") != sha256_bytes(source):
+        raise ValueError("stale search projection")
     ast = cast("Node", parsed["ast"])
     declarations = cast("list[parser.Json]", ast["declarations"])
     module: Node = {"kind": "surface_file", "name": {"text": "LowerBound"}, "declarations": []}

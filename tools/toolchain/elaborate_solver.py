@@ -4,6 +4,8 @@
 from collections import defaultdict, deque
 from typing import TYPE_CHECKING, cast, overload
 
+from toolchain.ast import HoldFastError
+from toolchain.elaborate_holes import observe_clause
 from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
@@ -1252,15 +1254,21 @@ class _SolverMixin:
         return found
 
     def _check_precondition_term(
-        self: _Elaborator, req: _Term, environment: dict[str, _Binding], site: Node | None
+        self: _Elaborator, req: _Term, environment: dict[str, _Binding], site: Node | None, origin: Node | None = None
     ) -> None:
         req_type = self.whnf(self.infer(req))
-        if req_type == _BOOL:
-            if not self._prove_bool_precondition(req, environment):
-                raise self.fail(
-                    "type",
-                    "call precondition ('requires' clause) could not be established from active facts",
-                    site,
-                )
-            return
-        self._prove_proposition(req, environment, (), site if site is not None else cast("Node", self.site))
+        call = site if site is not None else cast("Node", self.site)
+        try:
+            if req_type == _BOOL:
+                if not self._prove_bool_precondition(req, environment):
+                    raise self.fail(
+                        "type",
+                        "call precondition ('requires' clause) could not be established from active facts",
+                        site,
+                    )
+                return
+            self._prove_proposition(req, environment, (), call)
+        except HoldFastError as error:
+            observe_clause(self, error, "precondition", origin or call, req, environment,
+                           operation=call if origin is not None else None)
+            raise

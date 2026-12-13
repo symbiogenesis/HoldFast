@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Project [clause failures](../../docs/language/core-design.md#refinement-effects-and-staging) from one checked input."""
+
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
+from typing import cast
+
+from toolchain import clause_models, elaborate, lower_bound, parser, sarif, sarif_reader
+from toolchain.ast import HoldFastError, SourceSites
+from toolchain.elaborate_holes import FailedClause, OpenGoalsError, clause_observer
+from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import canonical_bytes, json_digest
+from toolchain.source import SourceSnapshot
+
+type Object = dict[str, object]
+type Span = tuple[int, int]
+
+
+@dataclass(frozen=True)
+class Finding:
+    span: Span
+    status: str
+    role: str | None
+    reason: str
+    goal: str
+    hypotheses: list[str]
+    witness: Object | None = None
+    operation: Span | None = None
+
+    def message(self) -> str:
+        label = f" {self.role}" if self.role is not None else ""
+        if self.witness is not None:
+            values = cast("Object", self.witness.get("values", self.witness.get("model", {})))
+            assignment = ", ".join(f"{name} = {value}" for name, value in values.items())
+            detail = f" with {assignment}" if assignment else ""
+            return f"Refuted{label} — {self.goal}{detail}"[:4096]
+        context = " given " + ", ".join(self.hypotheses) if self.hypotheses else ""
+        return f"{self.status}{label} ({self.reason}) — {self.goal}{context}"[:4096]
+
+    def rule(self) -> str:
+        return "HOLDFAST-" + (self.role or self.reason).upper()
+
+
+def _failure(snapshot: SourceSnapshot, error: HoldFastError, observed: list[FailedClause],
+             max_models: int, smt: bool) -> Finding:
+    if isinstance(error, OpenGoalsError) and error.stopped is not None:
+        error = error.stopped
+    if observed and observed[0].error is error:
+        clause = observed[0]
+        clause.checker.reset_budget()
+        try:
+            premises = (binding.type for binding in clause.environment.values()
+                        if clause.checker._is_prop_type(binding.type))
+            clause = replace(clause, hypotheses=tuple(dict.fromkeys((*clause.hypotheses, *premises))))
+            goal, hypotheses = clause_models.residual(clause)
+        except (HoldFastError, RecursionError):
+            return Finding(clause.span, "Incomplete", clause.role, "diagnostic-limit", error.message, [])
+        witness, reason = clause_models.search(clause, max_models=max_models, smt=smt)
+        return Finding(clause.span, "Refuted" if witness is not None else "Unproved", clause.role, reason, goal,
+                       hypotheses, witness, clause.operation)
+    if error.source_span:
+        span = error.source_span
+    else:
+        point = snapshot.diagnostic_position(error.line, error.column)
+        start = snapshot.position_byte_offset(point["line"], point["character"])
+        span = (start, start)
+    return Finding(span, "Incomplete" if error.kind in {"unsupported", "limit", "timeout", "inference"} else "Rejected",
+                   None, error.kind, error.message, [])
+
+
+def diagnose(compiled: parser.Build, snapshot: SourceSnapshot, *, max_models: int = 128,
+             smt: bool = False) -> list[Finding]:
+    if not 0 <= max_models <= 1024:
+        raise ValueError("model budget must be between 0 and 1024")
+    source = snapshot.source
+    observed: list[FailedClause] = []
+    try:
+        parsed = parser.parse_source(compiled, source, surface=True)
+        try:
+            algorithms = lower_bound.project_parsed(source, parsed)
+        except ValueError:
+            algorithms = ()
+        if algorithms:
+            failures = []
+            for algorithm in algorithms:
+                failure = lower_bound.diagnose(algorithm)
+                if failure is not None:
+                    lower_bound.validate_diagnostic(algorithm, failure)
+                    witness: Object = {"producer": "search-step", "declaration": algorithm.name,
+                                       "model": asdict(failure.model), "observed": failure.observed}
+                    failures.append(Finding((failure.site.start, failure.site.end), "Refuted", failure.role,
+                                            "refuted", failure.goal, [], witness,
+                                            (failure.operation.start, failure.operation.end)))
+            if failures:
+                return failures
+        with clause_observer.set(observed):
+            elaborate.elaborate(source, parsed)
+    except HoldFastError as error:
+        return [_failure(snapshot, error, observed, max_models, smt)]
+    return []
+
+
+def _data(snapshot: SourceSnapshot, finding: Finding) -> Object:
+    site = SourceSites(snapshot.source).at(finding.span[0])
+    return {**asdict(finding), "line": site.line, "column": site.column, "message": finding.message(),
+            "source_sha256": sha256_bytes(snapshot.source), "proof_authority": False}
+
+
+def _range(snapshot: SourceSnapshot, span: Span) -> dict[str, dict[str, int]]:
+    return {"start": snapshot.byte_position(span[0]), "end": snapshot.byte_position(span[1])}
+
+
+def lsp_diagnostics(compiled: parser.Build, snapshot: SourceSnapshot, *, smt: bool = False) -> list[Object]:
+    results = []
+    for finding in diagnose(compiled, snapshot, smt=smt):
+        item: Object = {"range": _range(snapshot, finding.span), "severity": 1, "source": "holdfast-clauses",
+                        "code": finding.rule(), "message": finding.message(),
+                        "data": {**_data(snapshot, finding), "snapshot": snapshot.identity,
+                                 "generation": snapshot.generation, "unqualified": True}}
+        if finding.operation and finding.operation != finding.span:
+            item["relatedInformation"] = [{"message": "Operation on the failing path", "location": {
+                "uri": snapshot.uri, "range": _range(snapshot, finding.operation)}}]
+        results.append(item)
+    return results
+
+
+def report(compiled: parser.Build, snapshot: SourceSnapshot, *, producer: str, max_models: int, smt: bool,
+           as_sarif: bool) -> Object:
+    findings = diagnose(compiled, snapshot, max_models=max_models, smt=smt)
+    complete = all(f.status in {"Refuted", "Rejected"} for f in findings)
+    manifest: Object = {"scope": "holdfast-standalone-clause-diagnostics-v1", "target": "source",
+                        "producer_sha256": producer, "source_sha256": sha256_bytes(snapshot.source),
+                        "uri": snapshot.uri, "max_models": max_models, "smt": smt,
+                        "proof_authority": False, "complete": complete}
+    if not as_sarif:
+        return {**manifest, "diagnostics": [_data(snapshot, f) for f in findings]}
+
+    def location(span: Span) -> Object:
+        points = _range(snapshot, span)
+        region = {name + field: position[key] + 1 for name, position in points.items()
+                  for field, key in (("Line", "line"), ("Column", "character"))}
+        return {"physicalLocation": {"artifactLocation": {"index": 0, "uri": snapshot.uri}, "region": region}}
+
+    results = []
+    rules = sorted({finding.rule() for finding in findings})
+    for finding in findings:
+        item: Object = {"ruleId": finding.rule(), "ruleIndex": rules.index(finding.rule()),
+                        "level": "error", "message": {"text": finding.message()},
+                        "locations": [location(finding.span)], "properties": {"holdfast": _data(snapshot, finding)}}
+        if finding.operation and finding.operation != finding.span:
+            item["relatedLocations"] = [location(finding.operation)]
+        results.append(item)
+    document: Object = {"version": "2.1.0", "$schema": sarif.SCHEMA_URI, "runs": [{
+        "tool": {"driver": {"name": "holdfast-clauses", "rules": [{"id": name} for name in rules]}},
+        "columnKind": "utf16CodeUnits", "results": results, "invocations": [{"executionSuccessful": complete}],
+        "artifacts": [{"location": {"uri": snapshot.uri}, "hashes": {"sha-256": manifest["source_sha256"]},
+                       "length": len(snapshot.source), "roles": ["analysisTarget"]}],
+        "properties": {"holdfast": manifest}}]}
+    manifest["binding_sha256"] = json_digest(document)
+    return sarif.decode(sarif.encode(document))
+
+
+def verify_reader(directory: Path, document: Object) -> None:
+    """Check independent SARIF import before publishing this exact export."""
+    reader = sarif_reader.reader_identity(directory)
+    observed = sarif_reader._read(directory, document)
+    run, = cast("list[Object]", document["runs"])
+    if (reader != sarif_reader.reader_identity(directory)
+            or canonical_bytes(observed["results"]) != canonical_bytes(run["results"])
+            or canonical_bytes(observed["invocations"]) != canonical_bytes(run["invocations"])):
+        raise ValueError("SARIF reader changed the clause diagnostics or analysis outcome")

@@ -46,6 +46,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Write a JSON bidirectional wire transcript on session termination",
     )
     qualifiers = parser.add_mutually_exclusive_group()
+    qualifiers.add_argument("--clause-diagnostics", action="store_true",
+                            help="Publish mathematical clause failures on unsaved standalone source")
+    parser.add_argument("--smt", action="store_true", help="Use Z3 for linear clause counterexamples")
     qualifiers.add_argument("--proof-hover", action="store_true",
                             help="Inspect mathematical holes and assertions through standard hover in the native lane")
     qualifiers.add_argument("--package-definition", type=Path, nargs=2, metavar=("WORKSPACE", "LOCK"),
@@ -92,6 +95,8 @@ def main(argv: list[str] | None = None) -> int:
         help="Write the JSON qualification report to FILE instead of standard output",
     )
     args = parser.parse_args(argv)
+    if args.smt and not args.clause_diagnostics:
+        parser.error("--smt requires --clause-diagnostics")
     if args.qualification is not None:
         if args.transcript is not None:
             parser.error("--transcript cannot be combined with client qualification")
@@ -111,7 +116,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.output is not None:
         parser.error("--output requires a client qualification")
     frames: list[dict[str, object]] | None = [] if args.transcript is not None else None
-    if args.proof_hover:
+    if args.clause_diagnostics:
+        from toolchain import clause_diagnostics
+        from toolchain import parser as holdfast_parser
+
+        try:
+            with holdfast_parser.cached_build(Path(__file__).resolve().parents[3]) as compiled:
+                checker = partial(clause_diagnostics.lsp_diagnostics, compiled, smt=args.smt)
+                exit_code = serve(sys.stdin.buffer, sys.stdout.buffer, transcript=frames, clause_checker=checker)
+        except (OSError, RuntimeError, ValueError, Timeout) as error:
+            print(f"holdfast-lsp: clause diagnostics unavailable: {str(error)[:256]}", file=sys.stderr)
+            return 1
+    elif args.proof_hover:
         try:
             exit_code = _serve_proof_hover(frames)
         except (OSError, RuntimeError, ValueError, Timeout) as error:
