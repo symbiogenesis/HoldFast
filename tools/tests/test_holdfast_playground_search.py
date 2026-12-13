@@ -7,7 +7,7 @@ from functools import cache
 from html.parser import HTMLParser
 from pathlib import PurePosixPath
 from typing import override
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 from xml.etree import ElementTree
 
 from markdown_it import MarkdownIt
@@ -21,6 +21,7 @@ from toolchain.site_markdown import rewrite_markdown
 _SITE = "https://symbiogenesis.github.io/HoldFast/"
 _REPO = "https://github.com/symbiogenesis/HoldFast"
 _TOPICS = {
+    "effect-system/": ("effect system", "#playground"),
     "borrow-checking/": ("borrow checking", "#argument-modes"),
     "graded-types/": ("graded types", "?example=vectors#playground"),
     "dependent-types/": ("dependent types", "?example=vectors#playground"),
@@ -46,6 +47,11 @@ class _Page(HTMLParser):
         self.descriptions: list[str] = []
         self.robots: list[str] = []
         self.social: dict[str, str] = {}
+        self.breadcrumbs: list[tuple[str, str | None]] = []
+        self._in_breadcrumbs = False
+        self._in_examples = False
+        self.examples: set[str] = set()
+        self.no_snippet: set[str] = set()
         self.links: set[str] = set()
         self.resources: set[str] = set()
         self.stylesheets: list[str] = []
@@ -68,6 +74,17 @@ class _Page(HTMLParser):
         values = dict(attrs)
         if (identifier := values.get("id")) is not None:
             self.ids.add(identifier)
+        if "data-nosnippet" in values:
+            self.no_snippet.add(identifier or tag)
+        if tag == "select":
+            self._in_examples = identifier == "examples"
+        if tag == "option" and self._in_examples and (example := values.get("value")):
+            self.examples.add(example)
+        if tag == "nav" and values.get("aria-label") == "Breadcrumb":
+            self._in_breadcrumbs = True
+        if self._in_breadcrumbs and (tag == "a" or values.get("aria-current") == "page"):
+            self._text_tag = tag
+            self.breadcrumbs.append(("", values.get("href")))
         if tag in {"title", "h1", "figcaption"}:
             self._text_tag = tag
         if tag == "figcaption":
@@ -116,6 +133,10 @@ class _Page(HTMLParser):
 
     @override
     def handle_endtag(self, tag: str) -> None:
+        if tag == "select":
+            self._in_examples = False
+        if tag == "nav":
+            self._in_breadcrumbs = False
         if tag == self._text_tag:
             self._text_tag = ""
         if tag == "code":
@@ -123,6 +144,9 @@ class _Page(HTMLParser):
 
     @override
     def handle_data(self, data: str) -> None:
+        if self._in_breadcrumbs and self._text_tag in {"a", "li"}:
+            label, href = self.breadcrumbs[-1]
+            self.breadcrumbs[-1] = (label + data, href)
         if self._text_tag == "title":
             self.title += data
         if self._text_tag == "h1":
@@ -178,6 +202,11 @@ def _check_links(url: str, references: set[str]) -> None:
         if relative and relative + "/" in pages:
             relative += "/"
         route = relative.removesuffix("index.html")
+        query = parse_qs(urlsplit(reference).query, keep_blank_values=True)
+        if "example" in query:
+            examples = query["example"]
+            ensure(not route and len(examples) == 1 and examples[0] in pages[""].examples,
+                   f"{url}: link must select a real Playground example: {reference}")
         destination = route + "index.html" if route in pages else relative
         ensure(destination in _artifact(), f"{url}: missing published target {reference}")
         if fragment:
@@ -198,6 +227,10 @@ def _published_pages() -> None:
         ensure(page.canonical == [url], f"{url}: canonical URL differs from its Pages route")
         ensure(bool(page.title.strip()) and page.heading_count == 1 and bool(page.heading.strip()),
                f"{url}: expected a title and exactly one main heading")
+        ensure(page.title.casefold().count("holdfast") == 1, f"{url}: title must identify HoldFast once")
+        ensure("max-image-preview:large" in page.robots, f"{url}: large search previews should be allowed")
+        ensure(page.no_snippet == (set() if path else {"playground"}),
+               f"{url}: exclude only the live workspace from search snippets")
         ensure(len(page.descriptions) == 1 and bool(page.descriptions[0].strip()),
                f"{url}: expected a single nonempty description")
         for directive in page.robots:
@@ -205,6 +238,8 @@ def _published_pages() -> None:
                    f"{url}: meta robots blocks indexing or discovery")
         ensure(page.social.get("og:url") == url and page.social.get("og:image") == _SITE + _PREVIEW,
                f"{url}: social card has the wrong page URL or preview image")
+        ensure(page.social.get("og:site_name") == "HoldFast" and page.social.get("og:image:type") == "image/png",
+               f"{url}: social card must identify the project and image format")
         ensure(page.social.get("og:title") == page.title and page.social.get("og:description") == page.descriptions[0],
                f"{url}: social card and search metadata disagree")
         ensure(not path or not page.scripts, f"{url}: article must render without scripts")
@@ -214,7 +249,8 @@ def _published_pages() -> None:
 
     ensure(len(titles) == len(descriptions) == len(pages), "search titles and descriptions must be unique")
     links = {urljoin(_SITE, link) for link in pages[""].links}
-    for route in ("documentation/", "language/reference/", "effect-system/", "tooling/elaboration-prototype/", "plan/"):
+    for route in ("getting-started/", "documentation/", "language/reference/", "tooling/packet-walkthrough/",
+                  "tooling/elaboration-prototype/", "plan/"):
         ensure(_SITE + route in links, f"the Playground has no crawlable link to {route}")
     for path, (topic, example) in _TOPICS.items():
         url = _SITE + path
@@ -225,8 +261,39 @@ def _published_pages() -> None:
         guide_links = {urljoin(url, link) for link in page.links}
         ensure(_SITE in guide_links, f"{url}: missing link to the Playground home page")
         ensure(_SITE + example in guide_links, f"{url}: missing link to the matching Playground example")
-        for related in _TOPICS.keys() - {path}:
+        for related in (_TOPICS.keys() | {"getting-started/"}) - {path}:
             ensure(_SITE + related in guide_links, f"{url}: missing link to the {related} guide")
+    tutorial = pages["getting-started/"]
+    exercises = {urljoin(_SITE + "getting-started/", href) for href in tutorial.links}
+    ensure("tutorial" in tutorial.title.casefold() and _SITE + "?example=division#playground" in exercises,
+           "the beginner tutorial must open the division example it teaches")
+
+
+def _crawl_from_home() -> None:
+    pages = {_SITE + route: page for route, page in _pages().items()}
+    visited = set()
+    pending = {_SITE}
+    while pending:
+        url = pending.pop()
+        visited.add(url)
+        links = {urljoin(url, href).partition("#")[0] for href in pages[url].links}
+        pending.update((links & pages.keys()) - visited)
+    ensure(visited == pages.keys(), f"pages unreachable from the Playground via HTML links: {pages.keys() - visited}")
+
+
+def _check_breadcrumbs(route: str, page: _Page, trail: object) -> None:
+    url = _SITE + route
+    parents = [("HoldFast", _SITE)]
+    if route != "documentation/":
+        parents.append(("Documentation", _SITE + "documentation/"))
+    if route.startswith("extensions/") and route != "extensions/":
+        parents.append(("Extension designs", _SITE + "extensions/"))
+    visible = [(label, urljoin(url, href) if href else None) for label, href in page.breadcrumbs]
+    ensure(visible == [*parents, (page.heading, None)], f"{url}: missing or incorrect breadcrumb links")
+    items = [{"@type": "ListItem", "position": index, "name": label, "item": target or url}
+             for index, (label, target) in enumerate(visible, 1)]
+    ensure(trail == {"@type": "BreadcrumbList", "itemListElement": items},
+           f"{url}: structured breadcrumbs differ from the visible links")
 
 
 def _page_assets_and_structured_data() -> None:
@@ -249,18 +316,31 @@ def _page_assets_and_structured_data() -> None:
         data = json.loads(page.structured_data[0])
         ensure(data["@context"] == "https://schema.org" and data["url"] == url and data["inLanguage"] == "en",
                f"{url}: structured data must identify the canonical page and language")
+        ensure(data["about"] == {"@type": "ComputerLanguage", "@id": _SITE + "#language", "name": "HoldFast",
+                                 "url": _SITE + "language/reference/"},
+               f"{url}: structured data must identify the HoldFast programming language")
         if route:
             ensure(data["isPartOf"] == {"@id": _SITE + "#website"} and data["description"] == page.descriptions[0],
                    f"{url}: structured data differs from page metadata")
             ensure(data.get("headline", data.get("name")) == page.heading,
                    f"{url}: structured data differs from the visible heading")
             ensure(page.descriptions[0] != page.heading, f"{url}: search description only repeats the heading")
-            if route in _TOPICS:
-                ensure(data["@type"] == "TechArticle" and data["mainEntityOfPage"] == url,
-                       f"{url}: guide metadata must identify a canonical technical article")
+            if route in {"documentation/", "extensions/", "plan/"}:
+                kind = "WebPage" if route == "plan/" else "CollectionPage"
+                ensure(data["@type"] == kind and page.social["og:type"] == "website",
+                       f"{url}: wrong page type for an index or plan")
+                _check_breadcrumbs(route, page, data["breadcrumb"])
+            else:
+                entity = data["mainEntityOfPage"]
+                ensure(data["@type"] == "TechArticle" and page.social["og:type"] == "article"
+                       and entity["@type"] == "WebPage" and entity["@id"] == url,
+                       f"{url}: article metadata must identify the canonical page")
+                _check_breadcrumbs(route, page, entity["breadcrumb"])
         else:
             ensure(data["@type"] == "WebSite" and data["@id"] == _SITE + "#website"
-                   and data["mainEntity"]["@type"] == "WebApplication" and data["mainEntity"]["url"] == url,
+                   and data["name"] == "HoldFast" and data["mainEntity"]["name"] == page.heading
+                   and data["mainEntity"]["@type"] == "WebApplication" and data["mainEntity"]["url"] == url
+                   and data["mainEntity"]["@id"] == _SITE + "#playground",
                    f"{url}: homepage metadata must identify the website and Playground app")
 
 
@@ -318,7 +398,8 @@ def _agent_discovery() -> None:
            and any(token.type == "blockquote_open" for token in index_tokens),
            "llms.txt must have a title, summary, and sections")
     index_links = _markdown_links(index_tokens)
-    index_paths = ("index.md", "documentation/index.md", "language/reference/index.md", "plan/index.md")
+    index_paths = ("index.md", "getting-started/index.md", "documentation/index.md", "language/reference/index.md",
+                   "tooling/packet-walkthrough/index.md", "plan/index.md")
     ensure({_SITE + path for path in index_paths} <= index_links,
            "llms.txt must link directly to Markdown for the Playground, documentation, language rules, and project status")
     _check_links(index_url, index_links)
@@ -401,6 +482,7 @@ def _sitemap_and_preview() -> None:
 
 def cases() -> list[Case]:
     return [Case("crawlable-playground-pages-and-links", _published_pages),
+            Case("all-canonical-pages-reachable-from-home", _crawl_from_home),
             Case("playground-page-assets-and-structured-data", _page_assets_and_structured_data),
             Case("markdown-site-tables-code-and-links", _markdown_rendering),
             Case("agent-index-and-markdown-alternates", _agent_discovery),

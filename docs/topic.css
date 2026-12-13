@@ -37,6 +37,7 @@
 }
 
 .topic-nav .nav-item {
+    padding-inline: 0.5rem;
     font-size: 0.875rem;
 }
 
@@ -48,6 +49,27 @@
 
 .topic-intro {
     padding: clamp(1.25rem, 4vw, 2.5rem);
+}
+
+.breadcrumbs ol {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.625rem;
+    margin: 0 0 1rem;
+    padding: 0;
+    list-style: none;
+    font-size: 0.875rem;
+}
+
+.breadcrumbs li + li::before {
+    content: "";
+    display: inline-block;
+    width: 0.35rem;
+    height: 0.35rem;
+    margin: 0 0.75rem 0.125rem 0;
+    border-top: 1px solid var(--faint);
+    border-right: 1px solid var(--faint);
+    transform: rotate(45deg);
 }
 
 .topic-main h1 {

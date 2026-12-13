@@ -8592,26 +8592,6 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       );
       spySections.forEach((section) => spyObserver.observe(section));
     }
-
-    const reducedMotion = Boolean(
-      typeof window.matchMedia === "function" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    );
-    const revealSections = [...document.querySelectorAll(".info-section")];
-    if (!reducedMotion && revealSections.length) {
-      document.body?.classList?.add("reveal-ready");
-      const revealObserver = new window.IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            entry.target.classList?.add("is-visible");
-            revealObserver.unobserve(entry.target);
-          }
-        },
-        { threshold: 0.02 }
-      );
-      revealSections.forEach((section) => revealObserver.observe(section));
-    }
   }
 
   updateActiveExampleUi(state.exampleName);
