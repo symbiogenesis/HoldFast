@@ -4,6 +4,7 @@
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import elaborate, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
+from toolchain.elaborate_types import _MIDPOINT_PRELUDE
 
 _PARTITIONS = b"""module Partitions;
 public usize Split(in Span<byte> data, usize lo, usize pivot, usize hi, byte key)
@@ -84,9 +85,11 @@ def _check(source: bytes, expected: int, batch: rocq_cache.BatchChecker, *, brid
     count = len(names)
     if bridge:
         audit.append(f"Import {module}.")
+        audit.append("From Stdlib Require Import Lia.")
+        audit.append(_MIDPOINT_PRELUDE)
         audit.extend((TOOLS / "rocq" / name).read_text(encoding="utf-8")
                      for name in ("lower_bound.v", "lower_bound_words.v"))
-        for name in ("index_value", "value_index", "represented_search", "i64_cut", "usize_cut"):
+        for name in ("index_value", "value_index", "word_step", "simulation", "represented_search", "i64_cut", "usize_cut"):
             audit.append(f"Print Assumptions LowerBoundWords.{name}.")
             count += 1
     rocq_cache.replay_gallina(checked.module, checked.gallina, "\n".join(audit),

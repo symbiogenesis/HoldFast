@@ -2,7 +2,7 @@
 
 (* Interpret [the search](lower_bound.v) over the read functions and word
    order exported by [ordinary elaboration](../toolchain/elaborate_types.py).
-   The executable in this theorem is the fuel-bounded mathematical search. *)
+   The simulation compares two fuel-bounded mathematical searches. *)
 Module LowerBoundWords.
 Local Open Scope Z_scope.
 Import LowerBound.
@@ -44,15 +44,88 @@ Qed.
 Lemma value_range i : 0 <= value i < limit.
 Proof. exact (W.range 4 i). Qed.
 
+Lemma zero_value : value holdfast_usize_zero = 0.
+Proof. reflexivity. Qed.
+
+Lemma one_value : W.unsigned 4 (holdfast_nat_to_usize 1) = 1.
+Proof. reflexivity. Qed.
+
 (* Apply the order and conversion lemmas without unfolding 64 digits or
    reducing the entire search in tactics attempting unification. *)
-Local Opaque index W.unsigned holdfast_int_le holdfast_int_lt holdfast_and search.
+Local Opaque index W.unsigned holdfast_int_le holdfast_int_lt holdfast_and.
 
 Lemma value_index i : index (value i) = i.
 Proof.
   pose proof (index_value _ (value_range i)) as H.
   apply holdfast_int_le_antisym; apply (proj2 (W.le 4 _ _ eq_refl)); unfold value in *; lia.
 Qed.
+
+Module M := HoldFastMidpoint.
+Definition next m := holdfast_int_add 4 m (holdfast_nat_to_usize 1).
+
+Lemma word_step lo hi :
+  holdfast_int_lt 4 lo hi = true ->
+  let m := M.middle lo hi in
+  value m = half (value lo) (value hi) /\
+  value lo <= value m < value hi /\ value (next m) = value m + 1.
+Proof.
+  intro G. destruct (M.midpoint lo hi G) as [_ [E [B _]]].
+  cbv zeta. split; [exact E |]. split; [exact B |].
+  unfold next, value.
+  pose proof one_value as One.
+  pose proof (W.range 4 hi). rewrite W.sum by lia. now rewrite One.
+Qed.
+
+Section Simulation.
+Variable tag : nat.
+Variable decode : holdfast_int tag -> Z.
+Hypothesis Lt : forall a b, holdfast_int_lt tag a b = true <-> decode a < decode b.
+Variable read : holdfast_int 4 -> holdfast_int tag.
+Variable key : holdfast_int tag.
+Variable len : holdfast_int 4.
+
+Fixpoint word_search (fuel : nat) (lo hi : holdfast_int 4) : option (holdfast_int 4) :=
+  if holdfast_int_lt 4 lo hi then
+    match fuel with
+    | O => None
+    | S k =>
+        let mid := M.middle lo hi in
+        if holdfast_int_lt tag (read mid) key
+        then word_search k (next mid) hi
+        else word_search k lo mid
+    end
+  else Some lo.
+
+Lemma test {A : Type} (f : A -> Z) (op : A -> A -> bool)
+    (order : forall x y, op x y = true <-> f x < f y) a b :
+    op a b = (f a <? f b).
+Proof.
+  apply Bool.eq_true_iff_eq. rewrite Z.ltb_lt. apply order.
+Qed.
+
+Local Opaque M.middle next.
+Theorem simulation fuel lo hi :
+  value lo <= value hi <= value len ->
+  option_map value (word_search fuel lo hi) =
+    search binary fuel (fun i => decode (read (index i))) (value len) (decode key) (value lo) (value hi).
+Proof.
+  revert lo hi. induction fuel as [|fuel IH]; intros lo hi Bounds;
+    cbn [word_search search];
+    rewrite <- (test value _ (fun x y => W.lt 4 x y eq_refl) lo hi);
+    destruct (holdfast_int_lt 4 lo hi) eqn:G; try reflexivity.
+  destruct (word_step lo hi G) as [E [B Next]].
+  cbn [binary midpoint advance retreat]. rewrite <- E.
+  pose proof (value_range lo).
+  rewrite (proj2 (Z.leb_le 0 (value (M.middle lo hi))) ltac:(lia)),
+          (proj2 (Z.ltb_lt (value (M.middle lo hi)) (value len)) ltac:(lia)).
+  cbn [andb]. rewrite value_index, <- (test decode _ Lt).
+  destruct (holdfast_int_lt tag (read (M.middle lo hi)) key).
+  - rewrite <- Next. apply IH. lia.
+  - apply IH. lia.
+Qed.
+End Simulation.
+
+Local Opaque search word_search.
 
 Definition represented tag (decode : holdfast_int tag -> Z) :=
   forall (a : holdfast_WordSpan (holdfast_int tag)) key,
@@ -61,7 +134,8 @@ Definition represented tag (decode : holdfast_int tag -> Z) :=
   holdfast_WordSpan_CanRead _ a = true ->
   (forall i j, holdfast_and (holdfast_int_le 4 i j) (holdfast_int_lt 4 j len) = true ->
      holdfast_int_le tag (read i) (read j) = true) ->
-  exists r, search binary 64 (fun i => decode (read (index i))) (value len) (decode key)
+  exists r, word_search tag read key 64 holdfast_usize_zero len = Some r /\
+    search binary 64 (fun i => decode (read (index i))) (value len) (decode key)
       0 (value len) = Some (value r) /\
     holdfast_int_le 4 r len = true /\
     (forall i, holdfast_and (holdfast_int_le 4 holdfast_usize_zero i) (holdfast_int_lt 4 i r) = true ->
@@ -85,7 +159,13 @@ Proof.
       rewrite index_value by lia. lia. }
   destruct (authored_cut (fun i => decode (read (index i))) _ (decode key) N Order)
     as [r [Run [Bounds [Left Right]]]].
-  exists (index r). split; [rewrite index_value by lia; exact Run |].
+  pose proof zero_value as Zero.
+  pose proof (simulation tag decode Lt read key len 64 holdfast_usize_zero len ltac:(lia)) as Sim.
+  rewrite Zero, Run in Sim.
+  destruct (word_search tag read key 64 holdfast_usize_zero len) as [result|] eqn:R; [|discriminate].
+  cbn [option_map] in Sim. injection Sim as Result.
+  exists result. split; [reflexivity |]. rewrite <- (value_index result), Result.
+  split; [rewrite index_value by lia; exact Run |].
   split.
   - apply (proj2 (W.le 4 _ _ eq_refl)). change (value (index r) <= value len).
     rewrite index_value by lia. lia.
