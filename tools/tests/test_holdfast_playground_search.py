@@ -78,7 +78,7 @@ class _Page(HTMLParser):
             self.no_snippet.add(identifier or tag)
         if tag == "select":
             self._in_examples = identifier == "examples"
-        if tag == "option" and self._in_examples and (example := values.get("value")):
+        if tag == "option" and self._in_examples and (example := values.get("value")) is not None:
             self.examples.add(example)
         if tag == "nav" and values.get("aria-label") == "Breadcrumb":
             self._in_breadcrumbs = True
@@ -205,7 +205,7 @@ def _check_links(url: str, references: set[str]) -> None:
         query = parse_qs(urlsplit(reference).query, keep_blank_values=True)
         if "example" in query:
             examples = query["example"]
-            ensure(not route and len(examples) == 1 and examples[0] in pages[""].examples,
+            ensure(not route and len(examples) == 1 and examples[0] != "" and examples[0] in pages[""].examples,
                    f"{url}: link must select a real Playground example: {reference}")
         destination = route + "index.html" if route in pages else relative
         ensure(destination in _artifact(), f"{url}: missing published target {reference}")
@@ -288,7 +288,7 @@ def _check_breadcrumbs(route: str, page: _Page, trail: object) -> None:
         parents.append(("Documentation", _SITE + "documentation/"))
     if route.startswith("extensions/") and route != "extensions/":
         parents.append(("Extension designs", _SITE + "extensions/"))
-    visible = [(label, urljoin(url, href) if href else None) for label, href in page.breadcrumbs]
+    visible = [(label, urljoin(url, href) if href is not None else None) for label, href in page.breadcrumbs]
     ensure(visible == [*parents, (page.heading, None)], f"{url}: missing or incorrect breadcrumb links")
     items = [{"@type": "ListItem", "position": index, "name": label, "item": target or url}
              for index, (label, target) in enumerate(visible, 1)]
