@@ -2,10 +2,13 @@
 """Independent typed Clight fragments for the packet addition checks."""
 
 import re
+from copy import deepcopy
 from typing import cast
 
 from tests.harness import Case, ensure, raises
-from toolchain.packet_clight_dump import addition_sites
+from toolchain.packet_clight_dump import addition_sites, typed_temporaries
+
+type Record = dict[str, object]
 
 
 def _fragment(signature: str, registers: dict[str, str], statements: str) -> str:
@@ -178,8 +181,124 @@ def _refusals() -> None:
             addition_sites(dump)
 
 
+def _typed_input() -> tuple[bytes, Record]:
+    """Give the three fragments separate operation spaces and nonconsecutive value identifiers."""
+    functions: list[Record] = []
+    operations: list[Record] = []
+    fragments = CLIGHT_DUMP.decode().split("\n}\n")
+    bodies: list[str] = []
+    names: dict[str, int] = {}
+    functions_and_operations = (
+        (11, "holdfast_span_read", ["Cap", "Cap", "I64"], list(range(27, 34))),
+        (22, "ComputePacketChecksum", ["Cap", "Cap", "I32", "I64"], [2, 3, 4, 5, 6, 7, 1]),
+        (33, "PrepareAndValidatePacket", ["Cap"] * 4, list(range(9, 27))),
+    )
+    for fragment, (fid, name, arguments, order) in zip(fragments[:-1], functions_and_operations, strict=True):
+        header, block = fragment.split("\n{\n")
+        original = re.findall(r"  register .*?;\n", block)
+        locals_ = [line for line in original if "__vos_typed_" not in line]
+        body = block[len("".join(original)):]
+        declarations: list[str] = []
+        values = []
+        for number, old in enumerate(order, 1):
+            previous = f"__vos_typed_1_{old}"
+            token = f"__vos_typed_{fid}_{number}"
+            line, = (line for line in original if previous + "_result" in line)
+            declarations.insert(0, line.replace(previous, token))
+            body = re.sub(previous + r"(?!\d)", token, body)
+            kind = "Cap" if "*" in line else "I64" if "long" in line else "I32"
+            values.insert(0, {"value_id": fid * 100 + 2 * number, "kind": kind, "handle_id": []})
+            if old in (14, 22, 29, 32):
+                op, args = {"name": "advance"}, ["Cap", "I64"]
+            elif old in (15, 23, 30, 33):
+                op = {"name": "load", "payload_kind": kind, "width": 1 if old == 33 else 8,
+                      "extension": "unsigned" if old == 33 else "none"}
+                args = ["Cap"]
+            else:
+                op, args = {"name": "move", "payload_kind": kind}, [kind]
+            operations.append({
+                "function_id": fid, "operation_id": number, "token": token, "label": token + "_site",
+                "operation": op, "parameter_kinds": args, "result_kind": [kind],
+                "parameter_handle_ids": [[] for _ in args], "result_handle_id": [],
+                "ordered_effects": ["memory_read" if op["name"] == "load" else "pure"],
+            })
+        params = header.split("(")[1].removesuffix(")").split(", ")
+        parameters = [{"value_id": names.setdefault(param.split()[-1].lstrip("*"), 100 + len(names)),
+                       "kind": kind, "handle_id": []} for param, kind in zip(params, arguments, strict=True)]
+        for line in locals_:
+            local = line.split("$")[1].strip(";\n")
+            ident = int(local) if local.isdigit() else names.setdefault(local, 100 + len(names))
+            values.append({"value_id": ident, "kind": "I64" if "long" in line else "I32", "handle_id": []})
+        functions.append({
+            "function_id": fid, "name": name, "defined": 1, "parameter_kinds": arguments,
+            "result_kind": [] if fid == 33 else ["I32"], "values": parameters + values,
+            "parameter_handle_ids": [[] for _ in arguments], "result_handle_id": [],
+        })
+        bodies.append(header + "\n{\n" + "".join(declarations + locals_) + body + "\n}\n")
+    functions.extend([{"function_id": 4, "name": "external", "defined": 0}] * 2)
+    return "".join(bodies).encode(), {"functions": functions, "operations": operations}
+
+
+def _typed_results() -> None:
+    dump, manifest = _typed_input()
+    bound = typed_temporaries(dump, manifest)
+    ensure(len(bound) == 32, "each checked producer must have one mapping")
+    ensure(bound["$__vos_typed_11_7_result"] == {
+        "function_id": 11, "kind": "I32", "type": "unsigned char", "value_id": 1114,
+        "operation": {"name": "load", "payload_kind": "I32", "width": 1, "extension": "unsigned"},
+    }, "unsigned load at end of read helper")
+    for site, expected in zip(addition_sites(dump), [2212, 3308, 3324], strict=True):
+        record = bound[cast("str", site["temporary"])]
+        ensure(record["value_id"] == expected and record["operation"] == {"name": "move", "payload_kind": "I64"},
+               "wrong typed source for a guarded addition")
+
+
+def _typed_refusals() -> None:
+    dump, manifest = _typed_input()
+    for table, index, changes in (
+        ("functions", 0, {"defined": True}), ("functions", 2, {"result_kind": ["I32"]}),
+        ("functions", 1, {"parameter_kinds": ["Cap", "Cap", "I64", "I32"]}),
+        ("functions", 0, {"function_id": 22}), ("functions", 0, {"name": "other"}),
+        ("operations", 0, {"function_id": 33}), ("operations", 0, {"operation_id": True}),
+        ("operations", 2, {"operation": {"name": "move", "payload_kind": "Cap"}}),
+        ("operations", 2, {"parameter_kinds": ["I64", "Cap"]}),
+        ("operations", 3, {"ordered_effects": ["pure"]}),
+        ("operations", 4, {"token": "__vos_typed_11_4"}),
+        ("operations", 6, {"result_kind": ["I64"]}),
+        ("operations", 6, {"operation": {"name": "load", "payload_kind": "I32", "width": 1, "extension": "signed"}}),
+        ("operations", 6, {"operation": {"name": "load", "payload_kind": "I32", "width": True, "extension": "unsigned"}}),
+        ("operations", 13, {"result_handle_id": [1]}),
+        ("operations", 22, {"label": "__vos_typed_33_10_site"}),
+    ):
+        changed = deepcopy(manifest)
+        cast("list[Record]", changed[table])[index].update(changes)
+        with raises(ValueError, msg=f"{table} {index} {changes}"):
+            typed_temporaries(dump, changed)
+    for changes in ({"value_id": True}, {"value_id": 0}, {"value_id": 1112}, {"kind": "Cap"}, {"handle_id": [7]}):
+        changed = deepcopy(manifest)
+        values = cast("list[Record]", cast("list[Record]", changed["functions"])[0]["values"])
+        values[3].update(changes)
+        with raises(ValueError, msg=f"invalid value {changes}"):
+            typed_temporaries(dump, changed)
+    changed = deepcopy(manifest)
+    parameters = cast("list[Record]", cast("list[Record]", changed["functions"])[1]["values"])
+    parameters[0], parameters[1] = parameters[1], parameters[0]
+    with raises(ValueError, msg="shared backing parameter has a different identifier"):
+        typed_temporaries(dump, changed)
+    first, second = (f"$__vos_typed_22_{i}_result".encode() for i in (1, 2))
+    swapped = dump.replace(first, b"placeholder", 1).replace(second, first, 1).replace(b"placeholder", second)
+    with raises(ValueError, msg="swapped same-kind printed declarations"):
+        typed_temporaries(swapped, manifest)
+    values = cast("list[Record]", cast("list[Record]", manifest["functions"])[1]["values"])
+    values[-3], values[-4] = values[-4], values[-3]
+    with raises(ValueError, msg="swapped same-kind value IDs"):
+        typed_temporaries(dump, manifest)
+
+
 def cases() -> list[Case]:
     return [
         Case("clight-addition-byte-spans-and-consumers", _sites),
         Case("clight-refuses-changed-types-operands-guards-and-consumers", _refusals),
+        Case("clight-binds-checked-results-to-typed-values", _typed_results),
+        Case("clight-refuses-changed-typed-values-and-producers", _typed_refusals),
     ]

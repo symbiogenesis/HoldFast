@@ -6,19 +6,29 @@ The values passed through the typed builtins remain semantic premises.
 """
 
 import re
+from collections import Counter
 from typing import cast
+
+from toolchain.jsonutil import canonical_bytes
 
 _WORD = "unsigned long long"
 _SPAN = "struct holdfast_span_byte *"
+_BYTES = "unsigned char *"
 _TOKEN = re.compile(r'"[\w.]+"|[$\w]+|\S')
+type Record = dict[str, object]
 
 
 class _Body:
     """Cursor over one function, retaining byte offsets in the original ASCII dump."""
 
-    def __init__(self, text: str, name: str, signature: str, *, additions: int = 2) -> None:
+    def __init__(self, text: str, name: str, result: str, parameters: dict[str, str], *, additions: int = 2) -> None:
         self.name = name
         self.text = text
+        self.result = result
+        self.parameters = parameters
+        self.producers: dict[str, str] = {}
+        params = ", ".join(f"{ty}{'' if ty.endswith('*') else ' '}{arg}" for arg, ty in parameters.items())
+        signature = f"{result} {name}({params})"
         heads = list(re.finditer(rf"(?m)^[\w ]+\b{name}\s*\([^;{{}}]*\)\s*\{{", text))
         if len(heads) != 1 or heads[0][0] != signature + "\n{":
             raise ValueError(f"Clight {name} definition differs")
@@ -26,6 +36,7 @@ class _Body:
         stop = text.index("\n}", start)
         self.tokens = list(_TOKEN.finditer(text, start, stop))
         self.words = [token[0] for token in self.tokens]
+        self.counts = Counter(self.words)
         self.pos = 0
         self.types: dict[str, str] = {}
         while self.words[self.pos:self.pos + 1] == ["register"]:
@@ -35,7 +46,7 @@ class _Body:
                 raise ValueError(f"Clight {name} invalid register {var}")
             self.types[var] = " ".join(self.words[self.pos + 1:end - 1])
             self.pos = end + 1
-        if "register" in self.words[self.pos:] or self.words.count("+") != additions:
+        if "register" in self.words[self.pos:] or self.counts["+"] != additions:
             raise ValueError(f"Clight {name} unexpected declarations or additions")
 
     def seek_statement(self, var: str) -> None:
@@ -66,17 +77,18 @@ class _Body:
         self.pos += 1
         return var
 
-    def builtin(self, kind: str, *args: str) -> str:
-        var = self.begin_builtin(kind)
+    def builtin(self, kind: str, *args: str, operation: str = "move") -> str:
+        var = self.begin_builtin(kind, operation)
         self.expect(*args, ")", ";")
         return var
 
-    def begin_builtin(self, kind: str) -> str:
+    def begin_builtin(self, kind: str, operation: str) -> str:
         var = self.register(kind, r"\$__vos_typed_[0-9]+_[0-9]+_result")
         name = var[1:].removesuffix("_result")
-        if self.words.count(var) != 3 or self.words.count(f'"{name}"') != 1:
+        if self.counts[var] != 3 or self.counts[f'"{name}"'] != 1:
             raise ValueError(f"Clight {self.name} producer or use differs for {var}")
         self.expect("=", "builtin", "builtin", f'"{name}"', "(")
+        self.producers[var] = operation
         return var
 
     def addition(self, index: int, temporary: str, consumer: str) -> dict[str, object]:
@@ -90,31 +102,27 @@ class _Body:
         }
 
 
-def _read_offset(text: str) -> list[int]:
+def _read_offset(body: _Body) -> list[int]:
     """Check the complete read helper, including the cursor field and the byte scale."""
-    body = _Body(text, "holdfast_span_read", "unsigned char holdfast_span_read(unsigned char *backing, "
-                 "struct holdfast_span_byte *s, unsigned long long idx)", additions=1)
-    backing = body.builtin("unsigned char *", "$backing")
+    backing = body.builtin(_BYTES, "$backing")
     span = body.builtin(_SPAN, "$s")
-    field = body.builtin(f"{_WORD} *", span, ",", "0LL")
-    cursor = body.builtin(_WORD, field)
+    field = body.builtin(f"{_WORD} *", span, ",", "0LL", operation="advance")
+    cursor = body.builtin(_WORD, field, operation="load")
     index = body.builtin(_WORD, "$idx")
-    address = body.begin_builtin("unsigned char *")
+    address = body.begin_builtin(_BYTES, "advance")
     body.expect(backing, ",")
     offset = body.expression("(", "long", "long", ")", "(", cursor, "+", index, ")", "*", "1LL")
     body.expect(")", ";")
-    byte = body.builtin("unsigned char", address)
+    byte = body.builtin("unsigned char", address, operation="load")
     body.expect("return", byte, ";")
     if body.pos != len(body.words):
         raise ValueError("Clight unexpected code after read helper")
     return offset
 
 
-def _checksum(text: str) -> dict[str, object]:
-    body = _Body(text, "ComputePacketChecksum", "unsigned char ComputePacketChecksum(unsigned char *backing, "
-                 "struct holdfast_span_byte *pkt, unsigned char rawLen, unsigned long long payloadLen)")
+def _checksum(body: _Body, read: _Body) -> Record:
     body.seek_statement("$i")
-    if body.types.get("$i") != _WORD or body.words.count("$i") != 7:
+    if body.types.get("$i") != _WORD or body.counts["$i"] != 7:
         raise ValueError("Clight checksum index differs")
     body.expect("$i", "=", "0LLU", ";", "for", "(", ";", "1", ";")
     step = body.builtin(_WORD, "$i")
@@ -128,7 +136,7 @@ def _checksum(text: str) -> dict[str, object]:
     body.expect("if", "(")
     selected = body.expression(index, "<", count)
     body.expect(")", "{")
-    arena = body.builtin("unsigned char *", "$backing")
+    arena = body.builtin(_BYTES, "$backing")
     packet = body.builtin(_SPAN, "$pkt")
     offset = body.builtin(_WORD, "$i")
     body.register("unsigned char", r"\$[0-9]+")
@@ -137,15 +145,15 @@ def _checksum(text: str) -> dict[str, object]:
     body.expect(",")
     site = body.addition(0, offset, "holdfast_span_read")
     site["expression_spans"] = {"bound": bound, "selected": selected, "pointers": pointers,
-                                "read_offset": _read_offset(text)}
+                                "read_offset": _read_offset(read)}
     body.expect(")", ";")
+    # The printer moves the loop increment into the header. The frontend
+    # allocates its result after elaborating the body.
+    body.producers[step] = body.producers.pop(step)
     return site
 
 
-def _lengths(text: str) -> list[dict[str, object]]:
-    body = _Body(text, "PrepareAndValidatePacket", "void PrepareAndValidatePacket(unsigned char *backing, "
-                 "struct holdfast_Result_ValidatedPacket_ValidationError *out, "
-                 "struct holdfast_span_byte *dst, struct holdfast_span_byte *pkt)")
+def _lengths(body: _Body) -> list[Record]:
     if body.types.get("$payloadLen") != _WORD or body.types.get("$rawLen") != "unsigned char":
         raise ValueError("Clight payload length type differs")
     body.seek_statement("$rawLen")
@@ -176,10 +184,10 @@ def _lengths(text: str) -> list[dict[str, object]]:
         sites.append(body.addition(index, offset, f"{role}.Length"))
         body.expect(";")
         span = body.builtin(_SPAN, "$" + role)
-        pointer = body.builtin(f"{_WORD} *", span, ",", "16LL")
-        length = body.builtin(_WORD, pointer)
+        pointer = body.builtin(f"{_WORD} *", span, ",", "16LL", operation="advance")
+        length = body.builtin(_WORD, pointer, operation="load")
         extent = body.register(_WORD, r"\$holdfast_eval_[0-9]+")
-        if body.words.count(total) != 3 or body.words.count(extent) != 3:
+        if body.counts[total] != 3 or body.counts[extent] != 3:
             raise ValueError(f"Clight reused {role} comparison operands")
         body.expect("=", length, ";")
         lhs = body.builtin(_WORD, total)
@@ -196,13 +204,144 @@ def _lengths(text: str) -> list[dict[str, object]]:
     return sites
 
 
-def addition_sites(dump: bytes) -> list[dict[str, object]]:
-    """Bind the checksum read and the ordered packet and destination length tests."""
+def _parse(dump: bytes) -> tuple[list[Record], list[_Body]]:
     text = dump.decode("ascii")
     if any(marker in text for marker in ("/", "#", "\\", "\x00")):
         raise ValueError("unexpected syntax in packet Clight dump")
-    sites = [_checksum(text), *_lengths(text)]
+    read = _Body(text, "holdfast_span_read", "unsigned char",
+                 {"backing": _BYTES, "s": _SPAN, "idx": _WORD}, additions=1)
+    checksum = _Body(text, "ComputePacketChecksum", "unsigned char",
+                     {"backing": _BYTES, "pkt": _SPAN, "rawLen": "unsigned char", "payloadLen": _WORD})
+    validator = _Body(text, "PrepareAndValidatePacket", "void", {
+        "backing": _BYTES, "out": "struct holdfast_Result_ValidatedPacket_ValidationError *",
+        "dst": _SPAN, "pkt": _SPAN,
+    })
+    sites = [_checksum(checksum, read), *_lengths(validator)]
     starts = [cast("list[int]", site["span"])[0] for site in sites]
     if len({site["temporary"] for site in sites}) != 3 or starts != sorted(starts):
         raise ValueError("Clight additions have duplicate producers or reordered definitions")
-    return sites
+    return sites, [read, checksum, validator]
+
+
+def addition_sites(dump: bytes) -> list[Record]:
+    """Bind the checksum read and the ordered packet and destination length tests."""
+    return _parse(dump)[0]
+
+
+def _records(record: Record, key: str) -> list[Record]:
+    rows = record.get(key)
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        raise ValueError(f"Clight malformed {key}")
+    return cast("list[Record]", rows)
+
+
+def _identifier(record: Record, key: str) -> int:
+    value = record.get(key)
+    if type(value) is not int or value <= 0:
+        raise ValueError(f"Clight invalid {key}")
+    return value
+
+
+def _kind(ty: str) -> str:
+    if ty.endswith(" *"):
+        return "Cap"
+    if ty == _WORD:
+        return "I64"
+    if ty in ("int", "unsigned char"):
+        return "I32"
+    raise ValueError(f"Clight unsupported scalar {ty}")
+
+
+def _values(body: _Body, function: Record, atoms: dict[str, int], names: dict[int, str]) -> None:
+    params = [_kind(ty) for ty in body.parameters.values()]
+    result = [] if body.result == "void" else [_kind(body.result)]
+    if (_identifier(function, "defined") != 1 or function.get("parameter_kinds") != params
+            or function.get("result_kind") != result or function.get("result_handle_id") != []
+            or function.get("parameter_handle_ids") != [[] for _ in params]):
+        raise ValueError(f"Clight {body.name} signature differs from typed function")
+    declarations = [(f"${name}", ty) for name, ty in body.parameters.items()] + list(body.types.items())
+    for (name, ty), value in zip(declarations, _records(function, "values"), strict=True):
+        ident = _identifier(value, "value_id")
+        if (atoms.setdefault(name, ident) != ident or names.setdefault(ident, name) != name
+                or (name[1:] in body.parameters and name in body.types) or value.get("kind") != _kind(ty)
+                or value.get("handle_id") != [] or (name[1:].isdigit() and name != f"${ident}")):
+            raise ValueError(f"Clight {body.name} inconsistent value declaration for {name}")
+
+
+def _producer(row: Record, role: str, kind: str) -> Record:
+    operation: Record = {"name": role}
+    if role == "move":
+        operation["payload_kind"] = kind
+        args = [kind]
+    elif role == "advance":
+        args = ["Cap", "I64"]
+    elif role == "load":
+        args = ["Cap"]
+        operation.update(payload_kind=kind, width=8 if kind == "I64" else 1,
+                         extension="none" if kind == "I64" else "unsigned")
+    else:
+        raise ValueError(f"Clight unsupported producer {role}")
+    if (canonical_bytes(row.get("operation")) != canonical_bytes(operation)
+            or row.get("parameter_kinds") != args or row.get("result_kind") != [kind]
+            or row.get("parameter_handle_ids") != [[] for _ in args] or row.get("result_handle_id") != []
+            or row.get("ordered_effects") != ["memory_read" if role == "load" else "pure"]):
+        raise ValueError(f"Clight typed producer differs for {row['token']}")
+    return operation
+
+
+def _results(body: _Body, fid: int, operations: list[Record]) -> dict[str, Record]:
+    results = {}
+    rows = [op for op in operations if _identifier(op, "function_id") == fid]
+    for number, row in enumerate(rows, 1):
+        token = f"__vos_typed_{fid}_{number}"
+        if (_identifier(row, "operation_id") != number or row.get("token") != token
+                or row.get("label") != token + "_site" or body.counts[f'"{token}"'] != 1):
+            raise ValueError(f"Clight {body.name} invalid operation {token}")
+        if row.get("result_kind") != []:
+            var = f"${token}_result"
+            if var not in body.types or row.get("result_kind") != [_kind(body.types[var])]:
+                raise ValueError(f"Clight {body.name} result differs for {token}")
+            results[var] = row
+    registers = list(body.types)
+    if (registers[:len(results)] != list(reversed(results))
+            or any(var.startswith("$__vos_typed_") for var in registers[len(results):])
+            or [var for var in results if var in body.producers] != list(body.producers)):
+        raise ValueError(f"Clight {body.name} typed result order differs")
+    return results
+
+
+def typed_temporaries(dump: bytes, manifest: Record) -> dict[str, Record]:
+    """Join checked expressions to Q39's ordered Clight declarations and builtin operations.
+
+    The typed source manifest lists parameters followed by the printed register
+    declarations. The frontend prepends each fresh result to the registers, so
+    non-void operations must match the register prefix in reverse order.
+    """
+    _, bodies = _parse(dump)
+    functions = _records(manifest, "functions")
+    operations = _records(manifest, "operations")
+    bindings: dict[str, Record] = {}
+    atoms: dict[str, int] = {}
+    names = {_identifier(fn, "function_id"): str(fn.get("name")) for fn in functions}
+    previous = 0
+    for body in bodies:
+        function, = (fn for fn in functions if fn.get("name") == body.name)
+        fid = _identifier(function, "function_id")
+        # The compiler repeats external declarations. Each of the three
+        # checked definitions must have its own unambiguous identifier.
+        if sum(fn.get("function_id") == fid for fn in functions) != 1:
+            raise ValueError(f"Clight {body.name} reused function identifier")
+        _values(body, function, atoms, names)
+        results = _results(body, fid, operations)
+        for name, row in results.items():
+            if atoms[name] <= previous:
+                raise ValueError(f"Clight {body.name} typed value identifiers out of order")
+            previous = atoms[name]
+            if name in body.producers:
+                ty = body.types[name]
+                kind = _kind(ty)
+                bindings[name] = {
+                    "value_id": atoms[name], "function_id": fid, "kind": kind, "type": ty,
+                    "operation": _producer(row, body.producers[name], kind),
+                }
+    return bindings
