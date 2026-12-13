@@ -55,6 +55,13 @@ the projection appears in natural addition. Its dependent callable interface
 tracks type use in separate rows.
 [Locked index projection replay](../../tools/tests/test_holdfast_graded_client.py#_locked_indexed_record_projection)
 
+Projecting a field of an ordinary graded record checks the same demands as
+matching the whole record. The receiver contributes its full demand, the
+selected field is used once and every discarded field must admit zero uses.
+Local and imported graded records require a grade-checked caller. Dependent
+records use one shared computation grade and reject individual field grades.
+[Record projection controls](../../tools/tests/test_holdfast_graded_projection.py)
+
 A canonical `Box` keeps grade and payload distinct. Clients can construct,
 open, pass and return it across graded callables and public locked-module
 interfaces. A `.Value` projection on a box returned by a function or callback
@@ -250,10 +257,19 @@ checks both a computed `let` scrutinee and a parameter matched in place.
 functions, lambdas, let bindings and dependent eliminators. Its source
 fragment includes `Box`, `Sigma`, `Sum`, records, indexed
 `inductive` families, dependent motives and predicative universes.
-The grade-domain fragment supports `JoinDomain` ordered semirings,
-symbolic grade polynomials, custom `domain` declarations and
-`<grade q : D>` polymorphism. Failures identify the relevant source spans.
+Built-in domains support `JoinDomain` ordered semirings, symbolic grade
+polynomials and `<grade q : D>` polymorphism. Failures identify the
+relevant source spans.
 [Unified graded replay](../../tools/tests/test_holdfast_graded.py#_domains_and_grade_polymorphism) · [General modal replay](../../tools/tests/test_holdfast_graded_modal.py#_general_modal_source_replay) · [Sums and presence replay](../../tools/tests/test_holdfast_graded_modal.py#_sums_and_presence_modal_replay)
+
+For concrete grades a source `domain` can name either of two built-in
+structures. The checker matches the constants and typed operations against
+`NatBound` (`0`, `1`, `+`, `*`, `<=`) or `Presence` (`false`, `true`, `||`,
+`&&`, `!used || allowed`). An optional interpretation maps a natural to
+itself or tests it against zero, respectively. The optional `laws true`
+entry supplies no evidence for other operations. Other definitions and
+symbolic grades over a custom domain are refused.
+[Domain declaration controls](../../tools/tests/test_holdfast_graded_domains.py)
 
 Symbolic `NatBound` demand takes the maximum of branch demands. Rocq checks
 the bound under every grade assignment, including when a callable consumes
@@ -318,10 +334,16 @@ Rocq certificate binds the original constraints, domain, assignments and
 theorem inventory before checking the proofs.
 [Bound propagation and replay](../../tools/tests/test_holdfast_graded_inference.py)
 
-Separate Rocq trials cover metatheory, call-by-value erasure and skipping
-substitution when the type-use row establishes zero demand. The locked client
-replay checks the projected callable and record interfaces against an importing
-client. The extension qualification governs the remaining correspondence duties.
+Separate Rocq trials cover metatheory, call-by-value erasure and substitution
+skipping. A zero in the type-use row can arise from a promotion such as
+`Box<Nat, 0>(n).Value` even when `n` is free in a vector length. Before
+skipping substitution or dropping a binder, the frontend checks for free
+occurrences in later parameter types and the result.
+[Zero-grade promotion controls](../../tools/tests/test_holdfast_graded_dependencies.py)
+
+The locked client replay checks the projected callable and record interfaces
+against an importing client. The extension qualification governs the remaining
+correspondence duties.
 [Metatheory](../../tools/tests/test_holdfast_graded_metatheory.py) · [Erasure replay](../../tools/tests/test_holdfast_graded_cbv.py) · [Zero-type-use benchmark](../../tools/tests/test_holdfast_graded.py#_q25cb_zero_type_use_skip_and_benchmark) · [Client replay](../../tools/tests/test_holdfast_graded_client.py) · [Extension qualification](../extensions/graded-foundation.md#extension-selection-and-qualification)
 
 In the mathematical `Span<byte>` model, an argument that writes through nested
@@ -385,6 +407,20 @@ yield located refusals.
   arguments. `_` requests inference. Unresolved or escaping metavariables
   fail the check. Calls keep their declared arity, so `Fn() -> Unit`
   and `Fn(Unit) -> Unit` are distinct.
+- Callbacks preserve the call mode (`Fn`, `FnMut` or `FnOnce`) and each
+  parameter's loan or ownership mode. Untyped lambda parameters inherit
+  their modes from the expected signature. The prototype refuses `out`
+  and `owned` lambda parameters. Higher-ranked signatures can rename bound
+  regions while preserving which inputs and result share each region.
+  For a borrowed result, the lambda check conservatively rejects references
+  to inputs from other bound regions anywhere in the body.
+  [Mode checks](../../tools/tests/test_holdfast_elaborate.py#_callback_modes) ·
+  [Region checks](../../tools/tests/test_holdfast_loan_returns.py#_higher_ranked_view_callback)
+- A `shared ref` value can change through an alias and cannot serve as a
+  [stable type index](../language/core-design.md#dependency-and-joins).
+  The check also applies to generic aliases and indices of types such as
+  `usize` and `bool`.
+  [Index checks](../../tools/tests/test_holdfast_elaborate.py#_stable_dependent_arguments)
 - A call can use a positional prefix followed by labels in declaration order.
   The checker instantiates types and preconditions left to right. Named
   `Fn` parameters can accept labels. A function passed to a plain

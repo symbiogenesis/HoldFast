@@ -67,6 +67,13 @@ The returned function uses `values` once. The checker counts four type uses of
 `n`, two in each vector type. `PreserveLength` gives its first argument grade
 zero, so `n + n` contributes zero computation uses.
 
+What if evaluating a length argument also writes to borrowed storage?
+In the [Rocq model of ordered arguments](../tooling/elaboration-prototype.md#general-modal-domains-sums-and-type-grade-replay),
+the first argument writes a byte and returns a length used only in types.
+The loan must end and the write must reach the owner before the next
+argument can borrow that byte and read the new value. The grade describes
+uses of the length. It gives no permission to skip the write.
+
 <a id="graded-modal-types"></a>
 
 ## What is a graded modal type?

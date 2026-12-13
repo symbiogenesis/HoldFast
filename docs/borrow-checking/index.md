@@ -73,6 +73,11 @@ The range checks limit both indices to rows 0 and 1. The `i != j` guard proves
 disjointness. With `i = 0` and `j = 1`, the helper clears row 1, reads the first
 byte of row 0 if present, and leaves row 2 untouched.
 
+The [vector length](../dependent-types/index.md#indexed-vectors) stays at
+three even though one row changes. A [grade on the length](../graded-types/index.md#dependent-grade)
+counts how the length is used. The loan checker separately checks which
+rows can be read or written together.
+
 Remove `&& i != j` and both indices can name the same row. The native checker
 rejects `ref rows[j]` because disjointness is unproved. The regression test checks
 that refusal and independently replays the accepted read and writeback in Rocq.
