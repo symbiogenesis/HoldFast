@@ -411,13 +411,16 @@ def _qualify_packet_source_core_case() -> None:
         "binding_resolves_packet", "binding_typed_packet_erasure", "binding_resolved_execution",
         "binding_retained_resolution", "binding_retained_contract",
         "binding_auxiliary_erasure", "binding_packet_laws", "binding_resource_restoration",
-        "binding_reconstructed_packet",
+        "binding_typed_file_erasure", "binding_erased_execution", "binding_erased_header",
+        "binding_erased_scenarios", "binding_reconstructed_packet",
     ], "packet file audit must connect the exact source, classifier, caller and changed-specification control")
     ensure(rocq["reconstruction_theorems"] == [
         "PacketTyping.resolve_sound", "PacketTyping.typing_controls",
+        "PacketTyping.file_erasure_sound",
         "PacketContract.elaborated_guarantees", "PacketContract.execution_contract",
         "PacketAuxiliary.check_sound", "PacketAuxiliary.auxiliary_controls",
         "PacketAuxiliary.Loop.loop_annotations", "PacketAuxiliary.Loop.loop_controls",
+        "PacketAuxiliary.header_execution", "PacketAuxiliary.header_control",
         "PacketLaws.fill_loop_witness", "PacketLaws.scenario_execution", "PacketLaws.view_controls",
         "PacketLaws.span_witnesses", "PacketLaws.packet_witnesses", "PacketLaws.check_sound", "PacketLaws.law_controls",
         "PacketResources.arena_preservation", "PacketResources.resource_restoration", "PacketResources.resource_controls",
@@ -448,8 +451,15 @@ def _qualify_packet_source_core_case() -> None:
                    "packet_elaborated_execution.v", "packet_package_syntax.v", "packet_outcome_syntax.v",
                    "sync_core.v", "packet_caller.v", "packet_contract.v",
                    "packet_auxiliary.v", "packet_laws.v", "packet_resources.v")
+    module_erasure = cast("dict[str, object]", report["module_erasure"])
+    module_units = cast("dict[str, str]", module_erasure["unit_sha256"])
+    original = first_slice.packet_gallina(ROOT)
+    shared = rocq_cache.with_shared_prelude(original.decode("utf-8"))
+    ensure(module_erasure["original_elaboration_sha256"] == package["elaboration_sha256"] == sha256_bytes(original)
+           and shared is not None and module_units["FirstSlice.v"] == sha256_bytes(shared.encode("utf-8")),
+           "the packet proofs must use the same elaboration under the exact shared prelude")
     expected_units = {
-        "FirstSlice.v": package["elaboration_sha256"],
+        **module_units,
         **{name: sha256_bytes((TOOLS / "rocq" / name).read_bytes()) for name in proof_units},
         "PacketAuthoredBinding.v": binding_digest,
     }
@@ -472,7 +482,6 @@ def _qualify_packet_source_core_case() -> None:
         ensure(packet_source_core._render_binding_rocq(changed) != binding,
                f"same-prefix runtime digest for {name} reused the binding")
 
-    module_erasure = cast("dict[str, object]", report["module_erasure"])
     generated_erasure = cast("dict[str, object]", generated_report["module_erasure"])
     ensure(module_erasure["rocq_verified"] is True and generated_erasure["rocq_verified"] is False
            and {**generated_erasure, "rocq_verified": True} == module_erasure,
@@ -503,14 +512,13 @@ def _qualify_packet_source_core_case() -> None:
            and neighbor_package["elaboration_sha256"] != package["elaboration_sha256"],
            "the erasure proof must bind a separately elaborated instrumented source")
     erasure_units = cast("dict[str, str]", pure_neighbor["unit_sha256"])
-    module_units = cast("dict[str, str]", module_erasure["unit_sha256"])
-    ensure(set(module_units) == {"HoldFastPrelude.v", "PacketOriginal.v", "PacketWithoutTheorems.v", "PacketModuleErasure.v"}
-           and module_units["PacketOriginal.v"] == erasure_units["PacketOriginal.v"]
-           and module_units["PacketWithoutTheorems.v"] != erasure_units["PacketOriginal.v"],
+    ensure(set(module_units) == {"HoldFastPrelude.v", "FirstSlice.v", "PacketWithoutTheorems.v", "PacketModuleErasure.v"}
+           and module_units["FirstSlice.v"] == erasure_units["FirstSlice.v"]
+           and module_units["PacketWithoutTheorems.v"] != erasure_units["FirstSlice.v"],
            "module and inline erasure proofs must compare against the same original elaboration")
-    ensure(set(erasure_units) == {"HoldFastPrelude.v", "PacketOriginal.v", "PacketInstrumented.v", "PacketProofErasure.v"}
+    ensure(set(erasure_units) == {"HoldFastPrelude.v", "FirstSlice.v", "PacketInstrumented.v", "PacketProofErasure.v"}
            and erasure_units["HoldFastPrelude.v"] == sha256_bytes(rocq_cache.prelude_source())
-           and erasure_units["PacketOriginal.v"] != erasure_units["PacketInstrumented.v"],
+           and erasure_units["FirstSlice.v"] != erasure_units["PacketInstrumented.v"],
            "the erasure theorem must compare distinct elaborations under the shared prelude")
     exports = cast("list[str]", pure_neighbor["theorems"])
     ensure(len(exports) == 7 and any(name.endswith("WritePacket8_post_pkt") for name in exports)
@@ -1185,6 +1193,9 @@ def _packet_file_source_replay() -> None:
         "Proof. vm_compute. reflexivity. Qed.",
         "Goal PacketPackageSyntax.scan true 0%N theorem_free_source (tl retained_declarations) = false.",
         "Proof. vm_compute. reflexivity. Qed.",
+        "Definition exact_erasure source := PacketPackageSyntax.check_blanks 0%N",
+        "  packet_source source packet_declarations.",
+        "Goal exact_erasure theorem_free_source = true. Proof. vm_compute. reflexivity. Qed.",
         "Definition rows_at (src : list nat) := map (fun row =>",
         "  declaration_at src (fst (fst row)) (snd (fst row))) packet_declarations.",
         "Goal PacketTyping.resolve (rows_at packet_source) = Some canonical_runtime_steps.",
@@ -1194,6 +1205,18 @@ def _packet_file_source_replay() -> None:
         "Goal PacketAuxiliary.check (rows_at packet_source) = true /\\ PacketLaws.check (rows_at packet_source) = true.",
         "Proof. vm_compute. split; reflexivity. Qed.",
     ]
+    # The second scan accepts either whitespace. The erasure relation must
+    # still reject changing one byte inside a theorem or in the following gap.
+    first, end = next(cast("list[int]", row["span"]) for row in declarations if row["kind"] == "theorem")
+    for index in (first, end):
+        ensure(blanked[index] in b" \r\n", "the alteration must affect whitespace only")
+        goals.extend((
+            f"Goal let changed := (firstn (N.to_nat {index}%N) theorem_free_source ++",
+            f"  9 :: skipn (N.to_nat {index + 1}%N) theorem_free_source)%list in",
+            "  PacketPackageSyntax.scan true 0%N changed retained_declarations = true /\\",
+            "  exact_erasure changed = false.",
+            "Proof. vm_compute. split; reflexivity. Qed.",
+        ))
     for needle, old, new, expected in (
         (b"s7.Write(7, b7)", b"b7", b"b6",
          "PacketAuxiliary.parse changed = Some PacketAuxiliary.changed_last_argument /\\ "

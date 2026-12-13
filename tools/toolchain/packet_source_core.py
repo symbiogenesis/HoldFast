@@ -137,13 +137,16 @@ PACKET_PACKAGE_THEOREMS: Final = (
     "binding_resolves_packet", "binding_typed_packet_erasure", "binding_resolved_execution",
     "binding_retained_resolution", "binding_retained_contract",
     "binding_auxiliary_erasure", "binding_packet_laws", "binding_resource_restoration",
-    "binding_reconstructed_packet",
+    "binding_typed_file_erasure", "binding_erased_execution", "binding_erased_header",
+    "binding_erased_scenarios", "binding_reconstructed_packet",
 )
 PACKET_RECONSTRUCTION_THEOREMS: Final = (
     "PacketTyping.resolve_sound", "PacketTyping.typing_controls",
+    "PacketTyping.file_erasure_sound",
     "PacketContract.elaborated_guarantees", "PacketContract.execution_contract",
     "PacketAuxiliary.check_sound", "PacketAuxiliary.auxiliary_controls",
     "PacketAuxiliary.Loop.loop_annotations", "PacketAuxiliary.Loop.loop_controls",
+    "PacketAuxiliary.header_execution", "PacketAuxiliary.header_control",
     "PacketLaws.fill_loop_witness", "PacketLaws.scenario_execution", "PacketLaws.view_controls",
     "PacketLaws.span_witnesses", "PacketLaws.packet_witnesses", "PacketLaws.check_sound", "PacketLaws.law_controls",
     "PacketResources.arena_preservation", "PacketResources.resource_restoration", "PacketResources.resource_controls",
@@ -1649,11 +1652,7 @@ Proof. vm_compute. reflexivity. Qed.
 
 Definition theorem_free_source : list nat := {_byte_term(erased)}.
 
-Definition retained_declaration (row : GuardSyntax.source_fragment) :=
-  let ts := GuardSyntax.tokens (map Ascii.ascii_of_nat (snd row)) [] in
-  negb (GuardSyntax.same_list String.eqb (firstn 2 ts) (PacketPackageSyntax.lex "public theorem"%string)).
-
-Definition retained_declarations := filter retained_declaration packet_declarations.
+Definition retained_declarations := PacketPackageSyntax.retained packet_declarations.
 
 Theorem binding_theorem_erasure_coverage :
   List.length retained_declarations = 13 /\\
@@ -1769,6 +1768,7 @@ Import ListNotations.
 Require Import packet_authored_core packet_source_correspondence packet_elaborated_execution.
 Require Import packet_package_syntax packet_outcome_syntax packet_caller.
 Require Import packet_contract packet_auxiliary packet_laws packet_resources.
+Require Import PacketModuleErasure.
 Import PacketAuthoredCore FirstSlice.HoldFast_HoldFast_FirstSlice.
 Open Scope nat_scope.
 
@@ -1876,6 +1876,16 @@ Theorem binding_retained_resolution :
   T.resolve retained_declarations = T.resolve packet_declarations /\\
   firstn 4 (skipn 6 retained_declarations) = outcome_definitions.
 Proof. vm_compute. split; reflexivity. Qed.
+
+Theorem binding_typed_file_erasure :
+  T.file_erasure packet_source packet_declarations theorem_free_source
+    (erase_proof_steps (core_steps extracted_model)).
+Proof.
+  refine (T.file_erasure_sound _ _ _ _ binding_typed_packet_erasure binding_resolves_packet
+    _ (proj2 binding_theorem_erasure_coverage) _).
+  - vm_compute. reflexivity.
+  - vm_compute. reflexivity.
+Qed.
 
 Theorem binding_auxiliary_erasure :
   PacketAuxiliary.correspondence packet_declarations /\\
@@ -2114,27 +2124,73 @@ Proof.
   - intros dst pkt. rewrite (proj1 binding_retained_resolution). apply binding_resolved_execution.
 Qed.
 
+Module A := PacketAuxiliary.
+Module L := PacketLaws.
+
+Definition erased_code := L.implements
+  Erased.holdfast_d42_PrepareAndValidatePacket Erased.holdfast_d42_PrepareAndValidatePacket_post_dst
+  Erased.holdfast_d32_SpecPacketValid.
+
+Definition erased_run dst pkt :=
+  Some (L.invoke erased_code dst pkt, L.post_dst erased_code dst pkt).
+
+Theorem binding_erased_execution dst pkt :
+  E.run (erase_proof_steps (core_steps extracted_model)) dst pkt
+    (C.byte_literal 0) extracted_expected_checksum_offset = erased_run dst pkt.
+Proof.
+  rewrite E.erase_steps_run.
+  unfold erased_run. cbn [erased_code L.invoke L.post_dst].
+  rewrite <- retained_PrepareAndValidatePacket, <- retained_PrepareAndValidatePacket_post_dst.
+  exact (binding_elaborated_execution dst pkt).
+Qed.
+
+Definition erased_header :=
+  exists p, A.parse retained_declarations = Some p /\\
+    A.header_agrees (A.prepare p)
+      Erased.holdfast_d20_PrepareSliceHeader Erased.holdfast_d20_PrepareSliceHeader_post_dst.
+
+Theorem binding_erased_header : erased_header.
+Proof.
+  destruct (proj2 (proj2 binding_auxiliary_erasure)) as [p [parsed [_ [loop [exports _]]]]].
+  exists p. split; [exact parsed |]. apply A.header_execution; [exact loop |].
+  rewrite <- retained_PrepareSliceHeader, <- retained_PrepareSliceHeader_post_dst.
+  exact (proj2 (proj2 exports)).
+Qed.
+
+Theorem binding_erased_scenarios : L.reconstructed_for packet_declarations erased_code.
+Proof.
+  unfold erased_code.
+  rewrite <- retained_PrepareAndValidatePacket, <- retained_PrepareAndValidatePacket_post_dst,
+    <- retained_SpecPacketValid.
+  exact binding_packet_laws.
+Qed.
+
 Theorem binding_reconstructed_packet :
-  PacketLaws.reconstructed packet_declarations /\\
-  PacketPackageSyntax.covers true 0%N theorem_free_source retained_declarations /\\
+  L.reconstructed_for packet_declarations erased_code /\\
+  erased_header /\\
   PacketAuxiliary.correspondence retained_declarations /\\
   O.check (firstn 4 (skipn 6 retained_declarations)) = true /\\
   exists steps, T.resolve retained_declarations = Some steps /\\
-    T.typed_erasure packet_source packet_declarations steps /\\
-    PacketContract.satisfies entry_contract (fun dst pkt =>
-      E.run steps dst pkt (C.byte_literal 0) extracted_expected_checksum_offset) /\\
+    T.file_erasure packet_source packet_declarations theorem_free_source steps /\\
+    (forall dst pkt, E.run steps dst pkt (C.byte_literal 0) extracted_expected_checksum_offset =
+       erased_run dst pkt) /\\
+    PacketContract.satisfies entry_contract erased_run /\\
     (forall inp, eval_steps inp init_exec_state steps = eval_authored_core extracted_model inp) /\\
     PacketResources.restores extracted_model.
 Proof.
-  split; [exact binding_packet_laws |].
-  split; [exact (proj2 binding_theorem_erasure_coverage) |].
+  split; [exact binding_erased_scenarios |].
+  split; [exact binding_erased_header |].
   split; [exact (proj2 (proj2 binding_auxiliary_erasure)) |].
   destruct binding_retained_resolution as [resolved outcomes].
   split; [rewrite outcomes; exact binding_parses_outcome_definitions |].
   rewrite binding_resolves_packet in resolved. eexists. split; [exact resolved |].
-  split; [exact binding_typed_packet_erasure |].
+  split; [exact binding_typed_file_erasure |].
+  split; [exact binding_erased_execution |].
   split.
-  - pose proof binding_retained_contract as contract. rewrite resolved in contract. exact contract.
+  - apply PacketContract.execution_contract.
+    + exact (proj2 (proj2 binding_parses_packet_contracts)).
+    + intros dst pkt. rewrite <- binding_erased_execution, E.erase_steps_run.
+      exact (binding_elaborated_execution dst pkt).
   - split; [apply authored_core_proof_erasure_preserves_semantics | exact binding_resource_restoration].
 Qed.
 
@@ -2175,13 +2231,14 @@ End PacketAuthoredBinding.
 """
 
 
-def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
+def _replay_rocq_binding(units: Sequence[tuple[str, bytes]], erasure_refs: Sequence[str]) -> JsonObject:
     for filename, data in units:
         source = data.decode("utf-8")
         solver_ledger.check_kernel_profile(source)
         if ledger := solver_ledger.ledger(source):
             raise ValueError(f"{filename} must declare zero axioms, found {ledger}")
     theorem_refs = [
+        *erasure_refs,
         *(f"PacketAuthoredCore.{name}" for name in PACKET_AUTHORED_CORE_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_AUTHORED_BINDING_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_PREDICATE_SYNTAX_THEOREMS),
@@ -2200,7 +2257,7 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         units,
         audit_imports=(
             "packet_authored_core", "packet_package_syntax", "packet_outcome_syntax", "packet_contract",
-            "packet_auxiliary", "packet_laws", "packet_resources", "PacketAuthoredBinding",
+            "packet_auxiliary", "packet_laws", "packet_resources", "PacketModuleErasure", "PacketAuthoredBinding",
         ),
         theorem_refs=theorem_refs,
         module_name="PacketAuthoredBinding",
@@ -2520,7 +2577,7 @@ def _run_negative_controls(
 
 def _shared_packet_units(clean: str, filename: str, neighbor: str) -> list[tuple[str, bytes]]:
     units = [("HoldFastPrelude.v", rocq_cache.prelude_source())]
-    for unit, elaboration in (("PacketOriginal.v", clean), (filename, neighbor)):
+    for unit, elaboration in (("FirstSlice.v", clean), (filename, neighbor)):
         shared = rocq_cache.with_shared_prelude(elaboration)
         if shared is None:
             raise ValueError("packet erasure comparison requires the exact generated HoldFast prelude")
@@ -2554,10 +2611,10 @@ def _module_contract_statements(gallina: str, exports: Mapping[str, str], contra
     return statements
 
 
-def _verify_module_erasure(
-    root: Path, core: JsonObject, clean: CheckedElaboration, *, replay_rocq: bool,
-) -> JsonObject:
-    """Re-elaborate all surviving declarations and compare their terms under the shared prelude."""
+def _module_erasure_units(
+    root: Path, core: JsonObject, clean: CheckedElaboration,
+) -> tuple[list[tuple[str, bytes]], list[str], JsonObject]:
+    """Re-elaborate the surviving declarations for the same audit as the checked packet file."""
     source, removed = _erase_packet_theorems(core)
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
@@ -2598,8 +2655,8 @@ def _verify_module_erasure(
     # Rewrite the two largest applications before conversion so each
     # postcondition can reuse the checked function equalities.
     comparison = [
-        "Require PacketOriginal PacketWithoutTheorems.",
-        "Module Original := PacketOriginal.HoldFast_HoldFast_FirstSlice.",
+        "Require FirstSlice PacketWithoutTheorems.",
+        "Module Original := FirstSlice.HoldFast_HoldFast_FirstSlice.",
         "Module Erased := PacketWithoutTheorems.HoldFast_HoldFast_FirstSlice.",
         "Definition statement {P : Prop} (_ : P) : Prop := P.",
         *(f"Definition retained_{name} : @Original.{before[name]} = @Erased.{after[name]} := eq_refl."
@@ -2614,15 +2671,9 @@ def _verify_module_erasure(
     contract_equalities = [f"contract_{name}" for name in contracts]
     witnesses = [f"{module}.{table[name]}" for module, table in (("Original", before), ("Erased", after))
                  for name in contracts]
-    if replay_rocq:
-        axioms, _, _ = rocq_cache.verify_gallina_units(
-            units, audit_imports=("PacketModuleErasure",), theorem_refs=[*theorems, *contract_equalities, *witnesses],
-            module_name="PacketModuleErasure", prefix="holdfast-packet-module-erasure-",
-        )
-        if axioms:
-            raise ValueError(f"packet module erasure has unexpected axioms: {axioms}")
-    return {
+    return units, [*theorems, *contract_equalities, *witnesses], {
         "erased_theorems": removed,
+        "original_elaboration_sha256": sha256_bytes(clean.gallina.encode("utf-8")),
         "source_sha256": checked.source_sha256,
         "syntax_sha256": sha256_bytes(checked.syntax),
         "elaboration_sha256": sha256_bytes(checked.gallina.encode("utf-8")),
@@ -2631,15 +2682,14 @@ def _verify_module_erasure(
         "contract_equalities": contract_equalities,
         "contract_witnesses": witnesses,
         "contract_statements_sha256": json_digest(statements),
-        "rocq_verified": replay_rocq,
     }
 
 
 def _packet_erasure_units(clean: str, instrumented: str) -> list[tuple[str, bytes]]:
     units = _shared_packet_units(clean, "PacketInstrumented.v", instrumented)
     comparison = [
-        "Require PacketOriginal PacketInstrumented.",
-        "Module Original := PacketOriginal.HoldFast_HoldFast_FirstSlice.",
+        "Require FirstSlice PacketInstrumented.",
+        "Module Original := FirstSlice.HoldFast_HoldFast_FirstSlice.",
         "Module Instrumented := PacketInstrumented.HoldFast_HoldFast_FirstSlice.",
         *(f"Definition equal_{name} : @Original.{name} = @Instrumented.{name} := eq_refl."
           for name in _ERASURE_EXPORTS),
@@ -2739,7 +2789,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
     pure_neighbor = _verify_pure_inline_proof_neighbor(
         root, source_bytes, core_report, checked, lowered_c, replay_rocq=replay_rocq,
     )
-    module_erasure = _verify_module_erasure(root, core_report, checked, replay_rocq=replay_rocq)
+    erasure_units, erasure_refs, module_erasure = _module_erasure_units(root, core_report, checked)
     negative_controls = _run_negative_controls(
         root, source_bytes, parsed, checked, lowered_c, observations
     )
@@ -2747,13 +2797,13 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
     binding_text = _render_binding_rocq(core_report)
     proof_dir = root / "tools" / "rocq"
     units = [
-        ("FirstSlice.v", checked.gallina.encode("utf-8")),
+        *erasure_units,
         *((name, (proof_dir / name).read_bytes()) for name in PACKET_PROOF_UNITS),
         ("PacketAuthoredBinding.v", binding_text.encode("utf-8")),
     ]
     unit_sha256 = {name: sha256_bytes(data) for name, data in units}
     rocq_report: JsonObject = {
-        **(_replay_rocq_binding(units) if replay_rocq else {"rocq_verified": False, "axioms": []}),
+        **(_replay_rocq_binding(units, erasure_refs) if replay_rocq else {"rocq_verified": False, "axioms": []}),
         "core_theorems": list(PACKET_AUTHORED_CORE_THEOREMS),
         "binding_theorems": list(PACKET_AUTHORED_BINDING_THEOREMS),
         "predicate_syntax_theorems": list(PACKET_PREDICATE_SYNTAX_THEOREMS),
@@ -2777,7 +2827,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
         "open_refinement_claims": core_report["open_refinement_claims"],
         "core": core_report,
         "pure_inline_proof_neighbor": pure_neighbor,
-        "module_erasure": module_erasure,
+        "module_erasure": {**module_erasure, "rocq_verified": rocq_report["rocq_verified"]},
         "negative_controls": negative_controls,
         "rocq": {**rocq_report, "binding_sha256": unit_sha256["PacketAuthoredBinding.v"], "unit_sha256": unit_sha256},
     }

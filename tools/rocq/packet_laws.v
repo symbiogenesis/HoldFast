@@ -426,13 +426,25 @@ Definition accepted count (check_base : bool) (reads : list (nat * string)) :=
           " Ok(ValidatedPacket(copied, payloadView)) => " ++ text assertion ++ ", Err(_) => false }")
     (C.Accepted (size count)) assertion.
 
-Definition scenario_holds e spec after :=
+(* Interpret each scenario on a supplied implementation, including the
+   validity predicate used by the erased assertions. *)
+Record implementation := implements {
+  invoke : Span -> Span -> holdfast_Result holdfast_d5_ValidatedPacket holdfast_d0_ValidationError;
+  post_dst : Span -> Span -> Span;
+  valid : Span -> Span -> bool
+}.
+
+Definition original := implements validate destination holdfast_d44_SpecPacketValid.
+
+Definition scenario_holds code e spec after :=
   let d := run dst e in
   let p := run pkt e in
-  observation d p (verdict spec) /\ destination d p = run after e /\
-  match validate d p with
+  (C.observe (invoke code d p) = verdict spec /\
+   valid code d p = match verdict spec with C.Accepted _ => true | _ => false end) /\
+  post_dst code d p = run after e /\
+  match invoke code d p with
   | inl _ => True
-  | inr (n, v) => inspect_view e (destination d p) n v (view_assertion spec)
+  | inr (n, v) => inspect_view e (post_dst code d p) n v (view_assertion spec)
   end.
 
 Lemma prove_scenario e spec after :
@@ -445,7 +457,7 @@ Lemma prove_scenario e spec after :
   match verdict spec with
   | C.Accepted n => inspect_view e (run after e) n (payload (run after e) n) (view_assertion spec)
   | _ => True
-  end -> scenario_holds e spec after.
+  end -> scenario_holds original e spec after.
 Proof.
   intros d p rd wr rp classified same checked.
   pose proof (classify_observation d p _ rd wr rp classified) as observed.
@@ -461,11 +473,11 @@ Proof.
   now rewrite result, post.
 Qed.
 
-Definition packet name params pre spec after (post : term Span -> term bool) :=
+Definition packet code name params pre spec after (post : term Span -> term bool) :=
   let exported := direct name ([Ref "dst"; Shared "pkt"] ++ params)%list pre (holds (post after))
     ("let outcome = PrepareAndValidatePacket(ref dst, in pkt); assert " ++ claim spec ++ ";") in
   (fst exported, snd exported /\ forall e,
-     fold_right (fun x rest => run x e -> rest) (scenario_holds e spec after) pre).
+     fold_right (fun x rest => run x e -> rest) (scenario_holds code e spec after) pre).
 
 Definition incoming minimum := holds (both (rd pkt) (ge (len pkt) (num minimum))).
 Definition separate := holds (disjoint dst pkt).
@@ -481,29 +493,29 @@ Definition seed := octet "0x5A" 90 eq_refl.
 Definition max_payload := octet "0x04" 4 eq_refl.
 Definition view_bytes := [(0, "b0"); (1, "b1")].
 
-Definition empty_packet :=
+Definition empty_packet code :=
   let after := accepted_destination 0 zero seed in
   let header d p := both (both (both p (is_byte d 1 zero)) (is_byte d 2 seed)) (is_byte d 3 flags) in
-  packet "ValidateEmptyPacketOk" [Size "frameIdx"]
+  packet code "ValidateEmptyPacketOk" [Size "frameIdx"]
     [bounded; incoming 4; separate; holds (header pkt (is_byte pkt 0 magic)); suffix]
     (accepted 0 true []) after
     (fun d => let first := header d (both (unchanged dst d) (is_byte d 0 magic)) in
       framed d (both (both first (is_byte d 4 zero)) (is_byte d 7 zero))).
 
-Definition full_packet :=
+Definition full_packet code :=
   let raw := max_payload in
   let sum := xor (xor (xor (byte "b0") (byte "b1")) (byte "b2")) (byte "b3") in
   let check := group (xor (group (xor seed raw)) (group sum)) in
   let after := accepted_destination 4 raw check in
   let last d x := both (both x (is_byte d 6 (byte "b2"))) (is_byte d 7 (byte "b3")) in
-  packet "ValidateFullPacketOk" [Byte "b0"; Byte "b1"; Byte "b2"; Byte "b3"; Size "frameIdx"]
+  packet code "ValidateFullPacketOk" [Byte "b0"; Byte "b1"; Byte "b2"; Byte "b3"; Size "frameIdx"]
     [bounded; incoming 8; separate; header_len raw; holds (last pkt (two_bytes pkt));
      equal check_byte check; suffix]
     (accepted 4 true (view_bytes ++ [(2, "b2"); (3, "b3")])) after
     (fun d => let first := both (both (stable dst d) (is_byte d 4 (byte "b0"))) (is_byte d 5 (byte "b1")) in
       framed d (last d first)).
 
-Definition partial_packet (accepts : bool) :=
+Definition partial_packet code (accepts : bool) :=
   let raw := octet "0x02" 2 eq_refl in
   let check := group (xor (group (xor seed raw)) (group (xor (byte "b0") (byte "b1")))) in
   let condition := if accepts then equal check_byte check
@@ -512,34 +524,35 @@ Definition partial_packet (accepts : bool) :=
   let pre := [enough; incoming 6; separate; header_len raw; holds (two_bytes pkt); condition; suffix] in
   if accepts then
     let after := accepted_destination 2 raw check in
-    packet "ValidatePartialPacketScrubsStaleAndTrailingBytes" params pre (accepted 2 false view_bytes) after
+    packet code "ValidatePartialPacketScrubsStaleAndTrailingBytes" params pre (accepted 2 false view_bytes) after
       (fun d => framed d (both (both (two_bytes d) (is_byte d 6 zero)) (is_byte d 7 zero)))
   else
-    packet "RejectChecksumScrubsDestinationAndRestores" params pre (rejected C.ChecksumRejected) scrub
+    packet code "RejectChecksumScrubsDestinationAndRestores" params pre (rejected C.ChecksumRejected) scrub
       (fun d => let meta := both (stable dst d) (wr d) in
         let cleared n := is_byte d n zero in
         framed d (both (both (both (both meta (cleared 0)) (cleared 4)) (cleared 5)) (cleared 7))).
 
-Definition short_packet :=
-  packet "RejectFramingShort" [Size "idx"]
+Definition short_packet code :=
+  packet code "RejectFramingShort" [Size "idx"]
     [holds (rw dst); holds (both (rd pkt) (lt (len pkt) (num 4))); holds (lt idx (len dst))]
     (rejected C.FramingShort) dst (fun d => both (both (stable dst d) (wr d)) (frame_byte dst d idx)).
 
-Definition bad_magic :=
+Definition bad_magic code :=
   let bad := binary " != " (holdfast_int_ne 0) (read pkt (num 0)) magic in
-  packet "RejectBadMagic" [Size "frameIdx"] [enough; incoming 4; separate; holds bad; suffix]
+  packet code "RejectBadMagic" [Size "frameIdx"] [enough; incoming 4; separate; holds bad; suffix]
     (rejected C.BadMagicOrFlags) scrub (fun d => framed d (both (is_byte d 0 zero) (is_byte d 7 zero))).
 
-Definition bad_length :=
+Definition bad_length code :=
   let large_count := binary " > " (holdfast_int_gt 0) (read pkt (num 1)) max_payload in
   let bad := both (both (is_byte pkt 0 magic) (is_byte pkt 3 flags)) large_count in
-  packet "RejectLengthOutOfBounds" [Size "frameIdx"] [enough; incoming 4; separate; holds bad; suffix]
+  packet code "RejectLengthOutOfBounds" [Size "frameIdx"] [enough; incoming 4; separate; holds bad; suffix]
     (rejected C.LengthOutOfBounds) scrub (fun d =>
       let first := both (equ (len d) (old (len dst))) (is_byte d 0 zero) in
       framed d (both first (is_byte d 7 zero))).
 
-Definition packet_laws :=
-  [empty_packet; full_packet; partial_packet true; short_packet; bad_magic; bad_length; partial_packet false].
+Definition packet_laws code :=
+  [empty_packet code; full_packet code; partial_packet code true; short_packet code;
+   bad_magic code; bad_length code; partial_packet code false].
 
 Lemma not_short x y : holdfast_int_ge 4 x y = true -> holdfast_int_lt 4 x y = false.
 Proof.
@@ -628,7 +641,7 @@ Local Ltac good_packet n :=
     match goal with hp : holdfast_int_ge 4 (length (spans _ "pkt")) _ = true |- _ => exact hp end |
     assumption | first [left; reflexivity | right; left; reflexivity | right; right; reflexivity]].
 
-Theorem packet_witnesses : Forall snd packet_laws.
+Theorem packet_witnesses : Forall snd (packet_laws original).
 Proof.
   repeat apply Forall_cons; try apply Forall_nil.
   - split; [intro; exact holdfast_d71_ValidateEmptyPacketOk |].
@@ -671,14 +684,12 @@ Proof.
       reflexivity end.
 Qed.
 
-Definition laws := (span_laws ++ packet_laws)%list.
+Definition laws code := (span_laws ++ packet_laws code)%list.
 
-Definition theorem_row (row : source_fragment) :=
-  same_list String.eqb (firstn 2 (tokens (map ascii_of_nat (snd row)) [])) (P.lex "public theorem").
-
-Definition check rows := P.ordered (filter theorem_row rows) (map fst laws).
-Definition reconstructed rows :=
-  Forall2 (fun row d => P.matches row (fst d) = true /\ snd d) (filter theorem_row rows) laws.
+Definition check rows := P.ordered (filter P.theorem_row rows) (map fst (laws original)).
+Definition reconstructed_for rows code :=
+  Forall2 (fun row d => P.matches row (fst d) = true /\ snd d) (filter P.theorem_row rows) (laws code).
+Definition reconstructed rows := reconstructed_for rows original.
 
 Lemma match_witnesses rows (ds : list (P.item * Prop)) :
   P.ordered rows (map fst ds) = true -> Forall snd ds ->
@@ -704,7 +715,7 @@ Definition example_byte := byte_value 1.
 Definition example_env := bindings (fun _ => example_span) (fun _ => size 0) (fun _ => example_byte).
 
 Theorem law_controls :
-  List.length laws = 19 /\ ~ snd wrong_target.
+  List.length (laws original) = 19 /\ ~ snd wrong_target.
 Proof.
   split; [reflexivity |]. intro witness.
   specialize (witness example_env example_span (size 0) (size 1) example_byte eq_refl).
