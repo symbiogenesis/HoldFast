@@ -1156,10 +1156,12 @@ class _DeclarationsMixin:
             self.post_env = dict(post_env)
             try:
                 method_ensures: list[tuple[Node, _Term]] = []
+                earlier: list[_Term] = []
                 for ens_idx, ens_contract in enumerate(ensures_clauses):
                     self.reset_budget()
                     ens_val_node = self.node(ens_contract["value"])
-                    ens_prop = self.asserted_proposition(ens_val_node, post_env)
+                    with self._clause_facts(earlier):
+                        ens_prop = self.asserted_proposition(ens_val_node, post_env)
                     method_ensures.append((ens_contract, ens_prop))
                     ens_proof: _Term | None
                     try:
@@ -1181,6 +1183,7 @@ class _DeclarationsMixin:
                         len(generics) + len(m_generics),
                         [*self.active_facts, *self._fact_bool_terms((), post_env)],
                     )
+                    earlier.extend(self._fact_bool_terms((_Binding(_term("unit"), ens_prop),), {}))
                 if not m_ref_param_names:
                     self._lint_contracts(
                         "ensures", method_ensures, type_inputs=(self_var, *param_vars),
@@ -4272,10 +4275,13 @@ class _DeclarationsMixin:
                                 sym_loan_pairs.append((p_idx, cast("int", sym_lvar.value)))
                     base_param_ids = tuple(cast("int", v.value) for v in [*generic_vars, *param_vars])
                     checked_ensures: list[tuple[Node, _Term]] = []
+                    earlier: list[_Term] = []
+                    symbolic_earlier: list[_Term] = []
                     for ens_idx, ens_contract in enumerate(ensures_clauses):
                         self.reset_budget()
                         ens_val_node = self.node(ens_contract["value"])
-                        ens_prop = self.asserted_proposition(ens_val_node, post_env)
+                        with self._clause_facts(earlier):
+                            ens_prop = self.asserted_proposition(ens_val_node, post_env)
                         ens_proof: _Term | None
                         try:
                             ens_proof = self._prove_proposition(ens_prop, post_env, post_req_facts, ens_contract)
@@ -4325,12 +4331,15 @@ class _DeclarationsMixin:
                             [*self.active_facts, *self._fact_bool_terms((), post_env)],
                             post_state_images,
                         )
+                        earlier.extend(self._fact_bool_terms((_Binding(_term("unit"), ens_prop),), {}))
                         self.reset_budget()
                         saved_sym_m = self.snapshot_metas()
                         try:
-                            sym_eb = self.expression(ens_val_node, sym_post_env)
+                            with self._clause_facts(symbolic_earlier):
+                                sym_eb = self.expression(ens_val_node, sym_post_env)
                             if self.whnf(sym_eb.type) == _BOOL:
                                 checked_term = self.complete(sym_eb.term)
+                                symbolic_earlier.append(checked_term)
                                 self.callable_ensures.setdefault(emitted, []).append(
                                     (
                                         base_param_ids,

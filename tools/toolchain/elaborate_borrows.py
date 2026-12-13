@@ -1672,9 +1672,9 @@ class _BorrowMixin:
                     name, binding = next_index
                     environment[name] = binding
                 phase = "break" if did_break.value else "inductive step"
-                self._check_loop_invariants(contracts, environment, statement, phase)
+                established = self._check_loop_invariants(contracts, environment, statement, phase)
                 if not did_break.value:
-                    self._check_loop_decreases(measures, environment, "inductive step")
+                    self._check_loop_decreases(measures, environment, "inductive step", established)
 
             def check_fields(index: int, environment: dict[str, _Binding]) -> None:
                 if index == len(names):

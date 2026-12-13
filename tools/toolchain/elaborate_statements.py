@@ -2410,6 +2410,26 @@ class _StatementsMixin:
         )
         return _Binding(term, target_ret)
 
+    @contextmanager
+    def _clause_facts(self: _Elaborator, earlier: list[_Term]) -> Generator[None]:
+        """Use prior clauses to form a later predicate, then restore the proof context."""
+        start = len(self.active_facts)
+        self.active_facts.extend(earlier)
+        try:
+            yield
+        finally:
+            del self.active_facts[start:]
+
+    def _loop_clause(
+        self: _Elaborator, value: Node, env: dict[str, _Binding], earlier: list[_Term],
+    ) -> _Binding:
+        with self._clause_facts(earlier):
+            if self._unwrap_group(value)["kind"] != "quantifier":
+                binding = self.expression(value, env)
+                if self.whnf(binding.type) == _BOOL:
+                    return binding
+            return _Binding(self.proposition(value, env), _PROP)
+
     def _check_loop_invariants(
         self: _Elaborator,
         contracts: list[Node],
@@ -2425,7 +2445,7 @@ class _StatementsMixin:
             if contract["role"] != "invariant":
                 raise self.fail("unsupported", f"loop contract '{contract['role']}' is not supported", contract)
             c_val_node = self.node(contract["value"])
-            c_val = self.expression(c_val_node, env)
+            c_val = self._loop_clause(c_val_node, env, proved_bools)
             c_label = f" '{self.name(contract['name'])}'" if contract.get("name") is not None else ""
             if self.whnf(c_val.type) == _BOOL:
                 if not self._prove_bool_precondition(c_val.term, env):
@@ -2436,8 +2456,7 @@ class _StatementsMixin:
                     )
                 proved_bools.append(c_val.term)
             else:
-                prop_t = self.proposition(c_val_node, env)
-                self._prove_proposition(prop_t, env, (), contract)
+                self._prove_proposition(c_val.term, env, (), contract)
         if phase == "entry":
             self._lint_identical_loop_invariants(contracts)
         return proved_bools
@@ -2456,18 +2475,12 @@ class _StatementsMixin:
             if contract["role"] != "invariant":
                 raise self.fail("unsupported", f"loop contract '{contract['role']}' is not supported", contract)
             c_val_node = self.node(contract["value"])
-            self.active_facts.extend(assumed_bools)
-            try:
-                c_val = self.expression(c_val_node, env)
-            finally:
-                for _ in assumed_bools:
-                    self.active_facts.pop()
+            c_val = self._loop_clause(c_val_node, env, assumed_bools)
             if self.whnf(c_val.type) == _BOOL:
                 stable_loop_fact(self, contract, c_val.term, inherited)
                 assumed_bools.append(c_val.term)
             else:
-                prop_t = self.proposition(c_val_node, env)
-                extracted = self._extract_equality(prop_t)
+                extracted = self._extract_equality(c_val.term)
                 if extracted is not None:
                     eq_ty, u, v = extracted
                     eq_ty_w = self.whnf(eq_ty)
@@ -2514,10 +2527,12 @@ class _StatementsMixin:
         before_measures: list[tuple[Node, _Term, _IntSpec | None]],
         after_env: dict[str, _Binding],
         phase: str,
+        established: list[_Term],
     ) -> None:
         if not before_measures:
             return
-        after_measures = self._eval_loop_decreases([c for c, _, _ in before_measures], after_env)
+        with self._clause_facts(established):
+            after_measures = self._eval_loop_decreases([c for c, _, _ in before_measures], after_env)
         for j in range(len(before_measures)):
             prefix_eq = True
             for i in range(j):
@@ -3227,8 +3242,8 @@ class _StatementsMixin:
                         if k != var_name and k in cont_env and k in self.mutable_locals:
                             step_env[k] = cont_env[k]
                     step_env[var_name] = _Binding(next_i, elem_type)
-                    self._check_loop_invariants(contracts, step_env, statement, "inductive step")
-                    self._check_loop_decreases(before_sym_m, step_env, "inductive step")
+                    established = self._check_loop_invariants(contracts, step_env, statement, "inductive step")
+                    self._check_loop_decreases(before_sym_m, step_env, "inductive step", established)
                 finally:
                     self.active_facts.pop()
             finally:
@@ -3387,8 +3402,8 @@ class _StatementsMixin:
                         break
                     check_env = dict(cur_env)
                     check_env[var_name] = _Binding(next_term, elem_type)
-                    self._check_loop_invariants(contracts, check_env, statement, "step")
-                    self._check_loop_decreases(before_m, check_env, "step")
+                    established = self._check_loop_invariants(contracts, check_env, statement, "step")
+                    self._check_loop_decreases(before_m, check_env, "step", established)
                 if not broke:
                     end_env = dict(cur_env)
                     end_env[var_name] = _Binding(end_term, elem_type)
@@ -3423,8 +3438,8 @@ class _StatementsMixin:
                     if k != var_name and k in after_sym and k in self.mutable_locals:
                         step_env[k] = after_sym[k]
                 step_env[var_name] = _Binding(next_i, elem_type)
-                self._check_loop_invariants(contracts, step_env, statement, "inductive step")
-                self._check_loop_decreases(before_sym_m, step_env, "inductive step")
+                established = self._check_loop_invariants(contracts, step_env, statement, "inductive step")
+                self._check_loop_decreases(before_sym_m, step_env, "inductive step", established)
             finally:
                 self.uninitialized_out_params = saved_uninit
                 del self.active_facts[saved_facts_len:]
@@ -3680,8 +3695,8 @@ class _StatementsMixin:
                     if ctrl == "break":
                         self._check_loop_invariants(contracts, cur_env, statement, "break")
                         break
-                    self._check_loop_invariants(contracts, cur_env, statement, "step")
-                    self._check_loop_decreases(before_m, cur_env, "step")
+                    established = self._check_loop_invariants(contracts, cur_env, statement, "step")
+                    self._check_loop_decreases(before_m, cur_env, "step", established)
                 return cur_env
 
             # Symbolic collection iteration
@@ -3781,8 +3796,8 @@ class _StatementsMixin:
                 if stop_after != _term("bool", value=1):
                     if stop_after is not None:
                         self.active_facts.append(self._negate_bool_term(stop_after))
-                    self._check_loop_invariants(contracts, step_env, statement, "inductive step")
-                    self._check_loop_decreases(before_sym_m, step_env, "inductive step")
+                    established = self._check_loop_invariants(contracts, step_env, statement, "inductive step")
+                    self._check_loop_decreases(before_sym_m, step_env, "inductive step", established)
             finally:
                 if prior_element_write:
                     self.runtime_writes.add(var_name)
@@ -3876,8 +3891,8 @@ class _StatementsMixin:
                 if ctrl == "break":
                     self._check_loop_invariants(contracts, next_env, statement, "break")
                     return next_env
-                self._check_loop_invariants(contracts, next_env, statement, "step")
-                self._check_loop_decreases(before_m, next_env, "step")
+                established = self._check_loop_invariants(contracts, next_env, statement, "step")
+                self._check_loop_decreases(before_m, next_env, "step", established)
                 cur_env = next_env
             else:
                 cond_t = self.check(cond_node, _BOOL, cur_env)
@@ -3908,8 +3923,8 @@ class _StatementsMixin:
                     if k in after_sym and k in self.mutable_locals:
                         step_env[k] = after_sym[k]
                 if sym_ctrl != "break":
-                    self._check_loop_invariants(contracts, step_env, statement, "inductive step")
-                    self._check_loop_decreases(before_sym_m, step_env, "inductive step")
+                    established = self._check_loop_invariants(contracts, step_env, statement, "inductive step")
+                    self._check_loop_decreases(before_sym_m, step_env, "inductive step", established)
             finally:
                 self.uninitialized_out_params = saved_uninit
                 del self.active_facts[saved_facts_len:]
