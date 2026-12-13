@@ -290,6 +290,7 @@ evidence under `core` and checked theorems under `rocq`.
 | The validator and both helper contracts, from the end of each signature to the start of its body | `contract_blocks` | `contract_syntax_theorems` |
 | Complete file, ordered declaration spans and comparison with the four outcome definitions | `packet_file` | `package_theorems`, `outcome_theorems` |
 | Resolved operands, modes and typed erasure of the validator and its helpers | `packet_file`, `steps` | `package_theorems` |
+| Auxiliary functions, theorem statements, validator guarantees and byte restoration | `packet_file`, `contract_blocks`, `steps` | `package_theorems`, `reconstruction_theorems` |
 | All three partial additions and their exact operands and emitted C spans | `guarded_usize_add_sites`, `lowered_c_hex` | `guard_site_theorems` |
 
 The [file checker](rocq/packet_package_syntax.v) accounts for the module,
@@ -307,6 +308,9 @@ All four fail the projection check.
 The separate `module_erasure` record identifies the source without the 19
 theorem declarations and its elaboration. It lists 24 equalities between
 computational exports and the 35 contract witnesses audited in each version.
+`contract_equalities` lists the Rocq proofs that each pair of witnesses
+inhabits equal propositions. The [validator guarantees](rocq/packet_contract.v)
+apply to the execution resolved from the remaining 13 declarations.
 `contract_statements_sha256` binds the matching statements after renumbering.
 The verifier regenerates the proof units and checks the recorded replay mode.
 Whole-file correspondence, general erasure and deployed behavior have separate
@@ -383,6 +387,9 @@ returned-view commands across all initial synchronous-core states.
 The [packet caller](rocq/packet_caller.v) connects the five modeled exits to
 destination reuse. On success a live view blocks the write until close.
 The source-core binding applies this law to the extracted validator.
+It also applies the [arena restoration theorem](rocq/packet_resources.v)
+under explicit byte-store and initialization premises. The
+`reconstruction_theorems` inventory includes those laws and their controls.
 For Q25bb it reconstructs the committed copy-service source and ring-law
 digests, elaborated Gallina and generated live-ID binding, both theorem
 inventories, empty assumption inventories and recorded replay mode. The

@@ -846,9 +846,19 @@ validator. In the span model, the validator's entry premises and successful
 framing and length checks establish the requirements of both helper calls.
 The [file checker](../../tools/rocq/packet_package_syntax.v) consumes the
 complete module and 32 declarations. It checks the exact source spans of the
-five interface declarations against the fragments above. It recognizes the
-ordered tokens of four auxiliary declarations and 19 theorem statements and
-proofs. The [outcome reader](../../tools/rocq/packet_outcome_syntax.v) checks
+five interface declarations against the fragments above.
+The [auxiliary reader](../../tools/rocq/packet_auxiliary.v) decodes the write
+indices, byte arguments, loop fill and returned slice of the four auxiliary
+declarations. It checks six computational exports and five guarantees. The
+loop comparison assumes that membership in the iteration indices agrees with
+the destination extent at the queried byte.
+The [theorem checker](../../tools/rocq/packet_laws.v) matches the proof forms
+and checks the elaborated witnesses against independently stated propositions
+for the twelve span laws and seven packet scenarios.
+For each scenario, its premises imply the expected result, accepted count
+when present and validity bit. Matching a normalized post-state in a theorem
+statement still leaves the proof that execution produces that state.
+The [outcome reader](../../tools/rocq/packet_outcome_syntax.v) checks
 the remaining four definitions, including their binders and calls. The parsed
 checksum, bounds and comparison operands determine the modeled specification.
 For every modeled input the projected result agrees with that specification
@@ -867,13 +877,17 @@ checks use the same expression at distinct sites.
 
 The module erasure check replaces all 19 theorem declarations with spaces,
 retaining the original byte coordinates. Rocq checks coverage by the other
-13 declarations. Re-elaboration preserves 24 computational definitions by
+13 declarations. The same resolver recovers the seven steps, and the
+[contract interpretation](../../tools/rocq/packet_contract.v) checks each
+of the ten guarantees on their result and destination under the three
+entry permissions. Re-elaboration preserves 24 computational definitions by
 conversion, including the two types and their operations, specifications,
 functions and mutable post-states. The checker compares the 35 generated
-contract statements modulo binder and declaration numbering, then audits
-both sets of proofs separately. The C lowerer still requires the original
-laws and scenarios.
-Independent elaboration of proof blocks and correspondence to Clight remain open.
+contract statements modulo binder and declaration numbering. Rocq checks
+equality of the propositions and audits both sets of proofs separately.
+The C lowerer still requires the original laws and scenarios.
+Independent reconstruction of every intermediate assertion and loop annotation
+and correspondence to Clight remain open.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with

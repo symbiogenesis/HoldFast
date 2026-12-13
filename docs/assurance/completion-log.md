@@ -1836,6 +1836,12 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+The [handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+bind the additional auxiliary, theorem, contract and resource proof sources.
+They refuse a dropped or substituted reconstruction theorem inventory even
+when the local report and retained evidence agree. Offline reconstruction
+also checks the 35 contract proposition equalities.
+
 The [handoff](../../tools/toolchain/verifiedos_handoff.py) independently blanks
 the 19 theorem intervals in the committed validator, checks the resulting
 digest and ordered names, and reconstructs the erasure units and replay mode.
@@ -3812,6 +3818,18 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The [auxiliary checker](../../tools/rocq/packet_auxiliary.v) recovers the
+same four definitions before and after theorem removal. Replacing the last
+constructor argument with the previous byte keeps every access in bounds
+but changes the observation at offset seven for unequal bytes.
+The [theorem checker](../../tools/rocq/packet_laws.v) checks twelve span
+and seven packet statements against the elaborated witnesses. The classifier
+derives the verdict, accepted count and validity bit for each scenario.
+The [contract proof](../../tools/rocq/packet_contract.v) interprets the ten
+validator guarantees on the resolved theorem-free execution. A different
+view owner, old-state byte source or scrub length fails that witness check.
+The erasure replay proves equality of the 35 surviving propositions in Rocq.
 
 The [resolver](../../tools/rocq/packet_package_syntax.v) checks the validator,
 checksum and copy functions in separate typing contexts. The generated
@@ -6896,6 +6914,14 @@ package bundles require a producer within this Gallina profile.
 <a id="q25as-prove-the-synchronous-core-interpretation-and-composition-laws"></a>
 
 ## Q25as · Prove the synchronous core interpretation and composition laws
+
+The [arena proof](../../tools/rocq/packet_resources.v) derives byte
+preservation and caller reuse on all five modeled exits from explicit
+initialization, layout and byte-store laws. Its controls cover overlapping
+spans, an empty payload, stale reads, writes during a live loan, invalid
+offsets and values, and reuse after release. The packet stays unchanged
+during validation. A later owner write preserves every distinct address.
+The generated packet binding applies this theorem to the extracted model.
 
 The [caller proof](../../tools/rocq/packet_caller.v) specializes the
 synchronous-core laws to the five modeled exits. Refusals permit immediate

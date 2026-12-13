@@ -10,10 +10,11 @@ validated Sail simulator, alongside VerifiedOS scalar bring-up.
 
 **Proved at source.** The bounded parser covers all 32 declarations and every
 byte of the packet file. Rocq resolves operands, byte origins and borrow modes
-in the validator and both helpers. Removing the 19 theorem declarations
-preserves all 24 computational definitions. The checker interprets the four
-outcome definitions and connects the resolved instructions to the elaborated
-result and destination on every exit. An independent classifier checks error
+in the validator and both helpers. It checks four auxiliary definitions and
+the statements of all 19 theorems. Removing those declarations preserves all
+24 computational definitions and 35 contract propositions. The checker
+interprets the four outcome definitions and connects the resolved instructions
+to the elaborated result and destination on every exit. An independent classifier checks error
 precedence and the read-only extent of the returned view. The original
 destination extent and suffix survive every exit. In the synchronous model
 the caller regains write access on refusal or after closing the returned view.
@@ -39,8 +40,8 @@ The [capacity example](#elapsed-time-and-staffing) covers the full backlog.
 
 | Owner | Work that can proceed before deployment | Hand off to the next proof |
 | --- | --- | --- |
-| [Frontend](#q25at) | Reconstruct the auxiliary declarations, proofs and contract elaboration from the [checked file](tools/rocq/packet_package_syntax.v). Relate the three checked additions and remaining operations to Clight evaluation. | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
-| [Core](#q25as) and [resources](#q25an) | Prove erasure and restoration against explicit byte, frame and loan laws. Use the five existing exits, including the caller's read, close and next write on success. | Instantiate with the admitted carrier. Check immediate reuse on refusal and reject a write while the returned view is live. |
+| [Frontend](#q25at) | Reconstruct the remaining proof steps, including loop annotations and the successful scenarios' view assertions, from the [checked declarations](tools/rocq/packet_laws.v). Relate the three checked additions and remaining operations to Clight evaluation. | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
+| [Core](#q25as) and [resources](#q25an) | Relate the [arena writes and caller actions](tools/rocq/packet_resources.v) to the elaborated spans, including initialization, address correspondence and the destination loan. | Instantiate the byte and frame laws with the admitted carrier. Check immediate reuse on refusal and reject a write while the returned view is live. |
 | [Compiler](#q25ao), [context](#q25ap) and [admission](#q25aq) | Review the Clight call, purecap ABI, observations and adversarial contexts together. In parallel, prove how calls and failures compose, how protected entry establishes the descriptor premises, and how TAL and image validation compose, each against explicit producer statements. | Apply the proofs to the actual compiler, installed caller and linked bytes. Check raw-entry exclusion and the untaken-branch mutation on the release image. |
 | [Receipts](#q25ar) | Replay the packet evidence and frozen copy-service baseline. Collect the independent hosted and installation inputs for both clients as they arrive. | Publish each checked packet receipt immediately. Keep both [Q25aq](#q25aq) and Q25ar open for the second client. |
 
@@ -55,14 +56,13 @@ law blocks the dependent claim even when the conditional proof passes.
 ### Evidence required to accept the packet
 
 1. **Bind each pilot revision.** Regenerate the compiler-backed packet receipt
-   and protected-entry replay for that commit. Obtain independent consumer review of
-   changed proof inputs before selecting a pin. Reuse the paired emulator check
+   and protected-entry replay for that commit. Reuse the paired emulator check
    at its recorded inputs and regenerate the pair if a model, toolchain or
-   generator input changes. VerifiedOS recorded independent development replay
-   of both clients at `d52b107`, including a matched portable handoff, protected
-   packet package and Q35 machine inputs.
+   generator input changes. VerifiedOS recorded independent replay of both clients
+   at `ad7cbdb`. The consumer must review the changed proof sources, generated
+   binding and theorem inventories before selecting a new pin.
    [Packet replay handoff](tools/README.md#verifiedos-packet-pilot-replay) ·
-   [VerifiedOS replay at `d52b107`](https://github.com/symbiogenesis/VerifiedOS/blob/84f036d63405017e50aa2e3b0f6494ebbc9831f5/PLAN.md#sequencing) ·
+   [VerifiedOS packet replay](https://github.com/symbiogenesis/VerifiedOS/blob/dc35f1726ff231987fac35e08fca7cfe80722f2a/docs/implementation/retained-evidence/holdfast-q25ba-ad7cbdb-20261212/manifest.json) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/VerifiedOS/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)
@@ -362,7 +362,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Rocq parses all five validator return statements in source order and checks the four error constructors, the copied count and the read-only destination view against the bounded projection. The handoff binds their ordered statement spans, bytes and theorem inventory. [Return syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Rocq parses the complete checksum and payload-copy helper bodies and the two validator call statements. The proof checks seed, loop guard and read offset, copy slices and count, borrow modes and the call order against the projected operations. [Helper syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Rocq checks the complete validator body against 21 ordered source fragments and parses the error union, returned record and three function signatures through their declared effects. It parses all 15 entry requirements for those functions, recognizes the validator's ten ordered guarantees and proves that the entry permissions and checked guards supply the two helpers' requirements. [Validator source evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
-  - The file proof resolves the validator and its helpers to the executed steps. The [outcome proof](tools/rocq/packet_outcome_syntax.v) interprets both sides of the result equality. Reducing the specification's payload limit alone breaks agreement. The erasure comparison checks the computation after removing all theorem declarations. Reconstruct the proof blocks and contracts independently and connect the checked operations to lowering semantics. [File evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - The file proof resolves the validator and its helpers before and after theorem erasure. The [contract proof](tools/rocq/packet_contract.v) checks the ten guarantees on the surviving execution. Reducing the specification's payload limit alone breaks [outcome agreement](tools/rocq/packet_outcome_syntax.v). Finish independent reconstruction of intermediate assertions and loop proofs, then connect the checked operations to lowering semantics. [File evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
 
 <a id="q25cd"></a>
 
