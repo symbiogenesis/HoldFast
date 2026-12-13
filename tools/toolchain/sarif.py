@@ -10,11 +10,16 @@ from pathlib import Path
 from typing import cast
 
 from toolchain import MAX_SOURCE_BYTES
+from toolchain.compiler_services import (
+    Checker,
+    Formatter,
+    diagnose,
+    format_document,
+    validate_format,
+)
 from toolchain.hashing import read_bounded, sha256_bytes
+from toolchain.inspection_facts import InspectionError
 from toolchain.jsonutil import canonical_bytes, json_digest
-from toolchain.lsp import diagnose
-from toolchain.lsp_format import format_document, formatting_edits
-from toolchain.lsp_services import InspectionError
 from toolchain.protocol_json import decode_message
 from toolchain.source import SourceSnapshot
 
@@ -30,8 +35,6 @@ INCOMPLETE = frozenset({"unsupported", "limit", "timeout", "internal", "format-u
 RULE_IDS = tuple(sorted({f"HOLDFAST-{kind.upper()}" for kind in KINDS}
                         | {"HOLDFAST-FORMAT", "HOLDFAST-FORMAT-UNAVAILABLE"}))
 type Object = dict[str, object]
-type Checker = Callable[[bytes], Object | None]
-type Formatter = Callable[[bytes], Object]
 
 
 @dataclass(frozen=True)
@@ -68,12 +71,12 @@ def _result(item: Input, index: int, rule: str, message: str, line: int, column:
             "message": {"text": message}, "locations": [_location(item, index, line, column)]}
 
 
-def _format_edits(item: Input, formatter: Formatter) -> list[Object]:
-    formatted = formatter(item.source)
-    edits = formatting_edits(item.snapshot(), formatted)
-    if formatted.get("status") != "ok":
+def _format_replacement(item: Input, formatter: Formatter) -> str | None:
+    snapshot = item.snapshot()
+    formatted = validate_format(snapshot, formatter(item.source))
+    if formatted is None:
         raise InspectionError("requested canonical formatter did not finish")
-    return edits
+    return None if formatted == snapshot.text else formatted
 
 
 def export(inputs: tuple[Input, ...], producer: str, *, format_fixes: bool = False,
@@ -102,13 +105,13 @@ def export(inputs: tuple[Input, ...], producer: str, *, format_fixes: bool = Fal
                                    diagnostic["message"], diagnostic["line"], diagnostic["column"]))
         elif format_fixes:
             try:
-                edits = _format_edits(item, formatter)
+                replacement = _format_replacement(item, formatter)
             except InspectionError:
                 status = "format-unavailable"
                 results.append(_result(item, index, "HOLDFAST-FORMAT-UNAVAILABLE",
                                        "Canonical formatter unavailable; requested analysis incomplete", 1, 1))
             else:
-                if edits:
+                if replacement is not None:
                     result = _result(item, index, "HOLDFAST-FORMAT",
                                      "Source differs from canonical HoldFast formatting", 1, 1)
                     result["fixes"] = [{
@@ -117,7 +120,7 @@ def export(inputs: tuple[Input, ...], producer: str, *, format_fixes: bool = Fal
                                              "replacements": [{
                                                  "deletedRegion": {"byteOffset": 0,
                                                                    "byteLength": len(item.source)},
-                                                 "insertedContent": {"text": edits[0]["newText"]}}]}]}]
+                                                 "insertedContent": {"text": replacement}}]}]}]
                     results.append(result)
         bindings.append({"uri": item.uri, "sha256": sha256_bytes(item.source), "status": status})
         if status in INCOMPLETE:

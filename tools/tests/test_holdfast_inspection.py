@@ -14,7 +14,7 @@ from unittest.mock import patch
 from tests.harness import Case, ensure, raises
 from toolchain import concrete, inspect_source, inspection
 from toolchain.cli import holdfast as cli
-from toolchain.lsp_services import InspectionError
+from toolchain.inspection_facts import InspectionError
 from toolchain.schema import validate
 
 INDEPENDENT_CASES = True

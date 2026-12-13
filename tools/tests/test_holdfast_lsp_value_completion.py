@@ -135,7 +135,7 @@ def _compiler_facts_are_opt_in_and_bounded() -> None:
             inspect_source(_SOURCE.encode(), completion_options=True)
         ensure(raised.exception.kind == "inspection-limit", "completion budget used an unrelated refusal")
     with (
-        patch("toolchain.lsp_services.MAX_COMPLETION_OPTIONS", 1),
+        patch("toolchain.inspection_facts.MAX_COMPLETION_OPTIONS", 1),
         raises(InspectionError, msg="completion consumer accepted over-budget facts"),
     ):
         validate_inspection(snapshot, raw)

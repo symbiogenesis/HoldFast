@@ -14,7 +14,7 @@ from unittest.mock import patch
 from tests.harness import Case, ensure, raises
 from toolchain import sarif
 from toolchain.cli import holdfast as cli
-from toolchain.lsp_services import InspectionError
+from toolchain.inspection_facts import InspectionError
 
 INDEPENDENT_CASES = True
 PRODUCER = "a" * 64
@@ -110,6 +110,19 @@ def _fixes() -> None:
     changed["runs"] = [json_run]
     _rebind(changed)
     _refuses(changed)
+
+
+def _format_freshness() -> None:
+    for data, complete in ((SOURCE.source, True), (SECOND.source, False)):
+        formatted: sarif.Object = {"status": "ok", "formatted": SOURCE.source.decode(),
+                                   "source_sha256": hashlib.sha256(data).hexdigest()}
+        document = sarif.export((SOURCE,), PRODUCER, checker=_checked, format_fixes=True,
+                                formatter=lambda _source, result=formatted: result)
+        ensure(sarif.validate(document, (SOURCE,), PRODUCER)["complete"] is complete,
+               "canonical source and stale formatting results were conflated")
+        results = cast("list[sarif.Object]", _run(document)["results"])
+        ensure([result["ruleId"] for result in results] == ([] if complete else ["HOLDFAST-FORMAT-UNAVAILABLE"]),
+               "unchanged or stale text produced a replacement")
 
 
 def _incomplete() -> None:
@@ -226,6 +239,7 @@ def _command() -> None:
 
 def cases() -> list[Case]:
     return [Case("sarif-batch-locations", _batch), Case("sarif-unicode-coordinates", _unicode),
-            Case("sarif-format-fixes", _fixes), Case("sarif-incomplete-status", _incomplete),
+            Case("sarif-format-fixes", _fixes), Case("sarif-format-freshness", _format_freshness),
+            Case("sarif-incomplete-status", _incomplete),
             Case("sarif-corrupt-and-stale", _corruptions), Case("sarif-resource-bounds", _bounds),
             Case("sarif-batch-command", _command)]

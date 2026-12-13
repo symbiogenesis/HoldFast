@@ -153,7 +153,7 @@ def _inspection_bounds_are_complete_refusals() -> None:
     snapshot = SourceSnapshot(_URI, 1, text, 1)
     raw = inspect_source(text.encode())
     for name, bound in (("MAX_SYMBOLS", 1), ("MAX_OCCURRENCES", 2)):
-        with patch(f"toolchain.lsp_services.{name}", bound):
+        with patch(f"toolchain.inspection_facts.{name}", bound):
             _refuses(lambda: project_worker_inspection(snapshot, raw, _METHOD, None),
                      "inspection bound truncated rather than refused semantic tokens")
     changed = copy.deepcopy(raw)

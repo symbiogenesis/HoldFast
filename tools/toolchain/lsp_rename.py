@@ -6,15 +6,15 @@ from collections import defaultdict
 from dataclasses import replace
 
 from toolchain.ast import IDENTIFIER, KEYWORDS, UNSUPPORTED
-from toolchain.lsp_services import (
+from toolchain.compiler_services import Inspector
+from toolchain.inspection_facts import (
     Inspection,
     InspectionError,
-    Inspector,
     Occurrence,
     Position,
-    lsp_range,
     validate_inspection,
 )
+from toolchain.lsp_services import lsp_range
 from toolchain.source import SourceSnapshot
 
 

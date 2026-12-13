@@ -16,13 +16,9 @@ from toolchain import (
     inspection_types,
     trace_runtime,
 )
+from toolchain.compiler_services import inspect_document
 from toolchain.hashing import sha256_bytes, toolchain_source_hashes
-from toolchain.lsp_services import (
-    Inspection,
-    InspectionError,
-    inspect_document,
-    validate_inspection,
-)
+from toolchain.inspection_facts import Inspection, InspectionError, validate_inspection
 from toolchain.source import SourceSnapshot
 
 SCHEMA_VERSION = 7
