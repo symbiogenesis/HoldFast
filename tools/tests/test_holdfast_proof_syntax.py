@@ -82,11 +82,17 @@ def _source_and_semantics() -> None:
         alternate = SOURCE.replace(
             b"{\n    let Nat doubled = x + x;\n    let (a, b) = (doubled, 1);\n    return a + b;\n}",
             b"=> let Nat doubled = x + x in let (a, b) = (doubled, 1) in a + b;",
-        ).replace(b"proof by Reflexive(n);", b"proof { assert n == n by Reflexive(n); }")
+        ).replace(b"proof by Reflexive(n);", b"proof { assert n == n by Reflexive(n); }").replace(
+            b"by witness(2);", b"by 2;",
+        ).replace(
+            b"ensures exists (Nat n) when n < 4 => n == 3\n    proof by witness(3);",
+            b"ensures exists (Nat n) when n < 4 => n == 3\n"
+            b"    proof { assert exists (Nat n) when n < 4 => n == 3 by 3; }",
+        )
         plain = elaborate.elaborate(alternate, parser.parse_source(compiled, alternate, surface=True))
         ensure(elaborated.gallina.replace(hashlib.sha256(SOURCE).hexdigest(), "") ==
                plain.gallina.replace(hashlib.sha256(alternate).hexdigest(), ""),
-               "definition block or proof-by changed the emitted term")
+               "definition block, proof-by or witness introduction changed the emitted term")
 
         formatted, _, _ = mathematical_authoring.format_checked(compiled, SOURCE)
         ensure(b"proof by Reflexive(n);" in formatted and b"by witness(2);" in formatted
@@ -170,10 +176,15 @@ def _graded_replay() -> None:
     )
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "graded.hf"
-        path.write_bytes(source)
-        receipt = graded_source.check(ROOT, path, "Repeat")
-        binders = cast("list[dict[str, object]]", receipt["binders"])
-        ensure(binders[0]["computation"] == 4, "graded definition block changed binder demand")
+        expanded = source.replace(b"{ let", b"=> let").replace(b"; return", b" in").replace(b"; }", b";")
+        certificates: list[str] = []
+        for form in (source, expanded):
+            path.write_bytes(form)
+            receipt = graded_source.check(ROOT, path, "Repeat")
+            binders = cast("list[dict[str, object]]", receipt["binders"])
+            ensure(binders[0]["computation"] == 4, "graded definition block changed binder demand")
+            certificates.append(cast("str", receipt["gallina"]).replace(hashlib.sha256(form).hexdigest(), ""))
+        ensure(certificates[0] == certificates[1], "definition block changed the graded proof")
         path.write_bytes(source.replace(b"NatExact(4)", b"NatExact(3)"))
         with raises(HoldFastError, msg="graded definition block admitted a false use allowance"):
             graded_source.check(ROOT, path, "Repeat")

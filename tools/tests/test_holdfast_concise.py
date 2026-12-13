@@ -103,8 +103,130 @@ public bool Examine()
         ensure("unexamined Result 'pair.Second'" in failure.exception.message, str(failure.exception))
 
 
+_RUNTIME = b"""module ConciseRuntime;
+public union State { Ready; Idle; Failed; }
+public record Counts(u32 Low, u32 High) invariant Ordered: Low <= High;
+public record Pair(Counts First, Counts Second);
+public record Mark(byte Value, usize Slot, Span<byte> Log)
+    invariant Log.CanRead && Log.CanWrite && Log.Length >= 3usize && Slot < Log.Length;
+public interface IDispose { Unit Dispose(ref This token); }
+public impl Mark : IDispose {
+    public Unit Dispose(ref Mark token) {
+        var dst = token.Log;
+        dst[token.Slot] = token.Value;
+        dst[2usize] = token.Value;
+        return ();
+    }
+}
+public Unit Restore(ref u32 scratch)
+    ~> writes(scratch)
+    ensures unchanged(scratch)
+{
+    let saved = scratch;
+    scratch = 0u32;
+    scratch = saved;
+}
+private u32 Score(State state) ~> none => match (state) {
+    Ready or Idle => 2u32,
+    Failed => 3u32,
+};
+private bool Usable(State state) ~> none => state is not Failed;
+private u32 Add(u32 left, u32 right) ~> none => left.WrappingAdd(right);
+public bool Cases()
+    ensures result
+    => Usable(Ready) && Usable(Idle) && !Usable(Failed) &&
+        Score(Ready) == 2u32 && Score(Idle) == 2u32 && Score(Failed) == 3u32;
+public u32 Observe(Span<byte> log, bool stop, bool ready)
+    requires log.CanRead && log.CanWrite && log.Length >= 3usize
+{
+    let pair = Pair(Counts(1u32, 2u32), Counts(5u32, 6u32));
+    let next = pair with { First.Low = 3u32, First.High = 4u32, Second.High = 7u32 };
+    let choice = if (stop) Failed else if (ready) Ready else Idle;
+    using (let outer = Mark(0xA1u8, 0usize, log)) {
+        using (let inner = Mark(0xB2u8, 1usize, log)) {
+            if (!Usable(choice)) { return Score(choice); }
+        }
+        let total = Add(Add(next.First.Low, next.First.High), Add(next.Second.Low, next.Second.High));
+        return Add(total, Score(choice));
+    }
+}
+"""
+
+_EXPANDED = _RUNTIME.replace(
+    b"unchanged(scratch)", b"scratch == old(scratch)",
+).replace(b"Ready or Idle => 2u32", b"Ready => 2u32, Idle => 2u32").replace(
+    b"state is not Failed", b"!(state is Failed)",
+).replace(
+    b"First.Low = 3u32, First.High = 4u32, Second.High = 7u32",
+    b"First = pair.First with { Low = 3u32, High = 4u32 }, Second = pair.Second with { High = 7u32 }",
+).replace(
+    b"using (let outer = Mark(0xA1u8, 0usize, log)) {", b"{ using let outer = Mark(0xA1u8, 0usize, log);",
+).replace(
+    b"using (let inner = Mark(0xB2u8, 1usize, log)) {", b"{ using let inner = Mark(0xB2u8, 1usize, log);",
+)
+
+_DRIVER = r"""
+int main(void) {
+    unsigned int scratch = 123u;
+    Restore(&scratch);
+    if (scratch != 123u || !Cases()) return 1;
+    for (int stop = 0; stop <= 1; ++stop) {
+        for (int ready = 0; ready <= 1; ++ready) {
+            unsigned char backing[4] = { 0, 0, 0, 0x34 };
+            struct holdfast_span_byte log = {0UL, 0UL, 3UL, 1, 1, 1};
+            unsigned int score = Observe(backing, &log, stop, ready);
+            if (score != (stop ? 3u : 21u)) return 2;
+            if (backing[0] != 0xA1 || backing[1] != 0xB2 || backing[2] != 0xA1 || backing[3] != 0x34) return 3;
+        }
+    }
+    return 0;
+}
+"""
+
+
+def _runtime() -> None:
+    batch = rocq_cache.BatchChecker()
+    traces: list[dict[str, tuple[loans.Event, ...]]] = []
+    with parser.cached_build(TOOLS.parent) as compiled:
+        for source in (_RUNTIME, _EXPANDED):
+            tree = parser.parse_source(compiled, source, surface=True)
+            checked = elaborate.elaborate(source, tree)
+            graph = loans.lower_function(tree, "Observe")
+            events = {node.name: node.event for node in graph.graph.nodes}
+            report = loans.analyze(graph.owners, graph.graph)
+            exits: dict[str, tuple[loans.Event, ...]] = {}
+            for path in report.paths:
+                ensure(not path.issues and not path.open_invariants, str(path))
+                trace = tuple(events[name] for name in path.nodes if not isinstance(events[name], loans.Nop))
+                prefix: tuple[loans.Access, ...] = (loans.Access(loans.Place("pair")),)
+                if source == _EXPANDED:
+                    prefix += tuple(loans.Access(loans.Place("pair", (field,))) for field in ("First", "Second"))
+                ensure(trace[:len(prefix)] == prefix, f"wrong record receiver evaluation: {trace}")
+                exits[path.outcome] = trace[len(prefix):]
+            ensure(len(report.paths) == 2 and set(exits) == {"Score", "Add"}, str(report.paths))
+            traces.append(exits)
+            lowered = sync_lowering.lower_module(source, tree, checked=checked)
+            sync_lowering.verify_lowered_c(lowered, _DRIVER)
+            _replay(checked, batch, "_Restore_ensures_0")
+            for old, new, reason in (
+                (b"writes(scratch)", b"reads(scratch)", "mutates parameter 'scratch'"),
+                (b"scratch = saved;", b"", "assertion could not be established"),
+                (b"Low = 3u32", b"Low = 8u32", "Ordered"),
+                (b"return Score(choice);", b"return inner;", "cannot return resource 'inner'"),
+                (b"return Add(total", b"let expired = inner.Value; return Add(total", "unknown or forward name 'inner'"),
+            ):
+                invalid = source.replace(old, new)
+                parsed = parser.parse_source(compiled, invalid, surface=True)
+                with raises(HoldFastError) as failure:
+                    elaborate.elaborate(invalid, parsed)
+                ensure(reason in str(failure.exception), str(failure.exception))
+    ensure(traces[0] == traces[1], f"cleanup or accesses changed after reconstruction: {traces}")
+    batch.verify_all()
+
+
 def cases() -> list[Case]:
     return [
         Case("inline output locals preserve verdict duties", _verdicts, lane="toolchain"),
         Case("inline output records preserve each field verdict", _aggregate_verdicts, lane="toolchain"),
+        Case("concise runtime forms agree under C and kernel replay", _runtime, lane="toolchain"),
     ]
