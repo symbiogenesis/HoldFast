@@ -774,6 +774,8 @@ _GALLINA = {
     "holdfast_store_fill_byte": "holdfast_store_fill_byte",
     "holdfast_usize_zero_le": "holdfast_usize_zero_le",
     "holdfast_extent_bound": "holdfast_extent_bound",
+    "holdfast_usize_lt_succ": "holdfast_usize_lt_succ",
+    "holdfast_range_transport": "Corelib.Init.Logic.eq_ind",
     "holdfast_store_lookup_write_ge": "holdfast_store_lookup_write_ge",
     "holdfast_usize_le_refl": "holdfast_usize_le_refl",
     "holdfast_store_lookup_fill_ge": "holdfast_store_lookup_fill_ge",

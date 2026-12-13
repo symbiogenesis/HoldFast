@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_flow_lints import observe
 from toolchain.elaborate_holes import HoleInspection
+from toolchain.elaborate_ranges import prove_range
 from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
@@ -1042,6 +1043,10 @@ class _ProofsMixin:
             for fact in reversed(all_facts):
                 if self._try_unify(fact.type, goal):
                     return fact.term
+            if allow_refl and self._unsolved_metas == 0:
+                range_proof = prove_range(self, goal_whnf, all_facts)
+                if range_proof is not None:
+                    return range_proof
             if allow_refl and split_depth <= 8 and self._find_if_condition(goal_whnf.args[0]) is not None:
                 pi_split = self._try_if_split_goal(
                     goal,
