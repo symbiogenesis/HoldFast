@@ -23,9 +23,9 @@ from filelock import FileLock
 from toolchain import inspect_source, translate
 from toolchain.atomic import atomic_path
 from toolchain.authoring import format_source
+from toolchain.compiler_services import diagnose, format_document
 from toolchain.hashing import file_sha256, read_bounded, sha256_bytes
-from toolchain.lsp import diagnose
-from toolchain.lsp_format import format_document, formatting_edits
+from toolchain.lsp_format import formatting_edits
 from toolchain.lsp_services import (
     SEMANTIC_TOKEN_MODIFIERS,
     SEMANTIC_TOKEN_TYPES,

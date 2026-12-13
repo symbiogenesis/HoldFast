@@ -68,14 +68,10 @@ def current_binding(source: bytes, *, uri: str = "memory:holdfast", configuratio
     return _binding(SourceSnapshot(uri, 1, source.decode("utf-8"), 1), configuration, target)
 
 
-def _span(document: SourceSnapshot, first: tuple[int, int], last: tuple[int, int]) -> list[int]:
-    return [document.position_byte_offset(*first), document.position_byte_offset(*last)]
-
-
-def _facts(document: SourceSnapshot, inspection: Inspection, identity: str) -> tuple[list[object], list[object]]:
+def _facts(inspection: Inspection, identity: str) -> tuple[list[object], list[object]]:
     symbols: list[object] = []
     for index, symbol in enumerate(inspection.symbols):
-        span = _span(document, symbol.start, symbol.end)
+        span = [symbol.start, symbol.end]
         symbols.append({"id": f"{identity}:symbol:{index}", "name": symbol.name,
                         "kind": symbol.kind, "detail": symbol.detail,
                         "type": symbol.value_type.export(), "span": span,
@@ -83,7 +79,7 @@ def _facts(document: SourceSnapshot, inspection: Inspection, identity: str) -> t
                         "documentation": symbol.documentation})
     occurrences: list[object] = [
         {"symbol": f"{identity}:symbol:{occurrence.symbol}",
-         "span": _span(document, occurrence.start, occurrence.end),
+         "span": [occurrence.start, occurrence.end],
          "declaration": occurrence.declaration}
         for occurrence in inspection.occurrences]
     return symbols, occurrences
@@ -152,7 +148,7 @@ def inspect(source: bytes, *, uri: str = "memory:holdfast", configuration: str =
             if facts is None:
                 publication["reason"] = raw["reason"]
             else:
-                symbols, occurrences = _facts(document, facts, identity)
+                symbols, occurrences = _facts(facts, identity)
                 pieces = concrete.validate(source, raw_concrete)
                 nodes = inspection_syntax.nodes(source, raw_syntax, identity)
                 inspection_syntax.validate_inventory(nodes, symbols, occurrences)

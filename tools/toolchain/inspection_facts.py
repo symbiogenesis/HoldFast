@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Immutable resolved pure facts, checked against the exact source snapshot."""
 
+from bisect import bisect_right
 from dataclasses import dataclass, replace
 from typing import cast
 
@@ -18,11 +19,15 @@ from toolchain.ast import (
     ValueType,
 )
 from toolchain.documentation import DocumentationSource
-from toolchain.facts import MAX_COMPLETION_OPTIONS, MAX_OCCURRENCES, MAX_SYMBOLS, PureType
+from toolchain.facts import (
+    MAX_COMPLETION_OPTIONS,
+    MAX_OCCURRENCES,
+    MAX_SYMBOLS,
+    PureType,
+    SymbolKind,
+)
 from toolchain.protocol_json import encode_message
 from toolchain.source import SourceSnapshot
-
-type Position = tuple[int, int]
 
 
 class InspectionError(ValueError):
@@ -30,14 +35,14 @@ class InspectionError(ValueError):
 
 
 @dataclass(frozen=True)
-class _Symbol:
+class Symbol:
     name: str
-    kind: str
+    kind: SymbolKind
     detail: str
     value_type: PureType
-    start: Position
-    end: Position
-    type_hint: str | None
+    start: int
+    end: int
+    inferred: bool
     documentation: str | None
     required_static: bool = False
 
@@ -45,23 +50,24 @@ class _Symbol:
 @dataclass(frozen=True)
 class Occurrence:
     symbol: int
-    start: Position
-    end: Position
+    start: int
+    end: int
     declaration: bool
 
 
 @dataclass(frozen=True)
 class Inspection:
-    snapshot: str
-    symbols: tuple[_Symbol, ...]
-    occurrences: tuple[Occurrence, ...]
-    completions: tuple[tuple[Position, tuple[int, ...]], ...] = ()
-    literal_completions: tuple[tuple[Position, Position, tuple[int, ...]], ...] = ()
+    """Facts for a single source identity, with half-open UTF-8 byte spans."""
 
-    def occurrence_at(self, position: Position | None) -> Occurrence | None:
-        if position is None:
-            return None
-        return next((item for item in self.occurrences if item.start <= position < item.end), None)
+    snapshot: str
+    symbols: tuple[Symbol, ...]
+    occurrences: tuple[Occurrence, ...]
+    completions: tuple[tuple[int, tuple[int, ...]], ...] = ()
+    literal_completions: tuple[tuple[int, int, tuple[int, ...]], ...] = ()
+
+    def occurrence_at(self, offset: int) -> Occurrence | None:
+        end = bisect_right(self.occurrences, offset, key=lambda item: item.start)
+        return self.occurrences[end - 1] if end and offset < self.occurrences[end - 1].end else None
 
 
 def _object(value: object, fields: set[str], *optional: str) -> dict[str, object]:
@@ -102,21 +108,19 @@ def _pure_type(value: object, kind: object) -> PureType:
     return PureType(_value_type(record["result"]), tuple(parameters), record["const"])
 
 
-def _span(snapshot: SourceSnapshot, lines: list[str], name: str,
-          record: dict[str, object]) -> tuple[Position, Position]:
-    line, column = _integer(record["line"]), _integer(record["column"])
-    if not 1 <= line <= len(lines) or column < 1:
-        raise InspectionError("Pure prototype inspection site is outside source")
-    text, start = lines[line - 1], column - 1
+def _offset(snapshot: SourceSnapshot, record: dict[str, object]) -> int:
+    return snapshot.index.byte_offset(_integer(record["line"]), _integer(record["column"]))
+
+
+def _span(snapshot: SourceSnapshot, name: str, record: dict[str, object]) -> tuple[int, int]:
+    start = _offset(snapshot, record)
     end = start + len(name)
-    if (text[start:end] != name
-            or (start and (text[start - 1].isascii() and (text[start - 1].isalnum() or text[start - 1] == "_")))
-            or (end < len(text) and (text[end].isascii() and (text[end].isalnum() or text[end] == "_")))):
+    source = snapshot.source
+    before, after = source[start - 1:start], source[end:end + 1]
+    if (source[start:end] != name.encode("ascii") or before.isalnum() or before == b"_"
+            or after.isalnum() or after == b"_"):
         raise InspectionError("Pure prototype inspection identifier differs from source")
-    # Convert normalized Unicode code-point sites to LSP UTF-16 only in the shared adapter.
-    first = snapshot.diagnostic_position(line, column)
-    last = snapshot.diagnostic_position(line, column + len(name))
-    return (first["line"], first["character"]), (last["line"], last["character"])
+    return start, end
 
 
 def _validate(snapshot: SourceSnapshot, raw: dict[str, object]) -> Inspection | None:
@@ -132,9 +136,8 @@ def _validate(snapshot: SourceSnapshot, raw: dict[str, object]) -> Inspection | 
             or not isinstance(occurrences_raw, list) or len(symbols_raw) > MAX_SYMBOLS
             or len(occurrences_raw) > MAX_OCCURRENCES):
         raise InspectionError("Pure prototype inspection exceeds its bounds or has invalid status")
-    lines = snapshot.text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     documentation = DocumentationSource(snapshot.source)
-    symbols: list[_Symbol] = []
+    symbols: list[Symbol] = []
     for value in symbols_raw:
         symbol = _object(value, {"name", "kind", "detail", "type", "line", "column"}, "documentation", "inferred")
         name, kind, detail = symbol["name"], symbol["kind"], symbol["detail"]
@@ -145,17 +148,13 @@ def _validate(snapshot: SourceSnapshot, raw: dict[str, object]) -> Inspection | 
         if "inferred" in symbol and (symbol["inferred"] is not False or kind != "variable"):
             raise InspectionError("Invalid pure prototype local inference flag")
         value_type = _pure_type(symbol["type"], kind)
-        first, last = _span(snapshot, lines, name, symbol)
+        first, last = _span(snapshot, name, symbol)
         if symbols and first <= symbols[-1].start:
             raise InspectionError("Pure prototype inspection declarations are unordered or duplicated")
-        type_hint = None
+        inferred = kind == "variable" and symbol.get("inferred") is not False
         if kind == "variable":
-            # The compiler supplies local types and whether they were annotated. This adapter projects both.
             if detail != f"{name}: {value_type.result}":
                 raise InspectionError("Invalid pure prototype inferred local type")
-            type_hint = f": {value_type.result}"
-            if symbol.get("inferred") is False:
-                type_hint = None
         elif kind == "parameter":
             if detail not in {f"{name}: {value_type.result}", f"const {name}: {value_type.result}"}:
                 raise InspectionError("Invalid pure prototype parameter detail")
@@ -176,8 +175,8 @@ def _validate(snapshot: SourceSnapshot, raw: dict[str, object]) -> Inspection | 
         if "documentation" in symbol:
             site = Site(_integer(symbol["line"]), _integer(symbol["column"]))
             doc = documentation.validate(symbol["documentation"], Name(name, site), cast("str", kind))
-        symbols.append(_Symbol(name, cast("str", kind), detail, value_type, first, last, type_hint, doc,
-                               kind == "constant"))
+        symbols.append(Symbol(name, cast("SymbolKind", kind), detail, value_type, first, last, inferred, doc,
+                              kind == "constant"))
     owned_parameters: set[int] = set()
     for index, symbol in enumerate(symbols):
         parameters = symbol.value_type.parameters
@@ -215,7 +214,7 @@ def _validate(snapshot: SourceSnapshot, raw: dict[str, object]) -> Inspection | 
         if identity >= len(symbols) or type(declaration) is not bool:
             raise InspectionError("Invalid pure prototype inspection occurrence link")
         symbol = symbols[identity]
-        first, last = _span(snapshot, lines, symbol.name, occurrence)
+        first, last = _span(snapshot, symbol.name, occurrence)
         if occurrences and first < occurrences[-1].end:
             raise InspectionError("Pure prototype inspection occurrences overlap or are unordered")
         if declaration:
@@ -227,10 +226,10 @@ def _validate(snapshot: SourceSnapshot, raw: dict[str, object]) -> Inspection | 
         occurrences.append(Occurrence(identity, first, last, declaration))
     if len(declarations) != len(symbols):
         raise InspectionError("Pure prototype inspection omits declaration occurrences")
-    completions: list[tuple[Position, tuple[int, ...]]] = []
+    completions: list[tuple[int, tuple[int, ...]]] = []
     count = 0
 
-    def completion_candidates(raw_ids: list[object], start: Position,
+    def completion_candidates(raw_ids: list[object], start: int,
                               value_type: PureType, required_static: bool) -> tuple[int, ...]:
         nonlocal count
         count += len(raw_ids)
@@ -258,8 +257,7 @@ def _validate(snapshot: SourceSnapshot, raw: dict[str, object]) -> Inspection | 
         uses = {item.start: item for item in occurrences if not item.declaration}
         for value in choices_raw:
             choice = _object(value, {"line", "column", "symbols"})
-            point = snapshot.diagnostic_position(_integer(choice["line"]), _integer(choice["column"]))
-            start = point["line"], point["character"]
+            start = _offset(snapshot, choice)
             selected = uses.get(start)
             candidates_raw = choice["symbols"]
             if (selected is None or symbols[selected.symbol].kind == "function"
@@ -271,7 +269,7 @@ def _validate(snapshot: SourceSnapshot, raw: dict[str, object]) -> Inspection | 
             if selected.symbol not in candidates:
                 raise InspectionError("Pure prototype completion omits its selected binding")
             completions.append((start, candidates))
-    literal_completions: list[tuple[Position, Position, tuple[int, ...]]] = []
+    literal_completions: list[tuple[int, int, tuple[int, ...]]] = []
     if "literal_completions" in record:
         # Bind whole literals with the compiler tokenizer. The resolver decides type, scope and static eligibility.
         choices_raw = record["literal_completions"]
@@ -294,11 +292,9 @@ def _validate(snapshot: SourceSnapshot, raw: dict[str, object]) -> Inspection | 
                     or (value_type == "Nat" and DECIMAL.fullmatch(spelling) is None)
                     or (value_type == "bool" and spelling not in {"true", "false"})):
                 raise InspectionError("Invalid pure prototype literal completion context")
-            point = snapshot.diagnostic_position(_integer(choice["line"]), _integer(choice["column"]))
-            start = point["line"], point["character"]
-            end = start[0], start[1] + len(spelling)
-            first, last = snapshot.position_byte_offset(*start), snapshot.position_byte_offset(*end)
-            if (tokens.get((first, last)) != spelling
+            start = _offset(snapshot, choice)
+            end = start + len(spelling)
+            if (tokens.get((start, end)) != spelling
                     or (literal_completions and start <= literal_completions[-1][0])):
                 raise InspectionError("Literal completion differs from its complete source token")
             candidates = completion_candidates(candidates_raw, start, PureType(value_type), required_static)

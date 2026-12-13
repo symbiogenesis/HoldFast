@@ -9,38 +9,41 @@ from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.inspection_facts import InspectionError
 from toolchain.lsp_worker import run_json_worker, run_worker
 from toolchain.protocol_json import decode_message, encode_message
-from toolchain.source import SourceSnapshot
+from toolchain.source import SourceIndex, SourceSnapshot
 
 type Checker = Callable[[bytes], dict[str, object] | None]
 type Inspector = Callable[[bytes], dict[str, object]]
 type Formatter = Callable[[bytes], dict[str, object]]
 
 
+def _diagnostic(source: bytes, raw: bytes) -> dict[str, object] | None:
+    if len(source) > MAX_SOURCE_BYTES:
+        raise ValueError("diagnostic source exceeds pure prototype source limit")
+    if raw.strip() == b"null":
+        return None
+    result = decode_message(raw)
+    if (set(result) != {"kind", "line", "column", "message"}
+            or not isinstance(result["kind"], str)
+            or result["kind"] not in {"syntax", "name", "type", "unsupported", "limit", "encoding"}
+            or not isinstance(result["message"], str)
+            or type(result["line"]) is not int or type(result["column"]) is not int):
+        raise ValueError("invalid pure diagnostic worker result")
+    encode_message(result)
+    # Validate producer sites before either consumer tries to publish a location.
+    SourceIndex(source).byte_offset(result["line"], result["column"])
+    return result
+
+
 def diagnose(source: bytes) -> dict[str, object] | None:
     """Use the same interpreter and compiler checkout, without client-selected paths."""
     try:
-        raw = run_worker(source)
-        if raw.strip() == b"null":
-            return None
-        result = decode_message(raw)
-        if (set(result) != {"kind", "line", "column", "message"}
-                or not isinstance(result["kind"], str)
-                or result["kind"] not in {"syntax", "name", "type", "unsupported", "limit", "encoding"}
-                or not isinstance(result["message"], str)
-                or type(result["line"]) is not int or type(result["column"]) is not int):
-            raise ValueError("invalid pure diagnostic worker result")
-        encode_message(result)
-        # Validate producer sites before either consumer tries to publish a location.
-        snapshot = SourceSnapshot("untitled:diagnostic-worker", 1, source.decode("utf-8"), 1)
-        snapshot.diagnostic_position(result["line"], result["column"])
+        return _diagnostic(source, run_worker(source))
     except subprocess.TimeoutExpired:
         return {"kind": "timeout", "line": 1, "column": 1,
                 "message": "Pure prototype check exceeded 5 seconds; no acceptance verdict"}
     except (OSError, ValueError):
         return {"kind": "internal", "line": 1, "column": 1,
                 "message": "Pure prototype diagnostic worker unavailable; no acceptance verdict"}
-    else:
-        return result
 
 
 def inspect_document(source: bytes, *, concrete: bool = False,
@@ -90,6 +93,7 @@ def validate_format(snapshot: SourceSnapshot, raw: dict[str, object]) -> str | N
                 or not isinstance(formatted, str) or not formatted
                 or len(formatted.encode("utf-8")) > MAX_SOURCE_BYTES):
             raise InspectionError("Invalid pure prototype formatting result")
-        return formatted
     except (ValueError, TypeError, KeyError) as error:
         raise InspectionError("Invalid pure prototype formatting result") from error
+    else:
+        return formatted

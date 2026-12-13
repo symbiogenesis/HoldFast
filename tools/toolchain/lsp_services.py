@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Project the pure compiler's validated resolution facts into LSP results."""
 
-from toolchain.compiler_services import inspect_document as inspect_document
-from toolchain.inspection_facts import Inspection, InspectionError, Position, validate_inspection
+from toolchain.inspection_facts import Inspection, InspectionError, validate_inspection
 from toolchain.source import SourceSnapshot
 
 SEMANTIC_TOKEN_TYPES = ("function", "parameter", "variable")
@@ -10,16 +9,16 @@ SEMANTIC_TOKEN_MODIFIERS = ("declaration", "readonly")
 METHODS = frozenset({"textDocument/hover", "textDocument/definition",
                      "textDocument/references", "textDocument/documentSymbol", "textDocument/inlayHint",
                      "textDocument/semanticTokens/full"})
+type Position = tuple[int, int]
 type QueryRange = tuple[Position, Position]
 
 
-def lsp_range(start: Position, end: Position) -> dict[str, object]:
-    return {"start": {"line": start[0], "character": start[1]},
-            "end": {"line": end[0], "character": end[1]}}
+def lsp_range(snapshot: SourceSnapshot, start: int, end: int) -> dict[str, object]:
+    return {"start": snapshot.byte_position(start), "end": snapshot.byte_position(end)}
 
 
-def _location(uri: str, start: Position, end: Position) -> dict[str, object]:
-    return {"uri": uri, "range": lsp_range(start, end)}
+def _location(snapshot: SourceSnapshot, start: int, end: int) -> dict[str, object]:
+    return {"uri": snapshot.uri, "range": lsp_range(snapshot, start, end)}
 
 
 def project_worker_inspection(snapshot: SourceSnapshot, response: dict[str, object], method: str,
@@ -47,37 +46,39 @@ def project_inspection(snapshot: SourceSnapshot, inspection: Inspection | None, 
         previous_line, previous_start = 0, 0
         for occurrence in inspection.occurrences:
             symbol = inspection.symbols[occurrence.symbol]
-            line, start = occurrence.start
+            line, start = snapshot.index.utf16_position(occurrence.start)
+            _, end = snapshot.index.utf16_position(occurrence.end)
             token_type = {"function": 0, "parameter": 1, "variable": 2, "constant": 2}[symbol.kind]
             modifiers = int(occurrence.declaration) | (0 if symbol.kind == "function" else 2)
             data.extend((line - previous_line,
                          start - previous_start if line == previous_line else start,
-                         occurrence.end[1] - start, token_type, modifiers))
+                         end - start, token_type, modifiers))
             previous_line, previous_start = line, start
         return {"data": data}
     if method == "textDocument/inlayHint":
         if requested_range is None:
             raise InspectionError("Pure prototype hints require a source range")
-        first, last = requested_range
-        return [{"position": {"line": symbol.end[0], "character": symbol.end[1]},
-                 "label": symbol.type_hint, "kind": 1}
+        first = snapshot.position_byte_offset(*requested_range[0])
+        last = snapshot.position_byte_offset(*requested_range[1])
+        return [{"position": snapshot.byte_position(symbol.end),
+                 "label": f": {symbol.value_type.result}", "kind": 1}
                 for symbol in inspection.symbols
-                if symbol.type_hint is not None and first <= symbol.start and symbol.end <= last]
+                if symbol.inferred and first <= symbol.start and symbol.end <= last]
     if method == "textDocument/documentSymbol":
         kinds = {"function": 12, "constant": 14, "parameter": 13, "variable": 13}
         return [{"name": symbol.name, "kind": kinds[symbol.kind],
-                 "location": _location(snapshot.uri, symbol.start, symbol.end)}
+                 "location": _location(snapshot, symbol.start, symbol.end)}
                 for symbol in inspection.symbols]
-    selected = inspection.occurrence_at(position)
+    selected = None if position is None else inspection.occurrence_at(snapshot.position_byte_offset(*position))
     if selected is None:
         return empty
     symbol = inspection.symbols[selected.symbol]
     if method == "textDocument/hover":
         doc = "" if symbol.documentation is None else "\n\n" + symbol.documentation
         return {"contents": {"kind": "plaintext", "value": symbol.detail + doc + "\nHoldFast pure prototype (unqualified)"},
-                "range": lsp_range(selected.start, selected.end)}
+                "range": lsp_range(snapshot, selected.start, selected.end)}
     if method == "textDocument/definition":
-        return _location(snapshot.uri, symbol.start, symbol.end)
-    return [_location(snapshot.uri, occurrence.start, occurrence.end)
+        return _location(snapshot, symbol.start, symbol.end)
+    return [_location(snapshot, occurrence.start, occurrence.end)
             for occurrence in inspection.occurrences
             if occurrence.symbol == selected.symbol and (include_declaration or not occurrence.declaration)]

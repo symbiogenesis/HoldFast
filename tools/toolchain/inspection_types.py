@@ -40,8 +40,7 @@ def expressions(document: SourceSnapshot, raw: object, syntax: list[dict[str, ob
                 or type(value["line"]) is not int or type(value["column"]) is not int
                 or value["line"] < 1 or value["column"] < 1):
             raise ValueError("invalid pure inspection expression site")
-        position = document.diagnostic_position(value["line"], value["column"])
-        offset = document.position_byte_offset(position["line"], position["character"])
+        offset = document.index.byte_offset(value["line"], value["column"])
         node = expected.get((value["kind"], offset))
         value_type = value["type"]
         if (node is None or node["id"] in decided or not isinstance(value_type, dict)

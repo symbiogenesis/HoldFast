@@ -13,8 +13,9 @@ from unittest.mock import patch
 
 from tests.harness import Case, ensure
 from toolchain import HoldFastError, lsp_worker
+from toolchain.compiler_services import inspect_document
 from toolchain.lsp import Server
-from toolchain.lsp_services import InspectionError, inspect_document, project_worker_inspection
+from toolchain.lsp_services import InspectionError, project_worker_inspection
 from toolchain.protocol_json import MAX_BODY_BYTES, encode_message
 from toolchain.source import SourceSnapshot
 

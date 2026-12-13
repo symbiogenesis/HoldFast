@@ -14,8 +14,9 @@ from tests.harness import Case, ensure, raises
 from tests.lsp_wire import run_server
 from toolchain import HoldFastError, inspect_source, translate
 from toolchain.authoring import format_source
+from toolchain.compiler_services import format_document
 from toolchain.lsp import Server, serve
-from toolchain.lsp_format import format_document, formatting_edits
+from toolchain.lsp_format import formatting_edits
 from toolchain.lsp_services import InspectionError
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message, encode_message, read_frame
 from toolchain.source import SourceSnapshot
