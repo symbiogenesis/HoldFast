@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+module LowerBound;
+
+public usize LowerBoundI64(in Span<i64> a, i64 key)
+    ~> reads(a)
+    requires a.CanRead
+    requires (forall (usize i, usize j) when i <= j < a.Length => a[i] <= a[j])
+    ensures result <= a.Length
+    ensures (forall (usize i) when 0usize <= i < result => a[i] < key)
+    ensures (forall (usize i) when result <= i < a.Length => key <= a[i])
+{
+    var lo = 0usize;
+    var hi = a.Length;
+    while (lo < hi)
+        invariant lo <= hi <= a.Length
+        invariant (forall (usize i) when 0usize <= i < lo => a[i] < key)
+        invariant (forall (usize i) when hi <= i < a.Length => key <= a[i])
+        decreases hi - lo
+    {
+        let mid = lo + (hi - lo) / 2usize;
+        if (a[mid] < key)
+        {
+            lo = mid + 1usize;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+public usize LowerBoundUsize(in Span<usize> a, usize key)
+    ~> reads(a)
+    requires a.CanRead
+    requires (forall (usize i, usize j) when i <= j < a.Length => a[i] <= a[j])
+    ensures result <= a.Length
+    ensures (forall (usize i) when 0usize <= i < result => a[i] < key)
+    ensures (forall (usize i) when result <= i < a.Length => key <= a[i])
+{
+    var lo = 0usize;
+    var hi = a.Length;
+    while (lo < hi)
+        invariant lo <= hi <= a.Length
+        invariant (forall (usize i) when 0usize <= i < lo => a[i] < key)
+        invariant (forall (usize i) when hi <= i < a.Length => key <= a[i])
+        decreases hi - lo
+    {
+        let mid = lo + (hi - lo) / 2usize;
+        if (a[mid] < key)
+        {
+            lo = mid + 1usize;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return lo;
+}

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Format, lint and check pure HoldFast, or emit its unqualified Gallina translation."""
+"""Check, format and emit pure HoldFast or audit standalone mathematical source."""
 
 import argparse
 import json
@@ -356,6 +356,12 @@ def _sarif_reader(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(suggest_on_error=True, description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    audit = commands.add_parser("audit", help="audit mathematical contracts and kernel assumptions without source edits")
+    audit.add_argument("source", type=Path)
+    audit.add_argument("--freeze-contracts", type=Path, metavar="BASELINE",
+                       help="protect existing public contracts and require prior obligations from a .hf file")
+    audit.add_argument("--ratchet", type=Path, metavar="LEDGER",
+                       help="require the tiers of a prior successful audit or module obligations JSON")
     for name in ("check", "emit", "fmt", "lint"):
         command = commands.add_parser(name)
         command.add_argument("source", type=Path)
@@ -448,6 +454,11 @@ def main(argv: list[str] | None = None) -> int:
     batch_reader.add_argument("--schema", type=Path, required=True)
     batch_reader.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.command == "audit":
+        from toolchain import contract_audit
+
+        return contract_audit.run(Path(__file__).resolve().parents[3], args.source,
+                                  frozen=args.freeze_contracts, ratchet=args.ratchet)
     if args.command in {"sarif", "sarif-validate"}:
         return _sarif(args)
     if args.command == "sarif-qualify-reader":

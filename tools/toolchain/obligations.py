@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from typing import TYPE_CHECKING, cast
 
 from toolchain.hashing import sha256_bytes
@@ -59,6 +59,22 @@ def _ast_decl_name(node: Mapping[str, object]) -> str | None:
     if isinstance(name, str) and name:
         return name
     return None
+
+
+def declarations(ast: Mapping[str, Json]) -> Iterator[tuple[str, dict[str, Json]]]:
+    """Yield callable and proof declarations, qualifying methods by their owner."""
+    items = ast.get("declarations")
+    if not isinstance(items, list):
+        return
+    for item in items:
+        if not isinstance(item, dict) or (name := _ast_decl_name(item)) is None:
+            continue
+        kind = item.get("kind")
+        if kind in ("record", "distinct"):
+            for method, member in declarations(item):
+                yield f"{name}.{method}", member
+        elif isinstance(kind, str) and kind in _CONTRACT_DECL_KINDS:
+            yield name, item
 
 
 def _has_specification_contract(node: Mapping[str, object]) -> bool:
@@ -179,18 +195,7 @@ def build_ledger(
         if not isinstance(ast_node, dict):
             raise TypeError(f"source {label!r} stripped AST must be a mapping")
         module = _ast_decl_name(ast_node) or "<unknown>"
-        decls = ast_node.get("declarations")
-        if not isinstance(decls, list):
-            continue
-        for decl in decls:
-            if not isinstance(decl, dict):
-                continue
-            kind = str(decl.get("kind", ""))
-            if kind not in _CONTRACT_DECL_KINDS:
-                continue
-            name = _ast_decl_name(decl)
-            if name is None:
-                continue
+        for name, decl in declarations(ast_node):
             item_id = f"{module}::{name}"
             tier = "deferred" if _has_specification_contract(decl) else "uncontracted"
             _record_item(items_by_id, item_id, tier, set(), source_ref=label)

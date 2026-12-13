@@ -15,10 +15,11 @@ class Command:
     host_first_args: frozenset[str] = field(default_factory=frozenset)
     bootstrap: bool = True
     guest_flags: frozenset[str] = field(default_factory=frozenset)
+    guest_first_args: frozenset[str] = field(default_factory=frozenset)
 
     def guest_only(self, argv: list[str]) -> bool:
         """Return whether this invocation needs WSL when launched on Windows."""
-        if self.guest_flags.intersection(argv):
+        if self.guest_flags.intersection(argv) or (argv and argv[0] in self.guest_first_args):
             return True
         if self.lane != "guest":
             return False
@@ -47,7 +48,8 @@ COMMANDS: tuple[Command, ...] = (
     Command("test", "toolchain.cli.test",
             "the HoldFast toolchain's behavioral tests"),
     Command("holdfast", "toolchain.cli.holdfast",
-            "check, format, and lint pure HoldFast source or emit Gallina"),
+            "check, format and lint pure HoldFast, emit Gallina or audit mathematical source (WSL)",
+            guest_first_args=frozenset({"audit"})),
     Command("holdfast-borrow-compare", "toolchain.cli.holdfast_borrow_compare",
             "replay pinned Rust and optional Ante borrow decisions and observation tests"),
     Command("holdfast-copy-trial", "toolchain.cli.holdfast_copy_trial",
