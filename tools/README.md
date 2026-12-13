@@ -276,9 +276,10 @@ its results under `local_producers.Q25at.live_check.packet_source_core`, omittin
 the Rocq timing measurements. The report's
 `rocq.unit_sha256` identifies the replayed validator, classifier, layout and
 execution proofs, authored core and generated binding. The binding checks the
-following source bytes against the projected operations.
+following source bytes against the projected operations. The report lists
+evidence under `core` and checked theorems under `rocq`.
 
-| Authored source | Evidence in `core` | Checked theorems in `rocq` |
+| Authored source | Core evidence | Checked Rocq theorems |
 | --- | --- | --- |
 | Framing, header, length and checksum conditions | `guard_headers` | `predicate_syntax_theorems` |
 | Destination scrub and four ordered header writes | `destination_write_statements` | `destination_write_syntax_theorems` |
@@ -642,11 +643,13 @@ python tools/run.py dependencies --apply --report out/dependency-upgrades.json
 ```
 
 Run the upgrade from a clean dedicated worktree. The command works in a
-disposable checkout, attempts the applicable upgrade paths, validates the
-candidate with `validate`, and applies the resulting diff to the original
-worktree. If combined validation fails, it retries the changed classes
-independently. A Python retry keeps a checker pin when its candidate fails
-validation and resolves the remaining packages again. The native upgrade can
+disposable checkout and attempts the applicable upgrade paths. It runs
+`validate` in a clean, detached checkout of the proposed changes so the
+source files match the commit used by the proof checks. It then applies the
+validated diff to the original worktree. If combined validation fails, it
+retries the changed classes independently. A Python retry keeps a checker pin
+when its candidate fails validation and resolves the remaining packages again.
+The native upgrade can
 retain a compiler in either opam switch while replaying both switches with the
 candidate pins. Import the updated locks to use the qualified switches outside
 the audit. Validation logs are under

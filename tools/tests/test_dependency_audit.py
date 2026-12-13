@@ -2,11 +2,13 @@
 """Dependency audits retain exact coverage and publish only validated upgrades."""
 
 import tempfile
+from contextlib import nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
-from toolchain import dependency_audit, dependency_ci
+from toolchain import dependency_audit, dependency_ci, dependency_python
 from toolchain.cli import dependencies
 from toolchain.dependency_audit import Finding
 
@@ -23,6 +25,21 @@ def _osv_coverage() -> None:
     for result in ({"results": [{}]}, {"results": [{}, {"next_page_token": "more"}]}):
         with patch.object(dependency_audit, "get_json", return_value=result), raises(ValueError):
             dependency_audit.osv("npm", versions)
+
+
+def _wheel_cooldown() -> None:
+    cutoff = datetime(2026, 12, 1, tzinfo=UTC)
+    wheel: dict[str, object] = {
+        "packagetype": "bdist_wheel",
+        "upload_time_iso_8601": "2026-12-01T01:00:00+01:00",
+    }
+    ensure(dependency_python._eligible_wheel(wheel, cutoff), "a wheel at the cutoff was rejected")
+    for change in ({"yanked": True}, {"packagetype": "sdist"},
+                   {"upload_time_iso_8601": "2026-12-01T00:00:00.001Z"}):
+        ensure(not dependency_python._eligible_wheel({**wheel, **change}, cutoff),
+               "an ineligible wheel was accepted")
+    with raises(ValueError):
+        dependency_python._eligible_wheel({**wheel, "upload_time_iso_8601": "2026-12-01T00:00:00"}, cutoff)
 
 
 def _action_references() -> None:
@@ -128,7 +145,16 @@ def _upgrade_transaction() -> None:
             return [Finding("bad", "package", "1", "2", "applied", "test")]
 
         def validate(stage: Path, _log: Path) -> bool:
-            return (stage / "bad").read_text(encoding="utf-8").strip() == "1"
+            before = dependencies._patch(stage)
+            with dependencies._validation_checkout(stage) as checkout:
+                ensure(not dependencies._git(checkout, "status", "--porcelain"),
+                       "dependency validation did not receive a clean snapshot")
+                for name in ("good", "bad"):
+                    ensure((checkout / name).read_bytes() == (stage / name).read_bytes(),
+                           "dependency validation checked a different pin")
+                passed = (checkout / "bad").read_text(encoding="utf-8").strip() == "1"
+            ensure(dependencies._patch(stage) == before, "validation consumed the staged upgrade")
+            return passed
 
         with patch.object(dependencies, "_validate", side_effect=validate):
             findings = dependencies._upgrade(root, {"good": good, "bad": bad})
@@ -179,6 +205,7 @@ def _native_candidate_uses_replayed_switches() -> None:
         opam_workspace.mkdir()
         log = workspace / "validation.log"
         with (patch.object(dependencies, "_git", side_effect=[b"tools/opam/menhir.lock\0", b"", b""]),
+              patch.object(dependencies, "_validation_checkout", return_value=nullcontext(stage)),
               patch.object(dependencies.dependency_python, "validation_uv", return_value=None),
               patch.object(dependencies.subprocess, "run") as run):
             run.return_value.returncode = 0
@@ -189,6 +216,7 @@ def _native_candidate_uses_replayed_switches() -> None:
                "ordinary validation lost the replayed switches or proof cache")
 
         with (patch.object(dependencies, "_git", return_value=b""),
+              patch.object(dependencies, "_validation_checkout", return_value=nullcontext(stage)),
               patch.object(dependencies.dependency_python, "validation_uv", return_value=None),
               patch.object(dependencies.subprocess, "run") as run):
             run.return_value.returncode = 0
@@ -200,6 +228,7 @@ def _native_candidate_uses_replayed_switches() -> None:
 
 def cases() -> list[Case]:
     return [Case("dependency advisory batches require complete coverage", _osv_coverage),
+            Case("Python wheel cooldown requires an explicit UTC offset", _wheel_cooldown),
             Case("dependency action tags resolve to their selected commit", _action_references),
             Case("JavaScript actions audit exact production npm lock versions", _action_npm_locks),
             Case("action upgrades reject newly reported production npm advisories", _action_npm_candidate),

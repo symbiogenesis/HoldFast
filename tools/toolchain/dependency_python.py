@@ -338,6 +338,15 @@ def _uv_executable(root: Path) -> Path:
     return root / UV_BIN_DIR / ("uv.exe" if sys.platform == "win32" else "uv")
 
 
+def _eligible_wheel(wheel: dict[str, object], cutoff: datetime) -> bool:
+    if wheel.get("packagetype") != "bdist_wheel" or wheel.get("yanked"):
+        return False
+    uploaded = datetime.fromisoformat(_string(wheel.get("upload_time_iso_8601")))
+    if uploaded.tzinfo is None:
+        raise ValueError("PyPI wheel upload time must include a UTC offset")
+    return uploaded <= cutoff
+
+
 def _uv_release(current: str, latest: str) -> tuple[str, dict[str, object]] | None:
     if _status(current, latest) != "outdated":
         return None
@@ -350,8 +359,7 @@ def _uv_release(current: str, latest: str) -> tuple[str, dict[str, object]] | No
         wheels = [_object(file) for file in _list(releases[version])]
         approved: dict[str, dict[str, object]] = {}
         for wheel in wheels:
-            if (wheel.get("packagetype") != "bdist_wheel" or wheel.get("yanked")
-                    or datetime.fromisoformat(_string(wheel.get("upload_time_iso_8601"))) > cutoff):
+            if not _eligible_wheel(wheel, cutoff):
                 continue
             name = _string(wheel.get("filename"))
             for target, suffix in TARGETS.items():
@@ -511,9 +519,8 @@ def _new_sarif_wheel(name: str, current: _Wheel, minor: str) -> _Wheel:
             break
         for item in _list(releases[version]):
             wheel = _object(item)
-            if (wheel.get("packagetype") == "bdist_wheel" and not wheel.get("yanked")
-                    and _sarif_wheel_matches(name, _string(wheel.get("filename")), minor)
-                    and datetime.fromisoformat(_string(wheel.get("upload_time_iso_8601"))) <= cutoff):
+            if (_eligible_wheel(wheel, cutoff)
+                    and _sarif_wheel_matches(name, _string(wheel.get("filename")), minor)):
                 return _wheel_record(version, wheel)
     return current
 
@@ -714,9 +721,7 @@ def _generator_release(current: str, minor: str, cutoff: datetime) -> tuple[str,
         wheels: list[_Wheel] = []
         for item in _list(releases[version]):
             row = _object(item)
-            if (row.get("packagetype") == "bdist_wheel" and not row.get("yanked")
-                    and datetime.fromisoformat(_string(row.get("upload_time_iso_8601"))) <= cutoff
-                    and (target := _generator_target(_string(row.get("filename")), minor))):
+            if _eligible_wheel(row, cutoff) and (target := _generator_target(_string(row.get("filename")), minor)):
                 targets.add(target)
                 wheels.append(_wheel_record(version, row))
         if targets >= TARGETS.keys():
