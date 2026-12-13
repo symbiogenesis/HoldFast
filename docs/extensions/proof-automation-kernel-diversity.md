@@ -1,3 +1,4 @@
+<!-- seo-title: Slotted e-graphs and independent proof checking | HoldFast -->
 <!-- description: Learn how HoldFast uses slotted e-graphs to prove equalities under binders and independently rechecks a subset of Gallina alongside Rocq. -->
 
 # Slotted e-graphs and independent minimal-CIC kernel diversity

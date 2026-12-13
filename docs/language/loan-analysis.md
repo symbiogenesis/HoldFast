@@ -1,3 +1,6 @@
+<!-- seo-title: Borrow conflicts and loan lifetimes in HoldFast -->
+<!-- description: Use the HoldFast loan analyzer to trace shared and exclusive borrows, locate conflicting accesses, and see where each path must restore access. -->
+
 # HoldFast loan-analysis diagnostic
 
 The diagnostic proposes loan ends and reports conflicts and obligations from

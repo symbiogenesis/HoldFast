@@ -1,3 +1,4 @@
+<!-- seo-title: HoldFast mathematical elaboration and Rocq proof replay -->
 <!-- description: Use the HoldFast mathematical elaborator to check dependent and graded definitions, inspect compiler obligations, and replay emitted Gallina in Rocq. -->
 
 # HoldFast mathematical elaboration prototype

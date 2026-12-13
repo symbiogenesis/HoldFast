@@ -1,3 +1,5 @@
+<!-- description: Review the HoldFast compiler and editor protocols for diagnostics, proof inspection, source maps, and debugging, including which features need further checks. -->
+
 # HoldFast compiler, editor and debugger interoperability
 
 Diagnostics, navigation, edits and proof inspection share compiler facts and

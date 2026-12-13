@@ -1,3 +1,6 @@
+<!-- seo-title: HoldFast language extension designs -->
+<!-- description: Explore proposed HoldFast extensions for effect handlers, structured concurrency, interior mutability, and metaprogramming, plus their proof requirements. -->
+
 # HoldFast extension designs
 
 These documents specify the graded foundation, proposed extensions and target

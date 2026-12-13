@@ -1,3 +1,6 @@
+<!-- seo-title: HoldFast adoption criteria and proof reuse -->
+<!-- description: See how HoldFast evaluates API changes, caller proof reuse, development effort, and target performance in trials with independent clients. -->
+
 # Workflow and artifact comparison
 
 Adoption criteria and conditional trials for bounded copying, packed bitsets

@@ -1,3 +1,5 @@
+<!-- description: How many bits tell a caller which borrowed handle to close first? In a HoldFast example, combining seven cleanup decisions reduces the tag to three bits. -->
+
 # How many outcome tags does loan restoration need?
 
 A library returns handles to a caller. If one handle borrows from another,

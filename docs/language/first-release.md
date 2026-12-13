@@ -1,3 +1,4 @@
+<!-- seo-title: HoldFast first release scope and requirements -->
 <!-- description: Review the first HoldFast release subset, including primitive semantics, borrowing, graded checking, packages, ownership libraries, and qualification. -->
 
 # HoldFast first supported release

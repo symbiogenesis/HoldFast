@@ -1,3 +1,6 @@
+<!-- seo-title: HoldFast compiler backends and CHERI-CompCert -->
+<!-- description: See what evidence HoldFast requires to compare CHERI-CompCert with a direct compiler backend, from source proofs to timings on the same target. -->
+
 # Compiler route comparison
 
 The first systems release lowers through CHERI-C/Clight and CHERI-CompCert.

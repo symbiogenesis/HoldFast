@@ -1,3 +1,5 @@
+<!-- description: Trace the proofs HoldFast requires from source contracts through compiler transformations to the deployed executable and its behavior on the target machine. -->
+
 # HoldFast verification strategy
 
 This strategy connects interpretation, proofs and compilation at the

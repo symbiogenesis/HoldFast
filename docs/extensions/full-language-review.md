@@ -1,3 +1,4 @@
+<!-- seo-title: Combining HoldFast language extensions in a packet service -->
 <!-- description: See how a proposed HoldFast packet service combines graded resource use, multi-shot effect handlers, structured async, and an atomic counter. -->
 
 # Language extension composition

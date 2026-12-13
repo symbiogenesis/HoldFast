@@ -1,3 +1,5 @@
+<!-- description: Format HoldFast code, attach documentation comments, run the linter, and preview checked edits for Boolean comparisons and bitwise expressions. -->
+
 # HoldFast formatting, documentation and lints
 
 Both compilers offer formatting and advisory lints. Checked formatting requires

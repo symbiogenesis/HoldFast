@@ -1,3 +1,4 @@
+<!-- seo-title: Effect handlers and structured async in HoldFast -->
 <!-- description: Read HoldFast's design for effect handlers and structured async, including one-shot continuations, child ownership, cancellation, and bounded cleanup. -->
 
 # Handlers and structured async lifecycle rules

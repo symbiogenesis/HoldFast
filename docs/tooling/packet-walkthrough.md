@@ -1,3 +1,6 @@
+<!-- seo-title: HoldFast packet validation example with bounds checks -->
+<!-- description: Run the HoldFast packet validator on three inputs. Compare the bytes left after a short header or bad checksum with the read-only payload returned on success. -->
+
 # Run the packet validator
 
 Three inputs exercise destination preservation, clearing and a read-only

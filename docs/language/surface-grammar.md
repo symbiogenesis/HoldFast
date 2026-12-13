@@ -1,3 +1,4 @@
+<!-- seo-title: HoldFast syntax and grammar reference -->
 <!-- description: Look up HoldFast lexical rules, declarations and expressions, plus the Menhir entry points for the pure and wider surface grammars. -->
 
 # HoldFast development surface grammar

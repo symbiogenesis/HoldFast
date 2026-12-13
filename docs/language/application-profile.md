@@ -1,3 +1,5 @@
+<!-- description: Explore the proposed HoldFast runtime for hosted applications, including ownership across foreign calls, callback lifetimes, cancellation, and recovery. -->
+
 # Hosted application profile
 
 This proposed profile targets applications built on an existing host runtime,
