@@ -389,6 +389,7 @@ def _qualify_packet_source_core_case() -> None:
         "binding_parses_packet_file", "binding_packet_file_coverage", "binding_parses_outcome_definitions",
         "binding_packet_outcome_equality", "binding_elaborated_outcome", "binding_caller_restoration",
         "binding_reduced_limit_counterexample", "binding_theorem_erasure_coverage",
+        "binding_resolves_packet", "binding_typed_packet_erasure", "binding_resolved_execution",
     ], "packet file audit must connect the exact source, classifier, caller and changed-specification control")
     ensure(rocq["outcome_theorems"] == [
         "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",
@@ -1113,7 +1114,26 @@ def _packet_file_source_replay() -> None:
         "Proof. vm_compute. reflexivity. Qed.",
         "Goal PacketPackageSyntax.scan true 0%N theorem_free_source (tl retained_declarations) = false.",
         "Proof. vm_compute. reflexivity. Qed.",
+        "Definition rows_at (src : list nat) := map (fun row =>",
+        "  declaration_at src (fst (fst row)) (snd (fst row))) packet_declarations.",
+        "Goal PacketTyping.resolve (rows_at packet_source) = Some canonical_runtime_steps.",
+        "Proof. vm_compute. reflexivity. Qed.",
     ]
+    for needle, old, new in (
+        (b"dst[0] = magic;", b"magic", b"flags"),
+        (b"CopyPacketToDst(ref dst, in pkt", b"ref dst", b"ref pkt"),
+        (b"var u8 acc = 0x5A ^ rawLen;", b"rawLen", b"absent"),
+    ):
+        ensure(source.count(needle) == 1 and len(old) == len(new), f"ambiguous packet typing control {needle!r}")
+        index = source.index(needle) + needle.index(old)
+        values = "; ".join(map(str, new))
+        goals.extend((
+            f"Goal let changed := (firstn (N.to_nat {index}%N) packet_source ++ [{values}] ++",
+            f"  skipn (N.to_nat {index + len(new)}%N) packet_source)%list in",
+            "  PacketPackageSyntax.check changed (rows_at changed) = true /\\",
+            "  PacketTyping.resolve (rows_at changed) = None.",
+            "Proof. vm_compute. split; reflexivity. Qed.",
+        ))
     for anchor, replacement, check in (
         (b"module HoldFast.FirstSlice", b"X", "checks_file"),
         (b"public union ValidationError\n", b";", "checks_file"),

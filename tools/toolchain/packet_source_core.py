@@ -129,6 +129,7 @@ PACKET_PACKAGE_THEOREMS: Final = (
     "binding_parses_packet_file", "binding_packet_file_coverage", "binding_parses_outcome_definitions",
     "binding_packet_outcome_equality", "binding_elaborated_outcome", "binding_caller_restoration",
     "binding_reduced_limit_counterexample", "binding_theorem_erasure_coverage",
+    "binding_resolves_packet", "binding_typed_packet_erasure", "binding_resolved_execution",
 )
 PACKET_OUTCOME_THEOREMS: Final = (
     "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",
@@ -1770,6 +1771,16 @@ Theorem binding_erasure_canonical :
   erase_proof_steps (core_steps extracted_model) = canonical_runtime_steps.
 Proof. reflexivity. Qed.
 
+Module T := PacketTyping.
+
+Theorem binding_resolves_packet :
+  T.resolve packet_declarations = Some (erase_proof_steps (core_steps extracted_model)).
+Proof. vm_compute. reflexivity. Qed.
+
+Theorem binding_typed_packet_erasure :
+  T.typed_erasure packet_source packet_declarations (erase_proof_steps (core_steps extracted_model)).
+Proof. apply T.resolve_sound; [exact binding_parses_packet_file | exact binding_resolves_packet]. Qed.
+
 Module O := PacketOutcomeSyntax.
 
 {_outcome_counterexample(core_report)}
@@ -1965,6 +1976,17 @@ Proof.
   apply E.canonical_execution.
 Qed.
 
+Theorem binding_resolved_execution dst pkt :
+  match T.resolve packet_declarations with
+  | Some steps => E.run steps dst pkt (C.byte_literal 0) extracted_expected_checksum_offset
+  | None => None
+  end =
+  Some (holdfast_d54_PrepareAndValidatePacket dst pkt, holdfast_d54_PrepareAndValidatePacket_post_dst dst pkt).
+Proof.
+  rewrite binding_resolves_packet. cbn iota. rewrite E.erase_steps_run.
+  exact (binding_elaborated_execution dst pkt).
+Qed.
+
 Theorem binding_elaborated_classifier dst pkt :
   holdfast_Span_CanRead E.byte dst = true -> holdfast_Span_CanWrite E.byte dst = true ->
   holdfast_Span_CanRead E.byte pkt = true ->
@@ -2019,11 +2041,12 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_DECLARATION_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_CONTRACT_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_PACKAGE_THEOREMS),
+        "PacketTyping.resolve_sound", "PacketTyping.typing_controls",
         *(f"PacketOutcomeSyntax.{name}" for name in PACKET_OUTCOME_THEOREMS),
     ]
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
         units,
-        audit_imports=("packet_authored_core", "packet_outcome_syntax", "PacketAuthoredBinding"),
+        audit_imports=("packet_authored_core", "packet_package_syntax", "packet_outcome_syntax", "PacketAuthoredBinding"),
         theorem_refs=theorem_refs,
         module_name="PacketAuthoredBinding",
         audit_filename="AuditPacketAuthoredBinding.v",
