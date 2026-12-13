@@ -105,6 +105,10 @@ EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
     "tools/rocq/packet_package_syntax.v",
     "tools/rocq/packet_outcome_syntax.v",
     "tools/rocq/packet_caller.v",
+    "tools/rocq/packet_contract.v",
+    "tools/rocq/packet_auxiliary.v",
+    "tools/rocq/packet_laws.v",
+    "tools/rocq/packet_resources.v",
     "tools/rocq/copy_service_laws.v",
     "tools/rocq/runtime_primitives.v",
     "tools/rocq/runtime_ownership.v",
@@ -1266,6 +1270,7 @@ def _frontend_coverage_binding() -> None:
             "packet_span_layout.v", "packet_source_correspondence.v",
             "packet_authored_core.v", "packet_elaborated_execution.v",
             "packet_package_syntax.v", "packet_outcome_syntax.v", "sync_core.v", "packet_caller.v",
+            "packet_contract.v", "packet_auxiliary.v", "packet_laws.v", "packet_resources.v",
         )
         examples = ("examples/first_slice.hf", "examples/copy_service.hf", "examples/word_count.hf")
         sources = (frontend, source_core, *examples)
@@ -1286,6 +1291,7 @@ def _frontend_coverage_binding() -> None:
         example_sources = {path: file_sha256(root / path) for path in examples}
         validator = (root / examples[0]).read_bytes()
         package_theorems = list(packet_source_core.PACKET_PACKAGE_THEOREMS)
+        reconstruction = list(packet_source_core.PACKET_RECONSTRUCTION_THEOREMS)
         outcome_theorems = list(packet_source_core.PACKET_OUTCOME_THEOREMS)
         guard_theorems = ["binding_guard_source_sites", "binding_guard_word_equations", "binding_guard_nonoverflow"]
         declarations = []
@@ -1445,6 +1451,7 @@ def _frontend_coverage_binding() -> None:
                     "source_sha256": hashing.sha256_bytes(erased_source),
                     "theorems": ["retained_PrepareAndValidatePacket_post_dst"],
                     "contract_statements_sha256": "b" * 64,
+                    "contract_equalities": ["contract_PrepareAndValidatePacket_ensures_0"],
                     "contract_witnesses": ["Original.holdfast_d54_PrepareAndValidatePacket_ensures_0"],
                     "unit_sha256": {"PacketModuleErasure.v": "e" * 64},
                     "rocq_verified": replay_rocq,
@@ -1470,6 +1477,7 @@ def _frontend_coverage_binding() -> None:
                     "declaration_syntax_theorems": declaration_theorems,
                     "contract_syntax_theorems": contract_theorems,
                     "package_theorems": package_theorems,
+                    "reconstruction_theorems": reconstruction,
                     "guard_site_theorems": guard_theorems,
                     "outcome_theorems": outcome_theorems,
                     **({"compile_ms": 5, "rocqchk_ms": 10} if replay_rocq else {}),
@@ -1556,6 +1564,7 @@ def _frontend_coverage_binding() -> None:
                 "declaration_syntax_theorems": declaration_theorems,
                 "contract_syntax_theorems": contract_theorems,
                 "package_theorems": package_theorems,
+                "reconstruction_theorems": reconstruction,
                 "guard_site_theorems": guard_theorems,
                 "outcome_theorems": outcome_theorems,
             }, str(audit))
@@ -1575,6 +1584,10 @@ def _frontend_coverage_binding() -> None:
                  "packet file or outcome theorem inventory differs"),
                 ({**bound, "rocq": {**audit, "outcome_theorems": []}},
                  "packet file or outcome theorem inventory differs"),
+                ({**bound, "rocq": {**audit, "reconstruction_theorems": reconstruction[:-1]}},
+                 "packet reconstruction theorem inventory differs"),
+                ({**bound, "rocq": {**audit, "reconstruction_theorems": package_theorems}},
+                 "packet reconstruction theorem inventory differs"),
                 ({**bound, "rocq": {**audit, "guard_site_theorems": guard_theorems[:-1]}},
                  "packet guard theorem inventory differs"),
                 ({**bound, "core": {**core, "lowered_c_hex": b"changed C".hex()}},
@@ -1602,7 +1615,8 @@ def _frontend_coverage_binding() -> None:
                 {key: value for key, value in bound.items() if key != "module_erasure"},
                 *({**bound, "module_erasure": {**erasure, key: value}}
                   for key, value in (("rocq_verified", False), ("unit_sha256", {}), ("theorems", []),
-                                     ("contract_statements_sha256", "f" * 64), ("contract_witnesses", []))),
+                                     ("contract_statements_sha256", "f" * 64), ("contract_witnesses", []),
+                                     ("contract_equalities", []))),
                 {**bound, "negative_controls": []},
                 {**bound, "pure_inline_proof_neighbor": {
                     **cast("dict[str, object]", bound["pure_inline_proof_neighbor"]),

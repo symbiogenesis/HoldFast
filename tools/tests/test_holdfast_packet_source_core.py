@@ -409,7 +409,17 @@ def _qualify_packet_source_core_case() -> None:
         "binding_packet_outcome_equality", "binding_elaborated_outcome", "binding_caller_restoration",
         "binding_reduced_limit_counterexample", "binding_theorem_erasure_coverage",
         "binding_resolves_packet", "binding_typed_packet_erasure", "binding_resolved_execution",
+        "binding_retained_resolution", "binding_retained_contract",
+        "binding_auxiliary_erasure", "binding_packet_laws", "binding_resource_restoration",
+        "binding_reconstructed_packet",
     ], "packet file audit must connect the exact source, classifier, caller and changed-specification control")
+    ensure(rocq["reconstruction_theorems"] == [
+        "PacketTyping.resolve_sound", "PacketTyping.typing_controls",
+        "PacketContract.elaborated_guarantees", "PacketContract.execution_contract",
+        "PacketAuxiliary.check_sound", "PacketAuxiliary.auxiliary_controls",
+        "PacketLaws.span_witnesses", "PacketLaws.packet_witnesses", "PacketLaws.check_sound", "PacketLaws.law_controls",
+        "PacketResources.arena_preservation", "PacketResources.resource_restoration", "PacketResources.resource_controls",
+    ], "the reconstruction audit must include both proofs and controls")
     ensure(rocq["outcome_theorems"] == [
         "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",
     ], "outcome audit must cover both agreement and refusal")
@@ -434,7 +444,8 @@ def _qualify_packet_source_core_case() -> None:
     package = cast("dict[str, str]", core["source_package"])
     proof_units = ("packet_span_layout.v", "packet_authored_core.v", "packet_source_correspondence.v",
                    "packet_elaborated_execution.v", "packet_package_syntax.v", "packet_outcome_syntax.v",
-                   "sync_core.v", "packet_caller.v")
+                   "sync_core.v", "packet_caller.v", "packet_contract.v",
+                   "packet_auxiliary.v", "packet_laws.v", "packet_resources.v")
     expected_units = {
         "FirstSlice.v": package["elaboration_sha256"],
         **{name: sha256_bytes((TOOLS / "rocq" / name).read_bytes()) for name in proof_units},
@@ -472,6 +483,10 @@ def _qualify_packet_source_core_case() -> None:
         "retained_PrepareAndValidatePacket", "retained_PrepareAndValidatePacket_post_dst",
     } <= set(retained), "module erasure must cover every remaining computational definition")
     witnesses = cast("list[str]", module_erasure["contract_witnesses"])
+    equalities = cast("list[str]", module_erasure["contract_equalities"])
+    ensure(len(equalities) == 35 and equalities == [
+        "contract_" + name.split("_", 2)[2] for name in witnesses if name.startswith("Original.")
+    ], "each retained contract needs a kernel-checked proposition equality")
     ensure(len(witnesses) == len(set(witnesses)) == 70 and {
         "Original.holdfast_d54_PrepareAndValidatePacket_ensures_9",
         "Erased.holdfast_d42_PrepareAndValidatePacket_ensures_9",
@@ -1157,7 +1172,7 @@ def _packet_file_source_replay() -> None:
 
     goals = [
         "From Stdlib Require Import Lists.List NArith.NArith Strings.String.",
-        "Require Import packet_authored_core packet_package_syntax packet_outcome_syntax.",
+        "Require Import packet_authored_core packet_package_syntax packet_outcome_syntax packet_auxiliary packet_laws.",
         "Import ListNotations PacketAuthoredCore.",
         packet_source_core._package_parsing_proof(core),
         "Definition checks_file source := PacketPackageSyntax.check source (declarations_from source).",
@@ -1172,7 +1187,28 @@ def _packet_file_source_replay() -> None:
         "  declaration_at src (fst (fst row)) (snd (fst row))) packet_declarations.",
         "Goal PacketTyping.resolve (rows_at packet_source) = Some canonical_runtime_steps.",
         "Proof. vm_compute. reflexivity. Qed.",
+        "Goal PacketTyping.resolve retained_declarations = Some canonical_runtime_steps.",
+        "Proof. vm_compute. reflexivity. Qed.",
+        "Goal PacketAuxiliary.check (rows_at packet_source) = true /\\ PacketLaws.check (rows_at packet_source) = true.",
+        "Proof. vm_compute. split; reflexivity. Qed.",
     ]
+    for needle, old, new, expected in (
+        (b"s7.Write(7, b7)", b"b7", b"b6",
+         "PacketAuxiliary.parse changed = Some PacketAuxiliary.changed_last_argument /\\ "
+         "PacketAuxiliary.check changed = false"),
+        (b"let roView = dst.Slice(0, 4)", b"4", b"3", "PacketAuxiliary.check changed = false"),
+        (b"s[writeIdx] = val;", b"writeIdx", b"readIdx ", "PacketLaws.check changed = false"),
+        (b"pkt[2] == ((0x5A ^ 0x02)", b"==", b"!=", "PacketLaws.check changed = false"),
+    ):
+        ensure(source.count(needle) == 1 and len(old) == len(new), f"ambiguous reconstruction control {needle!r}")
+        index = source.index(needle) + needle.index(old)
+        values = "; ".join(map(str, new))
+        goals.extend((
+            f"Goal let changed := rows_at (firstn (N.to_nat {index}%N) packet_source ++ [{values}] ++",
+            f"  skipn (N.to_nat {index + len(new)}%N) packet_source)%list in",
+            f"  PacketTyping.resolve changed = Some canonical_runtime_steps /\\ {expected}.",
+            "Proof. vm_compute. repeat split; reflexivity. Qed.",
+        ))
     for needle, old, new in (
         (b"dst[0] = magic;", b"magic", b"flags"),
         (b"CopyPacketToDst(ref dst, in pkt", b"ref dst", b"ref pkt"),
@@ -1207,12 +1243,40 @@ def _packet_file_source_replay() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         rocq_cache.materialize_units(directory, [
-            (name, (TOOLS / "rocq" / name).read_bytes()) for name in (
+            ("FirstSlice.v", first_slice.packet_gallina(ROOT)),
+            *((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
                 "packet_span_layout.v", "packet_authored_core.v", "packet_package_syntax.v", "packet_outcome_syntax.v",
-            )
+                "packet_source_correspondence.v", "packet_auxiliary.v", "packet_laws.v",
+            )),
         ])
         result = rocq_cache.compile_cached_unit(directory, "PacketFile.v", "\n".join(goals).encode())
         ensure(result.returncode == 0, f"packet file syntax and refusal controls failed: {result.stderr[-1500:]}")
+
+
+def _contract_interpretation_refusals() -> None:
+    unit = "packet_contract.v"
+    proof = (TOOLS / "rocq" / unit).read_text(encoding="utf-8")
+    start = proof.count("\n", 0, proof.index("Theorem elaborated_guarantees")) + 1
+    end = proof.count("\n", 0, proof.index("Qed.", proof.index("Theorem elaborated_guarantees"))) + 1
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        rocq_cache.materialize_units(directory, [
+            ("FirstSlice.v", first_slice.packet_gallina(ROOT)),
+            *((name, (TOOLS / "rocq" / name).read_bytes()) for name in (
+                "packet_span_layout.v", "packet_authored_core.v", "packet_source_correspondence.v",
+                "packet_elaborated_execution.v", unit,
+            )),
+        ])
+        for old, new in (
+            ("holdfast_Span_Slice E.byte dst", "holdfast_Span_Slice E.byte pkt"),
+            ("read dst i = read before i", "read dst i = read pkt i"),
+            ("C.prefix_model dst 8", "C.prefix_model dst 7"),
+        ):
+            ensure(proof.count(old) == 1, f"ambiguous contract interpretation control: {old}")
+            failed = rocq_cache.compile_cached_unit(directory, "Changed.v", proof.replace(old, new).encode())
+            site = re.search(r'File "(?:\./)?Changed\.v", line (\d+)', failed.stderr)
+            ensure(failed.returncode > 0 and site is not None and start <= int(site[1]) <= end,
+                   f"{new} must fail at the contract witness: {failed.stderr[-1200:]}")
 
 
 def _elaborated_execution_refusals() -> None:
@@ -1269,6 +1333,8 @@ def cases() -> list[Case]:
              _contract_source_replay, lane="toolchain"),
         Case("Q25at packet file consumption, declaration coverage and outcome resolution",
              _packet_file_source_replay, lane="toolchain"),
+        Case("Q25at validator contract witnesses refuse wrong view owner, old state and scrub length",
+             _contract_interpretation_refusals, lane="toolchain"),
         Case("Q25at elaborated execution refuses changed view owner, copy source and error result",
              _elaborated_execution_refusals, lane="toolchain"),
     ]

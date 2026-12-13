@@ -1414,22 +1414,32 @@ Definition copy_requirements := (entry_requirements ++
   [MinimumLength Destination 8; MinimumLength Packet 4; DisjointSpans;
    PayloadLimit 4; PayloadFits 4 Packet; PayloadFits 4 Destination])%list.
 
-(* The bounded reader recognizes the ten ordered guarantees of the
-   [validator](../../examples/first_slice.hf), including binders and old-state
-   references. Keep a separate token stream for the specification. *)
+(* The bounded [validator contract](packet_contract.v) interprets each
+   constructor at the corresponding source clause. *)
+Inductive guarantee :=
+| ResultRights | ValidIffSuccess | FramingUnchanged | ProtocolScrub | HeaderCopied
+| ExactView | PayloadCopied | PaddingCleared | SuffixUnchanged | OutcomeAgrees.
+
+Definition validator_clauses :=
+  [ResultRights; ValidIffSuccess; FramingUnchanged; ProtocolScrub; HeaderCopied;
+   ExactView; PayloadCopied; PaddingCleared; SuffixUnchanged; OutcomeAgrees].
+
+Definition guarantee_text (clause : guarantee) : string :=
+  match clause with
+  | ResultRights => "ensures (if (result is Ok(ValidatedPacket(copied, payloadView))) copied <= 4 && payloadView.Length == copied && payloadView.CanRead && !payloadView.CanWrite else dst.Length == old(dst.Length) && dst.CanRead && dst.CanWrite)"
+  | ValidIffSuccess => "ensures SpecPacketValid(in old(dst), in pkt) <==> (result is Ok(_))"
+  | FramingUnchanged => "ensures (result is Err(FramingShort)) ==> dst == old(dst)"
+  | ProtocolScrub => "ensures ((result is Err(_)) && !(result is Err(FramingShort)) && dst.Length >= 8) ==> dst.Slice(0, 8).Model.All(b => b == 0x00)"
+  | HeaderCopied => "ensures (result is Ok(_)) ==> dst.Slice(0, 4).Model == pkt.Slice(0, 4).Model"
+  | ExactView => "ensures ((result is Ok(_)) && dst.Length >= 8 && pkt.Length >= 4 && usize.From(pkt[1]) <= 4 && 4 + usize.From(pkt[1]) <= dst.Length) ==> result == Ok(ValidatedPacket(usize.From(pkt[1]), in dst.Slice(4, usize.From(pkt[1])).ReadOnly()))"
+  | PayloadCopied => "ensures (forall (usize i) when result is Ok(ValidatedPacket(copied, _)) && copied <= 4 && i >= 4 && i < 4 + copied && i < dst.Length && i < pkt.Length => dst[i] == pkt[i])"
+  | PaddingCleared => "ensures (forall (usize i) when result is Ok(ValidatedPacket(copied, _)) && copied <= 4 && i >= 4 + copied && i >= 4 && i < 8 && i < dst.Length => dst[i] == 0x00)"
+  | SuffixUnchanged => "ensures (forall (usize i) when i >= 8 && i < dst.Length && i < old(dst.Length) => dst[i] == old(dst)[i])"
+  | OutcomeAgrees => "ensures PacketOutcome(result) == SpecPacketOutcome(in old(dst), in pkt)"
+  end.
+
 Definition validator_guarantees : list string :=
-  let clauses := [
-    "ensures (if (result is Ok(ValidatedPacket(copied, payloadView))) copied <= 4 && payloadView.Length == copied && payloadView.CanRead && !payloadView.CanWrite else dst.Length == old(dst.Length) && dst.CanRead && dst.CanWrite)";
-    "ensures SpecPacketValid(in old(dst), in pkt) <==> (result is Ok(_))";
-    "ensures (result is Err(FramingShort)) ==> dst == old(dst)";
-    "ensures ((result is Err(_)) && !(result is Err(FramingShort)) && dst.Length >= 8) ==> dst.Slice(0, 8).Model.All(b => b == 0x00)";
-    "ensures (result is Ok(_)) ==> dst.Slice(0, 4).Model == pkt.Slice(0, 4).Model";
-    "ensures ((result is Ok(_)) && dst.Length >= 8 && pkt.Length >= 4 && usize.From(pkt[1]) <= 4 && 4 + usize.From(pkt[1]) <= dst.Length) ==> result == Ok(ValidatedPacket(usize.From(pkt[1]), in dst.Slice(4, usize.From(pkt[1])).ReadOnly()))";
-    "ensures (forall (usize i) when result is Ok(ValidatedPacket(copied, _)) && copied <= 4 && i >= 4 && i < 4 + copied && i < dst.Length && i < pkt.Length => dst[i] == pkt[i])";
-    "ensures (forall (usize i) when result is Ok(ValidatedPacket(copied, _)) && copied <= 4 && i >= 4 + copied && i >= 4 && i < 8 && i < dst.Length => dst[i] == 0x00)";
-    "ensures (forall (usize i) when i >= 8 && i < dst.Length && i < old(dst.Length) => dst[i] == old(dst)[i])";
-    "ensures PacketOutcome(result) == SpecPacketOutcome(in old(dst), in pkt)"
-  ] in flat_map (fun clause => tokens (list_ascii_of_string clause) []) clauses.
+  flat_map (fun clause => tokens (list_ascii_of_string (guarantee_text clause)) []) validator_clauses.
 
 Definition meets (inp : PacketInput) (rights : span_role -> access_right -> Prop)
     (clause : requirement) : Prop :=

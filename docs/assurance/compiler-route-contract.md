@@ -103,6 +103,12 @@ The [packet caller law](../../tools/rocq/packet_caller.v) projects each
 in-bounds payload byte to a synchronous-core slot. It checks immediate reuse
 on refusal, write refusal while the success view is live, and owner reuse
 after close. A zero-length view has no in-bounds payload byte.
+The [byte-store proof](../../tools/rocq/packet_resources.v) executes the
+modeled writes in one arena. It assumes represented, initialized spans,
+read-over-write, preservation of other addresses and stable write access.
+An overlap refusal leaves the arena untouched. A later caller write can
+change an aliased packet byte. After successful framing every packet byte
+is disjoint from a permitted destination write.
 The packet core replay also proves that its original and proof-instrumented
 returned-view commands agree for every initial signature, store and duty state,
 including their result, exit and ordered effects.
@@ -113,8 +119,8 @@ length and checksum decisions, destination scrub and successful copy. The
 framing proof uses the abstract represented spans and relates successful framing
 to disjoint backing bytes. The byte proofs check the scrub on protocol refusal
 and the copied header and payload, zero padding and untouched suffix on success.
-The handoff checks the SHA-256 digest of each of the ten Rocq sources used
-in the composed packet proof. Eight come from the committed tree. The generated
+The handoff checks the SHA-256 digest of each of the fourteen Rocq sources used
+in the composed packet proof. Twelve come from the committed tree. The generated
 validator must match the package's elaborated Gallina, and the generated binding
 must match the reconstructed binding. Attaching the compiler-backed receipt
 also checks the validator digest against the retained first-slice qualification.
@@ -148,8 +154,13 @@ The binding replays the equality on the elaborated types and exhibits a
 counterexample when only the specification's payload limit changes.
 The [bounded resolver](../../tools/rocq/packet_package_syntax.v) checks
 operand types, modes and origins against the three function bodies. Its
-erased steps produce the elaborated result and destination. Removing all
-theorem declarations also preserves the computational exports under the
+erased steps produce the elaborated result and destination. The
+[contract interpretation](../../tools/rocq/packet_contract.v) checks the
+ten guarantees on the steps resolved from the theorem-free file. The
+[auxiliary declarations](../../tools/rocq/packet_auxiliary.v) and
+[theorem witnesses](../../tools/rocq/packet_laws.v) use the same source rows.
+Removing all theorem declarations preserves the computational exports and
+the remaining contract propositions under the
 [module erasure check](../language/first-release.md#qualification-and-receipt-binding).
 The handoff independently reconstructs the erased source from declaration
 intervals and checks the lowered C digest and arithmetic theorem inventory.
