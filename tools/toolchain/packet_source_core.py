@@ -136,6 +136,15 @@ PACKET_PACKAGE_THEOREMS: Final = (
     "binding_reduced_limit_counterexample", "binding_theorem_erasure_coverage",
     "binding_resolves_packet", "binding_typed_packet_erasure", "binding_resolved_execution",
     "binding_retained_resolution", "binding_retained_contract",
+    "binding_auxiliary_erasure", "binding_packet_laws", "binding_resource_restoration",
+    "binding_reconstructed_packet",
+)
+PACKET_RECONSTRUCTION_THEOREMS: Final = (
+    "PacketTyping.resolve_sound", "PacketTyping.typing_controls",
+    "PacketContract.elaborated_guarantees", "PacketContract.execution_contract",
+    "PacketAuxiliary.check_sound", "PacketAuxiliary.auxiliary_controls",
+    "PacketLaws.span_witnesses", "PacketLaws.packet_witnesses", "PacketLaws.check_sound", "PacketLaws.law_controls",
+    "PacketResources.arena_preservation", "PacketResources.resource_restoration", "PacketResources.resource_controls",
 )
 PACKET_OUTCOME_THEOREMS: Final = (
     "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",
@@ -144,6 +153,7 @@ PACKET_PROOF_UNITS: Final = (
     "packet_source_correspondence.v", "packet_span_layout.v", "packet_authored_core.v",
     "packet_elaborated_execution.v", "packet_package_syntax.v", "packet_outcome_syntax.v",
     "sync_core.v", "packet_caller.v", "packet_contract.v",
+    "packet_auxiliary.v", "packet_laws.v", "packet_resources.v",
 )
 
 _PACKET_INTERFACE: Final = (
@@ -1756,7 +1766,7 @@ From Stdlib Require Import Strings.String Arith.PeanoNat Bool.Bool Lists.List NA
 Import ListNotations.
 Require Import packet_authored_core packet_source_correspondence packet_elaborated_execution.
 Require Import packet_package_syntax packet_outcome_syntax packet_caller.
-Require Import packet_contract.
+Require Import packet_contract packet_auxiliary packet_laws packet_resources.
 Import PacketAuthoredCore FirstSlice.HoldFast_HoldFast_FirstSlice.
 Open Scope nat_scope.
 
@@ -1864,6 +1874,21 @@ Theorem binding_retained_resolution :
   T.resolve retained_declarations = T.resolve packet_declarations /\\
   firstn 4 (skipn 6 retained_declarations) = outcome_definitions.
 Proof. vm_compute. split; reflexivity. Qed.
+
+Theorem binding_auxiliary_erasure :
+  PacketAuxiliary.correspondence packet_declarations /\\
+  PacketAuxiliary.parse retained_declarations = PacketAuxiliary.parse packet_declarations /\\
+  PacketAuxiliary.correspondence retained_declarations.
+Proof.
+  split; [apply PacketAuxiliary.check_sound; vm_compute; reflexivity |].
+  split; [vm_compute; reflexivity | apply PacketAuxiliary.check_sound; vm_compute; reflexivity].
+Qed.
+
+Theorem binding_packet_laws : PacketLaws.reconstructed packet_declarations.
+Proof. apply PacketLaws.check_sound. vm_compute. reflexivity. Qed.
+
+Theorem binding_resource_restoration : PacketResources.restores extracted_model.
+Proof. apply PacketResources.resource_restoration. exact binding_erasure_canonical. Qed.
 
 Module O := PacketOutcomeSyntax.
 
@@ -2087,6 +2112,30 @@ Proof.
   - intros dst pkt. rewrite (proj1 binding_retained_resolution). apply binding_resolved_execution.
 Qed.
 
+Theorem binding_reconstructed_packet :
+  PacketLaws.reconstructed packet_declarations /\\
+  PacketPackageSyntax.covers true 0%N theorem_free_source retained_declarations /\\
+  PacketAuxiliary.correspondence retained_declarations /\\
+  O.check (firstn 4 (skipn 6 retained_declarations)) = true /\\
+  exists steps, T.resolve retained_declarations = Some steps /\\
+    T.typed_erasure packet_source packet_declarations steps /\\
+    PacketContract.satisfies entry_contract (fun dst pkt =>
+      E.run steps dst pkt (C.byte_literal 0) extracted_expected_checksum_offset) /\\
+    (forall inp, eval_steps inp init_exec_state steps = eval_authored_core extracted_model inp) /\\
+    PacketResources.restores extracted_model.
+Proof.
+  split; [exact binding_packet_laws |].
+  split; [exact (proj2 binding_theorem_erasure_coverage) |].
+  split; [exact (proj2 (proj2 binding_auxiliary_erasure)) |].
+  destruct binding_retained_resolution as [resolved outcomes].
+  split; [rewrite outcomes; exact binding_parses_outcome_definitions |].
+  rewrite binding_resolves_packet in resolved. eexists. split; [exact resolved |].
+  split; [exact binding_typed_packet_erasure |].
+  split.
+  - pose proof binding_retained_contract as contract. rewrite resolved in contract. exact contract.
+  - split; [apply authored_core_proof_erasure_preserves_semantics | exact binding_resource_restoration].
+Qed.
+
 Theorem binding_elaborated_classifier dst pkt :
   holdfast_Span_CanRead E.byte dst = true -> holdfast_Span_CanWrite E.byte dst = true ->
   holdfast_Span_CanRead E.byte pkt = true ->
@@ -2142,12 +2191,15 @@ def _replay_rocq_binding(units: Sequence[tuple[str, bytes]]) -> JsonObject:
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_DECLARATION_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_CONTRACT_SYNTAX_THEOREMS),
         *(f"PacketAuthoredBinding.{name}" for name in PACKET_PACKAGE_THEOREMS),
-        "PacketTyping.resolve_sound", "PacketTyping.typing_controls",
+        *PACKET_RECONSTRUCTION_THEOREMS,
         *(f"PacketOutcomeSyntax.{name}" for name in PACKET_OUTCOME_THEOREMS),
     ]
     axioms, compile_ns, chk_ns = rocq_cache.verify_gallina_units(
         units,
-        audit_imports=("packet_authored_core", "packet_package_syntax", "packet_outcome_syntax", "PacketAuthoredBinding"),
+        audit_imports=(
+            "packet_authored_core", "packet_package_syntax", "packet_outcome_syntax", "packet_contract",
+            "packet_auxiliary", "packet_laws", "packet_resources", "PacketAuthoredBinding",
+        ),
         theorem_refs=theorem_refs,
         module_name="PacketAuthoredBinding",
         audit_filename="AuditPacketAuthoredBinding.v",
@@ -2711,6 +2763,7 @@ def qualify_packet_source_core(root: Path, *, replay_rocq: bool = True) -> JsonO
         "declaration_syntax_theorems": list(PACKET_DECLARATION_SYNTAX_THEOREMS),
         "contract_syntax_theorems": list(PACKET_CONTRACT_SYNTAX_THEOREMS),
         "package_theorems": list(PACKET_PACKAGE_THEOREMS),
+        "reconstruction_theorems": list(PACKET_RECONSTRUCTION_THEOREMS),
         "outcome_theorems": list(PACKET_OUTCOME_THEOREMS),
     }
 

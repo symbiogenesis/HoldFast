@@ -64,6 +64,7 @@ _PACKET_COMPOSITION_PROOFS: Final = (
     "tools/rocq/packet_authored_core.v", "tools/rocq/packet_elaborated_execution.v",
     "tools/rocq/packet_package_syntax.v", "tools/rocq/packet_outcome_syntax.v",
     "tools/rocq/sync_core.v", "tools/rocq/packet_caller.v", "tools/rocq/packet_contract.v",
+    "tools/rocq/packet_auxiliary.v", "tools/rocq/packet_laws.v", "tools/rocq/packet_resources.v",
 )
 _FRONTEND_EQUIVALENCE_PAIRS: Final = ("width_boundaries_and_range", "first_slice_contextual_literals")
 _FRONTEND_PARTIAL_WORD_OPERATORS: Final = ("%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-")
@@ -790,6 +791,8 @@ def _check_packet_proof_subjects(root: Path, report: Mapping[str, object], sourc
     if (audit.get("package_theorems") != list(packet_source_core.PACKET_PACKAGE_THEOREMS)
             or audit.get("outcome_theorems") != list(packet_source_core.PACKET_OUTCOME_THEOREMS)):
         raise ValueError("handoff Q25at packet file or outcome theorem inventory differs")
+    if audit.get("reconstruction_theorems") != list(packet_source_core.PACKET_RECONSTRUCTION_THEOREMS):
+        raise ValueError("handoff Q25at packet reconstruction theorem inventory differs")
     if audit.get("guard_site_theorems") != [
         "binding_guard_source_sites", "binding_guard_word_equations", "binding_guard_nonoverflow",
     ]:
