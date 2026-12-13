@@ -17,8 +17,11 @@ make progress and checks the destination on all seven scenarios, including
 the returned view on each success. Removing the theorems preserves the
 computation and the 35 remaining contract statements. The file proof
 connects the retained operations to the re-elaborated validator's result
-and destination on every exit. General frontend correspondence and the
-connection to Clight remain open.
+and destination on every exit. For the three guarded additions, a separate
+[Clight proof](tools/README.md#packet-clight-additions) shows that the
+expressions give the checked 64-bit sums when the compiler temporaries hold
+the source operands. General frontend correspondence, the production of
+those operands and the rest of the Clight execution remain open.
 Three properties still need proof on the deployed executable.
 Descriptors must be valid before the first metadata read. The
 result and destination bytes must match the contract on every exit. On

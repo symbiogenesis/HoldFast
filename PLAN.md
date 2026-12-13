@@ -23,8 +23,12 @@ destination extent and suffix survive every exit. In the synchronous model
 the caller regains write access on refusal or after closing the returned view.
 The source proofs have zero solver-trusted obligations.
 
-**Still required for deployment.** Connect the checked packet operations
-to evaluation of the emitted Clight. For the exact image, prove the result and destination
+**Clight expressions.** The [Q39 replay](tools/README.md#packet-clight-additions)
+relates the checksum index and both length additions to the checked source
+words under explicit temporary and printed-expression premises.
+
+**Still required for deployment.** Establish those premises and connect
+the remaining operations to Clight. For the exact image, prove the result and destination
 bytes on every exit, descriptor validity before the first metadata read, and
 the authority of the returned view.
 [FreeHold sequencing](https://github.com/symbiogenesis/FreeHold/blob/main/PLAN.md#sequencing) ·
@@ -33,7 +37,7 @@ the authority of the returned view.
 
 ### Next work on the packet validator
 
-Start with the Clight evaluation proof. Run the other rows alongside it as their
+Continue the Clight evaluation proof. Run the other rows alongside it as their
 inputs arrive. Use `inventory.blocking_dependencies` from
 [`holdfast-parser first-slice`](tools/README.md#freehold-packet-pilot-replay)
 to find the first missing producer for each claim. When blocked, record the
@@ -43,7 +47,7 @@ The [capacity example](#elapsed-time-and-staffing) covers the full backlog.
 
 | Owner | Work that can proceed before deployment | Hand off to the next proof |
 | --- | --- | --- |
-| [Frontend](#q25at) | Use the [checked theorem-free execution](docs/assurance/completion-log.md#q25hv-join-the-checked-packet-file-to-execution-after-theorem-erasure) to relate the three checked additions and remaining operations to Clight evaluation. | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
+| [Frontend](#q25at) | Bind the compiler's typed Clight nodes and prove that the builtins deliver the checked index and widened length. Compose the [addition proofs](tools/README.md#packet-clight-additions) with the comparisons and indexed read, then the remaining [theorem-free operations](docs/assurance/completion-log.md#q25hv-join-the-checked-packet-file-to-execution-after-theorem-erasure). | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
 | [Core](#q25as) and [resources](#q25an) | Relate the [arena writes and caller actions](tools/rocq/packet_resources.v) to the elaborated spans, including initialization, address correspondence and the destination loan. | Instantiate the byte and frame laws with the admitted carrier. Check immediate reuse on refusal and reject a write while the returned view is live. |
 | [Compiler](#q25ao), [context](#q25ap) and [admission](#q25aq) | Review the Clight call, purecap ABI, observations and adversarial contexts together. In parallel, prove how calls and failures compose, how protected entry establishes the descriptor premises, and how TAL and image validation compose, each against explicit producer statements. | Apply the proofs to the actual compiler, installed caller and linked bytes. Check raw-entry exclusion and the untaken-branch mutation on the release image. |
 | [Receipts](#q25ar) | Replay the packet evidence and frozen copy-service baseline. Collect the independent hosted and installation inputs for both clients as they arrive. | Publish each checked packet receipt immediately. Keep both [Q25aq](#q25aq) and Q25ar open for the second client. |
@@ -345,7 +349,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Scoped `Nat` comparisons also cancel shared offsets on either side of addition, including bounds obtained from false guards. [Cancellation replay](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Inline `Nat` assertions can also replay exact weighted combinations of scoped inequalities. [Affine reconstruction](docs/tooling/elaboration-prototype.md#commands-and-acceptance) · [Qualification evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Scoped Boolean facts from stable match aliases and explicit equality-driven match specialization replay in the supported assertion fragment. [Refinement evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
-  - Packet lowering provenance binds all three `usize` addition sites and their operands and C expressions to six source-site equations checked in Rocq. The baseline C bytes match the prior emission. The packet still needs checked source-to-core correspondence. [Frontend provenance controls](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - The packet binding joins all three `usize` additions and their operands and C expressions to six checked source equations. The [Clight replay](tools/README.md#packet-clight-additions) proves the corresponding sums. Establish the internal node identities and temporary values from the compiled program and its execution. [Frontend evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - `tools/rocq/frontend_correspondence.v` (`FrontendCorrespondence`, 11 audited theorems / 18 total theorem/lemma declarations, 0 axioms under `rocqchk`) and `tools/toolchain/frontend_correspondence.py` (`holdfast-parser check-frontend-correspondence`, [Frontend correspondence tests](tools/tests/test_holdfast_frontend_correspondence.py)) check `SourcePackage` digest binding, inferred-vs-explicit client equivalence at C11/CompCert endpoints, partial word guard coverage, and 10 negative controls; whole-frontend and target machine correspondence remain open. [Frontend correspondence evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - `tools/rocq/packet_authored_core.v` (`PacketAuthoredCore`, 9 zero-axiom theorems) and `tools/toolchain/packet_source_core.py` (`holdfast-parser check-packet-source-core`, [Packet source-core controls](tools/tests/test_holdfast_packet_source_core.py)) mechanically extract [first_slice.hf](examples/first_slice.hf), check all 5 exit paths, protocol scrubbing, proof-erased C11 equivalence, and all 3 `usize` addition guard sites via generated `PacketAuthoredBinding` (8 zero-axiom theorems under `rocqchk`) with 14 refusal controls. Constructive minimal-CIC prelude lemmas (`holdfast_int_min_le`, `holdfast_int_le_max`, `holdfast_int_le_antisym`, `holdfast_int_from_le_mono`, `holdfast_int_from_lt_mono`, `holdfast_int_from_le_max` in `tools/toolchain/elaborate_types.py`) and extended `FixedWidthIntOrderProver` (`tools/toolchain/proof_certificates.py`, [Fixed-width inline arithmetic controls](tools/tests/test_holdfast_fixed_width_inline_arith.py)) discharge concrete literal chaining, width min/max bounds, unsigned widening bounds/monotonicity, and `!=` contradictions with zero-axiom Rocq 9.3.0 + `rocqchk` replay. [Source-core and fixed-width evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The bounded source projection validates the four packet classifier guards and the successful returned view before replaying the generated binding. [Packet projection evidence](docs/assurance/completion-log.md#q25ft-qualify-packet-classifier-guard-and-returned-view-projection)

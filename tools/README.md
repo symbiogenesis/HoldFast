@@ -117,6 +117,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser proof-harness [--qualify \| --serve-mcp] [--no-rocq]` | guest | Run the [Q25fp](../docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) agentic Rocq proof-engineering harness, `pyrocq`/`rocq-mcp` interactive stepping, premise search, proof golfing, and stdio MCP server |
 | `python tools/run.py holdfast-parser smt-trial [--qualify \| --replay FILE] [--smt-bin-dir DIR] [--no-rocq]` | guest | Run the [Q25fe](../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) Apache-2.0 reflective SMT certificate checker trial (`SmtReflect`) plus WSL `cvc5`/`Carcara`/`Ethos`/`Z3` qualification, or replay a retained bundle |
 | `python tools/run.py holdfast-parser check-packet-source-core [--no-rocq]` | guest | Check the [packet validator and helper bodies](#freehold-packet-pilot-replay) against their projected operations and report the Rocq replay status. |
+| `python tools/run.py holdfast-parser check-packet-clight RECEIPT --ccomp FILE` | guest | Prove the [three packet additions](#packet-clight-additions) using the contained compiler's Clight semantics |
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
 | `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
 | `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena and model-check the device-grant lifecycle. [Driver and target qualification](../PLAN.md#q25bs) |
@@ -460,6 +461,43 @@ python3 tools/run.py holdfast-parser freehold-handoff --verify /path/to/freehold
     --protected-entry "$protected_report" --report-sha256 "$report_sha256" \
     --producer-revision "$holdfast_revision"
 ```
+
+### Packet Clight additions
+
+Keep the [compiler-backed receipt](#freehold-packet-pilot-replay) and its
+artifacts together. The receipt's `compcert_sail.clight_addition_sites`
+records the printed temporaries, their producers, expression byte spans and
+the three consumers. Both qualification and receipt verification check the
+checksum read and the ordered packet and destination length comparisons
+in the [typed dump](toolchain/packet_clight_dump.py).
+
+For kernel replay, pass the local receipt or an exported packet bundle and
+the FreeHold Q39 `qual-v2-1` executable in its compiler source tree. Run
+from the clean committed checkout that produced the receipt.
+
+```sh
+python3 tools/run.py holdfast-parser check-packet-clight \
+    /path/to/holdfast-first-slice/qualification.json \
+    --ccomp /path/to/qualified/compiler/ccomp > /path/to/evidence/packet-clight.json
+```
+
+The [replay](toolchain/packet_clight.py) checks the compiler digest and
+the 50 source files required by Clight. It rebuilds those units with the
+HoldFast Rocq switch in a private directory and imports the generated
+source binding. Keep the JSON result alongside the receipt. It identifies
+both theorems, the compiler and proof sources, each checked word equation
+and the corresponding C and Clight spans. A changed packet offset must
+fail the expression proof.
+
+Each theorem uses five external assumptions. They cover the compiler's
+pointer-width parameter, classical logic, functional extensionality and
+two real-number library decision principles. The recursive kernel check
+allows exactly fifteen named assumptions across the imported context.
+The source-only audit remains separate. Printed names still need a map
+to Clight identifiers and the typed builtins must deliver the represented
+operands. The proof covers the unsigned sums under those premises.
+[Proof boundary](../docs/language/first-release.md#qualification-and-receipt-binding) ·
+[External compiler terms](../THIRD-PARTY.md#freehold-clight-proof-replay)
 
 ### Copy-service trial replay
 

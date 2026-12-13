@@ -307,7 +307,7 @@ def audit_linked(reports: Sequence[tuple[str, int]], axioms: Sequence[str]) -> l
     """Resolve the Rocq audit's qualified axiom names inside the exact linked closure."""
     allowed: dict[str, str] = {}
     for qualified in axioms:
-        _, module, axiom = qualified.split(".")
+        _, module, axiom = qualified.rsplit(".", 2)
         for name in (qualified, f"{module}.{axiom}"):
             if name in allowed and allowed[name] != qualified:
                 raise ValueError(f"ambiguous linked assumption name: {name}")
