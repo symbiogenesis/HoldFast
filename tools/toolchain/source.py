@@ -3,8 +3,8 @@
 
 import hashlib
 import json
-from bisect import bisect_right
-from dataclasses import dataclass
+from bisect import bisect_left, bisect_right
+from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TypeGuard
 
@@ -26,8 +26,82 @@ def _normalized(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _utf16_length(text: str) -> int:
-    return len(text.encode("utf-16-le")) // 2
+@dataclass(frozen=True, slots=True)
+class _Columns:
+    """Encoded boundaries indexed by zero-based code point, including the line end."""
+
+    utf8: range | tuple[int, ...]
+    utf16: range | tuple[int, ...]
+
+    @classmethod
+    def build(cls, text: str) -> _Columns:
+        if text.isascii():
+            positions = range(len(text) + 1)
+            return cls(positions, positions)
+        utf8, utf16 = [0], [0]
+        for character in text:
+            utf8.append(utf8[-1] + len(character.encode("utf-8")))
+            utf16.append(utf16[-1] + (2 if ord(character) > 0xFFFF else 1))
+        return cls(tuple(utf8), tuple(utf16))
+
+
+@dataclass(frozen=True, slots=True)
+class SourceIndex:
+    """Index exact UTF-8 bytes once for compiler sites and UTF-16 clients.
+
+    Columns count Unicode code points for compiler sites, and code units for
+    UTF-16. CRLF forms one indivisible line break. No file or session identity
+    is needed for these conversions.
+    """
+
+    source: bytes
+    _starts: tuple[int, ...] = field(init=False, repr=False, compare=False)
+    _columns: tuple[_Columns, ...] = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.source, bytes):
+            raise TypeError("source index requires immutable bytes")
+        lines = _normalized(self.source.decode("utf-8")).split("\n")
+        object.__setattr__(self, "_starts", byte_line_starts(self.source))
+        object.__setattr__(self, "_columns", tuple(_Columns.build(line) for line in lines))
+
+    @property
+    def physical_line_count(self) -> int:
+        """Count authored lines, excluding an empty final cursor line after a terminator."""
+        return len(self._starts) - int(self._starts[-1] == len(self.source))
+
+    def line_col(self, offset: int) -> tuple[int, int]:
+        """Convert a byte boundary to a one-based line and code-point column."""
+        if not valid_source_offset(offset, self.source):
+            raise ValueError("invalid UTF-8 source boundary")
+        line = bisect_right(self._starts, offset) - 1
+        column = bisect_left(self._columns[line].utf8, offset - self._starts[line])
+        return line + 1, column + 1
+
+    def byte_offset(self, line: int, column: int) -> int:
+        """Convert a one-based compiler site to an exact byte boundary."""
+        if (type(line) is not int or not 1 <= line <= len(self._starts)
+                or type(column) is not int or not 1 <= column <= len(self._columns[line - 1].utf8)):
+            raise ValueError("producer diagnostic outside source")
+        return self._starts[line - 1] + self._columns[line - 1].utf8[column - 1]
+
+    def utf16_position(self, offset: int) -> tuple[int, int]:
+        """Convert a byte boundary to a zero-based line and UTF-16 character."""
+        line, column = self.line_col(offset)
+        return line - 1, self._columns[line - 1].utf16[column - 1]
+
+    def utf16_offset(self, line: int, character: int, *, clamp: bool = False) -> int:
+        """Convert a zero-based UTF-16 position, optionally clamping past line end."""
+        if (type(line) is not int or not 0 <= line < len(self._starts)
+                or type(character) is not int or character < 0):
+            raise ValueError("invalid UTF-16 source position")
+        columns = self._columns[line]
+        if clamp:
+            character = min(character, columns.utf16[-1])
+        column = bisect_left(columns.utf16, character)
+        if column == len(columns.utf16) or columns.utf16[column] != character:
+            raise ValueError("invalid UTF-16 source boundary")
+        return self._starts[line] + columns.utf8[column]
 
 
 @dataclass(frozen=True)
@@ -56,48 +130,21 @@ class SourceSnapshot:
         return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode("utf-8")).hexdigest()
 
     @cached_property
-    def _line_starts(self) -> tuple[int, ...]:
-        return byte_line_starts(self.source)
-
-    @cached_property
-    def _diagnostic_lines(self) -> tuple[str, ...]:
-        return tuple(_normalized(self.text).split("\n"))
+    def index(self) -> SourceIndex:
+        return SourceIndex(self.source)
 
     def byte_position(self, offset: int) -> dict[str, int]:
         """Convert a UTF-8 boundary to LSP UTF-16, never an interior byte/CRLF."""
-        source = self.source
-        if type(offset) is not int or not 0 <= offset <= len(source):
-            raise ValueError("source byte offset out of bounds")
-        if offset and source[offset - 1:offset + 1] == b"\r\n":
-            raise ValueError("source byte offset splits CRLF")
-        line = bisect_right(self._line_starts, offset) - 1
-        start = self._line_starts[line]
-        column = offset - start if self.text.isascii() else _utf16_length(source[start:offset].decode("utf-8"))
-        return {"line": line, "character": column}
+        line, character = self.index.utf16_position(offset)
+        return {"line": line, "character": character}
 
     def position_byte_offset(self, line: int, character: int) -> int:
         """Convert an LSP UTF-16 position to UTF-8, clamping past line end."""
         if any(type(value) is not int or not 0 <= value < 2 ** 31
                for value in (line, character)):
             raise ValueError("source position requires unsigned 31-bit coordinates")
-        if line >= len(self._line_starts):
-            raise ValueError("source position line out of bounds")
-        text = self._diagnostic_lines[line]
-        if text.isascii():
-            return self._line_starts[line] + min(character, len(text))
-        encoded = text.encode("utf-16-le")
-        column = min(character, len(encoded) // 2)
-        try:
-            prefix = encoded[:column * 2].decode("utf-16-le")
-        except UnicodeDecodeError as error:
-            raise ValueError("source position splits a supplementary character") from error
-        return self._line_starts[line] + len(prefix.encode("utf-8"))
+        return self.index.utf16_offset(line, character, clamp=True)
 
     def diagnostic_position(self, line: int, column: int) -> dict[str, int]:
         """Convert a one-based compiler site in code points to an LSP UTF-16 position."""
-        lines = self._diagnostic_lines
-        if not 1 <= line <= len(lines) or not 1 <= column <= len(lines[line - 1]) + 1:
-            raise ValueError("producer diagnostic outside source")
-        text = lines[line - 1]
-        character = column - 1 if text.isascii() else _utf16_length(text[:column - 1])
-        return {"line": line - 1, "character": character}
+        return self.byte_position(self.index.byte_offset(line, column))

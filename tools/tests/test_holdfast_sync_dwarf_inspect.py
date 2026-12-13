@@ -31,6 +31,7 @@ from toolchain import (
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes, json_digest
+from toolchain.source import SourceIndex
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -173,13 +174,28 @@ def _sync_dwarf_first_slice_and_multifeature() -> None:
 
         # 2. Multi-feature module with inline assert/proof and module theorem/definition.
         mf_src_path = tmp_dir / "multi_feature_proof.hf"
-        mf_src_path.write_bytes(MULTI_FEATURE_PROOF_SOURCE)
+        prefix = "    /* 😀\u2028 */ "
+        authored = MULTI_FEATURE_PROOF_SOURCE.replace(b"\n", b"\r\n").replace(
+            b"\r\npublic Result", b"\rpublic Result"
+        ).replace(b"    return Ok(doubled);", prefix.encode() + b"return Ok(doubled);")
+        mf_src_path.write_bytes(authored)
         mf_out = tmp_dir / "multi_feature"
         mf_bundle = sync_dwarf.emit_sync_debug_bundle(ROOT, mf_src_path, mf_out)
         mf_verified = cast("dict[str, object]", mf_bundle["verified"])
         ensure(mf_verified["readelf_verified"] is True, "readelf verification did not run on multi-feature")
         mf_sps = {cast("str", s["name"]) for s in cast("list[dict[str, object]]", mf_verified["subprograms"])}
         ensure(mf_sps == {"CheckedCombine", "NarrowAndSum"}, f"unexpected subprograms: {mf_sps}")
+        lines = authored.splitlines()
+        manifest = json.loads((mf_out / "manifest.json").read_bytes())
+        ensure(manifest["source"]["lines"] == len(lines), "DWARF invented a Unicode-separator line")
+        decl = next(i for i, line in enumerate(lines, 1) if line.startswith(b"public Result"))
+        result = lines.index(prefix.encode() + b"return Ok(doubled);") + 1
+        declarations = cast("list[dict[str, object]]", mf_bundle["subprograms"])
+        ensure(next(row["decl_line"] for row in declarations if row["name"] == "CheckedCombine") == decl,
+               "mixed line endings moved the DWARF declaration")
+        entries = cast("list[dict[str, object]]", mf_verified["line_entries"])
+        ensure(any((row["line"], row["column"]) == (result, len(prefix) + 1) for row in entries),
+               "DWARF statement column does not count authored Unicode code points")
         mf_vars = cast("list[dict[str, object]]", mf_verified["variables"])
         erased_names = {cast("str", v["name"]) for v in mf_vars if v["erased"] is True}
         ensure(any("SpecSum" in n for n in erased_names), f"missing erased definition SpecSum: {erased_names}")
@@ -235,6 +251,18 @@ fi
             readelf_path=readelf,
         )
         ensure(rechecked["build_id"] == mf_bundle["executable_sha256"], "rechecked build-id mismatch")
+
+
+def _indexed_lowering() -> None:
+    source = MULTI_FEATURE_PROOF_SOURCE
+    with parser.cached_build(ROOT) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    checked = elaborate.elaborate(source, parsed)
+    expected = sync_lowering.lower_module(source, parsed, checked=checked)
+    indexed = sync_lowering.lower_module(SourceIndex(source), parsed, checked=checked)
+    ensure(indexed == expected, "indexed lowering changed C, source maps or receipts")
+    stale = SourceIndex(source.replace(b"\n", b"\r\n"))
+    _refusal(lambda: sync_lowering.lower_module(stale, parsed, checked=checked), "different source")
 
 
 def _sync_dwarf_refusal_controls() -> None:
@@ -1336,6 +1364,7 @@ public u32 Increment(u32 value) => value.WrappingAdd(1u32);
 
 def cases() -> list[Case]:
     return [
+        Case("lowering-indexed-source-binding", _indexed_lowering, lane="toolchain"),
         Case(
             "sync-dwarf-first-slice-and-multifeature-readelf",
             _sync_dwarf_first_slice_and_multifeature,

@@ -16,7 +16,6 @@ import json
 import re
 import subprocess
 import tempfile
-from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,7 +34,7 @@ from toolchain import (
 from toolchain import (
     parser as holdfast_parser,
 )
-from toolchain.ast import byte_line_starts, trivia_end
+from toolchain.ast import trivia_end
 from toolchain.atomic import atomic_path, write_report
 from toolchain.elaborate_types import (
     _INT_SPECS,
@@ -47,6 +46,7 @@ from toolchain.elaborate_types import (
 )
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
+from toolchain.source import SourceIndex
 from toolchain.surface_syntax import scoped_using_projection
 
 _INT_WIDTH_NAMES: Final[frozenset[str]] = frozenset(_INT_SPECS.keys())
@@ -242,20 +242,6 @@ class _PendingTwoPhase:
     method: str
     mode: str
     field_path: list[str]
-
-
-class _LineLocator:
-    """Map byte offsets in UTF-8 HoldFast source to 1-based line and column."""
-
-    def __init__(self, source: bytes) -> None:
-        self._source = source
-        self._line_starts = byte_line_starts(source)
-
-    def line_col(self, offset: int) -> tuple[int, int]:
-        line = bisect_right(self._line_starts, offset, lo=1)
-        line_start = self._line_starts[line - 1]
-        col = len(self._source[line_start:offset].decode("utf-8", errors="replace")) + 1
-        return line, col
 
 
 def _node_text(node: object) -> str:
@@ -959,11 +945,11 @@ static inline int holdfast_slots_{mangle}_transfer_type(
 class _ModuleLowerer:
     """Lower one checked HoldFast surface module to freestanding C11/Clight."""
 
-    def __init__(self, source: bytes, ast_root: dict[str, object], checked: CheckedElaboration) -> None:
-        self.source = source
+    def __init__(self, index: SourceIndex, ast_root: dict[str, object], checked: CheckedElaboration) -> None:
+        self.source = index.source
         self.ast_root = ast_root
         self.checked = checked
-        self.locator = _LineLocator(source)
+        self.locator = index
         self.module_name = _node_text(ast_root["name"])
         self.records: dict[str, _RecordDecl] = {}
         self.unions: dict[str, _UnionDecl] = {}
@@ -4433,22 +4419,24 @@ class _FunctionLowerer:
 
 
 def lower_module(
-    source: bytes,
+    source: bytes | SourceIndex,
     parsed: object,
     *,
     checked: CheckedElaboration | None = None,
 ) -> LoweredModule:
     """Lower a HoldFast surface module to freestanding C11/Clight with source map and schema-1 receipt."""
+    source_bytes = source.source if isinstance(source, SourceIndex) else source
     if checked is None:
-        checked = holdfast_elaborate.elaborate(source, parsed)
-    elif checked.source_sha256 != sha256_bytes(source) or checked.syntax != CheckedElaboration.encode_syntax(parsed):
+        checked = holdfast_elaborate.elaborate(source_bytes, parsed)
+    elif checked.source_sha256 != sha256_bytes(source_bytes) or checked.syntax != CheckedElaboration.encode_syntax(parsed):
         raise ValueError("CheckedElaboration belongs to different source or syntax")
 
     envelope = json.loads(checked.syntax)
     ast_root = cast("dict[str, object]", envelope.get("ast", envelope))
     if ast_root.get("kind") != "surface_file":
         raise ValueError(f"expected surface_file AST root, got {ast_root.get('kind')!r}")
-    return _ModuleLowerer(source, scoped_using_projection(ast_root), checked).lower()
+    index = source if isinstance(source, SourceIndex) else SourceIndex(source)
+    return _ModuleLowerer(index, scoped_using_projection(ast_root), checked).lower()
 
 
 def lookup_source_for_c_line(
