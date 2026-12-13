@@ -66,6 +66,8 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser derive-codec [SOURCE TYPE_NAME --wire-format SPEC \| --qualify [--ccomp FILE] [--no-rocq]]` | guest | Reify a union descriptor and hygienically derive and elaborate a bounded codec under the [metaprogramming contract](../docs/extensions/metaprogramming.md#typed-introspection-and-derivation) |
 | `python tools/run.py holdfast-parser check-hygiene [--no-rocq]` | guest | Qualify [Q25cy](../docs/assurance/completion-log.md#q25cy-qualify-hygienic-typed-construction-and-generated-evidence) hygienic typed construction, dependent telescopes, exit obligations, and receipt verification |
 | `python tools/run.py holdfast-parser inspect-math SOURCE [--workspace WS --lock LOCK [--module NAME]] [--output FILE] [--snapshot FILE --gallina MODULE.v --query REQ]` | guest | Export or offline-verify mathematical [compiler inspection snapshots](../docs/tooling/tooling-protocols.md#mathematical-generated-origins) and query authored locations from exact Gallina bytes |
+| `python tools/run.py holdfast-parser diagnose-clauses SOURCE [--format json\|sarif] [--max-models N] [--smt]` | guest | [Inspect failed clauses](../docs/tooling/tooling-protocols.md#standalone-clause-diagnostics) with checked counterexamples or residual goals |
+| `python tools/run.py holdfast-lsp --clause-diagnostics [--smt]` | guest | Publish [clause diagnostics](../docs/tooling/tooling-protocols.md#standalone-clause-diagnostics) for unsaved standalone source |
 | `python tools/run.py holdfast-parser diagnose-session [SOURCE \| --qualify \| --qualify-extensions] [--no-replay]` | guest | Inspect [source diagnostics](../docs/language/core-design.md#typed-holes-and-invalidation) or replay the core or extension qualification. Use `--synchronous-controls` on source to check the first-release control restrictions. |
 | `python tools/run.py holdfast-parser check-modal` | guest | Check five-axis modal crossing and capture escape rules ([modal algebra](../docs/extensions/modal-staged-polymorphism.md#modal-and-adjoint-unification)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser specialize-staged` | guest | Check and monomorphically specialize a 2LTT mode/effect-row template ([staged polymorphism](../docs/extensions/modal-staged-polymorphism.md#two-level-staged-polymorphism)); accepts optional `--spec FILE` |
@@ -318,6 +320,9 @@ computational exports and the 35 contract witnesses audited in each version.
 `contract_equalities` lists the Rocq proofs that each pair of witnesses
 inhabits equal propositions. The [validator guarantees](rocq/packet_contract.v)
 apply to the execution resolved from the remaining 13 declarations.
+`binding_reconstructed_packet` joins the exact erased bytes and resolved
+operations to the re-elaborated validator, header and scenarios. The same
+kernel audit includes `PacketWithoutTheorems.v` and `PacketModuleErasure.v`.
 `contract_statements_sha256` binds the matching statements after renumbering.
 The verifier regenerates the proof units and checks the recorded replay mode.
 Whole-file correspondence, general erasure and deployed behavior have separate

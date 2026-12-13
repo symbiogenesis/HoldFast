@@ -769,6 +769,25 @@ class _SolverMixin:
         syms.sort(key=repr)
         return (mask & ((1 << spec.bits) - 1), tuple(syms))
 
+    def _guarded_midpoint(self: _Elaborator, term: _Term, facts: list[_Term]) -> tuple[_Term, _Term] | None:
+        """Recognize the half-open midpoint under the matching strict path guard."""
+        add, parts = self.spine(self.resolve(term))
+        if add != _constant("int_add_usize") or len(parts) != 2:
+            return None
+        low, half = parts
+        div, quotient = self.spine(self.resolve(half))
+        spec = _INT_SPECS["usize"]
+        if div != _constant("int_div_usize") or len(quotient) != 2 or self.resolve(quotient[1]) != _int_term(spec, 2):
+            return None
+        sub, bounds = self.spine(self.resolve(quotient[0]))
+        if sub != _constant("int_sub_usize") or len(bounds) != 2 or bounds[1] != low:
+            return None
+        high = bounds[0]
+        if any(self._parse_cmp_fact_shape(fact) in {("lt", spec, low, high), ("gt", spec, high, low)}
+               for fact in facts):
+            return low, high
+        return None
+
     def _prove_comparison(
         self: _Elaborator,
         op_kind: str,
@@ -948,6 +967,14 @@ class _SolverMixin:
             if f_spec is None or not f_spec.signed:
                 edges[zero_subj].append((ufl, False))
                 edges[zero_subj].append((ufr, False))
+            # A strict bound at the next index also gives an inclusive
+            # bound at the current index. Keep the original edge as well.
+            if f_spec == _INT_SPECS["usize"] and f_op in {"lt", "gt"}:
+                index, limit = (ufl, f_r) if f_op == "lt" else (ufr, f_l)
+                head, operands = self.spine(self.whnf(limit))
+                if (head == _constant("int_add_usize") and len(operands) == 2
+                        and self.whnf(operands[1]) == _int_term(f_spec, 1)):
+                    edges[index].append((self._unwrap_numeric_subject(operands[0]), False))
             if f_op == "lt":
                 edges[ufl].append((ufr, True))
             elif f_op == "le":
@@ -959,6 +986,12 @@ class _SolverMixin:
             elif f_op == "eq":
                 edges[ufl].append((ufr, False))
                 edges[ufr].append((ufl, False))
+
+        if spec == _INT_SPECS["usize"]:
+            for term in (uwl, uwr):
+                if (bounds := self._guarded_midpoint(term, facts)) is not None:
+                    edges[self._unwrap_numeric_subject(bounds[0])].append((term, False))
+                    edges[term].append((self._unwrap_numeric_subject(bounds[1]), True))
 
         def can_reach(start_node: _Term, target_node: _Term, need_strict: bool) -> bool:
             frontier = deque([(start_node, False, 0)])

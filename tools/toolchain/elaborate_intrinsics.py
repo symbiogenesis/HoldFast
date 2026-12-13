@@ -19,6 +19,7 @@ from toolchain.elaborate_types import (
     _U8,
     _UNIT,
     _USIZE,
+    _WORD_SPAN_ELEMENTS,
     Node,
     _allows_from_conversion,
     _app,
@@ -937,6 +938,15 @@ class _IntrinsicsMixin:
                 )
         return False
 
+    def _midpoint_addition(
+        self: _Elaborator, left: _Term, right: _Term, facts: list[_Term],
+    ) -> Literal["middle", "advance"] | None:
+        if self._guarded_midpoint(_apps(_constant("int_add_usize"), left, right), facts) is not None:
+            return "middle"
+        if right == _int_term(_INT_SPECS["usize"], 1) and self._guarded_midpoint(left, facts) is not None:
+            return "advance"
+        return None
+
     def _certify_word_operation(
         self: _Elaborator, operation: str, spec: _IntSpec, operands: tuple[_Term, ...],
         environment: dict[str, _Binding], node: Node,
@@ -959,6 +969,19 @@ class _IntrinsicsMixin:
         if not variables:
             statement = equality
             script = "reflexivity."
+        elif (operation == "add" and spec == _INT_SPECS["usize"]
+              and (step := self._midpoint_addition(operands[0], operands[1], self._expand_bool_facts(facts)))):
+            self.uses_midpoint = True
+            if step == "middle":
+                inputs = "lo (holdfast_int_div 4 (holdfast_int_sub 4 hi lo) (holdfast_nat_to_usize 2))"
+                projection = "proj1 H"
+            else:
+                inputs = "(HoldFastMidpoint.middle lo hi) (holdfast_nat_to_usize 1)"
+                projection = "proj2 (proj2 (proj2 H))"
+            statement = (f"forall lo hi, holdfast_int_lt 4 lo hi = true -> holdfast_int_chk_add 4 {inputs} = "
+                         f"holdfast_Result_Ok (holdfast_int 4) holdfast_ArithmeticError (holdfast_int_add 4 {inputs})")
+            script = ("intros lo hi G. pose proof (HoldFastMidpoint.midpoint lo hi G) as H. "
+                      f"exact ({projection}).")
         elif (widened := self._widened_byte_equation(operation, spec, operands)) is not None:
             statement, script = widened
         elif operation == "mul" and not spec.signed and (
@@ -1215,8 +1238,16 @@ class _IntrinsicsMixin:
                 if cmp is None or cmp[1] != spec or cmp[0] not in {"lt", "gt"}:
                     continue
                 lower, upper = (cmp[2], cmp[3]) if cmp[0] == "lt" else (cmp[3], cmp[2])
-                if lower in operands and upper.kind == "var":
+                if lower not in operands:
+                    continue
+                if upper.kind == "var":
                     replay_vars[cast("int", upper.value)] = spec
+                elif upper not in abstracted and self.spine(upper)[0] == _constant("Span_Length"):
+                    # Retain the guard even when its bound is a projection.
+                    # Reuse the same symbol at every occurrence of that length.
+                    fresh_id = fresh_base + len(abstracted)
+                    abstracted[upper] = _term("var", value=fresh_id)
+                    replay_vars[fresh_id] = spec
 
         binders = []
         arguments = []
@@ -1352,6 +1383,8 @@ class _IntrinsicsMixin:
         if l_lo > l_hi or r_lo > r_hi:
             return
         if operator == "+":
+            if spec == _INT_SPECS["usize"] and self._midpoint_addition(left, right, facts) is not None:
+                return
             lo = l_lo + r_lo
             hi = l_hi + r_hi
             for fact in facts:
@@ -2090,14 +2123,15 @@ class _IntrinsicsMixin:
         recv_b = self.expression(recv_node, environment)
         recv_ty = self.whnf(recv_b.type)
         head, targs = self.spine(recv_ty)
-        if head == _constant("Span") and len(targs) == 1 and self.whnf(targs[0]) == _U8:
+        if (head == _constant("Span") and len(targs) == 1
+                and ((element := self.whnf(targs[0])) == _U8 or element in _WORD_SPAN_ELEMENTS)):
             idx_t = self.check(idx_node, _USIZE, environment)
 
             def can_read(span: _Term) -> bool:
-                return self._prove_bool_precondition(_apps(_constant("Span_CanRead"), _U8, span), environment)
+                return self._prove_bool_precondition(_apps(_constant("Span_CanRead"), element, span), environment)
 
             def in_bounds(span: _Term) -> bool:
-                length = _apps(_constant("Span_Length"), _U8, span)
+                length = _apps(_constant("Span_Length"), element, span)
                 return self._prove_bool_precondition(_apps(_constant("int_lt_usize"), idx_t, length), environment)
 
             # A precondition can describe the selected span directly.
@@ -2107,7 +2141,7 @@ class _IntrinsicsMixin:
                 raise self.fail("type", "cannot prove Span index is within Span.Length bounds", node)
             if check_view:
                 self._check_span_view_use(recv_b.term, environment, node, use="read")
-            return _Binding(_apps(_constant("Span_Read"), _U8, recv_b.term, idx_t), _U8), _Binding(idx_t, _USIZE)
+            return _Binding(_apps(_constant("Span_Read"), element, recv_b.term, idx_t), element), _Binding(idx_t, _USIZE)
         if head == _constant("Slots") and len(targs) == 2:
             elem_t, cap_t = targs
             idx_t = self._slots_usize_arg(idx_node, environment)
@@ -2156,7 +2190,7 @@ class _IntrinsicsMixin:
             return _Binding(_apps(_constant("Vec_At_Nat"), elem_t, len_t, d_val, idx_t, recv_b.term), elem_t), _Binding(idx_t, _NAT)
         raise self.fail(
             "type",
-            "indexing requires a Span<byte>, Slots<T, capacity>, Seq<T> or Vec<T, n> operand",
+            "indexing requires a Span<byte>, Span<i64>, Span<usize>, Slots<T, capacity>, Seq<T> or Vec<T, n> operand",
             node,
         )
 

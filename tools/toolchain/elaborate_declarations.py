@@ -26,6 +26,7 @@ from toolchain.elaborate_types import (
     _U8,
     _UNIT,
     _USIZE,
+    _WORD_SPAN_ELEMENTS,
     Node,
     RuntimeSignature,
     _app,
@@ -1644,6 +1645,8 @@ class _DeclarationsMixin:
         self.fix_names.update(mod.fix_names)
         existing_out = set(self.output)
         if self.proof_unit is None:
+            if mod.uses_word_span:
+                self.uses_word_span = True
             if mod.uses_extent_bound or mod.word_proofs:
                 self.uses_extent_bound = True
             for line in mod.output:
@@ -4575,6 +4578,11 @@ class _DeclarationsMixin:
             elif kind == "app":
                 head, arguments = self.spine(resolved)
                 rendered_head = go(head)
+                if (head.kind == "const" and head.value in {
+                    "Span", "Span_Length", "Span_Tag", "Span_PermRead", "Span_CanRead", "Span_Read",
+                } and self.resolve(arguments[0]) in _WORD_SPAN_ELEMENTS):
+                    self.uses_word_span = True
+                    rendered_head = f"holdfast_Word{head.value}"
                 prefix = "(@" if (head.kind == "const" and not rendered_head.startswith("(")) else "("
                 out = prefix + rendered_head + " " + " ".join(go(value) for value in arguments) + ")"
             elif kind == "prod":

@@ -15,8 +15,10 @@ with all five modeled exits. Rocq checks the four auxiliary definitions
 and the statements of all 19 theorems. It proves that both annotated loops
 make progress and checks the destination on all seven scenarios, including
 the returned view on each success. Removing the theorems preserves the
-computation and the 35 remaining contract statements. General frontend
-correspondence and the connection to Clight remain open.
+computation and the 35 remaining contract statements. The file proof
+connects the retained operations to the re-elaborated validator's result
+and destination on every exit. General frontend correspondence and the
+connection to Clight remain open.
 Three properties still need proof on the deployed executable.
 Descriptors must be valid before the first metadata read. The
 result and destination bytes must match the contract on every exit. On
@@ -44,8 +46,9 @@ for syntax and tool coverage.
 - The [pure compiler](docs/tooling/pure-prototype.md) uses a Rocq-extracted
   parser, checks `Nat` and `bool` programs, and emits Gallina. The
   [language server](docs/tooling/lsp-prototype.md) provides editor diagnostics
-  for that subset. Its optional modes show proof goals in standalone
-  mathematical files or navigate to definitions in locked packages.
+  for that subset. Its optional modes show proof goals or
+  [clause diagnostics](docs/tooling/tooling-protocols.md#standalone-clause-diagnostics)
+  in standalone mathematical files and navigate to definitions in locked packages.
 - The [Menhir parser](docs/tooling/parser.md) accepts a wider surface. The
   [mathematical elaborator](docs/tooling/elaboration-prototype.md) checks its
   supported constructs and emits Gallina for [Rocq](https://rocq-prover.org/) replay.

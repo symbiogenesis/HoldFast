@@ -8,7 +8,8 @@
 `python tools/run.py holdfast-lsp` starts an LSP 3.17-compatible stdio server
 for pure `Nat` and `bool` buffers. For mathematical source, choose one optional
 mode at startup. Use `--proof-hover` to inspect goals in a standalone unsaved
-buffer or `--package-definition WORKSPACE LOCK` to navigate a locked package.
+buffer, `--clause-diagnostics` to publish [failed clauses](tooling-protocols.md#standalone-clause-diagnostics)
+or `--package-definition WORKSPACE LOCK` to navigate a locked package.
 [Pure compiler](pure-prototype.md) · [Proof hover](#mathematical-proof-hover) ·
 [Package navigation](#locked-mathematical-package-navigation)
 
@@ -89,8 +90,8 @@ compiler's resolution facts.
 | JSON nesting | 64 containers, counted outside strings before decoding; over-budget input closes the session |
 | Documents | 16 open documents, each at most the pure producer's 65,536 UTF-8 bytes; URI at most 4,096 UTF-8 bytes |
 | Changes | At most 64 sequential edits per notification; every intermediate text must fit the document bound; an empty batch advances a synchronized document's version without changing its text |
-| Diagnostic output | One producer error per document; message at most 4,096 characters; include version and snapshot identity, never an acceptance claim |
-| Work and concurrency | One synchronous check at a time, isolated worker timeout 5 seconds; no queued/background work or late publication |
+| Diagnostic output | One producer error per document in pure mode. Clause diagnostics can report one finding per projected search. Each message has at most 4,096 characters. Publications include version and snapshot identity. |
+| Work and concurrency | One synchronous check at a time. The isolated pure worker has a five-second timeout. Clause mode uses native elaboration and bounded model search. No queued work or late publication. |
 
 Unsupported language constructs receive the producer's explicit unsupported
 diagnostic. An empty diagnostic list can reflect a successful check, a close,

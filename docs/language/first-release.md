@@ -913,8 +913,14 @@ entry permissions. Re-elaboration preserves 24 computational definitions by
 conversion, including the two types and their operations, specifications,
 functions and mutable post-states. The checker compares the 35 generated
 contract statements modulo binder and declaration numbering. Rocq checks
-equality of the propositions and audits both sets of proofs separately.
-The C lowerer still requires the original laws and scenarios.
+equality of the propositions and audits both sets of proofs.
+The [generated binding](../../tools/toolchain/packet_source_core.py)
+checks the exact erased bytes, including all gaps between declarations.
+It uses one prelude for both elaborations. The resolved steps produce
+the same result and destination as the theorem-free validator, satisfy
+the ten guarantees and recover the scenario assertions. The indexed header
+writes agree with the retained helper through its final stores and returned
+slice. The C lowerer still requires the original laws and scenarios.
 These checks cover the fixed proof forms in the packet file. General
 frontend correspondence and the connection to Clight remain open.
 

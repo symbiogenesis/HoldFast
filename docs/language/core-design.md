@@ -246,9 +246,12 @@ parsed declarations to an integer-indexed read-only model. The
 [search proof](../../tools/rocq/lower_bound.v) works for every `usize`
 length, with an explicit comparison budget. It proves that a remaining width
 below `2^k` needs at most `k` comparisons. Both updates preserve the two
-quantified partitions. The example uses this projection because ordinary
-span elaboration supports byte elements and cannot yet check these `i64`
-and `usize` receivers.
+quantified partitions. The [word interpretation](../../tools/rocq/lower_bound_words.v)
+proves that search with the represented midpoint and typed span reads
+agrees with the integer model at every fuel bound. The ordinary elaborator
+checks the [branch contracts](../../tools/tests/test_holdfast_range_proofs.py)
+and [midpoint arithmetic](../../tools/tests/test_holdfast_midpoint.py)
+separately. The proof of the complete search still uses the projection.
 
 The checker tries conversion, resource and capture rules, reconstructed
 arithmetic, domain lemmas, then explicit proof. Every failed contract, loop, or
@@ -263,6 +266,8 @@ channels:
 - `Unproved`: a budget-exhausted, incomplete, unsupported, or timed-out check
   accompanied by the **normalized residual goal state** (active path hypotheses
   and exact remaining proposition).
+See the [standalone diagnostics](../tooling/tooling-protocols.md#standalone-clause-diagnostics)
+for the supported obligations, model limits and editor protocol.
 [Certificate-producing SMT](../assurance/verification-strategy.md#certificate-producing-smt) ·
 [R-05-017](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-017)
 

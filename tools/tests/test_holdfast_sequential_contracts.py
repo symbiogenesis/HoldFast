@@ -61,6 +61,45 @@ public usize Visit(in Span<byte> data, usize limit)
 """
 
 
+_WORD = b"""module WordSpans;
+public i64 Lookup(in Span<i64> a, usize k)
+    ~> reads(a)
+    requires a.CanRead
+    requires (forall (usize i, usize j) when i <= j < a.Length => a[i] <= a[j])
+    requires k < a.Length
+    requires (forall (usize i) when 0usize <= i < k + 1usize => a[i] <= a[k])
+    requires k < a.Length ==> a[k] == a[k]
+    requires k < a.Length && a[k] == a[k]
+    ensures result == a[k]
+    => a[k];
+"""
+
+
+def _word_cases(batch: rocq_cache.BatchChecker) -> None:
+    with parser.cached_build(TOOLS.parent) as compiled:
+        for element in (b"i64", b"usize"):
+            lookup = _WORD.replace(b"i64", element)
+            post = _POST.replace(b"Span<byte>", b"Span<" + element + b">")
+            loop = _LOOP.replace(b"Span<byte>", b"Span<" + element + b">")
+            for source in (lookup, post, loop):
+                _check(source, batch)
+            for source, old, new, reason in (
+                (lookup, b"requires a.CanRead", b"", "Span.CanRead"),
+                (lookup, b"j < a.Length", b"j <= a.Length", "Span.Length bounds"),
+                (lookup, b"i < k + 1usize", b"i <= k + 1usize", "Span.Length bounds"),
+                (lookup, b"i <= j < a.Length", b"j < a.Length", "Span.Length bounds"),
+                (post, b"i < result", b"i <= result", "Span.Length bounds"),
+                (loop, b"i < seen", b"i <= seen", "Span.Length bounds"),
+                (loop, b"data[i] == data[i]", b"data[i] == 0u8", "type"),
+            ):
+                invalid = source.replace(old, new)
+                parsed = parser.parse_source(compiled, invalid, surface=True)
+                with raises(HoldFastError, msg=f"accepted {invalid!r}") as failure:
+                    elaborate.elaborate(invalid, parsed)
+                ensure(reason in failure.exception.message or reason == failure.exception.kind,
+                       f"{new!r}: {failure.exception}")
+
+
 def _check(source: bytes, batch: rocq_cache.BatchChecker) -> None:
     with parser.cached_build(TOOLS.parent) as compiled:
         try:
@@ -70,10 +109,12 @@ def _check(source: bytes, batch: rocq_cache.BatchChecker) -> None:
             raise AssertionError(f"{err.kind} at {err.line}:{err.column}: {err.message}") from err
         module = elaborate.gallina_module_name(checked.module)
         words = solver_ledger.word_exports(checked.gallina)
-        if source == _LOOP:
+        if b"Lookup" in source:
+            ensure("@holdfast_WordSpan_Read" in checked.gallina, "lost typed read")
+        if b"seen +=" in source:
             increment = source.index(b"seen +=")
             ensure(any(name.startswith(f"holdfast_word_{increment}_") for name in words), str(words))
-        else:
+        elif b"Lookup" not in source:
             for operation in ((b"hi - lo", b"hi / divisor", b"lo / hi") if source == _ENTRY
                               else (b"numerator / result", b"result - lo")):
                 start = source.index(operation)
@@ -119,5 +160,6 @@ def cases() -> list[Case]:
         Case("ordered exit bounds and guarded reads", partial(_check, _POST, batch), lane="toolchain"),
         Case("quantified loop invariant and decreasing distance", partial(_check, _LOOP, batch), lane="toolchain"),
         Case("missing, weakened and reordered guards refuse", _refusals, lane="toolchain"),
+        Case("signed and unsigned span contract formation", partial(_word_cases, batch), lane="toolchain"),
         Case("kernel replay of ordered contract and word checks", batch.verify_all, lane="toolchain"),
     ]

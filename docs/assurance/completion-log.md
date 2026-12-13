@@ -164,6 +164,10 @@ carry no completed hours.
 | Q25hs | I | 12 | 7–17 | n/a | n/a |
 | Q25ht | I | 6 | 3–9 | n/a | n/a |
 | Q25hu | I | 12 | 7–17 | n/a | n/a |
+| Q25hv | I | 12 | 7–17 | n/a | n/a |
+| Q25hw | I | 8 | 5–11 | n/a | n/a |
+| Q25hx | I | 8 | 4–12 | n/a | n/a |
+| Q25hq | I | 26 | 15–37 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
 
@@ -8636,3 +8640,72 @@ use preceding clauses and guards to check byte indexing, subtraction and
 division. Rocq replays the located word obligations and the symbolic loop
 increment and decreasing subtraction. Reverse ordering, missing premises,
 an off-by-one bound and stalled progress exercise the rejection paths.
+
+<a id="q25hv-join-the-checked-packet-file-to-execution-after-theorem-erasure"></a>
+
+## Q25hv · Join the checked packet file to execution after theorem erasure
+
+Landed on 2026-12-12. This part of Q25at carries 12 h (7–17), actual n/a.
+Q25at retains 34 h (21–47).
+
+The [file checker](../../tools/rocq/packet_package_syntax.v) checks exact
+space replacement at the 19 theorem intervals and preservation of every
+other byte. In the [generated proof](../../tools/toolchain/packet_source_core.py),
+the same retained operations drive both the resolved execution and the
+comparison with the re-elaborated validator. The proof covers the result
+and destination on every exit, the ten guarantees and seven scenarios.
+The [header proof](../../tools/rocq/packet_auxiliary.v) relates indexed loop
+writes to the final stores and returned slice. The [packet controls](../../tools/tests/test_holdfast_packet_source_core.py)
+exercise changed source and execution. Clight evaluation remains separate.
+
+<a id="q25hw-check-word-span-contracts-and-midpoint-arithmetic"></a>
+
+## Q25hw · Check word span contracts and midpoint arithmetic
+
+Landed on 2026-12-12. This part of Q25hp carries 8 h (5–11), actual n/a.
+
+The [ordered clause tests](../../tools/tests/test_holdfast_sequential_contracts.py)
+replay guarded reads on `Span<i64>` and `Span<usize>`. Missing permission,
+a non-strict upper bound and reordered invariants refuse. The loop guard
+is unavailable when forming the head invariants. The [midpoint replay](../../tools/tests/test_holdfast_midpoint.py)
+proves unsigned division by a positive word from the bit algorithm and
+checks the midpoint and its successor under `lo < hi`. Rocq checks all
+four located equations with zero assumptions. Adding the two endpoints
+before division, weakening the guard and advancing by two all refuse.
+
+<a id="q25hx-reconstruct-bounded-partitions-and-simulate-represented-search"></a>
+
+## Q25hx · Reconstruct bounded partitions and simulate represented search
+
+Landed on 2026-12-12. This part of Q25hp carries 8 h (4–12), actual n/a.
+After Q25hw and Q25hx, Q25hp retains 8 h (5–11).
+
+The [range prover](../../tools/toolchain/elaborate_ranges.py) specializes
+guarded premises at the current index and known endpoints. The
+[replay](../../tools/tests/test_holdfast_range_proofs.py) checks 12
+postconditions including splitting, joining, extension, frame transport
+and both search updates. Five missing or changed premises refuse. Rocq
+and `rocqchk` check the [word search](../../tools/rocq/lower_bound_words.v)
+against the [integer model](../../tools/rocq/lower_bound.v) for every fuel
+bound. The signed and unsigned partitions hold without axioms. The
+ordinary elaborator still needs to prove the complete loop's back edge
+and relate its generated fold to this model.
+
+<a id="q25hq-qualify-clause-attributed-refuted-vs-unproved-diagnostics"></a>
+
+## Q25hq · Qualify clause-attributed refuted-vs-unproved diagnostics
+
+Landed on 2026-12-12. Estimate 26 h (15–37), actual n/a.
+
+The [standalone diagnostics](../tooling/tooling-protocols.md#standalone-clause-diagnostics)
+identify preconditions, postconditions, loop entry and maintenance,
+termination and representability. The [controls](../../tools/tests/test_holdfast_clause_diagnostics.py)
+check located witnesses, proof-budget exhaustion, residual goals and
+hypotheses, edits and repair, and both lower bound specializations.
+For the identity function with `x <= 4` and `result < 4`, the pinned Z3
+supplied `x = 4`. Typed evaluation rechecked the failure. Invalid models,
+timeouts and inconclusive replies supplied no witness. The pinned schema
+and independent SARIF importer accepted both a refutation and a residual.
+The CLI, SARIF and stdio LSP share one diagnostic producer. It inspects
+the first ordinary failure or the two projected searches and supplies no
+proof authority.

@@ -44,6 +44,7 @@ from toolchain.elaborate_types import (
     _EXTENT_PRELUDE,
     _HAS_META,
     _INT_SPECS,
+    _MIDPOINT_PRELUDE,
     _NAT,
     _PRELUDE,
     _PROP,
@@ -52,6 +53,7 @@ from toolchain.elaborate_types import (
     _UNIT,
     _USIZE,
     _WORD_REPLAY_PRELUDE,
+    _WORD_SPAN_PRELUDE,
     MAX_CONSTANT_NAT,
     MAX_DEPTH,
     MAX_NAT_BITS,
@@ -182,6 +184,8 @@ class _Elaborator(
         self.require_word_proofs: bool | frozenset[tuple[int, int]] = False
         self.uses_extent_bound = False
         self.uses_affine_bound = False
+        self.uses_word_span = False
+        self.uses_midpoint = False
         self.word_proofs: dict[tuple[int, int, str], str] = {}
         self.inline_assertions: list[tuple[tuple[int, int], str]] = []
         self.contextual_literal_types: dict[int, str] = {}
@@ -3751,6 +3755,8 @@ def _elaborate_module(
                 elaborator.output.append(witness)
             if elaborator.word_proofs:
                 elaborator.output.append(_WORD_REPLAY_PRELUDE)
+                if elaborator.uses_midpoint:
+                    elaborator.output.append(_MIDPOINT_PRELUDE)
                 if origins is not None:
                     owner = 0
                     for offset, (start, end, _) in sorted(enumerate(elaborator.word_proofs), key=lambda item: item[1][0]):
@@ -3793,6 +3799,7 @@ def _elaborate_module(
                        "(* HoldFast mathematical elaboration: unqualified kernel proposal. "
                        f"Source SHA256: {source_digest} *)\n"
                       + "".join(grade_replay.receipts) + requires + f"Module {generated_module}.\n\n" + prelude + "\n"
+                      + (_WORD_SPAN_PRELUDE + "\n" if elaborator.uses_word_span else "")
                       + (_EXTENT_PRELUDE + "\n" if elaborator.uses_extent_bound or elaborator.word_proofs else "")
                       + (_AFFINE_PRELUDE + "\n" if elaborator.uses_affine_bound else ""))
             body, hoisted_lines = _proof_module_body(elaborator.output)

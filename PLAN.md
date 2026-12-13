@@ -14,16 +14,17 @@ in the validator and both helpers. It checks four auxiliary definitions and
 the statements of all 19 theorems. It checks the invariants and progress of
 both annotated loops, all seven scenario destinations and the three successful
 view assertions. Removing the 19 theorem declarations preserves all
-24 computational definitions and 35 contract propositions. The checker
-interprets the four outcome definitions and connects the resolved instructions
-to the elaborated result and destination on every exit. An independent classifier checks error
+24 computational definitions and 35 contract propositions. Rocq checks the
+exact erased bytes and connects the retained operations to the re-elaborated
+validator, the ten guarantees and all seven scenarios. The checker interprets
+the four outcome definitions. An independent classifier checks error
 precedence and the read-only extent of the returned view. The original
 destination extent and suffix survive every exit. In the synchronous model
 the caller regains write access on refusal or after closing the returned view.
 The source proofs have zero solver-trusted obligations.
 
-**Still required for deployment.** Prove correspondence for the whole source
-file through erasure. For the exact image, prove the result and destination
+**Still required for deployment.** Connect the checked packet operations
+to evaluation of the emitted Clight. For the exact image, prove the result and destination
 bytes on every exit, descriptor validity before the first metadata read, and
 the authority of the returned view.
 [FreeHold sequencing](https://github.com/symbiogenesis/FreeHold/blob/main/PLAN.md#sequencing) ·
@@ -32,7 +33,7 @@ the authority of the returned view.
 
 ### Next work on the packet validator
 
-Start with the whole-file proof. Run the other rows alongside it as their
+Start with the Clight evaluation proof. Run the other rows alongside it as their
 inputs arrive. Use `inventory.blocking_dependencies` from
 [`holdfast-parser first-slice`](tools/README.md#freehold-packet-pilot-replay)
 to find the first missing producer for each claim. When blocked, record the
@@ -42,7 +43,7 @@ The [capacity example](#elapsed-time-and-staffing) covers the full backlog.
 
 | Owner | Work that can proceed before deployment | Hand off to the next proof |
 | --- | --- | --- |
-| [Frontend](#q25at) | Use the [reconstructed loops and scenarios](docs/assurance/completion-log.md#q25hr-reconstruct-packet-loop-annotations-and-scenario-assertions) to connect the checked file to erasure. Relate the three checked additions and remaining operations to Clight evaluation. | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
+| [Frontend](#q25at) | Use the [checked theorem-free execution](docs/assurance/completion-log.md#q25hv-join-the-checked-packet-file-to-execution-after-theorem-erasure) to relate the three checked additions and remaining operations to Clight evaluation. | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
 | [Core](#q25as) and [resources](#q25an) | Relate the [arena writes and caller actions](tools/rocq/packet_resources.v) to the elaborated spans, including initialization, address correspondence and the destination loan. | Instantiate the byte and frame laws with the admitted carrier. Check immediate reuse on refusal and reject a write while the returned view is live. |
 | [Compiler](#q25ao), [context](#q25ap) and [admission](#q25aq) | Review the Clight call, purecap ABI, observations and adversarial contexts together. In parallel, prove how calls and failures compose, how protected entry establishes the descriptor premises, and how TAL and image validation compose, each against explicit producer statements. | Apply the proofs to the actual compiler, installed caller and linked bytes. Check raw-entry exclusion and the untaken-branch mutation on the release image. |
 | [Receipts](#q25ar) | Replay the packet evidence and frozen copy-service baseline. Collect the independent hosted and installation inputs for both clients as they arrive. | Publish each checked packet receipt immediately. Keep both [Q25aq](#q25aq) and Q25ar open for the second client. |
@@ -148,7 +149,7 @@ inventory, including exports neither client uses.
 | Independent hosted application and pinned host | Freeze the application, ABI and baseline ([Q25eh](#q25eh)). Use the common language rules and qualify the hosted runtime and bindings through their own evidence endpoint. Exercise the actual application workflow and recovery once those interfaces qualify ([Q25ei](#q25ei)). |
 
 Use the [lower bound searches](examples/lower_bound.hf) and their overflow, off-by-one and stalled
-loop variants for the [range lemmas](#q25hp), [diagnostics](#q25hq) and
+loop variants for the [range lemmas](#q25hp), [diagnostics](docs/assurance/completion-log.md#q25hq-qualify-clause-attributed-refuted-vs-unproved-diagnostics) and
 [search library](#q25hl). Keep the settings author's first-equal and missing-key
 expectations independent. Reuse the published lookup example for the installed
 repair exercise. Each consumer still checks its own verdict, including the
@@ -323,7 +324,7 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 <a id="q25at"></a>
 
-- [ ] **Q25at · Qualify checked synchronous frontend correspondence** · 46 h, range 28–64 · I
+- [ ] **Q25at · Qualify checked synchronous frontend correspondence** · 34 h, range 21–47 · I
   - **Owner** `core-frontend`
   - **Start** Use the [core-law interfaces](#q25as) and existing checked parser and elaborator, including mathematical elaboration, owned loans and effects.
   - **Check** Implement and independently qualify correspondence between the exact `SourcePackage`, its interpreted core and frontend erasure. Check resolution, reconstruction and arithmetic, loan, capture and effect derivations. For every partial word operation in the qualified subset, bind the guard proof to its source span, checked operand representation and emitted primitive. Report unknown facts and exhausted analysis budgets. Publish the checked validator subset as soon as it passes. For release qualification, compare inferred and explicit clients at the same interpretation and artifact endpoint, covering literal boundaries, ambiguous instances and unstable indices. [Contextual inference](docs/language/first-release.md#contextual-inference).
@@ -364,7 +365,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Rocq parses all five validator return statements in source order and checks the four error constructors, the copied count and the read-only destination view against the bounded projection. The handoff binds their ordered statement spans, bytes and theorem inventory. [Return syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Rocq parses the complete checksum and payload-copy helper bodies and the two validator call statements. The proof checks seed, loop guard and read offset, copy slices and count, borrow modes and the call order against the projected operations. [Helper syntax evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Rocq checks the complete validator body against 21 ordered source fragments and parses the error union, returned record and three function signatures through their declared effects. It parses all 15 entry requirements for those functions, recognizes the validator's ten ordered guarantees and proves that the entry permissions and checked guards supply the two helpers' requirements. [Validator source evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
-  - The file proof resolves the validator and its helpers before and after theorem erasure. The [contract proof](tools/rocq/packet_contract.v) checks the ten guarantees on the surviving execution. Reducing the specification's payload limit alone breaks [outcome agreement](tools/rocq/packet_outcome_syntax.v). The [loop and scenario proofs](docs/assurance/completion-log.md#q25hr-reconstruct-packet-loop-annotations-and-scenario-assertions) establish progress, write coverage, destination agreement and view assertions. Connect the checked operations to lowering semantics. [File evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
+  - The file proof resolves the validator and its helpers before and after theorem erasure. The [contract proof](tools/rocq/packet_contract.v) checks the ten guarantees on the surviving execution. Reducing the specification's payload limit alone breaks [outcome agreement](tools/rocq/packet_outcome_syntax.v). The [loop and scenario proofs](docs/assurance/completion-log.md#q25hr-reconstruct-packet-loop-annotations-and-scenario-assertions) establish progress, write coverage, destination agreement and view assertions. Connect the checked operations to lowering semantics. [File evidence](docs/assurance/completion-log.md#q25hv-join-the-checked-packet-file-to-execution-after-theorem-erasure)
 
 <a id="q25cd"></a>
 
@@ -575,20 +576,11 @@ inference still needs the release correspondence checks under [Q25at](#q25at).
 
 <a id="q25hp"></a>
 
-- [ ] **Q25hp · Qualify sequential contract well-formedness and bounded-range quantifier lemmas** · 24 h, range 14–34 · I
+- [ ] **Q25hp · Qualify sequential contract well-formedness and bounded-range quantifier lemmas** · 8 h, range 5–11 · I
   - **Owner** `frontend`
   - **Start** Use the [sequential contract rules](docs/language/reference.md#contracts), the [bounded-range quantifier normal form](docs/language/core-design.md#refinement-effects-and-staging), and the `LowerBound` contract in [public standard library](docs/language/first-release.md#public-standard-library).
   - **Check** Discharge indexing, subtraction, and divisor well-formedness in `requires`, `ensures`, and `invariant` clauses from preceding sibling clauses and `when`/`==>`/`&&` guards without manual proof-argument threading. Recognize bounded-range `forall (usize i) when lo <= i < hi => P(i)` in the domain-lemma tier and reconstruct zero-axiom Rocq proofs for range splitting, point extension, sorted monotonicity, and frame preservation. Qualify on `LowerBound` over sorted `Span<i64>` and `Span<usize>` (including `(lo + hi) / 2` overflow refusal and off-by-one `hi = mid - 1` invariant-maintenance refusal) and record spec-to-proof ratio and friction breakdown under the [comparison protocol](docs/assurance/workflow-contract.md#measurement-record-and-sampling).
-  - The [bounded search replay](docs/assurance/completion-log.md#q25hs-prove-the-range-laws-and-cut-for-the-projected-lower-bound-searches) checks both parsed programs against a symbolic Rocq model. Complete automatic domain-lemma selection and general elaboration for signed and unsigned spans, then repeat the authoring measurements at that endpoint.
-  - [Sequential formation](docs/assurance/completion-log.md#q25hu-check-ordered-contract-premises-on-scalars-and-byte-spans) covers the supported scalar and byte-span examples. Extend the same obligations to the two search element types and reconstruct the quantified induction steps.
-
-<a id="q25hq"></a>
-
-- [ ] **Q25hq · Qualify clause-attributed refuted-vs-unproved diagnostics** · 26 h, range 15–37 · I
-  - **Owner** `core-diagnostics`
-  - **Start** Use the [two-channel diagnostic contract](docs/language/core-design.md#refinement-effects-and-staging), [LSP diagnostics](docs/tooling/tooling-protocols.md#language-server-protocol), and the existing `?name` goal projection and SMT trial producers.
-  - **Check** Attribute failed contract, loop, and arithmetic obligations to exact clause roles (`precondition`, `postcondition`, `loop-invariant-entry`, `loop-invariant-maintenance`, `decreases-termination`, `representability`). Emit model-validated untrusted counterexample witnesses for `Refuted` decidable and SMT failures (including `(lo + hi) / 2` overflow and `lo = mid` non-termination) and normalized residual goal states (active path hypotheses and remaining proposition) for `Unproved` budget or incomplete failures across CLI, SARIF, and LSP. Refuse treating any counterexample or timeout as proof authority.
-  - The [lower bound controls](docs/assurance/completion-log.md#q25ht-validate-clause-attributed-counterexamples-for-lower-bound-search) produce located model witnesses for three failures on both element types. Connect the diagnostics to general obligation producers, residual goals and the three publication formats.
+  - The [ordered word-span checks](docs/assurance/completion-log.md#q25hw-check-word-span-contracts-and-midpoint-arithmetic) and [range proofs](docs/assurance/completion-log.md#q25hx-reconstruct-bounded-partitions-and-simulate-represented-search) cover the midpoint, each branch and the represented search model. Carry quantified premises and invariants through the ordinary loop back edge, prove that its generated fold agrees with the search and repeat the authoring measurements on both complete functions.
 
 ### Language extensions
 
