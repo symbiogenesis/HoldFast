@@ -14,8 +14,9 @@ from unittest.mock import patch
 from tests.harness import Case, ensure, raises
 from toolchain import concrete, inspect_source, inspection
 from toolchain.cli import holdfast as cli
-from toolchain.lsp_services import InspectionError
+from toolchain.inspection_facts import InspectionError, validate_inspection
 from toolchain.schema import validate
+from toolchain.source import SourceSnapshot
 
 INDEPENDENT_CASES = True
 
@@ -53,6 +54,35 @@ def _reconstruction_and_expected_facts() -> None:
     exported = snapshot.export()
     _symbols(exported)[0]["name"] = "Corrupted"
     ensure(_symbols(snapshot.export())[0]["name"] == "First", "export mutation changed retained facts")
+
+
+def _semantic_byte_spans() -> None:
+    source = SOURCE.replace(b"\r\npublic Nat Second", b"\rpublic Nat Second")
+    document = SourceSnapshot("untitled:facts", 3, source.decode(), 9)
+    response = inspect_source(source, completion_options=True)
+    with (patch.object(SourceSnapshot, "diagnostic_position", side_effect=AssertionError("unexpected UTF-16 site")),
+          patch.object(SourceSnapshot, "position_byte_offset", side_effect=AssertionError("unexpected UTF-16 lookup")),
+          patch.object(SourceSnapshot, "byte_position", side_effect=AssertionError("unexpected UTF-16 projection"))):
+        facts = validate_inspection(document, response)
+        published = inspection.inspect(source).export()
+    if facts is None:
+        raise AssertionError("accepted source lacks semantic facts")
+    ensure(facts.snapshot == document.identity, "facts lost their originating revision")
+    ensure(published["status"] == "checked", "source inspection required editor coordinates")
+    ensure([[symbol.start, symbol.end] for symbol in facts.symbols] ==
+           [symbol["span"] for symbol in _symbols(published)], "shared facts and inspection spans disagree")
+    ensure([symbol.name for symbol in facts.symbols if symbol.inferred] == ["result"],
+           "the compiler lost the distinction between inferred and declared types")
+    use = source.index(b"value);")
+    selected = facts.occurrence_at(use)
+    ensure(selected is not None and selected.symbol == 4 and selected.end == use + 5
+           and facts.occurrence_at(use + 4) == selected and facts.occurrence_at(use + 5) is None
+           and facts.occurrence_at(0) is None, "resolved use lost its half-open byte range")
+    ensure(4 in dict(facts.completions).get(use, ()),
+           "value completion uses a different source coordinate system")
+    literal = source.index(b"1;")
+    ensure(any((start, end) == (literal, literal + 1) for start, end, _ in facts.literal_completions),
+           "literal completion lost its authored byte range")
 
 
 def _query_consumer() -> None:
@@ -336,6 +366,7 @@ def _cli_source_preservation() -> None:
 
 def cases() -> list[Case]:
     return [Case("source-preserving-schema-and-fact-consumer", _reconstruction_and_expected_facts),
+            Case("shared-facts-and-inspection-use-source-byte-spans", _semantic_byte_spans),
             Case("byte-position-and-scoped-reference-consumer", _query_consumer),
             Case("deterministic-snapshot-and-handle-lifetime", _determinism_and_cross_snapshot_handles),
             Case("nested-sibling-scope-consumer", _nested_scope_consumer),

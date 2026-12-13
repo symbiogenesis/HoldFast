@@ -190,7 +190,7 @@ def _validated_source_binding() -> None:
     with raises(InspectionError, msg="validated facts projected under a different snapshot identity"):
         project_inspection(second, facts, "textDocument/documentSymbol", None)
     with (
-        patch("toolchain.lsp_services.MAX_SYMBOLS", 1),
+        patch("toolchain.inspection_facts.MAX_SYMBOLS", 1),
         raises(InspectionError, msg="immutable fact validation skipped the symbol bound"),
     ):
         lsp_services.validate_inspection(first, _facts())

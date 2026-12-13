@@ -61,8 +61,7 @@ def scopes(document: SourceSnapshot, raw: object, syntax: list[dict[str, object]
                 or value["line"] < 1 or value["column"] < 1
                 or (value["parent"] is not None and type(value["parent"]) is not int)):
             raise ValueError("invalid pure inspection scope site")
-        position = document.diagnostic_position(value["line"], value["column"])
-        offset = document.position_byte_offset(position["line"], position["character"])
+        offset = document.index.byte_offset(value["line"], value["column"])
         parent = None if value["parent"] is None else f"{identity}:scope:{value['parent']}"
         if (value["kind"] != result[index]["kind"] or parent != result[index]["parent"]
                 or offset != expected_sites[index]):

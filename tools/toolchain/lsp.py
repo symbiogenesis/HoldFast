@@ -9,22 +9,25 @@ from dataclasses import dataclass, replace
 from typing import BinaryIO, Never, cast
 
 from toolchain import lsp_actions, lsp_discovery, lsp_proofs, lsp_workspace
-from toolchain.compiler_worker import run_json_worker
-from toolchain.lsp_format import Formatter, format_document, formatting_edits
+from toolchain.compiler_services import (
+    Checker,
+    Formatter,
+    Inspector,
+    diagnose,
+    format_document,
+    inspect_completions,
+)
+from toolchain.inspection_facts import Inspection, InspectionError, validate_inspection
+from toolchain.lsp_format import formatting_edits
 from toolchain.lsp_recovery import Completer, inspect_recovery, project_recovery
 from toolchain.lsp_rename import prepare, rename, valid_name
 from toolchain.lsp_services import (
     METHODS,
     SEMANTIC_TOKEN_MODIFIERS,
     SEMANTIC_TOKEN_TYPES,
-    Inspection,
-    InspectionError,
-    Inspector,
     Position,
     QueryRange,
-    inspect_completions,
     project_inspection,
-    validate_inspection,
 )
 from toolchain.lsp_tokens import semantic_token_edits
 from toolchain.protocol_json import (
@@ -38,7 +41,6 @@ from toolchain.source import SourceSnapshot
 
 MAX_DOCUMENTS = 16
 MAX_CHANGES = 64
-type Checker = Callable[[bytes], dict[str, object] | None]
 _SEMANTIC_DELTA = "textDocument/semanticTokens/full/delta"
 _SEMANTIC_FULL = "textDocument/semanticTokens/full"
 _RENAME_METHODS = {"textDocument/prepareRename", "textDocument/rename"}
@@ -66,36 +68,6 @@ def _invalid(message: str) -> Never:
 
 def _modified() -> Never:
     raise InspectionError("Source or producer changed before reply publication")
-
-
-def diagnose(source: bytes) -> dict[str, object] | None:
-    """Use the same interpreter and compiler checkout, without client-selected paths."""
-    try:
-        reply = run_json_worker(source)
-        if set(reply) != {"diagnostic"}:
-            raise ValueError("invalid diagnostic response")
-        if reply["diagnostic"] is None:
-            return None
-        result = _object(reply["diagnostic"])
-        if (set(result) != {"kind", "line", "column", "message"}
-                or not isinstance(result["kind"], str)
-                or result["kind"] not in {"syntax", "name", "type", "unsupported", "limit", "encoding"}
-                or not isinstance(result["message"], str)
-                or type(result["line"]) is not int or type(result["column"]) is not int):
-            _invalid("invalid pure diagnostic worker result")
-        encode_message(result)
-        # Treat malformed producer sites as worker failures. Validate coordinates in the shared
-        # adapter so failed publication preserves client overlay synchronization.
-        snapshot = SourceSnapshot("untitled:diagnostic-worker", 1, source.decode("utf-8"), 1)
-        snapshot.diagnostic_position(result["line"], result["column"])
-    except subprocess.TimeoutExpired:
-        return {"kind": "timeout", "line": 1, "column": 1,
-                "message": "Pure prototype check exceeded 5 seconds; no acceptance verdict"}
-    except (OSError, ValueError):
-        return {"kind": "internal", "line": 1, "column": 1,
-                "message": "Pure prototype diagnostic worker unavailable; no acceptance verdict"}
-    else:
-        return result
 
 
 def _object(value: object) -> dict[str, object]:

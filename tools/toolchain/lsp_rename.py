@@ -2,19 +2,17 @@
 """Propose local renames and recheck the edited source with the pure compiler."""
 
 from bisect import bisect_right
-from collections import defaultdict
 from dataclasses import replace
 
 from toolchain.ast import IDENTIFIER, KEYWORDS, UNSUPPORTED
-from toolchain.lsp_services import (
+from toolchain.compiler_services import Inspector
+from toolchain.inspection_facts import (
     Inspection,
     InspectionError,
-    Inspector,
     Occurrence,
-    Position,
-    lsp_range,
     validate_inspection,
 )
+from toolchain.lsp_services import Position, lsp_range
 from toolchain.source import SourceSnapshot
 
 
@@ -28,7 +26,7 @@ def _selected(snapshot: SourceSnapshot, facts: Inspection | None, position: Posi
         return None
     if facts.snapshot != snapshot.identity:
         raise InspectionError("Rename facts differ from the current source")
-    selected = facts.occurrence_at(position)
+    selected = None if position is None else facts.occurrence_at(snapshot.position_byte_offset(*position))
     # Public declarations and parameters need package-wide reference coverage.
     if selected is None or facts.symbols[selected.symbol].kind != "variable":
         return None
@@ -40,7 +38,7 @@ def prepare(snapshot: SourceSnapshot, facts: Inspection | None, position: Positi
     selected = _selected(snapshot, facts, position)
     if selected is None or facts is None:
         return None
-    return {"range": lsp_range(selected.start, selected.end),
+    return {"range": lsp_range(snapshot, selected.start, selected.end),
             "placeholder": facts.symbols[selected.symbol].name}
 
 
@@ -56,31 +54,25 @@ def rename(snapshot: SourceSnapshot, facts: Inspection | None, position: Positio
     occurrences = tuple(item for item in facts.occurrences if item.symbol == selected.symbol)
     edits = []
     if name != old_name:
-        edits = [{"range": lsp_range(item.start, item.end), "newText": name} for item in occurrences]
+        edits = [{"range": lsp_range(snapshot, item.start, item.end), "newText": name} for item in occurrences]
         source = bytearray(snapshot.source)
         replacement = name.encode("ascii")
         for item in reversed(occurrences):
-            first = snapshot.position_byte_offset(*item.start)
-            last = snapshot.position_byte_offset(*item.end)
-            source[first:last] = replacement
+            source[item.start:item.end] = replacement
         candidate = replace(snapshot, text=source.decode("utf-8"))
         checked = validate_inspection(candidate, inspector(candidate.source))
         if checked is None or len(checked.symbols) != len(facts.symbols):
             raise InspectionError("Renamed source did not preserve checked declarations")
-        difference = len(name) - len(old_name)
-        ends_by_line: defaultdict[int, list[int]] = defaultdict(list)
-        for item in occurrences:
-            line, column = item.end
-            ends_by_line[line].append(column)
+        difference = len(replacement) - len(old_name.encode("ascii"))
+        ends = [item.end for item in occurrences]
 
-        def shifted(point: Position) -> Position:
-            line, column = point
-            return line, column + difference * bisect_right(ends_by_line[line], column)
+        def shifted(offset: int) -> int:
+            return offset + difference * bisect_right(ends, offset)
 
         for identity, (before, after) in enumerate(zip(facts.symbols, checked.symbols, strict=True)):
             expected_name = name if identity == selected.symbol else before.name
             if (after.name != expected_name or after.kind != before.kind
-                    or after.value_type != before.value_type or after.type_hint != before.type_hint
+                    or after.value_type != before.value_type or after.inferred != before.inferred
                     or after.documentation != before.documentation
                     or after.start != shifted(before.start) or after.end != shifted(before.end)):
                 raise InspectionError("Rename changed a declaration or its type")

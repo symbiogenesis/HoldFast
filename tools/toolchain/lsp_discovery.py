@@ -6,7 +6,8 @@ from typing import cast
 
 from toolchain import concrete
 from toolchain.ast import HoldFastError
-from toolchain.lsp_services import Inspection, InspectionError, Position, lsp_range
+from toolchain.inspection_facts import Inspection, InspectionError
+from toolchain.lsp_services import Position, lsp_range
 from toolchain.source import SourceSnapshot
 
 METHODS = frozenset({"textDocument/completion", "textDocument/signatureHelp"})
@@ -23,11 +24,12 @@ def _parameter_labels(inspection: Inspection, identity: int) -> list[str]:
 
 
 def _completion(snapshot: SourceSnapshot, inspection: Inspection, position: Position) -> object:
+    cursor = snapshot.position_byte_offset(*position)
     selected = next((item for item in inspection.occurrences
-                     if not item.declaration and item.start <= position <= item.end), None)
+                     if not item.declaration and item.start <= cursor <= item.end), None)
     if selected is None:
         literal = next((item for item in inspection.literal_completions
-                        if item[0] <= position <= item[1]), None)
+                        if item[0] <= cursor <= item[1]), None)
         if literal is None:
             return {"isIncomplete": False, "items": []}
         start, end, choices = literal
@@ -36,9 +38,7 @@ def _completion(snapshot: SourceSnapshot, inspection: Inspection, position: Posi
     else:
         start, end = selected.start, selected.end
         symbol = inspection.symbols[selected.symbol]
-        first = snapshot.position_byte_offset(*start)
-        cursor = snapshot.position_byte_offset(*position)
-        prefix = snapshot.source[first:cursor].decode("ascii")
+        prefix = snapshot.source[start:cursor].decode("ascii")
         callable_use = symbol.kind == "function"
         parameters = _parameter_labels(inspection, selected.symbol) if callable_use else []
         choices = next((identities for site, identities in inspection.completions
@@ -53,7 +53,7 @@ def _completion(snapshot: SourceSnapshot, inspection: Inspection, position: Posi
             continue
         item: dict[str, object] = {"label": candidate.name, "kind": 3 if callable_use else (
                                       21 if candidate.kind == "constant" else 6), "detail": candidate.detail,
-                                  "textEdit": {"range": lsp_range(start, end),
+                                  "textEdit": {"range": lsp_range(snapshot, start, end),
                                                "newText": candidate.name}}
         if candidate.documentation is not None:
             item["documentation"] = {"kind": "plaintext", "value": candidate.documentation}
@@ -70,7 +70,7 @@ class _CallSite:
 
 
 def _call_sites(snapshot: SourceSnapshot, inspection: Inspection) -> list[_CallSite]:
-    resolved = {snapshot.position_byte_offset(*item.start): item.symbol
+    resolved = {item.start: item.symbol
                 for item in inspection.occurrences
                 if not item.declaration and inspection.symbols[item.symbol].kind == "function"}
     try:

@@ -127,7 +127,7 @@ def _combined_bounds_and_detachment() -> None:
         ensure(raised.exception.kind == "inspection-limit", "combined budget used an unrelated refusal")
     raw = inspect_source(source.encode(), completion_options=True)
     with (
-        patch("toolchain.lsp_services.MAX_COMPLETION_OPTIONS", 1),
+        patch("toolchain.inspection_facts.MAX_COMPLETION_OPTIONS", 1),
         raises(InspectionError, msg="combined name/literal consumer choices exceeded their budget"),
     ):
         validate_inspection(SourceSnapshot(_URI, 1, source, 1), raw)
