@@ -79,19 +79,11 @@ def _certificate(
     domain: GradeDomain | CustomDomainSpec,
     provider_receipts: list[str] | None = None,
 ) -> str:
-    if isinstance(domain, CustomDomainSpec):
-        d_name = domain.rocq_name
-        checker_name = "source_check_core_sub" if domain.subgraded else "source_check_core"
-        grade_ty = domain.carrier_key
-        base_dom = domain.rocq_name
-        subgraded = domain.subgraded
-    else:
-        spec = _domain_spec(domain)
-        d_name = spec.rocq_domain
-        checker_name = spec.checker_name
-        grade_ty = spec.grade_type
-        base_dom = spec.base_domain
-        subgraded = spec.subgraded
+    spec = _domain_spec(domain)
+    d_name = spec.rocq_domain
+    checker_name = spec.checker_name
+    base_dom = spec.base_domain
+    subgraded = spec.subgraded
 
     lines = [
         _CERT_HEADER.rstrip("\n"),
@@ -99,8 +91,6 @@ def _certificate(
     ]
     if provider_receipts is not None and provider_receipts:
         lines.extend(provider_receipts)
-    if isinstance(domain, CustomDomainSpec) and domain.gallina_prelude:
-        lines.append(domain.gallina_prelude)
 
     lines.extend([
         f"Definition _D : JoinDomain := {d_name}.",
@@ -204,8 +194,10 @@ def _certificate(
                     "unsupported", f"symbolic sum matching in {label} requires nonzero demand evidence",
                     {"span": list(span)},
                 )
-        if isinstance(domain, CustomDomainSpec):
-            continue
+        if isinstance(domain, CustomDomainSpec) and (defn.symbolic_gvars or defn.symbolic_obligations):
+            raise protocol.error(
+                "unsupported", f"symbolic grade replay requires a built-in domain, got '{domain.name}'", defn.source,
+            )
         for act_g, exp_g, _, uid, demand_kind, exact_only in defn.symbolic_obligations:
             if domain == GradeDomain.BOUND:
                 comparisons = _bound_alternative_count(act_g) * _bound_alternative_count(exp_g)
@@ -239,7 +231,6 @@ def _certificate(
             else:
                 symbolic_checks.append(f"(@gexpr_eqb {d_name} {g_act} {g_exp})")
 
-    _ = grade_ty
     if all_non_core:
         specs_lit = f"[{'; '.join(top_specs)}]"
         lines.extend([
@@ -564,7 +555,6 @@ def _verdict(lowerer: _CoreLowerer, replay: subprocess.CompletedProcess[str]) ->
     symbolic_binders = (
         (defn, name, uid, demand_kind)
         for defn in lowerer.definitions
-        if not isinstance(defn.domain, CustomDomainSpec)
         for _, _, name, uid, demand_kind, _ in defn.symbolic_obligations
     )
     for (defn, name, uid, demand_kind), sym_ok in zip(symbolic_binders, symbolic_eval, strict=True):
@@ -592,8 +582,10 @@ def _rocq_top_command(compiler: list[str]) -> list[str] | None:
 
 
 def _format_rocq_row_literal(row: list[object], domain: GradeDomain | CustomDomainSpec) -> str:
+    presence = _domain_spec(domain).domain == GradeDomain.PRESENCE
+
     def fmt(val: object) -> str:
-        if isinstance(val, int) and domain == GradeDomain.PRESENCE:
+        if isinstance(val, int) and presence:
             return "true" if val > 0 else "false"
         if isinstance(val, bool):
             return "true" if val else "false"
@@ -603,12 +595,9 @@ def _format_rocq_row_literal(row: list[object], domain: GradeDomain | CustomDoma
 
 def _pinned_theorems(lowerer: _CoreLowerer, rows: list[list[list[object]]]) -> str:
     domain = lowerer.domain
-    d_name = domain.rocq_name if isinstance(domain, CustomDomainSpec) else _domain_spec(domain).rocq_domain
-    soundness_theorem = (
-        ("source_check_core_sub_sound" if domain.subgraded else "source_check_core_sound")
-        if isinstance(domain, CustomDomainSpec)
-        else _domain_spec(domain).soundness_theorem
-    )
+    spec = _domain_spec(domain)
+    d_name = spec.rocq_domain
+    soundness_theorem = spec.soundness_theorem
     pinned_items = [
         "Ok [" + "; ".join(_format_rocq_row_literal(subrow, domain) for subrow in defn_rows) + "]"
         for defn_rows in rows
@@ -642,7 +631,7 @@ def _pinned_theorems(lowerer: _CoreLowerer, rows: list[list[list[object]]]) -> s
     last_defn = lowerer.definitions[-1]
     last_idx = last_defn.index
     if last_defn.context == "core":
-        is_sub = domain.subgraded if isinstance(domain, CustomDomainSpec) else _domain_spec(domain).subgraded
+        is_sub = spec.subgraded
         pinned_theorems += (
             f"Theorem source_closed_sound : exists j exp_row,\n"
             f"  CEnvWf (D := {d_name}) [] /\\\n"
@@ -1209,7 +1198,7 @@ def _replay_cache_key(
     last_defn = lowerer.definitions[-1]
     domain = lowerer.domain
     dom_id: dict[str, object] = (
-        {"custom": True, "rocq_name": domain.rocq_name, "subgraded": domain.subgraded}
+        {"custom": True, "name": domain.name, "projection": domain.projection.value}
         if isinstance(domain, CustomDomainSpec)
         else {"custom": False, "value": domain.value}
     )
