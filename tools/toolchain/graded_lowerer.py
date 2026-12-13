@@ -644,14 +644,18 @@ class _CoreLowerer:
                 rec_generics.append(("type", gname, tuid))
         element = _indexed_record_element(decl) if generics else None
         element_uid = param_env[element][0] if element is not None else None
+        prior_fields: dict[int, IRTy] = {}
         is_dep = False
+        analyzer = _IRAnalyzer(self.domain)
         for param in params:
             pname = _name(param["name"])
             ptype_node = cast("Node | None", param["type"])
             if ptype_node is None:
                 raise self.protocol.error("unsupported", f"record '{rname}' field '{pname}' requires a type", param)
             if param.get("grade") is not None:
-                s_g, _, _ = self._parse_grade_ann(cast("Node", param["grade"]), param, rec_gvars)
+                s_g, _, explicit_r = self._parse_grade_ann(cast("Node", param["grade"]), param, rec_gvars)
+                if explicit_r:
+                    raise self.protocol.error("unsupported", "record fields support only computation grades", param)
             else:
                 s_g = _gone(self.domain)
             # Check dependency on prior record fields
@@ -662,16 +666,21 @@ class _CoreLowerer:
                     "unsupported", f"record '{rname}' field '{pname}' has unsupported type: {err}",
                     param if local is not None else site,
                 ) from err
-            if any(uid in _IRAnalyzer(self.domain).ty_demand(ir_ft) for uid, _, _ in param_env.values()):
-                is_dep = True
-            fuid = self._fresh_uid()
-            # Ensure nominal ordering in dependent records: only Nat/Type earlier fields can be depended upon cleanly.
-            for dep_uid in _IRAnalyzer(self.domain).ty_demand(ir_ft):
-                for p_uid, _, p_ty in param_env.values():
-                    if p_uid == dep_uid and not isinstance(p_ty, (IRNat, IRUniv)):
+            for prior_uid, prior_ty in prior_fields.items():
+                if analyzer._ty_uses_uid(ir_ft, prior_uid):
+                    if not isinstance(prior_ty, (IRNat, IRUniv)):
                         raise self.protocol.error("unsupported", f"record '{rname}' depends on non-index field", param)
+                    is_dep = True
+            fuid = self._fresh_uid()
+            prior_fields[fuid] = ir_ft
             param_env[pname] = (fuid, "val", ir_ft)
             fields.append((pname, pname, None, s_g, ir_ft))
+        if is_dep:
+            for param in params:
+                if param.get("grade") is not None:
+                    raise self.protocol.error(
+                        "unsupported", "dependent records require a shared computation grade for both fields", param,
+                    )
         spec = _RecordSpec(
             identity=identity,
             name=_name(decl["name"]),
@@ -1247,15 +1256,6 @@ class _CoreLowerer:
     ) -> IRTerm:
         target = cast("Node", node["value"])
         fname = _name(node["name"])
-        if target["kind"] == "call":
-            callee = cast("Node", target["callee"])
-            if ((path := self._callee_path(callee)) is not None
-                    and (spec := self._resolve_record_spec(path, callee)) is not None):
-                fields = [field[0] for field in spec.fields]
-                indexed_projection = spec.is_dependent_pair and fname == fields[0] and isinstance(spec.fields[0][4], IRNat)
-                if fname in fields and not indexed_projection:
-                    values = self._record_constructor_values(spec, cast("list[Node]", target["arguments"]), target)
-                    return self._lower_expr(values[fields.index(fname)], env, gvars)
         dotted = _IntrinsicsMixin._dotted_member_path(node)
         if dotted is not None and dotted.split(".", 1)[0] not in env:
             resolved = self._resolve_callable_import(dotted, node)
@@ -1271,6 +1271,18 @@ class _CoreLowerer:
         if isinstance(receiver_ty, IRBox) and fname == "Value":
             uid = self._register_binder(fname, span, receiver_ty.grade, None, False, role="projection")
             return IRLetBox(uid, fname, tuple(span), zero, self._fresh_uid(), receiver_ty.inner, receiver, IRVar(uid))
+        if isinstance(receiver_ty, IRRecord) and receiver_ty.nominal_name is not None:
+            spec = self.record_specs[receiver_ty.nominal_name]
+            # Project by matching the entire receiver. The selected field is used once and all others zero times.
+            binders = tuple(
+                (self._register_binder(name, span, grade, None, False, role="projection"), name, tuple(span))
+                for (name, *_), (_, grade, _) in zip(spec.fields, receiver_ty.fields, strict=True)
+            )
+            for (uid, name, _), (_, _, field_ty) in zip(binders, receiver_ty.fields, strict=True):
+                if fname == name:
+                    return IRMatchRecord(receiver_ty.rec_id, _gone(self.domain), self._fresh_uid(), field_ty,
+                                         receiver, binders, IRVar(uid))
+            raise self.protocol.error("grade", f"unknown field '{fname}' on '{spec.name}'", node)
         if (isinstance(receiver_ty, IRSigma) and receiver_ty.nominal_name is not None
                 and (spec := self.record_specs.get(receiver_ty.nominal_name)) is not None):
             if fname == spec.fields[0][0] and isinstance(receiver_ty.fst_ty, IRNat):

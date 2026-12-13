@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from pathlib import Path
 from types import MappingProxyType
@@ -123,6 +123,7 @@ class ModuleReplay:
         *,
         resolve_box: BoxResolver | None = None,
         resolve_record: RecordResolver | None = None,
+        requires_record_check: Callable[[str], bool] | None = None,
         infer_grades: bool = False,
         custom_domains: Mapping[str, CustomDomainSpec] | None = None,
         uid_counter: list[int] | None = None,
@@ -134,6 +135,7 @@ class ModuleReplay:
         _ = stack
         self.resolve_box = resolve_box
         self.resolve_record = resolve_record
+        self.requires_record_check = requires_record_check
         self.infer_grades = infer_grades
         self._uid_counter = uid_counter
         self._context: SharedReplayContext | None = shared_context
@@ -180,12 +182,16 @@ class ModuleReplay:
             for node in syntax_nodes(declaration):
                 if (node["kind"] == "generic_parameter" and node["mode"] == "grade") or node.get("grade") is not None:
                     ann_ids.add(id(node))
-            return ann_ids, None
+            has_field_grade = declaration["kind"] == "record" and any(
+                field.get("grade") is not None for field in cast("list[Node]", declaration["parameters"])
+            )
+            return ann_ids, "record" if has_field_grade else None
 
         modal = False
         annotations: list[Node] = []
         grade_generics: list[Node] = []
         box_uses: list[Node] = []
+        record_uses: list[Node] = []
         for node in syntax_nodes(declaration):
             if node["kind"] == "generic_parameter" and node["mode"] == "grade":
                 grade_generics.append(node)
@@ -199,6 +205,9 @@ class ModuleReplay:
                 if path is not None:
                     if self._is_box_name(path):
                         box_uses.append(node)
+                        modal = True
+                    elif self.requires_record_check is not None and self.requires_record_check(path):
+                        record_uses.append(node)
                         modal = True
                     elif (path in self.modal_definitions
                           or path in self.union_ctor_names
@@ -214,6 +223,10 @@ class ModuleReplay:
         if not annotations:
             if box_uses:
                 raise protocol.error("unsupported", "graded Box operations require an annotated pure definition", box_uses[0])
+            if record_uses:
+                raise protocol.error(
+                    "unsupported", "graded record operations require an annotated pure definition", record_uses[0],
+                )
             return set(), None
         if declaration["kind"] not in {"definition", "function", "theorem", "lemma"}:
             raise protocol.error("unsupported", "graded checking supports definitions, functions, theorems, and data declarations", annotations[0])
@@ -277,6 +290,8 @@ class ModuleReplay:
         if modal:
             self.modal_definitions.add(selected.name)
         caller_requirement = "callback" if callable_input else ("box" if box_interface else None)
+        if caller_requirement is None and any(id(node) in interface_nodes for node in record_uses):
+            caller_requirement = "record"
         return lowerer.annotations, caller_requirement
 
     def _check_lowerer(self, lowerer: _CoreLowerer, definition: _Definition) -> None:

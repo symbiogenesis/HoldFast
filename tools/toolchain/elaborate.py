@@ -1495,6 +1495,8 @@ class _Elaborator(
                 and not self.checked_grade_annotations):
             if requirement == "box":
                 raise self.fail("grade", f"'{name}' uses a graded Box interface and requires a checked caller")
+            if requirement == "record":
+                raise self.fail("grade", f"'{name}' uses a graded record interface and requires a checked caller")
             raise self.fail("grade", f"'{name}' accepts a graded callback and requires a checked caller")
         if name in self.indexed_local_borrows and self.in_executable_function and not self.in_inline_proof:
             self._check_indexed_local_borrow_access(name, environment, self.site)
@@ -3674,6 +3676,11 @@ def _elaborate_module(
             record = elaborator.records.get(name)
             return record_exports.get(record.type_const) if record is not None else None
 
+        def requires_record_check(name: str) -> bool:
+            binding = elaborator.globals.get(name)
+            return (binding is not None and binding.term.kind == "const"
+                    and elaborator.checked_caller_required.get(str(binding.term.value)) == "record")
+
         with phase("resolve-and-elaborate"), ExitStack() as grade_stack:
             grade_replay = graded_source.ModuleReplay(
                 _REPOSITORY_ROOT,
@@ -3682,6 +3689,7 @@ def _elaborate_module(
                 grade_stack,
                 resolve_box=resolve_box_import,
                 resolve_record=resolve_grade_record,
+                requires_record_check=requires_record_check,
                 infer_grades=infer_grades,
                 custom_domains=elaborator.custom_grade_domains,
                 shared_context=graded_context,
