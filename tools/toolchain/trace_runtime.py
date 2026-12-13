@@ -8,6 +8,7 @@ import stat
 import sys
 import sysconfig
 from collections.abc import Iterator
+from concurrent.futures import Future, wait
 from pathlib import Path
 
 from toolchain.hashing import _hash_executor, cached_file_digest, store_file_digest
@@ -126,7 +127,16 @@ def file_identity(files: dict[str, Path]) -> str:
     if len(unique_paths) == 1:
         results = [_hash_runtime_file(unique_paths[0])]
     else:
-        results = list(_hash_executor().map(_hash_runtime_file, unique_paths))
+        executor = _hash_executor()
+        reads: list[Future[tuple[str, int]]] = []
+        try:
+            for path in unique_paths:
+                reads.append(executor.submit(_hash_runtime_file, path))
+            results = [read.result() for read in reads]
+        except BaseException:
+            # Callers can remove the files as soon as we report a refusal.
+            wait([read for read in reads if not read.cancel()])
+            raise
     digests: dict[Path, str] = {}
     size = 0
     for path, (hex_digest, file_size) in zip(unique_paths, results, strict=True):
