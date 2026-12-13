@@ -1652,7 +1652,7 @@ Proof. vm_compute. reflexivity. Qed.
 
 Definition theorem_free_source : list nat := {_byte_term(erased)}.
 
-Definition retained_declarations := PacketPackageSyntax.retained packet_declarations.
+Local Abbreviation retained_declarations := (PacketPackageSyntax.retained packet_declarations).
 
 Theorem binding_theorem_erasure_coverage :
   List.length retained_declarations = 13 /\\

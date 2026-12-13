@@ -716,7 +716,7 @@ Record subprogram := functions {
   entry_ops : list operation
 }.
 
-Definition parse (rows : list source_fragment) : option subprogram :=
+Definition closure (rows : list source_fragment) :=
   (* Theorem erasure removes twelve span laws before the call closure and
      seven scenarios after it. Both layouts use the same resolver. *)
   let functions_at :=
@@ -725,8 +725,11 @@ Definition parse (rows : list source_fragment) : option subprogram :=
     | 13 => skipn 10 rows
     | _ => []
     end in
-  match firstn 2 rows, functions_at with
-  | [errors; packet], [copy; sum; entry] =>
+  (firstn 2 rows, functions_at).
+
+Definition parse (rows : list source_fragment) : option subprogram :=
+  match closure rows with
+  | ([errors; packet], [copy; sum; entry]) =>
     take types from declaration_headers_after 0%N [errors; packet] in
     if list_eq_dec header_eq types (firstn 2 packet_interface) then
       take c from read_function copy
@@ -741,7 +744,7 @@ Definition parse (rows : list source_fragment) : option subprogram :=
       take validator from validator_body_ops program offsets v in
       Some (functions copy_code sum_code validator)
     else None
-  | _, _ => None
+  | _ => None
   end.
 
 Definition resolve rows :=
@@ -787,10 +790,11 @@ Theorem file_erasure_sound source rows erased steps :
   resolve rows = Some steps ->
   P.check_blanks 0%N source erased rows = true ->
   P.covers true 0%N erased (P.retained rows) ->
-  parse (P.retained rows) = parse rows ->
+  closure (P.retained rows) = closure rows ->
   file_erasure source rows erased steps.
 Proof.
-  intros typed resolved bytes covered parsed. split; [exact typed |].
+  intros typed resolved bytes covered selected. split; [exact typed |].
+  assert (parsed : parse (P.retained rows) = parse rows) by (unfold parse; now rewrite selected).
   split; [now apply P.check_blanks_sound |]. split; [exact covered |].
   destruct typed as [_ [_ [p [original [copy [sum [entry same]]]]]]].
   exists p. rewrite parsed. repeat split; try assumption.
