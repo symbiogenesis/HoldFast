@@ -2,7 +2,7 @@
 """Independent replay of guarded universal instantiation and partition laws."""
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import elaborate, lower_bound, parser, rocq_cache, solver_ledger
+from toolchain import elaborate, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 
 _PARTITIONS = b"""module Partitions;
@@ -69,7 +69,7 @@ public Nat Narrow(Nat lo, Nat stop, Nat hi, Nat key)
 """
 
 
-def _check(source: bytes, expected: int, batch: rocq_cache.BatchChecker, *, bridge: bool = False) -> None:
+def _check(source: bytes, expected: int, batch: rocq_cache.BatchChecker) -> None:
     with parser.cached_build(TOOLS.parent) as compiled:
         try:
             tree = parser.parse_source(compiled, source, surface=True)
@@ -81,19 +81,8 @@ def _check(source: bytes, expected: int, batch: rocq_cache.BatchChecker, *, brid
     ensure(sum("_ensures_" in name for name in names) == expected, str(names))
     ensure("Axiom " not in checked.gallina, "range proofs must not require solver assumptions")
     audit = [f"Print Assumptions {module}.{name}." for name in names]
-    count = len(names)
-    if bridge:
-        units = [("WordSearchPrelude.v", lower_bound.word_prelude())]
-        units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in ("lower_bound.v", "lower_bound_words.v"))
-        rocq_cache.materialize_units(batch.work_dir, units)
-        for name, _ in units:
-            batch.register(name.removesuffix(".v"))
-        audit.append("Require Import lower_bound_words.")
-        for name in ("index_value", "value_index", "word_step", "simulation", "represented_search", "i64_cut", "usize_cut"):
-            audit.append(f"Print Assumptions LowerBoundWords.{name}.")
-            count += 1
     rocq_cache.replay_gallina(checked.module, checked.gallina, "\n".join(audit),
-                              expected_reports=count, audit_module=module, batch=batch)
+                              expected_reports=len(names), audit_module=module, batch=batch)
 
 
 def _refusals() -> None:
@@ -119,7 +108,7 @@ def cases() -> list[Case]:
     steps = signed + unsigned.replace(b"Advance", b"AdvanceUsize").replace(b"Retreat", b"RetreatUsize")
     return [
         Case("split, join, frame and point extension", lambda: _check(_PARTITIONS, 5, batch), lane="toolchain"),
-        Case("both search updates and represented cuts", lambda: _check(steps, 4, batch, bridge=True), lane="toolchain"),
+        Case("both signed and unsigned search updates", lambda: _check(steps, 4, batch), lane="toolchain"),
         Case("empty entry partitions and Nat narrowing", lambda: _check(_EMPTY, 3, batch), lane="toolchain"),
         Case("missing points, frames and order refuse", _refusals, lane="toolchain"),
         Case("zero-assumption range replay", batch.verify_all, lane="toolchain"),

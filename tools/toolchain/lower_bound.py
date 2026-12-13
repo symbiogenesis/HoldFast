@@ -11,6 +11,7 @@ from typing import Literal, cast
 
 from toolchain import elaborate_types, parser
 from toolchain.ast import SourceSites
+from toolchain.elaborate_search import _SEARCH_PRELUDE
 from toolchain.elaborate_types import _INT_SPECS
 from toolchain.hashing import sha256_bytes
 from toolchain.surface_syntax import nodes, strip_spans
@@ -37,7 +38,7 @@ def word_prelude() -> bytes:
     source = (
         f"{elaborate_types._PRELUDE}\n{elaborate_types._WORD_SPAN_PRELUDE}\n"
         f"{elaborate_types._EXTENT_PRELUDE}\n{elaborate_types._WORD_REPLAY_PRELUDE}\n"
-        f"{elaborate_types._MIDPOINT_PRELUDE}"
+        f"{elaborate_types._MIDPOINT_PRELUDE}\n{_SEARCH_PRELUDE}"
     )
     return source.encode("utf-8")
 

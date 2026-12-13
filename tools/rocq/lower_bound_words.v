@@ -190,4 +190,42 @@ Theorem usize_cut : represented 4 (W.unsigned 4).
 Proof.
   apply represented_search; intros; [apply W.le | apply W.lt]; reflexivity.
 Qed.
+
+(* The fold bounded by the initial width and the 64-comparison search have different
+   iteration bounds. Their half-open contracts determine the same cut. *)
+Module F := HoldFastSearch.
+Lemma cuts_ordered tag a key x y :
+  holdfast_int_le 4 y (holdfast_WordSpan_Length _ a) = true ->
+  F.right tag a key x -> F.left tag a key y -> holdfast_int_le 4 y x = true.
+Proof.
+  intros Y R L. destruct (holdfast_int_lt 4 x y) eqn:C.
+  - assert (Zx : holdfast_int_le 4 holdfast_usize_zero x = true).
+    { apply (proj2 (W.le 4 _ _ eq_refl)). change (value holdfast_usize_zero <= value x).
+      rewrite zero_value. apply value_range. }
+    specialize (L x (holdfast_and_intro _ _ Zx C)).
+    specialize (R x (holdfast_and_intro _ _ (holdfast_int_le_refl 4 x)
+                     (holdfast_int_lt_le_trans 4 _ _ _ C Y))).
+    exact (holdfast_int_lt_le_contra _ tag _ _ L R).
+  - exact (holdfast_int_le_of_lt_false 4 _ _ C).
+Qed.
+
+Theorem fold_agrees tag decode (Model : represented tag decode)
+    (a : holdfast_WordSpan (holdfast_int tag)) key :
+  holdfast_WordSpan_CanRead _ a = true -> F.sorted tag a ->
+  let len := holdfast_WordSpan_Length _ a in
+  let read := holdfast_WordSpan_Read _ a in
+  let r := F.result tag a key in
+  word_search tag read key 64 holdfast_usize_zero len = Some r /\
+  search binary 64 (fun i => decode (read (index i))) (value len) (decode key)
+    0 (value len) = Some (value r).
+Proof.
+  intros Read Sort len read r.
+  destruct (Model a key Read Sort) as [x [Run [Sim [B [L R]]]]].
+  destruct (F.correct tag a key Sort) as [Bound [Left Right]].
+  assert (E : x = r).
+  { apply holdfast_int_le_antisym.
+    - exact (cuts_ordered tag a key r x B Right L).
+    - exact (cuts_ordered tag a key x r Bound R Left). }
+  now rewrite <- E.
+Qed.
 End LowerBoundWords.

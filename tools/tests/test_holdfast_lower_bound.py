@@ -6,7 +6,8 @@ from dataclasses import asdict, replace
 from itertools import combinations_with_replacement
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import lower_bound, parser
+from toolchain import elaborate, lower_bound, parser, rocq_cache, solver_ledger
+from toolchain.ast import HoldFastError
 from toolchain.hashing import sha256_bytes
 
 _ROOT = TOOLS.parent
@@ -126,8 +127,97 @@ def _reject_unmodeled_edits() -> None:
                                 .replace(*lower_bound.MUTATIONS["overflow"]))
 
 
+def _ordinary() -> None:
+    source = _SOURCE.read_bytes()
+    with parser.cached_build(_ROOT) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+        try:
+            checked = elaborate.elaborate(source, parsed, require_word_proofs=True)
+        except HoldFastError as err:
+            raise AssertionError(f"{err.line}:{err.column}: {err.message}") from err
+    module = elaborate.gallina_module_name(checked.module)
+    names = solver_ledger.math_exports(checked.gallina)
+    words = solver_ledger.word_exports(checked.gallina)
+    ensure(sum("_ensures_" in name for name in names) == 6, str(names))
+    ensure(not solver_ledger.ledger(checked.gallina), "the fold must be solver-free")
+    for expression in (b"hi - lo", b"(hi - lo) / 2usize", b"lo + (hi - lo) / 2usize", b"mid + 1usize"):
+        start = source.find(expression)
+        while start >= 0:
+            ensure(any(name.startswith(f"holdfast_word_{start}_{start + len(expression)}_") for name in words),
+                   f"missing operation {expression!r} at {start} in {words}")
+            start = source.find(expression, start + 1)
+    audit = [f"{module}.{name}" for name in names + words]
+    audit.extend(f"{module}.HoldFastSearch.{name}" for name in ("back_edge", "progress", "correct"))
+    units = [("WordSearchPrelude.v", (checked.gallina + f"\nExport {module}.\n").encode())]
+    units.extend((name, (TOOLS / "rocq" / name).read_bytes()) for name in ("lower_bound.v", "lower_bound_words.v"))
+    audit.extend(f"LowerBoundWords.{name}" for name in (
+        "index_value", "value_index", "word_step", "simulation", "represented_search", "i64_cut", "usize_cut", "fold_agrees",
+    ))
+    bridge = ["From Stdlib Require Import ZArith.", "Require Import WordSearchPrelude lower_bound lower_bound_words."]
+    for element, tag, decode in (("i64", 8, "signed"), ("usize", 4, "unsigned")):
+        function, = (name for name in names if name.endswith("_LowerBound" + element.capitalize()))
+        bridge.append(rf"""
+Theorem match_{element} (a : holdfast_WordSpan (holdfast_int {tag})) key :
+  holdfast_WordSpan_CanRead _ a = true -> HoldFastSearch.sorted {tag} a ->
+  let len := holdfast_WordSpan_Length _ a in let read := holdfast_WordSpan_Read _ a in
+  LowerBoundWords.word_search {tag} read key 64 holdfast_usize_zero len = Some ({function} a key) /\
+  LowerBound.search LowerBound.binary 64
+    (fun i => HoldFastWordReplay.{decode} {tag} (read (LowerBoundWords.index i)))
+    (LowerBoundWords.value len) (HoldFastWordReplay.{decode} {tag} key) 0%Z (LowerBoundWords.value len)
+    = Some (LowerBoundWords.value ({function} a key)).
+Proof. exact (LowerBoundWords.fold_agrees _ _ LowerBoundWords.{element}_cut a key). Qed.
+
+Theorem empty_{element} (key : holdfast_int {tag}) :
+  let empty : holdfast_WordSpan (holdfast_int {tag}) :=
+    (holdfast_mk_span _ holdfast_usize_zero holdfast_usize_zero true true false holdfast_bs_empty, fun _ => key) in
+  holdfast_WordSpan_CanRead _ empty = true /\ HoldFastSearch.sorted {tag} empty /\
+  {function} empty key = holdfast_usize_zero.
+Proof.
+  intro empty. split; [reflexivity |]. split; [|reflexivity].
+  intros i j _. exact (holdfast_int_le_refl _ key).
+Qed.
+""")
+        audit.extend((f"match_{element}", f"empty_{element}"))
+    units.append(("SearchClient.v", "\n".join(bridge).encode()))
+    rocq_cache.verify_gallina_units(units, audit_imports=["WordSearchPrelude", "lower_bound_words", "SearchClient"],
+                                    theorem_refs=audit, module_name=module)
+
+
+def _ordinary_controls() -> None:
+    source = _SOURCE.read_bytes()
+    with parser.cached_build(_ROOT) as compiled:
+        for element in (b"i64", b"usize"):
+            body = source.split(b"public usize ")[1 if element == b"i64" else 2]
+            candidate = b"module Independent;\npublic usize " + body.replace(b"LowerBound", b"Partition").replace(
+                b"mid", b"center").replace(b"key", b"needle")
+            checked = elaborate.elaborate(candidate, parser.parse_source(compiled, candidate, surface=True))
+            ensure(not solver_ledger.ledger(checked.gallina), "renaming lost the fold proof")
+            for before, after, reason in (
+                (b"lo + (hi - lo) / 2usize", b"(lo + hi) / 2usize", "addition"),
+                (b"hi = center;", b"hi = center - 1usize;", "subtraction"),
+                (b"lo = center + 1usize;", b"lo = center;", "assertion"),
+                (b"hi = center;", b"hi = lo;", "assertion"),
+                (b"a[center] < needle", b"a[center] <= needle", "assertion"),
+                (b"requires a.CanRead", b"", "Span.CanRead"),
+                (b"requires (forall (usize i, usize j) when i <= j < a.Length => a[i] <= a[j])", b"", "assertion"),
+                (b"a[i] <= a[j]", b"a[j] <= a[i]", "assertion"),
+                (b"decreases hi - lo", b"decreases hi", "assertion"),
+                (b"i < lo => a[i] < needle", b"i < lo => needle < a[i]", "assertion"),
+                (b"hi <= i < a.Length => needle <= a[i]", b"hi <= i < a.Length => needle < a[i]", "assertion"),
+                (b"result <= i < a.Length => needle <= a[i]", b"result <= i < a.Length => needle < a[i]", "assertion"),
+            ):
+                invalid = candidate.replace(before, after)
+                ensure(invalid != candidate, f"mutation missed {before!r}")
+                tree = parser.parse_source(compiled, invalid, surface=True)
+                with raises(HoldFastError, msg=f"accepted {after!r}") as failure:
+                    elaborate.elaborate(invalid, tree)
+                ensure(reason in failure.exception.message, f"{after!r}: {failure.exception.message}")
+
+
 def cases() -> list[Case]:
     return [
+        Case("replay both ordinary lower bound loops", _ordinary, lane="toolchain"),
+        Case("renamed loops and changed arithmetic, partitions and steps", _ordinary_controls, lane="toolchain"),
         Case("project signed and unsigned lower bound declarations", _project_both, lane="toolchain"),
         Case("compare both projected cuts with bisect_left at signed and unsigned limits",
              _compare_cuts, lane="toolchain"),
