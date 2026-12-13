@@ -371,7 +371,7 @@ def qualify(root: Path, ccomp: Path) -> dict[str, object]:
     component = directory / "packet_component.c"
     component.write_text(generated, encoding="utf-8", newline="\n")
     compile_processes: list[dict[str, object]] = []
-    compiled = cd.compile_c([str(compiler), "-fverifiedos-typed", "-dclight"], component, directory / "compiler",
+    compiled = cd.compile_c([str(compiler), env.typed_ccomp_flag(), "-dclight"], component, directory / "compiler",
                             observations=compile_processes)
     if compiled.stream is None:
         raise ValueError(f"packet protected component compilation failed: {compiled.output}")
@@ -450,7 +450,7 @@ def _compiler_logs(report: dict[str, object]) -> Iterator[tuple[str, dict[str, o
         raise ValueError("protected-entry compiler process coverage is incomplete")
     for process, (stage, cwd, args) in zip(processes, stages, strict=True):
         log = f"compiler/packet_component.{stage}.log"
-        if (not isinstance(process, dict) or process.get("command") != [ccomp, "-fverifiedos-typed", "-dclight", *args]
+        if (not isinstance(process, dict) or process.get("command") != [ccomp, env.typed_ccomp_flag(), "-dclight", *args]
                 or process.get("cwd") != str(cwd) or process.get("log") != str(producer / log)
                 or type(process.get("returncode")) is not int or process["returncode"] != 0):
             raise ValueError(f"protected-entry {stage} compiler process subject or verdict changed")

@@ -960,7 +960,7 @@ def _packet_frontend_correspondence() -> None:
         f"unexpected FirstSlice.v SHA-256: {provenance['gallina_sha256']}",
     )
     ensure(
-        provenance["lowered_c_sha256"] == "e55caccd8be0e39cbb592300179b80a57f2e40b5eea9d466cc418408cea02036",
+        provenance["lowered_c_sha256"] == "89fc0429af354b072952b0601617e7f4c5d840ec483bdcbf5e84a821bf72465c",
         f"unexpected first_slice.c SHA-256: {provenance['lowered_c_sha256']}",
     )
     signatures = cast("list[dict[str, object]]", provenance["executable_signatures"])

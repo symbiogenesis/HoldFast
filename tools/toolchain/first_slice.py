@@ -876,7 +876,7 @@ def _derive_compilation(programs: object, files: dict[str, object], directory: P
         raise ValueError("first-slice receipt compiler process coverage is incomplete")
     ccomp, simulator, profile = (cast("dict[str, object]", files[key])["path"]
                                 for key in ("ccomp", "simulator", "profile"))
-    command = [ccomp, "-fverifiedos-typed", "-dclight"]
+    command = [ccomp, env.typed_ccomp_flag(), "-dclight"]
     seen: set[str] = set()
     entry_observations: dict[str, object] = {}
     for program in programs:
@@ -2043,7 +2043,7 @@ def _lower_c_variants(
 ) -> dict[int, str]:
     """Check the frozen ValidationError, ValidatedPacket, WritePacket8, CopyPacketToDst,
     ComputePacketChecksum and PrepareAndValidatePacket signatures, carrier laws and seven
-    scenarios before verifiedos-scalar-source-v1 C lowering.
+    scenarios before freehold-scalar-source-v1 C lowering.
     """
     if checked is None:
         checked = holdfast_elaborate.elaborate(source, parsed)
@@ -2176,7 +2176,7 @@ def _render_c_harness(source_hash: str, union_c: str, record_c: str, functions_c
 
     component = f"""/* SPDX-License-Identifier: Apache-2.0 */
 /* Lowered from examples/first_slice.hf (SHA256: {source_hash}) */
-/* Source profile: verifiedos-scalar-source-v1 */
+/* Source profile: freehold-scalar-source-v1 */
 
 {union_c}
 
@@ -2930,7 +2930,7 @@ def _qualify_attempt(
     programs: list[dict[str, object]] = []
     assembly_sha256: str | None = None
     if resolved_ccomp is not None:
-        ccomp_cmd = [str(resolved_ccomp), "-fverifiedos-typed", "-dclight"]
+        ccomp_cmd = [str(resolved_ccomp), env.typed_ccomp_flag(), "-dclight"]
 
         def run_control(case: tuple[int, str]) -> tuple[dict[str, object], str]:
             check_id, label = case

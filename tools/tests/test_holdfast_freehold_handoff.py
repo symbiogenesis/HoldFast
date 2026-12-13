@@ -36,7 +36,7 @@ from toolchain import (
     parser,
 )
 from toolchain import compiler_diff as cd
-from toolchain import verifiedos_handoff as handoff
+from toolchain import freehold_handoff as handoff
 from toolchain.hashing import file_sha256
 from toolchain.jsonutil import json_digest
 
@@ -159,7 +159,7 @@ def _manifest_generation_and_roundtrip() -> None:
         ensure(manifest.get("schema") == 1, f"unexpected schema: {manifest.get('schema')!r}")
         ensure(manifest["packet_replay"] is None, "inventory-only handoff carries a packet replay")
         ensure(
-            manifest.get("scope") == "holdfast-verifiedos-handoff-v1",
+            manifest.get("scope") == "holdfast-freehold-handoff-v1",
             f"unexpected scope: {manifest.get('scope')!r}",
         )
         git_rev = cast("str", manifest.get("git_revision", ""))
@@ -406,7 +406,7 @@ def _optional_target_tool_bindings() -> None:
             simulator_path=fake_sim,
             profile_path=fake_profile,
         )
-        tools = cast("dict[str, dict[str, str]]", manifest["verifiedos_tools"])
+        tools = cast("dict[str, dict[str, str]]", manifest["freehold_tools"])
         ensure(
             tools["ccomp"]["sha256"] == hashlib.sha256(b"fake-ccomp-binary-v1").hexdigest(),
             "ccomp sha256 mismatch",
@@ -446,6 +446,7 @@ def _optional_target_tool_bindings() -> None:
         )
 
 
+@patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")
 def _packet_receipt_bindings() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-packet-") as temporary:
         root = Path(temporary).resolve()
@@ -498,7 +499,7 @@ def _packet_receipt_bindings() -> None:
             verify.assert_called_with(ROOT, receipt)
             for report in (manifest, checked):
                 ensure(report["packet_replay"] == replay, "packet replay identity was dropped or changed")
-                ensure(report["verifiedos_tools"] == tools, "tool identities differ from the packet replay")
+                ensure(report["freehold_tools"] == tools, "tool identities differ from the packet replay")
                 ensure(report["artifact_accepted"] is False, "development replay granted artifact acceptance")
 
             for altered in ({"receipt_sha256": "0" * 64}, {"proof_replayed": True}):
@@ -522,7 +523,7 @@ def _packet_receipt_bindings() -> None:
             other_tool = {
                 "path": str(other_simulator), "sha256": hashlib.sha256(b"different").hexdigest(),
             }
-            _write_manifest(output, _resign({**manifest, "verifiedos_tools": {**tools, "simulator": other_tool}}))
+            _write_manifest(output, _resign({**manifest, "freehold_tools": {**tools, "simulator": other_tool}}))
             _expect_refusal(lambda: handoff.verify_handoff(ROOT, output), "tool identity")
 
             _write_manifest(output, manifest)
@@ -649,7 +650,7 @@ def _write_compiler_processes(root: Path, ccomp: str) -> list[dict[str, object]]
         ("preprocess", root, ["-E", "packet_component.c", "-o", str(compiler / "packet_component.i")]),
         ("compile", compiler, ["-S", "packet_component.i", "-o", "packet_component.s"]),
     ):
-        command = [ccomp, "-fverifiedos-typed", "-dclight", *args]
+        command = [ccomp, "-ftest-typed", "-dclight", *args]
         cd._observe_process(command, subprocess.CompletedProcess(command, 0, stage, "\n"),
                             compiler / f"packet_component.{stage}.log", processes, cwd)
     return processes
@@ -1201,15 +1202,15 @@ def _entry_target_tools() -> None:
         build = partial(handoff.build_handoff, root, run_live_checks=True, output_path=output)
         with patch.object(packet_entry_audit, "audit_packet_entry", side_effect=audit):
             discovered = build(profile_path=selected["profile"])
-            ensure(discovered["verifiedos_tools"] == {
+            ensure(discovered["freehold_tools"] == {
                 "ccomp": None, "simulator": identity(ambient), "profile": identity(selected["profile"]),
             }, "ambient Sail selection was lost")
             manifest = build(ccomp_path=selected["ccomp"], simulator_path=selected["simulator"],
                              profile_path=selected["profile"])
             expected = {role: identity(path) for role, path in selected.items()}
-            ensure(manifest["verifiedos_tools"] == expected, "entry audit used different target tools")
+            ensure(manifest["freehold_tools"] == expected, "entry audit used different target tools")
             verified = handoff.verify_handoff(root, output)
-            ensure(verified["verifiedos_tools"] == expected, "verified target tool selection changed")
+            ensure(verified["freehold_tools"] == expected, "verified target tool selection changed")
 
             producers = cast("dict[str, dict[str, object]]", manifest["local_producers"])
             baseline = cast("dict[str, object]", producers["Q25ap"]["live_check"])
@@ -1231,7 +1232,7 @@ def _entry_target_tools() -> None:
 
             with patch.object(handoff, "_bind_packet_replay", return_value=packet):
                 inherited = build(packet_receipt_path=receipt)
-                ensure(inherited["verifiedos_tools"] == expected, "live audit did not inherit receipt target tools")
+                ensure(inherited["freehold_tools"] == expected, "live audit did not inherit receipt target tools")
                 live_checks = cast("dict[str, dict[str, object]]", inherited["local_producers"])
                 entry = cast("dict[str, object]", live_checks["Q25ap"]["live_check"])
                 ensure(entry["target_tools"] == expected, "live audit used ambient tools instead of receipt tools")
@@ -1253,7 +1254,7 @@ def _entry_target_tools() -> None:
                 patch.object(handoff, "_bind_packet_replay", return_value=packet),
                 patch.object(handoff, "_run_producer_live_check", precomputed),
             ):
-                ensure(build(packet_receipt_path=receipt)["verifiedos_tools"] == expected,
+                ensure(build(packet_receipt_path=receipt)["freehold_tools"] == expected,
                        "receipt-backed handoff refused the matching precomputed entry audit")
                 cached["target_tools"] = {**expected, "simulator": identity(ambient)}
                 _expect_refusal(lambda: build(packet_receipt_path=receipt),
@@ -2006,6 +2007,7 @@ def _live_frontend_refusal() -> None:
     ensure(live["accepted"] is False and live["rocq_verified"] is False, str(live))
 
 
+@patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")
 def _portable_handoff_bundle() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-bundle-") as temporary:
         workspace = Path(temporary).resolve()

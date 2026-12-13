@@ -91,14 +91,14 @@ def _release_closure_qualification() -> None:
         ensure(report["accepted_locally"] is True, f"release closure not locally accepted: {report}")
         ensure(report["cold_reproducible"] is True, f"release closure not cold reproducible: {report}")
         ensure(
-            report["exact_image_admitted"] == "pending-external-verifiedos",
+            report["exact_image_admitted"] == "pending-external-freehold",
             f"exact_image_admitted boundary violated: {report}",
         )
 
         endpoints = _as_dict(report["guarantee_endpoints"], "guarantee_endpoints")
         exact_ep = _as_dict(endpoints["exact-image-admitted"], "exact-image-admitted")
         ensure(
-            exact_ep["endpoint"] == "pending-external-verifiedos" and exact_ep["admitted_locally"] is False,
+            exact_ep["endpoint"] == "pending-external-freehold" and exact_ep["admitted_locally"] is False,
             f"invalid exact-image-admitted endpoint: {exact_ep}",
         )
         source_ep = _as_dict(endpoints["source-language-and-proofs"], "source-language-and-proofs")

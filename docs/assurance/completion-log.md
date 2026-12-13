@@ -409,7 +409,7 @@ driver (`fa40e2fdfddc896db33b9b60ab54a26584e88c2e2781a16ba887192d3bb87863`) and
 host orchestration. The build compiled cleanly with `menhir --strict --infer --explain` (`menhir, version 20260209`,
 binary `290c659064d26cb1c51b743ec6a414ed4269e7f686821637656d526333c6c7a2`) and
 `ocamlc 5.4.1` (`454b023dfdebe17bd760300da10dd5b97833a11597cc5f2287444d0ed428a9fc`)
-in `verifiedos-sail-0.20.3-ocaml-5.4.1` without linking `menhirLib`, under the
+in the Sail 0.20.3 and OCaml 5.4.1 switch without linking `menhirLib`, under the
 generator-output reading recorded in
 [THIRD-PARTY.md](../../THIRD-PARTY.md#development-tools-contained-by-use).
 [Current parser sources](../../tools/toolchain/parser/) and
@@ -439,10 +439,10 @@ Accepted on 2026-11-08 under the
 [promotion and retirement contract](../tooling/parser.md#promotion-and-retirement)
 and [Rocq support prerequisite](../tooling/parser.md#rocq-support-prerequisite).
 The landing run qualified the exact generator (`menhir 20260209 --coq --strict`
-in `verifiedos-sail-0.20.3-ocaml-5.4.1`, binary `290c659064d26cb1c51b743ec6a414ed4269e7f686821637656d526333c6c7a2`) and Rocq
+in the Sail 0.20.3 and OCaml 5.4.1 switch, binary `290c659064d26cb1c51b743ec6a414ed4269e7f686821637656d526333c6c7a2`) and Rocq
 support-library pair (`MenhirLib` from `menhir.20260209` archive
 `69f0414b047d1d5b3507eb8277cd328a60d430bdff51de912b47adb2c25de4f3` in
-`verifiedos-rocq-9.3.0-ocaml-5.4.1`, `rocq`
+the Rocq 9.3.0 and OCaml 5.4.1 switch, `rocq`
 `9a2a4eacf47b44c6ec582bc2b9f9cde9de11af77164e0637103fca9865efd5ac`, `rocqchk`
 `46aae2e2a655bec07928a94df91b028bf1eeb899b2df8d8e277d942e57ff5412`), preserving
 `Version.v` (`3746feeefa899fe0d43e4db0ec53f2d7ddd72076d9fab29cdcc9ecb0250072e6`)
@@ -555,7 +555,7 @@ dictionaries, `theorem`/`lemma`/`proof`/`assert ... by`/`calc` blocks, and
 
 `python tools/run.py holdfast-parser qualify` compiles the grammar conflict-free under
 locked `menhir 20260209 --strict --infer --explain` and `ocamlc 5.4.1` in
-`verifiedos-sail-0.20.3-ocaml-5.4.1` and passes all `400` independent surface
+the Sail 0.20.3 and OCaml 5.4.1 switch and passes all `400` independent surface
 positive, span, precedence, lookahead-limit and refusal fixtures
 ([tools/toolchain/surface.py](../../tools/toolchain/surface.py)). The landing run also
 passed the whole-file surface fixture
@@ -642,7 +642,7 @@ once, the ordered-local repair and the intended sequencing refusal.
 `python tools/run.py holdfast-parser elaborate-qualify`
 ([tools/toolchain/elaboration_check.py](../../tools/toolchain/elaboration_check.py))
 replays all `172` native parser and Rocq kernel cases (`Case000`..`Case171`) in
-`verifiedos-rocq-9.3.0-ocaml-5.4.1` (`rocq 9.3.0`
+the Rocq 9.3.0 and OCaml 5.4.1 switch (`rocq 9.3.0`
 `9a2a4eacf47b44c6ec582bc2b9f9cde9de11af77164e0637103fca9865efd5ac`, `rocqchk`
 `46aae2e2a655bec07928a94df91b028bf1eeb899b2df8d8e277d942e57ff5412`), verifying
 `Closed under the global context` (`0` axioms) via `Print Assumptions` and
@@ -1096,8 +1096,8 @@ delivery stages closed:
    controls (`bounds-trap`, `perm-trap`, `tag-trap`) trap with `mcause == 28`
    (HTIF exit `284`). AST-driven lowering of `ValidationError`,
    `ValidationOutcome`, `MakePacket8`, `CopyPacketToDst`, `ComputePacketChecksum`
-   and `PrepareAndValidatePacket` to `verifiedos-scalar-source-v1` C (`SHA256: da24af2e11f1ccecd38d2e3a767cacce4349253950352f05483e8558b666fd09`)
-   compiles through contained CompCert (`-fverifiedos-typed -dclight`, Clight
+   and `PrepareAndValidatePacket` to scalar profile v1 C (`SHA256: da24af2e11f1ccecd38d2e3a767cacce4349253950352f05483e8558b666fd09`)
+   compiles through contained CompCert in typed mode (`-dclight`, Clight
    `SHA256: 0d9b465864195bf59e8441f8408f0ab06f44e07c21de0f589f2d5a480301180a`),
    passes `ccomp -interp` (`0`) and purecap `sail_riscv_sim` (`36835` records,
    digest `f2abfa9a149d18da`), and rejects all `4` perturbed C controls (`7`,
@@ -1190,7 +1190,7 @@ Accepted on 2026-11-08 under the
 [`holdfast-parser syntax-campaigns`](../../tools/toolchain/syntax_campaigns.py)
 qualifies Menhir `20260209`'s `--random-seed`, `--random-sentence-length`,
 `--random-sentence` and `--interpret --interpret-show-cst` facilities in
-`verifiedos-sail-0.20.3-ocaml-5.4.1` (`menhir` SHA-256
+the Sail 0.20.3 and OCaml 5.4.1 switch (`menhir` SHA-256
 `290c659064d26cb1c51b743ec6a414ed4269e7f686821637656d526333c6c7a2`, `ocamlc 5.4.1`
 SHA-256 `454b023dfdebe17bd760300da10dd5b97833a11597cc5f2287444d0ed428a9fc`)
 against the `file` entry of the authored grammar used at landing
@@ -1836,31 +1836,31 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
-The [handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+The [handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 bind the additional auxiliary, theorem, contract and resource proof sources.
 They refuse a dropped or substituted reconstruction theorem inventory even
 when the local report and retained evidence agree. Offline reconstruction
 also checks the 35 contract proposition equalities.
 
-The [handoff](../../tools/toolchain/verifiedos_handoff.py) independently blanks
+The [handoff](../../tools/toolchain/freehold_handoff.py) independently blanks
 the 19 theorem intervals in the committed validator, checks the resulting
 digest and ordered names, and reconstructs the erasure units and replay mode.
 It also checks the lowered C against the package digest and requires all
-three guard theorems. [Substitution controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+three guard theorems. [Substitution controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The handoff binds ten Rocq inputs for the packet composition. Its verifier
 recovers all 32 declaration names and spans from the committed source and
 checks the complete file bytes, outcome and package theorem inventories,
 and the caller-restoration replay units. Removing a declaration or caller
 proof, truncating the file or substituting a theorem inventory refuses.
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The producer and offline verifier reconstruct the three contract intervals
 from the declaration headers and bodies. Both check the bytes against the
 committed validator and require the parsing and helper-requirement theorems.
 The controls cover missing blocks, substituted bytes and altered theorem
 inventories, including a producer and receipt that agree on an incorrect span.
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 FreeHold replayed HoldFast `d52b107`. The 14 development ELFs, 34 call
 observations, normalized Sail traces and lowered compiler outputs matched
@@ -1875,7 +1875,7 @@ streams. Portable exports carry both logs. The handoff controls also exercise
 recomputed manifests with substituted packet declaration evidence and a
 missing core erasure unit.
 [Protected component verifier](../../tools/toolchain/packet_protected.py) ·
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The handoff reconstructs the complete validator body and its syntax theorem.
 The Q25bb live entry binds the committed copy-service source and laws,
@@ -1885,7 +1885,7 @@ replay mode. Offline verification reconstructs these subjects without
 claiming new kernel execution. At `12c1ffb`, 14 focused host cases passed;
 the native case was unavailable in that run. Independent FreeHold review
 of both changed evidence subjects is required before a new pin.
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The producer census requires every present primary and optional sibling module
 to have its pinned digest in the committed source closure. Creation checks the
@@ -1894,14 +1894,14 @@ a re-digested ledger containing an uncommitted producer. Staged-only and
 untracked module controls, including a module appearing during live replay,
 refuse. Thirteen focused host cases at `989b1e2` pass; the native lane was
 unavailable in that host run.
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The joined handoff reconstructs both helper bodies, both invocation statements
 and the helper syntax theorem inventory. Nine additional re-digested manifest
 controls omit or substitute those fields, rows, bytes, spans or theorem names.
 Independent consumer review of the changed proof units remains required before
 changing the FreeHold pin.
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The first-slice inventory and joined handoff name Q39-ii and Q43-ii's pending
 Host CI and cold Guest CI verdicts, despite local qualification and reuse
@@ -1914,7 +1914,7 @@ inventory; eight omission or substitution controls refuse. All 38 focused
 native first-slice and receipt cases and all 13 focused native handoff cases
 pass with no skips at `222463a`.
 [First-slice controls](../../tools/tests/test_holdfast_first_slice.py) ·
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 On 2026-12-06, FreeHold's active `6e00873` pin records the independent
 packet, Q35, copy-service, native IR and fixed packet package replays. All five
@@ -1944,7 +1944,7 @@ and a mismatched live audit result. Offline verification also reconstructs
 the five destination-write statements and their syntax theorem inventory;
 six omission or substitution controls refuse. The focused host handoff suite
 passes at `677bff0` (12 cases, one guest-only case skipped).
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 On 2026-12-05, FreeHold independently replayed HoldFast `483efb3`.
 The consumer pin identifies the packet, Q35, copy-service and fixed packet
@@ -1992,14 +1992,14 @@ even with a recomputed manifest digest. The packet source-core binding also
 refuses changed or missing executable projection digests for any of the four
 functions and changed proof-only neighbor observations. All 11 host handoff
 cases pass; the native live case has its own qualification.
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The protected-entry audit records the actual compiler, simulator and profile
 identities and rechecks their bytes after execution. The live handoff checks
 them against its selected tools and attached packet receipt. The verifier
 refuses changes to the identities or execution modes, including in a manifest
 with a recomputed digest. [Entry audit](../../tools/toolchain/packet_entry_audit.py) ·
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The handoff binds all six Rocq inputs to the packet composition proof.
 Generation and offline verification compare the tracked units with the pinned
@@ -2007,7 +2007,7 @@ checkout and the two generated units with the validator and binding digests.
 The focused controls substitute each unit independently. Attaching a
 compiler-backed receipt also compares the elaboration digest with the retained
 validator, including after portable bundle export.
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py#_frontend_coverage_binding)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py#_frontend_coverage_binding)
 
 Partial delivery on 2026-11-09 under the
 [first-slice qualification contract](../language/first-release.md#first-slice-qualification):
@@ -2083,7 +2083,7 @@ against the local tools and retained outputs and require its input digests to
 match committed files. The handoff derives CompCert, Sail and profile identities
 from the replay and reports the deployed claims as pending.
 [Pilot replay](../../tools/README.md#freehold-packet-pilot-replay) ·
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The packet replay summary now includes the retained export and solver-trust
 counts, the export statement digest, and the classifier and entry-layout
@@ -2093,7 +2093,7 @@ summary matches the bound receipt and that the live Q25ba carrier-law count
 and missing deployed claims match the checkout. Re-signed mutations that
 omit claims, change a count or digest, or add a proof verdict refuse.
 [Receipt controls](../../tools/tests/test_holdfast_first_slice_receipts.py) ·
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The handoff can also bind the protected-entry report for short, overlapping
 and truncated descriptor cases. It checks the same validator revision, source
@@ -2102,7 +2102,7 @@ digests for the component and its cases. FreeHold replays the ELF-bound traces u
 report digest. The handoff controls refuse an attachment without a compiler-backed
 packet receipt, a changed producer revision and a changed ELF.
 [Protected entry handoff](../../tools/README.md#freehold-packet-pilot-replay) ·
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py#_packet_receipt_bindings)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py#_packet_receipt_bindings)
 
 At HoldFast `db9179c`, the local compiler-backed handoff binds 693 committed
 files and a first-slice receipt with 84 checked exports and 19 abstract layout
@@ -2176,7 +2176,7 @@ frontend qualifier's own verdict. Each reports whether Rocq replay ran.
 Handoff verification refuses a replay claim in a run that skipped Rocq.
 The Q25ba inventory continues to record the three pending deployed claims.
 [Pilot replay](../../tools/README.md#freehold-packet-pilot-replay) ·
-[Live handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py#_live_checks_handoff)
+[Live handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py#_live_checks_handoff)
 
 An accepted Q25at live handoff binds three frontend example digests to the
 committed checkout. It records two inferred and explicit literal comparisons,
@@ -2186,7 +2186,7 @@ Skipping Rocq leaves the theorem list empty. Offline verification checks this
 coverage and refuses changed or omitted fields even after the manifest digest
 is recomputed. Checked correspondence from the authored validator to its
 interpreted core remains due.
-[Frontend coverage controls](../../tools/tests/test_holdfast_verifiedos_handoff.py#_frontend_coverage_binding)
+[Frontend coverage controls](../../tools/tests/test_holdfast_freehold_handoff.py#_frontend_coverage_binding)
 
 The packet development receipt and matching result record missing exact-image
 evidence for the functional result and returned-view authority. In the local
@@ -2447,7 +2447,7 @@ elaboration. The protected entry lowering checks each result return against the
 elaborated borrow origins. The handoff control changes the component and
 recomputes the report and manifest digests, then requires both entry points to
 refuse the changed component.
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The protected-entry scope records the linked guard, validator or refusal,
 and return for each retained ELF digest, with its observation, instruction
@@ -2456,7 +2456,7 @@ produced the three development outcomes. Handoff creation and verification
 reassemble the three development ELFs and recover the guard, branch, return
 and result observations from the retained Sail transcripts. The verifier
 refuses contradictory observations even when the report digest is recomputed.
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py) ·
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py) ·
 [Evidence contract](compiler-route-contract.md#evidence-for-each-deployed-claim)
 
 Q25ar remains open for external independently checked producer receipts and its
@@ -2465,7 +2465,7 @@ contextual-security and exact-artifact evidence retain their named owners. No
 whole-cell completion credit or additional hours are recorded for this partial
 development delivery.
 
-On 2026-12-01, the [handoff tool](../../tools/toolchain/verifiedos_handoff.py)
+On 2026-12-01, the [handoff tool](../../tools/toolchain/freehold_handoff.py)
 added generation and strict verification of a schema-1 FreeHold readiness handoff
 manifest binding the git revision, tracked `tools/rocq/*.v` and fixed source
 closure SHA-256 digests, all 27 HoldFast producer modules (including closed `Q25au`,
@@ -2475,8 +2475,8 @@ closure SHA-256 digests, all 27 HoldFast producer modules (including closed `Q25
 blockers (`Q35*`, `Q39`, `M7.1`, `Q25am`–`Q25aq`), and un-substituted
 `false` flags for `deployed_claims`, `production_admission`,
 `artifact_accepted`, and `full_machine_refinement_closed`. The
-[handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py) and
-[readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+[handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py) and
+[readiness CLI controls](../../tools/tests/test_holdfast_freehold_readiness_cli.py)
 check round-trip verification, live sibling execution, and refusal of tampered
 manifests or premature admission claims. External FreeHold producer receipts
 and deployed claims remain open.
@@ -2488,7 +2488,7 @@ manifest, refuse changed parser and Rocq cache digests, and identify an omitted
 lexer input even when the manifest digest matches its contents. Status controls
 also refuse an altered producer classification, a live result inserted into
 a static manifest and a claim of live packet acceptance.
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 Handoff creation and verification check each checkout file against the Git
 blob at the recorded revision. Live creation repeats the check after the
@@ -2497,13 +2497,13 @@ and SHA-256 repositories, changed bytes hidden from index checks, a manifest
 with recomputed digests, Git object replacement and a source change during a
 live check.
 [Receipt contract](compiler-route-contract.md#evidence-for-each-deployed-claim) ·
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 On 2026-12-03, the first-slice replay, HoldFast readiness tools and test
 suites began using the `QUALIFIED_Q39_CCOMP` default for
 FreeHold Q39 qualified `qual-v2-1` `ccomp`
 (`72f7895dafb721732fbc31c8cd48fd0ac9d900dadc4f704405a5bd5d133cce7a`), and
-the [handoff tool](../../tools/toolchain/verifiedos_handoff.py) expanded
+the [handoff tool](../../tools/toolchain/freehold_handoff.py) expanded
 `PRODUCER_SPECS` from 27 to all 39 landed HoldFast readiness producers (adding
 `Q25ap`, `Q25bf`, `Q25bh`, `Q25bp`, `Q25bs`, `Q25bx`, `Q25dd`, `Q25ek`,
 `Q25eq`, `Q25fe`, `Q25fg`, `Q25fp`, and `packet_source_core.py` under `Q25at`),
@@ -2518,8 +2518,8 @@ intentionally pending `Q25ba`) pass while `deployed_claims`,
 `production_admission: false`, `artifact_accepted: false`,
 `full_machine_refinement_closed: false`, and external `Q35*`/`Q39`/`M7.1`/
 `Q25am`–`Q25aq` blockers remain open.
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py) ·
-[Readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py) ·
+[Readiness CLI controls](../../tools/tests/test_holdfast_freehold_readiness_cli.py)
 
 On 2026-12-04 the local receipt check at HoldFast `f64137a` matched all
 752 committed source blobs in the handoff, all 26 packet, three Q35 and two
@@ -2723,7 +2723,7 @@ The producer verifier rejects unexpected Q25ba and Q25bb deployed-claim keys
 and additional client entries. The manifest controls recompute the outer
 digest after adding claims, changing scrub or copy sites, or removing their
 proof bindings. The matching committed handoff passes the same verifier.
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 <a id="q25ba-accept-the-synchronous-component-at-the-exact-artifact-endpoint"></a>
 
@@ -3360,7 +3360,7 @@ lock refusal, weakened-law refusal, tightened-limit boundary exclusion, and
 transitive premise injection attribution. External FreeHold `Q35*`, `Q39`,
 `M7.1`, and [Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq) remain open.
 [Copy-service trial controls](../../tools/tests/test_holdfast_copy_service_trial.py) ·
-[FreeHold readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+[FreeHold readiness CLI controls](../../tools/tests/test_holdfast_freehold_readiness_cli.py)
 
 The serialized HoldFast trial adapter checks `CanSubmit` before reading the
 caller buffer. It stages exactly the accepted length and copies exactly the
@@ -3939,7 +3939,7 @@ four function results and the three updated arguments for all inputs. Swapping
 the packet and destination in the post-state comparison makes the equality
 proof fail. The handoff binds the instrumented source, comparison units and
 kernel replay status. [Proof and refusal controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
-[Handoff checks](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff checks](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The bounded packet frontend audit retains location-independent executable
 syntax projections for the validator and three helpers. It compares the
@@ -3981,7 +3981,7 @@ reconstructs the returned-view evidence and refuses altered metadata even
 with a recomputed manifest digest. Deployed capability authority still needs
 the installed-image proof.
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
-[Handoff controls](../../tools/tests/test_holdfast_verifiedos_handoff.py) ·
+[Handoff controls](../../tools/tests/test_holdfast_freehold_handoff.py) ·
 [Deployed authority](compiler-route-contract.md#evidence-for-each-deployed-claim)
 
 The bounded authored packet model executes the projected header and payload
@@ -4181,7 +4181,7 @@ qualify `SourcePackage` SHA-256 binding, partial-word guard coverage to checked
 C11 primitives, inferred-vs-explicit client equivalence at C11 and optional
 FreeHold CompCert endpoints, proof-erasure commutativity, and 10 negative
 controls under [Frontend correspondence tests](../../tools/tests/test_holdfast_frontend_correspondence.py)
-and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
+and [Readiness CLI tests](../../tools/tests/test_holdfast_freehold_readiness_cli.py).
 Whole-frontend correspondence and target machine admission remain open.
 
 Partial delivery on 2026-12-03: bounded occurrence-targeted abstraction in
@@ -4245,7 +4245,7 @@ changed comparison literals, and a read moved ahead of framing. The live
 handoff verifier refuses re-digested manifests with changed or omitted header
 coverage. Whole-frontend and deployed correspondence remain pending.
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
-[Handoff refusal controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff refusal controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The authored core projects the packet's length byte, its checked `u8` to
 `usize` widening, and the payload limit and both extent comparisons. Rocq
@@ -4256,7 +4256,7 @@ controls, including changed extent offsets, a different widening operand and
 checksum evaluation before the length guard. Handoff verification checks the
 recorded source sites and length operands against the pinned source.
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
-[Handoff refusal controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff refusal controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 The authored framing step evaluates the two checked length comparisons and
 the disjointness of the represented spans. The generated binding relates the
@@ -4267,7 +4267,7 @@ short extents and a one-byte overlap. The source checker refuses 40 controls.
 The handoff verifier refuses a changed framing threshold or an omitted
 disjointness site even after the manifest digest is recomputed.
 [Packet source-core controls](../../tools/tests/test_holdfast_packet_source_core.py) ·
-[Handoff refusal controls](../../tools/tests/test_holdfast_verifiedos_handoff.py)
+[Handoff refusal controls](../../tools/tests/test_holdfast_freehold_handoff.py)
 
 <a id="q25dv-complete-the-wider-semantic-editor-and-client-qualification"></a>
 
@@ -4762,7 +4762,7 @@ modules lower via `sync_lowering.py` with bound `lowered_c_sha256` and
 [Q25an](../../PLAN.md#q25an), [Q25ao](../../PLAN.md#q25ao), and
 [Q25aq](../../PLAN.md#q25aq) remain open.
 [Release effect controls](../../tools/tests/test_holdfast_release_effects.py) ·
-[FreeHold readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+[FreeHold readiness CLI controls](../../tools/tests/test_holdfast_freehold_readiness_cli.py)
 
 `check-release-effects WORKSPACE LOCK` emits a package effect receipt with the
 source, lock, and Gallina digests. `--receipt` regenerates the checked package
@@ -5453,7 +5453,7 @@ connect graded CBV erasure to freestanding C11/CompCert representation,
 proving zero-byte ghost erasure, C source byte-identity across changed
 ghost/type-only witnesses, modal `Box` zero-payload erasure, and negative
 controls under [Graded lowering erasure tests](../../tools/tests/test_holdfast_graded_lowering_erasure.py)
-and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
+and [Readiness CLI tests](../../tools/tests/test_holdfast_freehold_readiness_cli.py).
 Concrete CHERI target lowering and handler/cell integration remain open.
 
 <a id="q25fb-qualify-contextual-callbacks-in-indexed-record-results"></a>
@@ -6164,7 +6164,7 @@ during elaboration, `-O0`/`-O2` C11 execution across `TwoPhaseLoweringTrial` and
 compilation (`188` assembly lines without `-fstruct-passing`). External
 [Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq) remain open.
 [Two-phase lowering controls](../../tools/tests/test_holdfast_two_phase_lowering.py) ·
-[FreeHold readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+[FreeHold readiness CLI controls](../../tools/tests/test_holdfast_freehold_readiness_cli.py)
 
 <a id="q25ce-trial-a-selected-local-borrowing-alias-extension"></a>
 
@@ -6427,7 +6427,7 @@ lower carried-loan and lending-loop patterns to freestanding C11/CompCert across
 hit, break, exhaustion, empty, and error exits while preserving writeback,
 frame, and caller restoration and enforcing negative source and C fault controls
 under [Lending loop lowering tests](../../tools/tests/test_holdfast_lending_loop_lowering.py)
-and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
+and [Readiness CLI tests](../../tools/tests/test_holdfast_freehold_readiness_cli.py).
 Concrete CHERI target admission remains open.
 
 <a id="q25eg-compare-locked-package-guarantees-and-transitive-assumptions"></a>
@@ -6563,7 +6563,7 @@ bound by `source_sha256`, `syntax_sha256`, `gallina_sha256`, `lowered_c_sha256`,
 unsupported-operation, and tampered-snapshot refusals. Target-image views and
 external [Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq) remain open.
 [Sync DWARF and inspection controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py) ·
-[FreeHold readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+[FreeHold readiness CLI controls](../../tools/tests/test_holdfast_freehold_readiness_cli.py)
 
 `inspect-lowering --snapshot` verifies and queries a retained schema-2
 publication with exact HoldFast and C source bytes. The tests disable the
@@ -7126,7 +7126,7 @@ DIEs, and optional FreeHold `ccomp` assembly metadata) verified by
 refusals. External target-image [Q25am](../../PLAN.md#q25am)–[Q25aq](../../PLAN.md#q25aq)
 remain open.
 [Sync DWARF and inspection controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py) ·
-[FreeHold readiness CLI controls](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+[FreeHold readiness CLI controls](../../tools/tests/test_holdfast_freehold_readiness_cli.py)
 
 <a id="q25cs-qualify-a-source-debugger-through-dap"></a>
 
@@ -7255,7 +7255,7 @@ traces, cold-build byte reproducibility across independent temporary directories
 explicit guarantee endpoints (`source-verified` and `c11-compcert-lowered`), and
 negative verifier controls under
 [Release closure and maintenance tests](../../tools/tests/test_holdfast_release_maintenance.py)
-and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
+and [Readiness CLI tests](../../tools/tests/test_holdfast_freehold_readiness_cli.py).
 External FreeHold exact-image admission and independent release review remain
 open.
 
@@ -7281,7 +7281,7 @@ invalidation across lock/source mutations, `compare-package-evidence`
 upgrade compatibility reporting, and lock rollback in isolated temporary
 directories under
 [Release closure and maintenance tests](../../tools/tests/test_holdfast_release_maintenance.py)
-and [Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py).
+and [Readiness CLI tests](../../tools/tests/test_holdfast_freehold_readiness_cli.py).
 Live production upgrade execution and human/agent effort telemetry remain open.
 
 <a id="q25ei-trial-hosted-application-usability-and-recovery"></a>
@@ -7316,7 +7316,7 @@ binding of `graded_cbv_span_carrier` plus clean-tree topological compilation and
 seeded negative controls, and the published 6-row theorem-level comparison
 against GrTT/Gerty, GraD, and Abel–Danielsson–Eriksson.
 [Graded core closure tests](../../tools/tests/test_holdfast_graded_core_closure.py) ·
-[Readiness CLI tests](../../tools/tests/test_holdfast_verifiedos_readiness_cli.py)
+[Readiness CLI tests](../../tools/tests/test_holdfast_freehold_readiness_cli.py)
 
 Landed: 2026-12-02. Retained estimate 200 h (120–280), actual n/a.
 
@@ -7948,7 +7948,7 @@ integer capability spills, and enforce all 5 negative controls
 (`unknown_ir_op_refused`, `capability_bound_widening_refused`,
 `integer_capability_spill_refused`, `unbounded_loop_refused`,
 `missing_error_exit_restoration_refused`). The report's
-`verifiedos_m1_10_selection` field records the decision as pending on
+M1.10 selection field records the decision as pending on
 December 3. FreeHold subsequently selected the direct backend for resident
 distribution. Target code generation (Q25dh) and bootstrap (Q25dk) still
 require qualification. The report records `interim_compiler_retired: false`
@@ -7964,14 +7964,14 @@ refusal controls. The emitted terms still need a checked interpretation,
 including the relation from abstract capability fields, slots and loans to
 live target bounds, rights, initialized bytes and tags. Q25dh consumes the
 qualified Q35p and Q35b identities for instruction selection and linkage.
-[FreeHold target review](https://github.com/symbiogenesis/FreeHold/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/comparisons/resident-backend-distribution.md#verifiedos-inputs-for-native-ir-review) ·
+[FreeHold target review](https://github.com/symbiogenesis/FreeHold/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/comparisons/resident-backend-distribution.md?plain=1#L114) ·
 [Stage 0 replay manifest](https://github.com/symbiogenesis/FreeHold/blob/1aa313415a7099770bbec35b6acf9220076fbe82/docs/implementation/retained-evidence/holdfast-native-ir-fed50ab-20261204/manifest.json)
 
 At `9e354ed`, the local audit matched both Stage 0 manifest members, the
 bound packet handoff, four HoldFast source inputs and three FreeHold target
 inputs. The Stage 0 report matches `ab68020` byte for byte. The checked
 machine interpretation and target instruction selection remain due.
-[FreeHold target review](https://github.com/symbiogenesis/FreeHold/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/comparisons/resident-backend-distribution.md#verifiedos-inputs-for-native-ir-review) ·
+[FreeHold target review](https://github.com/symbiogenesis/FreeHold/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/comparisons/resident-backend-distribution.md?plain=1#L121) ·
 [Stage 0 replay manifest](https://github.com/symbiogenesis/FreeHold/blob/1c0709acb5988cc393fb50d0af6eb6ece31fa2bf/docs/implementation/retained-evidence/holdfast-native-ir-9e354ed-20261204/manifest.json)
 
 At `4ded1d7`, both Stage 0 manifest members, the bound packet handoff and

@@ -113,7 +113,7 @@ _HEAVY_RE = re.compile(
     r"|\binspection\.inspect\b|\bmath_inspection\b|\bauthoring_preview\b|\blsp_worker\b"
     r"|\bcompare_locked_packages\b|\bassurance_presets\b|\bDiagnosticSession\b"
     r"|\bparser\.cached_build\b|\bverify_in_rocq\b|\brun_repair_scenario\b"
-    r"|\bsmt_trial\b|\brelease_closure\b|\bverifiedos_handoff\b|\bproof_harness\b"
+    r"|\bsmt_trial\b|\brelease_closure\b|\bfreehold_handoff\b|\bproof_harness\b"
     r"|\bcopy_service_trial\b|\bopaque_loan_trial\b|\bcheck_arithmetic\b"
     r"|\bccomp\b|\bcompcert\b"
 )

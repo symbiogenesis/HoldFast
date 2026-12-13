@@ -85,11 +85,14 @@ int main(void)
 
 def _host_assets_and_profiles() -> None:
     ensure(BY_NAME["holdfast-copy-trial"].guest_only([]), "the native baseline must run in WSL on Windows")
-    for option in ("--freehold-git-dir", "--verifiedos-git-dir"):
-        with patch.object(holdfast_copy_trial, "_replay", return_value={}) as replay, redirect_stdout(StringIO()):
-            status = holdfast_copy_trial.main([option, "repo.git", "--prepared-header", "config.h", "--cc", sys.executable])
-            ensure(status == 0, f"copy-service replay failed with {option}")
-            replay.assert_called_once_with(Path("repo.git").resolve(), Path("config.h").resolve(), Path(sys.executable).resolve())
+    with patch.object(holdfast_copy_trial, "_replay", return_value={}) as replay, redirect_stdout(StringIO()):
+        status = holdfast_copy_trial.main([
+            "--freehold-git-dir", "repo.git", "--prepared-header", "config.h", "--cc", sys.executable,
+        ])
+        ensure(status == 0, "copy-service replay failed")
+        replay.assert_called_once_with(
+            Path("repo.git").resolve(), Path("config.h").resolve(), Path(sys.executable).resolve(),
+        )
 
     hf_path = ROOT / copy_service_trial.COPY_SERVICE_EXAMPLE
     laws_path = ROOT / copy_service_trial.COPY_SERVICE_LAWS_V

@@ -41,8 +41,6 @@ PACKET_ENTRY_EXCLUSION_V: Final = TOOLS_DIR / "rocq" / "packet_entry_exclusion.v
 PACKET_ENTRY_BRIDGE_V: Final = TOOLS_DIR / "rocq" / "packet_entry_bridge.v"
 PACKET_SPAN_LAYOUT_V: Final = TOOLS_DIR / "rocq" / "packet_span_layout.v"
 STB_LOCAL: Final = 0
-FALLBACK_SAIL_SIMULATOR: Final = Path("/root/build/verifiedos-model/c_emulator/sail_riscv_sim")
-FALLBACK_SAIL_PROFILE: Final = Path("/root/build/verifiedos-model/config/verifiedos.json")
 
 PACKET_ENTRY_EXCLUSION_THEOREMS: Final[tuple[str, ...]] = (
     "sealed_sentry_excludes_raw_entry",
@@ -711,15 +709,19 @@ def _resolve_sail(
     simulator_path: Path | None,
     profile_path: Path | None,
 ) -> tuple[Path, Path] | None:
+    target = env.freehold_target()
+    build = Path("/root/build") / target.model_tree
+    default_simulator = build / "c_emulator/sail_riscv_sim"
+    default_profile = build / target.profile_config
     if simulator_path is not None or profile_path is not None:
         sim = simulator_path
         prof = profile_path
         if sim is None or prof is None:
             loaded = env.load(toolchain=False)
             if sim is None:
-                sim = loaded.simulator if loaded.simulator.is_file() else FALLBACK_SAIL_SIMULATOR
+                sim = loaded.simulator if loaded.simulator.is_file() else default_simulator
             if prof is None:
-                prof = loaded.profile if loaded.profile.is_file() else FALLBACK_SAIL_PROFILE
+                prof = loaded.profile if loaded.profile.is_file() else default_profile
         if not sim.is_file() or not os.access(sim, os.X_OK):
             raise ValueError(f"executable Sail simulator not found at {sim}")
         if not prof.is_file() or not os.access(prof, os.R_OK):
@@ -730,9 +732,9 @@ def _resolve_sail(
     if (loaded.simulator.is_file() and os.access(loaded.simulator, os.X_OK)
             and loaded.profile.is_file() and os.access(loaded.profile, os.R_OK)):
         return loaded.simulator.resolve(), loaded.profile.resolve()
-    if (FALLBACK_SAIL_SIMULATOR.is_file() and os.access(FALLBACK_SAIL_SIMULATOR, os.X_OK)
-            and FALLBACK_SAIL_PROFILE.is_file() and os.access(FALLBACK_SAIL_PROFILE, os.R_OK)):
-        return FALLBACK_SAIL_SIMULATOR.resolve(), FALLBACK_SAIL_PROFILE.resolve()
+    if (default_simulator.is_file() and os.access(default_simulator, os.X_OK)
+            and default_profile.is_file() and os.access(default_profile, os.R_OK)):
+        return default_simulator.resolve(), default_profile.resolve()
     return None
 
 
@@ -763,7 +765,7 @@ def _compile_raw_component(root: Path, ccomp: Path | None, workdir: Path) -> tup
     generated = first_slice.lower_protected_component(source, parsed)
     component = workdir / "packet_component.c"
     component.write_text(generated, encoding="utf-8", newline="\n")
-    compiled = cd.compile_c([str(ccomp), "-fverifiedos-typed", "-dclight"], component, workdir / "compiler")
+    compiled = cd.compile_c([str(ccomp), env.typed_ccomp_flag(), "-dclight"], component, workdir / "compiler")
     if compiled.stream is None:
         raise ValueError(f"packet protected component compilation failed: {compiled.output}")
     if f"{packet_protected.RAW}:" not in compiled.stream:
@@ -1023,7 +1025,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit protected packet entry exclusion, guards, and scalar profile.")
     parser.add_argument("--ccomp", type=Path, default=None, help="Path to FreeHold typed CompCert executable")
     parser.add_argument("--simulator", type=Path, default=None, help="Path to sail_riscv_sim executable")
-    parser.add_argument("--profile", type=Path, default=None, help="Path to verifiedos.json configuration")
+    parser.add_argument("--profile", type=Path, default=None, help="Path to the FreeHold scalar profile")
     parser.add_argument("--no-rocq", action="store_true", help="Skip Rocq/rocqchk replay")
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parents[2]
