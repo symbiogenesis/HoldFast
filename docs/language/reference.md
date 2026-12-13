@@ -438,8 +438,10 @@ bounds, subtraction, and divisor premises for subsequent clauses—for example,
 `ensures idx <= a.Length` discharges `a[i]` indexing in a following
 `ensures (forall (usize i) when i < idx => a[i] < key)` without threading
 explicit dependent proof arguments. The [checked cases](../../tools/tests/test_holdfast_sequential_contracts.py)
-cover byte spans and `usize` operations. A later clause cannot justify an
-earlier access.
+cover byte spans, read-only `Span<i64>` and `Span<usize>` indexing, and
+`usize` operations. A later clause cannot justify an earlier access.
+At the head of a `while` loop, a guard that holds only inside the body
+cannot establish an invariant's well-formedness.
 [Quantifier guards](surface-grammar.md#quantifier-guards) ·
 [Refinement rules](core-design.md#refinement-effects-and-staging)
 

@@ -495,6 +495,12 @@ yield located refusals.
   parameter automatically preserves its descriptor. General deferred
   `restores` predicates are unsupported.
   [Resource and loan semantics](../language/reference.md#loans-and-parameter-modes)
+- For `Span<i64>` and `Span<usize>`, the read-only model pairs the descriptor
+  with an index-to-element function. Length counts elements. Indexing checks
+  `CanRead` and a strict upper bound. An index below `k + 1usize` is at most
+  `k`. The guard `k < a.Length` supplies both the read bound and the premise
+  of the checked increment. This model supplies no byte layout or update rule.
+  [Ordered contract checks](../../tools/tests/test_holdfast_sequential_contracts.py)
 - Slot relocation splits the checked operation into
   `CopyRepresentation` and `TransferType<T>`. The checker uses
   region-wide bounds and vacancy facts independent of capacity. Moving an

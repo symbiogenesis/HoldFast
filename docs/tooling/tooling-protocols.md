@@ -383,6 +383,41 @@ Validate the pinned schema and import into an independent consumer; independentl
 expect Unicode locations, cross-file findings and fix edits, and corrupt locations,
 rule references and completion status to require visible rejection or degradation.
 
+### Standalone clause diagnostics
+
+Use `holdfast-parser diagnose-clauses SOURCE` for one mathematical file.
+The JSON report binds the source digest, producer and search options. A
+failed obligation carries the [clause role](#language-server-protocol),
+half-open byte span, normalized goal and hypotheses. For a failed call,
+the primary location is the callee requirement and the related location
+is the call. The ordinary elaborator supplies the first failure. The
+[lower bound controls](../../tools/toolchain/lower_bound.py) can supply
+one checked counterexample per declaration for an overflowing addition,
+a lost partition or a stalled loop.
+
+The [model search](../../tools/toolchain/clause_models.py) tries up to
+128 assignments to at most eight scalar variables by default. Set
+`--max-models` from 0 to 1,024 to adjust that search. Use `--smt` to ask
+the pinned Z3 for a candidate on supported linear scalar comparisons.
+The checker substitutes the candidate into the typed terms and requires
+every active premise and the negation of the goal before reporting
+`Refuted`. A missing witness, an exhausted budget or a solver timeout
+leaves the obligation `Unproved`. Check the reason and the residual goal.
+Neither status nor an empty report establishes a proof.
+
+Use `--format sarif` for SARIF 2.1.0. Supply `--schema FILE --reader DIRECTORY`
+to check the [pinned schema and independent reader](#qualified-pure-batch-sarif)
+before publication. The result's `properties.holdfast` contains the same
+diagnostic as JSON. Unproved or incomplete analysis sets
+`executionSuccessful` to false. SARIF uses one-based UTF-16 coordinates.
+
+Run `holdfast-lsp --clause-diagnostics` to receive these findings on the
+current unsaved buffer. The optional `--smt` switch has the same meaning.
+The server publishes zero-based UTF-16 ranges, related locations and the
+snapshot-bound diagnostic in `data`. Repairing the failing clause or
+closing the buffer clears obsolete findings.
+[Publication controls](../../tools/tests/test_holdfast_clause_diagnostics.py)
+
 ### Qualified pure batch SARIF
 
 `python tools/run.py holdfast sarif <source> ... --schema <schema.json> --output <report.sarif>`
