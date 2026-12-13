@@ -258,12 +258,16 @@ Verify those bundles with `--no-rocq`.
 [Claim inventory contract](../docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) ·
 [Release acceptance](../PLAN.md#q25bc)
 
-<a id="verifiedos-packet-pilot-replay"></a>
-
 ### FreeHold packet pilot replay
 
 Use the pinned HoldFast checkout in Linux or WSL with the [native toolchain](#native-tooling)
 and the [contained FreeHold compiler](https://github.com/symbiogenesis/FreeHold/blob/main/docs/implementation/contracts/contained-compiler-reuse.md).
+The [FreeHold target settings](https://github.com/symbiogenesis/FreeHold/blob/main/tools/holdfast-target.json)
+supply the Q39 typed compiler option and the Sail build and profile names.
+HoldFast checks the file's SHA-256 before using it. It looks for the settings
+in the FreeHold checkout containing `VOS_MODEL` or next to the HoldFast checkout.
+Set `HOLDFAST_TARGET` to the absolute path of the settings file for other layouts.
+Compiler replay and verification of compiler receipts require the same settings.
 Set `VOS_BUILD_DIR` to the matching Sail build directory and `VOS_MODEL` to
 the FreeHold model source. Run the replay from the committed HoldFast
 checkout. Use absolute guest paths and an existing directory for the report.
@@ -324,7 +328,7 @@ digests and explicit entry premises. Its `store_history` record names the
 additional premises and proofs for decoding the caller's descriptor writes.
 The same live entry records the paths
 and hashes of the compiler, simulator and model profile used by the audit in
-`target_tools`. They must agree with `verifiedos_tools` and with the attached
+`target_tools`. They must agree with `freehold_tools` and with the attached
 packet receipt. If the receipt is supplied, its three target-tool paths
 select the live audit inputs even when the ambient defaults differ.
 Conflicting explicit tool identities refuse.
@@ -613,7 +617,7 @@ python3 tools/run.py holdfast-parser support --archive menhir.tar
 ```
 
 Full validation also needs Node.js, `readelf` from `binutils`, and the
-FreeHold `sail_riscv_sim` executable with its `config/verifiedos.json` profile.
+FreeHold `sail_riscv_sim` executable with its scalar profile.
 Provision the simulator with the FreeHold model build. HoldFast resolves it
 under `VOS_BUILD_DIR` or the guest build directory for the current worktree.
 Set `VOS_BUILD_DIR` to use an existing build from another checkout. If the profile

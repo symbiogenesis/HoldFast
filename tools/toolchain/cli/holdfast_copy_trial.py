@@ -88,8 +88,8 @@ def _replay(git_dir: Path, prepared_header: Path, cc: Path) -> dict[str, object]
     if file_sha256(cc) != compiler_sha256:
         raise ValueError("C compiler changed during replay")
     return {
-        "schema": "holdfast-copy-trial-native/1",
-        "verifiedos_revision": BASELINE,
+        "schema": "holdfast-copy-trial-native/2",
+        "freehold_revision": BASELINE,
         "compiler": {"version": version, "sha256": compiler_sha256},
         "cflags": CFLAGS,
         "inputs_sha256": {name: sha256_bytes(raw) for name, raw in inputs.items()},
@@ -100,8 +100,7 @@ def _replay(git_dir: Path, prepared_header: Path, cc: Path) -> dict[str, object]
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--freehold-git-dir", "--verifiedos-git-dir", required=True, type=Path,
-                        help="local FreeHold Git directory")
+    parser.add_argument("--freehold-git-dir", required=True, type=Path, help="local FreeHold Git directory")
     parser.add_argument("--prepared-header", required=True, type=Path, help="copy_service_config.h from the frozen recipe")
     parser.add_argument("--cc", default="cc", help="native C compiler executable (default: cc)")
     args = parser.parse_args(argv)

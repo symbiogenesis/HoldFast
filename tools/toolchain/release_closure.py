@@ -54,7 +54,7 @@ type JsonObject = dict[str, object]
 
 CLOSURE_FORMAT: Final = "holdfast-release-closure-v2"
 CLOSURE_SCHEMA: Final = 2
-PENDING_ENDPOINT: Final = "pending-external-verifiedos"
+PENDING_ENDPOINT: Final = "pending-external-freehold"
 PACKAGE_WORKSPACE: Final = "examples/packages"
 PACKAGE_PRESET: Final = "contracted"
 

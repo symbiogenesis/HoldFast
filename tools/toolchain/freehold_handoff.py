@@ -48,7 +48,7 @@ from toolchain.hashing import (
 from toolchain.jsonutil import canonical_bytes, json_digest, unique_object
 
 SCHEMA_VERSION: Final = 1
-SCOPE: Final = "holdfast-verifiedos-handoff-v1"
+SCOPE: Final = "holdfast-freehold-handoff-v1"
 MAX_MANIFEST_BYTES: Final = 16 * 1024 * 1024
 
 _SHA256_RE: Final = re.compile(r"[0-9a-f]{64}")
@@ -1444,7 +1444,7 @@ def build_handoff(
         "scope": SCOPE,
         "git_revision": git_revision,
         "source_closure": source_closure,
-        "verifiedos_tools": target_tools,
+        "freehold_tools": target_tools,
         "packet_replay": None if packet_replay is None else packet_replay.manifest_entry,
         "local_producers": local_producers,
         "deployed_claims": _expected_deployed_claims(),
@@ -1542,7 +1542,7 @@ def _verify_blocking_dependencies(manifest: Mapping[str, object]) -> dict[str, s
 def _verify_target_tools(raw_tools: object, *,
                          local_files: Mapping[str, dict[str, str]] | None = None) -> ToolIdentities:
     if not isinstance(raw_tools, Mapping) or set(raw_tools) != set(_TARGET_TOOLS):
-        raise ValueError("handoff manifest verifiedos_tools structure is malformed")
+        raise ValueError("handoff manifest freehold_tools structure is malformed")
     verified: ToolIdentities = {}
     for tool_name in _TARGET_TOOLS:
         entry = raw_tools.get(tool_name)
@@ -1831,7 +1831,7 @@ def verify_handoff(root: Path, manifest_path: Path, *, ccomp_path: Path | None =
 
     local_files = (cast("dict[str, dict[str, str]]", first_slice._execution_inputs(ccomp_path)["files"])
                    if bundle is not None else None)
-    tools = _verify_target_tools(manifest.get("verifiedos_tools"), local_files=local_files)
+    tools = _verify_target_tools(manifest.get("freehold_tools"), local_files=local_files)
     producers = _verify_local_producers(resolved_root, manifest, actual_closure)
     entry_live = producers["Q25ap"]["live_check"]
     if isinstance(entry_live, Mapping):
@@ -1878,7 +1878,7 @@ def verify_handoff(root: Path, manifest_path: Path, *, ccomp_path: Path | None =
         "git_revision": actual_revision,
         "source_closure_count": len(actual_closure),
         "local_producer_count": len(producers),
-        "verifiedos_tools": tools,
+        "freehold_tools": tools,
         "packet_replay": None if packet_replay is None else packet_replay.manifest_entry,
         **({"packet_source_core": source_core} if source_core is not None else {}),
         **({"copy_service_source_laws": copy_live} if copy_live is not None else {}),

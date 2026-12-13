@@ -1,15 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Configure guest builds, opam and lane paths. Re-export shared settings from [proofenv.py](proofenv.py)."""
 
+import hashlib
+import json
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from toolchain import proofenv
-
-# Canonical model build directory name under a lane's build root.
-MODEL_TREE = "verifiedos-model"
 
 # Re-export proof and worktree environment helpers from [proofenv.py](proofenv.py).
 CROSS_OS_FILESYSTEMS = proofenv.CROSS_OS_FILESYSTEMS
@@ -21,8 +20,43 @@ lane_root = proofenv.lane_root
 filesystem = proofenv.filesystem
 _env_path = proofenv._env_path
 
-# Default model profile configuration path relative to the model directory.
-PROFILE_CONFIG = "config/verifiedos.json"
+# [Q39 compiler mode and simulator layout](https://github.com/symbiogenesis/FreeHold/blob/main/tools/holdfast-target.json)
+_TARGET_SHA256 = "d4ae8f91d7645ee1bb0747bb9dbdce94b71717084bdb9dca02ae8f1366fe6ead"
+
+
+@dataclass(frozen=True)
+class FreeHoldTarget:
+    model_tree: str = "freehold-model"
+    profile_config: str = "config/freehold.json"
+    typed_ccomp_flag: str | None = None
+
+
+def freehold_target() -> FreeHoldTarget:
+    """Use the pinned FreeHold settings for the compiler and matching Sail installation."""
+    explicit = os.environ.get("HOLDFAST_TARGET")
+    if explicit:
+        path = Path(explicit)
+    else:
+        root = Path(__file__).resolve().parents[2]
+        if root.parent.name == ".worktrees":
+            root = root.parent.parent
+        model = _env_path("VOS_MODEL", root.parent / "FreeHold" / "model")
+        path = model.parent / "tools" / "holdfast-target.json"
+        if not path.is_file():
+            return FreeHoldTarget()
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != _TARGET_SHA256:
+        raise ValueError(f"FreeHold target settings differ from the pinned configuration at {path}")
+    return FreeHoldTarget(**json.loads(data))
+
+
+def typed_ccomp_flag() -> str:
+    """Require the same Q39 typed mode for compilation and receipt verification."""
+    flag = freehold_target().typed_ccomp_flag
+    if flag is None:
+        raise ValueError("set HOLDFAST_TARGET to FreeHold's tools/holdfast-target.json for typed CompCert")
+    return flag
+
 
 @dataclass
 class Environment:
@@ -32,6 +66,7 @@ class Environment:
     model: Path
     build_root: Path
     lane: str
+    target: FreeHoldTarget = field(default_factory=freehold_target)
 
     @property
     def lane_root(self) -> Path:
@@ -41,7 +76,7 @@ class Environment:
     @property
     def build_dir(self) -> Path:
         """Canonical model build directory for this lane (or `VOS_BUILD_DIR` when set)."""
-        return _env_path("VOS_BUILD_DIR", self.lane_root / MODEL_TREE)
+        return _env_path("VOS_BUILD_DIR", self.lane_root / self.target.model_tree)
 
     @property
     def simulator(self) -> Path:
@@ -50,9 +85,9 @@ class Environment:
     @property
     def profile(self) -> Path:
         """Frozen profile configuration passed to the simulator."""
-        candidate = self.model / PROFILE_CONFIG
+        candidate = self.model / self.target.profile_config
         if not candidate.is_file():
-            built = self.build_dir / PROFILE_CONFIG
+            built = self.build_dir / self.target.profile_config
             if built.is_file():
                 return built
         return candidate

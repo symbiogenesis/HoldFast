@@ -1430,7 +1430,7 @@ def qualify_native_stage0_ir(root: Path, *, replay_rocq: bool = True) -> dict[st
         "interim_compiler_retired": False,
         "production_admission": False,
         "open_prerequisites": {
-            "verifiedos_m1_10_selection": "FreeHold M1.10 native compiler route selection remains open",
+            "freehold_m1_10_selection": "FreeHold M1.10 native compiler route selection remains open",
             "Q25dh": "target codegen, register allocation validation, and Sail simulation remain open",
             "Q25dk": "self-hosting bootstrap and seed retirement remain open",
         },

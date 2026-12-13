@@ -31,7 +31,7 @@ from toolchain import (
     sync_dwarf,
     two_phase_lowering,
 )
-from toolchain import verifiedos_handoff as handoff
+from toolchain import freehold_handoff as handoff
 from toolchain.cli import holdfast_parser as cli
 
 INDEPENDENT_CASES = True
@@ -324,7 +324,7 @@ def _help_and_dispatch_controls() -> None:
         entry_report = temp_dir / "report.json"
         fake_sim = temp_dir / "sail_sim"
         fake_prof = temp_dir / "profile.json"
-        vh_rep: dict[str, object] = {"schema": 1, "scope": "holdfast-verifiedos-handoff-v1"}
+        vh_rep: dict[str, object] = {"schema": 1, "scope": "holdfast-freehold-handoff-v1"}
         vh_ver: dict[str, object] = {"schema": 1, "status": "matched"}
         with (
             patch.object(handoff, "build_handoff", return_value=vh_rep) as mock_vh_build,
@@ -370,13 +370,12 @@ def _help_and_dispatch_controls() -> None:
             )
             ensure(json.loads(out) == vh_ver, "freehold-handoff stdout mismatch")
             mock_vh_build.reset_mock()
-            for command in ("freehold-handoff", "verifiedos-handoff"):
-                mock_vh_verify.reset_mock()
-                code, out, err = _invoke([command, "--verify", str(handoff_out)])
-                ensure(code == 0 and not err, f"{command} standalone verify failed: {err}")
-                mock_vh_build.assert_not_called()
-                mock_vh_verify.assert_called_once_with(ROOT, handoff_out)
-                ensure(json.loads(out) == vh_ver, f"{command} standalone verify stdout mismatch")
+            mock_vh_verify.reset_mock()
+            code, out, err = _invoke(["freehold-handoff", "--verify", str(handoff_out)])
+            ensure(code == 0 and not err, f"freehold-handoff standalone verify failed: {err}")
+            mock_vh_build.assert_not_called()
+            mock_vh_verify.assert_called_once_with(ROOT, handoff_out)
+            ensure(json.loads(out) == vh_ver, "freehold-handoff standalone verify stdout mismatch")
 
             export_dir = temp_dir / "handoff-bundle"
             mock_vh_verify.reset_mock()

@@ -210,7 +210,7 @@ def _qualify_end_to_end_case() -> None:
     ensure(report.get("production_admission") is False, "production_admission must remain False")
     open_prereqs = cast("dict[str, object]", report["open_prerequisites"])
     ensure(
-        {"verifiedos_m1_10_selection", "Q25dh", "Q25dk"} <= set(open_prereqs),
+        {"freehold_m1_10_selection", "Q25dh", "Q25dk"} <= set(open_prereqs),
         f"missing open_prerequisites: {open_prereqs!r}",
     )
 

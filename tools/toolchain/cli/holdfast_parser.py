@@ -1719,7 +1719,7 @@ def _run_first_slice_bindings(root: Path, args: argparse.Namespace) -> dict[str,
 
 
 def _run_freehold_handoff(root: Path, args: argparse.Namespace) -> dict[str, object]:
-    from toolchain import verifiedos_handoff as handoff
+    from toolchain import freehold_handoff as handoff
 
     if args.export_bundle is not None and args.verify is None:
         raise ValueError("--export-bundle requires --verify with the original producer manifest")
@@ -2274,7 +2274,7 @@ def main(argv: list[str] | None = None) -> int:
     c_maint_reh.set_defaults(report=_run_rehearse_maintenance)
     c_maint_reh.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_handoff = commands.add_parser(
-        "freehold-handoff", aliases=["verifiedos-handoff"],
+        "freehold-handoff",
         help="build or strictly verify a Q25ar schema-1 FreeHold readiness handoff manifest",
     )
     c_handoff.set_defaults(report=_run_freehold_handoff)

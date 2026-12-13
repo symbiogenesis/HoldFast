@@ -4,6 +4,7 @@
 import copy
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -17,8 +18,8 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import env, packet_bundle, solver_ledger
 from toolchain import first_slice as slice_harness
-from toolchain import packet_bundle, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.cli import holdfast_parser as cli
 
@@ -150,7 +151,7 @@ def _compiler_fixture(directory: Path, files: dict[str, object], trace_lines: li
     programs: list[dict[str, object]] = []
     compiler, simulator, profile = (cast("dict[str, str]", files[key])["path"]
                                    for key in ("ccomp", "simulator", "profile"))
-    command = [compiler, "-fverifiedos-typed", "-dclight"]
+    command = [compiler, "-ftest-typed", "-dclight"]
     for code, name in COMPILER_PROGRAMS:
         fresh, interpreted = directory / name, directory / f"{name}.interp"
         fresh.mkdir(exist_ok=True)
@@ -543,6 +544,7 @@ def _publication_freshness() -> None:
                            "final probe log was omitted from the retained inventory")
 
 
+@patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")
 def _binding_checks() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-slice-bindings-") as temporary, ExitStack() as stack:
         root = Path(temporary)
@@ -1250,6 +1252,7 @@ def _scalar_cold_branch_coverage() -> None:
             ensure(refusals[mutation] in str(raised.exception), f"{mutation} reached the wrong cold-branch refusal")
 
 
+@patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")
 def _compiler_coverage() -> None:
     with (tempfile.TemporaryDirectory(prefix="holdfast-slice-compiler-coverage-") as temporary,
           patch.object(slice_harness.packet_entry, "observe", return_value=ENTRY_OBSERVATION)):
@@ -1293,6 +1296,7 @@ def _compiler_coverage() -> None:
                 ensure(mutation == "none", f"{mutation} concealed missing optional compiler coverage")
 
 
+@patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")
 def _compiler_process_coverage() -> None:
     mutations = ("none", "missing-programs", "missing-program", "duplicate-program", "unknown-program",
                  "wrong-expect", "boolean-expect", "missing-process", "duplicate-process", "command", "cwd",
@@ -1377,6 +1381,7 @@ def _compiler_process_coverage() -> None:
                 ensure(mutation == "none", f"{mutation} concealed changed compiler process evidence")
 
 
+@patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")
 def _simulator_transcript_integrity() -> None:
     """Rehashed logs cannot conceal contradictory outcomes or discarded trace rows."""
     retired_mutations = {
@@ -1656,6 +1661,27 @@ def _output_bounds() -> None:
                 ensure(message in str(raised.exception), "oversized output inventory lost its bound diagnostic")
 
 
+def _freehold_target_settings() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-target-") as temporary:
+        root = Path(temporary)
+        path = root / "tools" / "holdfast-target.json"
+        path.parent.mkdir()
+        settings = b'{"model_tree":"sim","profile_config":"config/test.json","typed_ccomp_flag":"-ftest-typed"}'
+        path.write_bytes(settings)
+        with patch.dict(os.environ, {"HOLDFAST_TARGET": str(path)}):
+            with raises(ValueError, msg="unreviewed compiler settings accepted"):
+                env.typed_ccomp_flag()
+            with patch.object(env, "_TARGET_SHA256", hashlib.sha256(settings).hexdigest()):
+                ensure(env.typed_ccomp_flag() == "-ftest-typed", "lost typed compiler mode")
+                with patch.dict(os.environ, {"HOLDFAST_TARGET": "", "VOS_MODEL": str(root / "model"), "VOS_BUILD_DIR": ""}):
+                    loaded = env.load(toolchain=False)
+                    ensure(loaded.build_dir == loaded.lane_root / "sim", "wrong target build directory")
+                    ensure(loaded.profile == root / "model/config/test.json", "wrong scalar profile")
+                    path.unlink()
+                    with raises(ValueError, msg="typed mode silently selected without target settings"):
+                        env.typed_ccomp_flag()
+
+
 def _explicit_compiler_path() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         directory = Path(temporary)
@@ -1671,6 +1697,7 @@ def _explicit_compiler_path() -> None:
             ensure(slice_harness._resolve_ccomp(missing) == missing.resolve(), "explicit compiler path changed")
 
 
+@patch("toolchain.env.typed_ccomp_flag", new=lambda: "-ftest-typed")
 def _portable_packet_bundle() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-slice-bundle-") as temporary, ExitStack() as stack:
         workspace = Path(temporary)
@@ -1899,6 +1926,7 @@ def cases() -> list[Case]:
             Case("live semantic refusal requires the failing call site", _live_control_location),
             Case("retained capability execution transcripts and images", _execution_coverage),
             Case("retained scalar error-branch image, refusal and passing trace", _scalar_cold_branch_coverage),
+            Case("FreeHold target settings and changed compiler mode refusal", _freehold_target_settings),
             Case("explicit compiler replay requires the requested file", _explicit_compiler_path),
             Case("retained optional compiler availability and controls", _compiler_coverage),
             Case("retained compiler process subjects and rehashed contradictions", _compiler_process_coverage),

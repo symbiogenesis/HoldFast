@@ -657,7 +657,7 @@ HoldFast debugging additionally requires [exact-image debug information](#dwarf-
 Run `python tools/run.py holdfast-parser debug-simulator --qualify` in a lane with
 a configured simulator and profile. To select the installation used for the
 four controls explicitly, append
-`--simulator /root/build/verifiedos-model/c_emulator/sail_riscv_sim --profile /root/build/verifiedos-model/config/verifiedos.json`
+`--simulator /path/to/sail_riscv_sim --profile /path/to/scalar-profile.json`
 to either command. Use `python3` inside Linux. Qualification checks independently
 expected PCs, stacks, register values, capability observations, disconnect and
 reconnect, exhausted inspection budgets and refused commands. The passing
