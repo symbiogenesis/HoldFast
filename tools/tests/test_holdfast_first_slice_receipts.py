@@ -18,7 +18,8 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import env, packet_bundle, solver_ledger
+from tests.test_holdfast_packet_clight_dump import CLIGHT_DUMP
+from toolchain import env, packet_bundle, packet_clight_dump, solver_ledger
 from toolchain import first_slice as slice_harness
 from toolchain.ast import HoldFastError
 from toolchain.cli import holdfast_parser as cli
@@ -128,11 +129,12 @@ def _execution_fixture(outputs: Path, *, available: bool = False) -> dict[str, o
         files["ccomp"] = ccomp
         clight, assembly = outputs / "first_slice/first_slice.light.c", outputs / "first_slice/first_slice.s"
         clight.parent.mkdir(exist_ok=True)
-        clight.write_bytes(b"retained Clight\n")
+        clight.write_bytes(CLIGHT_DUMP)
         assembly.write_bytes(b".text\n.globl main\nmain:\nli a0, 0\nret\n")
         compiler.update({
             "ccomp_path": ccomp["path"], "ccomp_sha256": ccomp["sha256"],
             "clight_path": str(clight), "clight_sha256": hashlib.sha256(clight.read_bytes()).hexdigest(),
+            "clight_addition_sites": packet_clight_dump.addition_sites(CLIGHT_DUMP),
             "asm_sha256": hashlib.sha256(assembly.read_bytes()).hexdigest(), "asm_lines": 5,
             "interp_exit_code": 0, "sail_verdict": "pass", "sail_records": 3,
             "sail_trace_digest": digest, "sail_cap_roundtrip": True,
@@ -1259,6 +1261,7 @@ def _compiler_coverage() -> None:
         directory = Path(temporary) / "slice-fixture"
         directory.mkdir()
         mutations = ("none", "availability", "compiler-path", "compiler-hash", "clight-path", "clight-hash",
+                     "omitted-sites", "swapped-sites", "rehashed-addition", "oversize-dump",
                      "assembly-hash", "assembly-lines", "interp-code", "boolean-code", "sail-verdict",
                      "trace-count", "trace-digest", "roundtrip", "missing-control", "duplicate-control",
                      "wrong-control", "target-code", "interp-control-code", "missing-clight", "missing-assembly")
@@ -1276,6 +1279,16 @@ def _compiler_coverage() -> None:
             if mutation in fields:
                 field, changed = fields[mutation]
                 compiler[field] = changed
+            elif mutation == "omitted-sites":
+                del compiler["clight_addition_sites"]
+            elif mutation == "swapped-sites":
+                sites = cast("list[object]", compiler["clight_addition_sites"])
+                sites[1], sites[2] = sites[2], sites[1]
+            elif mutation in {"rehashed-addition", "oversize-dump"}:
+                dump = (CLIGHT_DUMP.replace(b"4LLU +", b"5LLU +", 1) if mutation == "rehashed-addition"
+                        else CLIGHT_DUMP.ljust(slice_harness.CLIGHT_BYTES + 1))
+                edit(directory / "first_slice/first_slice.light.c").write_bytes(dump)
+                compiler["clight_sha256"] = hashlib.sha256(dump).hexdigest()
             elif mutation in {"missing-control", "duplicate-control", "wrong-control", "target-code", "interp-control-code"}:
                 controls = cast("list[dict[str, object]]", compiler["perturbed_controls"])
                 if mutation == "missing-control":
@@ -1292,6 +1305,11 @@ def _compiler_coverage() -> None:
                 slice_harness._verify_retained_execution(report, directory, dict(slice_harness._artifacts(directory)))
             except (ValueError, TypeError, OSError) as error:
                 ensure(mutation != "none", f"complete optional compiler coverage refused: {error}")
+                if mutation == "rehashed-addition":
+                    ensure("Clight ComputePacketChecksum expected 4LLU +" in str(error),
+                           "rehashed addition did not reach the expression check")
+                elif mutation == "oversize-dump":
+                    ensure("exceeds its size bound" in str(error), "oversized Clight dump reached the reader")
             else:
                 ensure(mutation == "none", f"{mutation} concealed missing optional compiler coverage")
 
