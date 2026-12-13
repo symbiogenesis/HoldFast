@@ -45,6 +45,7 @@ _MONACO_HINTS = (
     b'<link rel="modulepreload" href="./monaco/editor.js" fetchpriority="low">\n    '
 )
 _GUIDES = {
+    "getting-started/": "Getting started",
     "effect-system/": "Effect system",
     "borrow-checking/": "Borrow checking",
     "graded-types/": "Graded types",
@@ -137,6 +138,7 @@ defines the supported release boundary. The project plan tracks implementation a
 
 ## Playground and editor tools
 
+- [Getting started with HoldFast]({markdown_url('docs/getting-started/index.md')}): Write a function, test an edge case and fix a division guard.
 - [Playground overview]({markdown_url('docs/index.md')}): Runnable example, input and output, and what each mode checks.
 - [Interactive HoldFast Playground]({SITE_URL}): Edit and run examples in a browser.
 - [Playground contract]({markdown_url('docs/tooling/playground.md')}): Local setup, editor behavior, and compiler modes.
@@ -160,6 +162,7 @@ defines the supported release boundary. The project plan tracks implementation a
 
 ## Compiler and assurance
 
+- [Packet validator walkthrough]({markdown_url('docs/tooling/packet-walkthrough.md')}): Compare the buffer and returned view for three packet inputs.
 - [Verification strategy]({markdown_url('docs/assurance/verification-strategy.md')}): Mechanization and evidence boundaries.
 
 ## Release and roadmap

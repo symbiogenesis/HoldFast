@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-4.0 -->
-<!-- seo-title: The HoldFast Effect System -->
+<!-- seo-title: How the HoldFast Effect System Checks Reads, Writes and Calls -->
 <!-- description: Learn how HoldFast checks read, write, and call bounds across functions and packages, with examples of inference, named effect sets, and confinement. -->
 
 # Effect system in HoldFast
@@ -39,8 +39,10 @@ footprint. It checks mapped reads, writes, and callback effects separately.
 The parameter mode supplies access to the place. The effect bound limits how
 the function can use that access. For example, a write bound still needs a
 writable view such as `ref` or `out`. An `ensures` clause can establish the
-value left behind. Source operation counts and compiled costs require their
-own evidence. [Borrow checking](../borrow-checking/index.md) ·
+value left behind. To limit how often a pure definition uses an argument,
+see [exact and bounded usage grades](../graded-types/index.md#natural-grades).
+Compiled costs require separate evidence.
+[Borrow checking](../borrow-checking/index.md#loan-modes) ·
 [Authority rules](../language/core-design.md#kinded-authority) ·
 [Compiled artifact evidence](../formal-verification/index.md#compiled-artifacts)
 

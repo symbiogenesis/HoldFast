@@ -37,6 +37,7 @@
 }
 
 .topic-nav .nav-item {
+    padding-inline: 0.5rem;
     font-size: 0.875rem;
 }
 

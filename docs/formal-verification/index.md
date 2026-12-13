@@ -4,7 +4,9 @@
 
 # Formal verification for software
 
-Trace a loop contract, try a weaker postcondition, and check a vector proof in Rocq.
+How can you tell whether a loop returns the right answer for every input
+it accepts? Follow the proof in HoldFast, then weaken one line of the
+contract to see how a broken implementation can pass.
 
 [Try the vector proof example](../index.html?example=dependent#playground) ·
 [Trace a loop contract](#contracts) ·
@@ -62,6 +64,10 @@ The full module also shows equality proofs and indexed types.
 [HoldFast source for `CountUpTo`](../../examples/dependent.hf)
 
 ## The specification gap
+
+The [browser tutorial](../getting-started/index.md#find-a-counterexample-and-fix-the-function)
+uses a single input to expose a bug. Here the function states a guarantee
+about every allowed input. What happens if that guarantee is too weak?
 
 The intended result for input `3` is `3`. Start the local Playground and open
 the URL it prints. Replace the editor contents with the complete `LoopContracts`

@@ -36,7 +36,11 @@ HoldFast exposes shared and exclusive access, familiar from Rust's `&T` and
 | `out` | Lend storage for initialization on every normal return. Reads require prior initialization. |
 | `move` | Transfer ownership to an `owned` parameter, consuming the caller's binding. |
 
-[Loan modes for calls and receivers](../language/reference.md#loans-and-parameter-modes)
+Does a `ref` parameter mean the function writes to it? The
+[parameter mode](../language/reference.md#loans-and-parameter-modes)
+grants permission to write. An [effect bound](../effect-system/index.md#follow-effects-through-helpers)
+can narrow that permission. In the `CopyValue` example, both parameters use
+`ref`, yet only the destination may change.
 
 <a id="disjoint-loans"></a>
 

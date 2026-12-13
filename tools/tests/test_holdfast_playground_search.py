@@ -249,7 +249,7 @@ def _published_pages() -> None:
 
     ensure(len(titles) == len(descriptions) == len(pages), "search titles and descriptions must be unique")
     links = {urljoin(_SITE, link) for link in pages[""].links}
-    for route in ("documentation/", "language/reference/", "tooling/packet-walkthrough/",
+    for route in ("getting-started/", "documentation/", "language/reference/", "tooling/packet-walkthrough/",
                   "tooling/elaboration-prototype/", "plan/"):
         ensure(_SITE + route in links, f"the Playground has no crawlable link to {route}")
     for path, (topic, example) in _TOPICS.items():
@@ -261,8 +261,12 @@ def _published_pages() -> None:
         guide_links = {urljoin(url, link) for link in page.links}
         ensure(_SITE in guide_links, f"{url}: missing link to the Playground home page")
         ensure(_SITE + example in guide_links, f"{url}: missing link to the matching Playground example")
-        for related in _TOPICS.keys() - {path}:
+        for related in (_TOPICS.keys() | {"getting-started/"}) - {path}:
             ensure(_SITE + related in guide_links, f"{url}: missing link to the {related} guide")
+    tutorial = pages["getting-started/"]
+    exercises = {urljoin(_SITE + "getting-started/", href) for href in tutorial.links}
+    ensure("tutorial" in tutorial.title.casefold() and _SITE + "?example=division#playground" in exercises,
+           "the beginner tutorial must open the division example it teaches")
 
 
 def _crawl_from_home() -> None:
@@ -394,7 +398,8 @@ def _agent_discovery() -> None:
            and any(token.type == "blockquote_open" for token in index_tokens),
            "llms.txt must have a title, summary, and sections")
     index_links = _markdown_links(index_tokens)
-    index_paths = ("index.md", "documentation/index.md", "language/reference/index.md", "plan/index.md")
+    index_paths = ("index.md", "getting-started/index.md", "documentation/index.md", "language/reference/index.md",
+                   "tooling/packet-walkthrough/index.md", "plan/index.md")
     ensure({_SITE + path for path in index_paths} <= index_links,
            "llms.txt must link directly to Markdown for the Playground, documentation, language rules, and project status")
     _check_links(index_url, index_links)
