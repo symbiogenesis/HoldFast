@@ -823,8 +823,10 @@ class _IRAnalyzer:
             return _subst_uid_ty(cod, binder_uid, rep_idx=IRIdxVar(arg.uid), rep_ty=IRTVar(arg.uid))
         return _subst_uid_ty(cod, binder_uid)
 
-    def _ty_uses_uid(self, ty: IRTy, uid: int) -> bool:
-        # Zero demand can still leave a reference under a zero-grade box.
+    @staticmethod
+    def _ty_uses_uid(ty: IRTy, uid: int) -> bool:
+        # [Zero-use irrelevance](../rocq/graded_core_meta_irrelevance.v#core_zero_type_use_irrelevance)
+        # excludes zero-grade promotions, which can hide a free index from the demand row.
         return _subst_uid_ty(ty, uid, rep_ty=IRTVar(-1), rep_idx=IRIdxVar(-1)) != ty
 
     def infer(self, term: IRTerm) -> tuple[IRTy, dict[int, GExpr], dict[int, GExpr]]:
@@ -898,7 +900,7 @@ class _IRAnalyzer:
                     self.observe_grade(term.uid, actual_r, term.r, "type")
             r_eff = actual_r if term.r is None else term.r
             z_ty = v_rhs if isinstance(term.ann, IRUniv) and isinstance(term.rhs, IRTypeVal) else u_rhs
-            out_ty = self._app_ty(term.ann, bod_ty, term.rhs, term.uid) if term.uid in self.ty_demand(bod_ty) else bod_ty
+            out_ty = self._app_ty(term.ann, bod_ty, term.rhs, term.uid) if self._ty_uses_uid(bod_ty, term.uid) else bod_ty
             return (
                 out_ty,
                 self.add_maps(u_bod, self.scale_map(term.s, u_rhs)),
@@ -1513,7 +1515,7 @@ def _to_rocq_cterm(term: IRTerm, env_uids: list[int], domain: GradeDomain | Cust
         bod_s = _to_rocq_cterm(term.body, [term.uid, *env_uids], domain, gvar_env)
         an = _IRAnalyzer(domain)
         bod_ty, _, _ = an.infer(term.body)
-        if term.uid in an.ty_demand(bod_ty):
+        if an._ty_uses_uid(bod_ty, term.uid):
             return f"(@CApp _D (@CLam _D {term.uid} {s} {r} {ann_s} {bod_s}) {rhs_s})"
         return f"(@CLet _D {term.uid} {s} {r} {ann_s} {rhs_s} {bod_s})"
     if isinstance(term, IRPair):
