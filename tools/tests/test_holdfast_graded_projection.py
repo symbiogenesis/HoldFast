@@ -112,7 +112,7 @@ definition Nat Read(Packed<2> item @ NatBound(1)) => item.Value;
         for source in (generic, record):
             path.write_text(source, encoding="utf-8")
             for status, output, error in (_source_command(path, "Read", "--domain", "NatBound"), _elaborate_command(path)):
-                ensure(status == 0 and output, error)
+                ensure(status == 0 and bool(output), error)
             _refuse(path, source.replace("q : NatBound", "q : Unknown"), "unknown grade domain 'Unknown'", "NatBound")
             path.write_text(source.replace("q : NatBound", "q : NatExact"), encoding="utf-8")
             status, output, error = _source_command(path, "Read", "--domain", "NatBound")
@@ -135,7 +135,7 @@ record Box<T, grade q : NatExact>(T Value @ q);
         for body in (value, index):
             path.write_text(header + body, encoding="utf-8")
             for status, output, error in (_source_command(path, "Read"), _elaborate_command(path)):
-                ensure(status == 0 and output, error)
+                ensure(status == 0 and bool(output), error)
             for call, reason in (
                 ("Box<Nat>(n)", "payload type and grade"),
                 ("Box<Nat, 1, 1>(n)", "payload type and grade"),
