@@ -1648,6 +1648,12 @@ def _run_check_packet_source_core(root: Path, args: argparse.Namespace) -> dict[
     )
 
 
+def _run_check_packet_clight(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import packet_clight
+
+    return packet_clight.qualify(root, args.receipt, args.ccomp)
+
+
 def _run_audit_packet_entry(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import packet_entry_audit
 
@@ -2248,6 +2254,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     c_pkt_src.set_defaults(report=_run_check_packet_source_core)
     c_pkt_src.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_clight = commands.add_parser(
+        "check-packet-clight", help="replay the three checked packet additions in the Q39 Clight semantics",
+    )
+    c_clight.set_defaults(report=_run_check_packet_clight)
+    c_clight.add_argument("receipt", type=Path, help="first-slice receipt or portable packet bundle")
+    c_clight.add_argument("--ccomp", type=Path, required=True, help="Q39 executable beside the compiler proof sources")
     c_pkt_audit = commands.add_parser(
         "audit-packet-entry",
         help="run Q25ap/Q25aq protected-entry exclusion audit across Rocq, ELF symtab, scalar profile, and Sail",
