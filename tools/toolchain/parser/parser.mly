@@ -8,90 +8,113 @@ let const_fields = function None -> [] | Some _ -> [("const", Boolean true)]
 let optional_json = Option.value ~default:Null
 let optional_field key = function None -> [] | Some value -> [(key, value.syntax)]
 let grade_fields = optional_field "grade"
-let apply_type_prefixes last prefixes value =
-  List.fold_right (fun (first, modifier, lifetime) acc ->
-    make "modified_type" first last
-      [("modifier", String modifier); ("lifetime", optional lifetime); ("type", acc.syntax)]
-      (acc :: children lifetime))
-    prefixes value
+
+let modified_type first last modifier lifetime value =
+  make "modified_type" first last
+    [("modifier", String modifier); ("lifetime", optional lifetime); ("type", value.syntax)]
+    (value :: children lifetime)
+let generic_parameter first last mode identifier annotation =
+  make "generic_parameter" first last
+    [("mode", String mode); ("name", identifier); ("type", optional annotation)]
+    (children annotation)
+let local_binding first last kind (suffix, fields, parts) =
+  make (kind ^ suffix) first last fields parts
+let conditional first last kind condition yes no =
+  make kind first last
+    [("condition", condition.syntax); ("then", yes.syntax); ("else", optional no)]
+    (condition :: yes :: children no)
+let match_node first last kind (value, motive) cases =
+  make kind first last
+    [("value", value.syntax); ("motive", optional motive); ("cases", array cases)]
+    (value :: children motive @ cases)
+
 let refuse_syntax first message = raise (Refusal ("syntax", first.Lexing.pos_cnum, message))
 let refuse_bare_local first =
   refuse_syntax first "local declaration needs a binding keyword before its type. Write 'let T x = e;' for an immutable local. The wider HoldFast surface also accepts 'var T x = e;' for a mutable local"
+
 let with_declaration_modifiers first last modifiers value =
   match value.syntax with
   | Object ((("kind", String kind) as tag) :: ("span", _) :: fields) ->
-      let constant = match List.filter ((=) "const") modifiers with
-        | [] -> false
-        | [_] -> true
-        | _ -> refuse_syntax first "repeated const declaration modifier" in
+      let constant = List.drop_while ((<>) "const") modifiers in
+      (match constant with
+       | _ :: rest when List.mem "const" rest -> refuse_syntax first "repeated const declaration modifier"
+       | _ -> ());
       if kind = "property" && List.mem "async" modifiers then
         refuse_syntax first "expression properties are total and synchronous";
-      let tag, fields, modifiers =
-        if not constant then tag, fields, modifiers else match kind with
-        | "field" ->
-          if List.assoc "value" fields = Null || List.assoc "grade" fields <> Null then
-            refuse_syntax first "a constant value requires an initializer and has no use grade";
-          if List.hd (List.rev modifiers) <> "const" then
-            refuse_syntax first "a constant value places const immediately before its type";
-          ("kind", String "constant"), List.remove_assoc "grade" fields, List.filter ((<>) "const") modifiers
-        | "function" | "definition" -> tag, fields, modifiers
+      let tag, fields, modifiers = match constant, kind with
+        | [], _ | _, ("function" | "definition") -> tag, fields, modifiers
+        | _ :: rest, "field" ->
+            if optional_json (List.assoc_opt "value" fields) = Null ||
+               List.assoc_opt "grade" fields <> Some Null then
+              refuse_syntax first "a constant value requires an initializer and has no use grade";
+            if rest <> [] then
+              refuse_syntax first "a constant value places const immediately before its type";
+            ("kind", String "constant"), List.remove_assoc "grade" fields, List.take_while ((<>) "const") modifiers
         | _ -> refuse_syntax first "const modifies a function or an initialized value" in
       { value with syntax = Object
           (tag :: ("span", offsets first last) :: (fields @ [("modifiers", strings modifiers)])) }
   | _ -> value
+
 let binary first last operator left right =
   make "binary" first last [("operator", operator); ("left", left.syntax);
                             ("right", right.syntax)] [left; right]
 let name_text = function
   | Object (("text", String text) :: _) -> text
   | _ -> ""
-let ensures_predicate first value =
-  (* Only a complete, unqualified call in ensures is the contextual form. *)
+
+(* Only a complete, unqualified call in the relevant clause is contextual. *)
+let plain_call target value =
   match value.syntax with
   | Object (("kind", String "call") :: ("span", span) :: fields) ->
       (match List.assoc_opt "callee" fields, List.assoc_opt "arguments" fields with
-       | Some (Object (("kind", String "name") :: _ :: ("name", callee) :: _)), Some (Array args)
-           when name_text callee = "unchanged" ->
-           if args = [] then refuse_syntax first "unchanged requires at least one expression";
-           let values = List.map (function
-             | Object arg when List.assoc_opt "label" arg = Some Null -> List.assoc "value" arg
-             | _ -> refuse_syntax first "unchanged does not accept labeled arguments") args in
-           { value with syntax = Object [("kind", String "unchanged"); ("span", span); ("values", Array values)] }
-       | _ -> value)
-  | _ -> value
+       | Some (Object (("kind", String "name") :: callee)), Some (Array args)
+           when name_text (optional_json (List.assoc_opt "name" callee)) = target -> Some (span, args)
+       | _ -> None)
+  | _ -> None
+let unlabeled = function
+  | Object fields when List.assoc_opt "label" fields = Some Null -> List.assoc_opt "value" fields
+  | _ -> None
+let ensures_predicate first value =
+  match plain_call "unchanged" value with
+  | None -> value
+  | Some (_, []) -> refuse_syntax first "unchanged requires at least one expression"
+  | Some (span, args) ->
+      let argument arg = match unlabeled arg with
+        | Some expr -> expr
+        | None -> refuse_syntax first "unchanged does not accept labeled arguments" in
+      { value with syntax = Object [("kind", String "unchanged"); ("span", span);
+                                    ("values", Array (List.map argument args))] }
 let contextual_witness first value =
-  match value.syntax with
-  | Object (("kind", String "call") :: ("span", span) :: fields) ->
-      (match List.assoc_opt "callee" fields with
-       | Some (Object callee)
-         when List.assoc_opt "kind" callee = Some (String "name")
-           && (match List.assoc_opt "name" callee with
-               | Some spelled -> name_text spelled = "witness"
-               | None -> false) ->
-           (match List.assoc_opt "arguments" fields with
-            | Some (Array [Object argument]) when List.assoc_opt "label" argument = Some Null ->
-                { value with syntax = Object [("kind", String "witness"); ("span", span);
-                  ("value", List.assoc "value" argument)] }
-            | _ -> refuse_syntax first "'by witness(...)' requires one unlabeled witness value")
-       | _ -> value)
-  | _ -> value
+  match plain_call "witness" value with
+  | None -> value
+  | Some (span, args) ->
+      let witness = match args with [arg] -> unlabeled arg | _ -> None in
+      (match witness with
+       | Some expr -> { value with syntax = Object [("kind", String "witness"); ("span", span); ("value", expr)] }
+       | None -> refuse_syntax first "'by witness(...)' requires one unlabeled witness value")
+
 let build_comparison first last left tail =
   match tail with
   | [(op, right)] -> binary first last op left right
   | _ ->
-      let ops = List.map (fun (op, _) -> name_text op) tail in
-      if List.mem "!=" ops then
-        refuse_syntax first "chained comparisons cannot include '!='; parenthesize or combine with '&&'";
-      let has_asc = List.exists (fun o -> o = "<" || o = "<=") ops in
-      let has_desc = List.exists (fun o -> o = ">" || o = ">=") ops in
-      if has_asc && has_desc then
-        refuse_syntax first
-          "chained comparisons must be monotonic (use '<'/'<=' with '==' or '>'/'>=' with '==')";
+      let rec check ascending descending = function
+        | [] ->
+            if ascending && descending then
+              refuse_syntax first
+                "chained comparisons must be monotonic (use '<'/'<=' with '==' or '>'/'>=' with '==')"
+        | (op, _) :: rest ->
+            match name_text op with
+            | "!=" -> refuse_syntax first "chained comparisons cannot include '!='; parenthesize or combine with '&&'"
+            | "<" | "<=" -> check true descending rest
+            | ">" | ">=" -> check ascending true rest
+            | _ -> check ascending descending rest in
+      check false false tail;
       let operands = left :: List.map snd tail in
       let operators = List.map fst tail in
       make "comparison_chain" first last
         [("operands", array operands); ("operators", Array operators)]
         operands
+
 let is_constructor_spelling text =
   let start = match String.rindex_opt text '.' with None -> 0 | Some dot -> dot + 1 in
   start < String.length text && text.[start] >= 'A' && text.[start] <= 'Z'
@@ -101,31 +124,23 @@ let is_binder_spelling text =
 let build_pattern first last target values grade =
   let spelling = name_text target in
   match values with
-  | None ->
-      if spelling = "_" then begin
-        if grade <> None then
-          refuse_syntax first "wildcard pattern '_' cannot carry a use grade '@'";
-        make "wildcard_pattern" first last [] []
-      end else if is_constructor_spelling spelling then begin
-        if grade <> None then
-          refuse_syntax first "constructor pattern cannot carry a use grade '@'";
-        make "constructor_pattern" first last [("name", target); ("arguments", Array [])] []
-      end else if is_binder_spelling spelling then
-        make "binding_pattern" first last
-          ([("name", target)] @ grade_fields grade) (children grade)
-      else
-        refuse_syntax first
-          "pattern binder must be an unqualified lowercase or '_' identifier; constructor patterns require an uppercase constructor name"
   | Some [] ->
       refuse_syntax first
         ("nullary constructor pattern '" ^ spelling ^ "()' must be written bare without '()' (write '" ^ spelling ^ "')")
-  | Some args ->
-      if not (is_constructor_spelling spelling) then
-        refuse_syntax first ("constructor pattern '" ^ spelling ^ "' requires an uppercase constructor name")
-      else if grade <> None then
-        refuse_syntax first "constructor pattern cannot carry a use grade '@'"
-      else
-        make "constructor_pattern" first last [("name", target); ("arguments", array args)] args
+  | _ when is_constructor_spelling spelling ->
+      if grade <> None then refuse_syntax first "constructor pattern cannot carry a use grade '@'";
+      let args = Option.value ~default:[] values in
+      make "constructor_pattern" first last [("name", target); ("arguments", array args)] args
+  | Some _ ->
+      refuse_syntax first ("constructor pattern '" ^ spelling ^ "' requires an uppercase constructor name")
+  | None when spelling = "_" ->
+      if grade <> None then refuse_syntax first "wildcard pattern '_' cannot carry a use grade '@'";
+      make "wildcard_pattern" first last [] []
+  | None when is_binder_spelling spelling ->
+      make "binding_pattern" first last (("name", target) :: grade_fields grade) (children grade)
+  | None ->
+      refuse_syntax first
+        "pattern binder must be an unqualified lowercase or '_' identifier; constructor patterns require an uppercase constructor name"
 let build_as_pattern first last pattern binder grade =
   let spelling = name_text binder in
   if spelling = "_" then
@@ -425,7 +440,7 @@ s_decl:
         ("definition", optional definition)] (generics @ children kind @ contracts @ children definition) }
 | UNIVERSE universe=s_identifier SEMICOLON
     { make "universe" $startpos $endpos [("name", universe)] [] }
-| DEFINITION header=s_callable_sig contracts=list(s_declaration_clause) value=s_definition_body
+| DEFINITION header=s_callable_header contracts=list(s_declaration_clause) value=s_definition_body
     { let result, definition_name, generics, parameters = header in
       make "definition" $startpos $endpos [("name", definition_name); ("result", result.syntax);
         ("generics", array generics); ("parameters", array parameters); ("contracts", array contracts);
@@ -466,12 +481,9 @@ s_decl:
         ("grade", optional grade); ("value", optional value)]
         (value_type :: children grade @ children value) }
 
-/* Functions keep an inlined header to disambiguate properties and fields; other callables share s_callable_sig. */
-%inline s_callable_header:
+s_callable_header:
   result=s_type callable_name=s_identifier generics=s_generics parameters=s_callable_parameters
     { result, callable_name, generics, parameters }
-s_callable_sig:
-  header=s_callable_header { header }
 s_callable_parameters:
   s_parameter_open parameters=comma_list(s_parameter) RPAREN { parameters }
 s_parameter_open:
@@ -505,8 +517,8 @@ s_theorem_ensures:
     { let value = ensures_predicate $startpos(value) value in
       make "contract" $startpos $endpos [("role", String "ensures"); ("value", value.syntax)] [value] }
 s_theorem_body:
-  SEMICOLON { None } | PROOF body=s_block { Some body }
-| PROOF body=s_proof_by { Some body }
+  SEMICOLON { None }
+| PROOF body=s_block | PROOF body=s_proof_by { Some body }
 s_proof_by:
   BY value=s_by_expression SEMICOLON
     { make "proof_by" $startpos $endpos [("value", value.syntax)] [value] }
@@ -517,8 +529,7 @@ s_definition_body:
       make "block" $startpos $endpos [("statements", array statements)] statements }
 s_definition_binding:
   LET binding=s_local_initializer SEMICOLON
-    { let suffix, fields, parts = binding in
-      make ("let" ^ suffix) $startpos $endpos fields parts }
+    { local_binding $startpos $endpos "let" binding }
 s_definition_return:
   RETURN value=s_expression SEMICOLON
     { make "return" $startpos $endpos [("value", value.syntax)] [value] }
@@ -578,7 +589,7 @@ s_domain_role:
   ZERO { "zero" } | ONE { "one" } | ADD { "add" } | MUL { "mul" }
 | ADMITS { "admits" } | INTERPRET { "interpret" } | LAWS { "laws" }
 s_effect_operation:
-  header=s_callable_sig resumes=option(s_resumes) contracts=list(s_declaration_clause) SEMICOLON
+  header=s_callable_header resumes=option(s_resumes) contracts=list(s_declaration_clause) SEMICOLON
     { let result, operation_name, generics, parameters = header in
       make "effect_operation" $startpos $endpos [("name", operation_name); ("result", result.syntax);
         ("generics", array generics); ("parameters", array parameters); ("resumes", optional resumes);
@@ -591,22 +602,19 @@ s_generics:
 s_generic_open:
   LT | ANGLE_GENERIC_OPEN { () }
 s_generic_parameter:
-  generic_name=s_identifier kind=option(s_kind_annotation)
-    { make "generic_parameter" $startpos $endpos [("mode", String "type"); ("name", generic_name);
-        ("type", optional kind)] (children kind) }
-| GHOST value_type=s_type generic_name=s_identifier
-    { make "generic_parameter" $startpos $endpos [("mode", String "ghost"); ("name", generic_name);
-        ("type", value_type.syntax)] [value_type] }
+  id=s_identifier kind=option(s_kind_annotation)
+    { generic_parameter $startpos $endpos "type" id kind }
+| GHOST annotation=s_type id=s_identifier
+    { generic_parameter $startpos $endpos "ghost" id (Some annotation) }
 | REGION lifetime=LIFETIME
-    { make "generic_parameter" $startpos $endpos [("mode", String "region");
-        ("name", name $startpos(lifetime) $endpos(lifetime) lifetime); ("type", Null)] [] }
-| EFFECT generic_name=s_identifier
-    { make "generic_parameter" $startpos $endpos [("mode", String "effect"); ("name", generic_name); ("type", Null)] [] }
-| CAPTURES generic_name=s_identifier
-    { make "generic_parameter" $startpos $endpos [("mode", String "captures"); ("name", generic_name); ("type", Null)] [] }
-| GRADE generic_name=s_identifier COLON value_type=s_type
-    { make "generic_parameter" $startpos $endpos [("mode", String "grade"); ("name", generic_name);
-        ("type", value_type.syntax)] [value_type] }
+    { let id = name $startpos(lifetime) $endpos(lifetime) lifetime in
+      generic_parameter $startpos $endpos "region" id None }
+| EFFECT id=s_identifier
+    { generic_parameter $startpos $endpos "effect" id None }
+| CAPTURES id=s_identifier
+    { generic_parameter $startpos $endpos "captures" id None }
+| GRADE id=s_identifier COLON annotation=s_type
+    { generic_parameter $startpos $endpos "grade" id (Some annotation) }
 s_kind_annotation:
   COLON value=s_nonfunction_type { value }
 
@@ -620,10 +628,8 @@ s_any_type_atom:
   value=s_modified_type(s_type_atom) { value }
 s_modified_type(base):
   value=base { value }
-| prefixes=nonempty_list(s_type_prefix) value=base
-    { apply_type_prefixes $endpos prefixes value }
-s_type_prefix:
-  modifier=s_type_modifier lifetime=option(s_loan_lifetime) { $startpos, modifier, lifetime }
+| modifier=s_type_modifier lifetime=option(s_loan_lifetime) value=s_modified_type(base)
+    { modified_type $startpos $endpos modifier lifetime value }
 s_type_modifier:
   value=s_type_only_modifier | value=s_loan_mode { value }
 s_type_only_modifier:
@@ -734,18 +740,16 @@ s_statement_with(simple):
 s_closed_statement_with(simple):
   value=simple { value }
 | condition=s_if_condition yes=s_closed_statement_with(simple) ELSE no=s_closed_statement_with(simple)
-    { make "if" $startpos $endpos [("condition", condition.syntax); ("then", yes.syntax); ("else", no.syntax)] [condition; yes; no] }
+    { conditional $startpos $endpos "if" condition yes (Some no) }
 s_open_statement_with(simple):
   condition=s_if_condition yes=s_statement_with(simple)
-    { make "if" $startpos $endpos [("condition", condition.syntax); ("then", yes.syntax); ("else", Null)] [condition; yes] }
+    { conditional $startpos $endpos "if" condition yes None }
 | condition=s_if_condition yes=s_closed_statement_with(simple) ELSE no=s_open_statement_with(simple)
-    { make "if" $startpos $endpos [("condition", condition.syntax); ("then", yes.syntax); ("else", no.syntax)] [condition; yes; no] }
+    { conditional $startpos $endpos "if" condition yes (Some no) }
 s_simple_statement:
   value=s_nonempty_simple_statement { value }
 | parts=s_empty_match
-    { let value, motive = parts in
-      make "match" $startpos $endpos [("value", value.syntax); ("motive", optional motive);
-        ("cases", Array [])] (value :: children motive) }
+    { match_node $startpos $endpos "match" parts [] }
 s_nonempty_simple_statement:
   value=s_block { value }
 | CONST value_type=s_type constant_name=s_identifier value=s_value_definition SEMICOLON
@@ -770,13 +774,8 @@ s_nonempty_simple_statement:
          @ grade_fields grade)
         (children annotation @ collection :: body :: contracts @ children grade) }
 | kind=s_local_kind binding=s_local_initializer SEMICOLON
-    { let suffix, fields, parts = binding in
-      make (kind ^ suffix) $startpos $endpos fields parts }
+    { local_binding $startpos $endpos kind binding }
 | kind=s_local_kind pattern=s_local_pattern tail=s_else_tail
-    { let value, otherwise = tail in
-      make (kind ^ "_else") $startpos $endpos
-        [("pattern", pattern.syntax); ("value", value.syntax); ("else", otherwise.syntax)]
-        [pattern; value; otherwise] }
 | kind=s_local_kind pattern=s_else_pin_pattern tail=s_else_tail
     { let value, otherwise = tail in
       make (kind ^ "_else") $startpos $endpos
@@ -805,9 +804,7 @@ s_nonempty_simple_statement:
     { make "effects_block" $startpos $endpos
         [("values", array values); ("body", body.syntax)] (body :: values) }
 | parts=s_match_head cases=nonempty_list(s_match_case) RBRACE
-    { let value, motive = parts in
-      make "match" $startpos $endpos [("value", value.syntax); ("motive", optional motive);
-        ("cases", array cases)] (value :: children motive @ cases) }
+    { match_node $startpos $endpos "match" parts cases }
 | NEXT target=s_next_place value=s_value_definition SEMICOLON
     { make "next" $startpos $endpos [("target", target.syntax); ("value", value.syntax)] [target; value] }
 | target=s_statement_expression operator=s_assignment value=s_expression SEMICOLON
@@ -817,11 +814,8 @@ s_nonempty_simple_statement:
 s_annotation_type:
   value=s_annotation_type_atom { value }
 | modifier=s_type_only_modifier lifetime=option(s_loan_lifetime) value=s_annotation_type
-    { make "modified_type" $startpos $endpos [("modifier", String modifier);
-        ("lifetime", optional lifetime); ("type", value.syntax)] (value :: children lifetime) }
 | modifier=s_loan_mode lifetime=ioption(s_loan_lifetime) value=s_annotation_type
-    { make "modified_type" $startpos $endpos [("modifier", String modifier);
-        ("lifetime", optional lifetime); ("type", value.syntax)] (value :: children lifetime) }
+    { modified_type $startpos $endpos modifier lifetime value }
 s_annotation_type_atom:
   value=s_named_type(s_annotation_path) | value=s_computed_type | value=s_function_type
 | value=s_parenthesized_type(ANNOTATION_OPEN) { value }
@@ -847,18 +841,16 @@ s_annotation_path:
     { name $startpos $endpos (String.concat "." (first :: rest)) }
 s_path_segment:
   DOT value=s_identifier { name_text value }
+/* Delay the choice between a let statement and a let expression until
+   their common initializer has been read. */
 %inline s_local_kind:
   LET { "let" } | VAR { "var" }
-s_using_kind:
-  LET { "let" } | VAR { "var" }
 s_using_binding:
-  kind=s_using_kind initialized=s_local_initializer
-    { let suffix, fields, parts = initialized in
-      make (kind ^ suffix) $startpos $endpos fields parts }
+  kind=s_local_kind initialized=s_local_initializer
+    { local_binding $startpos $endpos kind initialized }
 s_using_block_binding:
   LET initialized=s_local_initializer
-    { let suffix, fields, parts = initialized in
-      make ("let" ^ suffix) $startpos $endpos fields parts }
+    { local_binding $startpos $endpos "let" initialized }
 s_else_tail:
   value=s_value_definition ELSE otherwise=s_block { value, otherwise }
 /* The statement or expression supplies the surrounding keyword, terminator and span. */
@@ -964,19 +956,15 @@ s_product_pattern:
 s_expression:
   value=s_statement_expression { value }
 | condition=s_if_condition yes=s_expression ELSE no=s_expression
-    { make "if_expression" $startpos $endpos [("condition", condition.syntax);
-        ("then", yes.syntax); ("else", no.syntax)] [condition; yes; no] }
+    { conditional $startpos $endpos "if_expression" condition yes (Some no) }
 s_statement_expression:
   value=s_implication(LPAREN) { value }
 | LET initialized=s_local_initializer IN body=s_expression
-    { let suffix, fields, parts = initialized in
-      let binding = make ("let" ^ suffix) $startpos $endpos(initialized) fields parts in
+    { let binding = local_binding $startpos $endpos(initialized) "let" initialized in
       make "let_expression" $startpos $endpos
         [("binding", binding.syntax); ("body", body.syntax)] [binding; body] }
 | parts=s_empty_match
-    { let value, motive = parts in
-      make "match_expression" $startpos $endpos [("value", value.syntax); ("motive", optional motive);
-        ("cases", Array [])] (value :: children motive) }
+    { match_node $startpos $endpos "match_expression" parts [] }
 | TYPE value=s_nonfunction_type
     { make "type_expression" $startpos $endpos [("type", value.syntax)] [value] }
 | signature=s_function_type body=s_arrow_body
@@ -1097,10 +1085,7 @@ s_prefix_app:
     { make "resume" $startpos $endpos [("continuation", continuation); ("value", value.syntax)] [value] }
 s_next_place:
   value=s_value_identifier { make "name" $startpos $endpos [("name", value)] [] }
-| value=s_next_place DOT member=s_identifier
-    { make "member" $startpos $endpos [("value", value.syntax); ("name", member)] [value] }
-| value=s_next_place LBRACKET index=s_expression RBRACKET
-    { make "index" $startpos $endpos [("value", value.syntax); ("index", index.syntax)] [value; index] }
+| value=s_next_place suffix=s_projection { suffix $startpos value }
 s_field_update:
   field_name=s_path value=s_value_definition
     { make "field_update" $startpos $endpos [("name", field_name); ("value", value.syntax)] [value] }
@@ -1116,14 +1101,17 @@ s_postfix(opening):
 s_postfix_suffix:
   s_parameter_open arguments=comma_list(call_argument(s_argument_value, s_identifier)) RPAREN
     { fun first callee -> make "call" first $endpos [("callee", callee.syntax); ("arguments", array arguments)] (callee :: arguments) }
-| DOT member=s_identifier
-    { fun first value -> make "member" first $endpos [("value", value.syntax); ("name", member)] [value] }
-| LBRACKET index=s_expression RBRACKET
-    { fun first value -> make "index" first $endpos [("value", value.syntax); ("index", index.syntax)] [value; index] }
+| suffix=s_projection { suffix }
 | ANGLE_GENERIC_OPEN arguments=comma_nonempty_list(s_type_argument) GT
     { fun first value -> make "generic_application" first $endpos [("value", value.syntax); ("arguments", array arguments)] (value :: arguments) }
 | QUESTION
     { fun first value -> make "propagate" first $endpos [("value", value.syntax)] [value] }
+/* Next-state targets permit only member and index projections. */
+s_projection:
+  DOT member=s_identifier
+    { fun first value -> make "member" first $endpos [("value", value.syntax); ("name", member)] [value] }
+| LBRACKET index=s_expression RBRACKET
+    { fun first value -> make "index" first $endpos [("value", value.syntax); ("index", index.syntax)] [value; index] }
 s_argument_value:
   value=s_expression { value }
 | OUT VAR binder=s_identifier
@@ -1139,9 +1127,7 @@ s_nonparen_atom:
 | DOLLAR { make "pipe_placeholder" $startpos $endpos [] [] }
 | value=s_value_identifier { make "name" $startpos $endpos [("name", value)] [] }
 | parts=s_match_head cases=comma_nonempty_list(s_match_expression_case) RBRACE
-    { let value, motive = parts in
-      make "match_expression" $startpos $endpos [("value", value.syntax); ("motive", optional motive);
-        ("cases", array cases)] (value :: children motive @ cases) }
+    { match_node $startpos $endpos "match_expression" parts cases }
 | kind=s_handle_kind shallow=option(SHALLOW) value=s_paren_expression
   capability=option(s_as_identifier) LBRACE clauses=comma_list(s_handler_clause) RBRACE
     { make kind $startpos $endpos [("shallow", Boolean (shallow <> None));
