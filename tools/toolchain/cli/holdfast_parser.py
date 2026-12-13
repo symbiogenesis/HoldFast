@@ -2255,7 +2255,7 @@ def main(argv: list[str] | None = None) -> int:
     c_pkt_src.set_defaults(report=_run_check_packet_source_core)
     c_pkt_src.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_clight = commands.add_parser(
-        "check-packet-clight", help="replay the three checked packet additions in the Q39 Clight semantics",
+        "check-packet-clight", help="check Q39 typed sites and replay the packet sums, guards and read offset in Clight",
     )
     c_clight.set_defaults(report=_run_check_packet_clight)
     c_clight.add_argument("receipt", type=Path, help="first-slice receipt or portable packet bundle")

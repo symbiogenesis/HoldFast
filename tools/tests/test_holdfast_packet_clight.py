@@ -29,7 +29,26 @@ def _sites() -> None:
     package = {"source_sha256": "a", "syntax_sha256": "b", "elaboration_sha256": "c", "lowered_c_sha256": "d"}
     core: Record = {"source_package": package, "guarded_usize_add_sites": source}
     lowering: Record = {**package, "gallina_sha256": "c", "partial_word_guards": copy.deepcopy(source)}
-    joined, proof = packet_clight._bind_sites(core, lowering, emitted, dump)
+    types = {5: "unsigned char *", 6: "struct holdfast_span_byte *", 9: "unsigned char"}
+    registers: dict[str, Record] = {
+        f"$__vos_typed_1_{i}_result": {"value_id": 100 + i, "type": types.get(i, "unsigned long long")}
+        for i in (2, 3, 4, 5, 6, 7, 9, 10, 12, 16, 17, 20, 24, 25, 30, 31)
+    }
+    joined, proof = packet_clight._bind_sites(core, lowering, emitted, dump, registers)
+    ensure("resolve" not in proof and "{declarations}" not in proof, "proof retained a free identifier map")
+    for name, row in registers.items():
+        ident = row["value_id"]
+        ensure(f'("{name}", {ident}%positive)' in proof, "identifier missing from expression")
+        ensure(f'({ident}%positive, ("{name}", "{row["type"]}"))' in proof, "missing typed declaration")
+        absent = registers.copy()
+        del absent[name]
+        with raises(ValueError, msg=f"missing typed operand {name}"):
+            packet_clight._bind_sites(core, lowering, emitted, dump, absent)
+    for change in ({"value_id": 120}, {"value_id": True}, {"value_id": 0}, {"type": "long long"}):
+        altered_registers = copy.deepcopy(registers)
+        altered_registers["$__vos_typed_1_12_result"].update(change)
+        with raises(ValueError, msg="aliased or invalid compiler operand"):
+            packet_clight._bind_sites(core, lowering, emitted, dump, altered_registers)
     ensure([site["theorem"] for site in joined] == ["checksum_addition", "length_additions", "length_additions"],
            "wrong mapping of sites to the checked theorems")
     ensure([site["guard_theorem"] for site in joined] == ["checksum_guards", "length_guards", "length_guards"],
@@ -41,27 +60,27 @@ def _sites() -> None:
         ensure(proof.count(f'"{dump[start:end].decode()}"') == (3 if site["site_index"] == 0 else 2),
                "missing site in the kernel statements")
         with raises(ValueError, msg="altered literal at a retained site"):
-            packet_clight._bind_sites(core, lowering, emitted, dump[:start] + b"5" + dump[start+1:])
+            packet_clight._bind_sites(core, lowering, emitted, dump[:start] + b"5" + dump[start+1:], registers)
         spans = cast("dict[str, list[int]]", site["expression_spans"])
         for label, (begin, stop) in spans.items():
             ensure(proof.count(f'"{dump[begin:stop].decode()}"') == 1, f"missing {label} in guard statement")
             with raises(ValueError, msg=f"altered {label} expression"):
-                packet_clight._bind_sites(core, lowering, emitted, dump[:begin] + b"?" + dump[begin+1:])
+                packet_clight._bind_sites(core, lowering, emitted, dump[:begin] + b"?" + dump[begin+1:], registers)
     missing = copy.deepcopy(emitted)
     del cast("Record", missing[1]["expression_spans"])["limit"]
     with raises(ValueError, msg="missing payload limit"):
-        packet_clight._bind_sites(core, lowering, missing, dump)
+        packet_clight._bind_sites(core, lowering, missing, dump, registers)
     with raises(ValueError, msg="exchanged extent tests"):
-        packet_clight._bind_sites(core, lowering, [emitted[0], emitted[2], emitted[1]], dump)
+        packet_clight._bind_sites(core, lowering, [emitted[0], emitted[2], emitted[1]], dump, registers)
     with raises(ValueError, msg="missing destination"):
-        packet_clight._bind_sites(core, lowering, emitted[:-1], dump)
+        packet_clight._bind_sites(core, lowering, emitted[:-1], dump, registers)
     with raises(ValueError, msg="different Gallina subject"):
-        packet_clight._bind_sites(core, {**lowering, "gallina_sha256": "other"}, emitted, dump)
+        packet_clight._bind_sites(core, {**lowering, "gallina_sha256": "other"}, emitted, dump, registers)
     for key in ("guard_theorems", "operand_spans", "span"):
         altered = copy.deepcopy(source)
         altered[1][key] = altered[2][key]
         with raises(ValueError, msg=f"changed packet {key}"):
-            packet_clight._bind_sites(core, {**lowering, "partial_word_guards": altered}, emitted, dump)
+            packet_clight._bind_sites(core, {**lowering, "partial_word_guards": altered}, emitted, dump, registers)
 
 
 def _recompilation() -> None:
@@ -79,7 +98,7 @@ def _recompilation() -> None:
         result.preprocessed.sha256 = "cpp"
         result.stream_sha256 = "asm"
         compiler = work / "ccomp"
-        packet_clight._recompile(work, compiler, core, target, CLIGHT_DUMP)
+        ensure(packet_clight._recompile(work, compiler, core, target, CLIGHT_DUMP) == "cpp", "wrong typed replay input")
         compile_c.assert_called_once_with([str(compiler), "-typed", "-dclight"], work / "first_slice.c", path.parent)
         ensure((work / "first_slice.c").read_bytes().hex() == core["lowered_c_hex"], "wrong compiler input")
         for change in ({"asm_sha256": "other"}, {"programs": [{**program, "source_sha256": "other"}]},

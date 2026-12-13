@@ -15,6 +15,7 @@ from toolchain import (
     first_slice,
     packet_bundle,
     packet_clight_dump,
+    packet_clight_sites,
     packet_source_core,
     parser,
     proofenv,
@@ -90,36 +91,44 @@ Local Open Scope nat_scope.
 Definition ulong := Tlong Unsigned noattr.
 Definition word (n : nat) := Int64.repr (Z.of_nat n).
 
-(* The dump prints temporary names, not CompCert identifiers. The map and
-   the value produced by each typed builtin are explicit premises. *)
-Definition printed_add (expression temp : string) (resolve : string -> positive) :=
-  if String.eqb expression (String.append "4LLU + " temp) then
-    Some (Ebinop Oadd (Econst_long (word 4) ulong) (Etempvar (resolve temp) ulong) ulong)
+(* The typed source record supplies the identifiers in declaration order.
+   Check every operand against its printed register name and declaration. *)
+Definition operand := (string * positive)%type.
+Definition declarations : list (positive * (string * string)) :=
+  [{declarations}].
+Definition recorded (t : operand) (ty : string) :=
+  List.find (fun row => Pos.eqb (fst row) (snd t)) declarations =
+    Some (snd t, (fst t, ty)).
+
+Definition printed_add (expression : string) (temp : operand) :=
+  if String.eqb expression (String.append "4LLU + " (fst temp)) then
+    Some (Ebinop Oadd (Econst_long (word 4) ulong) (Etempvar (snd temp) ulong) ulong)
   else None.
 
-Definition agrees (expression temp : string) (rhs : holdfast_int 4) (n : nat) :=
+Definition agrees (expression : string) (temp : operand) (rhs : holdfast_int 4) (n : nat) :=
   holdfast_int_chk_add 4 (holdfast_nat_to_usize 4) rhs =
     holdfast_Result_Ok (holdfast_int 4) holdfast_ArithmeticError (holdfast_nat_to_usize (4 + n)) /\
   Int64.unsigned (word (4 + n)) = Z.of_nat (4 + n) /\
-  forall resolve ge e cp le m,
-    PTree.get (resolve temp) le = Some (Vlong (word n)) ->
-    exists a, printed_add expression temp resolve = Some a /\
+  recorded temp "unsigned long long" /\
+  forall ge e cp le m,
+    PTree.get (snd temp) le = Some (Vlong (word n)) ->
+    exists a, printed_add expression temp = Some a /\
       eval_expr ge e cp le m a (Vlong (word (4 + n))).
 
 Lemma eval_add expression temp rhs n :
-  expression = String.append "4LLU + " temp ->
+  expression = String.append "4LLU + " (fst temp) -> recorded temp "unsigned long long" ->
   n <= 4 -> PacketWords.fits 4 n ->
   rhs = holdfast_nat_to_usize n -> checked_offset 4 rhs ->
   agrees expression temp rhs n.
 Proof.
-  intros -> bound fits -> guard. unfold PacketWords.fits in fits.
+  intros -> declared bound fits -> guard. unfold PacketWords.fits in fits.
   assert (range : (0 <= Z.of_nat (4 + n) <= Int64.max_unsigned)%Z).
   { change (0 <= Z.of_nat (4 + n) <= 18446744073709551615)%Z. lia. }
   split.
   - unfold checked_offset in guard. rewrite guard.
     destruct n as [|[|[|[|[|n]]]]]; try reflexivity; lia.
   - split; [apply Int64.unsigned_repr; exact range |].
-    intros resolve ge e cp le m lookup.
+    split; [exact declared |]. intros ge e cp le m lookup.
     unfold printed_add. rewrite String.eqb_refl. eexists. split; [reflexivity |].
     eapply eval_Ebinop; [apply eval_Econst_long | apply eval_Etempvar; exact lookup |].
     assert (add : Int64.add (word 4) (word n) = word (4 + n)).
@@ -132,8 +141,8 @@ Definition widened n := holdfast_int_from 0 4 (PacketSourceCorrespondence.byte_l
 
 Theorem length_additions inp :
   (length_payload_limit extracted_length <? pi_raw_len inp) = false ->
-  agrees "{packet_expr}" "{packet_temp}" (widened (pi_raw_len inp)) (pi_raw_len inp) /\
-  agrees "{destination_expr}" "{destination_temp}" (widened (pi_raw_len inp)) (pi_raw_len inp).
+  agrees "{packet_expr}" {packet_temp} (widened (pi_raw_len inp)) (pi_raw_len inp) /\
+  agrees "{destination_expr}" {destination_temp} (widened (pi_raw_len inp)) (pi_raw_len inp).
 Proof.
   intro allowed.
   destruct (proj1 (binding_guard_nonoverflow inp) allowed) as [pkt dst].
@@ -142,14 +151,14 @@ Proof.
   assert (repr : widened (pi_raw_len inp) = holdfast_nat_to_usize (pi_raw_len inp)).
   { destruct (pi_raw_len inp) as [|[|[|[|[|n]]]]]; try reflexivity; lia. }
   split.
-  - apply eval_add; [reflexivity | exact allowed | exact pkt | exact repr | apply pkt_word].
-  - apply eval_add; [reflexivity | exact allowed | exact dst | exact repr | apply dst_word].
+  - apply eval_add; [reflexivity | reflexivity | exact allowed | exact pkt | exact repr | apply pkt_word].
+  - apply eval_add; [reflexivity | reflexivity | exact allowed | exact dst | exact repr | apply dst_word].
 Qed.
 
 Theorem checksum_addition inp i :
   evaluate_length extracted_length inp = true ->
   (i <? pi_raw_len inp) = true ->
-  agrees "{index_expr}" "{index_temp}" (holdfast_nat_to_usize i) i /\
+  agrees "{index_expr}" {index_temp} (holdfast_nat_to_usize i) i /\
   4 + i < pi_pkt_len inp.
 Proof.
   intros valid selected.
@@ -157,7 +166,7 @@ Proof.
   apply authored_length_guards_payload_extents in valid as [limit _].
   change (pi_raw_len inp <= 4) in limit. apply Nat.ltb_lt in selected.
   split; [| exact inside].
-  apply eval_add; [reflexivity | lia | exact fits | reflexivity |].
+  apply eval_add; [reflexivity | reflexivity | lia | exact fits | reflexivity |].
   pose proof (proj1 binding_guard_word_equations) as words.
   rewrite Forall_forall in words. apply words. apply in_seq.
   change (0 <= i < 0 + (4 - 0)). lia.
@@ -180,48 +189,55 @@ Proof.
   - apply Nat.ltb_ge. lia.
 Qed.
 
-Definition widens (text source : string) (n : nat) :=
-  text = String.append "(unsigned long long) " source /\
-  forall (resolve : string -> positive) ge e cp le m,
-    PTree.get (resolve source) le = Some (Vint (Int.repr (Z.of_nat n))) ->
-    eval_expr ge e cp le m (Ecast (Etempvar (resolve source) (Tint I8 Unsigned noattr)) ulong)
+Definition widens (text : string) (source : operand) (n : nat) :=
+  text = String.append "(unsigned long long) " (fst source) /\
+  recorded source "unsigned char" /\
+  forall ge e cp le m,
+    PTree.get (snd source) le = Some (Vint (Int.repr (Z.of_nat n))) ->
+    eval_expr ge e cp le m (Ecast (Etempvar (snd source) (Tint I8 Unsigned noattr)) ulong)
       (Vlong (word n)).
 
 Lemma eval_widen text source n :
-  text = String.append "(unsigned long long) " source -> n <= 255 -> widens text source n.
+  text = String.append "(unsigned long long) " (fst source) -> recorded source "unsigned char" ->
+  n <= 255 -> widens text source n.
 Proof.
-  intros spelling byte. split; [exact spelling |].
-  intros resolve ge e cp le m raw. eapply eval_Ecast; [apply eval_Etempvar; exact raw |].
+  intros spelling declared byte. split; [exact spelling |]. split; [exact declared |].
+  intros ge e cp le m raw. eapply eval_Ecast; [apply eval_Etempvar; exact raw |].
   change (Some (Vlong (Int64.repr (Int.unsigned (Int.repr (Z.of_nat n))))) = Some (Vlong (word n))).
   rewrite Int.unsigned_repr; [reflexivity |]. change (0 <= Z.of_nat n <= 4294967295)%Z. lia.
 Qed.
 
 (* A missing right temporary denotes the literal 4LLU. *)
-Definition spelling (left : string) (right : option string) (less : bool) :=
-  String.append left (String.append (if less then " < " else " > ")
-    (match right with Some name => name | None => "4LLU" end)).
+Definition spelling (left : operand) (right : option operand) (less : bool) :=
+  String.append (fst left) (String.append (if less then " < " else " > ")
+    (match right with Some t => fst t | None => "4LLU" end)).
 
-Definition compares (text left : string) (right : option string) (less : bool)
+Definition comparison_operands left right :=
+  recorded left "unsigned long long" /\
+  match right with Some t => recorded t "unsigned long long" | None => True end.
+
+Definition compares (text : string) (left : operand) (right : option operand) (less : bool)
     (x y : nat) (result : bool) :=
   text = spelling left right less /\
-  forall (resolve : string -> positive) ge e cp le m,
-    PTree.get (resolve left) le = Some (Vlong (word x)) ->
+  comparison_operands left right /\
+  forall ge e cp le m,
+    PTree.get (snd left) le = Some (Vlong (word x)) ->
     (match right with
-     | Some name => PTree.get (resolve name) le = Some (Vlong (word y))
+     | Some t => PTree.get (snd t) le = Some (Vlong (word y))
      | None => True end) ->
     eval_expr ge e cp le m
-      (Ebinop (if less then Olt else Ogt) (Etempvar (resolve left) ulong)
-        (match right with Some name => Etempvar (resolve name) ulong
+      (Ebinop (if less then Olt else Ogt) (Etempvar (snd left) ulong)
+        (match right with Some t => Etempvar (snd t) ulong
                         | None => Econst_long (word 4) ulong end) type_int32s)
       (Val.of_bool result).
 
 Lemma eval_comparison text left right less x y :
-  text = spelling left right less -> (right = None -> y = 4) ->
+  text = spelling left right less -> comparison_operands left right -> (right = None -> y = 4) ->
   represented x -> represented y ->
   compares text left right less x y (if less then x <? y else y <? x).
 Proof.
-  intros printed literal rx ry. split; [exact printed |].
-  intros resolve ge e cp le m lhs rhs.
+  intros printed declared literal rx ry. split; [exact printed |]. split; [exact declared |].
+  intros ge e cp le m lhs rhs.
   eapply eval_Ebinop with (v1 := Vlong (word x)) (v2 := Vlong (word y)).
   - now apply eval_Etempvar.
   - destruct right; [now apply eval_Etempvar |]. rewrite (literal eq_refl). apply eval_Econst_long.
@@ -233,48 +249,51 @@ Theorem length_guards inp :
   pi_raw_len inp <= 255 -> represented (pi_pkt_len inp) -> represented (pi_dst_len inp) ->
   let n := pi_raw_len inp in
   exists over short truncated,
-    widens "{widen_expr}" "{widen_1}" n /\
-    compares "{limit_expr}" "{limit_1}" None false n 4 over /\
+    widens "{widen_expr}" {widen_1} n /\
+    compares "{limit_expr}" {limit_1} None false n 4 over /\
     (over = false ->
-      agrees "{packet_expr}" "{packet_temp}" (widened n) n /\
-      compares "{packet_test_expr}" "{packet_test_1}" (Some "{packet_test_2}") false
+      agrees "{packet_expr}" {packet_temp} (widened n) n /\
+      compares "{packet_test_expr}" {packet_test_1} (Some {packet_test_2}) false
         (4 + n) (pi_pkt_len inp) short) /\
     (over = false -> short = false ->
-      agrees "{destination_expr}" "{destination_temp}" (widened n) n /\
-      compares "{destination_test_expr}" "{destination_test_1}" (Some "{destination_test_2}") false
+      agrees "{destination_expr}" {destination_temp} (widened n) n /\
+      compares "{destination_test_expr}" {destination_test_1} (Some {destination_test_2}) false
         (4 + n) (pi_dst_len inp) truncated) /\
     negb ((over || short) || truncated) = evaluate_length extracted_length inp.
 Proof.
   intros byte pkt dst n.
   exists (4 <? n), (pi_pkt_len inp <? 4 + n), (pi_dst_len inp <? 4 + n).
-  split; [apply eval_widen; [reflexivity | exact byte] |].
-  split; [apply eval_comparison; [reflexivity | reflexivity | now apply small_word | apply small_word; lia] |].
+  split; [apply eval_widen; [reflexivity | reflexivity | exact byte] |].
+  split; [apply eval_comparison; [reflexivity | split; [reflexivity | exact I] | reflexivity
+    | now apply small_word | apply small_word; lia] |].
   split.
   - intro allowed. split; [exact (proj1 (length_additions inp allowed)) |].
     apply Nat.ltb_ge in allowed.
-    apply eval_comparison; [reflexivity | discriminate | apply small_word; lia | exact pkt].
+    apply eval_comparison; [reflexivity | split; reflexivity | discriminate | apply small_word; lia | exact pkt].
   - split; [| reflexivity]. intros allowed _. split; [exact (proj2 (length_additions inp allowed)) |].
     apply Nat.ltb_ge in allowed.
-    apply eval_comparison; [reflexivity | discriminate | apply small_word; lia | exact dst].
+    apply eval_comparison; [reflexivity | split; reflexivity | discriminate | apply small_word; lia | exact dst].
 Qed.
 
 Theorem checksum_guards inp i :
   evaluate_length extracted_length inp = true -> represented i ->
   exists active selected,
-    compares "{bound_expr}" "{bound_1}" None true i 4 active /\
+    compares "{bound_expr}" {bound_1} None true i 4 active /\
     (active = true ->
-      compares "{selected_expr}" "{selected_1}" (Some "{selected_2}") true
+      compares "{selected_expr}" {selected_1} (Some {selected_2}) true
         i (pi_raw_len inp) selected) /\
     (active && selected) = (i <? pi_raw_len inp) /\
     (active && selected = true ->
-      agrees "{index_expr}" "{index_temp}" (holdfast_nat_to_usize i) i /\
+      agrees "{index_expr}" {index_temp} (holdfast_nat_to_usize i) i /\
       4 + i < pi_pkt_len inp).
 Proof.
   intros valid ri. pose proof (proj1 (authored_length_guards_payload_extents inp valid)) as limit.
   change (pi_raw_len inp <= 4) in limit.
   exists (i <? 4), (i <? pi_raw_len inp).
-  split; [apply eval_comparison; [reflexivity | reflexivity | exact ri | apply small_word; lia] |].
-  split; [intro active; apply eval_comparison; [reflexivity | discriminate | exact ri | apply small_word; lia] |].
+  split; [apply eval_comparison; [reflexivity | split; [reflexivity | exact I] | reflexivity
+    | exact ri | apply small_word; lia] |].
+  split; [intro active; apply eval_comparison; [reflexivity | split; reflexivity | discriminate
+    | exact ri | apply small_word; lia] |].
   split.
   - destruct (i <? 4) eqn:active; [reflexivity |].
     apply Nat.ltb_ge in active. symmetry. apply Nat.ltb_ge. lia.
@@ -285,37 +304,41 @@ Definition byte_pointer := Tpointer (Tint I8 Unsigned noattr) noattr.
 Definition span_pointer id := Tpointer (Tstruct id noattr) noattr.
 Definition slong := Tlong Signed noattr.
 
-Definition read_arguments (text backing packet : string) i :=
-  text = String.append backing (String.append ", " packet) /\
-  forall (resolve : string -> positive) ge e cp le m span_id b ofs s pos,
-    PTree.get (resolve backing) le = Some (Vptr b ofs) ->
-    PTree.get (resolve packet) le = Some (Vptr s pos) ->
-    PTree.get (resolve "{index_temp}") le = Some (Vlong (word i)) ->
-    exists a, printed_add "{index_expr}" "{index_temp}" resolve = Some a /\
+Definition read_arguments (text : string) (backing packet index : operand) i :=
+  text = String.append (fst backing) (String.append ", " (fst packet)) /\
+  recorded backing "unsigned char *" /\ recorded packet "struct holdfast_span_byte *" /\
+  recorded index "unsigned long long" /\
+  forall ge e cp le m span_id b ofs s pos,
+    PTree.get (snd backing) le = Some (Vptr b ofs) ->
+    PTree.get (snd packet) le = Some (Vptr s pos) ->
+    PTree.get (snd index) le = Some (Vlong (word i)) ->
+    exists a, printed_add "{index_expr}" index = Some a /\
       eval_exprlist ge e cp le m
-        [Etempvar (resolve backing) byte_pointer; Etempvar (resolve packet) (span_pointer span_id); a]
+        [Etempvar (snd backing) byte_pointer; Etempvar (snd packet) (span_pointer span_id); a]
         [byte_pointer; span_pointer span_id; ulong]
         [Vptr b ofs; Vptr s pos; Vlong (word (4 + i))].
 
-Definition read_offset (text cursor index : string) base idx displacement :=
-  text = String.append "(long long) (" (String.append cursor
-    (String.append " + " (String.append index ") * 1LL"))) /\
-  forall (resolve : string -> positive) ge e cp le m,
-    PTree.get (resolve cursor) le = Some (Vlong (word base)) ->
-    PTree.get (resolve index) le = Some (Vlong (word idx)) ->
+Definition read_offset (text : string) (cursor index : operand) base idx displacement :=
+  text = String.append "(long long) (" (String.append (fst cursor)
+    (String.append " + " (String.append (fst index) ") * 1LL"))) /\
+  recorded cursor "unsigned long long" /\ recorded index "unsigned long long" /\
+  forall ge e cp le m,
+    PTree.get (snd cursor) le = Some (Vlong (word base)) ->
+    PTree.get (snd index) le = Some (Vlong (word idx)) ->
     eval_expr ge e cp le m
       (Ebinop Omul
-        (Ecast (Ebinop Oadd (Etempvar (resolve cursor) ulong) (Etempvar (resolve index) ulong) ulong) slong)
+        (Ecast (Ebinop Oadd (Etempvar (snd cursor) ulong) (Etempvar (snd index) ulong) ulong) slong)
         (Econst_long Int64.one slong) slong) (Vlong displacement).
 
 Lemma eval_offset text cursor index base idx :
-  text = String.append "(long long) (" (String.append cursor
-    (String.append " + " (String.append index ") * 1LL"))) ->
+  text = String.append "(long long) (" (String.append (fst cursor)
+    (String.append " + " (String.append (fst index) ") * 1LL"))) ->
+  recorded cursor "unsigned long long" -> recorded index "unsigned long long" ->
   represented base -> represented idx ->
   read_offset text cursor index base idx (word (base + idx)).
 Proof.
-  intros printed rb ri. split; [exact printed |].
-  intros resolve ge e cp le m lhs rhs.
+  intros printed cur ind rb ri. split; [exact printed |].
+  split; [exact cur |]. split; [exact ind |]. intros ge e cp le m lhs rhs.
   assert (sum : Int64.add (word base) (word idx) = word (base + idx)).
   { unfold word. rewrite Int64.add_unsigned, (Int64.unsigned_repr _ rb), (Int64.unsigned_repr _ ri),
       Nat2Z.inj_add. reflexivity. }
@@ -339,11 +362,11 @@ Theorem checksum_read inp i arena size :
   (forall j, j < pi_pkt_len inp -> packet_byte inp j < 256) ->
   let span := pi_packet inp in
   let address := (arena + Layout.logical_base span + N.of_nat (4 + i))%N in
-  read_arguments "{pointers_expr}" "{pointers_1}" "{pointers_2}" i /\
+  read_arguments "{pointers_expr}" {pointers_1} {pointers_2} {index_temp} i /\
   nth_error (pi_packet_bytes inp) (4 + i) = Some (packet_byte inp (4 + i)) /\
   Int.unsigned (Int.repr (Z.of_nat (packet_byte inp (4 + i)))) = Z.of_nat (packet_byte inp (4 + i)) /\
   exists displacement,
-    read_offset "{read_offset_expr}" "{read_offset_1}" "{read_offset_2}"
+    read_offset "{read_offset_expr}" {read_offset_1} {read_offset_2}
       (N.to_nat (Layout.cursor span)) (4 + i) displacement /\
     (Z.of_N arena + Int64.signed displacement = Z.of_N address)%Z /\
     (arena <= address < arena + size)%N /\
@@ -356,14 +379,15 @@ Theorem checksum_read inp i arena size :
         Some (Vint (Int.repr (Z.of_nat (packet_byte inp (4 + i))))).
 Proof.
   intros valid selected layout bound present octets span address.
-  destruct (checksum_addition inp i valid selected) as [[_ [_ addition]] inside].
+  destruct (checksum_addition inp i valid selected) as [[_ [_ [declared addition]]] inside].
   split.
-  - split; [reflexivity |]. intros resolve ge e cp le m id b ofs s pos backing packet index.
-    destruct (addition resolve ge e cp le m index) as [a [printed evaluated]].
+  - split; [reflexivity |]. split; [reflexivity |]. split; [reflexivity |]. split; [exact declared |].
+    intros ge e cp le m id b ofs s pos backing packet index.
+    destruct (addition ge e cp le m index) as [a [printed evaluated]].
     exists a. split; [exact printed |].
     eapply eval_Econs; [apply eval_Etempvar; exact backing | reflexivity |].
     eapply eval_Econs; [apply eval_Etempvar; exact packet | reflexivity |].
-    unfold printed_add in printed. rewrite String.eqb_refl in printed. inversion printed; subst a.
+    inversion printed; subst a.
     eapply eval_Econs; [exact evaluated | cbn; unfold sem_cast; cbn; destruct Archi.ptr64; reflexivity |].
     apply eval_Enil.
   - split; [unfold packet_byte; apply nth_error_nth'; lia |].
@@ -376,7 +400,7 @@ Proof.
       as [same [in_arena small]].
     exists (word (N.to_nat (Layout.cursor span) + (4 + i))).
     split.
-    + apply eval_offset; [reflexivity | |]; unfold represented;
+    + apply eval_offset; [reflexivity | reflexivity | reflexivity | |]; unfold represented;
         change Int64.max_unsigned with 18446744073709551615%Z; lia.
     + assert (exact_offset :
         (Z.of_N arena + Int64.signed (word (N.to_nat (Layout.cursor span) + (4 + i))) = Z.of_N address)%Z).
@@ -389,8 +413,9 @@ Qed.
 """
 
 
-def _bind_sites(core: Record, lowering: Record, emitted: list[Record], dump: bytes) -> tuple[list[Record], str]:
-    """Join ordered, separately checked source, C and printed Clight sites."""
+def _bind_sites(core: Record, lowering: Record, emitted: list[Record], dump: bytes,
+                temporaries: dict[str, Record]) -> tuple[list[Record], str]:
+    """Join the source and dump spans to operands in the compiler's typed record."""
     package = cast("Record", core["source_package"])
     for key in ("source_sha256", "syntax_sha256", "gallina_sha256", "lowered_c_sha256"):
         if lowering[key] != package["elaboration_sha256" if key == "gallina_sha256" else key]:
@@ -401,6 +426,18 @@ def _bind_sites(core: Record, lowering: Record, emitted: list[Record], dump: byt
     consumers = ("holdfast_span_read", "pkt.Length", "dst.Length")
     proof = _PROOF
     joined: list[Record] = []
+    declarations: dict[int, str] = {}
+
+    def operand(name: str) -> str:
+        # Only names captured by the dump grammar may enter the generated proof.
+        entry = temporaries.get(name, {})
+        ident, ty = entry.get("value_id"), entry.get("type")
+        if (type(ident) is not int or not 0 < ident < 2**63 or ident in declarations
+                or ty not in ("unsigned long long", "unsigned char", "unsigned char *", "struct holdfast_span_byte *")):
+            raise ValueError(f"packet Clight missing, aliased or unsupported operand {name}")
+        declarations[ident] = f'({ident}%positive, ("{name}", "{ty}"))'
+        return f'("{name}", {ident}%positive)'
+
     for index, (role, site, guard, target) in enumerate(zip(roles, sites, guards, emitted, strict=True)):
         keys = ("declaration", "span", "operand_spans", "width", "c_expression", "guard_theorems")
         if (any(site[key] != guard[key] for key in keys)
@@ -414,7 +451,7 @@ def _bind_sites(core: Record, lowering: Record, emitted: list[Record], dump: byt
                 or dump[start:end] != f"4LLU + {temp}".encode("ascii")):
             raise ValueError(f"packet Clight {role} expression differs from its retained span")
         proof = proof.replace("{" + role + "_expr}", dump[start:end].decode("ascii"))
-        proof = proof.replace("{" + role + "_temp}", temp)
+        proof = proof.replace("{" + role + "_temp}", operand(temp))
         spans = cast("dict[str, list[int]]", target["expression_spans"])
         if spans.keys() != _EXPRESSIONS[index].keys():
             raise ValueError(f"packet Clight {role} expression inventory differs")
@@ -424,15 +461,16 @@ def _bind_sites(core: Record, lowering: Record, emitted: list[Record], dump: byt
             if not 0 <= begin < stop <= len(dump) or match is None:
                 raise ValueError(f"packet Clight {label} differs from its retained span")
             proof = proof.replace("{" + label + "_expr}", match[0])
-            for number, operand in enumerate(match.groups(), 1):
-                proof = proof.replace("{" + label + f"_{number}" + "}", operand)
+            for number, name in enumerate(match.groups(), 1):
+                proof = proof.replace("{" + label + f"_{number}" + "}", operand(name))
         joined.append({
             "guard": site, "clight": target,
             "theorem": "checksum_addition" if index == 0 else "length_additions",
             "guard_theorem": "checksum_guards" if index == 0 else "length_guards",
             **({"read_theorem": "checksum_read"} if index == 0 else {}),
         })
-    return joined, proof
+    table = ";\n   ".join(declarations[key] for key in sorted(declarations))
+    return joined, proof.replace("{declarations}", table)
 
 
 def _stage_sources(compiler: Path, work: Path) -> dict[str, str]:
@@ -467,10 +505,14 @@ def _run(work: Path, command: list[str], *, refusal: str | None = None) -> str:
 
 def _check_refusals(work: Path, rocq: list[str], proof: str) -> None:
     """Change one retained expression at a time and require a localized equality failure."""
+    # Exchange only the first sum's identifier with the other extent's word.
+    packet, destination = re.findall(rf'agrees "4LLU \+ {_TEMP}" \("({_TEMP})", ([0-9]+)%positive\)',
+                                     proof.split("Theorem checksum_addition", 1)[0])
     for before, after, refusal in (
         ('agrees "4LLU + $', 'agrees "5LLU + $', "5LLU + $__vos_typed_"),
         ("_result > 4LLU", "_result < 4LLU", "_result < 4LLU"),
         ("_result) * 1LL", "_result) * 2LL", "_result) * 2LL"),
+        (f'"{packet[0]}", {packet[1]}%positive', f'"{packet[0]}", {destination[1]}%positive', packet[0]),
     ):
         changed = proof.replace(before, after, 1)
         (work / "Changed.v").write_bytes(changed.encode())
@@ -516,6 +558,7 @@ def _replay(work: Path, compiler: Path, units: list[tuple[str, bytes]], proof: s
         "changed_packet_offset_refused": True,
         "reversed_payload_limit_refused": True,
         "changed_read_stride_refused": True,
+        "changed_temporary_id_refused": True,
     }
 
 
@@ -545,7 +588,7 @@ def _retained_dump(directory: Path, target: Record) -> bytes:
     return dump
 
 
-def _recompile(work: Path, compiler: Path, core: Record, target: Record, dump: bytes) -> None:
+def _recompile(work: Path, compiler: Path, core: Record, target: Record, dump: bytes) -> str:
     """Feed only regenerated source to the pinned compiler, including for a transported receipt."""
     source = work / "first_slice.c"
     source.write_bytes(bytes.fromhex(cast("str", core["lowered_c_hex"])))
@@ -558,6 +601,7 @@ def _recompile(work: Path, compiler: Path, core: Record, target: Record, dump: b
             or result.preprocessed.sha256 != original["preprocessed_sha256"]
             or result.stream_sha256 != target["asm_sha256"] or _retained_dump(work, target) != dump):
         raise ValueError("packet recompilation differs from the retained C, Clight or assembly")
+    return result.preprocessed.sha256
 
 
 def qualify(root: Path, receipt: Path, ccomp: Path) -> Record:
@@ -581,12 +625,15 @@ def qualify(root: Path, receipt: Path, ccomp: Path) -> Record:
     dump = _retained_dump(directory, target)
     emitted = packet_clight_dump.addition_sites(dump)
     core, units = _proof_inputs(root)
-    joined, proof = _bind_sites(core, cast("Record", report["lowering_provenance"]), emitted, dump)
     for name, data in units:
         if name in packet_source_core.PACKET_PROOF_UNITS and closure.get(f"tools/rocq/{name}") != sha256_bytes(data):
             raise ValueError(f"packet Clight proof {name} differs from the committed source")
     with tempfile.TemporaryDirectory(dir=first_slice._work_root(root), prefix="clight-") as tmp:
-        _recompile(Path(tmp), compiler, core, target, dump)
+        preprocessed = _recompile(Path(tmp), compiler, core, target, dump)
+        manifest, evidence = packet_clight_sites.replay(
+            Path(tmp), compiler, _CCOMP, preprocessed, dump, cast("str", target["asm_sha256"]))
+        temporaries = packet_clight_dump.typed_temporaries(dump, manifest)
+        joined, proof = _bind_sites(core, cast("Record", report["lowering_provenance"]), emitted, dump, temporaries)
         replay = _replay(Path(tmp), compiler.parent, units, proof)
     if (file_sha256(compiler) != _CCOMP or file_sha256(report_path) != digest
             or file_sha256(directory / "first_slice/first_slice.light.c") != target["clight_sha256"]
@@ -598,8 +645,10 @@ def qualify(root: Path, receipt: Path, ccomp: Path) -> Record:
         "receipt_sha256": digest, "source_package": core["source_package"], "ccomp_sha256": _CCOMP,
         "clight_sha256": target["clight_sha256"], "assembly_sha256": target["asm_sha256"],
         "compiler_replayed": True, "sites": joined, "rocq": replay,
+        "typed_record": evidence, "typed_temporaries": temporaries,
         "premises": [
-            "The printed expressions represent the corresponding typed Clight nodes and temporary identifiers.",
+            "The Q39 printer and typed record reflect the same Clight program in declaration order.",
+            "The reconstructed nodes agree with unprinted expression annotations and the span struct tag.",
             "Each typed builtin supplies the represented source operand on the selected path.",
             "The length is a byte, span extents and the loop counter fit unsigned 64-bit words.",
             "The represented packet lies within a 36-bit arena and its full byte prefix matches readable CompCert memory.",
