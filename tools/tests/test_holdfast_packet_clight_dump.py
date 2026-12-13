@@ -17,6 +17,23 @@ def _fragment(signature: str, registers: dict[str, str], statements: str) -> str
 
 
 CLIGHT_DUMP = (_fragment(
+    "unsigned char holdfast_span_read(unsigned char *backing, struct holdfast_span_byte *s, unsigned long long idx)",
+    {
+        "unsigned char *": "%27 %32",
+        "struct holdfast_span_byte *": "%28",
+        "unsigned long long *": "%29",
+        "unsigned long long": "%30 %31",
+        "unsigned char": "%33",
+    },
+    """  %27 = @27($backing);
+  %28 = @28($s);
+  %29 = @29(%28, 0LL);
+  %30 = @30(%29);
+  %31 = @31($idx);
+  %32 = @32(%27, (long long) (%30 + %31) * 1LL);
+  %33 = @33(%32);
+  return %33;
+""") + _fragment(
     "unsigned char ComputePacketChecksum(unsigned char *backing, struct holdfast_span_byte *pkt, "
     "unsigned char rawLen, unsigned long long payloadLen)",
     {
@@ -93,12 +110,24 @@ def _sites() -> None:
             ("PrepareAndValidatePacket", "payloadLen", 12, "pkt.Length"),
             ("PrepareAndValidatePacket", "payloadLen", 20, "dst.Length"),
         )
+
+        temp = {number: f"$__vos_typed_{prefix}_{number}_result" for number in range(1, 34)}
+        expressions = (
+            {"bound": f"{temp[2]} < 4LLU", "selected": f"{temp[3]} < {temp[4]}",
+             "pointers": f"{temp[5]}, {temp[6]}", "read_offset": f"(long long) ({temp[30]} + {temp[31]}) * 1LL"},
+            {"widen": f"(unsigned long long) {temp[9]}", "limit": f"{temp[10]} > 4LLU",
+             "packet_test": f"{temp[16]} > {temp[17]}"},
+            {"destination_test": f"{temp[24]} > {temp[25]}"},
+        )
         for index, (site, row) in enumerate(zip(addition_sites(dump), expected, strict=True)):
             declaration, operand, number, consumer = row
             name = f"__vos_typed_{prefix}_{number}"
             var = f"${name}_result"
             start, end = cast("list[int]", site["span"])
             ensure(dump[start:end] == f"4LLU + {var}".encode(), "incorrect Clight byte interval")
+            spans = cast("dict[str, list[int]]", site.pop("expression_spans"))
+            ensure({key: dump[begin:stop].decode() for key, (begin, stop) in spans.items()} == expressions[index],
+                   "incorrect Clight expression spans")
             ensure(site == {"site_index": index, "declaration": declaration, "operand": operand,
                             "temporary": var, "builtin": name, "consumer": consumer, "span": [start, end]},
                    "Clight addition does not match its producer and consumer")
@@ -110,9 +139,19 @@ def _refusals() -> None:
         ("< 4LLU", "<= 4LLU"),
         ("< $__vos_typed_1_4_result", "> $__vos_typed_1_4_result"),
         ("holdfast_span_read", "different_read"),
+        ("holdfast_span_read($__vos_typed_", "different_read($__vos_typed_"),
+        ("holdfast_span_read($__vos_typed_1_5_result", "holdfast_span_read($__vos_typed_1_6_result"),
+        ("0LL)", "8LL)"),
+        ('"__vos_typed_1_31"($idx)', '"__vos_typed_1_31"($other)'),
+        ("(long long)", "(int)"),
+        ("* 1LL", "* 2LL"),
+        ('"__vos_typed_1_33"($__vos_typed_1_32_result)', '"__vos_typed_1_33"($__vos_typed_1_27_result)'),
+        ("return $__vos_typed_1_33_result;", "return 0;"),
         ('"__vos_typed_1_7"($i)', '"__vos_typed_1_7"($payloadLen)'),
         ('"__vos_typed_1_9"($rawLen)', '"__vos_typed_1_9"($flags)'),
         ("(unsigned long long)", "(unsigned long)"),
+        (" > 4LLU", " >= 4LLU"),
+        (" > $__vos_typed_1_17_result", " < $__vos_typed_1_17_result"),
         ('"__vos_typed_1_12"', '"__vos_typed_1_99"'),
         ("unsigned long long $__vos_typed_1_12_result", "long long $__vos_typed_1_12_result"),
         ("unsigned long long $holdfast_eval_6", "unsigned int $holdfast_eval_6"),

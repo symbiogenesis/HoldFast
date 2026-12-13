@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
 from tests.test_holdfast_packet_clight_dump import CLIGHT_DUMP
-from toolchain import packet_clight, solver_ledger
+from toolchain import packet_clight, packet_clight_dump, solver_ledger
 from toolchain.hashing import sha256_bytes
 
 type Record = dict[str, object]
@@ -17,18 +17,11 @@ type Record = dict[str, object]
 
 def _sites() -> None:
     source: list[Record] = []
-    emitted: list[Record] = []
-    dump = b""
-    for i, consumer in enumerate(("holdfast_span_read", "pkt.Length", "dst.Length")):
+    dump = CLIGHT_DUMP
+    emitted = packet_clight_dump.addition_sites(dump)
+    for i in range(3):
         role = "payloadLen" if i else "i"
         declaration = "PrepareAndValidatePacket" if i else "ComputePacketChecksum"
-        temp = f"$__vos_typed_8_{i}_result"
-        start = len(dump)
-        dump += f"4LLU + {temp}".encode()
-        emitted.append({
-            "site_index": i, "temporary": temp, "operand": role, "span": [start, len(dump)],
-            "declaration": declaration, "consumer": consumer,
-        })
         source.append({
             "site_index": i, "declaration": declaration, "span": [i, i+1], "operand_spans": [[i, i+1]],
             "width": "usize", "c_expression": f"(4UL + {role})", "guard_theorems": [f"guard_{i}"],
@@ -39,11 +32,25 @@ def _sites() -> None:
     joined, proof = packet_clight._bind_sites(core, lowering, emitted, dump)
     ensure([site["theorem"] for site in joined] == ["checksum_addition", "length_additions", "length_additions"],
            "wrong mapping of sites to the checked theorems")
+    ensure([site["guard_theorem"] for site in joined] == ["checksum_guards", "length_guards", "length_guards"],
+           "wrong mapping of tests to the guard theorems")
+    ensure([site.get("read_theorem") for site in joined] == ["checksum_read", None, None],
+           "only the checksum site supplies the read arguments")
     for site in emitted:
         start, end = cast("list[int]", site["span"])
-        ensure(proof.count(f'"{dump[start:end].decode()}"') == 1, "missing site in the kernel statement")
+        ensure(proof.count(f'"{dump[start:end].decode()}"') == (3 if site["site_index"] == 0 else 2),
+               "missing site in the kernel statements")
         with raises(ValueError, msg="altered literal at a retained site"):
             packet_clight._bind_sites(core, lowering, emitted, dump[:start] + b"5" + dump[start+1:])
+        spans = cast("dict[str, list[int]]", site["expression_spans"])
+        for label, (begin, stop) in spans.items():
+            ensure(proof.count(f'"{dump[begin:stop].decode()}"') == 1, f"missing {label} in guard statement")
+            with raises(ValueError, msg=f"altered {label} expression"):
+                packet_clight._bind_sites(core, lowering, emitted, dump[:begin] + b"?" + dump[begin+1:])
+    missing = copy.deepcopy(emitted)
+    del cast("Record", missing[1]["expression_spans"])["limit"]
+    with raises(ValueError, msg="missing payload limit"):
+        packet_clight._bind_sites(core, lowering, missing, dump)
     with raises(ValueError, msg="exchanged extent tests"):
         packet_clight._bind_sites(core, lowering, [emitted[0], emitted[2], emitted[1]], dump)
     with raises(ValueError, msg="missing destination"):

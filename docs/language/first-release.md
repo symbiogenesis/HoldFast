@@ -929,11 +929,17 @@ uses the contained compiler's `eval_expr`. Given the represented operand in
 the corresponding temporary, the Clight value and the checked HoldFast word
 both represent the exact natural sum. The length proof requires only that the
 length byte passed the payload limit. This covers a later extent refusal.
-The checksum proof uses the successful length guard and the selected loop
-index and establishes that the sum lies within the packet. The separate
-compiler context has external assumptions. Binding the printed expressions
-to the internal Clight nodes, proving the temporary values and executing the
-consuming operations remain obligations.
+The guard proofs check the unsigned byte conversion, the three ordered
+length tests and both checksum comparisons. With the successful length
+guard, the selected index lies within the packet. Clight evaluates the
+read arguments and the helper's signed byte displacement. For a represented
+packet in a 36-bit arena, the proof requires a byte sequence covering the
+declared length. It identifies the element at the selected index and proves
+that a CompCert byte load at the calculated address returns that value if
+the block represents the sequence. The separate
+compiler context has external assumptions. The proof still needs the map
+from printed expressions to internal Clight nodes, the memory representation
+and execution of the typed builtins, calls and control flow.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with

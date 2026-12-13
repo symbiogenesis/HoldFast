@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Read the three guarded additions in the packet pilot's typed Clight dump.
+"""Read the three guarded additions and their tests in the packet pilot's typed Clight dump.
 
 This checks the printed expression, operand producer and immediate consumers.
 The values passed through the typed builtins remain semantic premises.
@@ -16,7 +16,7 @@ _TOKEN = re.compile(r'"[\w.]+"|[$\w]+|\S')
 class _Body:
     """Cursor over one function, retaining byte offsets in the original ASCII dump."""
 
-    def __init__(self, text: str, name: str, signature: str) -> None:
+    def __init__(self, text: str, name: str, signature: str, *, additions: int = 2) -> None:
         self.name = name
         self.text = text
         heads = list(re.finditer(rf"(?m)^[\w ]+\b{name}\s*\([^;{{}}]*\)\s*\{{", text))
@@ -35,7 +35,7 @@ class _Body:
                 raise ValueError(f"Clight {name} invalid register {var}")
             self.types[var] = " ".join(self.words[self.pos + 1:end - 1])
             self.pos = end + 1
-        if "register" in self.words[self.pos:] or self.words.count("+") != 2:
+        if "register" in self.words[self.pos:] or self.words.count("+") != additions:
             raise ValueError(f"Clight {name} unexpected declarations or additions")
 
     def seek_statement(self, var: str) -> None:
@@ -52,6 +52,11 @@ class _Body:
             raise ValueError(f"Clight {self.name} expected {' '.join(words)} at token {self.pos}")
         self.pos += len(words)
 
+    def expression(self, *words: str) -> list[int]:
+        start = self.pos
+        self.expect(*words)
+        return [self.tokens[start].start(), self.tokens[self.pos - 1].end()]
+
     def register(self, kind: str, pattern: str) -> str:
         if self.pos >= len(self.words):
             raise ValueError(f"Clight {self.name} truncated before register")
@@ -62,16 +67,20 @@ class _Body:
         return var
 
     def builtin(self, kind: str, *args: str) -> str:
+        var = self.begin_builtin(kind)
+        self.expect(*args, ")", ";")
+        return var
+
+    def begin_builtin(self, kind: str) -> str:
         var = self.register(kind, r"\$__vos_typed_[0-9]+_[0-9]+_result")
         name = var[1:].removesuffix("_result")
         if self.words.count(var) != 3 or self.words.count(f'"{name}"') != 1:
             raise ValueError(f"Clight {self.name} producer or use differs for {var}")
-        self.expect("=", "builtin", "builtin", f'"{name}"', "(", *args, ")", ";")
+        self.expect("=", "builtin", "builtin", f'"{name}"', "(")
         return var
 
     def addition(self, index: int, temporary: str, consumer: str) -> dict[str, object]:
-        self.expect("4LLU", "+", temporary)
-        start, end = self.tokens[self.pos - 3].start(), self.tokens[self.pos - 1].end()
+        start, end = self.expression("4LLU", "+", temporary)
         if self.text[start:end] != f"4LLU + {temporary}":
             raise ValueError(f"Clight {self.name} addition spelling differs")
         return {
@@ -79,6 +88,26 @@ class _Body:
             "temporary": temporary, "builtin": temporary[1:].removesuffix("_result"),
             "consumer": consumer, "span": [start, end],
         }
+
+
+def _read_offset(text: str) -> list[int]:
+    """Check the complete read helper, including the cursor field and the byte scale."""
+    body = _Body(text, "holdfast_span_read", "unsigned char holdfast_span_read(unsigned char *backing, "
+                 "struct holdfast_span_byte *s, unsigned long long idx)", additions=1)
+    backing = body.builtin("unsigned char *", "$backing")
+    span = body.builtin(_SPAN, "$s")
+    field = body.builtin(f"{_WORD} *", span, ",", "0LL")
+    cursor = body.builtin(_WORD, field)
+    index = body.builtin(_WORD, "$idx")
+    address = body.begin_builtin("unsigned char *")
+    body.expect(backing, ",")
+    offset = body.expression("(", "long", "long", ")", "(", cursor, "+", index, ")", "*", "1LL")
+    body.expect(")", ";")
+    byte = body.builtin("unsigned char", address)
+    body.expect("return", byte, ";")
+    if body.pos != len(body.words):
+        raise ValueError("Clight unexpected code after read helper")
+    return offset
 
 
 def _checksum(text: str) -> dict[str, object]:
@@ -91,16 +120,24 @@ def _checksum(text: str) -> dict[str, object]:
     step = body.builtin(_WORD, "$i")
     body.expect(",", "$i", "=", step, "+", "1", ")", "{")
     limit = body.builtin(_WORD, "$i")
-    body.expect("if", "(", "!", "(", limit, "<", "4LLU", ")", ")", "{", "break", ";", "}")
+    body.expect("if", "(", "!", "(")
+    bound = body.expression(limit, "<", "4LLU")
+    body.expect(")", ")", "{", "break", ";", "}")
     index = body.builtin(_WORD, "$i")
     count = body.builtin(_WORD, "$payloadLen")
-    body.expect("if", "(", index, "<", count, ")", "{")
+    body.expect("if", "(")
+    selected = body.expression(index, "<", count)
+    body.expect(")", "{")
     arena = body.builtin("unsigned char *", "$backing")
     packet = body.builtin(_SPAN, "$pkt")
     offset = body.builtin(_WORD, "$i")
     body.register("unsigned char", r"\$[0-9]+")
-    body.expect("=", "holdfast_span_read", "(", arena, ",", packet, ",")
+    body.expect("=", "holdfast_span_read", "(")
+    pointers = body.expression(arena, ",", packet)
+    body.expect(",")
     site = body.addition(0, offset, "holdfast_span_read")
+    site["expression_spans"] = {"bound": bound, "selected": selected, "pointers": pointers,
+                                "read_offset": _read_offset(text)}
     body.expect(")", ";")
     return site
 
@@ -115,12 +152,16 @@ def _lengths(text: str) -> list[dict[str, object]]:
     body.expect("$rawLen", "=")
     body.seek_statement("$rawLen")
     raw = body.builtin("unsigned char", "$rawLen")
-    body.expect("$payloadLen", "=", "(", "unsigned", "long", "long", ")", raw, ";")
+    body.expect("$payloadLen", "=")
+    widened = body.expression("(", "unsigned", "long", "long", ")", raw)
+    body.expect(";")
     # The first use after widening is the four-byte limit check. Skip the header test.
     body.seek_statement("$payloadLen")
     count = body.builtin(_WORD, "$payloadLen")
     result = body.register("int", r"\$holdfast_eval_[0-9]+")
-    body.expect("=", count, ">", "4LLU", ";")
+    body.expect("=")
+    limit = body.expression(count, ">", "4LLU")
+    body.expect(";")
     sites = []
     for index, role in enumerate(("pkt", "dst"), start=1):
         if index == 2:
@@ -143,7 +184,13 @@ def _lengths(text: str) -> list[dict[str, object]]:
         body.expect("=", length, ";")
         lhs = body.builtin(_WORD, total)
         rhs = body.builtin(_WORD, extent)
-        body.expect(result, "=", lhs, ">", rhs, ";", "}")
+        body.expect(result, "=")
+        extent_test = body.expression(lhs, ">", rhs)
+        body.expect(";", "}")
+        sites[-1]["expression_spans"] = (
+            {"widen": widened, "limit": limit, "packet_test": extent_test} if index == 1
+            else {"destination_test": extent_test}
+        )
     refused = body.builtin("int", result)
     body.expect("if", "(", refused, ")", "{")
     return sites
