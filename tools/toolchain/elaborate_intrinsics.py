@@ -19,6 +19,7 @@ from toolchain.elaborate_types import (
     _U8,
     _UNIT,
     _USIZE,
+    _WORD_SPAN_ELEMENTS,
     Node,
     _allows_from_conversion,
     _app,
@@ -2090,14 +2091,15 @@ class _IntrinsicsMixin:
         recv_b = self.expression(recv_node, environment)
         recv_ty = self.whnf(recv_b.type)
         head, targs = self.spine(recv_ty)
-        if head == _constant("Span") and len(targs) == 1 and self.whnf(targs[0]) == _U8:
+        if (head == _constant("Span") and len(targs) == 1
+                and ((element := self.whnf(targs[0])) == _U8 or element in _WORD_SPAN_ELEMENTS)):
             idx_t = self.check(idx_node, _USIZE, environment)
 
             def can_read(span: _Term) -> bool:
-                return self._prove_bool_precondition(_apps(_constant("Span_CanRead"), _U8, span), environment)
+                return self._prove_bool_precondition(_apps(_constant("Span_CanRead"), element, span), environment)
 
             def in_bounds(span: _Term) -> bool:
-                length = _apps(_constant("Span_Length"), _U8, span)
+                length = _apps(_constant("Span_Length"), element, span)
                 return self._prove_bool_precondition(_apps(_constant("int_lt_usize"), idx_t, length), environment)
 
             # A precondition can describe the selected span directly.
@@ -2107,7 +2109,7 @@ class _IntrinsicsMixin:
                 raise self.fail("type", "cannot prove Span index is within Span.Length bounds", node)
             if check_view:
                 self._check_span_view_use(recv_b.term, environment, node, use="read")
-            return _Binding(_apps(_constant("Span_Read"), _U8, recv_b.term, idx_t), _U8), _Binding(idx_t, _USIZE)
+            return _Binding(_apps(_constant("Span_Read"), element, recv_b.term, idx_t), element), _Binding(idx_t, _USIZE)
         if head == _constant("Slots") and len(targs) == 2:
             elem_t, cap_t = targs
             idx_t = self._slots_usize_arg(idx_node, environment)
@@ -2156,7 +2158,7 @@ class _IntrinsicsMixin:
             return _Binding(_apps(_constant("Vec_At_Nat"), elem_t, len_t, d_val, idx_t, recv_b.term), elem_t), _Binding(idx_t, _NAT)
         raise self.fail(
             "type",
-            "indexing requires a Span<byte>, Slots<T, capacity>, Seq<T> or Vec<T, n> operand",
+            "indexing requires a Span<byte>, Span<i64>, Span<usize>, Slots<T, capacity>, Seq<T> or Vec<T, n> operand",
             node,
         )
 

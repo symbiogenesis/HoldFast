@@ -19,6 +19,7 @@ from toolchain.elaborate_types import (
     _U8,
     _UNIT,
     _USIZE,
+    _WORD_SPAN_ELEMENTS,
     Node,
     _app,
     _apps,
@@ -4869,6 +4870,13 @@ class _StatementsMixin:
                 return _Binding(_apps(_constant("Fst"), cur_ty.args[0], cur_ty.args[1], cur_term), cur_ty.args[0])
             return _Binding(cur_term, cur_ty)
         head, type_args = self.spine(receiver_type)
+        if head == _constant("Span") and len(type_args) == 1 and self.whnf(type_args[0]) in _WORD_SPAN_ELEMENTS:
+            if member_name not in {"Length", "CanRead", "Tag", "PermRead"}:
+                raise self.fail("name", f"read-only word span has no property '{member_name}'", node)
+            return _Binding(
+                _apps(_constant(f"Span_{member_name}"), self.whnf(type_args[0]), receiver.term),
+                _USIZE if member_name == "Length" else _BOOL,
+            )
         if head == _constant("Span") and len(type_args) == 1 and self.whnf(type_args[0]) == _U8:
             if member_name == "Model":
                 self._check_span_can_read(receiver.term, environment, node)

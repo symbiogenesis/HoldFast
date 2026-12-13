@@ -250,6 +250,7 @@ _INT_SPECS: dict[str, _IntSpec] = {
 }
 _U8 = _INT_SPECS["u8"].const
 _USIZE = _INT_SPECS["usize"].const
+_WORD_SPAN_ELEMENTS = frozenset((_USIZE, _INT_SPECS["i64"].const))
 _INT_INTRINSICS = {
     "ShiftLeft",
     "ShiftRight",
@@ -3374,6 +3375,22 @@ Proof.
   intros base count idx val rest Hlo Hhi; cbn [holdfast_store_lookup]; unfold holdfast_in_extent.
   now rewrite Hlo, Hhi.
 Qed.
+"""
+
+# A typed observer keeps all element bits. The descriptor supplies only
+# the element count, tag and permission, never the contents of a word.
+_WORD_SPAN_PRELUDE = """Definition holdfast_WordSpan (A : Type@{holdfast_u0}) :=
+  prod (holdfast_Span A) (holdfast_int 4 -> A).
+Definition holdfast_WordSpan_Length (A : Type@{holdfast_u0}) (s : holdfast_WordSpan A) :=
+  holdfast_Span_Length A (fst s).
+Definition holdfast_WordSpan_Tag (A : Type@{holdfast_u0}) (s : holdfast_WordSpan A) :=
+  holdfast_Span_Tag A (fst s).
+Definition holdfast_WordSpan_PermRead (A : Type@{holdfast_u0}) (s : holdfast_WordSpan A) :=
+  holdfast_Span_PermRead A (fst s).
+Definition holdfast_WordSpan_CanRead (A : Type@{holdfast_u0}) (s : holdfast_WordSpan A) :=
+  holdfast_Span_CanRead A (fst s).
+Definition holdfast_WordSpan_Read (A : Type@{holdfast_u0}) (s : holdfast_WordSpan A)
+    (i : holdfast_int 4) : A := snd s i.
 """
 
 _EXTENT_PRELUDE = """From Stdlib Require Import ZArith.BinInt Lia.
