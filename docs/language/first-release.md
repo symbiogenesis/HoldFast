@@ -850,15 +850,23 @@ complete module and 32 declarations. It checks the exact source spans of the
 five interface declarations against the fragments above.
 The [auxiliary reader](../../tools/rocq/packet_auxiliary.v) decodes the write
 indices, byte arguments, loop fill and returned slice of the four auxiliary
-declarations. It checks six computational exports and five guarantees. The
-loop comparison assumes that membership in the iteration indices agrees with
-the destination extent at the queried byte.
+declarations. It checks six computational exports and five guarantees. For
+both annotated loops, Rocq derives the visited indices from zero, the
+exclusive bound and checked 64-bit increments. At each step it checks the
+write bounds, descriptor and permission invariants, preservation of bytes
+from the bound onward and strict decrease of the remaining count. The
+subtraction also succeeds at termination. Every byte read after the indexed
+writes agrees with the symbolic fill, including for an empty range.
 The [theorem checker](../../tools/rocq/packet_laws.v) matches the proof forms
 and checks the elaborated witnesses against independently stated propositions
 for the twelve span laws and seven packet scenarios.
 For each scenario, its premises imply the expected result, accepted count
-when present and validity bit. Matching a normalized post-state in a theorem
-statement still leaves the proof that execution produces that state.
+when present and validity bit. Rocq proves that the validator produces the
+destination used in that theorem's postcondition. The three success
+assertions bind the actual returned count and view. They check the length
+and read-only permissions, the base where asserted, and all six payload
+reads across the two nonempty cases. Swapping the two reads in the partial
+case fails on a packet containing distinct payload bytes.
 The [outcome reader](../../tools/rocq/packet_outcome_syntax.v) checks
 the remaining four definitions, including their binders and calls. The parsed
 checksum, bounds and comparison operands determine the modeled specification.
@@ -887,8 +895,8 @@ functions and mutable post-states. The checker compares the 35 generated
 contract statements modulo binder and declaration numbering. Rocq checks
 equality of the propositions and audits both sets of proofs separately.
 The C lowerer still requires the original laws and scenarios.
-Independent reconstruction of every intermediate assertion and loop annotation
-and correspondence to Clight remain open.
+These checks cover the fixed proof forms in the packet file. General
+frontend correspondence and the connection to Clight remain open.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with

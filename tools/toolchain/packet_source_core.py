@@ -143,6 +143,8 @@ PACKET_RECONSTRUCTION_THEOREMS: Final = (
     "PacketTyping.resolve_sound", "PacketTyping.typing_controls",
     "PacketContract.elaborated_guarantees", "PacketContract.execution_contract",
     "PacketAuxiliary.check_sound", "PacketAuxiliary.auxiliary_controls",
+    "PacketAuxiliary.Loop.loop_annotations", "PacketAuxiliary.Loop.loop_controls",
+    "PacketLaws.fill_loop_witness", "PacketLaws.scenario_execution", "PacketLaws.view_controls",
     "PacketLaws.span_witnesses", "PacketLaws.packet_witnesses", "PacketLaws.check_sound", "PacketLaws.law_controls",
     "PacketResources.arena_preservation", "PacketResources.resource_restoration", "PacketResources.resource_controls",
 )
