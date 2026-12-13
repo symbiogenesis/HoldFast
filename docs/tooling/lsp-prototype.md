@@ -135,6 +135,12 @@ open document, keyed by the snapshot, inspector and producer generation. Edits,
 saves, invalidation, close and shutdown discard the affected facts. Cache hits
 use in-memory results.
 
+The [compiler session](tooling-protocols.md#rechecking-after-an-edit) can reuse
+resolution work for unchanged declarations when the server requests a fresh
+inspection. Each response still binds to the current source bytes. The server
+checks the new facts before caching them and converts byte spans to UTF-16
+when projecting editor results.
+
 Hover includes directly attached `///` documentation as plain text, up to
 8,192 UTF-8 bytes. Inspection rejects missing or forged documentation and facts
 that belong to another source snapshot.

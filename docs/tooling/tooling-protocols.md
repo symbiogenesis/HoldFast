@@ -74,6 +74,73 @@ or over-budget input, return bounded errors or close the session as permitted.
 Handle request correlation, cancellation, shutdown and disconnect independently of
 worker completion. Discard abandoned and late results.
 
+## Compiler service architecture
+
+The pure compiler accepts exact source bytes. A caller that checks successive
+edits can own a [PureSession](../../tools/toolchain/pure_session.py). The
+[isolated worker](../../tools/toolchain/compiler_worker.py) owns one session
+for its sequential request stream. Batch and editor clients use the same
+[compiler operations](../../tools/toolchain/compiler_services.py) for
+diagnostics, formatting and inspection. Even a diagnostic reply with no
+finding must match the requested source digest.
+
+| Boundary | Data and responsibility |
+| --- | --- |
+| [Checked parser](parser.md#checked-parser-boundary) | Parse each complete input and validate its located syntax against the exact bytes. |
+| [Pure checker](pure-prototype.md#source-fragment) | Resolve names in declaration order, check types, evaluate constants and specialize calls. Only a successful check supplies definitions. |
+| [Resolution facts](../../tools/toolchain/inspection_facts.py) | Check symbol identities, occurrences, types, documentation and completion choices against a snapshot. Retain half-open UTF-8 byte spans. |
+| [Publication](#compiler-inspection-api) | Bind exports to the producer and current inputs. The language server owns document versions and UTF-16 edits. The [SARIF exporter](#qualified-pure-batch-sarif) owns batch outcomes and byte regions. |
+| [Lowering](#retained-lowering-snapshots) | Relate authored spans to emitted operations. Runtime locations additionally require [image and ABI evidence](#dwarf-native-debug-information). |
+
+### Rechecking after an edit
+
+Each [pure declaration](../../tools/toolchain/__init__.py) can see all earlier
+declarations. The session compares the new located syntax with its last
+successful revision, starting at the module name. It reuses the matching
+prefix and checks everything from the first difference onward. For example,
+editing the third of four functions rechecks the third and fourth functions,
+even if the fourth has no direct call to the third. Moving a declaration to
+another line changes its site and stops reuse there.
+
+The session keeps one revision for translation and evaluation and one for
+resolver inspection. Each retained declaration contributes one binding and
+its emitted definition. The session restores the remaining static work,
+guard evaluation state, fresh argument counter and resolver inventory lengths.
+Changing the relevant limits or requesting a different completion inventory
+forces a fresh check. Inspection limits never restrict ordinary translation.
+Full syntax and scope exports, compiler traces and decision remarks run fresh.
+
+Every emission charges the complete output and hashes the current bytes.
+The resolver reads documentation from the current source, even when changing
+a comment leaves all declaration sites intact. A failed check publishes no
+partial result. A later repair can reuse the previous successful prefix.
+Worker exit releases the retained revisions. This reuse applies to the pure
+single-module language. Locked packages check their
+[dependency closure](elaboration-prototype.md#locked-mathematical-packages)
+and proof sessions enforce their own
+[invalidation rules](../language/core-design.md#typed-holes-and-invalidation).
+
+The [edit tests](../../tools/tests/test_holdfast_incremental.py) compare
+incremental results and refusals with fresh checks. The
+[worker tests](../../tools/tests/test_holdfast_compiler_worker.py) count
+the declarations actually checked through the framed interface.
+
+### Coordinates and identity
+
+The [source index](../../tools/toolchain/source.py) maps exact UTF-8 byte
+boundaries to one-based Unicode code-point sites and zero-based UTF-16
+positions. It rejects split characters and split CRLF pairs. The
+[LSP adapter](lsp-prototype.md#interface-and-bounds) opts into clamping
+past line ends. The [synchronous lowering](../../tools/toolchain/sync_lowering.py)
+and [DWARF sidecar](../../tools/toolchain/sync_dwarf.py) producers share one
+index for the same bytes. The offline reader checks spans independently.
+
+A byte range identifies text within a source. The editor binds it to a URI,
+version and generation. A [debug adapter](#adapter-lifecycle) also needs a
+matching executable, a live stop and the client's declared coordinate bases.
+The packet simulator uses its verified assembly map. A source edit does not
+move a breakpoint to a new executable or extend a stopped frame's lifetime.
+
 ## Language Server Protocol
 
 | Surface | Required behavior for the declared supported language subset |

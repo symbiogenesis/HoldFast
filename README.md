@@ -51,6 +51,10 @@ for syntax and tool coverage.
 
 ## Development tools
 
+The [compiler service architecture](docs/tooling/tooling-protocols.md#compiler-service-architecture)
+describes how tools reuse checked declarations across edits, share source locations
+and keep editor results separate from proof and executable evidence.
+
 - The [pure compiler](docs/tooling/pure-prototype.md) uses a Rocq-extracted
   parser, checks `Nat` and `bool` programs, and emits Gallina. The
   [language server](docs/tooling/lsp-prototype.md) provides editor diagnostics
