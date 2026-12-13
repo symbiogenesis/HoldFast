@@ -217,6 +217,7 @@ class _BorrowMixin:
 
     def _borrow_import_state(self: _Elaborator, mod: _Elaborator) -> None:
         self.var_region_mode.update(mod.var_region_mode)
+        self.pi_hr_regions.update(mod.pi_hr_regions)
         self.pi_fn_modes.update(mod.pi_fn_modes)
         self.var_fn_modes.update(mod.var_fn_modes)
         self.fn_region_signatures.update(mod.fn_region_signatures)

@@ -1226,11 +1226,14 @@ class _Elaborator(
                 and (cast("int", left.value) in self.constant_parameters)
                 != (cast("int", right.value) in self.constant_parameters)):
             raise self.fail("type", "callable constant-parameter requirements differ")
-        if left.kind == right.kind == "pi" and any(
-            (cast("int", left.value) in mode) != (cast("int", right.value) in mode)
-            for mode in (self.readonly_span_vars, self.ref_parameters, self.out_parameters, self.owned_parameters)
-        ):
-            raise self.fail("type", "callable parameter ownership or loan modes differ")
+        if left.kind == right.kind == "pi":
+            first_id, second_id = cast("int", left.value), cast("int", right.value)
+            if self._parameter_mode(first_id) != self._parameter_mode(second_id):
+                raise self.fail("type", "callable parameter ownership or loan modes differ")
+            if self.pi_fn_modes.get(first_id, "Fn") != self.pi_fn_modes.get(second_id, "Fn"):
+                raise self.fail("type", "callback call modes differ")
+            if self.pi_hr_regions and self._region_signature(first_id) != self._region_signature(second_id):
+                raise self.fail("type", "cannot escape higher-ranked region or change callback region dependencies")
         if (left.kind == right.kind == "pi" and left.value != right.value
                 and (cast("int", left.value) in self.fn_contracts or cast("int", right.value) in self.fn_contracts)):
             raise self.fail("unsupported", "adapting higher-order callback contracts requires a direct checked wrapper")
@@ -1735,6 +1738,43 @@ class _Elaborator(
             return False
         return False
 
+    def _region_signature(self, variable: int) -> tuple[int | str | None, ...]:
+        """Compare bound callback regions up to renaming, retaining free region names."""
+        signature = self.pi_hr_regions.get(variable)
+        if signature is None:
+            return ()
+        bound, parameters, result = signature
+        names: dict[str, int] = {}
+        return (len(bound), *(
+            names.setdefault(region, len(names)) if region is not None and region in bound else region
+            for region in (*parameters, result)
+        ))
+
+    def _register_parameter_mode(self, variable: int, mode: str | None) -> None:
+        if mode == "in":
+            self.readonly_span_vars.add(variable)
+        elif mode == "ref":
+            self.ref_parameters.add(variable)
+        elif mode == "shared_ref":
+            self.shared_ref_parameters.add(variable)
+        elif mode == "out":
+            self.out_parameters.add(variable)
+        elif mode == "owned":
+            self.owned_parameters.add(variable)
+
+    def _parameter_mode(self, variable: int) -> str | None:
+        if variable in self.out_parameters:
+            return "out"
+        if variable in self.ref_parameters:
+            return "ref"
+        if variable in self.shared_ref_parameters:
+            return "shared_ref"
+        if variable in self.readonly_span_vars:
+            return "in"
+        if variable in self.owned_parameters:
+            return "owned"
+        return None
+
     def _check_argument_mode(self, expected: str | None, actual: object, site: Node) -> None:
         marker = "move" if expected == "owned" else expected
         if actual == marker:
@@ -1815,7 +1855,7 @@ class _Elaborator(
         if terms != params and not (not forwarding.call["arguments"] and terms == [_term("unit")]):
             return False
         domains = [self.types[cast("int", var.value)] for var in params]
-        if (any(var.value in self.readonly_span_vars for var in params) or
+        if (any(self._parameter_mode(cast("int", var.value)) is not None for var in params) or
                 any(self._runtime_representation(self.whnf(t)) not in loans._SCALAR_VALUE_TYPES for t in (*domains, result))):
             return False
         target = self._effect_target(head)
@@ -2331,11 +2371,9 @@ class _Elaborator(
                         raise self.fail("name", "unnamed callable parameters do not accept argument labels", node)
                     if spelling != expected:
                         raise self.fail("name", f"expected argument label '{expected}', got '{spelling}'", node)
-                is_out_param = param_var_id in self.out_parameters
-                is_ref_param = param_var_id in self.ref_parameters
-                is_shared_ref_param = param_var_id in self.shared_ref_parameters
-                is_owned_param = param_var_id in self.owned_parameters
-                is_in_param = param_var_id in self.readonly_span_vars
+                mode = self._parameter_mode(param_var_id)
+                is_ref_param = mode == "ref"
+                is_shared_ref_param = mode == "shared_ref"
                 arg_val_node = self._unwrap_group(self.node(node["value"]))
                 arg_mod = (
                     cast("Node", arg_val_node["operator"]).get("text")
@@ -2348,14 +2386,6 @@ class _Elaborator(
                 )
                 if arg_val_node["kind"] == "out_variable":
                     arg_mod = "out"
-                mode = (
-                    "out" if is_out_param
-                    else "ref" if is_ref_param
-                    else "shared_ref" if is_shared_ref_param
-                    else "in" if is_in_param
-                    else "owned" if is_owned_param
-                    else None
-                )
                 self._check_argument_mode(mode, arg_mod, node)
                 if self.out_lint_candidates and is_ref_param and callee_head.kind == "const":
                     # An initialization loan requires a named place at each call.
@@ -2872,26 +2902,8 @@ class _Elaborator(
                 raise self.fail("protocol", "invalid parameter role")
             self.no_roles(node, "grade")
             param_type_node = self.node(node["type"])
-            is_readonly_span = (
-                param_type_node["kind"] == "modified_type"
-                and param_type_node.get("modifier") == "in"
-            )
-            is_ref_param = (
-                param_type_node["kind"] == "modified_type"
-                and param_type_node.get("modifier") == "ref"
-            )
-            is_shared_ref_param = (
-                param_type_node["kind"] == "modified_type"
-                and param_type_node.get("modifier") == "shared_ref"
-            )
-            is_out_param = (
-                param_type_node["kind"] == "modified_type"
-                and param_type_node.get("modifier") == "out"
-            )
-            is_owned_param = (
-                param_type_node["kind"] == "modified_type"
-                and param_type_node.get("modifier") == "owned"
-            )
+            qualifiers = self._extract_type_region_qualifiers(param_type_node)
+            p_mod = qualifiers.modifier
             annotated_fn = (callback_contracts and param_type_node["kind"] == "function_type"
                             and bool(param_type_node["effects"] or param_type_node["contracts"]))
             source_type = {**param_type_node, "effects": [], "contracts": []} if annotated_fn else param_type_node
@@ -2905,11 +2917,6 @@ class _Elaborator(
                     self.var_fn_modes[cast("int", variable.value)] = self.pi_fn_modes[cast("int", dom_w.value)]
             if (p_reg := self._extract_type_region(param_type_node)) is not None:
                 self.param_type_regions[cast("int", variable.value)] = p_reg
-            p_mod = (
-                cast("str | None", param_type_node.get("modifier"))
-                if param_type_node["kind"] == "modified_type"
-                else None
-            )
             if p_mod is not None or p_reg is not None:
                 self.var_region_mode[cast("int", variable.value)] = (p_mod or "", p_reg)
             if annotated_fn:
@@ -2920,20 +2927,11 @@ class _Elaborator(
                 self.fn_contracts[identity] = contract
                 self.var_preconditions[identity] = [((contract.argument,), p) for p in contract.requires]
             variables.append(variable)
-            if is_readonly_span:
-                self.readonly_span_vars.add(cast("int", variable.value))
-            if is_ref_param:
-                self.ref_parameters.add(cast("int", variable.value))
-            if is_shared_ref_param:
-                self.shared_ref_parameters.add(cast("int", variable.value))
-            if is_out_param:
-                self.out_parameters.add(cast("int", variable.value))
-            if is_owned_param:
-                self.owned_parameters.add(cast("int", variable.value))
+            self._register_parameter_mode(cast("int", variable.value), p_mod)
             static = cast("bool", node.get("const", False))
-            if static and is_out_param:
+            if static and p_mod == "out":
                 raise self.fail("type", "constant parameter cannot be an 'out' loan", node)
-            if static and is_owned_param:
+            if static and p_mod == "owned":
                 raise self.fail("type", "constant parameter cannot be an 'owned' consuming parameter", node)
             if static:
                 self.constant_parameters.add(cast("int", variable.value))
@@ -2943,20 +2941,20 @@ class _Elaborator(
                 if name in used_labels:
                     raise self.fail("name", f"duplicate argument label '{name}'", node)
                 used_labels.add(name)
-                if is_readonly_span:
+                if p_mod == "in":
                     self.readonly_in_params.add(name)
-                if is_ref_param or is_out_param:
+                if p_mod in {"ref", "out"}:
                     self.mutable_locals.add(name)
-                if is_shared_ref_param:
+                if p_mod == "shared_ref":
                     self.shared_ref_locals.add(name)
-                self.local_type_regions[name] = self._extract_type_region_qualifiers(param_type_node)
-                if is_out_param:
+                self.local_type_regions[name] = qualifiers
+                if p_mod == "out":
                     self.out_param_names.add(name)
                     self.uninitialized_out_params.add(name)
                 self.bind_local(extended, name, _Binding(variable, domain, constant=static))
                 if self.navigation is not None and "span" in cast("Node", node["name"]):
                     self.navigation.declare(self.module_name, node["name"], "parameter", binding=variable.value)
-            elif is_out_param:
+            elif p_mod == "out":
                 raise self.fail("type", "'out' parameter requires a parameter name", node)
         if unit and not parameter_nodes:
             variable = self.fresh(_UNIT)
@@ -3288,6 +3286,7 @@ class _Elaborator(
             signature = self.type(self.node(node["signature"]), environment)
             if expected is not None:
                 self.unify(signature, expected)
+            expected_hr = self.pi_hr_regions.get(cast("int", signature.value))
             signature_node = self.node(node["signature"], "function_type")
             lambda_fn_mode = cast("str", signature_node["mode"])
             gen_nodes = self.nodes(signature_node["generics"])
@@ -3300,6 +3299,10 @@ class _Elaborator(
             decl_result_region = self._extract_type_region(self.node(signature_node["result"]))
             node = {"kind": "lambda", "parameters": signature_node["parameters"], "body": node["body"], "span": node["span"]}
             expected = signature
+        elif expected_hr is not None:
+            bound_regions, parameter_regions, decl_result_region = expected_hr
+            lambda_regions = set(bound_regions)
+            decl_param_regions = list(parameter_regions)
         parameters = self.nodes(node["parameters"])
         variables: list[_Term] = []
         param_regions_by_vid: dict[int, str] = {}
@@ -3341,23 +3344,23 @@ class _Elaborator(
                 domain = (self.meta(_SORT, extended) if annotation is None
                           else self.type(self.node(annotation), extended))
                 expected_pi = None if current is None else self.whnf(current)
-                is_in_param = (
-                    annotation is not None
-                    and self.node(annotation)["kind"] == "modified_type"
-                    and self.node(annotation).get("modifier") == "in"
-                )
+                param_mode = None if annotation is None else self._extract_type_region_qualifiers(self.node(annotation)).modifier
                 if expected_pi is not None:
                     if expected_pi.kind != "pi":
                         raise self.fail("type", "lambda has more parameters than its expected type")
                     if cast("int", expected_pi.value) in self.nullary_parameters:
                         raise self.fail("type", "an explicit lambda parameter cannot satisfy a zero-parameter source interface")
                     self.unify(domain, expected_pi.args[0])
-                    if cast("int", expected_pi.value) in self.readonly_span_vars:
-                        is_in_param = True
+                    expected_mode = self._parameter_mode(cast("int", expected_pi.value))
+                    if annotation is None:
+                        param_mode = expected_mode
+                    elif param_mode != expected_mode:
+                        raise self.fail("type", "lambda parameter ownership or loan modes differ from its expected type", parameter)
+                if param_mode in {"out", "owned"}:
+                    raise self.fail("unsupported", f"'{param_mode}' lambda parameters require the full frontend", parameter)
                 variable = self.fresh(domain)
                 variables.append(variable)
-                if is_in_param:
-                    self.readonly_span_vars.add(cast("int", variable.value))
+                self._register_parameter_mode(cast("int", variable.value), param_mode)
                 if p_idx < len(decl_param_regions) and decl_param_regions[p_idx] is not None:
                     param_regions_by_vid[cast("int", variable.value)] = cast("str", decl_param_regions[p_idx])
                 static = cast("bool", parameter.get("const", False))
@@ -3371,7 +3374,7 @@ class _Elaborator(
                     self.constant_parameters.add(cast("int", variable.value))
                 name = self.name(parameter["name"])
                 self.parameter_names[cast("int", variable.value)] = name
-                if is_in_param:
+                if param_mode == "in":
                     self.readonly_in_params.add(name)
                 self.bind_local(extended, name, _Binding(variable, domain, constant=static))
                 if expected_pi is not None:
@@ -3389,34 +3392,18 @@ class _Elaborator(
             finally:
                 self.forwarding_call = previous_forwarding
             body_free = self.free(body.term)
-            if lambda_regions and decl_result_region is not None and decl_result_region not in lambda_regions:
+            if lambda_regions and decl_result_region is not None:
                 for pvid, preg in param_regions_by_vid.items():
-                    if preg in lambda_regions and pvid in body_free:
+                    if (preg != decl_result_region and pvid in body_free
+                            and (preg in lambda_regions or decl_result_region in lambda_regions)):
                         raise self.fail(
                             "type",
-                            f"cannot escape higher-ranked region '{preg}' into outer region '{decl_result_region}'",
+                            f"cannot escape higher-ranked region constraints from '{preg}' to '{decl_result_region}'",
                             node,
                         )
             if expected_hr is not None:
                 hr_regions, _, exp_res_reg = expected_hr
-                if (
-                    exp_res_reg is not None
-                    and exp_res_reg not in hr_regions
-                    and decl_result_region is not None
-                    and decl_result_region in lambda_regions
-                ):
-                    raise self.fail(
-                        "type",
-                        f"cannot escape higher-ranked region '{decl_result_region}' into outer region '{exp_res_reg}'",
-                        node,
-                    )
                 if exp_res_reg is not None and exp_res_reg in hr_regions:
-                    if decl_result_region is not None and decl_result_region not in lambda_regions:
-                        raise self.fail(
-                            "type",
-                            f"cannot escape outer region '{decl_result_region}' into higher-ranked callback result",
-                            node,
-                        )
                     param_ids = {cast("int", v.value) for v in variables}
                     captured_free = body_free - param_ids
                     for env_k, env_b in environment.items():
@@ -3433,8 +3420,8 @@ class _Elaborator(
             lam_term = self.wrap("lam", variables, body.term)
             if forwarding is not None and forwarding.target is not None:
                 self.forwarding_lambdas[lam_term] = forwarding.target
-            if (self.whnf(body.type).kind != "pi"
-                    and all(v.value not in self.readonly_span_vars for v in variables)
+            if (lambda_fn_mode == "Fn" and self.whnf(body.type).kind != "pi"
+                    and all(self._parameter_mode(cast("int", v.value)) is None for v in variables)
                     and self._pure_lambda_body(body_node, {self.name(p["name"]) for p in parameters})):
                 self.pure_lambda_arities[lam_term] = len(variables)
             pi_type = self.wrap("pi", variables, body.type)

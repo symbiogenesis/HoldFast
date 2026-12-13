@@ -2190,6 +2190,31 @@ def _higher_ranked_view_callback(*, batch: rocq_cache.BatchChecker | None = None
     source = (TOOLS / "tests" / "fixtures" / "higher-ranked-view-callback.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
         gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
+        provider = b"""module CallbackTypes;
+public alias Select = Fn<region 'a, region 'b>(in<'a> byte, in<'b> byte) -> in<'a> byte;
+"""
+        client = b"""module CallbackClient;
+import CallbackTypes as API;
+public API.Select Keep(Fn<region 'x, region 'y>(in<'x> byte, in<'y> byte) -> in<'x> byte select) => select;
+"""
+
+        def check_client(candidate: bytes) -> None:
+            elaborate_package([(src, parser.parse_source(compiled, src, surface=True)) for src in (provider, candidate)])
+
+        check_client(client)
+        factory = b"""module CallbackClient;
+import CallbackTypes as API;
+public API.Select Build() => Fn<region 'x, region 'y>(in<'x> byte a, in<'y> byte b) -> in<'x> byte => a;
+"""
+        check_client(factory)
+        inferred = factory.split(b"Build() =>")[0] + b"Build() => (a, b) => a;"
+        check_client(inferred)
+        for invalid in (client.replace(b"-> in<'x>", b"-> in<'y>"), client.replace(b"-> in<'x> byte", b"-> byte"),
+                        factory.replace(b"=> a;", b"=> b;"), inferred.replace(b"=> a;", b"=> b;")):
+            with raises(HoldFastError, msg="callback changed the result's region in an imported alias") as mismatch:
+                check_client(invalid)
+            ensure(mismatch.exception.kind == "type" and "higher-ranked region" in mismatch.exception.message,
+                   f"wrong region mismatch refusal: {mismatch.exception}")
         escape_return = source + b"""
 public in<'outer> Span<byte> EscapeReturn<region 'outer>(
     in<'outer> Span<byte> buf,
