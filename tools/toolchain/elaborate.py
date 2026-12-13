@@ -1775,6 +1775,16 @@ class _Elaborator(
             return "owned"
         return None
 
+    def _check_shared_ref_target(self, name: str, environment: dict[str, _Binding], site: Node) -> None:
+        if name not in environment:
+            raise self.fail("name", f"unknown shared loan target '{name}'", site)
+        if name in self.readonly_in_params or self._is_readonly_span(environment[name].term):
+            raise self.fail("type", f"cannot take 'shared ref' borrow of read-only 'in' parameter '{name}'", site)
+        if name not in self.mutable_locals and name not in self.shared_ref_locals:
+            raise self.fail("type", f"cannot pass immutable binding '{name}' as a 'shared ref' argument", site)
+        if name in self.frozen_collections:
+            raise self.fail("type", f"cannot mutate frozen collection '{name}'", site)
+
     def _check_argument_mode(self, expected: str | None, actual: object, site: Node) -> None:
         marker = "move" if expected == "owned" else expected
         if actual == marker:
@@ -1790,6 +1800,10 @@ class _Elaborator(
                     if place["kind"] != "name":
                         raise self.fail("type", "an 'in' loan requires a place; bind the value to a local first", marked)
             return
+        if expected == "shared_ref":
+            raise self.fail("type", "a 'shared ref' parameter requires a 'shared ref' call-site argument modifier", site)
+        if actual == "shared_ref":
+            raise self.fail("type", "'shared ref' call-site argument modifier requires a 'shared ref' parameter", site)
         if expected is not None:
             article = "an" if expected in {"in", "out", "owned"} else "a"
             marker_article = "an" if marker in {"in", "out"} else "a"
@@ -2476,10 +2490,7 @@ class _Elaborator(
                         if is_shared_ref_param or arg_mod == "shared_ref":
                             if is_pipe_placeholder:
                                 raise self.fail("type", "cannot pass immutable binding '$' as a 'shared ref' argument", node)
-                            if arg_vname in self.readonly_in_params or self._is_readonly_span(environment[arg_vname].term):
-                                raise self.fail("type", f"cannot take 'shared ref' borrow of read-only 'in' parameter '{arg_vname}'", node)
-                            if arg_vname not in self.mutable_locals and arg_vname not in self.shared_ref_locals:
-                                raise self.fail("type", f"cannot pass immutable binding '{arg_vname}' as a 'shared ref' argument", node)
+                            self._check_shared_ref_target(arg_vname, environment, node)
                             seen_loan_names.add(arg_vname)
                             loan_targets[idx] = (arg_ident_node, value_type.args[0])
                         elif is_ref_param or arg_mod == "ref":

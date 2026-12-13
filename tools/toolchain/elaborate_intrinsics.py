@@ -3204,6 +3204,8 @@ class _IntrinsicsMixin:
                     p_dom = self.substitute(p_dom, cast("int", mspec.param_vars[j].value), arg_terms[j])
                 if idx == 0 and pre_evaluated_recv is not None:
                     receiver_mode = mspec.param_modifiers[0]
+                    if receiver_mode == "shared_ref":
+                        raise self.fail("type", "a 'shared ref' interface parameter requires a type-qualified call with an explicit 'shared ref' argument", node)
                     if receiver_mode == "owned":
                         raise self.fail("type", "an 'owned' interface parameter requires a type-qualified call with an explicit 'move' argument", node)
                     callee = self.node(node["callee"])
@@ -3273,11 +3275,26 @@ class _IntrinsicsMixin:
                     if (
                         arg_val_node["kind"] == "unary"
                         and isinstance(arg_val_node.get("operator"), dict)
-                        and cast("Node", arg_val_node["operator"]).get("text") in {"ref", "in", "out", "move"}
+                        and cast("Node", arg_val_node["operator"]).get("text") in {"ref", "in", "out", "move", "shared_ref"}
                     )
                     else None
                 )
-                self._check_argument_mode(p_mod if p_mod in {"in", "ref", "out", "owned"} else None, arg_mod, arg_node)
+                self._check_argument_mode(p_mod, arg_mod, arg_node)
+                if arg_mod == "shared_ref":
+                    target = self._unwrap_group(self.node(arg_val_node["value"]))
+                    if target["kind"] != "name":
+                        raise self.fail("unsupported", "'shared ref' interface arguments require a named place", target)
+                    name = self.name(target["name"])
+                    self._check_shared_ref_target(name, environment, target)
+                    if name in all_arg_var_names:
+                        raise self.fail("type", f"overlapping loan for '{name}' in call", arg_node)
+                    seen_loan_names.add(name)
+                    all_arg_var_names.add(name)
+                    loan_targets[idx] = (target, p_dom)
+                    borrowed = self.expression(target, environment)
+                    self.unify(borrowed.type, p_dom)
+                    arg_terms.append(borrowed.term)
+                    continue
                 if arg_mod == "out":
                     arg_ident_node = self._unwrap_group(self.node(arg_val_node["value"]))
                     if arg_ident_node["kind"] != "name":
@@ -3427,7 +3444,7 @@ class _IntrinsicsMixin:
         res_term = _apps(fn_term, *m_gen_args)
         for index, arg in enumerate(arg_terms):
             res_term = _app(res_term, arg)
-            if (known and index < len(effect_arguments) and mspec.param_modifiers[index] in {"in", "ref"}
+            if (known and index < len(effect_arguments) and mspec.param_modifiers[index] in {"in", "ref", "shared_ref"}
                     and index not in self.callable_effect_reads[emitted] and index not in self.callable_effect_writes[emitted]):
                 place = self._unwrap_group(self.node(effect_arguments[index]["value"]))
                 if place["kind"] == "unary":

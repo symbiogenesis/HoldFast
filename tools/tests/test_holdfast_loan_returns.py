@@ -2707,9 +2707,57 @@ Proof. vm_compute. reflexivity. Qed.
 def _shared_mut_and_ante_beat_proofs(*, batch: rocq_cache.BatchChecker | None = None) -> None:
     fixtures = TOOLS / "tests" / "fixtures"
     shared_src = (fixtures / "shared-mut-stable-element.hf").read_bytes()
+    writer = b"""
+public Unit SetByte(shared ref byte target) ~> writes(target) {
+    target = 9u8;
+    return ();
+}
+"""
+    interface = b"""
+public interface Resettable {
+    public Unit Reset(shared ref This target);
+}
+public impl byte : Resettable {
+    public Unit Reset(shared ref byte target) {
+        target = 4u8;
+        return ();
+    }
+}
+public byte ResetByte() {
+    var slot = 2u8;
+    byte.Reset(shared ref slot);
+    return slot;
+}
+"""
+    shared_src += writer + interface + b"""
+public byte ObserveByte() {
+    var slot = 2u8;
+    SetByte(shared ref slot);
+    return slot;
+}
+"""
     union_src = (fixtures / "tag-preserving-union-mut.hf").read_bytes()
     cap_src = (fixtures / "capacity-preserving-push.hf").read_bytes()
     with parser.cached_build(TOOLS.parent) as compiled:
+        for change, replacement, reason in (
+            (b"shared ref slot", b"slot", "call-site argument modifier"),
+            (b"var slot", b"let slot", "immutable binding"),
+            (b"byte.Reset(shared ref slot)", b"slot.Reset()", "type-qualified call"),
+        ):
+            bad_call = b"module BadCall;\n" + interface.replace(change, replacement)
+            syntax = parser.parse_source(compiled, bad_call, surface=True)
+            with raises(HoldFastError, msg="invalid shared ref interface call was accepted") as failure:
+                elaborate(bad_call, syntax)
+            ensure(failure.exception.kind == "type" and reason in failure.exception.message,
+                   f"wrong interface loan error: {failure.exception}")
+        for body, effect in ((writer.replace(b"writes(target)", b"none"), "writes"),
+                             (b"public byte ReadByte(shared ref byte target) ~> none => target;", "reads")):
+            bad_effect = b"module BadEffect;\n" + body
+            syntax = parser.parse_source(compiled, bad_effect, surface=True)
+            with raises(HoldFastError, msg="undeclared shared loan effect was accepted") as failure:
+                elaborate(bad_effect, syntax)
+            ensure(failure.exception.kind == "type" and f"~> {effect}" in failure.exception.message,
+                   f"wrong shared loan effect error: {failure.exception}")
         shared_gallina = elaborate(shared_src, parser.parse_source(compiled, shared_src, surface=True)).gallina
         union_gallina = elaborate(union_src, parser.parse_source(compiled, union_src, surface=True)).gallina
         cap_gallina = elaborate(cap_src, parser.parse_source(compiled, cap_src, surface=True)).gallina
@@ -2790,11 +2838,15 @@ public Unit PushUnchecked(ref Slots<byte, 4> slots, byte item)
     sp_ctor = next(iter(re.findall(r"Definition (\w+_StablePair_ctor)\b", shared_gallina)))
     sm_fn = next(iter(re.findall(r"Definition (\w+_SharedMutAliasUpdate)\b", shared_gallina)))
     cell_fn = next(iter(re.findall(r"Definition (\w+_CellAliasUpdate)\b", shared_gallina)))
+    observe_fn = next(iter(re.findall(r"Definition (\w+_ObserveByte)\b", shared_gallina)))
+    reset_fn = next(iter(re.findall(r"Definition (\w+_ResetByte)\b", shared_gallina)))
     shared_proof = f"""
 Import HoldFast_SharedMutStableElement.
 Local Definition trial_b (n : nat) : holdfast_int 0 :=
   holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
 Theorem shared_mut_observes_write_ok :
+  {reset_fn} tt = trial_b 4 /\\
+  {observe_fn} tt = trial_b 9 /\\
   {sm_fn} ({sp_ctor} (trial_b 3) (trial_b 4)) = trial_b 16 /\\
   {cell_fn} tt = trial_b 17.
 Proof. vm_compute. repeat split; reflexivity. Qed.

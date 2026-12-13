@@ -948,6 +948,7 @@ class _DeclarationsMixin:
                     rp_type = self.substitute(rp.type, cast("int", rp.self_var.value), self_var)
                     base_env[pname] = _Binding(_apps(_constant(rp.prop_const), *generic_vars, self_var), rp_type)
         self.mutable_locals = set()
+        self.shared_ref_locals.clear()
         self.local_borrows.clear()
         self.indexed_local_borrows.clear()
         self.indexed_borrow_peers.clear()
@@ -961,7 +962,7 @@ class _DeclarationsMixin:
         m_vars, method_env = self.telescope(m_generics, m_params, base_env, unit=True)
         m_gen_vars = m_vars[:len(m_generics)]
         param_vars = m_vars[len(m_generics):]
-        m_ref_param_names = set(self.mutable_locals)
+        m_ref_param_names = self.mutable_locals | self.shared_ref_locals
         if effects_clauses:
             effect_clause: Node | None = effects_clauses[0]
             m_effects = self._parse_effects_clause(effects_clauses[0], method_env, m_ref_param_names)
@@ -1936,14 +1937,7 @@ class _DeclarationsMixin:
                     m_param_labels = [
                         self.name(p["name"]) if p["name"] is not None else None for p in m_params
                     ]
-                    m_param_mods: list[str | None] = []
-                    for p in m_params:
-                        pt = self.node(p["type"])
-                        m_param_mods.append(
-                            cast("str | None", pt.get("modifier"))
-                            if pt["kind"] == "modified_type"
-                            else None
-                        )
+                    m_param_mods = [self._parameter_mode(cast("int", v.value)) for v in m_param_vars[:len(m_params)]]
                     prev_sig_k = self.in_callable_signature_kind
                     self.in_callable_signature_kind = "function" if mkind == "function" else "definition"
                     try:
@@ -2317,11 +2311,7 @@ class _DeclarationsMixin:
                     )
                 for p_idx, p_node in enumerate(m_params):
                     pt = self.node(p_node["type"])
-                    p_mod = (
-                        cast("str | None", pt.get("modifier"))
-                        if pt["kind"] == "modified_type"
-                        else None
-                    )
+                    p_mod = self._extract_type_region_qualifiers(pt).modifier
                     if p_mod != mspec.param_modifiers[p_idx]:
                         raise self.fail(
                             "type",
@@ -2339,7 +2329,7 @@ class _DeclarationsMixin:
                             p_node,
                         )
                 m_vars, m_env = self.telescope(m_generics, m_params, impl_member_env, unit=True)
-                ref_param_names = set(self.mutable_locals)
+                ref_param_names = self.mutable_locals | self.shared_ref_locals
                 self.entry_env = dict(m_env)
                 self.final_ref_bindings = dict(m_env)
                 spec_m_vars = [*mspec.generic_vars, *mspec.param_vars]
@@ -3158,7 +3148,7 @@ class _DeclarationsMixin:
                         if t_ident not in write_targets:
                             raise self.fail(
                                 "type",
-                                f"writes('{t_ident}') requires a mutable local, 'ref', or 'out' target",
+                                f"writes('{t_ident}') requires a mutable local, 'ref', 'shared ref', or 'out' target",
                                 eff_val,
                             )
                         (forbid_writes if negated else declared_writes).add(t_ident)
@@ -3556,7 +3546,7 @@ class _DeclarationsMixin:
             cast("int", v.value) in self.owned_parameters for v in variables[len(generics) :]
         ):
             raise self.fail("type", "proof declarations do not accept 'owned' consuming parameters", node)
-        ref_param_names = set(self.mutable_locals)
+        ref_param_names = self.mutable_locals | self.shared_ref_locals
         parsed_effects = (
             self._parse_effects_clause(effects_clauses[0], environment, ref_param_names)
             if effects_clauses
@@ -4090,7 +4080,7 @@ class _DeclarationsMixin:
                     post_def = self.wrap("lam", variables, fin_t)
                     self.complete(post_sig)
                     self.complete(post_def)
-                    # The kernel image of the callable's effect on this exclusive loan.
+                    # The kernel image of the callable's effect on this writable loan.
                     self.output.append(f"Definition {post_name} : {self.render(post_sig)} :=\n  {self.render(post_def)}.")
                     self.constants[post_name] = _Binding(_constant(post_name), post_sig, len(generics))
                     self.definitions[post_name] = post_def
