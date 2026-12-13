@@ -393,15 +393,35 @@ syntax mode treats changes to binder spelling and equivalent expressions as
 differences and gives no semantic compatibility, kernel assumption or runtime
 permission verdict.
 
-The directional semantic diff mode (backed by HoldFast's refinement, SMT, and
-Rocq-replay checkers) classifies changed clauses directionally rather than
-symmetrically: `requires` (`old ==> new` compatible weakening vs `new ==> old`
-breaking strengthening), `ensures` and `restores` (`new ==> old` compatible
-strengthening vs `old ==> new` breaking weakening), and `~>` (`new` subset of
-`old` narrowing vs widening). Each changed clause receives one of four verdicts:
-`equivalent`, `compatible-refinement`, `breaking-weakening` /
-`breaking-strengthening`, or `incomparable/unknown` (never treating `unknown`
-as compatible).
+Add `--semantic` for a directional comparison. In the JSON report,
+`semantic.clauses` records both implications for each changed role.
+For repeated clauses, the numbered rows compare individual positions.
+The row with a null index compares the conjunction, so a reorder can preserve
+the overall guarantee. Each direction includes the normalized proposition and
+its variable bindings when replay succeeds.
+
+| Changed role | Direction required by an existing caller | Strict change in the opposite direction |
+| --- | --- | --- |
+| `requires` | Old implies new | `breaking-strengthening` |
+| `ensures`, `restores` | New implies old | `breaking-weakening` |
+| `~>` | New permits a subset of the old effects and preserves prohibitions | `breaking-weakening` |
+
+Rocq and `rocqchk` check each implication or separating valuation in a
+single batch. Two proved directions give `equivalent`. A strict change
+requires a proof in one direction and a checked counterexample in the other.
+A strict change in the required direction gives `compatible-refinement`.
+An unsupported clause, an unresolved direction or two counterexamples yield
+`incomparable/unknown`. A kernel failure prevents publication.
+
+The [comparison](../../tools/toolchain/contract_refinement.py) handles
+conjunctions of scalar comparisons, natural addition, Boolean facts, scalar
+snapshots and closed effect bounds, including inherited method bounds and
+local unions of named calls. It uses bounded linear certificate search and
+checks the projected inequalities and witnesses independently. The verdict
+covers the clause in isolation over its typed variables. It grants no
+implementation, reachability or whole-module verdict. Use the
+[audit command](../tooling/authoring-tools.md#compiler-commands-and-publication)
+to freeze the existing interface during a repair.
 
 The local [client replay command](../tooling/elaboration-prototype.md#client-upgrade-replay)
 keeps client and dependency sources fixed and elaborates both revisions, including
