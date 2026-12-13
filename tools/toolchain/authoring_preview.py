@@ -8,7 +8,7 @@ from typing import cast
 
 import toolchain as holdfast
 from toolchain import ast, concrete, inspection
-from toolchain.source import SourceSnapshot
+from toolchain.source import SourceIndex
 
 SCHEMA_VERSION = 2
 
@@ -51,9 +51,7 @@ def preview(source: bytes, line: int, column: int) -> dict[str, object]:
     publication = snapshot.export()
     if publication["status"] != "checked":
         raise ValueError("complete compiler inspection is required for a lint preview")
-    document = SourceSnapshot("memory:holdfast", 1, source.decode("utf-8"), 1)
-    position = document.diagnostic_position(line, column)
-    offset = document.position_byte_offset(position["line"], position["character"])
+    offset = snapshot.document.index.byte_offset(line, column)
     nodes = cast("list[dict[str, object]]", publication["syntax"])
     by_id = {node["id"]: node for node in nodes}
     operator = next((node for node in nodes if node["kind"] == "operator"
@@ -114,9 +112,9 @@ def selection(source: bytes, start: int, end: int) -> dict[str, object] | None:
         selected = first
     if selected is None:
         return None
-    site = ast.position(source[:selected].decode("utf-8"))
+    line, column = SourceIndex(source).line_col(selected)
     try:
-        return preview(source, site.line, site.column)
+        return preview(source, line, column)
     except NoComparisonEditError:
         return None
 
