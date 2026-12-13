@@ -312,6 +312,11 @@ atom:
 | LPAREN value=expression RPAREN
     { make "group" $startpos $endpos [("value", value.syntax)] [value] }
 
+left_binary(operand, operator):
+  value=operand { value }
+| left=left_binary(operand, operator) op=operator right=operand
+    { binary $startpos $endpos op left right }
+
 /* Both entries retain argument roles, original spans and the value child. */
 call_argument(expression, identifier):
   value=expression
@@ -926,10 +931,10 @@ s_pattern_atom:
 | payload=s_literal_payload
     { let kind, fields = payload in make (kind ^ "_pattern") $startpos $endpos fields [] }
 s_pin_pattern:
-  EQ value=s_bit_or
+  EQ value=s_bit_or(s_parameter_open)
     { make "pin_pattern" $startpos $endpos [("value", value.syntax)] [value] }
 s_pattern_grade:
-  AT value=s_range { value }
+  AT value=s_range(s_parameter_open) { value }
 s_pattern_arguments:
   s_parameter_open values=comma_list(s_pattern_argument) RPAREN { values }
 s_pattern_argument:
@@ -962,7 +967,7 @@ s_expression:
     { make "if_expression" $startpos $endpos [("condition", condition.syntax);
         ("then", yes.syntax); ("else", no.syntax)] [condition; yes; no] }
 s_statement_expression:
-  value=s_implication { value }
+  value=s_implication(LPAREN) { value }
 | LET initialized=s_local_initializer IN body=s_expression
     { let suffix, fields, parts = initialized in
       let binding = make ("let" ^ suffix) $startpos $endpos(initialized) fields parts in
@@ -1002,57 +1007,38 @@ s_arrow_body:
   FATARROW body=s_lambda_body { body }
 s_lambda_body:
   value=s_expression | value=s_block { value }
-/* Recursing on the left or right gives the corresponding associativity. Ranges
-   allow a single operator at their level; comparisons accept monotonic chains.
-   Lead combinators forbid LAMBDA_OPEN only at the leading token of
-   s_statement_expression while sharing the canonical hierarchy everywhere else. */
-left_binary(operand, operator):
-  value=operand { value }
-| left=left_binary(operand, operator) op=operator right=operand
-    { binary $startpos $endpos op left right }
-left_binary_lead(head, tail, operator):
-  value=head { value }
-| left=left_binary_lead(head, tail, operator) op=operator right=tail
-    { binary $startpos $endpos op left right }
-right_binary(operand, operator):
-  value=operand { value }
-| left=operand op=operator right=right_binary(operand, operator)
-    { binary $startpos $endpos op left right }
-right_binary_lead(head, tail, operator):
-  value=head { value }
-| left=head op=operator right=right_binary(tail, operator)
-    { binary $startpos $endpos op left right }
-/* Ordinary obligation and effects clauses use the canonical operator grammar.
-   Parenthesize a lambda, quantifier, local binding or type value to use it in these clauses. */
+
+/* The lexer marks an opening parenthesis whose matching ')' precedes =>.
+   At expression start, reserve LAMBDA_OPEN for lambda parameters. Contracts
+   and right operands can instead end in a group before the enclosing =>.
+   Pass the allowed opening down the left edge only. */
 %inline s_contract_expression:
-  value=right_binary(s_disjunction, s_implication_operator) { value }
-%inline s_implication:
-  value=right_binary_lead(s_lead_disjunction, s_disjunction, s_implication_operator) { value }
+  value=s_implication(s_parameter_open) { value }
+s_implication(opening):
+  value=s_disjunction(opening) { value }
+| left=s_disjunction(opening) op=s_implication_operator right=s_implication(s_parameter_open)
+    { binary $startpos $endpos op left right }
 s_implication_operator:
   IMPLIES { name $startpos $endpos "==>" } | IFF { name $startpos $endpos "<==>" }
-s_disjunction:
-  value=left_binary(s_conjunction, s_disjunction_operator) { value }
-s_lead_disjunction:
-  value=left_binary_lead(s_lead_conjunction, s_conjunction, s_disjunction_operator) { value }
+
+/* Left recursion fixes associativity. The operand rule takes the allowed opening. */
+left_chain(opening, operand, operator):
+  value=operand(opening) { value }
+| left=left_chain(opening, operand, operator) op=operator right=operand(s_parameter_open)
+    { binary $startpos $endpos op left right }
+s_disjunction(opening):
+  value=left_chain(opening, s_conjunction, s_disjunction_operator) { value }
 s_disjunction_operator:
   OR { name $startpos $endpos "||" }
-s_conjunction:
-  value=left_binary(s_comparison, s_conjunction_operator) { value }
-s_lead_conjunction:
-  value=left_binary_lead(s_lead_comparison, s_comparison, s_conjunction_operator) { value }
+s_conjunction(opening):
+  value=left_chain(opening, s_comparison, s_conjunction_operator) { value }
 s_conjunction_operator:
   AND { name $startpos $endpos "&&" }
-s_comparison:
-  value=s_pipe { value }
-| left=s_pipe tail=nonempty_list(s_comparison_tail)
+s_comparison(opening):
+  value=s_pipe(opening) { value }
+| left=s_pipe(opening) tail=nonempty_list(s_comparison_tail)
     { build_comparison $startpos $endpos left tail }
-| value=s_pipe IS pattern=s_is_pattern
-    { make "is" $startpos $endpos [("value", value.syntax); ("pattern", pattern.syntax)] [value; pattern] }
-s_lead_comparison:
-  value=s_lead_pipe { value }
-| left=s_lead_pipe tail=nonempty_list(s_comparison_tail)
-    { build_comparison $startpos $endpos left tail }
-| value=s_lead_pipe IS pattern=s_is_pattern
+| value=s_pipe(opening) IS pattern=s_is_pattern
     { make "is" $startpos $endpos [("value", value.syntax); ("pattern", pattern.syntax)] [value; pattern] }
 s_is_pattern:
   pattern=s_pattern { pattern }
@@ -1060,78 +1046,52 @@ s_is_pattern:
     { require_closed_patterns $startpos [pattern];
       make "not_pattern" $startpos $endpos [("pattern", pattern.syntax)] [pattern] }
 s_comparison_tail:
-  op=comparison_operator right=s_pipe { op, right }
-s_pipe:
-  value=s_range { value }
-| left=s_pipe PIPE right=s_range
+  op=comparison_operator right=s_pipe(s_parameter_open) { op, right }
+s_pipe(opening):
+  value=s_range(opening) { value }
+| left=s_pipe(opening) PIPE right=s_range(s_parameter_open)
     { make "pipe" $startpos $endpos [("left", left.syntax); ("right", right.syntax)] [left; right] }
-s_lead_pipe:
-  value=s_lead_range { value }
-| left=s_lead_pipe PIPE right=s_range
-    { make "pipe" $startpos $endpos [("left", left.syntax); ("right", right.syntax)] [left; right] }
-s_range:
-  value=s_bit_or { value }
-| left=s_bit_or RANGE right=s_bit_or
+s_range(opening):
+  value=s_bit_or(opening) { value }
+| left=s_bit_or(opening) RANGE right=s_bit_or(s_parameter_open)
     { make "range" $startpos $endpos [("start", left.syntax); ("end", right.syntax)] [left; right] }
-s_lead_range:
-  value=s_lead_bit_or { value }
-| left=s_lead_bit_or RANGE right=s_bit_or
-    { make "range" $startpos $endpos [("start", left.syntax); ("end", right.syntax)] [left; right] }
-s_bit_or:
-  value=left_binary(s_bit_xor, s_bit_or_operator) { value }
-s_lead_bit_or:
-  value=left_binary_lead(s_lead_bit_xor, s_bit_xor, s_bit_or_operator) { value }
+s_bit_or(opening):
+  value=left_chain(opening, s_bit_xor, s_bit_or_operator) { value }
 s_bit_or_operator:
   BAR { name $startpos $endpos "|" }
-s_bit_xor:
-  value=left_binary(s_bit_and, s_bit_xor_operator) { value }
-s_lead_bit_xor:
-  value=left_binary_lead(s_lead_bit_and, s_bit_and, s_bit_xor_operator) { value }
+s_bit_xor(opening):
+  value=left_chain(opening, s_bit_and, s_bit_xor_operator) { value }
 s_bit_xor_operator:
   CARET { name $startpos $endpos "^" }
-s_bit_and:
-  value=left_binary(s_sum, s_bit_and_operator) { value }
-s_lead_bit_and:
-  value=left_binary_lead(s_lead_sum, s_sum, s_bit_and_operator) { value }
+s_bit_and(opening):
+  value=left_chain(opening, s_sum, s_bit_and_operator) { value }
 s_bit_and_operator:
   AMP { name $startpos $endpos "&" }
-/* Keeping the arithmetic aliases as reductions reduces generated code size. */
-s_sum:
-  value=left_binary(s_product, s_sum_operator) { value }
-s_lead_sum:
-  value=left_binary_lead(s_lead_product, s_product, s_sum_operator) { value }
+s_sum(opening):
+  value=left_chain(opening, s_product, s_sum_operator) { value }
 s_sum_operator:
   value=plus_operator { value } | MINUS { name $startpos $endpos "-" }
-s_product:
-  value=left_binary(s_unary, s_product_operator) { value }
-s_lead_product:
-  value=left_binary_lead(s_lead_unary, s_unary, s_product_operator) { value }
+s_product(opening):
+  value=left_chain(opening, s_unary, s_product_operator) { value }
 s_product_operator:
   value=star_operator { value } | SLASH { name $startpos $endpos "/" }
 | PERCENT { name $startpos $endpos "%" }
-s_unary:
-  value=s_prefix { value }
-| value=s_unary updates=s_with_updates
-    { make "with_expression" $startpos $endpos
-        [("value", value.syntax); ("updates", array updates)] (value :: updates) }
-s_lead_unary:
-  value=s_lead_prefix { value }
-| value=s_lead_unary updates=s_with_updates
+s_unary(opening):
+  value=s_prefix(opening) { value }
+| value=s_unary(opening) updates=s_with_updates
     { make "with_expression" $startpos $endpos
         [("value", value.syntax); ("updates", array updates)] (value :: updates) }
 s_with_updates:
   WITH LBRACE updates=comma_nonempty_list(s_field_update) RBRACE { updates }
-s_prefix:
-  value=s_postfix | value=s_prefix_app { value }
-s_lead_prefix:
-  value=s_lead_postfix | value=s_prefix_app { value }
+s_prefix(opening):
+  value=s_postfix(opening) | value=s_prefix_app { value }
 s_prefix_app:
-  operator=s_expr_unary_operator value=s_prefix
+  operator=s_expr_unary_operator value=s_prefix(s_parameter_open)
     { make "unary" $startpos $endpos [("operator", operator); ("value", value.syntax)] [value] }
-| operator=s_loan_mode value=s_prefix
+| operator=s_loan_mode value=s_prefix(s_parameter_open)
     { make "unary" $startpos $endpos
         [("operator", name $startpos(operator) $endpos(operator) operator); ("value", value.syntax)] [value] }
-| DISPOSE value=s_prefix
+| DISPOSE value=s_prefix(s_parameter_open)
     { make "dispose" $startpos $endpos [("value", value.syntax)] [value] }
 | RESUME continuation=s_identifier s_parameter_open value=s_expression RPAREN
     { make "resume" $startpos $endpos [("continuation", continuation); ("value", value.syntax)] [value] }
@@ -1150,12 +1110,9 @@ s_expr_unary_operator:
 | STAR { name $startpos $endpos "*" } | AMP { name $startpos $endpos "&" }
 | AWAIT { name $startpos $endpos "await" } | SPAWN { name $startpos $endpos "spawn" }
 | COMMIT { name $startpos $endpos "commit" }
-s_postfix:
-  value=s_atom { value }
-| value=s_postfix suffix=s_postfix_suffix { suffix $startpos value }
-s_lead_postfix:
-  value=s_lead_atom { value }
-| value=s_lead_postfix suffix=s_postfix_suffix { suffix $startpos value }
+s_postfix(opening):
+  value=s_nonparen_atom | value=s_paren_atom(opening) { value }
+| value=s_postfix(opening) suffix=s_postfix_suffix { suffix $startpos value }
 s_postfix_suffix:
   s_parameter_open arguments=comma_list(call_argument(s_argument_value, s_identifier)) RPAREN
     { fun first callee -> make "call" first $endpos [("callee", callee.syntax); ("arguments", array arguments)] (callee :: arguments) }
@@ -1173,10 +1130,6 @@ s_argument_value:
     { make "out_variable" $startpos $endpos [("name", binder)] [] }
 | OUT LET binder=s_identifier
     { make "out_variable" $startpos $endpos [("name", binder); ("immutable", Boolean true)] [] }
-s_atom:
-  value=s_nonparen_atom | value=s_paren_atom(s_parameter_open) { value }
-s_lead_atom:
-  value=s_nonparen_atom | value=s_paren_atom(LPAREN) { value }
 s_nonparen_atom:
   value=s_literal { value }
 | value=INTERPOLATED_STRING

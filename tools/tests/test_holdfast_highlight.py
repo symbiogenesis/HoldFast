@@ -33,6 +33,28 @@ def _generated() -> None:
     ensure("seq(\"'\"" in grammar, "character delimiters drifted")
 
 
+def _higher_order_rules() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-higher-order-") as temporary:
+        root = Path(temporary)
+        directory = root / "tools/toolchain/parser"
+        directory.mkdir(parents=True)
+        shutil.copyfile(ROOT / "tools/toolchain/parser/lexer.mll", directory / "lexer.mll")
+        grammar = directory / "parser.mly"
+        grammar.write_text("""
+%%
+surface_file: apply(pair, LPAREN) EOF { () }
+apply(item, opening): item(opening) { () }
+pair(opening): opening RPAREN { () }
+""", encoding="utf-8")
+        with patch.object(highlight, "TREE_SITTER_CONFLICTS", [["pair(LPAREN)"]]):
+            projection = highlight.tree_sitter_grammar(root)
+            pair = next(line.strip().split(":")[0] for line in projection.splitlines() if line.strip().startswith("pair_"))
+            ensure(f'{pair}: $ => seq("(", ")")' in projection and f"conflicts: $ => [[$.{pair}]]" in projection,
+                   "higher-order application and conflict resolved to different rules")
+        with patch.object(highlight, "TREE_SITTER_CONFLICTS", [["pair(LBRACKET)"]]):
+            _reject(lambda: highlight.tree_sitter_grammar(root))
+
+
 def _owner_drift() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-highlight-test-") as temporary:
         root = Path(temporary)
@@ -146,6 +168,7 @@ def _javascript_dsl() -> None:
 
 def cases() -> list[Case]:
     return [Case("generated assets bind canonical syntax", _generated),
+            Case("higher-order rules and conflicts share specializations", _higher_order_rules),
             Case("canonical keyword changes invalidate all projections", _owner_drift),
             Case("reports refuse source and consumer aliases", _output_refusals),
             Case("publication refuses changed Node and source bytes", _stale_publication),
