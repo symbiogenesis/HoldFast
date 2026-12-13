@@ -77,22 +77,16 @@ Proof.
 Qed.
 
 Section Simulation.
-Variable tag : nat.
-Variable decode : holdfast_int tag -> Z.
-Hypothesis Lt : forall a b, holdfast_int_lt tag a b = true <-> decode a < decode b.
-Variable read : holdfast_int 4 -> holdfast_int tag.
-Variable key : holdfast_int tag.
-Variable len : holdfast_int 4.
-
-Fixpoint word_search (fuel : nat) (lo hi : holdfast_int 4) : option (holdfast_int 4) :=
+Fixpoint word_search (tag : nat) (read : holdfast_int 4 -> holdfast_int tag)
+    (key : holdfast_int tag) (fuel : nat) (lo hi : holdfast_int 4) : option (holdfast_int 4) :=
   if holdfast_int_lt 4 lo hi then
     match fuel with
     | O => None
     | S k =>
         let mid := M.middle lo hi in
         if holdfast_int_lt tag (read mid) key
-        then word_search k (next mid) hi
-        else word_search k lo mid
+        then word_search tag read key k (next mid) hi
+        else word_search tag read key k lo mid
     end
   else Some lo.
 
@@ -104,9 +98,12 @@ Proof.
 Qed.
 
 Local Opaque M.middle next.
-Theorem simulation fuel lo hi :
+Theorem simulation tag (decode : holdfast_int tag -> Z)
+    (Lt : forall a b, holdfast_int_lt tag a b = true <-> decode a < decode b)
+    (read : holdfast_int 4 -> holdfast_int tag) (key : holdfast_int tag)
+    (len : holdfast_int 4) fuel lo hi :
   value lo <= value hi <= value len ->
-  option_map value (word_search fuel lo hi) =
+  option_map value (word_search tag read key fuel lo hi) =
     search binary fuel (fun i => decode (read (index i))) (value len) (decode key) (value lo) (value hi).
 Proof.
   revert lo hi. induction fuel as [|fuel IH]; intros lo hi Bounds;
