@@ -135,6 +135,8 @@ def _cli_source_and_receipt_ratchet() -> None:
     src_bytes = b"""module ObligationsCli;
 public Nat UncontractedFn(Nat x) => x;
 public Nat ContractedFn(Nat x) requires x > 0 ensures result >= 1 => x;
+private record One(Nat Value) { public Nat Read() ensures result == Value => Value; }
+public record Two(Nat Value) { public Nat Read() => Value; }
 """
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -155,6 +157,9 @@ public Nat ContractedFn(Nat x) requires x > 0 ensures result >= 1 => x;
         items = {row["id"]: row for row in baseline_doc["items"]}
         ensure(items["ObligationsCli::UncontractedFn"]["tier"] == "uncontracted", f"wrong tier: {items}")
         ensure(items["ObligationsCli::ContractedFn"]["tier"] == "deferred", f"wrong tier: {items}")
+        ensure(items["ObligationsCli::One.Read"]["tier"] == "deferred"
+               and items["ObligationsCli::Two.Read"]["tier"] == "uncontracted",
+               f"method obligations lost their owner or tier: {items}")
 
         # Passing both source + receipt upgrades ContractedFn -> proven -> ratchet passes
         buf = StringIO()
