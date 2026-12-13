@@ -13,6 +13,7 @@ MAX_EXPRESSIONS = 8192
 MAX_SCOPES = 2048
 MAX_COMPLETION_OPTIONS = 8192
 type SymbolKind = Literal["function", "parameter", "variable", "constant"]
+type _LiteralOptions = tuple[str, ValueType, bool, tuple[int, ...], tuple[int, ...]]
 
 
 @dataclass(frozen=True)
@@ -47,6 +48,28 @@ class _Occurrence:
     declaration: bool
 
 
+@dataclass(frozen=True)
+class ResolutionBoundary:
+    """Lengths of append-only resolver inventories after a complete declaration."""
+
+    symbols: int
+    occurrences: int
+    completions: int
+    literals: int
+    option_count: int
+
+
+@dataclass(frozen=True)
+class Resolution:
+    """Compiler decisions only, without source bytes, documentation or exported handles."""
+
+    collect_completion_options: bool
+    symbols: tuple[_Symbol, ...]
+    occurrences: tuple[_Occurrence, ...]
+    completions: tuple[tuple[Site, tuple[int, ...]], ...]
+    literals: tuple[tuple[Site, _LiteralOptions], ...]
+
+
 class Facts:
     """Collect decisions, without performing name resolution or semantic checks."""
 
@@ -63,10 +86,32 @@ class Facts:
         self.occurrence_scopes: list[int] = []
         self.collect_completion_options = completion_options
         self.completions: dict[Site, tuple[int, ...]] = {}
-        self.literal_completions: dict[Site, tuple[str, ValueType, bool, tuple[int, ...], tuple[int, ...]]] = {}
+        self.literal_completions: dict[Site, _LiteralOptions] = {}
         self.completion_count = 0
         self.documentation = None if source is None else DocumentationSource(source)
         self.declaration_sites = {} if declaration_sites is None else dict(declaration_sites)
+
+    def boundary(self) -> ResolutionBoundary:
+        if self.collect_expression_types:
+            raise ValueError("full syntax inspections require fresh expression and scope inventories")
+        return ResolutionBoundary(len(self.symbols), len(self.occurrences), len(self.completions),
+                                  len(self.literal_completions), self.completion_count)
+
+    def freeze_resolution(self) -> Resolution:
+        return Resolution(self.collect_completion_options, tuple(self.symbols), tuple(self.occurrences),
+                          tuple(self.completions.items()), tuple(self.literal_completions.items()))
+
+    def inherit(self, previous: Resolution, boundary: ResolutionBoundary) -> None:
+        """Copy only an unchanged prefix. Read documentation from the new source."""
+        if (self.collect_expression_types
+                or self.collect_completion_options != previous.collect_completion_options):
+            raise ValueError("incompatible inspection profiles")
+        self.symbols = list(previous.symbols[:boundary.symbols])
+        self.occurrences = list(previous.occurrences[:boundary.occurrences])
+        self.completions = dict(previous.completions[:boundary.completions])
+        self.literal_completions = dict(previous.literals[:boundary.literals])
+        # Static filtering can narrow the recorded choices after the work has been charged.
+        self.completion_count = boundary.option_count
 
     def enter_scope(self, kind: str, site: Site) -> None:
         """Record the resolver's lexical environment boundaries for full snapshots."""
