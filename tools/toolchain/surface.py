@@ -1379,10 +1379,12 @@ public machine Counter {
 public hardware RegisterCounter {
     register u64 count = 0;
     rule Tick() when (count < 10) { next count = count + 1; }
+    rule Copy() { next bank.cells[i].Count = bank.cells[i].Count; }
     schedule Main { Tick; }
     cycle 1;
 }
 """, ("machine", "hardware", "state", "register", "transition", "rule", "schedule", "cycle", "next")),
+    Fixture("type-modifier-depth-boundary", "module M; alias A = " + "owned " * 253 + "T;", ("modified_type",)),
     Fixture("required-static-constants", """// café: declaration order and constant spans are original bytes.
 module Constants;
 public Nat Square(Nat value) => value * value;
@@ -1631,6 +1633,10 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("legacy-definition-body", b"module M; definition Nat F() = 0;", "syntax"),
     ("combined-definition-bodies", b"module M; definition Nat F() = => 0;", "syntax"),
     ("legacy-expression-arms", b"module M; Nat F() => match (x) { case _ => 0; };", "syntax"),
+    ("next-call-target", b"module M; Unit F() { next bank.cells(i).Count = x; }", "syntax"),
+    ("next-propagation-target", b"module M; Unit F() { next bank.cells[i]? = x; }", "syntax"),
+    ("next-generic-target", b"module M; Unit F() { next bank<T>.Count = x; }", "syntax"),
+    ("type-modifier-depth", b"module M; alias A = " + b"owned " * 254 + b"T;", "limit"),
     ("legacy-guard-clause", b"module M; public machine Counter { transition Step() guard true {} }", "syntax"),
     ("legacy-parenthesized-generic-callable", b"module M; alias A = Box<(Fn() -> Nat)>;", "syntax"),
     ("expression-arm-semicolons", b"module M; Nat F() => match (x) { _ => 0; };", "syntax"),
@@ -2444,6 +2450,17 @@ def _explicit_error_roles(result: dict[str, Json]) -> None:
     assignments = [node for node in nodes(tree) if node.get("kind") == "assignment"]
     if [_explicit_shape(node.get("target")) for node in assignments] != ["frozen", "alsoFrozen", "shared"]:
         raise ValueError("surface immutable/shared assignments lost their source obligations")
+
+
+def _next_projection_roles(source: bytes, result: dict[str, Json]) -> None:
+    rule = _named(result.get("ast"), "rule", "Copy")
+    update, = (node for node in nodes(rule) if node.get("kind") == "next")
+    after = 0
+    for field in ("target", "value"):
+        projection = _object(update.get(field), field)
+        if _explicit_shape(projection) != ["member", ["index", ["member", "bank", "cells"], "i"], "Count"]:
+            raise ValueError(f"surface next {field} lost its member/index projections")
+        after = _exact_span(source, projection, b"bank.cells[i].Count", after=after)
 
 
 def _propagation_member_role(result: dict[str, Json]) -> None:
@@ -5240,6 +5257,7 @@ _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
     "raw-strings-and-checked-formatting": "_raw_string_and_format_roles",
     "numeric-separator-values-patterns-and-indices": "_numeric_separator_roles",
     "callable-list-boundaries": "_callable_list_roles",
+    "machine-and-hardware": "_next_projection_roles",
     "required-static-constants": "_required_static_roles",
     "compositional-constant-callables": "_compositional_constant_roles",
     "concise-authoring-syntax": "_concise_authoring_roles",
