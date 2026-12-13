@@ -30,7 +30,7 @@ class _Linear:
     constant: int = 0
     terms: tuple[tuple[int, int], ...] = ()
 
-    def plus(self, other: "_Linear", sign: int = 1) -> "_Linear":
+    def plus(self, other: _Linear, sign: int = 1) -> _Linear:
         coefficients = dict(self.terms)
         for idx, weight in other.terms:
             coefficients[idx] = coefficients.get(idx, 0) + sign * weight
