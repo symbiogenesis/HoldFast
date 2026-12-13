@@ -33,7 +33,7 @@ class FreeHoldTarget:
 
 def freehold_target() -> FreeHoldTarget:
     """Use the pinned FreeHold settings for the compiler and matching Sail installation."""
-    explicit = os.environ.get("HOLDFAST_TARGET")
+    explicit = os.environ.get("HOLDFAST_TARGET", "")
     if explicit:
         path = Path(explicit)
     else:
