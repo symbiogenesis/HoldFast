@@ -34,13 +34,12 @@ type Node = dict[str, parser.Json]
 
 def word_prelude() -> bytes:
     """Build the [represented search](../rocq/lower_bound_words.v) dependency from the elaborator's definitions."""
-    return "\n".join((
-        elaborate_types._PRELUDE,
-        elaborate_types._WORD_SPAN_PRELUDE,
-        elaborate_types._EXTENT_PRELUDE,
-        elaborate_types._WORD_REPLAY_PRELUDE,
-        elaborate_types._MIDPOINT_PRELUDE,
-    )).encode("utf-8")
+    source = (
+        f"{elaborate_types._PRELUDE}\n{elaborate_types._WORD_SPAN_PRELUDE}\n"
+        f"{elaborate_types._EXTENT_PRELUDE}\n{elaborate_types._WORD_REPLAY_PRELUDE}\n"
+        f"{elaborate_types._MIDPOINT_PRELUDE}"
+    )
+    return source.encode("utf-8")
 
 
 @dataclass(frozen=True, slots=True)
