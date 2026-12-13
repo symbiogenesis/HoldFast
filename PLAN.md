@@ -167,6 +167,9 @@ eligible named consumer.
 [Release boundary](docs/language/first-release.md#release-boundary) ·
 [Qualification criteria](docs/language/first-release.md#qualification)
 
+The [comparative research trials](#comparative-research-trials) can reuse
+these results as they qualify. They add no prerequisites to the first release.
+
 ### Feedback while implementing a slice
 
 Reproduce bugs with a minimal case through the affected entry point. For
@@ -1059,6 +1062,100 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 - [ ] **Q25dn · Adopt the shared model and retire legacy authoring dependencies** · 400 h, range 220–580 · X
   - **Owner:** `holdfast-retirement`. **Start:** Accepted machine agreement and complete affected-consumer inventory. **Check:** Meet the [migration gate](docs/extensions/unified-source-contract.md#migration-and-retirement) by rebinding every frozen compiler, logic, TAL, constant-time, timing and hardware consumer in one admitted generation, with explicit amendments and historical evidence retention. No private model or missing consumer is permitted.
   - Sail-generated bisimulation artifacts and the clean permissive closure simplify consumer rebinding.
+
+### Comparative research trials
+
+Commission these investigations independently for named clients. Each estimate
+covers one bounded experiment, a prototype and an independent replay. Reuse
+existing proofs and measurements at their recorded scope. Price any missing
+platform, general implementation or wider rollout separately.
+
+1. **Select the comparison.** Refresh the [research survey](docs/assurance/verification-strategy.md#research-landscape)
+   at entry. The peers below are starting points. Identify the strongest
+   applicable published result and a maintained implementation for each claim.
+   Record revisions, prior guarantees and reasons for exclusions. Have an
+   [independent reviewer](docs/assurance/workflow-contract.md#freeze-and-independence)
+   freeze the task, oracle, held-out change, primary measure, useful margin,
+   uncertainty rule and limits on regressions before adaptation.
+2. **Test the proposed advance.** Compare an idiomatic peer solution, current
+   HoldFast and the prototype on the common task. Run each available artifact.
+   Include safe rewrites and failed attempts. Compare like [evidence endpoints](docs/assurance/workflow-contract.md#review-and-evidence-endpoints)
+   with the same assumptions and resource limits. Report stronger guarantees
+   separately. A paper alone supports a comparison of theorem statements.
+   Keep inputs, proof subjects, commands, [raw measurements](docs/assurance/workflow-contract.md#measurement-record-and-sampling)
+   and minimized counterexamples for independent reproduction.
+3. **Decide per claim.** Require a checked stronger result with a distinguishing
+   case, or a gain over the strongest matched baseline beyond the frozen margin
+   and uncertainty. Reproduce it on the held-out case with all mandatory
+   guarantees and regression limits intact. Record ties, losses and tradeoffs.
+   Missing comparable evidence leaves the claim open. A negative finding can
+   complete the investigation. For a gain, add the case to regression coverage
+   and price adoption with the owning milestone. For a gap, retain the smallest
+   witness and price the next change. Limit claims to the tested workloads
+   and revisions. Refresh stale comparisons before renewing a claim.
+
+<a id="q25hy"></a>
+
+- [ ] **Q25hy · Infer ownership and dependent usage across package boundaries** · 96 h, range 48–144 · X
+  - **Owner** `borrow-comparison`
+  - **Start** Combine [held-out borrowing](#q25cc), [opaque loan summaries](#q25fg) and [graded checking](#q25be) on a new library returning two length-indexed views with a shared backing store. Compare borrowing with Rust and Ante, and erased indices and exact use with [Idris 2](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html) or Granule on their shared fragments.
+  - **Check** Infer the caller's restoration order and [type dependencies](docs/extensions/graded-foundation.md#extension-selection-and-qualification) from public evidence alone. Change a private alias path and a type-only index independently. Preserve valid disjoint writes, reject premature reuse and invalidate stale proofs. Measure direct acceptance, annotations, repair effort, descriptor bytes and residual runtime checks.
+
+<a id="q25hz"></a>
+
+- [ ] **Q25hz · Build and reuse a mathematical library with independently checked automation** · 160 h, range 80–240 · X
+  - **Owner** `holdfast-proofs`
+  - **Start** Alongside [proof authorship](#q25db), freeze a finite map library and an independent client proving that a range update preserves unrelated entries. Use the quantified frame from the [SMT trial](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) for development. Compare lemma discovery, automation and maintenance with [Lean and Mathlib](https://lean-lang.org/learn/) and handwritten Rocq.
+  - **Check** Generate reusable proof terms from [locked HoldFast packages](docs/tooling/elaboration-prototype.md#locked-mathematical-packages). Replay the same emitted closure through [both checkers](docs/extensions/proof-automation-kernel-diversity.md#local-gallina-packages) without hand translation, search or added assumptions. Reject a false lemma and a stale import. Report unsupported declarations, goals closed, lemma reuse, review and [repair cost](docs/assurance/workflow-contract.md#proof-search-and-replay-under-change) after changing a representation.
+
+<a id="q25ia"></a>
+
+- [ ] **Q25ia · Infer effect and cleanup bounds for separately compiled callbacks** · 96 h, range 48–144 · X
+  - **Owner** `handler-laws`
+  - **Start** After the [bounded service](#q25bw), use the [capture and disposal laws](#q25bf) with nested [lexical handlers](docs/extensions/handlers-async.md#handler-lookup-capture-and-return) for the same operation. Compare with explicit contracts and the common control flow in [Koka](https://koka-lang.github.io/koka/doc/book.html) or Effekt.
+  - **Check** Infer internal effects, captures and work bounds under fixed exports. Compare ready, suspended, cancelled and abandoned executions to the resource model. Detect wrong-handler interception, an escaped loan, missed disposal and a stale bound after a callback edit. Measure annotations, inference time, peak frame storage and cancellation latency.
+
+<a id="q25ib"></a>
+
+- [ ] **Q25ib · Preserve distributed service guarantees across failures and upgrades** · 240 h, range 120–360 · X
+  - **Owner** `distributed-protocols`
+  - **Start** Extend [binary sessions](docs/extensions/quotients-relational-sessions.md#dependent-linear-session-types-and-choreographies) and [hosted recovery](#q25ei) to a client, coordinator and worker with bounded queues. Freeze message versions, authority, durable storage, retry limits and fairness assumptions. Compare an Erlang/OTP service or a [Unison](https://www.unison-lang.org/docs/tour/_big-technical-idea/) deployment on the same protocol.
+  - **Check** Generate role implementations from one protocol and check their traces against an independent model. Inject duplicate, reordered and lost messages, queue saturation, partition, restart after commit and a rolling upgrade. Reject a stale worker and incompatible peers. Prove at most one durable effect per key within the [replay window](docs/language/application-profile.md#cancellation-and-transactions). Require reconciliation for unresolved keys after expiry. Prove progress under explicit recovery assumptions. Measure recovery time, backlog, upgrade edits and operator intervention on separate nodes.
+
+<a id="q25ic"></a>
+
+- [ ] **Q25ic · Compare verified systems programming on an evolving binary format** · 120 h, range 60–180 · X
+  - **Owner** `systems-comparison`
+  - **Start** After the [packet](#q25ba) and [independent package](#q25bb) trials, select an unrelated format with nested lengths and optional fields. Compare with [EverParse3D](https://www.microsoft.com/en-us/research/publication/hardening-attack-surfaces-with-formally-proven-binary-format-parsers/) for generation and Verus for hand-authored ownership proofs.
+  - **Check** Derive bounds, framing and view proofs from a reusable format description. Add a field while preserving old messages. Challenge all implementations with inconsistent lengths, wrong error precedence and excess read authority. Measure handwritten obligations, repair time, throughput and copies. Separately prove [exact-image authority](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim) against [untrusted linked callers](#q25ap).
+
+<a id="q25id"></a>
+
+- [ ] **Q25id · Reuse verified compilation evidence after a local optimization** · 96 h, range 48–144 · X
+  - **Owner** `native-qualification`
+  - **Start** Use a qualified [native pass](#q25dg), its [consumer](#q25dj) and a full clean rebuild. Map the corresponding preservation theorem and trusted steps in [CakeML or Pancake](docs/assurance/verification-strategy.md#compilation-and-executable-models) for a common explicit-memory loop.
+  - **Check** Track proof dependencies through changed code and relocations. Replay unaffected proofs, regenerate affected ones and require the same [final-image verdict](docs/assurance/compiler-route-contract.md#equivalent-artifact-endpoint) as a full check. Reject stale evidence for a changed call target and an altered cold branch. Measure rechecked obligations, rebuild time, peak memory, code bytes and cycles. Compare peer timings only on matched targets.
+
+<a id="q25ie"></a>
+
+- [ ] **Q25ie · Carry one observable service guarantee through processor refinement** · 160 h, range 80–240 · X
+  - **Owner** `holdfast-hardware`
+  - **Start** Select a [device client](#q25ej), admitted image and [hardware proof](#q25dm) for the same machine configuration. Compare the proof boundary with the [Bedrock2 and Kami controller](https://samuelgruetter.net/assets/lightbulb_pldi21.pdf).
+  - **Check** Compose one theorem from incoming bytes to device writes. Require the specified output for valid requests, isolation on refusal and progress under explicit device assumptions. Change a device mapping and reuse unaffected proofs. Reject disagreement between software and hardware maps and a missing completion event under the progress premises. Measure assumptions, proof reuse and repair effort. Identify the exact [hardware artifact](docs/extensions/unified-source-contract.md#hardware) covered.
+
+<a id="q25if"></a>
+
+- [ ] **Q25if · Measure portable parallel speedups under a fixed result contract** · 144 h, range 72–216 · X
+  - **Owner** `compute-comparison`
+  - **Start** Select an independent reduction workload with qualified scalar and parallel operations. Freeze [numerical guarantees](docs/extensions/numerical-workloads.md#portability-and-numerical-guarantees), input sizes and two supported configurations. Use a scalar reference and a tuned Rust or C++ implementation on each.
+  - **Check** Derive a checked parallel schedule from the same source. Verify disjoint writes, synchronization, partial final blocks and reduction order or error bounds. Reject a missing barrier and a dropped tail. Report crossover sizes, total latency including setup and transfers, throughput, peak storage, code growth and porting effort under the [target cost protocol](docs/language/systems-profile.md#runtime-costs-and-reproducibility).
+
+<a id="q25ig"></a>
+
+- [ ] **Q25ig · Measure sustained productivity across a maintainer handoff** · 120 h, range 60–180 · X
+  - **Owner** `authoring-tools`
+  - **Start** Follow the [first hour](#q25hn) and [hosted application](#q25ei) with independent teams maintaining unfamiliar packages. Match prior experience, rotate tool order and assign distinct unseen tasks against Rust or the host-native baseline. Compare proof repairs with Verus or Dafny at matching evidence endpoints.
+  - **Check** Prototype a diagnostic or library improvement for the costliest observed repair. Have another maintainer diagnose a failure, change an API and upgrade a dependency. Independently review fixes against seeded contract weakenings and hidden tests. Report completion, missed defects, abandoned attempts, time to reviewed fix, edit latency and learning costs across rounds. Preserve [public guarantees](docs/assurance/workflow-contract.md#reviewing-a-public-contract-change) throughout.
 
 ## Planning basis and scope
 
