@@ -640,7 +640,12 @@ returns two shared byte spans and one Boolean. Its cleanup protocol closes
 a returned subslice before the parent returned alongside it. This is a
 condition of this interface. Two direct views of the same input impose no
 such order. The provider chooses the tag while it still knows which field
-holds the subslice. Hiding that choice makes complete cleanup impossible.
+holds the subslice. The decoder uses one fixed script per tag. The public
+summary omits the mapping from input flags to routes. Neither those flags
+nor the descriptor addresses or lengths select a script. Under this rule
+hiding the tag makes complete cleanup impossible. The C probe checks lengths
+after dispatch to detect parent-first cleanup. A caller allowed to inspect
+other fields to select its order would need a separate minimality proof.
 The [observer](../../tools/tests/fixtures/loan-observer.hf) counts one byte
 read through each field when both are readable and nonempty. The fallback
 performs no byte reads. The budget comparison uses the successful path.

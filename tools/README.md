@@ -401,8 +401,10 @@ The [packet caller](rocq/packet_caller.v) connects the five modeled exits to
 destination reuse. On success a live view blocks the write until close.
 The source-core binding applies this law to the extracted validator.
 It also applies the [arena restoration theorem](rocq/packet_resources.v)
-under explicit byte-store and initialization premises. The
-`reconstruction_theorems` inventory includes those laws and their controls.
+under explicit byte-store and initialization premises. With represented
+spans and a bounded arena the [span proof](rocq/packet_resources.v#span_resources)
+connects the elaborated result, destination and returned loan to the backing
+bytes. The `reconstruction_theorems` inventory includes those laws and their controls.
 For Q25bb it reconstructs the committed copy-service source and ring-law
 digests, elaborated Gallina and generated live-ID binding, both theorem
 inventories, empty assumption inventories and recorded replay mode. The

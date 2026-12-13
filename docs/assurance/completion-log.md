@@ -167,6 +167,10 @@ carry no completed hours.
 | Q25hv | I | 12 | 7–17 | n/a | n/a |
 | Q25hw | I | 8 | 5–11 | n/a | n/a |
 | Q25hx | I | 8 | 4–12 | n/a | n/a |
+| Q25hp | I | 8 | 5–11 | n/a | n/a |
+| Q25fg | X | 52 | 32–72 | n/a | n/a |
+| Q25ih | I | 10 | 6–14 | n/a | n/a |
+| Q25ii | X | 16 | 9–23 | n/a | n/a |
 | Q25hq | I | 26 | 15–37 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
@@ -7427,6 +7431,8 @@ Dynamic guards and wider crossing remain pending.
 
 ## Q25fg · Evaluate opaque loan interfaces in separate checked packages
 
+Landed on 2026-12-13. Estimate 52 h (32–72), actual n/a.
+
 The finite Rocq model proves exact checking of close and owner-access scripts
 after merging hidden routes. Its event-budget characterization distinguishes
 correlated routes that agree on individual origin facts. It also proves a
@@ -7435,7 +7441,7 @@ lower bound for independent route and charge cases in an exact-balance family.
 The [focused audit](../../tools/tests/test_holdfast_loan_interfaces.py) checks
 the theorems and distinguishing examples with Rocq and `rocqchk`.
 [Model and research comparison](../language/loan-analysis.md#opaque-loan-interfaces) ·
-[Pending package qualification](../../PLAN.md#q25fg)
+[Paired package evidence](../../tools/toolchain/loan_pair_routes.py)
 
 Rocq connects complete close scripts to ranked public outcomes and checks
 obstruction size, hypergraph realization, the two-disjoint-edge reduction,
@@ -7457,13 +7463,31 @@ separately, seven [finite-model theorems](../../tools/rocq/opaque_loan_trial.v)
 with no reported axioms.
 
 The [six comparisons](../../tools/toolchain/opaque_loan_trial.py#_compare_six_scenarios)
-use explicit routes for safe and unsafe orders, hidden and represented
-outcomes, aliased inputs, forwarding and a private branch that breaks a
-joint budget. The [cleanup tags](../../tools/toolchain/opaque_loan_trial.py#_evaluate_disclosure_and_abi)
-also use explicit fixtures. The package checks establish no correspondence
-between these multi-handle routes and the single-view sources. The 40-byte
-descriptor is a layout assumption. The [native dispatch trial](#q25fk-qualify-native-cleanup-tag-dispatch-at-a-fixed-descriptor-abi)
-measures a different, 104-byte descriptor.
+use a separate [paired provider](../../tools/tests/fixtures/loan-pairs.hf),
+[relay](../../tools/tests/fixtures/loan-relay.hf) and
+[observer](../../tools/tests/fixtures/loan-observer.hf). The observer and
+relay stay fixed across two locks. For each lock Rocq and `rocqchk` audit
+12 return equations, the guarded byte reads and five opaque call equations
+without axioms. Swapping the two fields in the evidence alone fails replay.
+The tag-only decoder needs two orders. Both checkers reject the reversed
+order and find no complete order if the tag is hidden.
+
+For crossed and grouped aliased arguments, the independent summary bounds
+reads from one backing by two in both cases. The joint bounds are one and
+two respectively. After forwarding, the independent and joint summaries
+occupy 617 and 596 compact JSON bytes and give bounds of two and one.
+Adding a private branch keeps the 303-byte independent summary unchanged.
+The joint summary grows from 314 to 448 bytes and detects the increase from
+one read to two. The report records single-query nanoseconds, including
+composition for forwarding. These samples establish no speed ranking.
+
+The [C11 replay](../../tools/tests/fixtures/loan-pair-abi.c) exercised 18
+choices per lock against the same caller. The 40-byte descriptor has a
+tag at offset 32 and a four-byte dispatch table. Flipping the nested
+tag exposed parent-first cleanup. This host probe replays projected
+routes. The [ring fixture](#q25fk-qualify-native-cleanup-tag-dispatch-at-a-fixed-descriptor-abi)
+and its 104-byte layout are separate. [Target admission](../../PLAN.md#q25aq)
+remains open.
 [Opaque loan controls](../../tools/tests/test_holdfast_opaque_loan_trial.py)
 
 ## Bounded HoldFast machine model checking
@@ -7532,7 +7556,7 @@ joint encoder violates 16 expected writebacks with the original caller.
 The 14 focused WSL cases pass.
 [Native experiment](../language/loan-disclosure.md) ·
 [Native controls](../../tools/tests/test_holdfast_loan_disclosure_native.py) ·
-[Checked package trial](../../PLAN.md#q25fg)
+[Checked package trial](#q25fg-evaluate-opaque-loan-interfaces-in-separate-checked-packages)
 
 <a id="q25fl-verify-the-offline-release-artifact-inventory-and-packet-walkthrough"></a>
 
@@ -8705,8 +8729,8 @@ and both search updates. Five missing or changed premises refuse. Rocq
 and `rocqchk` check the [word search](../../tools/rocq/lower_bound_words.v)
 against the [integer model](../../tools/rocq/lower_bound.v) for every fuel
 bound. The signed and unsigned partitions hold without axioms. The
-ordinary elaborator still needs to prove the complete loop's back edge
-and relate its generated fold to this model.
+ordinary elaborator's [complete loop proof](#q25hp-qualify-sequential-contract-well-formedness-and-bounded-range-quantifier-lemmas)
+uses the same partition to compare the two results.
 
 <a id="q25hq-qualify-clause-attributed-refuted-vs-unproved-diagnostics"></a>
 
@@ -8726,3 +8750,71 @@ and independent SARIF importer accepted both a refutation and a residual.
 The CLI, SARIF and stdio LSP share one diagnostic producer. It inspects
 the first ordinary failure or the two projected searches and supplies no
 proof authority.
+
+<a id="q25hp-qualify-sequential-contract-well-formedness-and-bounded-range-quantifier-lemmas"></a>
+
+## Q25hp · Qualify sequential contract well-formedness and bounded-range quantifier lemmas
+
+Landed on 2026-12-13. Remaining estimate 8 h (5–11), actual n/a.
+
+The [typed loop rule](../../tools/toolchain/elaborate_search.py) uses the
+sorted input, two bound updates and decreasing width. It extends the
+[ordered checks](#q25hu-check-ordered-contract-premises-on-scalars-and-byte-spans),
+[word arithmetic](#q25hw-check-word-span-contracts-and-midpoint-arithmetic)
+and [range lemmas](#q25hx-reconstruct-bounded-partitions-and-simulate-represented-search).
+Rocq and `rocqchk` checked the inductive step, progress, all six guarantees,
+located arithmetic equations and both empty inputs without axioms.
+The [fold proof](../../tools/rocq/lower_bound_words.v#fold_agrees) identifies
+each result with the represented and integer searches using at most 64
+comparisons in those models. The generated fold has a different fuel bound.
+
+Both [functions](../../examples/lower_bound.hf) required zero source edits.
+Each has five public clauses to four proof annotations (three invariants
+and one measure), one `in`, one `reads` and one read permission. No mode
+repair, proof argument or explicit proof step was needed. The first
+unproved goal was the quantified partition at the back edge, followed by
+strict width decrease. One rule covers both types. Three replay repairs
+addressed zero normalization, binder syntax and the integer library import.
+The [controls](../../tools/tests/test_holdfast_lower_bound.py) accepted both
+renamings and refused 24 edits. Summing the endpoints can overflow.
+Retreating to `mid - 1` first fails checked subtraction. On `[0, 1]` with
+key 1 the independent model also exposes the lost suffix invariant.
+[Measurement protocol](workflow-contract.md#measurement-record-and-sampling)
+
+<a id="q25ih-prove-packet-guard-evaluation-and-checksum-byte-addressing-in-clight"></a>
+
+## Q25ih · Prove packet guard evaluation and checksum byte addressing in Clight
+
+Landed on 2026-12-13. This part of Q25at carries 10 h (6–14), actual n/a.
+Q25at retains 24 h (15–33).
+
+The [Clight replay](../../tools/README.md#packet-clight-additions) checks
+the widened length and five comparisons, the three additions, the read
+arguments and the signed displacement. Given the represented packet block,
+the in-bounds load agrees with the selected list element. All five theorems
+use the same five external assumptions. The recursive audit permits fifteen
+in the imported context. A changed header offset, reversed payload limit and
+doubled stride each fail. The proof assumes the printed names, temporary
+values and memory relation. The [frontend](../../PLAN.md#q25at) still owes
+the typed node identities, builtin calls and surrounding execution.
+
+<a id="q25ii-relate-elaborated-packet-spans-to-arena-bytes-and-caller-loans"></a>
+
+## Q25ii · Relate elaborated packet spans to arena bytes and caller loans
+
+Landed on 2026-12-13. This part of Q25as carries 16 h (9–23), actual n/a.
+Q25as retains 80 h (47–113).
+
+The [span proof](../../tools/rocq/packet_resources.v#span_resources)
+relates the elaborated byte and word operations, including checksum XOR,
+to all five classifier exits. Under the byte-bank laws, initialization,
+span representation and 36-bit arena bound, each destination byte and the
+packet frame agree with the arena writes. The read-only view starts at the
+destination's payload and reads the corresponding bytes. A live view
+prevents owner writes. Closing it permits reuse and rules out stale reads.
+Refusal permits immediate reuse. The [generated binding](../../tools/toolchain/packet_source_core.py)
+applies the law to execution after theorem erasure. The controls check a
+two-byte view and unchanged suffix, then reject a missing byte, a shifted
+origin, a read-only destination and a changed packet byte.
+Instantiating the byte bank and caller
+on the [admitted machine](../../PLAN.md#q25an) remains open.
