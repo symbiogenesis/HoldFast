@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bounded pure compiler operations shared by batch and interactive tools."""
 
-import hashlib
 import subprocess
 from collections.abc import Callable
 from typing import cast
@@ -84,7 +83,7 @@ def validate_format(snapshot: SourceSnapshot, raw: dict[str, object]) -> str | N
         if not isinstance(raw, dict):
             raise InspectionError("Invalid pure prototype formatting object")
         encode_message(raw)
-        if raw.get("source_sha256") != hashlib.sha256(snapshot.source).hexdigest():
+        if raw.get("source_sha256") != snapshot.source_sha256:
             raise InspectionError("Formatting result differs from the current source")
         if raw.get("status") == "unavailable":
             if (set(raw) == {"status", "reason", "source_sha256"}

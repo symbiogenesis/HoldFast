@@ -1,8 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 """Cross-check compiler and editor positions against authored byte boundaries."""
 
+import hashlib
+
 from tests.harness import Case, ensure, raises
 from toolchain.source import SourceIndex, SourceSnapshot
+
+
+def _source_digest() -> None:
+    snapshot = SourceSnapshot("memory:index", 1, "aé😀\r\n", 1)
+    digest = snapshot.source_sha256
+    ensure(digest is snapshot.source_sha256 and digest == hashlib.sha256(snapshot.text.encode()).hexdigest(),
+           "snapshot did not retain the full digest of its exact UTF-8 bytes")
+    reopened = SourceSnapshot("memory:copy", 2, snapshot.text, 3)
+    ensure(reopened.source_sha256 == digest and reopened.identity != snapshot.identity,
+           "source digest and editor identity must bind different inputs")
+    edited = SourceSnapshot(snapshot.uri, 2, "aé😀\n", 2)
+    ensure(edited.source_sha256 != digest, "source digest ignored a line ending change")
 
 
 def _coordinates() -> None:
@@ -48,5 +62,6 @@ def _refusals() -> None:
 
 
 def cases() -> list[Case]:
-    return [Case("source-index-compiler-and-editor-boundaries", _coordinates),
+    return [Case("source-snapshot-retains-exact-byte-digest", _source_digest),
+            Case("source-index-compiler-and-editor-boundaries", _coordinates),
             Case("source-index-invalid-positions-and-clamping", _refusals)]

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Immutable diagnostic source identities and explicit source coordinate units."""
 
-import hashlib
 import json
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field
@@ -9,6 +8,7 @@ from functools import cached_property
 from typing import TypeGuard
 
 from toolchain.ast import MAX_SOURCE_BYTES, byte_line_starts
+from toolchain.hashing import sha256_bytes
 
 MAX_URI_BYTES = 4096
 
@@ -125,9 +125,14 @@ class SourceSnapshot:
         return self.text.encode("utf-8")
 
     @cached_property
+    def source_sha256(self) -> str:
+        """Bind the exact UTF-8 bytes independently of the editor session."""
+        return sha256_bytes(self.source)
+
+    @cached_property
     def identity(self) -> str:
         fields = [self.uri, self.version, self.generation, self.text]
-        return hashlib.sha256(json.dumps(fields, ensure_ascii=False).encode("utf-8")).hexdigest()
+        return sha256_bytes(json.dumps(fields, ensure_ascii=False).encode("utf-8"))
 
     @cached_property
     def index(self) -> SourceIndex:

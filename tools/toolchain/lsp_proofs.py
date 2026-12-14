@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Read-only LSP hover for exact-source mathematical proof observations."""
 
-import hashlib
 from collections.abc import Callable
 from typing import cast
 
@@ -14,7 +13,7 @@ type Compiler = Callable[[dict[str, object]], dict[str, object]]
 def hover(snapshot: SourceSnapshot, position: Position, compile_source: Compiler) -> dict[str, object] | None:
     """Project the bounded worker's validated hole and assertion inventory."""
     result = compile_source({"action": "compile", "source": snapshot.text})
-    if result.get("sourceHash") != hashlib.sha256(snapshot.source).hexdigest():
+    if result.get("sourceHash") != snapshot.source_sha256:
         raise InspectionError("Mathematical proof observations differ from the open source")
     error = cast("dict[str, object]", result.get("error", {}))
     if error.get("kind") in {"internal", "timeout"}:

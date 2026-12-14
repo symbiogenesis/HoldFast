@@ -8,7 +8,6 @@ from typing import cast
 from toolchain import clause_models, elaborate, lower_bound, parser, sarif, sarif_reader
 from toolchain.ast import HoldFastError, SourceSites
 from toolchain.elaborate_holes import FailedClause, OpenGoalsError, clause_observer
-from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes, json_digest
 from toolchain.source import SourceSnapshot
 
@@ -102,7 +101,7 @@ def diagnose(compiled: parser.Build, snapshot: SourceSnapshot, *, max_models: in
 def _data(snapshot: SourceSnapshot, finding: Finding) -> Object:
     site = SourceSites(snapshot.source).at(finding.span[0])
     return {**asdict(finding), "line": site.line, "column": site.column, "message": finding.message(),
-            "source_sha256": sha256_bytes(snapshot.source), "proof_authority": False}
+            "source_sha256": snapshot.source_sha256, "proof_authority": False}
 
 
 def _range(snapshot: SourceSnapshot, span: Span) -> dict[str, dict[str, int]]:
@@ -128,7 +127,7 @@ def report(compiled: parser.Build, snapshot: SourceSnapshot, *, producer: str, m
     findings = diagnose(compiled, snapshot, max_models=max_models, smt=smt)
     complete = all(f.status in {"Refuted", "Rejected"} for f in findings)
     manifest: Object = {"scope": "holdfast-standalone-clause-diagnostics-v1", "target": "source",
-                        "producer_sha256": producer, "source_sha256": sha256_bytes(snapshot.source),
+                        "producer_sha256": producer, "source_sha256": snapshot.source_sha256,
                         "uri": snapshot.uri, "max_models": max_models, "smt": smt,
                         "proof_authority": False, "complete": complete}
     if not as_sarif:

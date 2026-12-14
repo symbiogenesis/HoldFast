@@ -57,7 +57,7 @@ def producer_identity() -> dict[str, object]:
 
 
 def _binding(document: SourceSnapshot, configuration: str, target: str) -> dict[str, object]:
-    return {"uri": document.uri, "source_sha256": sha256_bytes(document.source),
+    return {"uri": document.uri, "source_sha256": document.source_sha256,
             "producer": producer_identity(), "configuration": configuration, "target": target,
             "coordinate_unit": "utf8-byte", "symbol_lifetime": "snapshot"}
 
