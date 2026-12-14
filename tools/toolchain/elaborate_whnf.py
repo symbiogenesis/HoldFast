@@ -578,7 +578,10 @@ class _WhnfMixin:
                 if l_kind == "zero":
                     self.tick(True)
                     return _term("nat", value=0)
-                if r_kind == "zero":
+                # Gallina's Nat.sub matches its first operand first. For
+                # symbolic n, n - 0 = n needs a proof even after peeling
+                # equal successors from both operands.
+                if l_kind == "succ" and r_kind == "zero":
                     self.tick(True)
                     return left
                 if l_kind == "succ" and r_kind == "succ" and l_pred is not None and r_pred is not None:
