@@ -10,8 +10,8 @@ import os
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable
-from contextlib import nullcontext
+from collections.abc import Callable, Generator
+from contextlib import ExitStack, contextmanager, nullcontext
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -147,6 +147,31 @@ def _expect_refusal(action: Callable[[], object], expected_fragment: str) -> Non
         expected_fragment in str(caught.exception),
         f"expected ValueError containing {expected_fragment!r}, got {caught.exception!r}",
     )
+
+
+@contextmanager
+def _unchanged_sources(root: Path) -> Generator[None]:
+    """Check the real checkout before and after varying only reports or external artifacts."""
+    root = root.resolve(strict=True)
+    revision = corpus.git_revision(root)
+    closure = corpus.committed_source_closure(root, revision)
+
+    def fixture_revision(checkout: Path) -> str:
+        ensure(checkout == root, "handoff requested a different checkout")
+        return revision
+
+    def fixture_closure(checkout: Path, requested: str) -> dict[str, str]:
+        ensure(requested == fixture_revision(checkout), "handoff requested a different revision")
+        return closure.copy()
+
+    try:
+        with (patch.object(handoff, "_git_revision", fixture_revision),
+              patch.object(handoff, "_compute_source_closure", fixture_closure)):
+            yield
+    finally:
+        ensure(corpus.git_revision(root) == revision, "checkout revision changed during handoff refusals")
+        ensure(corpus.committed_source_closure(root, revision) == closure,
+               "committed sources changed during handoff refusals")
 
 
 def _manifest_generation_and_roundtrip() -> None:
@@ -491,7 +516,7 @@ def _packet_receipt_bindings() -> None:
         replay = {"receipt": str(receipt), "receipt_sha256": receipt_digest, "source_proof_audit": proof_audit,
                   "proof_replayed": False}
         output = root / "handoff.json"
-        with patch.object(first_slice, "verify_bindings", return_value=binding) as verify:
+        with patch.object(first_slice, "verify_bindings", return_value=binding) as verify, ExitStack() as refusals:
             manifest = handoff.build_handoff(
                 ROOT, output_path=output, packet_receipt_path=receipt,
             )
@@ -503,6 +528,7 @@ def _packet_receipt_bindings() -> None:
                 ensure(report["freehold_tools"] == tools, "tool identities differ from the packet replay")
                 ensure(report["artifact_accepted"] is False, "development replay granted artifact acceptance")
 
+            refusals.enter_context(_unchanged_sources(ROOT))
             for altered in ({"receipt_sha256": "0" * 64}, {"proof_replayed": True}):
                 _write_manifest(output, _resign({**manifest, "packet_replay": {**replay, **altered}}))
                 _expect_refusal(lambda: handoff.verify_handoff(ROOT, output), "packet")
@@ -578,7 +604,7 @@ def _packet_receipt_bindings() -> None:
             lambda: handoff.build_handoff(ROOT, protected_entry_path=entry_path),
             "compiler-backed packet receipt",
         )
-        with patch.object(first_slice, "verify_bindings", return_value=binding):
+        with patch.object(first_slice, "verify_bindings", return_value=binding), ExitStack() as refusals:
             attached = handoff.build_handoff(
                 ROOT, output_path=output, packet_receipt_path=receipt, protected_entry_path=entry_path,
             )
@@ -601,6 +627,7 @@ def _packet_receipt_bindings() -> None:
                        f"verification changed the declared linked path for {case}")
                 ensure(reported["elf_sha256"] == hashlib.sha256((root / f"{case}.elf").read_bytes()).hexdigest(),
                        f"verification lost the ELF identity for {case}")
+            refusals.enter_context(_unchanged_sources(ROOT))
             _write_manifest(entry_path, {
                 **entry_report, "execution_scope": {**scope, "validation": "simulator-observed", "premises": {}},
             })
@@ -773,10 +800,11 @@ def _protected_replay_refusals(
 
 
 def _adversarial_refusals() -> None:
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-refusals-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25ar-refusals-") as temporary, ExitStack() as refusals:
         tmp = Path(temporary)
         manifest_path = tmp / "handoff.json"
         base = handoff.build_handoff(ROOT, output_path=manifest_path)
+        refusals.enter_context(_unchanged_sources(ROOT))
 
         # 1. Tampered manifest_sha256.
         tampered_digest = copy.deepcopy(base)
@@ -1503,19 +1531,20 @@ def _frontend_coverage_binding() -> None:
                str(qualify.call_args_list))
 
         # Both producers could agree on a stale file, so check their inputs against the pinned sources.
-        for unit in unit_sha256:
-            with (
-                patch.dict(unit_sha256, {unit: "0" * 64}),
-                patch.object(frontend_correspondence, "qualify_frontend_correspondence", return_value=report),
-                patch.object(packet_source_core, "qualify_packet_source_core", side_effect=qualify_core),
-            ):
-                refusal = "packet composition proof units differ"
-                _expect_refusal(
-                    lambda: handoff.build_handoff(root, run_live_checks=True, replay_rocq=True),
-                    refusal,
-                )
-                _write_manifest(output, replay_manifest)
-                _expect_refusal(lambda: handoff.verify_handoff(root, output), refusal)
+        with (
+            _unchanged_sources(root),
+            patch.object(frontend_correspondence, "qualify_frontend_correspondence", return_value=report),
+            patch.object(packet_source_core, "qualify_packet_source_core", side_effect=qualify_core),
+        ):
+            for unit in unit_sha256:
+                with patch.dict(unit_sha256, {unit: "0" * 64}):
+                    refusal = "packet composition proof units differ"
+                    _expect_refusal(
+                        lambda: handoff.build_handoff(root, run_live_checks=True, replay_rocq=True),
+                        refusal,
+                    )
+                    _write_manifest(output, replay_manifest)
+                    _expect_refusal(lambda: handoff.verify_handoff(root, output), refusal)
 
         _check_frontend_receipt_attachment(root, output, examples[0], example_sources[examples[0]], report, qualify_core)
 
@@ -1533,6 +1562,7 @@ def _frontend_coverage_binding() -> None:
         with (
             patch.object(frontend_correspondence, "qualify_frontend_correspondence", side_effect=AssertionError),
             patch.object(packet_source_core, "qualify_packet_source_core", side_effect=qualify_core) as qualify,
+            ExitStack() as refusals,
         ):
             ensure(verify(manifest, baseline)["status"] == "matched", "frontend coverage was refused")
             replay_verdict = verify(replay_manifest, replayed)
@@ -1579,6 +1609,7 @@ def _frontend_coverage_binding() -> None:
             copy_contract = contract_blocks["CopyPacketToDst"]
             erasure = cast("dict[str, object]", bound["module_erasure"])
             start, end = cast("list[int]", copy_contract["span"])
+            refusals.enter_context(_unchanged_sources(root))
             for stale, refusal in (
                 ({**bound, "module_erasure": {**erasure, "original_elaboration_sha256": "0" * 64}},
                  "erasure proof units differ from the packet elaboration"),
@@ -2125,6 +2156,7 @@ def _portable_handoff_bundle() -> None:
             patch.object(first_slice, "verify_bindings", side_effect=fake_verify_bindings),
             patch.object(first_slice, "export_bundle", side_effect=fake_export_bundle),
             patch.object(first_slice, "_execution_inputs", return_value=local_execution),
+            ExitStack() as refusals,
         ):
             attached = handoff.build_handoff(
                 ROOT, output_path=output, packet_receipt_path=receipt, protected_entry_path=entry_path,
@@ -2173,6 +2205,7 @@ def _portable_handoff_bundle() -> None:
             scope = cast("dict[str, object]", relocated["protected_entry_scope"])
             ensure(scope["validation"] == "retained-trace-replay", f"unexpected scope: {scope!r}")
 
+            refusals.enter_context(_unchanged_sources(ROOT))
             compile_log = bundle_dir / "protected/compiler/packet_component.compile.log"
             original_log = compile_log.read_bytes()
             compile_log.write_bytes(b"other compiler output")
