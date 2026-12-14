@@ -90,7 +90,7 @@ class _StatementsMixin:
     def _branch_guard(
         self: _Elaborator, condition: _Term, truth: bool, *, stable_alias: bool = False,
     ) -> tuple[_Binding, ...]:
-        if not self.in_executable_function:
+        if not self.in_executable_function and self.current_induction is None:
             return ()
         cond_w = self.resolve(condition)
         if ((cond_w.kind == "var" and self.whnf(self.types[cast("int", cond_w.value)]) == _BOOL)
@@ -4126,9 +4126,12 @@ class _StatementsMixin:
 
         saved_active_len = len(self.active_facts)
         self.active_facts.extend(self._fact_bool_terms(active_facts, extended))
+        saved_induction_facts = self.induction_facts
         try:
             for index, statement in enumerate(statements):
                 self.site = statement
+                if self.current_induction is not None:
+                    self.induction_facts = (*active_facts, *statement_facts)
                 kind = cast("str", statement["kind"])
                 if kind == "guard_scope":
                     extended = self._leave_statement_scope(cast("tuple[str, ...]", statement["locals"]), extended)
@@ -4680,6 +4683,7 @@ class _StatementsMixin:
                 return finish(unit_val)
             raise self.fail("type", "a pure block requires an explicit terminal return", node)
         finally:
+            self.induction_facts = saved_induction_facts
             del self.active_facts[saved_active_len:]
 
     def branch(self: _Elaborator, node: Node, environment: dict[str, _Binding], expected: _Term | None,

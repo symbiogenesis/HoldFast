@@ -91,6 +91,60 @@ class _ParsedEffects:
     has_positive: bool
 
 
+@dataclass(frozen=True)
+class _NatInduction:
+    """Prove the statement for every tuple whose measure is below a fresh bound."""
+
+    measure: _Term
+    bound: _Term
+
+    def below(self, bound: _Term, *, strict: bool = True) -> _Term:
+        test = _apps(_constant("<" if strict else "<="), self.measure, bound)
+        return _apps(_constant("Eq"), _BOOL, test, _term("bool", value=1))
+
+    def hypothesis(self, elab: _Elaborator, variables: list[_Term], result: _Term) -> _Term:
+        # A call can pass a later parameter in an earlier position. Give the
+        # telescope fresh binders so instantiation cannot capture that argument.
+        hypothesis = elab.pi(self.below(self.bound), result)
+        for variable in reversed(variables):
+            old = cast("int", variable.value)
+            new = elab.fresh(elab.types[old])
+            if old in elab.parameter_names:
+                elab.parameter_names[cast("int", new.value)] = elab.parameter_names[old]
+            hypothesis = elab.wrap("pi", [new], elab.substitute(hypothesis, old, new))
+        return hypothesis
+
+    def step(self, elab: _Elaborator, node: Node, result: _Term, environment: dict[str, _Binding]) -> _Term:
+        premise = self.below(self.bound, strict=False)
+        evidence = elab.fresh(premise)
+        checked = elab.block(node, environment, result, facts=(_Binding(evidence, premise),))
+        return elab.wrap("lam", [evidence], checked.term)
+
+    def proof(
+        self, elab: _Elaborator, variables: list[_Term], result: _Term, recursive: _Term, body: _Term,
+    ) -> _Term:
+        # At bound zero the strict bound reduces to false = true. At S k it
+        # reduces to measure <= k, and the recursive hypothesis is available at k.
+        fuel = elab.fresh(_NAT)
+        family = elab.wrap("pi", variables, elab.pi(self.below(fuel), result))
+        signature = elab.wrap("pi", [fuel], family)
+        loop = elab.fresh(signature)
+        impossible = elab.fresh(self.below(_term("nat", value=0)))
+        base = elab.wrap("lam", [*variables, impossible], _apps(_constant("holdfast_false_true_elim"), result, impossible))
+        step = elab.substitute(body, cast("int", recursive.value), _app(loop, self.bound))
+        match = _term(
+            "nat_match", elab.wrap("lam", [fuel], family), fuel, base,
+            elab.wrap("lam", [self.bound, *variables], step),
+        )
+        induction = _term(
+            "fix", signature, elab.wrap("lam", [fuel], match),
+            _term("nat", value=fuel.value), _term("nat", value=0), value=loop.value,
+        )
+        start = _apps(induction, _app(_constant("Succ"), self.measure), *variables,
+                      _app(_constant("holdfast_nat_leb_refl"), self.measure))
+        return elab.wrap("lam", variables, start)
+
+
 class _DeclarationsMixin:
     def _proof_body(self: _Elaborator, declaration: Node) -> Node:
         body = self.node(declaration["body"])
@@ -1518,6 +1572,8 @@ class _DeclarationsMixin:
 
     def _has_unapplied_rec_var(self: _Elaborator, term: _Term, rec_var_id: int) -> bool:
         expected_arity = len(self.current_rec_generics) + len(self.current_rec_params) + len(self.current_rec_witnesses)
+        if self.current_induction is not None:
+            expected_arity += 1
         checked_work: dict[int, int] = {}
 
         def visit(node: _Term) -> bool:
@@ -3572,6 +3628,7 @@ class _DeclarationsMixin:
             post_env_facts: list[_Term] = []
             post_state_images: list[tuple[_Term, _Term]] = []
             self_var: _Term | None = None
+            induction: _NatInduction | None = None
             candidates: list[tuple[int, int]] = []
             req_bool_terms: list[_Term] = []
             call_requirements: list[_Term] = []
@@ -3723,7 +3780,15 @@ class _DeclarationsMixin:
                     body_node = self.node(raw_body)
                     if kind == "definition":
                         body_node = definition_expression(body_node)
-                if decreases_clauses:
+                if decreases_clauses and kind in {"theorem", "lemma"} and not is_post_env_theorem:
+                    saved_measure_facts = len(self.active_facts)
+                    self.active_facts.extend(req_bool_terms)
+                    try:
+                        measure = self.check(self.node(decreases_clauses[0]["value"]), _NAT, environment)
+                    finally:
+                        del self.active_facts[saved_measure_facts:]
+                    induction = _NatInduction(measure, self.fresh(_NAT))
+                elif decreases_clauses:
                     dec_contract = decreases_clauses[0]
                     dec_val = self.node(dec_contract["value"])
                     if dec_val["kind"] != "name":
@@ -3757,8 +3822,9 @@ class _DeclarationsMixin:
                         if self.whnf(self.types[cast("int", param_vars[p_idx].value)]) == _NAT
                     ]
                 signature = self.wrap("pi", variables, result)
-                self_var = self.fresh(signature)
-                self_binding = _Binding(self_var, signature, len(generics))
+                recursive_type = induction.hypothesis(self, variables, result) if induction else signature
+                self_var = self.fresh(recursive_type)
+                self_binding = _Binding(self_var, recursive_type, len(generics))
                 param_ids = tuple(cast("int", v.value) for v in [*generic_vars, *param_vars])
                 if call_requirements:
                     self.var_preconditions[cast("int", self_var.value)] = [(param_ids, req) for req in call_requirements]
@@ -3768,6 +3834,7 @@ class _DeclarationsMixin:
                 if name not in body_env:
                     body_env[name] = self_binding
                 self.current_rec_var = self_var
+                self.current_induction = induction
                 self.current_rec_name = name
                 self.current_rec_generics = list(generic_vars)
                 self.current_rec_params = list(param_vars)
@@ -3855,6 +3922,8 @@ class _DeclarationsMixin:
                         finally:
                             self.post_env = {}
                         body = _apps(_constant("Refl"), _BOOL, _term("bool", value=1))
+                    elif induction is not None:
+                        body = induction.step(self, body_node, result, body_env)
                     else:
                         body = self.check(body_node, result, body_env)
                     if self._has_unapplied_rec_var(body, cast("int", self_var.value)):
@@ -3932,6 +4001,7 @@ class _DeclarationsMixin:
                     self.body_effect_invocations = None
                     self.active_facts = saved_body_facts
                     self.current_rec_var = None
+                    self.current_induction = None
                     self.current_rec_effects = None
                     self.current_rec_name = None
                     self.current_rec_generics = []
@@ -3999,6 +4069,8 @@ class _DeclarationsMixin:
                 definition = self._emit_solver_trusted(
                     emitted, signature, node, "theorem proof step discharged by the untrusted solver", len(generics)
                 )
+            elif induction is not None and self_var is not None:
+                definition = induction.proof(self, variables, result, self_var, body)
             else:
                 lam_body = self.wrap("lam", variables, body)
                 if is_recursive and self_var is not None:
@@ -4125,12 +4197,14 @@ class _DeclarationsMixin:
                     for req_prop in reversed(req_props):
                         extra_res = self.pi(req_prop, extra_res)
                     extra_sig = self.wrap("pi", variables, extra_res)
-                    extra_self_var = self.fresh(extra_sig)
-                    extra_self_binding = _Binding(extra_self_var, extra_sig, len(generics))
+                    extra_recursive_type = induction.hypothesis(self, variables, extra_res) if induction else extra_sig
+                    extra_self_var = self.fresh(extra_recursive_type)
+                    extra_self_binding = _Binding(extra_self_var, extra_recursive_type, len(generics))
                     extra_body_env = dict(environment)
                     if name not in extra_body_env:
                         extra_body_env[name] = extra_self_binding
                     self.current_rec_var = extra_self_var
+                    self.current_induction = induction
                     self.current_rec_name = name
                     self.current_rec_generics = list(generic_vars)
                     self.current_rec_params = list(param_vars)
@@ -4143,7 +4217,8 @@ class _DeclarationsMixin:
                     self.used_domain_solver_in_proof = cast("bool", False)
                     self.final_theorem_facts = ()
                     try:
-                        extra_body = self.check(body_node, extra_res, extra_body_env)
+                        extra_body = (induction.step(self, body_node, extra_res, extra_body_env) if induction
+                                      else self.check(body_node, extra_res, extra_body_env))
                         if self._has_unapplied_rec_var(extra_body, cast("int", extra_self_var.value)):
                             raise self.fail("type", f"recursive reference to '{name}' must be a direct call", body_node)
                         extra_is_rec = self.current_rec_used
@@ -4151,6 +4226,7 @@ class _DeclarationsMixin:
                     finally:
                         self.active_facts = saved_extra_facts
                         self.current_rec_var = None
+                        self.current_induction = None
                         self.current_rec_name = None
                         self.current_rec_generics = []
                         self.current_rec_params = []
@@ -4167,6 +4243,8 @@ class _DeclarationsMixin:
                             "theorem proof step discharged by the untrusted solver",
                             len(generics),
                         )
+                    elif induction is not None:
+                        extra_def = induction.proof(self, variables, extra_res, extra_self_var, extra_body)
                     else:
                         extra_lam = self.wrap("lam", variables, extra_body)
                         if extra_is_rec:

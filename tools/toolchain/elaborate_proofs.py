@@ -2617,7 +2617,13 @@ class _ProofsMixin:
     def _elaborate_assert(
         self: _Elaborator, node: Node, environment: dict[str, _Binding], facts: tuple[_Binding, ...]
     ) -> _Binding:
-        result = self._assertion_proof(node, environment, facts)
+        saved_facts = self.induction_facts
+        if self.current_induction is not None:
+            self.induction_facts = facts
+        try:
+            result = self._assertion_proof(node, environment, facts)
+        finally:
+            self.induction_facts = saved_facts
         if self.in_inline_proof:
             free = self.free(result.type) | self.free(result.term)
             if free:
