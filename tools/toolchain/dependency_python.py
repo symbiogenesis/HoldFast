@@ -2,7 +2,6 @@
 """Review the Python tool closure and regenerate its exact dependency lock."""
 
 import ast
-import hashlib
 import io
 import json
 import os
@@ -25,6 +24,7 @@ from urllib.parse import quote, urlsplit
 
 from toolchain import pyversion
 from toolchain.dependency_audit import OSV, Finding, get_bytes, get_json, osv
+from toolchain.hashing import sha256_bytes
 
 PYPI = "https://pypi.org"
 CPYTHON = "https://www.python.org/api/v2/downloads/release/?is_published=true&pre_release=false"
@@ -157,7 +157,7 @@ def _sarif_schema_review(root: Path) -> Finding:
         source, pin, data = _sarif_schema(root)
     except (OSError, ValueError) as error:
         return Finding("protocol", name, "", "", "error", SARIF_OWNER.as_posix(), str(error))
-    observed = hashlib.sha256(data).hexdigest()
+    observed = sha256_bytes(data)
     if pin != observed:
         return Finding("protocol", name, pin, observed, "error", source,
                        "The official schema bytes changed. Review the standard and replay the independent reader.")
@@ -534,7 +534,7 @@ def _wheel_bytes(name: str, wheel: _Wheel, limit: int) -> bytes:
         if urlsplit(url).hostname != "files.pythonhosted.org" or _wheel_record(wheel.version, entry) != wheel:
             raise ValueError(f"PyPI does not corroborate {wheel.filename}")
         data = get_bytes(url, limit=limit)
-        if hashlib.sha256(data).hexdigest() != wheel.digest:
+        if sha256_bytes(data) != wheel.digest:
             raise ValueError(f"wheel digest mismatch for {wheel.filename}")
         return data
     raise ValueError(f"PyPI no longer supplies {wheel.filename}")
@@ -738,14 +738,14 @@ def _generator_native(wheels: list[_Wheel], license_sha256: str) -> tuple[str, s
             license_path = f"hypothesis-{pin.version}.dist-info/licenses/LICENSE.txt"
             license_body = _zip_member(wheel, license_path)
             # The campaign hashes the exact member bytes, with their recorded trailing newline.
-            if not license_body or hashlib.sha256(wheel.read(license_path)).hexdigest() != license_sha256:
+            if not license_body or sha256_bytes(wheel.read(license_path)) != license_sha256:
                 raise ValueError(f"{pin.filename} has changed license text")
             licenses.add(license_path)
             artifacts = [entry for entry in wheel.infolist() if entry.filename.startswith("hypothesis/_native")
                          and entry.filename.endswith((".pyd", ".so"))]
             if not artifacts or any(entry.file_size > 16_000_000 for entry in artifacts):
                 raise ValueError(f"{pin.filename} has no bounded native extension")
-            native.update(hashlib.sha256(wheel.read(entry)).hexdigest() for entry in artifacts)
+            native.update(sha256_bytes(wheel.read(entry)) for entry in artifacts)
     if len(licenses) != 1:
         raise ValueError("Hypothesis wheel license paths disagree")
     return licenses.pop(), native
@@ -801,7 +801,7 @@ def _upgrade_generator(root: Path, old: dict[str, str]) -> dict[str, str]:
         with zipfile.ZipFile(io.BytesIO(raw)) as wheel:
             license_path = licenses["sortedcontainers"][0].replace(old["sortedcontainers"], sortedcontainers.version)
             if (not _zip_member(wheel, license_path)
-                    or hashlib.sha256(wheel.read(license_path)).hexdigest() != licenses["sortedcontainers"][1]):
+                    or sha256_bytes(wheel.read(license_path)) != licenses["sortedcontainers"][1]):
                 raise ValueError("the sortedcontainers wheel has changed license text")
         licenses["sortedcontainers"] = license_path, licenses["sortedcontainers"][1]
     previous = path.read_bytes()
