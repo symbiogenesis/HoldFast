@@ -303,8 +303,15 @@ Results carry the declaring module name and sort by module and source span.
 Queries may run with no open document. An unconfigured server omits the
 workspace symbol capability. More than 256 matches return `RequestFailed`.
 
-The worker has 15 seconds to check the lock, parser and package contents for
-each lookup. Every open member of the closure must match its locked bytes.
+The [workspace worker](../../tools/toolchain/lsp_workspace.py) retains one
+immutable navigation snapshot. Definitions, references and symbol searches
+share the same source bytes, declaration identities, resolved uses and
+reference coverage check. Each lookup has 15 seconds. Before reuse, the
+worker rechecks the exact lock bytes, parser, compiler, manifests and all
+declared files against the lock. A new lock requires a successful package
+build before it can replace the snapshot. Worker exit releases the snapshot.
+
+Every open member of the closure must match its locked bytes on each query.
 A changed overlay, out-of-sync dependency, stale lock, failed build or worker
 timeout returns `RequestFailed`. An out-of-sync requested document returns
 `ContentModified`. Restore the overlay or save the changes and refresh the
