@@ -248,7 +248,7 @@ Operators run from weakest to strongest binding.
 | 13 | Record update `e with { Field = v, ... }` | Left | M |
 | 14 | Prefix `!`, `-`, `~`, `*p`, `&place`, `move`, `in`, `ref`, `out` | Right | P (`!`), M (`-`, `~`, `move`, `in`, `ref`, `out`), S (rest) |
 | 15 | Postfix call `f(...)`, member `.Name`, index `e[i]`, generic `F<T>`, propagation `e?` | Left | P (calls), M |
-| 16 | Literals, names, `$`, `(e)`, tuples, `match`, holes `?name`, operator values `(+)` | n/a | P (literals, names, grouping), M |
+| 16 | Literals, names, `$`, `(e)`, tuples, `match`, holes `?name`, operator values `(+)`, `loop` | n/a | P (literals, names, grouping), M (except `loop`), D ([ownership loops](#ownership-loops)) |
 
 Comparison chains are monotonic (`0 <= i < len`, `hi >= mid > lo`,
 `a == b == c`). They short-circuit like `&&` and evaluate each middle operand
@@ -311,9 +311,11 @@ public Nat Groups(Nat count, Nat size)
 | Range loop | `foreach (let i in low..high) invariant P { ... }` | M |
 | Collection loop | `foreach (let x in xs)`, `foreach (in x in xs)`, `foreach (ref x in xs)` select value, shared-read, and exclusive element iteration | M (selected models), D ([represented iteration](first-release.md#ownership-libraries)) |
 | While loop | `while (c) invariant P decreases m { ... }` | M |
+| [Ownership loop](#ownership-loops) | `loop (T x = move seed) invariant P decreases m { ... }` yields a value | D |
 | Scoped disposal | `using let h = init;` invokes `IDispose.Dispose(in h)` returning `Unit` on fallthrough, `return`, and `?` for the rest of the enclosing block (skipping disposal if `?` exits from `init`) | M |
 | Local effect confinement | `effect (!writes(x), !RawIO) { ... }` enforces tighter positive or negative (`!`) effect bounds over the block | M |
-| `break`, `continue` | Leave or restart the innermost loop, closing local loans | M |
+| `break;`, `continue;` | Leave or restart the innermost `while` or `foreach`, closing local loans | M |
+| `break move x;`, `recur(move next);` | Yield the loop result or supply the next iteration's arguments | D ([ownership loops](#ownership-loops)) |
 | Assignment | `x = e;`, `x += e;` and the other compound forms, on `var` locals, fields and indexed elements | M |
 | Propagation | `e?` yields the payload of `Ok` or `Some`. On `Err` or `None`, it returns the failure from the enclosing function. | M |
 
@@ -354,17 +356,54 @@ public Nat CountSome(Option<Nat> first, Option<Nat> second, Nat expected)
 ```hf
 module Reference.Loops;
 
-public Nat CountTo(Nat limit)
+public Unit Clear(ref Span<byte> dst)
+    ~> writes(dst)
+    requires dst.CanWrite
 {
-    var Nat count = 0;
-    foreach (let index in 0..limit)
-        invariant count == index
+    foreach (let index in 0usize..dst.Length)
+        invariant index <= dst.Length
+        invariant dst.CanWrite && dst.Length == old(dst.Length)
     {
-        count += 1;
+        dst[index] = 0byte;
     }
-    return count;
+    return;
 }
 ```
+
+### Ownership loops
+
+**Design example** (D). A worker advances a job at most `limit` times.
+`Done` borrows it for the test. `Advance` consumes it and returns the
+successor job. Both stopping conditions bind the current job to `job`.
+
+```hf
+let job = loop (Job current = move initial, usize left = limit)
+    invariant left <= limit
+    decreases left
+{
+    if (left == 0 || Done(in current))
+    {
+        break move current;
+    }
+    let next = Advance(move current);
+    recur(move next, left - 1);
+};
+```
+
+The header binds immutable values for one iteration. `recur` supplies a
+complete new set in declaration order. `break` supplies the expression's
+value. With zero budget the result is the original job. Each path transfers
+ownership directly, so there is no mutable slot or flag to track which
+job is live. The stop test also proves that subtraction is safe on the
+path to `recur`.
+
+Each jump targets the innermost loop. An ownership loop rejects fallthrough,
+bare `break;` and `continue;`. An ordinary loop rejects a value on `break`
+and cannot transfer state to an enclosing loop. A function return or
+propagated failure must still account for the job.
+[Grammar](surface-grammar.md#ownership-loops) ·
+[Resource and termination rules](core-design.md#ownership-loops) ·
+[Qualification plan](../../PLAN.md#q25ik)
 
 ## Loans and parameter modes
 
