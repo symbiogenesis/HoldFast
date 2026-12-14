@@ -1034,10 +1034,23 @@ result records its own evidence endpoint.
 
 ### Selecting affected checks, proofs and tests
 
-The proposed [development preview](../../PLAN.md#q25im) explains which
-declarations, proofs and package cases an edit affects. Today `test-package`
-selects cases by name and [`test --affected`](../../tools/README.md#affected-test-selection)
-selects Python test modules.
+Run a complete passing manifest once, then preview edits or execute the
+selected cases. Keep the local baseline in a trusted output directory.
+[`test --affected`](../../tools/README.md#affected-test-selection) selects
+Python tests separately.
+
+```console
+python tools/run.py holdfast-parser test-package examples/copy_service.cases.toml --save-baseline out/copy.json
+python tools/run.py holdfast-parser test-package examples/copy_service.cases.toml --affected out/copy.json --list
+python tools/run.py holdfast-parser test-package examples/copy_service.cases.toml --affected out/copy.json
+```
+
+The [selector](../../tools/toolchain/package_selection.py) reports changed
+files, declaration paths, removed reads and per-case decisions. Preview can
+elaborate changed components and lower to C to compare erased output. It never
+executes a harness or replays a proof. The `cases` array contains only fresh
+verdicts. The report includes selection and total elapsed time in nanoseconds.
+Use `--save-baseline` again to advance the baseline after a complete run.
 
 Compare the current inputs with a complete passing baseline. Use the
 [build graph](#build-integration) and [declaration reads](#rechecking-after-an-edit)
@@ -1054,6 +1067,23 @@ by the unchanged inputs it relies on.
 | [Statically selected provider](../language/application-profile.md#static-service-providers) | Recheck the binding and provider conformance, then rerun affected proofs and cases through the new provider even if its public type matches. |
 | Harness, fixture or expected diagnostic | Select every case consuming that input. A change only to [`observations.c`](../../examples/copy_service_cases/observations.c) selects `copy-service-observations` alone in the copy-service manifest. |
 | Documentation | Rebuild affected documentation and check its examples. Refresh source identities and locations for edits inside source files. |
+
+The unit of rechecking is one standalone source or an entire locked closure.
+An affected native case still elaborates the source to compile its harness.
+The declaration decisions describe which checks the edit invalidated.
+The [edit trial](../../tools/tests/test_holdfast_package_selection.py) uses
+the copy-service manifest plus the locked scale example. A changed provider
+requires a fresh lock. Attached documentation is read at current declaration
+sites and examples run as manifest cases. A native skip after a source change
+requires identical C and identical location-free syntax outside top-level
+proof bodies. Keep native fixtures deterministic and self-contained. Harnesses
+with preprocessor directives always run. The baseline binds the declared
+inputs and tools on the local development host and carries no release verdict.
+
+To retain per-edit timing and selection measurements, run
+`HOLDFAST_SELECTION_TIMINGS=1 python3 tools/run.py test --only holdfast_package_selection --require-toolchain`
+in WSL or Linux. The trial compares each edit with a fresh run and writes
+`out/package-selection.json`. Failed runs stop at the first failing case.
 
 Bind decisions to both snapshots, the manifest, locks, generators, toolchains,
 flags, target, environment and proof policy. Revalidate before execution and

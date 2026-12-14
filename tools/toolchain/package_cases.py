@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import tomllib
@@ -21,7 +22,9 @@ from toolchain import (
     sync_lowering,
 )
 from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError
+from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
+from toolchain.package_navigation import Navigation
 from toolchain.source_file import SourceFile, ensure_unchanged, read_source
 
 
@@ -146,17 +149,58 @@ def _replay(
     }
 
 
-def _run_case(root: Path, compiled: parser.Build, case: Case) -> dict[str, object]:
+@dataclass
+class CheckedCase:
+    """Share one checked source or locked closure between preview and execution."""
+
+    inputs: bytes
+    sources: dict[str, bytes]
+    outputs: dict[str, CheckedElaboration]
+    navigation: Navigation
+    lowered: sync_lowering.LoweredModule | None = None
+
+    @classmethod
+    def check(cls, root: Path, compiled: parser.Build, case: Case, inputs: bytes, *, trace: bool = False) -> CheckedCase:
+        navigation = Navigation()
+        if case.source is not None:
+            parsed = parser.parse_source(compiled, inputs, surface=True)
+            if trace:
+                checked, _ = elaborate._checked_elaboration(inputs, parsed, navigation=navigation)
+            else:
+                checked = elaborate.elaborate(inputs, parsed)
+            return cls(inputs, {checked.module: inputs}, {checked.module: checked}, navigation)
+        if case.workspace is None or case.lock is None:
+            raise ValueError("locked package case requires a workspace and lock")
+        lock, closure, outputs = packages.checked_modules(
+            root, case.workspace, case.lock, linked_proofs=True,
+            navigation=navigation if trace else None, compiled=compiled,
+        )
+        if lock != inputs:
+            raise ValueError("package lock changed during the case")
+        return cls(inputs, closure.sources, outputs, navigation)
+
+    def lower(self) -> sync_lowering.LoweredModule:
+        if self.lowered is None:
+            checked, = self.outputs.values()
+            self.lowered = sync_lowering.lower_module(self.inputs, json.loads(checked.syntax), checked=checked)
+        return self.lowered
+
+
+def _run_case(
+    root: Path, compiled: parser.Build, case: Case, *, prepared: CheckedCase | None = None,
+) -> dict[str, object]:
     source = _read_input(case.source) if case.source is not None else None
     locked: bytes | None = None
     report: dict[str, object]
     try:
         if source is not None:
-            parsed = parser.parse_source(compiled, source.data, surface=True)
-            checked = elaborate.elaborate(source.data, parsed)
+            build = prepared or CheckedCase.check(root, compiled, case, source.data)
+            if build.inputs != source.data:
+                raise ValueError("source changed after selection")
+            checked, = build.outputs.values()
             if case.harness is not None:
                 harness = _read_input(case.harness)
-                report = _native(harness, sync_lowering.lower_module(source.data, parsed, checked=checked))
+                report = _native(harness, build.lower())
                 ensure_unchanged(harness)
             elif case.diagnostic is None:
                 module = gallina_module_name(checked.module)
@@ -170,11 +214,11 @@ def _run_case(root: Path, compiled: parser.Build, case: Case) -> dict[str, objec
             if case.workspace is None or case.lock is None:
                 raise ValueError("locked package case requires a workspace and lock")
             locked, _, _, _ = packages.read_lock(case.lock)
-            lock, _, outputs = packages.checked_modules(root, case.workspace, case.lock, linked_proofs=True,
-                                                        compiled=compiled)
-            if lock != locked:
+            build = prepared or CheckedCase.check(root, compiled, case, locked)
+            if build.inputs != locked:
                 raise ValueError("package lock changed during the case")
-            report = {"lock_sha256": sha256_bytes(lock)}
+            outputs = build.outputs
+            report = {"lock_sha256": sha256_bytes(locked)}
             if case.diagnostic is None:
                 imports, claims = [], []
                 for output in outputs.values():
@@ -184,7 +228,7 @@ def _run_case(root: Path, compiled: parser.Build, case: Case) -> dict[str, objec
                     imports.append(unit.name)
                     claims.extend(_exports(output.gallina, unit.module))
                 report.update(_replay(packages.proof_sources(outputs), imports, claims, endpoint="source-verified"))
-                packages.recheck_locked_inputs(root, case.workspace, case.lock, lock, compiled=compiled)
+                packages.recheck_locked_inputs(root, case.workspace, case.lock, locked, compiled=compiled)
     except HoldFastError as error:
         observed = Diagnostic(error.kind, error.line, error.column)
         if case.diagnostic is None:
