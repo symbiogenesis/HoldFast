@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Common;
+
+/// A half-open range contains its start when nonempty and excludes its limit.
+public definition bool Contains(Nat start, Nat limit, Nat index) => start <= index && index < limit;
+
+/// Reversed and coincident endpoints both describe an empty range.
+public definition Nat Length(Nat start, Nat limit) => Nat.SaturatingSub(limit, start);
+
+/// Membership in the intersection of two half-open ranges.
+public definition bool IntersectsAt(Nat aStart, Nat aLimit, Nat bStart, Nat bLimit, Nat index) => Contains(aStart, aLimit, index) && Contains(bStart, bLimit, index);
+
+/// The strict comparison associated with the natural total order.
+public definition bool Less(Nat a, Nat b) => a < b;
+
+/// Choose the smaller value, selecting the first on ties.
+public definition Nat Min(Nat a, Nat b) => if (a <= b) a
+else b;
+
+/// Choose the larger value, selecting the second on ties.
+public definition Nat Max(Nat a, Nat b) => if (a <= b) b
+else a;
+
+/// Count shared indices. Touching or disjoint ranges share none.
+public definition Nat IntersectionLength(Nat aStart, Nat aLimit, Nat bStart, Nat bLimit) => Length(Max(aStart, bStart), Min(aLimit, bLimit));
+
+/// Construct range membership from a lower and an upper bound.
+public lemma InRange(Nat start, Nat limit, Nat index)
+    requires start <= index
+    requires index < limit
+    ensures Contains(start, limit, index)
+proof
+{
+    assert start <= index && index < limit;
+}
+
+/// Recover the exclusive endpoint from the first index and count.
+public lemma LengthEnd(Nat start, Nat limit)
+    requires start <= limit
+    ensures start + Length(start, limit) == limit
+proof
+{
+    assert start + Nat.SaturatingSub(limit, start) == limit;
+}
+
+/// The empty case includes disjoint ranges whose endpoints cross.
+public lemma EmptyLength(Nat start, Nat limit)
+    requires limit <= start
+    ensures Length(start, limit) == 0
+proof
+{
+    assert Nat.SaturatingSub(limit, start) == 0;
+}
+
+private lemma Cancel(Nat start, Nat left, Nat right)
+    requires start + left <= start + right
+    requires start + right <= start + left
+    ensures left == right
+proof
+{
+    assert left <= right;
+    assert right <= left;
+    assert left == right;
+}
+
+/// Splitting at a cut neither loses nor duplicates an index.
+public theorem SplitLength(Nat start, Nat cut, Nat limit)
+    requires start <= cut
+    requires cut <= limit
+    ensures Length(start, cut) + Length(cut, limit) == Length(start, limit)
+proof
+{
+    assert start + Length(start, cut) == cut by LengthEnd(start, cut);
+    assert cut + Length(cut, limit) == limit by LengthEnd(cut, limit);
+    assert start + Length(start, limit) == limit by LengthEnd(start, limit);
+    assert start + (Length(start, cut) + Length(cut, limit)) == limit;
+    assert start + (Length(start, cut) + Length(cut, limit)) == start + Length(start, limit);
+    assert start + (Length(start, cut) + Length(cut, limit)) <= start + Length(start, limit);
+    assert start + Length(start, limit) <= start + (Length(start, cut) + Length(cut, limit));
+    assert Length(start, cut) + Length(cut, limit) == Length(start, limit) by Cancel(start, Length(start, cut) + Length(cut, limit), Length(start, limit));
+}
+
+/// Offsets in a slice map to indices strictly before its limit.
+public lemma OffsetBound(Nat start, Nat limit, Nat offset)
+    requires start <= limit
+    requires offset < Length(start, limit)
+    ensures start + offset < limit
+proof
+{
+    assert start + Length(start, limit) == limit by LengthEnd(start, limit);
+    assert start + offset < limit;
+}
+
+/// An index shared by both inputs belongs to their intersection.
+public lemma InIntersection(Nat aStart, Nat aLimit, Nat bStart, Nat bLimit, Nat index)
+    requires aStart <= index && index < aLimit
+    requires bStart <= index && index < bLimit
+    ensures IntersectsAt(aStart, aLimit, bStart, bLimit, index)
+proof
+{
+    assert aStart <= index && index < aLimit && (bStart <= index && index < bLimit);
+}
+
+/// Relate the shared comparator to a strict order proof.
+public lemma LessThan(Nat a, Nat b)
+    requires a < b
+    ensures Less(a, b)
+proof
+{
+    assert a < b;
+}
+
+/// The non-strict order includes ties.
+public lemma Reflexive(Nat a)
+    ensures a <= a
+proof
+{
+    assert a <= a;
+}
+
+/// Two ordered segments meet at a shared pivot.
+public lemma Transitive(Nat a, Nat b, Nat c)
+    requires a <= b
+    requires b <= c
+    ensures a <= c
+proof
+{
+    assert a <= c;
+}
+
+/// If the forward strict comparison fails, the reverse bound holds.
+public lemma Total(Nat a, Nat b)
+    requires (a < b) == false
+    ensures b <= a
+proof
+{
+    assert b <= a;
+}
+
+/// Opposite non-strict comparisons identify equal keys.
+public lemma Antisymmetric(Nat a, Nat b)
+    requires a <= b
+    requires b <= a
+    ensures a == b
+proof
+{
+    assert a == b;
+}
+
+/// Transport a strict search partition through a sorted prefix.
+public lemma Before(Nat a, Nat b, Nat key)
+    requires a <= b
+    requires b < key
+    ensures a < key
+proof
+{
+    assert a < key;
+}
+
+/// Ordered endpoints give the original minimum and maximum.
+public lemma Ordered(Nat a, Nat b)
+    requires a <= b
+    ensures Min(a, b) == a
+    ensures Max(a, b) == b
+proof
+{
+    assert (if (a <= b) a
+    else b) == a;
+    assert (if (a <= b) b
+    else a) == b;
+}
+
+/// Reversed endpoints swap the two selections.
+public lemma Reversed(Nat a, Nat b)
+    requires (a <= b) == false
+    ensures Min(a, b) == b
+    ensures Max(a, b) == a
+proof
+{
+    assert (if (a <= b) a
+    else b) == b;
+    assert (if (a <= b) b
+    else a) == a;
+}

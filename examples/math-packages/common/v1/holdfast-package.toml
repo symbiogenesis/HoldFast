@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "common"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Math.Common" = "Common.hf"
+
+[dependencies]
