@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
 from toolchain import elaborate as language
+from toolchain import elaborate_protocol
 from toolchain import elaborate_types as terms
 from toolchain.ast import HoldFastError
 from toolchain.elaborate import elaborate, elaborate_package
@@ -1528,6 +1529,10 @@ def _strict_protocol() -> None:
     fixture = _Fixture("Protocol")
     fixture.definition("Value", _NAT, (), _natural(1))
     source, response = fixture.response()
+    with patch.object(elaborate_protocol, "sha256_bytes", wraps=elaborate_protocol.sha256_bytes) as digest:
+        result = elaborate(source, response)
+        digest.assert_called_once_with(source)
+        ensure(result.source_sha256 == response["source_sha256"], "elaboration changed the checked source identity")
     for label, mutate in (
             ("unexpected response field", lambda raw: raw.update(extra=True)),
             ("Boolean schema", lambda raw: raw.update(schema=True)),

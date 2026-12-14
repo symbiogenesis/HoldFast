@@ -6,7 +6,6 @@ Fin is indexed, and lookup recurses on the finite index.
 """
 
 import copy
-import hashlib
 import re
 from collections import Counter
 from collections.abc import Callable, Generator, Sequence
@@ -104,6 +103,7 @@ from toolchain.elaborate_types import (
 )
 from toolchain.elaborate_whnf import _WhnfMixin
 from toolchain.elaboration_trace import Recorder as UnfoldingRecorder
+from toolchain.hashing import sha256_bytes
 from toolchain.package_navigation import Navigation, Site
 from toolchain.surface_syntax import scoped_using_projection
 
@@ -3600,8 +3600,7 @@ def _elaborate_module(
 ) -> tuple[CheckedElaboration, _Elaborator]:
     snapshot, root, elaborator = prepared.snapshot, prepared.root, prepared.elaborator
     protocol = elaborator.protocol
-    source = protocol.source
-    source_digest = hashlib.sha256(source).hexdigest()
+    source_digest = protocol.source_sha256
     try:
         elaborator.require_word_proofs = require_word_proofs
         elaborator.enable_zero_type_use_skip = enable_zero_type_use_skip
@@ -3611,12 +3610,14 @@ def _elaborate_module(
         generated_module = gallina_module_name(module)
         if available_modules is not None:
             module_key = module.encode("ascii").hex()
+            module_digest = None
             if package_scope is not None:
                 elaborator.package_instance = package_scope.instance
                 elaborator.package_edition = package_scope.edition
                 module_key = f"{package_scope.instance}_{module_key}"
                 # Share prelude binders. Locked modules get disjoint user binders independent of graph order.
-                namespace = int.from_bytes(hashlib.sha256(module_key.encode("ascii")).digest())
+                module_digest = sha256_bytes(module_key.encode("ascii"))
+                namespace = int(module_digest, 16)
                 elaborator.binder_stride = 1 << 256
                 if any(mod.serial % elaborator.binder_stride == namespace for mod in available_modules.values()):
                     raise protocol.error("name", "locked modules have a conflicting binder namespace")
@@ -3627,7 +3628,7 @@ def _elaborate_module(
             generated_module = "HoldFastPackage_" + module_key
             elaborator.available_modules = dict(available_modules)
             if linked_proofs:
-                unit_name = "HoldFastUnit_" + hashlib.sha256(module_key.encode("ascii")).hexdigest()
+                unit_name = "HoldFastUnit_" + (module_digest or sha256_bytes(module_key.encode("ascii")))
                 elaborator.proof_unit = ProofUnit(unit_name, generated_module, ())
         if protocol.holes:
             elaborator.navigation = None
@@ -3883,8 +3884,8 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
         protocol = probe.protocol
         mod_name = prepared.name
         if mod_name in decoded:
-            previous = hashlib.sha256(decoded[mod_name][0].elaborator.protocol.source).hexdigest()
-            current = hashlib.sha256(src).hexdigest()
+            previous = decoded[mod_name][0].elaborator.protocol.source_sha256
+            current = protocol.source_sha256
             raise protocol.error("name", f"duplicate module '{mod_name}' in package (source SHA256 {previous} and {current})", root)
         deps = [
             (probe.name(decl["name"]), decl)
@@ -4102,19 +4103,21 @@ def check_client_upgrade(
                 pending.extend(graph.get(current, ()))
         else:
             raise HoldFastError("name", 1, 1, f"client '{client}' does not import '{owner}' directly or transitively")
-    for phase, revision in (("baseline", baseline), ("candidate", candidate)):
+
+    def replay(phase: str, revision: tuple[bytes, object]) -> dict[str, str]:
         try:
-            elaborate_package([revision, *fixed])
+            outputs = elaborate_package([revision, *fixed])
+            return {name: output.source_sha256 for name, output in outputs.items()}
         except HoldFastError as error:
             raise HoldFastError(error.kind, error.line, error.column, f"{phase} replay: {error.message}") from error
+
+    before = replay("baseline", baseline)
+    after = replay("candidate", candidate)
     return {
         "status": "clients-elaborated", "module": owner, "clients": sorted(client_names),
-        "baseline_sha256": hashlib.sha256(baseline[0]).hexdigest(),
-        "candidate_sha256": hashlib.sha256(candidate[0]).hexdigest(),
-        "fixed_sources_sha256": {
-            name: hashlib.sha256(module[0]).hexdigest()
-            for (name, _), module in zip(described, fixed, strict=True)
-        },
+        "baseline_sha256": before[owner],
+        "candidate_sha256": after[owner],
+        "fixed_sources_sha256": {name: after[name] for name in graph},
     }
 
 

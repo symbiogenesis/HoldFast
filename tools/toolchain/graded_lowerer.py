@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
@@ -441,7 +440,6 @@ class _CoreLowerer:
         self.provider_receipts: list[str] = []
         self.resolve_import: GradeResolver | None = None
         self._uid_counter = uid_counter if uid_counter is not None else [1]
-        self._source_digest = hashlib.sha256(protocol.source).hexdigest()
         self._next_ind_id = 1
         self._hole_count = 0
 
@@ -617,7 +615,7 @@ class _CoreLowerer:
                 self.provider_receipts.append(f"(* Import {identity}: Source SHA256 {export.source_sha256} *)")
             self.record_imports[rname] = export
         elif local is not None:
-            identity = f"{self._source_digest}.{rname}"
+            identity = f"{self.protocol.source_sha256}.{rname}"
             decl = local
         else:
             return None

@@ -3,7 +3,6 @@
 using [packages](packages.py), [solver ledgers](solver_ledger.py) and [Rocq caches](rocq_cache.py).
 """
 
-import hashlib
 import json
 import re
 import subprocess
@@ -13,6 +12,7 @@ from collections import deque
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Literal, cast
 
@@ -20,8 +20,8 @@ from toolchain import packages, parser, proofenv, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError
 from toolchain.elaborate_types import PROOF_PRELUDE, CheckedElaboration
-from toolchain.hashing import inner_worker_budget
-from toolchain.jsonutil import canonical_bytes, exceeds_nesting, unique_object
+from toolchain.hashing import inner_worker_budget, sha256_bytes
+from toolchain.jsonutil import canonical_bytes, exceeds_nesting, json_digest, unique_object
 from toolchain.package_navigation import Navigation, Site
 
 Preset = Literal["safe", "contracted", "complete"]
@@ -49,7 +49,7 @@ _DEFAULT_REQUIRED_PROPERTIES: dict[Preset, tuple[str, ...]] = {
     "complete": ("memory-safety", "functional", "bounded-memory"),
 }
 _SOURCE_PROPERTIES = frozenset({"type-safety", "ownership", "effects", "selected-contracts", "functional"})
-_ENGINE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+_ENGINE_SHA256 = sha256_bytes(Path(__file__).read_bytes())
 _STATUS_LABEL: dict[ClaimStatus, str] = {
     "established": "Established",
     "checked-on-success": "Checked on success",
@@ -85,11 +85,6 @@ _ASSUMPTION_INPUT_NAMES: frozenset[str] = frozenset({
     "external-assumptions.json",
     "assurance.toml",
 })
-
-
-def _canonical_sha256(value: object) -> str:
-    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def _require_str(raw: object, field: str) -> str:
@@ -206,7 +201,7 @@ class AssuranceReport:
             "closure_sha256": self.closure_sha256,
             "engine_sha256": _ENGINE_SHA256,
             "claims": claims,
-            "claims_sha256": _canonical_sha256(claims),
+            "claims_sha256": json_digest(claims),
             "violations": list(self.violations),
             "coverage": self.coverage,
             "dependency_edges": [dict(edge) for edge in self.dependency_edges],
@@ -530,7 +525,7 @@ def _collect_module_declarations(
                 restores_nodes=tuple(restores_nodes),
                 invariant_nodes=tuple(invariant_nodes),
                 validating_outcome=_detect_validating_outcome(decl, tuple(ensures_nodes)),
-                signature_sha256=_canonical_sha256(sig_payload),
+                signature_sha256=json_digest(sig_payload),
                 decl_span=_span_tuple(decl),
                 name_site=name_site,
             )
@@ -661,7 +656,7 @@ def _load_package_metadata(
                 continue
             try:
                 raw = packages._read(packages._path(base, rel_path), packages.MAX_INPUT_BYTES)
-                if hashlib.sha256(raw).hexdigest() != files_map[rel_path]:
+                if sha256_bytes(raw) != files_map[rel_path]:
                     errors.append(f"package '{pkg_name}' input '{rel_path}': input digest differs from the lock")
                     continue
                 source = raw.decode("utf-8")
@@ -965,7 +960,7 @@ def evaluate_package_assurance(
 ) -> AssuranceReport:
     """Evaluate a locked HoldFast package closure under the given assurance policy."""
     raw_lock, lock_obj, root_pkg, root_rev = packages.read_lock(lock_path)
-    lock_sha256 = hashlib.sha256(raw_lock).hexdigest()
+    lock_sha256 = sha256_bytes(raw_lock)
 
     with parser.cached_build(root) as compiled:
         closure = packages.resolve(
@@ -985,7 +980,7 @@ def evaluate_package_assurance(
             parsed_modules[mod_name] = parsed
             parsed_asts[mod_name] = dict(ast_raw)
 
-    closure_sha256 = _canonical_sha256({
+    closure_sha256 = json_digest({
         "root": closure.lock["root"],
         "packages": closure.lock["packages"],
         "producer": closure.lock["producer"],
@@ -1201,18 +1196,22 @@ def evaluate_package_assurance(
         trust_error = metadata_errors[0]
 
     policy_dict = policy.to_dict()
-    policy_sha256 = _canonical_sha256(policy_dict)
+    policy_sha256 = json_digest(policy_dict)
+
+    @cache
+    def module_digests(module: str) -> tuple[str, str]:
+        output = outputs.get(module)
+        if output is None:
+            return sha256_bytes(closure.sources[module]), ""
+        return output.source_sha256, sha256_bytes(output.gallina.encode("utf-8"))
 
     def claim_binding(exp: _ExportedDecl, clause_role: str) -> str:
-        output = outputs.get(exp.module)
-        gallina_sha = (
-            hashlib.sha256(output.gallina.encode("utf-8")).hexdigest() if output is not None else ""
-        )
-        return _canonical_sha256({
+        source_sha, gallina_sha = module_digests(exp.module)
+        return json_digest({
             "lock_sha256": lock_sha256,
             "closure_sha256": closure_sha256,
             "package_instance": closure.scopes[exp.module].instance,
-            "source_sha256": hashlib.sha256(closure.sources[exp.module]).hexdigest(),
+            "source_sha256": source_sha,
             "gallina_sha256": gallina_sha,
             "kernel_checked": kernel_checked,
             "engine_sha256": _ENGINE_SHA256,
@@ -1569,7 +1568,7 @@ def verify_evidence_freshness(
         for item in raw_claims
     ):
         return False, "missing or unestablished claims invalidate evidence freshness"
-    if report_dict.get("claims_sha256") != _canonical_sha256(raw_claims):
+    if report_dict.get("claims_sha256") != json_digest(raw_claims):
         return False, "stale evidence: claim records changed"
     return True, "evidence is fresh and bound to current lock, closure, policy, and endpoint"
 
