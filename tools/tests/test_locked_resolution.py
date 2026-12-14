@@ -19,12 +19,12 @@ INDEPENDENT_CASES = True
 def _locked_resolution() -> None:
     uv = shutil.which("uv")
     ensure(uv is not None, "the public tool bootstrap requires uv")
-    minor = pyversion.supported_minor(corpus.find_root())
+    version = pyversion.supported_version(corpus.find_root())
     with tempfile.TemporaryDirectory(prefix="holdfast-locked-resolution-") as directory:
         root = Path(directory)
         project = root / "pyproject.toml"
         declaration = ('[project]\nname = "holdfast-lock-fixture"\nversion = "0"\n'
-                       f'requires-python = "=={minor}.*"\n'
+                       f'requires-python = "=={version}"\n'
                        '[tool.uv]\npackage = false\npython-downloads = "never"\n')
         project.write_text(declaration, encoding="utf-8")
         environment = {**os.environ, "UV_PROJECT_ENVIRONMENT": str(root / "venv")}

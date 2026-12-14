@@ -232,9 +232,9 @@ def _runtime(root: Path) -> list[Finding]:
     minor_status = "current" if newest.rsplit(".", 1)[0] == selected else "manual"
     patch_status = _status(running, branch, manual=True) if branch else "manual"
     return [Finding("python", "CPython minor requirement", selected, newest, minor_status, source,
-                    "The manifest selects a minor across CI, Windows and WSL."),
+                    "The manifest pins one release across CI, Windows and WSL."),
             Finding("python", "CPython running interpreter", running, branch, patch_status, source,
-                    "The interpreter and patch selection are provisioned outside the lock.")]
+                    "The running interpreter must match project.requires-python.")]
 
 
 def _pip() -> Finding:

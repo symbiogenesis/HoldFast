@@ -804,14 +804,14 @@ is kept in the model source, set `VOS_MODEL` to that source directory.
 
 ## Dependency and version policy
 
-- Use the Python minor version specified by `project.requires-python` in [tools/pyproject.toml](pyproject.toml).
+- Use the exact Python release pinned by `project.requires-python` in [tools/pyproject.toml](pyproject.toml). The checkers and wheel selectors derive the minor version from that pin.
 - The [tool manifest](pyproject.toml) pins `ty`, `ruff` and `rumdl`, disables source builds and Python downloads, and sets a three-day release cooldown. The [lockfile](uv.lock) records the resolved packages and wheel hashes.
 - **Reviewed checker schemas**: [tools/ty.toml](ty.toml), [tools/ruff.toml](ruff.toml), and [tools/rumdl.toml](rumdl.toml) are validated against [tools/ty-config.schema.json](ty-config.schema.json), [tools/ruff-config.schema.json](ruff-config.schema.json), and [tools/rumdl-config.schema.json](rumdl-config.schema.json) before any checker runs.
 
-To provision that interpreter with uv, run `uv python install <minor> --default`.
+To provision that interpreter with uv, run `uv python install <major.minor.patch> --default`.
 Put uv's Python executable directory ahead of older installs on Windows and
 Linux. For Windows dispatch, `wsl -u root -e python3 --version` must also report
-the required minor. When installing for that WSL user, set `UV_PYTHON_BIN_DIR`
+the pinned release. When installing for that WSL user, set `UV_PYTHON_BIN_DIR`
 to `/usr/local/bin` so the dispatcher can find `python3`.
 
 `check` uses [Oxlint](../THIRD-PARTY.md#javascript-linter) to enforce JavaScript
@@ -825,7 +825,7 @@ cached under `out/oxlint/`.
 The [dependency audit workflow](../.github/workflows/dependency-audit.yml) runs
 the same dependency command used for local reviews. The audit needs network
 access to upstream registries, release and advisory APIs. It requires the pinned
-Python minor and `uv` for the locked Python advisory check. The native audit
+Python release and `uv` for the locked Python advisory check. The native audit
 uses the installed Git credential helper to check the Menhir fork revision.
 
 ```text

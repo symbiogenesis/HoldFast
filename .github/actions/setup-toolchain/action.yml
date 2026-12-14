@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 
 name: Set up HoldFast Python tools
-description: Install the Python minor and uv version pinned by the tool manifest.
+description: Install the Python and uv versions pinned by the tool manifest.
 
 runs:
   using: composite
   steps:
-    - name: Set up the project's Python minor
+    - name: Set up the project's pinned Python release
       uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
       with:
         python-version-file: tools/pyproject.toml
