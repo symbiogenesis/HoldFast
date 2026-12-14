@@ -827,6 +827,13 @@ _GALLINA = {
     "holdfast_nat_ne_of_ltb": "HoldFastAffine.ne_of_ltb",
     "holdfast_nat_div_mod": "HoldFastAffine.div_mod",
     "holdfast_nat_mod_bound": "HoldFastAffine.mod_bound",
+    "holdfast_nat_mod_balance": "HoldFastAffine.mod_balance",
+    "holdfast_nat_mod_add": "HoldFastAffine.mod_add",
+    "holdfast_nat_mod_mul": "HoldFastAffine.mod_mul",
+    "holdfast_nat_mod_mod": "HoldFastAffine.mod_mod",
+    "holdfast_nat_mod_nested": "HoldFastAffine.mod_nested",
+    "holdfast_nat_mod_lift": "HoldFastAffine.mod_lift",
+    "holdfast_nat_mod_small": "HoldFastAffine.mod_small",
     "holdfast_nat_div_bound": "HoldFastAffine.div_bound",
     "holdfast_nat_sub_bound": "HoldFastAffine.sub_bound",
     "holdfast_nat_sub_add": "HoldFastAffine.sub_add",
@@ -4630,6 +4637,46 @@ Proof. intro H. apply Nat.div_mod. intro E. subst d. discriminate. Qed.
 
 Lemma mod_bound (n d : nat) : Nat.ltb 0 d = true -> Nat.ltb (n mod d) d = true.
 Proof. intro H. apply Nat.ltb_lt, Nat.mod_upper_bound. intro E. subst d. discriminate. Qed.
+
+Lemma mod_balance (a b d k l : nat) :
+  a + k * d = b + l * d -> a mod d = b mod d.
+Proof.
+  intro H. apply (f_equal (fun n => n mod d)) in H.
+  now rewrite !Nat.Div0.mod_add in H.
+Qed.
+
+Lemma mod_add (a b x y d : nat) :
+  a mod d = x mod d -> b mod d = y mod d -> (a + b) mod d = (x + y) mod d.
+Proof.
+  intros H K. rewrite (Nat.Div0.add_mod a b d), (Nat.Div0.add_mod x y d).
+  now rewrite H, K.
+Qed.
+
+Lemma mod_mul (a b x y d : nat) :
+  a mod d = x mod d -> b mod d = y mod d -> (a * b) mod d = (x * y) mod d.
+Proof.
+  intros H K. rewrite (Nat.Div0.mul_mod a b d), (Nat.Div0.mul_mod x y d).
+  now rewrite H, K.
+Qed.
+
+Lemma mod_mod (a d : nat) : (a mod d) mod d = a mod d.
+Proof. apply Nat.Div0.mod_mod. Qed.
+
+Lemma mod_nested (a m d : nat) :
+  m mod d = 0 mod d -> (a mod m) mod d = a mod d.
+Proof.
+  intro H. destruct m as [|m]; [reflexivity |].
+  pose proof (Nat.div_mod a (S m) (Nat.neq_succ_0 m)) as E.
+  pose proof (mod_mul (S m) (a / S m) 0 (a / S m) d H eq_refl) as K.
+  pose proof (mod_add (S m * (a / S m)) (a mod S m) (0 * (a / S m)) (a mod S m) d K eq_refl) as W.
+  rewrite <- E in W. symmetry. exact W.
+Qed.
+
+Lemma mod_lift (a b d : nat) : a mod d = b -> a mod d = b mod d.
+Proof. intro H. subst b. symmetry. apply mod_mod. Qed.
+
+Lemma mod_small (a d : nat) : Nat.ltb a d = true -> a mod d = a.
+Proof. intro H. apply Nat.mod_small, Nat.ltb_lt, H. Qed.
 
 Lemma div_bound (n d : nat) : Nat.ltb 0 d = true -> Nat.leb (n / d) n = true.
 Proof.
