@@ -3,7 +3,6 @@
 [Pure subset](../../docs/tooling/pure-prototype.md)
 """
 
-import hashlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from importlib import import_module
@@ -20,6 +19,7 @@ from toolchain.ast import (
 )
 from toolchain.compiler_trace import Recorder
 from toolchain.facts import Facts, PureType, SymbolKind
+from toolchain.hashing import sha256_bytes
 
 if TYPE_CHECKING:
     from toolchain.remarks import Decisions
@@ -841,7 +841,7 @@ def _emit_module(source: bytes, module: syntax.Module,
     # REUSE-IgnoreStart
     header = ("(* SPDX-License-Identifier: Apache-2.0 *)\n"
               # REUSE-IgnoreEnd
-              f"(* HoldFast pure prototype: unqualified. Source SHA256: {hashlib.sha256(source).hexdigest()} *)\n"
+              f"(* HoldFast pure prototype: unqualified. Source SHA256: {sha256_bytes(source)} *)\n"
               "From Corelib Require Import Init.Datatypes Init.Nat.\n\n"
               f"Module {emitted_module}.\n\n")
     footer = f"\n\nEnd {emitted_module}.\n"

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bounded, input-bound Chrome Trace Event recordings of the pure compiler."""
 
-import hashlib
 import json
 import os
 import platform
@@ -16,7 +15,7 @@ from pathlib import Path
 from typing import cast
 
 from toolchain import toolenv, trace_runtime
-from toolchain.hashing import file_sha256, toolchain_source_hashes
+from toolchain.hashing import file_sha256, sha256_bytes, toolchain_source_hashes
 from toolchain.jsonutil import canonical_bytes, exceeds_nesting, json_digest, unique_object
 
 MAX_EVENTS = 4096
@@ -229,7 +228,7 @@ class Recorder(TraceEventBuffer):
         manifest: Object = {
             "schema": 3, "scope": "pure-compiler-timing", "clock": "perf_counter_ns",
             "timestamp_unit": "microseconds", "origin": "recording-relative",
-            "worker": "synchronous-host-including-parser-wait", "source_sha256": hashlib.sha256(source).hexdigest(),
+            "worker": "synchronous-host-including-parser-wait", "source_sha256": sha256_bytes(source),
             "producer_sha256": producer, "max_events": self.max_events,
             "event_count": len(self.events), "dropped_events": self.dropped,
             "declaration_count": self.declarations,
@@ -277,7 +276,7 @@ def validate(document: object, source: bytes, producer: str, *, require_complete
              and manifest["timestamp_unit"] == "microseconds"
              and manifest["origin"] == "recording-relative"
              and manifest["worker"] == "synchronous-host-including-parser-wait", "unsupported trace schema")
-    _require(manifest["source_sha256"] == hashlib.sha256(source).hexdigest()
+    _require(manifest["source_sha256"] == sha256_bytes(source)
              and manifest["producer_sha256"] == producer, "stale trace input or producer")
     for name in ("max_events", "event_count", "dropped_events", "incomplete_spans", "recording_overhead_ns", "declaration_count"):
         _require(_natural(manifest[name]), f"invalid {name}")

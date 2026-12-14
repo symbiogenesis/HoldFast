@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Untrusted host LSP adapter for the pure HoldFast diagnostic producer."""
 
-import hashlib
 import subprocess
 import sys
 from collections.abc import Callable
@@ -17,6 +16,7 @@ from toolchain.compiler_services import (
     format_document,
     inspect_completions,
 )
+from toolchain.hashing import sha256_bytes
 from toolchain.inspection_facts import Inspection, InspectionError, validate_inspection
 from toolchain.lsp_format import formatting_edits
 from toolchain.lsp_recovery import Completer, inspect_recovery, project_recovery
@@ -163,8 +163,8 @@ class Server:
         if not delta and not self._token_deltas:
             return projected, None
         data = tuple(cast("list[int]", projected["data"]))
-        result_id = hashlib.sha256(
-            f"{snapshot.identity}:{self._inspection_generation}:{self._token_result_serial + 1}".encode()).hexdigest()
+        result_id = sha256_bytes(
+            f"{snapshot.identity}:{self._inspection_generation}:{self._token_result_serial + 1}".encode())
         token_result = _SemanticTokenResult(result_id, self._inspection_generation, self.inspector, data)
         previous_result = self._semantic_token_results.get(snapshot.uri)
         if (delta and previous_result is not None and previous_result.result_id == previous_result_id
@@ -568,14 +568,14 @@ def serve(input_stream: BinaryIO, output_stream: BinaryIO,
             if transcript is not None:
                 transcript.append({"index": len(transcript), "direction": "client_to_server",
                                    "body_bytes": len(raw),
-                                   "body_sha256": hashlib.sha256(raw).hexdigest(),
+                                   "body_sha256": sha256_bytes(raw),
                                    "message": decoded})
             for reply in replies:
                 encoded = encode_message(reply)
                 if transcript is not None:
                     transcript.append({"index": len(transcript), "direction": "server_to_client",
                                        "frame_bytes": len(encoded),
-                                       "frame_sha256": hashlib.sha256(encoded).hexdigest(),
+                                       "frame_sha256": sha256_bytes(encoded),
                                        "message": reply})
                 output_stream.write(encoded)
             output_stream.flush()

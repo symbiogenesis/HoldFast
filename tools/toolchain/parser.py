@@ -5,7 +5,6 @@ Its JSON reports trees. Typing, elaboration, checked parsing and source correspo
 
 import atexit
 import contextlib
-import hashlib
 import json
 import os
 import re
@@ -39,6 +38,7 @@ from toolchain.ast import MAX_SOURCE_BYTES, MAX_SYNTAX_DEPTH, HoldFastError, tri
 from toolchain.atomic import atomic_path, publish_report
 from toolchain.hashing import file_sha256 as _digest
 from toolchain.hashing import file_sha256_many as _digest_many
+from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import exceeds_nesting, finite_float, unique_object
 
 _ORIG_DIGEST_ID = id(_digest)
@@ -392,7 +392,7 @@ def cached_build(root: Path) -> Generator[Build]:
             inputs, tools = _inputs(root), _cached_toolchain(root)
             identity = json.dumps({"inputs": inputs,
                                    "toolchain": tools, "commands": _commands(tools)}, sort_keys=True)
-            key = hashlib.sha256(identity.encode("utf-8")).hexdigest()
+            key = sha256_bytes(identity.encode("utf-8"))
             entry = _current_cache_entry(cache)
             pointer_damaged = (cache / "current").exists() and entry is None
             compiled = (_cache_hit(entry, inputs, tools)
@@ -566,7 +566,7 @@ def decode_response(source: bytes, returncode: int, stdout: bytes, stderr: bytes
             or response["schema"] != schema or ast.get("kind") != kind):
         raise ValueError("native parser returned an unsupported syntax-tree schema")
     _validate_tree(ast, source, check_surrogates=b"\\u" in stdout)
-    result: dict[str, Json] = {"schema": schema, "ast": ast, "source_sha256": hashlib.sha256(source).hexdigest()}
+    result: dict[str, Json] = {"schema": schema, "ast": ast, "source_sha256": sha256_bytes(source)}
     if layout:
         result["layout"] = _layout_ranges(source, response["tokens"])
     return result
@@ -1126,7 +1126,7 @@ def qualify(root: Path) -> dict[str, object]:
     examples = {path: read_source(root / path) for path in QUALIFICATION_EXAMPLES}
     qualification_inputs = {
         **{path: _digest(root / path) for path in SURFACE_ORACLE_INPUTS},
-        **{path: hashlib.sha256(source).hexdigest() for path, source in examples.items()},
+        **{path: sha256_bytes(source) for path, source in examples.items()},
     }
     if cast("object", build) is not _UNPATCHED_BUILD:
         first = build(root)

@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Loopback-only HTTP transport for HoldFast's bounded development playground."""
 
-import hashlib
 import hmac
 import re
 import secrets
@@ -42,7 +41,8 @@ from toolchain.elaborate_holes import (
     MAX_HOLES,
 )
 from toolchain.graded_source import SUPPORT_FILES
-from toolchain.hashing import file_sha256
+from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.jsonutil import json_digest
 from toolchain.lsp import Server
 from toolchain.parser import bytecode_interpreter
 from toolchain.playground_worker import TIMEOUT_EXIT, verify_parser_digest
@@ -302,7 +302,7 @@ def run_compiler_request(request: dict[str, object], *, mathematical_parser: Pat
                          parser_sha256: str) -> dict[str, object]:
     """Source is worker stdin data, never an executable argument or a disk path."""
     source = cast("str", request["source"]).encode("utf-8")
-    digest = hashlib.sha256(source).hexdigest()
+    digest = sha256_bytes(source)
     response: dict[str, object]
     try:
         if request["action"] != "authoring":
@@ -367,17 +367,15 @@ class PlaygroundServer(HTTPServer):
         return f"{self.origin}/#token={self.token}"
 
     def current_compiler_generation(self) -> str:
-        digest = hashlib.sha256()
-        for path in self.compiler_inputs:
-            digest.update(bytes.fromhex(file_sha256(path)))
+        inputs = [file_sha256(path) for path in self.compiler_inputs]
         try:
             prover = shutil.which(proofenv.rocq_command()[0])
         except SystemExit:
             prover = None
-        if prover is not None:
-            digest.update(prover.encode("utf-8"))
-            digest.update(bytes.fromhex(file_sha256(Path(prover))))
-        return digest.hexdigest()
+        return json_digest({
+            "inputs": inputs,
+            "prover": [prover, file_sha256(Path(prover))] if prover is not None else None,
+        })
 
     def compiler_is_current(self) -> bool:
         try:
@@ -588,7 +586,7 @@ class PlaygroundHandler(BaseHTTPRequestHandler):
                                           parser_sha256=self.playground.parser_sha256)
             if authoring or self.playground.compiler_is_current():
                 return result
-        refusal: dict[str, object] = {"ok": False, "sourceHash": hashlib.sha256(source.encode()).hexdigest(),
+        refusal: dict[str, object] = {"ok": False, "sourceHash": sha256_bytes(source.encode()),
                                       "error": {"kind": "internal", "line": 1, "column": 1,
                                                 "message": "Compiler dependencies changed. Restart the local playground."}}
         if self.path == "/api/compile":

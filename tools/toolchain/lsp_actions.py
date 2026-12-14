@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Project the pure compiler's checked Boolean comparison edit into an LSP action."""
 
-import hashlib
 from typing import cast
 
 from toolchain.compiler_worker import run_json_worker
+from toolchain.hashing import sha256_bytes
 from toolchain.inspection import producer_identity
 from toolchain.lsp_services import InspectionError, QueryRange
 from toolchain.source import SourceSnapshot
@@ -44,7 +44,7 @@ def actions(snapshot: SourceSnapshot, selection: QueryRange) -> list[dict[str, o
         if not (0 <= begin < end <= len(source) and first < end and begin < max(last, first + 1)):
             raise InspectionError("Comparison preview edit misses the requested range")
         updated = source[:begin] + replacement.encode("utf-8") + source[end:]
-        if hashlib.sha256(updated).hexdigest() != edit["candidate_sha256"]:
+        if sha256_bytes(updated) != edit["candidate_sha256"]:
             raise InspectionError("Comparison preview differs from the checked candidate")
         location = {"start": snapshot.byte_position(begin), "end": snapshot.byte_position(end)}
     except (KeyError, ValueError, TypeError) as error:
