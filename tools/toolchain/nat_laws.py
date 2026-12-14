@@ -18,10 +18,10 @@ _MAX_NODES = 128
 _MAX_OPERATIONS = 4
 
 
-def natural_bounds(
+def arithmetic_facts(
     elab: _Elaborator, facts: tuple[_Binding, ...],
-) -> Iterator[tuple[_Term, _Term, bool, _Term]]:
-    """Yield lower and upper endpoints, strictness and evidence in the same orientation."""
+) -> Iterator[tuple[_Term, _Term, _Term, _Term]]:
+    """Expose natural equalities from proposition and Boolean contexts."""
     for fact in facts:
         elab.tick()
         equality = elab._extract_equality(fact.type)
@@ -34,6 +34,15 @@ def natural_bounds(
             if head == _constant("eq_nat") and len(args) == 2:
                 witness = _apps(_constant("holdfast_nat_eq_of_eqb"), *args, witness)
                 kind, lhs, rhs = _NAT, args[0], args[1]
+        yield kind, lhs, rhs, witness
+
+
+def natural_bounds(
+    elab: _Elaborator, facts: tuple[_Binding, ...],
+) -> Iterator[tuple[_Term, _Term, bool, _Term]]:
+    """Yield lower and upper endpoints, strictness and evidence in the same orientation."""
+    for kind, lhs, rhs, evidence in arithmetic_facts(elab, facts):
+        witness = evidence
         if kind == _NAT:
             yield lhs, rhs, False, _apps(_constant("holdfast_nat_leb_of_eq"), lhs, rhs, witness)
             reverse = _apps(_constant("Symm"), _NAT, lhs, rhs, witness)

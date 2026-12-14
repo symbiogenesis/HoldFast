@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: Apache-2.0
+module NumberTheory;
+
+// Complete turns leave a pointer in the same slot of a circular buffer.
+public theorem FullTurns(Nat start, Nat turns, Nat size)
+    requires size != 0
+    ensures (start + size * turns) % size == start % size
+proof
+{
+    assert (start + size * turns) % size == start % size;
+}
+
+// Reducing after each move gives the same result as reducing once at the end.
+public theorem ComposeMoves(Nat start, Nat first, Nat second, Nat size)
+    requires size != 0
+    ensures ((start + first) % size + second) % size == (start + first + second) % size
+proof
+{
+    assert ((start + first) % size + second) % size == (start + first + second) % size;
+}
+
+// Wrapping the row counter at a whole number of rows preserves the column.
+public theorem WrapGrid(Nat position, Nat rows, Nat width)
+    requires width != 0
+    requires rows * width != 0
+    ensures (position % (rows * width)) % width == position % width
+proof
+{
+    assert (position % (rows * width)) % width == position % width;
+}
+
+// A rolling checksum can reduce the accumulator and multiplier before the update.
+public theorem ChecksumStep(Nat value, Nat factor, Nat digit, Nat modulus)
+    requires modulus != 0
+    ensures ((value % modulus) * (factor % modulus) + digit) % modulus == (value * factor + digit) % modulus
+proof
+{
+    assert ((value % modulus) * (factor % modulus) + digit) % modulus == (value * factor + digit) % modulus;
+}
+
+public theorem SameChecksum(Nat a, Nat b, Nat factor, Nat digit, Nat modulus)
+    requires modulus != 0
+    requires a % modulus == b % modulus
+    ensures (a * factor + digit) % modulus == (b * factor + digit) % modulus
+proof
+{
+    assert (a * factor + digit) % modulus == (b * factor + digit) % modulus;
+}
+
+public theorem OddSquare(Nat n)
+    ensures ((2 * n + 1) * (2 * n + 1)) % 4 == 1
+proof
+{
+    assert ((2 * n + 1) * (2 * n + 1)) % 4 == 1;
+}
+
+// The difference of two squares is divisible by their sum.
+public theorem Squares(Nat a, Nat b)
+    requires a + b != 0
+    ensures (a * a) % (a + b) == (b * b) % (a + b)
+proof
+{
+    assert (a * a) % (a + b) == (b * b) % (a + b);
+}

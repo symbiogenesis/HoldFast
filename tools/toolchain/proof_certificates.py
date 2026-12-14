@@ -4,6 +4,7 @@
 - VersionedEGraph tracks branch versions and reconstructs shortest paths by edge count.
 - NatDifferenceLogicProver handles Peano comparisons, guarded offsets and unreachable branches.
 - NatAffineProver combines bounds, including products by natural factors, with checked weights.
+- NatModularProver proves congruence by reducing polynomial differences to exact multiples.
 - FixedWidthIntOrderProver proves order and contradictions for signed and unsigned words
   (u8 through i64 and usize).
 """
@@ -29,7 +30,7 @@ from toolchain.elaborate_types import (
     _Term,
     _term,
 )
-from toolchain.nat_laws import natural_bounds, natural_laws
+from toolchain.nat_laws import arithmetic_facts, natural_bounds, natural_laws
 
 if TYPE_CHECKING:
     from toolchain.elaborate import _Elaborator
@@ -43,6 +44,7 @@ MAX_POLY_TERMS = 64
 MAX_POLY_DEGREE = 8
 MAX_POLY_DEPTH = 32
 MAX_POLY_CONST = 256
+MAX_MODULAR_NODES = 128
 MAX_AC_LEAVES = 8
 MAX_PRECHECKER_STEPS = 128
 MAX_PRECHECKER_ATOMS = 5
@@ -2130,6 +2132,8 @@ class NatAffineProver:
             return None
         lhs, rhs = self._operand(lhs), self._operand(rhs)
         scoped = tuple({fact.type: fact for fact in facts}.values())
+        if kind == _NAT and (proof := NatModularProver(self.elab).prove(lhs, rhs, scoped)) is not None:
+            return proof
         forward = self._prove_order(lhs, rhs, strict, scoped)
         if kind == _BOOL:
             if not unequal:
@@ -2845,6 +2849,202 @@ class NatPolynomialEqualityProver:
             p_r_sym = _apps(_constant("Symm"), _NAT, rhs_r, rhs_canon, p_r)
             acc_p = _apps(_constant("Trans"), _NAT, lhs_r, rhs_canon, rhs_r, acc_p, p_r_sym)
         return acc_p
+
+
+class NatModularProver:
+    """Reduce remainder equalities to polynomial identities checked by Rocq."""
+
+    def __init__(self, elaborator: _Elaborator) -> None:
+        self.elab = elaborator
+        self.nodes = 0
+        self.steps = 0
+        self.rewrites: dict[_Term, tuple[_Term, _Term]] = {}
+
+    def _remainder(self, term: _Term) -> tuple[_Term, _Term] | None:
+        head, args = self.elab.spine(self.elab.resolve(term))
+        if head == _constant("%") and len(args) == 2:
+            return args[0], args[1]
+        return None
+
+    def _collect_rewrites(self, d: _Term, facts: tuple[_Binding, ...]) -> None:
+        for kind, lhs, target, evidence in arithmetic_facts(self.elab, facts):
+            if kind != _NAT:
+                continue
+            rhs, proof = target, evidence
+            a, b = self._remainder(lhs), self._remainder(rhs)
+            if b is not None and b[1] == d and (a is None or a[1] != d):
+                proof = _apps(_constant("Symm"), _NAT, lhs, rhs, proof)
+                a, b, rhs = b, a, lhs
+            if a is None or a[1] != d:
+                continue
+            if b is not None and b[1] == d:
+                self.rewrites[a[0]] = b[0], proof
+            else:
+                self.rewrites[a[0]] = rhs, _apps(_constant("holdfast_nat_mod_lift"), a[0], rhs, d, proof)
+
+    def _normalize(self, term: _Term, d: _Term, depth: int = 0) -> tuple[_Term, _Term] | None:
+        """Return x and a proof of term % d == x % d. Apply premises once to avoid cycles."""
+        self.elab.tick()
+        self.nodes += 1
+        if self.nodes > MAX_MODULAR_NODES or depth > MAX_POLY_DEPTH:
+            return None
+        if term in self.rewrites:
+            return self.rewrites[term]
+        head, args = self.elab.spine(term)
+        if head == _constant("%") and len(args) == 2:
+            if args[1] == d:
+                collapse = _apps(_constant("holdfast_nat_mod_mod"), args[0], d)
+            elif (multiple := self._balance(args[1], _term("nat", value=0), d)) is not None:
+                collapse = _apps(_constant("holdfast_nat_mod_nested"), *args, d, multiple)
+            else:
+                return term, _apps(_constant("Refl"), _NAT, _apps(head, term, d))
+            reduced = self._normalize(args[0], d, depth + 1)
+            if reduced is None:
+                return None
+            x, proof = reduced
+            return x, _apps(_constant("Trans"), _NAT, _apps(head, term, d), _apps(head, args[0], d),
+                            _apps(head, x, d), collapse, proof)
+        if head == _constant("Succ") and len(args) == 1:
+            head, args = _constant("+"), [_term("nat", value=1), args[0]]
+        if head in {_constant("+"), _constant("*")} and len(args) == 2:
+            left = self._normalize(args[0], d, depth + 1)
+            right = self._normalize(args[1], d, depth + 1)
+            if left is None or right is None:
+                return None
+            if (left[0], right[0]) != (args[0], args[1]):
+                lemma = "holdfast_nat_mod_add" if head == _constant("+") else "holdfast_nat_mod_mul"
+                return _apps(head, left[0], right[0]), _apps(
+                    _constant(lemma), *args, left[0], right[0], d, left[1], right[1],
+                )
+        return term, _apps(_constant("Refl"), _NAT, _apps(_constant("%"), term, d))
+
+    def _divide(self, delta: _Poly, divisor: _Poly) -> _Poly | None:
+        """Try exact division over signed coefficients in graded lexicographic order."""
+        if not divisor or len(delta) > MAX_POLY_TERMS:
+            return None
+
+        def leading(poly: _Poly) -> tuple[int, ...]:
+            return max(poly, key=lambda mono: (len(mono), mono))
+
+        first = leading(divisor)
+        quotient: _Poly = {}
+        while delta:
+            self.elab.tick()
+            self.steps += 1
+            if self.steps > MAX_POLY_TERMS or len(delta) > MAX_POLY_TERMS:
+                return None
+            top = leading(delta)
+            scale, rest = divmod(delta[top], divisor[first])
+            if rest or abs(scale) > MAX_POLY_CONST:
+                return None
+            variables = list(top)
+            for var in first:
+                if var not in variables:
+                    return None
+                variables.remove(var)
+            quotient[tuple(variables)] = scale
+            for mono, coefficient in divisor.items():
+                key = tuple(sorted((*variables, *mono)))
+                value = delta.get(key, 0) - coefficient * scale
+                if value:
+                    delta[key] = value
+                else:
+                    delta.pop(key, None)
+        return quotient
+
+    @staticmethod
+    def _sum(parts: list[_Term]) -> _Term:
+        if not parts:
+            return _term("nat", value=0)
+        if len(parts) == 1:
+            return parts[0]
+        mid = len(parts) // 2
+        return _apps(_constant("+"), NatModularProver._sum(parts[:mid]), NatModularProver._sum(parts[mid:]))
+
+    def _balance(self, a: _Term, b: _Term, d: _Term) -> _Term | None:
+        if a == b:
+            return _apps(_constant("Refl"), _NAT, _apps(_constant("%"), a, d))
+        # Rewritten subterms and divisors may contain shared expressions that
+        # normalization did not traverse. Bound their expanded size before reflection.
+        pending = [a, b, d]
+        for _ in range(MAX_MODULAR_NODES):
+            if not pending:
+                break
+            self.elab.tick()
+            head, args = self.elab.spine(self.elab.resolve(pending.pop()))
+            if head in {_constant("+"), _constant("*"), _constant("Succ")}:
+                pending.extend(args)
+        if pending:
+            return None
+        normalizer = NatPolynomialEqualityProver(self.elab)
+        atoms: list[_Term] = []
+        indices: dict[_Term, int] = {}
+        lhs, rhs, divisor = (normalizer._reflect(t, atoms, indices) for t in (a, b, d))
+        if lhs is None or rhs is None or divisor is None:
+            return None
+        if any(value > MAX_POLY_CONST for _, poly in (lhs, rhs, divisor) for value in poly.values()):
+            return None
+        delta = {key: diff for key in lhs[1].keys() | rhs[1].keys()
+                 if (diff := lhs[1].get(key, 0) - rhs[1].get(key, 0))}
+        quotient = self._divide(delta, divisor[1])
+        if quotient is None:
+            return None
+        # Move negative terms across the equality to keep both witnesses natural.
+        left: list[_Term] = []
+        right: list[_Term] = []
+        for mono, coefficient in quotient.items():
+            product = _term("nat", value=abs(coefficient))
+            for index in mono:
+                product = _apps(_constant("*"), product, atoms[index])
+            (left if coefficient < 0 else right).append(product)
+        k, offset = self._sum(left), self._sum(right)
+        proof = normalizer.prove_equal(
+            _apps(_constant("+"), a, _apps(_constant("*"), k, d)),
+            _apps(_constant("+"), b, _apps(_constant("*"), offset, d)),
+        )
+        if proof is None:
+            return None
+        return _apps(_constant("holdfast_nat_mod_balance"), a, b, d, k, offset, proof)
+
+    def _small(self, b: _Term, d: _Term, facts: tuple[_Binding, ...]) -> _Term | None:
+        if self.elab.whnf(_apps(_constant("<"), b, d)) == _term("bool", value=1):
+            return _apps(_constant("Refl"), _BOOL, _term("bool", value=1))
+        for low, high, strict, proof in natural_bounds(self.elab, facts):
+            if high != d:
+                continue
+            if (strict and low == b) or (not strict and low == _apps(_constant("Succ"), b)):
+                return proof
+            if not strict and low == _apps(_constant("+"), b, _term("nat", value=1)):
+                return _apps(_constant("holdfast_nat_ltb_of_leb_add1"), b, d, proof)
+            if b == _term("nat", value=0) and low == _term("nat", value=1) and not strict:
+                return proof
+        return None
+
+    def prove(self, lhs: _Term, rhs: _Term, facts: tuple[_Binding, ...]) -> _Term | None:
+        left, right = self._remainder(lhs), self._remainder(rhs)
+        if left is None:
+            if right is None or (reverse := self.prove(rhs, lhs, facts)) is None:
+                return None
+            return _apps(_constant("Symm"), _NAT, rhs, lhs, reverse)
+        a, d = left
+        facts = facts[:MAX_MODULAR_NODES]
+        mod = _constant("%")
+        if right is not None and right[1] == d:
+            b = right[0]
+            endpoint = _apps(_constant("Refl"), _NAT, rhs)
+        elif (bound := self._small(rhs, d, facts)) is not None:
+            b = rhs
+            endpoint = _apps(_constant("holdfast_nat_mod_small"), b, d, bound)
+        else:
+            return None
+        self._collect_rewrites(d, facts)
+        x, y = self._normalize(a, d), self._normalize(b, d)
+        if x is None or y is None or (balance := self._balance(x[0], y[0], d)) is None:
+            return None
+        rx, ry, rb = _apps(mod, x[0], d), _apps(mod, y[0], d), _apps(mod, b, d)
+        start = _apps(_constant("Trans"), _NAT, lhs, rx, ry, x[1], balance)
+        end = _apps(_constant("Trans"), _NAT, ry, rb, rhs, _apps(_constant("Symm"), _NAT, rb, ry, y[1]), endpoint)
+        return _apps(_constant("Trans"), _NAT, lhs, ry, rhs, start, end)
 
 
 class PropositionalPrechecker:

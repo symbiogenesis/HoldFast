@@ -410,6 +410,96 @@ proof by h;
         rocq_cache.replay_gallina(name, gallina, consumers, expected_reports=len(names), audit_module=module, batch=batch)
 
 
+def _modular_limits() -> None:
+    elab = _Elaborator(_SurfaceSyntaxDecoder(b"module ModLimits;"))
+    prover = proof_certificates.NatModularProver(elab)
+    # (x^2 - y^2) / (x + y) needs both positive and negative witness terms.
+    delta: proof_certificates._Poly = {(0, 0): 1, (1, 1): -1}
+    divisor: proof_certificates._Poly = {(0,): 1, (1,): 1}
+    ensure(prover._divide(delta.copy(), divisor) == {(0,): 1, (1,): -1}, "lost a signed factor")
+    ensure(prover._divide(delta.copy(), {(): 2}) is None, "fractional quotient accepted")
+    ensure(prover._divide(delta.copy(), {}) is None, "zero polynomial divisor accepted")
+    with patch.object(proof_certificates, "MAX_POLY_TERMS", 1):
+        ensure(prover._divide(delta.copy(), divisor) is None, "polynomial budget bypassed")
+    x, y, d = (elab.fresh(_NAT) for _ in range(3))
+    shared = d
+    for _ in range(20):
+        shared = _apps(_constant("+"), shared, shared)
+    with patch.object(NatPolynomialEqualityProver, "_reflect", side_effect=AssertionError("expanded shared divisor")):
+        ensure(prover._balance(x, y, shared) is None, "divisor budget bypassed")
+    with patch.object(proof_certificates, "MAX_MODULAR_NODES", 1):
+        lhs = _apps(_constant("%"), _apps(_constant("+"), x, _apps(_constant("*"), y, d)), d)
+        rhs = _apps(_constant("%"), x, d)
+        ensure(prover.prove(lhs, rhs, ()) is None, "modular traversal budget bypassed")
+
+
+def _modular_congruence(*, batch: rocq_cache.BatchChecker) -> None:
+    source = (TOOLS.parent / "examples/number_theory.hf").read_bytes()
+    scoped = b"""module ModScope;
+public lemma Divisible(Nat x, Nat k, Nat d)
+    requires 0 < d
+    requires 0 == x % d
+    ensures 0 == (x * k) % d
+proof { assert 0 == (x * k) % d; }
+public Nat UseResidue(Nat a, Nat b, Nat d)
+    requires d != 0
+{
+    if (a % d == b % d) {
+        assert (a + a) % d == (2 * b) % d;
+    }
+    return a;
+}
+"""
+    with parser.cached_build(TOOLS.parent) as compiled:
+        def check(program: bytes) -> str:
+            return elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True)).gallina
+
+        gallina = check(source)
+        local = check(scoped)
+        for program, old, new in (
+            (source, b"requires size != 0", b"requires size >= 0"),
+            (source, b"size * turns", b"size * turns + 1"),
+            (source, b"rows * width", b"rows * width + 1"),
+            (source, b"requires a % modulus == b % modulus", b"requires a % 2 == b % 2"),
+            (source, b"factor % modulus", b"factor % 2"),
+            (source, b"% 4 == 1", b"% 4 == 5"),
+            (source, b"(a * a) %", b"(a * a + 1) %"),
+            (scoped, b"requires 0 == x % d", b"requires 0 == x % 2"),
+            (scoped, b"return a;", b"assert (a + a) % d == (2 * b) % d; return a;"),
+        ):
+            ensure(old in program, f"missing modular mutation: {old!r}")
+            changed = program.replace(old, new)
+            with raises(HoldFastError) as failure:
+                check(changed)
+            error = failure.exception
+            line = changed.splitlines()[error.line - 1]
+            if old == b"requires size != 0":
+                ensure(error.kind == "type" and b"% size" in line, f"wrong divisor refusal: {error}")
+            else:
+                ensure(b"assert " in line and error.kind in {"type", "limit"}, f"wrong refusal for {new!r}: {error}")
+
+    for name, text in (("NumberTheory", gallina), ("ModScope", local)):
+        module = elaborate.gallina_module_name(name)
+        exports = solver_ledger.math_exports(text)
+        consumers = "".join(f"Print Assumptions {module}.{item}.\n" for item in exports)
+        if name == "NumberTheory":
+            ensure(len(exports) == 7, f"unexpected number theory exports: {exports}")
+            [squares] = [item for item in exports if item.endswith("_Squares")]
+            consumers += (
+                f"Import {module}.\nExample check_squares : forall a b, holdfast_ne_nat (a + b) 0 = true -> "
+                f"Nat.modulo (a * a) (a + b) = Nat.modulo (b * b) (a + b) := {module}.{squares}.\n"
+            )
+        _replay_gallina(name, text, consumers, len(exports), batch=batch)
+
+    # Change the left multiplier without changing the reflected polynomial identity.
+    start = gallina.index("(0 : Corelib.Init.Datatypes.nat)", gallina.index("@HoldFastAffine.mod_balance ")) + 1
+    tampered = gallina[:start] + "1" + gallina[start + 1:]
+    with raises(AssertionError) as rejected:
+        _replay_gallina("BadBalance", tampered, "", 0, batch=batch)
+    ensure("rocq c failed:" in str(rejected.exception) and "expected" in str(rejected.exception),
+           f"wrong refusal for corrupt modular proof: {rejected.exception}")
+
+
 def _int_order_shared_guard() -> None:
     elab = _Elaborator(_SurfaceSyntaxDecoder(b"module Guard;"))
     x, y = elab.fresh(_constant("u16")), elab.fresh(_constant("u16"))
@@ -1160,6 +1250,7 @@ def cases() -> list[Case]:
     return [
         Case("versioned-egraph-unit", _versioned_egraph_unit_cases),
         Case("affine-sum-shape", _affine_sum_shape),
+        Case("modular polynomial bounds", _modular_limits),
         Case("slotted-egraph-unit", _slotted_egraph_unit_cases),
         Case("int-order-shared-guard", _int_order_shared_guard),
         Case("mizar-equalizer-prechecker-unit-limits", _mizar_unit_limits),
@@ -1179,6 +1270,8 @@ def cases() -> list[Case]:
              partial(_natural_arithmetic, batch=batch), lane="toolchain"),
         Case("natural arithmetic scope, witnesses and imports",
              partial(_arithmetic_scope, batch=batch), lane="toolchain"),
+        Case("modular congruence and corrupted witness",
+             partial(_modular_congruence, batch=batch), lane="toolchain"),
         Case("fixed-int-order-certificates",
              partial(_fixed_int_order_certificates, batch=batch), lane="toolchain"),
         Case("mizar-equalizer-nat-poly-replay",
