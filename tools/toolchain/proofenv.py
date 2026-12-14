@@ -220,7 +220,7 @@ def git_executable() -> str:
     if sys.platform == "win32" and "GIT_EXEC_PATH" not in os.environ:
         from toolchain.hashing import TEST_WORKERS_ENV
 
-        if os.environ.get(TEST_WORKERS_ENV) and (launcher := shutil.which("git")):
+        if bool(os.environ.get(TEST_WORKERS_ENV)) and (launcher := shutil.which("git")) is not None:
             return _windows_git(Path(launcher))
     return "git"
 
