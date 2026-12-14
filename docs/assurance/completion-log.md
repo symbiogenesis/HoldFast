@@ -3842,6 +3842,23 @@ is the default qualification profile, with no broader `--full` verdict.
 
 #### Q25at · Qualify checked synchronous frontend correspondence
 
+The [representation replay](../../tools/README.md#packet-clight-representation)
+matched the 16 operands and their expression annotations to the internal
+Clight program in a private Q39 rebuild. The read signature and call used
+span tag 1. The printed dump and assembly matched the original compiler.
+The [node controls](../../tools/tests/test_holdfast_packet_clight_representation.py)
+refused a signed sum, unsigned displacement, changed span tag and narrowed
+comparison result with the original printed dump.
+
+The [memory proof](../../tools/toolchain/PacketClightMemory.v) instantiated
+the arena laws with CompCert loads and stores. `packet_memory` checked the
+modeled scrub and copy on all exits and the frame for disjoint loads.
+`checksum_memory` recovered the selected byte after the scrub.
+`memory_controls` distinguished initialization of a fresh 22-byte example
+from omission of the last byte. Moving the stores forward one byte broke
+the prefix proof. Rocq and `rocqchk` checked the three theorems with five
+assumptions each and fifteen in the recursive context.
+
 The [Q39 replay](../../tools/README.md#packet-clight-additions) matches 32
 builtin producers across the read helper, checksum and validator to the
 compiler's ordered value declarations. The five Rocq theorems check the

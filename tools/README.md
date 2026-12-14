@@ -118,6 +118,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser smt-trial [--qualify \| --replay FILE] [--smt-bin-dir DIR] [--no-rocq]` | guest | Run the [Q25fe](../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) Apache-2.0 reflective SMT certificate checker trial (`SmtReflect`) plus WSL `cvc5`/`Carcara`/`Ethos`/`Z3` qualification, or replay a retained bundle |
 | `python tools/run.py holdfast-parser check-packet-source-core [--no-rocq]` | guest | Check the [packet validator and helper bodies](#freehold-packet-pilot-replay) against their projected operations and report the Rocq replay status. |
 | `python tools/run.py holdfast-parser check-packet-clight RECEIPT --ccomp FILE` | guest | Check the [typed packet operands, sums, guards and checksum read offset](#packet-clight-additions) using the contained compiler's Clight semantics |
+| `python tools/run.py holdfast-parser check-packet-representation RECEIPT --ccomp FILE` | guest | Check the [internal Clight expressions and packet memory proofs](#packet-clight-representation) against the same compiler-backed packet receipt |
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
 | `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
 | `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena and model-check the device-grant lifecycle. [Driver and target qualification](../PLAN.md#q25bs) |
@@ -574,6 +575,59 @@ the represented operands and that the branches and calls execute as
 specified. The instruction comparison leaves machine effects open.
 [Proof boundary](../docs/language/first-release.md#qualification-and-receipt-binding) ·
 [External compiler terms](../THIRD-PARTY.md#freehold-clight-proof-replay)
+
+### Packet Clight representation
+
+Run the [supplemental replay](toolchain/packet_clight_representation.py) on
+the same local receipt or portable packet bundle. Keep both JSON reports with
+the [FreeHold handoff](#freehold-packet-pilot-replay). The consumer's existing
+[expression check](#packet-clight-additions) has its own evidence format.
+
+```sh
+python3 tools/run.py holdfast-parser check-packet-representation \
+    /path/to/holdfast-first-slice/qualification.json \
+    --ccomp /path/to/qualified/compiler/ccomp > /path/to/evidence/packet-representation.json
+```
+
+This replay needs Q39's private `qual-v2-1` build tree, including its generated
+OCaml sources and `.depend.extr`. The [builder](toolchain/packet_clight_observer.py)
+uses the reviewed OCaml 4.14.4 switch in
+`q39-opam-root/verifiedos-contained-compiler-9.3.0-ocaml-4.14.4` under the
+[guest build root](#wsl-guest-layout). Set `HOLDFAST_Q39_SWITCH` to the
+switch directory for another installation with the same file digests.
+Use a path without whitespace or colons. The replay checks the compiler,
+source and tool digests before building a temporary bytecode compiler.
+Only the original [observer](toolchain/PacketObserver.ml) and a call to it
+at the typed Clight print site are added. The private build stays local
+under the [compiler evaluation terms](../THIRD-PARTY.md#freehold-clight-proof-replay).
+
+The observer reads the internal program before printing. The
+[comparison](toolchain/packet_clight_nodes.py) checks all 16 temporary
+operands, the expression operators and types, the span definition and
+numeric tag, and the read helper's signature and call. The preprocessed
+input, printed Clight and assembly must match the original compiler run.
+`internal_clight` records the observed nodes, build identities and four
+refusals. Changing a sum's signedness, the displacement type, the span tag
+or a comparison's result type fails with the printed dump held fixed.
+Agreement still depends on the observer and the fidelity of the rebuild.
+
+The replay repeats the five expression proofs and checks the
+[memory unit](toolchain/PacketClightMemory.v) in the same CompCert context.
+The `memory` record gives each theorem's statement digest and assumptions.
+The three theorems use the same five assumptions and the recursive check
+allows the same fifteen as the expression replay.
+
+| Theorem | What Rocq checks |
+| --- | --- |
+| `packet_memory` | For represented, initialized spans in one bounded block, the modeled scrub and copy succeed as CompCert byte stores. The erased result, destination, packet and returned view satisfy the [source laws](rocq/packet_resources.v). Loads disjoint from the written extent are unchanged. |
+| `checksum_memory` | Given successful framing and length checks, a selected payload index and a complete packet prefix, the Clight displacement selects the expected byte in memory after the eight-byte scrub. |
+| `memory_controls` | Writing all 22 bytes of a fresh example allocation establishes the entry premises. Omitting the final payload byte fails initialization. |
+
+Shifting the concrete stores by one byte must break the prefix proof.
+The caller must still establish the block mapping, permissions and initial
+contents. The [deployment proofs](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+must connect builtin execution, branches and calls to those memory operations
+and to the installed image.
 
 ### Copy-service trial replay
 
