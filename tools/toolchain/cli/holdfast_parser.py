@@ -1701,6 +1701,12 @@ def _run_check_opaque_loans(root: Path, args: argparse.Namespace) -> dict[str, o
     )
 
 
+def _run_emit_native_ir(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import native_stage0_ir
+
+    return native_stage0_ir.lower_source_to_stage0_ir(root, args.source, schema=2)
+
+
 def _run_check_native_ir(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import native_stage0_ir
 
@@ -2299,6 +2305,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     c_opaque_loans.set_defaults(report=_run_check_opaque_loans)
     c_opaque_loans.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    emit_native_ir = commands.add_parser(
+        "emit-native-ir",
+        help="emit Stage-0 schema 2 JSON with module constants and executable constructor arms",
+    )
+    emit_native_ir.set_defaults(report=_run_emit_native_ir)
+    emit_native_ir.add_argument("source", type=Path)
     c_native_ir = commands.add_parser(
         "check-native-ir",
         help="qualify Q25dd Stage-0 explicit-memory capability IR, 9-family census, and Rocq proofs",
