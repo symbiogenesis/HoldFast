@@ -1657,7 +1657,8 @@ def _run_check_packet_clight(root: Path, args: argparse.Namespace) -> dict[str, 
 def _run_check_packet_representation(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import packet_clight_representation
 
-    return packet_clight_representation.qualify(root, args.receipt, args.ccomp)
+    return packet_clight_representation.qualify(root, args.receipt, args.ccomp,
+                                                 read=args.command == "check-packet-read")
 
 
 def _run_audit_packet_entry(root: Path, args: argparse.Namespace) -> dict[str, object]:
@@ -2265,6 +2266,8 @@ def main(argv: list[str] | None = None) -> int:
          "check Q39 typed sites and replay the packet sums, guards and read offset in Clight"),
         ("check-packet-representation", _run_check_packet_representation,
          "compare internal Q39 Clight annotations and replay the packet memory proofs"),
+        ("check-packet-read", _run_check_packet_representation,
+         "bind the Q39 checksum call and replay its conditional Clight execution"),
     ):
         c_clight = commands.add_parser(name, help=description)
         c_clight.set_defaults(report=run)

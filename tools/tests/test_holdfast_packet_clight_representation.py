@@ -5,9 +5,15 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_packet_clight_dump import _typed_input
-from toolchain import packet_clight_dump, packet_clight_nodes, packet_clight_representation
+from toolchain import (
+    packet_clight_binding,
+    packet_clight_dump,
+    packet_clight_nodes,
+    packet_clight_representation,
+    solver_ledger,
+)
 from toolchain.hashing import sha256_bytes
 
 _NODES = (
@@ -97,7 +103,7 @@ def _closure() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         (root / "tools/toolchain").mkdir(parents=True)
-        for name in ("PacketObserver.ml", "PacketClightMemory.v"):
+        for name in ("PacketObserver.ml", "PacketClightMemory.v", "PacketReader.ml", "PacketClightRead.v"):
             path = f"tools/toolchain/{name}"
             (root / path).write_bytes(b"unit")
             for closure in ({}, {path: sha256_bytes(b"other")}):
@@ -110,8 +116,39 @@ def _closure() -> None:
             packet_clight_representation.qualify(root, root / "receipt", root / "ccomp")
 
 
+def _read_binding() -> None:
+    from toolchain import packet_clight_reader
+
+    nodes = list(packet_clight_reader.NODES)
+    proof = (TOOLS / "toolchain/PacketClightRead.v").read_bytes()
+    binding = packet_clight_binding.observed_equality(nodes)
+    ensure(not solver_ledger.ledger(proof.decode() + binding), "solver assumption in packet reader")
+    ensure(binding.count("(Sbuiltin ") == 7 and binding.count("(Ssequence ") == 7
+           and "(Sreturn (Some (Etempvar 206%positive" in binding
+           and "Scall (Some 121%positive) (Evar 50%positive" in binding, "lost the observed helper or return")
+    digest = sha256_bytes(("\n".join(nodes) + "\n").encode("ascii"))
+    with tempfile.TemporaryDirectory() as temp, patch.object(packet_clight_representation, "_unit",
+                                                             return_value={}) as replay:
+        work = Path(temp)
+        changed = [line.replace(" 0:i64", " 8:i64") for line in nodes]
+        for lines, sha in ((nodes, "0" * 64), (changed, sha256_bytes(("\n".join(changed) + "\n").encode()))):
+            with raises(ValueError, msg="mismatched reader allowed into the generated proof"):
+                packet_clight_representation._read(work, proof, {"nodes": lines, "nodes_sha256": sha})
+        replay.assert_not_called()
+        report = packet_clight_representation._read(work, proof, {"nodes": nodes, "nodes_sha256": digest})
+        _, name, unit, axioms, control = replay.call_args.args
+        ensure(name == "PacketClightRead.v" and unit == proof + binding.encode(), "wrong reader proof replay")
+        ensure({key: len(items) for key, items in axioms.items()} == {
+            "observed_read": 0, "checksum_operations": 5, "checksum_call": 7, "checksum_site": 7,
+        }, "incorrect theorem or assumption inventory")
+        ensure(binding.count(control[0]) == 1 and control[1] not in binding, "wrong call substitution")
+        ensure(report["nodes_sha256"] == digest and report["external_call_laws_proved"] is False,
+               "conditional execution must retain its call premises")
+
+
 def cases() -> list[Case]:
     return [
+        Case("Clight reader binding checks the observed call and separates external assumptions", _read_binding),
         Case("Clight internal types, identifiers and tag agree with the expression proofs", _annotations),
         Case("Clight observer checks compiler and artifact identity on both sides of execution", _rebuild),
         Case("Clight representation requires committed observer and memory inputs", _closure),
