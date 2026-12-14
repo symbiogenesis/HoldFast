@@ -462,7 +462,7 @@ public Result<PacketView<'input>, ParseError> ParsePrefix(in Span<byte> input)
 | `where T : ISized, IOrdered` | Interface implementations required for the generic type parameter `T` | M |
 | `restores P` | Predicate over the lender that holds when a returned loan ends. `final(x)` is the value the loan leaves behind. [Restoration contracts](../assurance/verification-strategy.md#flow-sensitive-loans-and-restoration-contracts) | S (authored clause), D |
 | `invariant Name: P` | Named record or loop invariant conjunct | M |
-| `decreases m` | Termination measure of a recursive definition or loop | M |
+| `decreases m` | Termination measure of a recursive definition, [recursive proof](../tooling/elaboration-prototype.md#induction) or loop | M |
 | `~> reads(a), writes(b), calls(f)` | Closed upper bound on reads, writes and calls, including transitive callees and captures; supports named effect sets, `\|` unions, `canceled by` encapsulation, and `!` prohibitions | M |
 | `open (ref this, ref d) lifts A, B { ... }` | Opens only the listed invariant conjuncts. Unlifted conjuncts stay in force. The block re-establishes the lifted ones at its closing brace and forbids early exits. | M |
 
@@ -544,7 +544,8 @@ public record Buffer<ghost Nat capacity>
 | --- | --- | --- |
 | `proof { ... }` | Proof block whose steps elaborate to checked obligations and erase from runtime code | M |
 | `proof by e;` | Single-postcondition theorem or lemma proof, equivalent to asserting the sole postcondition with justification `e` | M |
-| `assert exists (T x) => P(x) by witness(e);` | Explicit existential introduction; check the witness type and prove the instantiated proposition `P(e)` | M (single binder) |
+| `assert exists (T x) => P(x) by witness(e);` | Check the witness type and prove `P(e)`. Supply several witnesses in order with `witness((a, b))`. | M |
+| `let (x, h) = evidence;` | In a proof of a proposition, [open existential evidence](surface-grammar.md#concise-syntax-refinements) as a local witness and a proof of its property. | M |
 | `assert P;`, `assert P by e;`, `assert P by (h1, h2, ...);`, `assert P by { ... }` | Intermediate fact, optionally justified by a lemma call, a multi-fact tuple of justifications, or a nested proof block | M |
 | `forall (T x) [when G] => P`, `exists (T x) [when G] => P` | The optional [quantifier guard](surface-grammar.md#quantifier-guards) selects the values for which the body is checked. Parenthesize a quantifier at the root of an ordinary contract clause. Theorem and lemma clauses accept it without parentheses. | M |
 | Named hole `?name` | Each occurrence reports its available expected type or proposition and local context. An open goal blocks the build. [Mathematical diagnostics](../tooling/elaboration-prototype.md#named-goals) | M |
@@ -555,7 +556,9 @@ for the exact elaboration and restrictions on these shorter forms.
 Checking tries conversion, resource rules, linear arithmetic, domain lemmas,
 then explicit proof. For `Nat`, [arithmetic proofs](../tooling/elaboration-prototype.md#natural-arithmetic)
 can also combine bounds on factors, reconstruct a dividend from its
-quotient and remainder, and cancel a guarded subtraction.
+quotient and remainder, prove congruences and cancel a guarded subtraction.
+An application in a goal can [instantiate a universal premise](../tooling/elaboration-prototype.md#using-universal-premises)
+once the checker proves its guard.
 Bounded-range quantifiers of the form
 `forall (usize i) when lo <= i < hi => P(i)` target the domain-lemma tier.
 Timeouts and unsupported formulas leave open goals.

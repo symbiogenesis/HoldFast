@@ -578,6 +578,38 @@ yield located refusals.
   defining module, including through private helpers.
   [Locked packages](#locked-mathematical-packages)
 
+## Induction
+
+Use `decreases` on a lemma or theorem to prove a statement by induction
+on a natural number. A recursive call must establish a strictly smaller
+measure. Other arguments can change. In the [triangular sum proof](../../examples/induction.hf),
+`SplitTriangle(left, right)` uses `decreases left + right`. When
+`left` is `Succ(k)`, the call `SplitTriangle(right, k)` decreases the
+sum by one, even if `right` is larger than `left`. Using just
+`decreases left` would fail in that case.
+
+The emitted proof recurses structurally on a natural upper bound.
+Each recursive call carries evidence for the smaller bound. This rule
+applies to proof blocks with immutable parameters. Definitions and
+functions retain their structural recursion check.
+
+## Using universal premises
+
+In [PairBudget](../../examples/quantifiers.hf), a price table satisfies
+`forall (Nat i) when i < size => price(i) <= limit`. To check
+`price(first) + price(second) <= 2 * limit`, the elaborator finds the two
+calls to `price`, proves both indices are in range and instantiates the
+premise twice. Arithmetic combines the resulting inequalities. Replacing
+`second < size` with `second <= size` leaves the price at `size` unconstrained.
+
+The [search](../../tools/toolchain/elaborate_quantifiers.py#universal_instances)
+uses one application to determine all arguments of a premise. It checks
+their types in order, including indices that depend on earlier arguments.
+It considers up to 16 rules with up to four named value binders and
+one optional guard, 32 applications per goal or rule and 16 candidate
+instances. Guard proofs draw on ordinary facts in scope. They do not
+start another round of instantiation.
+
 ## Natural arithmetic
 
 The [grid example](../../examples/arithmetic.hf) uses a row number and
@@ -625,6 +657,27 @@ returns zero. The [law collector](../../tools/toolchain/nat_laws.py#natural_laws
 checks up to 128 arithmetic nodes and 128 scoped facts for the guards of
 up to four operations. A quotient and remainder with the same operands
 share one set of laws.
+
+### Modular arithmetic
+
+For a nonzero `size`, adding any number of complete turns to a circular
+buffer index leaves the slot unchanged. The [number theory example](../../examples/number_theory.hf)
+proves `(start + size * turns) % size == start % size`. It also shows
+how to reduce an intermediate product in a checksum and how to preserve
+the column when wrapping at a whole number of rows.
+
+The [modular prover](../../tools/toolchain/proof_certificates.py#NatModularProver)
+uses equal remainders in scope under addition, multiplication and
+successor. It can remove an inner remainder when its divisor is a
+multiple of the outer one. For two residues modulo `d`, it looks for
+natural expressions `k` and `l` such that `a + k * d == b + l * d`.
+Rocq checks this polynomial identity. If the goal gives a plain value
+instead of a second remainder, that value must also be less than `d`.
+
+The search bounds traversal and scoped facts at 128 each. It uses at
+most 32 symbolic variables, degree eight, 64 monomials and 64 division
+steps. Witness coefficients are at most 256.
+[Refusals and corrupted proof](../../tools/tests/test_holdfast_proof_certificates.py#_modular_congruence)
 
 ## Frozen static tables
 
@@ -831,6 +884,31 @@ both implications between the exact emitted propositions. With `--no-replay`,
 the report identifies candidates. Package compatibility and assumption review
 still use the original locks, declarations and client evidence.
 [Package review contract](../assurance/workflow-contract.md#reviewing-a-public-contract-change)
+
+### Divisibility and packing
+
+[Math.Divisibility](../../examples/math-packages/divisibility/v1/Divisibility.hf)
+expresses divisibility by `d` as `exists (Nat k) => n == d * k`.
+The addition and transitivity proofs open two such facts and combine
+their witnesses. Neither proof needs to divide by a possibly zero factor.
+
+For a positive divisor, `Division` supplies both a quotient and a
+remainder with `proof by witness((n / d, n % d));`. The
+[packing client](../../examples/math-packages/packing/v1/Batches.hf)
+uses `let (q, r, _) = Divisibility.Division(items, size);`. This gives
+the client `r < size` and `items == size * q + r`. With `extra` more
+full boxes the new witnesses are `q + extra` and `r`. For 17 items in
+boxes of five, adding two full boxes gives five full boxes and two loose items.
+
+```console
+python tools/run.py holdfast-parser lock-package examples/math-packages packing v1 --output packing.lock
+python tools/run.py holdfast-parser check-assurance examples/math-packages packing.lock --preset safe --replay
+```
+
+The [proof checker](../../tools/toolchain/elaborate_existentials.py)
+introduces the witnesses in order and closes their scope using Rocq's
+existential elimination rule. The [tests](../../tools/tests/test_holdfast_divisibility.py)
+check dependent witness types, guard evidence and proof-local scope.
 
 ### Finite maps
 
