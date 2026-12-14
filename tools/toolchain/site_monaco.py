@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Prepare the verified Monaco bundle and minify first-party Pages assets with esbuild."""
 
-import hashlib
-import json
 import platform
 import shutil
 import subprocess
@@ -15,7 +13,8 @@ import zlib
 from pathlib import Path
 
 from toolchain.atomic import atomic_path
-from toolchain.hashing import file_sha256
+from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.jsonutil import json_digest
 
 # Upstream archive and license review: [Browser playground assets](../../THIRD-PARTY.md#browser-editor-assets).
 MONACO_VERSION = "0.58.0"
@@ -60,8 +59,8 @@ def _bundle_path(root: Path) -> Path:
 
 
 def _bundle_identity(files: dict[str, bytes]) -> str:
-    manifest = {name: hashlib.sha256(body).hexdigest() for name, body in files.items()}
-    return hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()
+    manifest = {name: sha256_bytes(body) for name, body in files.items()}
+    return json_digest(manifest)
 
 
 def _read_bundle(path: Path) -> dict[str, bytes]:

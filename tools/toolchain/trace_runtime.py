@@ -1,8 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bounded Python installation file identities for compiler measurements."""
 
-import hashlib
-import json
 import os
 import stat
 import sys
@@ -11,7 +9,14 @@ from collections.abc import Iterator
 from concurrent.futures import Future, wait
 from pathlib import Path
 
-from toolchain.hashing import _hash_executor, cached_file_digest, store_file_digest
+from toolchain.hashing import (
+    DigestLimitError,
+    _hash_executor,
+    cached_file_digest,
+    digest_stream,
+    store_file_digest,
+)
+from toolchain.jsonutil import json_digest
 
 MAX_FILES = 20_000
 MAX_BYTES = 512 * 1024 * 1024
@@ -95,25 +100,20 @@ def installation_files() -> dict[str, Path]:
 def _hash_runtime_file(path: Path) -> tuple[str, int]:
     if (hit := cached_file_digest(path)) is not None:
         return hit
-    digest = hashlib.sha256()
     if not stat.S_ISREG(path.stat().st_mode):
         raise ValueError("runtime inventory contains a nonregular file")
-    limit = MAX_BYTES
-    file_size = 0
     with path.open("rb") as stream:
         before = os.fstat(stream.fileno())
         if not stat.S_ISREG(before.st_mode):
             raise ValueError("runtime inventory contains a nonregular file")
-        while raw := stream.read(min(1024 * 1024, limit - file_size + 1)):
-            file_size += len(raw)
-            if file_size > limit:
-                raise ValueError("Python runtime inventory exceeds byte limit")
-            digest.update(raw)
+        try:
+            hex_digest, file_size = digest_stream(stream, limit=MAX_BYTES)
+        except DigestLimitError as error:
+            raise ValueError("Python runtime inventory exceeds byte limit") from error
         after = path.stat()
         if not os.path.samestat(before, after) or (before.st_size, before.st_mtime_ns) != (
                 after.st_size, after.st_mtime_ns):
             raise ValueError("runtime file changed during observation")
-    hex_digest = digest.hexdigest()
     store_file_digest(path, after, hex_digest)
     return hex_digest, file_size
 
@@ -144,8 +144,7 @@ def file_identity(files: dict[str, Path]) -> str:
             raise ValueError("Python runtime inventory exceeds byte limit")
         digests[path] = hex_digest
     inventory = {label: digests[path] for label, path in sorted_items}
-    return hashlib.sha256(json.dumps(inventory, sort_keys=True, separators=(",", ":"),
-                                     ensure_ascii=True).encode("ascii")).hexdigest()
+    return json_digest(inventory)
 
 
 def _linux_images(process: Path) -> dict[str, Path]:

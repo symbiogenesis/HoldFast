@@ -7,20 +7,25 @@ import errno
 import hashlib
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Literal, Protocol, cast
 
 RACILY_CLEAN_NS = 2_000_000_000
 TEST_WORKERS_ENV = "HOLDFAST_TEST_WORKERS"
 DIGEST_CACHE_ENV = "HOLDFAST_DIGEST_CACHE"
+_SMALL_FILE_BYTES = 64 * 1024
 _MAX_CACHE_ENTRIES = 65536
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_GIT_OID = {"sha1": re.compile(r"[0-9a-f]{40}"), "sha256": _SHA256}
 _PERSISTENT_FORMAT = "holdfast-digest-cache-v1"
 _MAX_PERSISTENT_ENTRIES = 16_384
 _MAX_PERSISTENT_BYTES = 16 * 1024 * 1024
@@ -67,20 +72,22 @@ class _ReadableBytes(Protocol):
     def read(self, size: int = -1, /) -> bytes: ...
 
 
+type _Algorithm = Literal["sha1", "sha256"]
+type _Provider = tuple[ctypes.CDLL, ctypes.c_void_p, bool]
 _CNG_LOCK = threading.Lock()
-_CNG_CACHE: list[tuple[ctypes.CDLL, ctypes.c_void_p, bool] | None] = []
+_CNG_CACHE: dict[_Algorithm, _Provider | None] = {}
 
 
-def _cng() -> tuple[ctypes.CDLL, ctypes.c_void_p, bool] | None:
-    """Lazily initialize Windows CNG SHA-256 provider (`bcrypt.dll`), thread-safely."""
+def _cng(algorithm: _Algorithm) -> _Provider | None:
+    """Open a shared Windows CNG provider once per algorithm."""
     if sys.platform != "win32":
         return None
-    if _CNG_CACHE:
-        return _CNG_CACHE[0]
+    if algorithm in _CNG_CACHE:
+        return _CNG_CACHE[algorithm]
     with _CNG_LOCK:
-        if _CNG_CACHE:
-            return _CNG_CACHE[0]
-        result: tuple[ctypes.CDLL, ctypes.c_void_p, bool] | None = None
+        if algorithm in _CNG_CACHE:
+            return _CNG_CACHE[algorithm]
+        result: _Provider | None = None
         try:
             bcrypt = ctypes.WinDLL("bcrypt")
             ntstatus, handle, wchar_p, ulong, void_p = (
@@ -107,77 +114,119 @@ def _cng() -> tuple[ctypes.CDLL, ctypes.c_void_p, bool] | None:
                 bcrypt.BCryptHash.argtypes = [handle, void_p, ulong, void_p, ulong, void_p, ulong]
                 bcrypt.BCryptHash.restype = ntstatus
             alg = handle()
-            if bcrypt.BCryptOpenAlgorithmProvider(ctypes.byref(alg), "SHA256", None, 0) == 0:
+            if bcrypt.BCryptOpenAlgorithmProvider(ctypes.byref(alg), algorithm.upper(), None, 0) == 0:
                 atexit.register(bcrypt.BCryptCloseAlgorithmProvider, alg, 0)
                 result = (bcrypt, alg, has_oneshot)
         except (OSError, AttributeError):
             result = None
-        _CNG_CACHE.append(result)
+        _CNG_CACHE[algorithm] = result
         return result
 
 
+class _Hasher(Protocol):
+    def update(self, data: bytes, /) -> None: ...
+    def hexdigest(self) -> str: ...
+
+
+def _portable_hash(algorithm: _Algorithm, data: bytes = b"") -> _Hasher:
+    if algorithm == "sha1":
+        return hashlib.sha1(data, usedforsecurity=False)
+    return hashlib.sha256(data)
+
+
+class _CngHash:
+    def __init__(self, bcrypt: ctypes.CDLL, handle: ctypes.c_void_p, size: int) -> None:
+        self.bcrypt = bcrypt
+        self.handle = handle
+        self.size = size
+
+    def update(self, data: bytes, /) -> None:
+        if len(data) > 0xFFFFFFFF or self.bcrypt.BCryptHashData(self.handle, data, len(data), 0) != 0:
+            raise OSError("Windows CNG hash update failed")
+
+    def hexdigest(self) -> str:
+        out = (ctypes.c_ubyte * self.size)()
+        if self.bcrypt.BCryptFinishHash(self.handle, out, self.size, 0) != 0:
+            raise OSError("Windows CNG hash finalization failed")
+        return bytes(out).hex()
+
+
+@contextmanager
+def _stream_hasher(algorithm: _Algorithm) -> Generator[_Hasher]:
+    """Fall back before the first update. A partially consumed stream cannot be replayed."""
+    provider = _cng(algorithm)
+    if provider is not None:
+        bcrypt, alg, _ = provider
+        handle = ctypes.c_void_p()
+        if bcrypt.BCryptCreateHash(alg, ctypes.byref(handle), None, 0, None, 0, 0) == 0:
+            try:
+                yield _CngHash(bcrypt, handle, 32 if algorithm == "sha256" else 20)
+            finally:
+                bcrypt.BCryptDestroyHash(handle)
+            return
+    yield _portable_hash(algorithm)
+
+
 def sha256_bytes(data: bytes | bytearray | memoryview) -> str:
-    """Return the SHA-256 hex digest of ``data``."""
+    """Return the SHA-256 hex digest of a byte snapshot."""
     raw = data if isinstance(data, bytes) else bytes(data)
-    cng = _cng()
-    if cng is not None and len(raw) <= 0xFFFFFFFF:
-        bcrypt, alg, has_oneshot = cng
-        out = (ctypes.c_ubyte * 32)()
+    if sys.platform != "win32":
+        return hashlib.sha256(raw).hexdigest()
+    return _digest_bytes(raw, "sha256")
+
+
+def _digest_bytes(raw: bytes, algorithm: _Algorithm) -> str:
+    provider = _cng(algorithm)
+    if provider is not None and len(raw) <= 0xFFFFFFFF:
+        bcrypt, alg, has_oneshot = provider
         if has_oneshot:
-            if bcrypt.BCryptHash(alg, None, 0, raw, len(raw), out, 32) == 0:
+            size = 32 if algorithm == "sha256" else 20
+            out = (ctypes.c_ubyte * size)()
+            if bcrypt.BCryptHash(alg, None, 0, raw, len(raw), out, size) == 0:
                 return bytes(out).hex()
         else:
-            hobj = ctypes.c_void_p()
-            if bcrypt.BCryptCreateHash(alg, ctypes.byref(hobj), None, 0, None, 0, 0) == 0:
-                try:
-                    if (
-                        bcrypt.BCryptHashData(hobj, raw, len(raw), 0) == 0
-                        and bcrypt.BCryptFinishHash(hobj, out, 32, 0) == 0
-                    ):
-                        return bytes(out).hex()
-                finally:
-                    bcrypt.BCryptDestroyHash(hobj)
-    return hashlib.sha256(raw).hexdigest()
+            with _stream_hasher(algorithm) as hasher:
+                hasher.update(raw)
+                return hasher.hexdigest()
+    return _portable_hash(algorithm, raw).hexdigest()
 
 
-def digest_stream(stream: _ReadableBytes, *, chunk_size: int = 1024 * 1024) -> tuple[str, int]:
-    """Return ``(sha256_hex, byte_count)`` by reading ``stream`` sequentially to EOF."""
-    first = stream.read(chunk_size)
-    if len(first) < chunk_size:
-        return sha256_bytes(first), len(first)
-    second = stream.read(chunk_size)
-    if not second:
-        return sha256_bytes(first), len(first)
-    total = len(first) + len(second)
-    cng = _cng()
-    if cng is not None:
-        bcrypt, alg, _ = cng
-        hobj = ctypes.c_void_p()
-        if bcrypt.BCryptCreateHash(alg, ctypes.byref(hobj), None, 0, None, 0, 0) == 0:
-            out = (ctypes.c_ubyte * 32)()
-            try:
-                if (
-                    bcrypt.BCryptHashData(hobj, first, len(first), 0) == 0
-                    and bcrypt.BCryptHashData(hobj, second, len(second), 0) == 0
-                ):
-                    ok = True
-                    while chunk := stream.read(chunk_size):
-                        total += len(chunk)
-                        if bcrypt.BCryptHashData(hobj, chunk, len(chunk), 0) != 0:
-                            ok = False
-                            break
-                    if ok and bcrypt.BCryptFinishHash(hobj, out, 32, 0) == 0:
-                        return bytes(out).hex(), total
-            finally:
-                bcrypt.BCryptDestroyHash(hobj)
-            raise OSError("Windows CNG SHA-256 stream hashing failed")
-    hasher = hashlib.sha256()
-    hasher.update(first)
-    hasher.update(second)
-    while chunk := stream.read(chunk_size):
-        total += len(chunk)
-        hasher.update(chunk)
-    return hasher.hexdigest(), total
+class DigestLimitError(ValueError):
+    """The stream contains more bytes than the allowed digest input."""
+
+
+def digest_stream(
+    stream: _ReadableBytes, *, chunk_size: int = 1024 * 1024, limit: int | None = None,
+    on_chunk: Callable[[bytes], object] | None = None,
+) -> tuple[str, int]:
+    """Hash to EOF, optionally passing each accepted chunk to a second consumer.
+
+    Read at most one byte beyond the limit. A short read alone does not imply EOF.
+    """
+    if chunk_size <= 0 or (limit is not None and limit < 0):
+        raise ValueError("expected a positive chunk size and a nonnegative byte limit")
+    total = 0
+
+    def read(size: int) -> bytes:
+        nonlocal total
+        data = stream.read(size if limit is None else min(size, limit - total + 1))
+        total += len(data)
+        if limit is not None and total > limit:
+            raise DigestLimitError("stream exceeds byte limit")
+        if data and on_chunk is not None:
+            on_chunk(data)
+        return data
+
+    first = read(chunk_size)
+    if not first or not (second := read(1 if len(first) < chunk_size else chunk_size)):
+        return sha256_bytes(first), total
+    with _stream_hasher("sha256") as hasher:
+        hasher.update(first)
+        hasher.update(second)
+        del first, second
+        while chunk := read(chunk_size):
+            hasher.update(chunk)
+        return hasher.hexdigest(), total
 
 
 def read_bounded(stream: _ReadableBytes, limit: int, *, chunk_size: int = 65_536) -> bytes:
@@ -253,7 +302,7 @@ def _parse_git_key(raw: object) -> _GitKey | None:
     if not isinstance(raw, list) or len(raw) != 7:
         return None
     algo, path_raw, dev, ino, size, mtime_ns, ctime_ns = raw
-    if not isinstance(algo, str) or not isinstance(path_raw, str):
+    if not isinstance(algo, str) or algo not in _GIT_OID or not isinstance(path_raw, str):
         return None
     if not all(type(item) is int for item in (dev, ino, size, mtime_ns, ctime_ns)):
         return None
@@ -290,7 +339,7 @@ def _read_persistent_tables(path: Path) -> tuple[dict[_FileKey, str], dict[_GitK
                 continue
             fkey = _parse_file_key(entry[0])
             digest = entry[1]
-            if fkey is not None and isinstance(digest, str):
+            if fkey is not None and isinstance(digest, str) and _SHA256.fullmatch(digest):
                 files[fkey] = digest
     raw_git = payload.get("git")
     if isinstance(raw_git, list):
@@ -305,6 +354,8 @@ def _read_persistent_tables(path: Path) -> tuple[dict[_FileKey, str], dict[_GitK
                 and len(val) == 2
                 and isinstance(val[0], str)
                 and isinstance(val[1], str)
+                and _GIT_OID[gkey[0]].fullmatch(val[0])
+                and _SHA256.fullmatch(val[1])
             ):
                 git_entries[gkey] = (val[0], val[1])
     return files, git_entries
@@ -423,6 +474,14 @@ def store_file_digest(path: Path, info: os.stat_result, digest: str) -> None:
         _NEW_FILE_ENTRIES[key] = digest
 
 
+def _small_file(stream: _ReadableBytes, size: int, path: Path) -> bytes:
+    """Check the expected size in one bounded read from a buffered regular file."""
+    data = stream.read(_SMALL_FILE_BYTES + 1)
+    if len(data) != size:
+        raise OSError(errno.EINVAL, "file size changed while hashing", str(path))
+    return data
+
+
 def file_sha256(path: Path) -> str:
     notify_path_read(path)
     before = path.stat()
@@ -434,7 +493,10 @@ def file_sha256(path: Path) -> str:
         if cached is not None:
             return cached
     with path.open("rb") as stream:
-        digest = digest_stream(stream)[0]
+        if stat.S_ISREG(before.st_mode) and 0 < before.st_size <= _SMALL_FILE_BYTES:
+            digest = sha256_bytes(_small_file(stream, before.st_size, path))
+        else:
+            digest = digest_stream(stream)[0]
     after = path.stat()
     if os.path.samestat(before, after) and (before.st_size, before.st_mtime_ns, before.st_ctime_ns) == (
             after.st_size, after.st_mtime_ns, after.st_ctime_ns):
@@ -444,6 +506,8 @@ def file_sha256(path: Path) -> str:
 
 def file_git_and_sha256(path: Path, git_algorithm: str) -> tuple[str, str]:
     """Compute ``(git_object_digest, sha256_digest)`` for a non-symlink regular file."""
+    if git_algorithm not in ("sha1", "sha256"):
+        raise ValueError("unsupported Git object format")
     notify_path_read(path)
     before = os.lstat(path)
     if not stat.S_ISREG(before.st_mode):
@@ -455,25 +519,27 @@ def file_git_and_sha256(path: Path, git_algorithm: str) -> tuple[str, str]:
             cached = _GIT_SHA256_CACHE.get(gkey)
         if cached is not None:
             return cached
-    git_hash = hashlib.new(git_algorithm, usedforsecurity=False)
     with path.open("rb") as stream:
         fd_stat = os.fstat(stream.fileno())
         if not os.path.samestat(before, fd_stat):
             raise OSError(errno.EINVAL, "file replaced during open", str(path))
-        git_hash.update(f"blob {fd_stat.st_size}\0".encode("ascii"))
-        first = stream.read(1024 * 1024)
-        if len(first) < 1024 * 1024:
-            git_hash.update(first)
-            source_digest = sha256_bytes(first)
+        header = f"blob {fd_stat.st_size}\0".encode("ascii")
+        if fd_stat.st_size <= _SMALL_FILE_BYTES:
+            data = _small_file(stream, fd_stat.st_size, path)
+            if sys.platform == "win32":
+                git_digest = _digest_bytes(header + data, git_algorithm)
+            else:
+                git_hash = _portable_hash(git_algorithm, header)
+                git_hash.update(data)
+                git_digest = git_hash.hexdigest()
+            source_digest = sha256_bytes(data)
         else:
-            git_hash.update(first)
-            source_hash = hashlib.sha256()
-            source_hash.update(first)
-            while chunk := stream.read(1024 * 1024):
-                git_hash.update(chunk)
-                source_hash.update(chunk)
-            source_digest = source_hash.hexdigest()
-    git_digest = git_hash.hexdigest()
+            with _stream_hasher(git_algorithm) as git_hash:
+                git_hash.update(header)
+                source_digest, size = digest_stream(stream, on_chunk=git_hash.update)
+                if size != fd_stat.st_size:
+                    raise OSError(errno.EINVAL, "file size changed while hashing", str(path))
+                git_digest = git_hash.hexdigest()
     after = os.lstat(path)
     now_ns = time.time_ns()
     if (

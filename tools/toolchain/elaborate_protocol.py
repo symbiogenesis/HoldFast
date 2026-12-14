@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exact-source schema-2 AST protocol validation for HoldFast elaboration."""
 
-import hashlib
 import re
 from collections.abc import Iterator
+from functools import cached_property
 from typing import cast
 
 from toolchain.ast import (
@@ -17,6 +17,7 @@ from toolchain.ast import (
 )
 from toolchain.elaborate_holes import MAX_HOLES
 from toolchain.elaborate_types import MAX_DEPTH, Node
+from toolchain.hashing import sha256_bytes
 
 
 def syntax_nodes(node: Node) -> Iterator[Node]:
@@ -229,10 +230,14 @@ class _SurfaceSyntaxDecoder:
     def __init__(self, source: bytes, *, synchronous_controls: bool = False) -> None:
         source_text(source)
         self.synchronous_controls = synchronous_controls
-        self.source = source
+        self.source = bytes(source)
         self.remaining = MAX_SOURCE_BYTES
         self.holes: dict[int, Node] = {}
-        self.sites = SourceSites(source)
+        self.sites = SourceSites(self.source)
+
+    @cached_property
+    def source_sha256(self) -> str:
+        return sha256_bytes(self.source)
 
     def error(self, kind: str, message: str, node: Node | None = None) -> HoldFastError:
         offset = 0 if node is None else cast("list[int]", node.get("span", [0]))[0]
@@ -1499,7 +1504,7 @@ class _SurfaceSyntaxDecoder:
     def decode(self, response: object) -> Node:
         if (not isinstance(response, dict) or set(response) != {"schema", "source_sha256", "ast"}
                 or type(response["schema"]) is not int or response["schema"] != 2
-                or response["source_sha256"] != hashlib.sha256(self.source).hexdigest()):
+                or response["source_sha256"] != self.source_sha256):
             raise self.error("protocol", "surface response has invalid schema or source binding")
         if not isinstance(response["ast"], dict):
             raise self.error("protocol", "expected a complete surface_file object")

@@ -3,7 +3,6 @@
 
 import copy
 import csv
-import hashlib
 import json
 import subprocess
 import tempfile
@@ -12,7 +11,7 @@ from pathlib import Path
 from typing import cast
 
 from toolchain import compiler_trace as trace
-from toolchain.hashing import file_sha256, read_bounded
+from toolchain.hashing import DigestLimitError, digest_stream, file_sha256
 from toolchain.jsonutil import json_digest
 
 RELEASE = "v59.1"
@@ -60,10 +59,10 @@ type Object = dict[str, object]
 def reader_identity(executable: Path) -> Object:
     """Refuse unreviewed bytes before executing the externally provisioned reader."""
     with executable.open("rb") as stream:
-        raw = read_bounded(stream, MAX_READER_BYTES)
-    if len(raw) > MAX_READER_BYTES:
-        raise ValueError("trace reader exceeds executable byte limit")
-    digest = hashlib.sha256(raw).hexdigest()
+        try:
+            digest, _ = digest_stream(stream, limit=MAX_READER_BYTES)
+        except DigestLimitError as error:
+            raise ValueError("trace reader exceeds executable byte limit") from error
     for target, expected in PINS.items():
         if digest == expected:
             return {"release": RELEASE, "revision": REVISION, "target": target, "sha256": digest}

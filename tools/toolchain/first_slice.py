@@ -4,7 +4,6 @@
 """
 
 import copy
-import hashlib
 import json
 import os
 import re
@@ -58,7 +57,13 @@ from toolchain.elaborate_types import (
     _int_term,
     _parse_numeric_magnitude,
 )
-from toolchain.hashing import file_sha256, file_sha256_many, read_bounded
+from toolchain.hashing import (
+    DigestLimitError,
+    digest_stream,
+    file_sha256,
+    file_sha256_many,
+    read_bounded,
+)
 from toolchain.hashing import sha256_bytes as _sha256
 from toolchain.jsonutil import canonical_bytes, unique_object
 
@@ -543,14 +548,13 @@ def _artifacts(directory: Path) -> dict[str, str]:
         if not path.is_dir() and not stat.S_ISREG(path.lstat().st_mode):
             raise ValueError("first-slice output contains a nonregular subject")
         if path.is_file() and path != directory / "attempt.json":
-            digest = hashlib.sha256()
             with path.open("rb") as stream:
-                while chunk := stream.read(min(65_536, ARTIFACT_BYTES - size + 1)):
-                    size += len(chunk)
-                    if size > ARTIFACT_BYTES:
-                        raise ValueError("first-slice output inventory exceeds its byte bound")
-                    digest.update(chunk)
-            files[str(path)] = digest.hexdigest()
+                try:
+                    digest, length = digest_stream(stream, chunk_size=65_536, limit=ARTIFACT_BYTES - size)
+                except DigestLimitError as error:
+                    raise ValueError("first-slice output inventory exceeds its byte bound") from error
+            size += length
+            files[str(path)] = digest
     if not files:
         raise ValueError("first-slice output inventory is empty")
     return dict(sorted(files.items()))

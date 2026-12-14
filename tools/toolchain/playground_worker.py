@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Isolated compiler worker for the local browser playground."""
 
-import hashlib
 import subprocess
 import sys
 import time
@@ -23,7 +22,7 @@ from toolchain._isolated_worker import decode_header_pair, read_exact, write_bat
 from toolchain.authoring import OPT_IN_MATHEMATICAL_LINTS, lint_source, preview_bindings
 from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError
 from toolchain.graded_source import REPLAY_DEADLINE
-from toolchain.hashing import file_sha256
+from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.protocol_json import MAX_BODY_BYTES, FrameError, decode_message, encode_body
 
 TIMEOUT_EXIT = 124
@@ -49,7 +48,7 @@ def _assertion_goal(error: AssertionGoalError) -> dict[str, object]:
 
 def handle_compiler_request(request: dict[str, object], *, mathematical_parser: Path) -> dict[str, object]:
     source = cast("str", request["source"]).encode("utf-8")
-    digest = hashlib.sha256(source).hexdigest()
+    digest = sha256_bytes(source)
     if "mode" in request:
         raise ValueError("The playground does not accept a language mode")
     try:

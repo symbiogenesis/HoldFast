@@ -31,7 +31,7 @@ from toolchain.dependency_audit import (
     github_release,
     osv,
 )
-from toolchain.hashing import file_sha256
+from toolchain.hashing import file_sha256, sha256_bytes
 
 _CATEGORY = "browser/npm"
 _REGISTRY = "https://registry.npmjs.org"
@@ -86,7 +86,7 @@ class _Release:
         body = get_bytes(url, limit=site_monaco._ARCHIVE_LIMIT)
         if hashlib.sha512(body).digest() != base64.b64decode(dist["integrity"][7:], validate=True):
             raise ValueError(f"{self.name} {self.version} npm archive failed SHA-512 verification")
-        digest = hashlib.sha256(body).hexdigest()
+        digest = sha256_bytes(body)
         if expected_sha256 and digest != expected_sha256:
             raise ValueError(f"{self.name} {self.version} differs from the recorded archive")
         destination.write_bytes(body)
@@ -627,7 +627,7 @@ def _syntax_consumer(work: Path, release: _Release, notice: str, source: str,
         old_body = _member(before, f"package/{member}")
         if member in {"LICENSE.md", "LICENSE.txt", "NOTICES.txt"} and body != old_body:
             raise ValueError(f"{name} changed a reviewed upstream license or notice")
-        old_digest, new_digest = (hashlib.sha256(data).hexdigest() for data in (old_body, body))
+        old_digest, new_digest = (sha256_bytes(data) for data in (old_body, body))
         source = _literal_change(source, f'"{old_digest}"', f'"{new_digest}"')
     if release.metadata.get("license") != "MIT":
         raise ValueError(f"{name} changed the reviewed package license")

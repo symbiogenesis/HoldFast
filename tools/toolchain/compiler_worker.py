@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bounded, isolated pure compiler queries for host tools."""
 
-import hashlib
 import json
 import sys
 from pathlib import Path
@@ -19,6 +18,7 @@ from toolchain._isolated_worker import (
 from toolchain.authoring import format_source
 from toolchain.completion import recover
 from toolchain.concrete import parts
+from toolchain.hashing import sha256_bytes
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message
 from toolchain.pure_session import PureSession
 
@@ -61,7 +61,7 @@ def run_json_worker(
     result = decode_message(run_worker(source, *args))
     if verify_source_sha256:
         digest = result.pop("source_sha256", None) if pop_source_sha256 else result.get("source_sha256")
-        if digest != hashlib.sha256(source).hexdigest():
+        if digest != sha256_bytes(source):
             raise ValueError(mismatch_message)
     return result
 
@@ -112,7 +112,7 @@ def _execute(session: PureSession, source: bytes, argv_tail: list[str]) -> tuple
         case _:
             return 2, b""
 
-    digest = hashlib.sha256(source).hexdigest()
+    digest = sha256_bytes(source)
     result["source_sha256"] = digest
     encoded = json.dumps(result, ensure_ascii=True)
     if len(encoded) > MAX_BODY_BYTES:

@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from pathlib import Path
@@ -55,6 +53,7 @@ from toolchain.graded_replay import (
     _rocq_top_command,
     check_certificate_refusal,
 )
+from toolchain.jsonutil import json_digest
 from toolchain.source_file import ensure_unchanged, read_source
 
 __all__ = [
@@ -295,7 +294,7 @@ class ModuleReplay:
         return lowerer.annotations, caller_requirement
 
     def _check_lowerer(self, lowerer: _CoreLowerer, definition: _Definition) -> None:
-        source_hash = hashlib.sha256(self.protocol.source).hexdigest()
+        source_hash = self.protocol.source_sha256
         certificate = _certificate(self.protocol, lowerer.definitions, source_hash, lowerer.domain,
                                    lowerer.provider_receipts)
         try:
@@ -308,8 +307,7 @@ class ModuleReplay:
                 "unsupported", "graded checking requires an available Rocq prover", definition.source,
             ) from error
         self.definition_certificates[definition.name] = checked
-        evidence = json.dumps({"certificate": checked, "support": hashes}, sort_keys=True, separators=(",", ":"))
-        receipt = hashlib.sha256(evidence.encode()).hexdigest()
+        receipt = json_digest({"certificate": checked, "support": hashes})
         dom_label = lowerer.domain.name if isinstance(lowerer.domain, CustomDomainSpec) else lowerer.domain.value
         self.receipts.append(f"(* Graded replay {definition.name} {dom_label}: SHA256 {receipt} *)\n")
         if definition.source["modifiers"] == ["public"] and isinstance(lowerer.domain, GradeDomain):
@@ -361,7 +359,7 @@ def check(
     selected = lowerer.definition(declaration)
     lowerer.capture_graph = _stable_capture_graph(selected)
     definitions = lowerer.definitions
-    source_hash = hashlib.sha256(snapshot.data).hexdigest()
+    source_hash = protocol.source_sha256
     certificate = _certificate(protocol, definitions, source_hash, effective_domain)
     compiler = proofenv.rocq_command()
     kernel_hashes, demand, certificate = _replay_check(root, compiler, lowerer, certificate)

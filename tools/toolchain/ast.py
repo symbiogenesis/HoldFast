@@ -4,12 +4,13 @@ Lexer correctness and grammar correspondence need separate evidence.
 """
 
 import bisect
-import hashlib
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, fields, is_dataclass
 from functools import cache, cached_property
 from typing import Literal, cast
+
+from toolchain.hashing import sha256_bytes
 
 MAX_SOURCE_BYTES = 65_536
 MAX_EXPRESSION_DEPTH = 64
@@ -730,6 +731,6 @@ def decode(source: bytes, response: object) -> Module:
     source_text(source)
     if (not isinstance(response, dict) or set(response) != {"schema", "source_sha256", "ast"}
             or type(response["schema"]) is not int or response["schema"] != 1
-            or response["source_sha256"] != hashlib.sha256(source).hexdigest()):
+            or response["source_sha256"] != sha256_bytes(source)):
         raise ValueError("native parser response has an invalid schema or source binding")
     return _Decoder(source).module(response["ast"])

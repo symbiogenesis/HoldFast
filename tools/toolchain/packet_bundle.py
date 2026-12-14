@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Transport retained packet reports and artifacts without changing their producer bytes."""
 
-import hashlib
 import json
 import os
 import re
@@ -12,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
-from toolchain.hashing import read_bounded, sha256_bytes
+from toolchain.hashing import DigestLimitError, digest_stream, read_bounded, sha256_bytes
 from toolchain.jsonutil import unique_object
 
 
@@ -133,13 +132,13 @@ def copy_files(directory: Path, retained: Mapping[str, object], output: Path, *,
         source = subject(directory, name)
         target = output / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        digest = hashlib.sha256()
         with source.open("rb") as stream, target.open("xb") as destination_file:
-            while data := stream.read(min(65536, max_bytes - size + 1)):
-                size += len(data)
-                if size > max_bytes:
-                    raise ValueError("packet bundle exceeds its byte bound")
-                digest.update(data)
-                destination_file.write(data)
-        if digest.hexdigest() != expected:
+            try:
+                digest, length = digest_stream(
+                    stream, chunk_size=65_536, limit=max_bytes - size, on_chunk=destination_file.write,
+                )
+            except DigestLimitError as error:
+                raise ValueError("packet bundle exceeds its byte bound") from error
+        size += length
+        if digest != expected:
             raise ValueError(f"packet bundle subject differs from its bound digest: {name}")

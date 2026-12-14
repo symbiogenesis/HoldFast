@@ -208,11 +208,18 @@ connections, or runs under an extra `PYTHONPATH` fails closed and is never
 cached. Pass `--no-cache` to `test` or `validate` (or run `validate --full`) to
 execute every selected module fresh.
 
+The [verdict cache](toolchain/test_cache.py) uses a 16-digit directory prefix
+to find candidates. Before consulting their dependencies it checks the full
+context key and recomputes each entry's SHA-256 over the context, module,
+dependency records and case counts. Timing only affects scheduling. These
+checks detect corruption and misplaced entries. Local caches assume trusted
+writers.
+
 File SHA-256 and Git blob+SHA-256 digests are also cached persistently across
 processes (`HOLDFAST_DIGEST_CACHE`, defaulting to `file-digest-cache/` under
 the native build root on Linux or `out/file-digest-cache/` on Windows). Every
 lookup re-stats the file and ignores entries within the racily-clean timestamp
-window, ensuring modified files are never served stale digests.
+window. A stored digest with the wrong width or alphabet counts as a miss.
 
 To measure whether static Rocq tree-audit caching would agree with fresh runs
 without skipping any check, pass `--shadow-audit DIR` to
@@ -220,6 +227,23 @@ without skipping any check, pass `--shadow-audit DIR` to
 Each invocation still executes the fresh static audit of every tracked
 `tools/rocq/*.v` file while recording predicted reuse vs actual verdict
 agreement and lookup/audit timings in `DIR`.
+
+### Choosing a hash
+
+Use the [shared hashing helpers](toolchain/hashing.py) for content identities.
+They use Windows CNG when available and Python's `hashlib` elsewhere.
+Full SHA-256 provides [128 bits of collision resistance](https://csrc.nist.gov/projects/hash-functions).
+When combining variable-length fields, preserve their boundaries with
+[canonical JSON](toolchain/jsonutil.py) or explicit lengths.
+
+| Use | Identity and collision handling |
+| --- | --- |
+| Source, proof and artifact bindings | Keep all 64 SHA-256 hex digits. Reuse the digest of an [immutable snapshot](toolchain/source.py) within its lifetime. Recheck newly read bytes at verification boundaries. |
+| [Git source closure](toolchain/corpus.py) | Compute Git's SHA-1 or SHA-256 over the blob header and bytes. In the same pass compute a separate SHA-256 over the bytes alone for HoldFast. |
+| Upstream integrity checks | Use the publisher's algorithm and exact encoding, including [npm SHA-512](toolchain/dependency_browser.py). |
+| [FreeHold trace reports](toolchain/commit_trace.py) | Preserve the 16-digit SHA-256 prefix for interoperability. The [cold-branch control](toolchain/packet_entry_audit.py) compares every normalized record. |
+| [Generated grammar names](toolchain/highlight.py) | Keep short suffixes stable. Reject distinct rules that produce the same name. |
+| [In-memory terms](toolchain/elaborate_types.py) | Cache Python's structural hash for dictionary lookup. Equality still compares the terms. |
 
 ### Ante borrow comparison
 
@@ -659,9 +683,11 @@ parser caches and compiled Rocq support on persistent native storage. Set guest
 `VOS_BUILD_ROOT` to override `/root/build`.
 
 Primary and linked cross-OS checkouts with matching tool manifests and locks
-share a lock-keyed environment under `venvs/`, synced offline-first from a
-native staging copy of `pyproject.toml` and `uv.lock` (falling back to online
-sync only when a locked wheel is not yet cached). Host probes for the checked
+share an environment under `venvs/`. The [bootstrap](toolchain/toolenv.py)
+names it with the full SHA-256 of `pyproject.toml` followed by `uv.lock`,
+each preceded by its eight-byte big-endian length. It binds that digest and
+the environment path into the readiness token. Sync uses a native staging
+copy and goes online only when a locked wheel is missing. Host probes for the checked
 parser inspect the guest runtime cache directly.
 [Tool manifest](pyproject.toml) · [Lockfile](uv.lock) · [Checked parser](../docs/tooling/parser.md#executable-migration-preparation)
 

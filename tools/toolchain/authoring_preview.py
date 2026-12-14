@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Explicit, source-bound Boolean lint edits over checked pure compiler syntax."""
 
-import hashlib
 import json
 from dataclasses import fields, is_dataclass
 from typing import cast
 
 import toolchain as holdfast
 from toolchain import ast, concrete, inspection
+from toolchain.hashing import sha256_bytes
 from toolchain.source import SourceIndex
 
 SCHEMA_VERSION = 2
@@ -91,7 +91,7 @@ def preview(source: bytes, line: int, column: int) -> dict[str, object]:
             "binding": publication["binding"], "snapshot": publication["snapshot"],
             "line": line, "column": column, "span": [first, last],
             "replacement": replacement.decode("utf-8"), "candidate": candidate.decode("utf-8"),
-            "candidate_sha256": hashlib.sha256(candidate).hexdigest(), "status": "checked",
+            "candidate_sha256": sha256_bytes(candidate), "status": "checked",
             "qualification": "pure-development; no source/artifact correspondence"}
 
 

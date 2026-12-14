@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Audit native toolchains, external qualification readers, and platform packages."""
 
-import hashlib
 import json
 import os
 import platform
@@ -31,6 +30,7 @@ from toolchain.dependency_audit import (
     github_release,
     osv,
 )
+from toolchain.hashing import sha256_bytes
 
 OPAM = "https://opam.ocaml.org"
 NODE = "https://nodejs.org/dist"
@@ -667,7 +667,7 @@ def _node_archive(version: str) -> tuple[str, bytes]:
     checksums = _text(f"{NODE}/{version}/SHASUMS256.txt")
     digest = _pin(checksums, rf"^([a-f0-9]{{64}})\s+\*?{re.escape(filename)}\s*$")
     archive = get_bytes(f"{NODE}/{version}/{filename}", limit=60_000_000)
-    if hashlib.sha256(archive).hexdigest() != digest:
+    if sha256_bytes(archive) != digest:
         raise ValueError("Node archive does not match the upstream published checksum")
     with tarfile.open(fileobj=BytesIO(archive), mode="r:xz") as members:
         binary = members.getmember(f"{prefix}/bin/node")
@@ -695,7 +695,7 @@ def _node_upgrade(root: Path, origin: Path, finding: Finding, environment: dict[
         return replace(finding, status="manual", detail="Provision the pinned Tree-sitter CLI and both syntax consumer packages in out/highlight-consumers.")
     try:
         archive_digest, executable = _node_archive(finding.latest)
-        machine_digest = hashlib.sha256(executable).hexdigest()
+        machine_digest = sha256_bytes(executable)
         current_digest = _constant(root, NODE_RUNTIME, "LINUX_ARM64_SHA256")
         owner = _read(root, NODE_RUNTIME).replace(finding.current, finding.latest).replace(current_digest, machine_digest)
         notice = _read(root, NOTICE)
@@ -770,7 +770,7 @@ def _perfetto_upgrade(root: Path, finding: Finding, environment: dict[str, str])
         old_rev = _constant(root, TRACE_VIEWER, "REVISION")
         current_license = _pin(notice, r"\[LICENSE\]\(https://github.com/google/perfetto/blob/[^/]+/LICENSE\)\s+has SHA-256\s+`([a-f0-9]{64})`")
         old_license = get_bytes(f"https://raw.githubusercontent.com/{PERFETTO}/{old_rev}/LICENSE")
-        if hashlib.sha256(old_license).hexdigest() != current_license:
+        if sha256_bytes(old_license) != current_license:
             return replace(finding, status="error", detail="Perfetto's current notice hash disagrees with its pinned source revision.")
         candidate_license = get_bytes(f"https://raw.githubusercontent.com/{PERFETTO}/{revision}/LICENSE")
         if _perfetto_license_terms(candidate_license) != _perfetto_license_terms(old_license):
@@ -778,10 +778,10 @@ def _perfetto_upgrade(root: Path, finding: Finding, environment: dict[str, str])
         hashes = _perfetto_hashes(version, list(pins))
         url = _perfetto_url(version, target)
         binary = get_bytes(url, limit=20_000_000)
-        if hashlib.sha256(binary).hexdigest() != hashes[target]:
+        if sha256_bytes(binary) != hashes[target]:
             return replace(finding, status="error", detail="The Perfetto executable differs from the publisher's hash.")
         changes: dict[Path, str] = {}
-        license_digest = hashlib.sha256(candidate_license).hexdigest()
+        license_digest = sha256_bytes(candidate_license)
         for path, raw in ((TRACE_VIEWER, owner), (NOTICE, notice)):
             updated = raw.replace(finding.current, version).replace(old_rev, revision).replace(current_license, license_digest)
             for arch, digest in pins.items():
