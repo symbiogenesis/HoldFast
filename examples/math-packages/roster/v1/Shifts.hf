@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: Apache-2.0
+module Roster.Shifts;
+
+import Math.Maps;
+
+/// Assign two four-hour shifts with a one-hour break.
+public definition Maps.Map<Nat> AssignDay(Maps.Map<Nat> roster, Nat start, Nat morning, Nat afternoon) => let early = Maps.Fill(roster, start, start + 4, morning) in Maps.Fill(early, start + 5, start + 9, afternoon);
+
+/// Every hour outside both shifts keeps its previous assignment.
+public theorem OtherShiftsUnchanged(Maps.Map<Nat> roster, Nat start, Nat morning, Nat afternoon)
+    ensures forall (Nat hour) when hour < roster.Size && !(start <= hour && hour < start + 4) && !(start + 5 <= hour && hour < start + 9) => Maps.Read(AssignDay(roster, start, morning, afternoon), hour) == Maps.Read(roster, hour)
+proof
+{
+    let early = Maps.Fill(roster, start, start + 4, morning);
+    assert Maps.Read(AssignDay(roster, start, morning, afternoon), hour) == Maps.Read(roster, hour) by
+    {
+        assert Maps.Read(AssignDay(roster, start, morning, afternoon), hour) == Maps.Read(early, hour) by Maps.ReadOutside(early, start + 5, start + 9, afternoon, hour);
+        assert Maps.Read(early, hour) == Maps.Read(roster, hour) by Maps.ReadOutside(roster, start, start + 4, morning, hour);
+    }
+}
+
+private definition Maps.Map<Nat> Tuesday() => AssignDay(Maps.Repeat(24, 0), 8, 1, 2);
+
+/// Hour 12 keeps the original assignment, and the second shift ends before 17.
+public lemma ShiftBoundaries()
+    ensures Maps.Read(Tuesday(), 8) == 1
+    ensures Maps.Read(Tuesday(), 12) == 0
+    ensures Maps.Read(Tuesday(), 13) == 2
+    ensures Maps.Read(Tuesday(), 17) == 0
+proof
+{
+    assert Maps.Read(Tuesday(), 8) == 1;
+    assert Maps.Read(Tuesday(), 12) == 0;
+    assert Maps.Read(Tuesday(), 13) == 2;
+    assert Maps.Read(Tuesday(), 17) == 0;
+}
