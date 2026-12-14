@@ -3,10 +3,31 @@
 
 # Handler, async and surface design comparisons
 
-These comparisons identify technical approaches relevant to the
-[handler and async design](../extensions/handlers-async.md) and the
-[HoldFast surface grammar](surface-grammar.md). Each claim concerns its cited
-proposal, implementation or paper.
+These comparisons connect published designs to HoldFast's
+[surface grammar](surface-grammar.md), [handler and async rules](../extensions/handlers-async.md)
+and tooling. Each claim concerns its cited proposal, example or paper.
+
+## Blood
+
+Blood's [directory walker](https://blood-lang.org/bfd) passes a job to the
+next iteration with `recur(move next_act)` and returns the outstanding job
+when stopped. HoldFast's [ownership loop](reference.md#ownership-loops)
+adds a checked bound on repetition. The [publication example](../assurance/verification-strategy.md#bounded-publication-retries)
+uses the same transfer for an erased permission.
+
+The [disk usage tool](https://blood-lang.org/bdu) separates required
+services from possible errors. The [search tool](https://blood-lang.org/bgrep)
+uses an in-memory filesystem in tests and illustrates a bounded SIMD load.
+HoldFast uses closed call effects and explicit results for
+[provider substitution](application-profile.md#static-service-providers).
+The [vector trial](systems-profile.md#bounded-byte-search) checks exactly
+which bytes a load may touch.
+
+Blood describes [check elimination](https://blood-lang.org/) and
+[per-definition rechecking](https://github.com/anomalyco/blood#why-blood).
+The HoldFast designs expose [what the compiler proved and emitted](../tooling/tooling-protocols.md#verification-at-a-source-site)
+and [why an edit selects a proof or test](../tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests).
+Blood's performance claims supply no HoldFast timing or proof evidence.
 
 ## Effect-handler disposal routes
 

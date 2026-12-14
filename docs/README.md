@@ -18,7 +18,7 @@ function in the browser, test an edge case, and fix a division guard.
 | [Effect system](effect-system/index.md) | Read, write, and call bounds, inference, and confinement |
 | [Hosted application profile](language/application-profile.md) | Proposed runtime and host bindings for applications, including cancellation and recovery |
 | [Systems profile](language/systems-profile.md) | Qualification criteria for device ownership, target guarantees, executable costs, and secret processing |
-| [Language landscape](language/language-landscape.md) | Related designs for handlers, async lifecycles, ownership modes, unions, and spans |
+| [Language landscape](language/language-landscape.md) | Related designs for ownership loops, service providers, incremental checks, handlers, async lifecycles, unions and spans |
 
 ## Ownership and resource use
 

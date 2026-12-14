@@ -135,6 +135,11 @@ assumptions; `Checked on success` names the establishing outcome; `Established`
 links to assumptions and exact subject. Unfinished snapshots may lack evidence;
 accepted builds must discharge the declaration's contract.
 
+At an individual operation, the proposed [verification view](../tooling/tooling-protocols.md#verification-at-a-source-site)
+separates the claim from its use by the compiler. A proved postcondition can
+hold on both sides of a necessary guard. Removing that guard needs its own
+preservation evidence.
+
 For example, this exported declaration requires its postcondition in every
 accepted build; the final line illustrates generated API information for one
 source-verified build:
