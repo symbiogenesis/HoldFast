@@ -1283,11 +1283,13 @@ class _PatternsMixin:
         )
         return info, element
 
-    def local(self: _Elaborator, node: Node, environment: dict[str, _Binding]) -> dict[str, _Binding]:
+    def local(
+        self: _Elaborator, node: Node, environment: dict[str, _Binding], *, pattern_value: _Binding | None = None,
+    ) -> dict[str, _Binding]:
         self.site = node
         if node["kind"] in {"let_pattern", "var_pattern"}:
             val_node = self.node(node["value"])
-            binding = self.expression(val_node, environment)
+            binding = pattern_value if pattern_value is not None else self.expression(val_node, environment)
             shared_in = self._is_shared_in_borrow_source(val_node, binding.term)
             is_ghost = self._is_ghost_scrutinee(binding.term)
             if not shared_in:

@@ -6,6 +6,7 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING, cast
 
 from toolchain.ast import HoldFastError
+from toolchain.elaborate_existentials import ExistentialScope, introduce
 from toolchain.elaborate_flow_lints import observe
 from toolchain.elaborate_holes import HoleInspection
 from toolchain.elaborate_ranges import prove_range
@@ -412,6 +413,11 @@ class _ProofsMixin:
         def add_fact(fact: _Binding, depth: int = 0) -> None:
             expanded.append(fact)
             if depth > 8:
+                return
+            if fact.type.kind == "and":
+                left, right = fact.type.args
+                add_fact(_Binding(_apps(_constant("AndLeft"), left, right, fact.term), left), depth + 1)
+                add_fact(_Binding(_apps(_constant("AndRight"), left, right, fact.term), right), depth + 1)
                 return
             extracted = self._extract_equality(fact.type)
             if extracted is None:
@@ -2011,11 +2017,7 @@ class _ProofsMixin:
         if unwrapped_by["kind"] == "witness":
             if goal_whnf.kind != "ex":
                 raise self.fail("type", "'witness' requires an existential proposition", by_node)
-            domain, predicate = goal_whnf.args
-            witness = self.check(self.node(unwrapped_by["value"]), domain, environment)
-            instance = self.substitute(predicate.args[1], cast("int", predicate.value), witness)
-            proof = self._prove_proposition(instance, environment, facts, assert_node)
-            return _term("ex_intro", domain, predicate, witness, proof)
+            return introduce(self, goal_whnf, self.node(unwrapped_by["value"]), environment, facts, assert_node)
         if goal_whnf.kind != "ex" and unwrapped_by["kind"] == "tuple":
             tuple_nodes = self.nodes(unwrapped_by["values"])
             if not tuple_nodes:
@@ -2047,33 +2049,7 @@ class _ProofsMixin:
 
         justification = self.expression(by_node, environment)
         if goal_whnf.kind == "ex" and not self._is_prop_type(justification.type):
-            ex_domains: list[tuple[_Term, _Term]] = []
-            curr_ex = goal_whnf
-            while curr_ex.kind == "ex":
-                ex_domains.append((curr_ex.args[0], curr_ex.args[1]))
-                curr_ex = self.whnf(curr_ex.args[1].args[1])
-            if len(ex_domains) > 1 and unwrapped_by["kind"] == "tuple":
-                tuple_nodes = self.nodes(unwrapped_by["values"])
-                if len(tuple_nodes) == len(ex_domains):
-                    witnesses: list[tuple[_Term, _Term, _Term]] = []
-                    inst_goal = goal_whnf
-                    for t_node in tuple_nodes:
-                        inst_ex = self.whnf(inst_goal)
-                        dom = inst_ex.args[0]
-                        lam = inst_ex.args[1]
-                        w_term = self.check(t_node, dom, environment)
-                        witnesses.append((dom, lam, w_term))
-                        inst_goal = self.substitute(lam.args[1], cast("int", lam.value), w_term)
-                    acc_proof = self._prove_proposition(inst_goal, environment, facts, assert_node)
-                    for dom, lam, w_term in reversed(witnesses):
-                        acc_proof = _term("ex_intro", dom, lam, w_term, acc_proof)
-                    return acc_proof
-            ex_dom_0 = goal_whnf.args[0]
-            ex_lam_0 = goal_whnf.args[1]
-            w_term_0 = self.check(by_node, ex_dom_0, environment)
-            inst_goal_0 = self.substitute(ex_lam_0.args[1], cast("int", ex_lam_0.value), w_term_0)
-            sub_proof = self._prove_proposition(inst_goal_0, environment, facts, assert_node)
-            return _term("ex_intro", ex_dom_0, ex_lam_0, w_term_0, sub_proof)
+            return introduce(self, goal_whnf, by_node, environment, facts, assert_node)
         while self.whnf(justification.type).kind == "pi" and goal_whnf.kind != "pi":
             pi_type = self.whnf(justification.type)
             if cast("int", pi_type.value) in self.nullary_parameters:
@@ -2147,14 +2123,19 @@ class _ProofsMixin:
             peeled_vars.append(var)
             target_goal = self.substitute(resolved.args[1], var_id, var)
 
+        scope = ExistentialScope(target_goal)
+
         def finish(term: _Term) -> _Term:
+            term = scope.close(self, term)
             return self.wrap("lam", peeled_vars, term) if peeled_vars else term
 
         for index, statement in enumerate(statements):
             self.site = statement
             kind = statement["kind"]
             if kind in {"let", "typed_local", "let_pattern", "constant_local"}:
-                child_env = self._local_with_facts(statement, child_env, child_facts)
+                child_env = self._local_with_facts(
+                    statement, child_env, child_facts, scope=scope, premises=tuple(active_facts), record_active=True,
+                )
                 continue
             if kind == "assert":
                 fact = self._elaborate_assert(statement, child_env, (*active_facts, *child_facts))
@@ -2683,7 +2664,11 @@ class _ProofsMixin:
         else:
             by_node = self.node(by_raw)
             if by_node["kind"] == "block":
-                term = self._elaborate_by_block(goal, by_node, environment, facts, node)
+                mark = len(self.active_facts)
+                try:
+                    term = self._elaborate_by_block(goal, by_node, environment, facts, node)
+                finally:
+                    del self.active_facts[mark:]
             else:
                 term = self._elaborate_by_expression(goal, by_node, environment, facts, node)
         return _Binding(term, goal)
@@ -2769,9 +2754,19 @@ class _ProofsMixin:
         facts_list: list[_Binding],
         *,
         record_active: bool = False,
+        scope: ExistentialScope | None = None,
+        premises: tuple[_Binding, ...] = (),
     ) -> dict[str, _Binding]:
         previous_keys = set(environment)
-        extended = self.local(statement, environment)
+        if scope is not None and statement["kind"] == "let_pattern":
+            extended, evidence = scope.unpack(self, statement, environment, (*premises, *facts_list))
+            if evidence is not None:
+                facts_list.append(evidence)
+                if record_active:
+                    self.active_facts.extend(self._fact_bool_terms(self._expand_fact_bindings((evidence,)), extended))
+                return extended
+        else:
+            extended = self.local(statement, environment)
         if (self.in_executable_function and not self.in_inline_proof
                 and statement["kind"] in {"let", "typed_local", "var"}):
             self._note_runtime_type(statement, extended[self.name(statement["name"])].type)

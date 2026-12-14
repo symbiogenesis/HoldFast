@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "divisibility"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Math.Divisibility" = "Divisibility.hf"
+
+[dependencies]

@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain.ast import HoldFastError
+from toolchain.elaborate_existentials import ExistentialScope
 from toolchain.elaborate_flow_lints import branch as lint_branch
 from toolchain.elaborate_flow_lints import observe, range_loop, stable_loop_fact, while_entry
 from toolchain.elaborate_holes import clause_observer, observe_clause
@@ -4068,7 +4069,12 @@ class _StatementsMixin:
                 peeled_vars.append(var)
                 expected = self.substitute(resolved_expected.args[1], var_id, var)
 
+        scope = ExistentialScope(expected) if expected is not None and self._is_prop_type(expected) else None
+
         def finish(result: _Binding) -> _Binding:
+            if scope is not None and scope.layers:
+                self.unify(result.type, scope.goal)
+                result = _Binding(scope.close(self, result.term), scope.goal)
             if not peeled_vars:
                 return result
             return _Binding(
@@ -4156,7 +4162,7 @@ class _StatementsMixin:
                         if lifted is not None:
                             return lifted
                     extended = self._local_with_facts(
-                        statement, extended, statement_facts, record_active=True
+                        statement, extended, statement_facts, record_active=True, scope=scope, premises=tuple(active_facts),
                     )
                     continue
                 if kind == "assignment":
@@ -4345,7 +4351,7 @@ class _StatementsMixin:
                                 )
                                 return finish(_Binding(term, expected))
                             except HoldFastError:
-                                if self._entailed_by_theorem_facts(expected, extended):
+                                if (scope is None or not scope.layers) and self._entailed_by_theorem_facts(expected, extended):
                                     self.used_domain_solver_in_proof = True
                                     return finish(_Binding(_apps(_constant("Refl"), _BOOL, _term("bool", value=1)), expected))
                                 raise

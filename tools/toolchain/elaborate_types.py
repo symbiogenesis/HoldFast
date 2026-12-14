@@ -662,6 +662,8 @@ _GALLINA = {
     "Succ": "Corelib.Init.Datatypes.S", "Eq": "Corelib.Init.Logic.eq",
     "Refl": "Corelib.Init.Logic.eq_refl", "Symm": "Corelib.Init.Logic.eq_sym",
     "Trans": "Corelib.Init.Logic.eq_trans", "Congr": "holdfast_Congr",
+    "ExInd": "Corelib.Init.Logic.ex_ind",
+    "AndLeft": "Corelib.Init.Logic.proj1", "AndRight": "Corelib.Init.Logic.proj2",
     "Fst": "Corelib.Init.Datatypes.fst", "Snd": "Corelib.Init.Datatypes.snd",
     "Vec": "holdfast_Vec", "VNil": "holdfast_VNil", "VCons": "holdfast_VCons", "ByteLength": "holdfast_ByteLength",
     "Vec_At_Nat": "holdfast_Vec_At_Nat", "Vec_Update": "holdfast_Vec_Update",
