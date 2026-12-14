@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Final, cast
 
 from toolchain import elaborate, parser, rocq_cache, solver_ledger
-from toolchain.elaborate_types import CheckedElaboration, RuntimeSignature
+from toolchain.elaborate_types import _INT_SPECS, CheckedElaboration, RuntimeSignature
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 
@@ -49,6 +49,9 @@ NATIVE_STAGE0_IR_THEOREMS: Final[tuple[str, ...]] = (
 
 _FIRST_SLICE_PATH: Final = Path("examples/first_slice.hf")
 _COPY_SERVICE_PATH: Final = Path("examples/copy_service.hf")
+_UNSIGNED: Final = frozenset(name for name, spec in _INT_SPECS.items() if not spec.signed)
+
+type _Constants = dict[str, dict[str, object]]
 
 _NUMERIC_VALUE_INTRINSICS: Final[frozenset[str]] = frozenset({
     "CheckedAdd",
@@ -204,6 +207,8 @@ class _Stage0FunctionLowerer:
         union_ctors: set[str],
         fn_names_by_site: Mapping[int, str],
         *,
+        schema: int,
+        constants: _Constants,
         emit_proof_ghosts: bool,
     ) -> None:
         self.module_name = module_name
@@ -214,6 +219,8 @@ class _Stage0FunctionLowerer:
         self.records_by_name = records_by_name
         self.union_ctors = union_ctors
         self.fn_names_by_site = fn_names_by_site
+        self.schema = schema
+        self.constants = constants
         self.emit_proof_ghosts = emit_proof_ghosts
         self.fn_name = _node_text(decl["name"])
         self._site_counter = 0
@@ -235,8 +242,12 @@ class _Stage0FunctionLowerer:
         return f"{self.module_name}.{self.fn_name}#{tag}:{seq}"
 
     def _allocate_slot(self, name: str, slot_kind: str, rep: str) -> dict[str, object]:
+        if name in self.constants:
+            raise Stage0IRRefusalError("ambiguous_constant", self.fn_name, f"slot shadows module constant {name}")
         existing = self._slot_by_name.get(name)
         if existing is not None:
+            if self.schema == 2:
+                raise Stage0IRRefusalError("ambiguous_binding", self.fn_name, f"binding reuses slot {name}")
             return existing
         slot = {
             "slot": len(self.spill_slots),
@@ -318,6 +329,31 @@ class _Stage0FunctionLowerer:
     def _lower_block(self, block_node: dict[str, object], active_loans: list[str]) -> dict[str, object]:
         stmts_raw = cast("list[dict[str, object]]", block_node.get("statements", []))
         return self._lower_stmt_list(stmts_raw, block_node, active_loans)
+
+    def _pattern(self, pattern: dict[str, object], scrutinee: dict[str, object] | None = None) -> dict[str, object]:
+        """Preserve the constructor and positional payload slots for the checked client patterns."""
+        kind = pattern["kind"]
+        if self.schema == 1:
+            return {"pattern_kind": kind}
+        if kind != "constructor_pattern":
+            raise Stage0IRRefusalError("unsupported_pattern", self.fn_name, f"unsupported pattern {kind}")
+        ctor = _node_text(pattern["name"])
+        bindings: list[dict[str, object] | None] = []
+        for arg in cast("list[dict[str, object]]", pattern["arguments"]):
+            if arg["kind"] == "wildcard_pattern":
+                bindings.append(None)
+                continue
+            # A successful integer conversion binds its target width. Other
+            # payloads need their own checked representation before allocation.
+            if (arg["kind"] != "binding_pattern" or ctor != "Ok" or scrutinee is None
+                    or scrutinee.get("op") != "scalar_intrinsic" or scrutinee.get("intrinsic") != "TryFrom"):
+                raise Stage0IRRefusalError("unsupported_payload", self.fn_name, f"unsupported {ctor} payload")
+            target = cast("dict[str, object]", scrutinee["target"])
+            rep = str(target.get("name"))
+            if target["op"] != "var" or rep not in _UNSIGNED:
+                raise Stage0IRRefusalError("unsupported_conversion", self.fn_name, "expected unsigned TryFrom")
+            bindings.append(self._allocate_slot(_node_text(arg["name"]), "int", rep))
+        return {"pattern_kind": kind, "ctor": ctor, "bindings": bindings}
 
     def _lower_stmt_list(
         self,
@@ -477,24 +513,30 @@ class _Stage0FunctionLowerer:
             scrut_ir = self._lower_expr(_unwrap_arg(st["value"]))
             arms_ir: list[dict[str, object]] = []
             for case_node in cast("list[dict[str, object]]", st.get("cases", [])):
-                cbody = case_node.get("body")
-                if isinstance(cbody, dict) and cbody.get("kind") == "block":
-                    arm_body = self._lower_block(cbody, active_loans)
-                elif isinstance(cbody, dict):
-                    arm_body = self._lower_stmt_list([cbody], cbody, active_loans)
-                else:
+                pattern = self._pattern(cast("dict[str, object]", case_node["pattern"]), scrut_ir)
+                if self.schema == 1:
+                    # The reviewed v1 receipt records an opaque arm here.
                     arm_body = {
                         "op": "nop",
                         "rule_family": "sequence",
                         "site_id": self._next_site_id(case_node, "arm_nop"),
                         "span": self._span_of(case_node),
                     }
+                else:
+                    if case_node.get("guard") is not None:
+                        raise Stage0IRRefusalError("guarded_arm", self.fn_name, "guarded arms require predicate lowering")
+                    statement, = cast("list[dict[str, object]]", case_node["statements"])
+                    arm_body = (
+                        self._lower_block(statement, active_loans)
+                        if statement["kind"] == "block"
+                        else self._lower_stmt_list([statement], case_node, active_loans)
+                    )
                 arms_ir.append({
                     "op": "branch_arm",
                     "rule_family": "branch",
                     "site_id": self._next_site_id(case_node, "branch_arm"),
                     "span": self._span_of(case_node),
-                    "pattern_kind": str(cast("dict[str, object]", case_node.get("pattern", {})).get("kind", "")),
+                    **pattern,
                     "body": arm_body,
                     "loans_restored": True,
                 })
@@ -655,6 +697,17 @@ class _Stage0FunctionLowerer:
 
         if ekind == "name":
             name = _node_text(node)
+            if name in self.constants:
+                constant = self.constants[name]
+                return {
+                    "op": "const_nat",
+                    "rule_family": "value",
+                    "site_id": self._next_site_id(node, "constant"),
+                    "span": span,
+                    "constant": name,
+                    "type": constant["type"],
+                    "literal": constant["literal"],
+                }
             if name in self.union_ctors:
                 return {
                     "op": "construct_union",
@@ -663,6 +716,8 @@ class _Stage0FunctionLowerer:
                     "span": span,
                     "ctor": name,
                 }
+            if self.schema == 2 and name not in self._slot_by_name and name not in _INT_SPECS:
+                raise Stage0IRRefusalError("unbound_name", self.fn_name, f"no runtime slot or constant for {name}")
             return {
                 "op": "var",
                 "rule_family": "value",
@@ -760,7 +815,7 @@ class _Stage0FunctionLowerer:
                 "site_id": self._next_site_id(node, "is"),
                 "span": span,
                 "value": val_ir,
-                "pattern_kind": str(pat.get("kind", "")),
+                **self._pattern(pat),
                 "loans_balanced": True,
                 "all_exits_restore_loans": True,
             }
@@ -930,6 +985,8 @@ def erase_ir_proofs(ir_doc: Mapping[str, object]) -> tuple[dict[str, object], in
         "source_sha256": ir_doc["source_sha256"],
         "functions": erased_funcs,
     }
+    if ir_doc["schema"] == 2:
+        erased_doc["constants"] = copy.deepcopy(ir_doc["constants"])
     return erased_doc, removed
 
 
@@ -1107,6 +1164,7 @@ def _build_ir_module(
     ast_root: dict[str, object],
     checked: CheckedElaboration,
     *,
+    schema: int,
     emit_proof_ghosts: bool,
 ) -> tuple[dict[str, object], list[dict[str, object]], list[dict[str, object]]]:
     module_name = _node_text(ast_root["name"])
@@ -1116,10 +1174,18 @@ def _build_ir_module(
     union_ctors: set[str] = set()
     erased_proof_decls: list[dict[str, object]] = []
     fn_names_by_site: dict[int, str] = {}
+    constants: _Constants = {}
 
     for decl in decls:
         dkind = str(decl.get("kind", ""))
-        if dkind == "record":
+        if dkind == "constant" and schema == 2:
+            name = _node_text(decl["name"])
+            value = _unwrap_group(cast("dict[str, object]", decl["value"]))
+            rep = _node_text(decl["type"])
+            if value["kind"] != "nat" or rep not in _UNSIGNED:
+                raise Stage0IRRefusalError("unsupported_constant", name, "expected an unsigned integer literal")
+            constants[name] = {"type": rep, "literal": value["value"], "span": decl["span"]}
+        elif dkind == "record":
             records_by_name[_node_text(decl["name"])] = decl
         elif dkind == "union":
             uname = _node_text(decl["name"])
@@ -1169,24 +1235,30 @@ def _build_ir_module(
             records_by_name,
             union_ctors,
             fn_names_by_site,
+            schema=schema,
+            constants=constants,
             emit_proof_ghosts=emit_proof_ghosts,
         )
         functions.append(lowerer.lower_function())
         erased_proof_sites.extend(lowerer.erased_proof_sites)
 
     ir_doc: dict[str, object] = {
-        "schema": 1,
-        "scope": "holdfast-native-stage0-ir-v1",
+        "schema": schema,
+        "scope": f"holdfast-native-stage0-ir-v{schema}",
         "module": module_name,
         "source_path": source_rel,
         "source_sha256": checked.source_sha256,
         "functions": functions,
     }
+    if schema == 2:
+        ir_doc["constants"] = constants
     return ir_doc, erased_proof_decls, erased_proof_sites
 
 
-def lower_source_to_stage0_ir(root: Path, source_path: Path) -> dict[str, object]:
+def lower_source_to_stage0_ir(root: Path, source_path: Path, *, schema: int = 1) -> dict[str, object]:
     """Parse, elaborate, lower to Stage-0 capability IR, census, and check proof erasure."""
+    if type(schema) is not int or schema not in (1, 2):
+        raise ValueError("expected Stage-0 IR schema 1 or 2")
     resolved = source_path if source_path.is_absolute() else root / source_path
     try:
         source_rel = resolved.resolve().relative_to(root.resolve()).as_posix()
@@ -1207,10 +1279,10 @@ def lower_source_to_stage0_ir(root: Path, source_path: Path) -> dict[str, object
         raise ValueError(f"expected surface_file AST root in {source_rel}, got {ast_root.get('kind')!r}")
 
     full_ir, erased_proof_decls, erased_proof_sites = _build_ir_module(
-        source_rel, ast_root, checked, emit_proof_ghosts=True,
+        source_rel, ast_root, checked, schema=schema, emit_proof_ghosts=True,
     )
     direct_erased_ir, _, _ = _build_ir_module(
-        source_rel, ast_root, checked, emit_proof_ghosts=False,
+        source_rel, ast_root, checked, schema=schema, emit_proof_ghosts=False,
     )
 
     pre_census, frame_check = _validate_stage0_ir(full_ir)
@@ -1225,8 +1297,8 @@ def lower_source_to_stage0_ir(root: Path, source_path: Path) -> dict[str, object
         raise ValueError(f"proof erasure invariance failed for {source_rel}")
 
     return {
-        "schema": 1,
-        "scope": "holdfast-native-stage0-ir-v1",
+        "schema": schema,
+        "scope": full_ir["scope"],
         "module": full_ir["module"],
         "source_path": source_rel,
         "source_sha256": checked.source_sha256,

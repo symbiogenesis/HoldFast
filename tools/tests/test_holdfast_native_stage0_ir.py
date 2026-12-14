@@ -4,15 +4,28 @@
 from __future__ import annotations
 
 import copy
+import io
+import json
+import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
-from typing import Final, cast
+from typing import Any, Final, cast
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import native_stage0_ir, rocq_cache, solver_ledger
+from toolchain.cli import holdfast_parser
+from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
+type Row = dict[str, Any]
+
+# FreeHold's two reviewed schema 1 exports at the 0e19e94 pilot pin.
+_V1_EXPORTS: Final = {
+    "first_slice.hf": "af0eb1b429c0628282f8554e5d2ca7cc17bce2736e40522f2da0ccd0ac9af2c1",
+    "copy_service.hf": "65e0824935953ca4967f38d58805726607228efacbb8daafc425920dcbb65f65",
+}
 
 EXPECTED_THEOREMS: Final[tuple[str, ...]] = (
     "stage0_erasure_preserves_semantics",
@@ -65,6 +78,7 @@ def _clients_lowering_and_erasure_case() -> None:
     )
     for rel in (Path("examples/first_slice.hf"), Path("examples/copy_service.hf")):
         rep = native_stage0_ir.lower_source_to_stage0_ir(ROOT, rel)
+        ensure(sha256_bytes(canonical_bytes(rep) + b"\n") == _V1_EXPORTS[rel.name], f"reviewed v1 export changed for {rel}")
         ensure(rep.get("schema") == 1, f"unexpected schema for {rel}: {rep.get('schema')!r}")
         ensure(
             rep.get("scope") == "holdfast-native-stage0-ir-v1",
@@ -109,6 +123,108 @@ def _clients_lowering_and_erasure_case() -> None:
                 cast("int", erasure["ghost_nodes_removed"]) > 0,
                 f"expected ghost proof markers erased in first_slice.hf, got {erasure!r}",
             )
+
+
+def _export(name: str) -> Row:
+    output = io.StringIO()
+    with redirect_stdout(output):
+        status = holdfast_parser.main(["emit-native-ir", str(ROOT / "examples" / name)])
+    ensure(status == 0, f"unable to export {name}")
+    report = json.loads(output.getvalue())
+    erased, count = native_stage0_ir.erase_ir_proofs(report["pre_erasure_ir"])
+    ensure(erased == report["erased_ir"] and count == report["proof_erasure"]["ghost_nodes_removed"],
+           "schema 2 proof erasure changed the module")
+    ensure(sha256_bytes(canonical_bytes(erased)) == report["proof_erasure"]["erased_ir_sha256"], "wrong erased digest")
+    for doc in (report, erased, report["pre_erasure_ir"]):
+        ensure(doc["schema"] == 2 and doc["scope"] == "holdfast-native-stage0-ir-v2", "wrong schema 2 header")
+    return report["erased_ir"]
+
+
+def _copy_export_case() -> None:
+    packet = _export("first_slice.hf")
+    ensure(packet["constants"] == {}, "unexpected packet module constants")
+    original = native_stage0_ir.lower_source_to_stage0_ir(ROOT, Path("examples/first_slice.hf"))
+    ensure(packet["functions"] == original["functions"], "schema 2 changed packet instructions")
+
+    service = _export("copy_service.hf")
+    constants = service["constants"]
+    ensure(len(constants) == 14, "incomplete copy-service constant inventory")
+    frames = {fn["name"]: fn["frame"] for fn in service["functions"]}
+    for name, frame in frames.items():
+        slots = {slot["name"] for slot in frame["spill_slots"]}
+        for node in native_stage0_ir._iter_ir_nodes(frame):
+            if node["op"] == "var":
+                ensure(node["name"] in slots | {"u8", "u32", "usize"}, f"unresolved variable in {name}")
+            if "constant" in node:
+                source = constants[node["constant"]]
+                ensure(node["op"] == "const_nat" and (node["type"], node["literal"]) == (source["type"], source["literal"]),
+                       f"stale constant in {name}")
+    for name, ctor in (("Submit", "Writing"), ("Take", "Reclaimed"), ("CanSubmit", "Free"),
+                       ("CanTake", "Accepted"), ("HasLiveRequestId", "Free")):
+        nodes = cast("list[Row]", native_stage0_ir._iter_ir_nodes(frames[name]))
+        ensure([n["ctor"] for n in nodes if n["op"] == "pattern_test"] == [ctor], f"wrong test in {name}")
+        if name in {"Submit", "Take"}:
+            uses = {n["constant"]: int(n["literal"]) for n in nodes if "constant" in n}
+            ensure(uses["META_BYTES"] == 1024 and uses["STAGING_BYTES"] == 262144, f"wrong {name} guards")
+
+    def arms(name: str) -> dict[str, Row]:
+        branch, = frames[name]["body"]["stmts"]
+        ensure(branch["op"] == "branch_match", f"missing match in {name}")
+        return {arm["ctor"]: arm for arm in branch["arms"]}
+
+    def returned(arm: Row) -> Row:
+        result, = arm["body"]["stmts"]
+        ensure(result["op"] == "ret" and arm["loans_restored"], "missing match return")
+        return result["value"]
+
+    states = ("Free", "Writing", "Submitted", "Accepted", "Terminal", "Reclaimed")
+    codes, transitions = arms("SlotStateCode"), arms("CanTransitionSlot")
+    for index, state in enumerate(states):
+        ensure(int(returned(codes[state])["literal"]) == index, f"wrong wire state for {state}")
+        test = returned(transitions[state])
+        if state == "Terminal":
+            check = test["right"]
+            ensure(test["operator"] == "&&" and check["operator"] == "==" and check["left"]["name"] == "readers"
+                   and check["right"]["literal"] == "0", "lost the live-reader guard")
+            test = test["left"]
+        ensure(test["op"] == "pattern_test" and test["value"]["name"] == "next"
+               and test["ctor"] == states[(index + 1) % len(states)], f"wrong transition from {state}")
+    for name, rep in (("LowByte", "u8"), ("UsizeToU32", "u32")):
+        conversion = arms(name)
+        scrutinee = frames[name]["body"]["stmts"][0]["scrutinee"]
+        ensure(scrutinee["intrinsic"] == "TryFrom" and scrutinee["target"]["name"] == rep, f"wrong {name} conversion")
+        ok, err = conversion["Ok"], conversion["Err"]
+        slot, = ok["bindings"]
+        ensure(slot == frames[name]["spill_slots"][slot["slot"]] and slot["type"] == rep
+               and slot["slot_kind"] == "int" and returned(ok)["name"] == slot["name"], f"lost {name} payload")
+        ensure(err["bindings"] == [None] and returned(err)["literal"] == "0", f"wrong {name} fallback")
+
+
+def _export_refusals_case() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "cases.hf"
+        for control, declaration in (
+            ("unsupported_constant", "public const u32 Count = 1u32 + 2u32;"),
+            ("unsupported_payload", """public union Item { Empty; Full(u32 number); }
+public u32 Value(Item item) {
+    match (item) {
+        Empty => { return 0u32; },
+        Full(x) => { return x; }
+    }
+}"""),
+            ("guarded_arm", """public union Flag { On; Off; }
+public bool Check(Flag flag, bool enabled) {
+    match (flag) {
+        On when enabled => { return true; },
+        On => { return false; },
+        Off => { return false; }
+    }
+}"""),
+        ):
+            path.write_text(f"module Cases;\n{declaration}\n", encoding="utf-8")
+            with raises(native_stage0_ir.Stage0IRRefusalError) as caught:
+                native_stage0_ir.lower_source_to_stage0_ir(ROOT, path, schema=2)
+            ensure(caught.exception.control == control, f"expected {control} refusal")
 
 
 def _negative_controls_case() -> None:
@@ -236,6 +352,8 @@ def cases() -> list[Case]:
     return [
         Case("Q25dd Rocq Stage-0 IR proofs (8 theorems, 0 axioms under rocqchk)", _rocq_proofs_case, lane="toolchain"),
         Case("Q25dd Stage-0 IR lowering, closed 9-family census, and proof erasure", _clients_lowering_and_erasure_case, lane="toolchain"),
+        Case("Q25dd schema 2 copy constants, slot transitions and conversion arms", _copy_export_case, lane="toolchain"),
+        Case("Q25dd schema 2 refuses unsupported constants, payloads and guards", _export_refusals_case, lane="toolchain"),
         Case("Q25dd Stage-0 IR 5 independent negative controls", _negative_controls_case, lane="toolchain"),
         Case("Q25dd qualify_native_stage0_ir end-to-end", _qualify_end_to_end_case, lane="toolchain"),
     ]
