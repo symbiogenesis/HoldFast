@@ -6,11 +6,13 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.lsp_wire import frame, read_replies, server_command
 from tests.test_holdfast_lsp_projection import _notice, _request
-from toolchain import lsp_workspace_clients, packages
+from toolchain import lsp_workspace, lsp_workspace_clients, packages
+from toolchain.inspection_facts import InspectionError
 
 _PROVIDER = "module Measure.Core;\r\npublic definition Nat /* 🚀 */ Count(Nat n) => n + 1;\r\n"
 _OTHER = "module Other.Core;\npublic definition Nat Count(Nat n) => n + 2;\n"
@@ -174,6 +176,54 @@ def _locked_workspace() -> None:
                f"incomplete reference coverage passed: {replies[3]}")
 
 
+def _navigation_reuse() -> None:
+    with TemporaryDirectory(prefix="holdfast-navigation-") as tmp:
+        workspace = Path(tmp)
+        provider = _module(workspace, "measure", "Measure.Core", _PROVIDER)
+        source = "module Scale.App; import Measure.Core as M; public definition Nat Total(Nat n) => M.Count(n);"
+        client = _module(workspace, "scale", "Scale.App", source, 'measure = "v1"\n')
+        lock = workspace / "lock.json"
+        packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
+        session = lsp_workspace._WorkspaceSession(workspace, lock)
+        definition: dict[str, object] = {"uri": client.as_uri(), "offset": source.index("Count"),
+                                         "include_declaration": None, "overlays": {}}
+        expected = _expected(provider, _PROVIDER, 1)
+        with patch.object(packages, "checked_modules", wraps=packages.checked_modules) as build:
+            ensure(session.lookup(definition) == expected, "missing initial definition")
+            ensure(session.lookup({**definition, "include_declaration": False})
+                   == [_location(client, 0, source.index("Count"))], "wrong cached reference")
+            symbols = session.lookup({"query": "Count", "overlays": {}})
+            ensure(symbols == [_count_symbol("Measure.Core", expected)], "wrong cached workspace symbols")
+            with raises(InspectionError, msg="desynchronized overlay reused cached facts"):
+                session.lookup({**definition, "overlays": {provider.as_uri(): None}})
+            with (patch.object(packages, "PRODUCER_INPUTS", (*packages.PRODUCER_INPUTS, "toolchain/lsp_workspace.py")),
+                  raises(ValueError, msg="changed producer reused cached facts")):
+                session.lookup(definition)
+
+            moved = "\r\n" + _PROVIDER
+            provider.write_bytes(moved.encode())
+            with raises(ValueError, msg="stale dependency reused cached facts"):
+                session.lookup(definition)
+            provider.write_bytes(_PROVIDER.encode())
+            ensure(session.lookup(definition) == expected, "restoring locked inputs failed")
+            ensure(build.call_count == 1, "unchanged lock triggered repeated package elaboration")
+
+            provider.write_bytes(moved.encode())
+            packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
+            for _ in range(2):
+                ensure(session.lookup(definition) == _expected(provider, moved, 2),
+                       "refreshed lock retained an old source location")
+            ensure(build.call_count == 2, "new lock should cause one new package elaboration")
+
+            valid_lock = lock.read_bytes()
+            lock.write_bytes(b"{}")
+            with raises(ValueError, msg="invalid lock fell back to earlier navigation results"):
+                session.lookup(definition)
+            lock.write_bytes(valid_lock)
+            ensure(session.lookup(definition) == _expected(provider, moved, 2),
+                   "failed replacement poisoned the previous snapshot")
+
+
 def _workspace_symbol_budget() -> None:
     with TemporaryDirectory(prefix="holdfast-workspace-symbols-") as tmp:
         workspace = Path(tmp)
@@ -273,6 +323,7 @@ def cases() -> list[Case]:
     return [
         Case("LSP locked workspace resolves definitions, references and symbols and refuses stale inputs",
              _locked_workspace, lane="toolchain"),
+        Case("LSP navigation shares one checked closure and revalidates inputs", _navigation_reuse, lane="toolchain"),
         Case("LSP locked workspace symbol search refuses oversized results", _workspace_symbol_budget, lane="toolchain"),
         Case("LSP locked workspace qualification binds the editor transcript", _qualification_transcript),
     ]
