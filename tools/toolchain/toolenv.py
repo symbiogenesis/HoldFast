@@ -93,11 +93,14 @@ def ensure_rumdl(root: Path) -> Path | None:
     return binary
 
 
-def _lock_digest(root: Path) -> str:
+def _lock_digest(root: Path) -> bytes:
+    """Bind the ordered project and lock contents, including the boundary between them."""
     digest = hashlib.sha256()
     for name in (PROJECT, LOCK):
-        digest.update((root / name).read_bytes())
-    return digest.hexdigest()
+        data = (root / name).read_bytes()
+        digest.update(len(data).to_bytes(8, "big"))
+        digest.update(data)
+    return digest.digest()
 
 
 def _require_persistent_native(root: Path, target: Path, label: str) -> Path:
@@ -118,19 +121,25 @@ def pycache_prefix(root: Path, platform_name: str) -> Path | None:
     return None
 
 
-def environment_dir(root: Path, platform_name: str) -> Path:
+def environment_dir(root: Path, platform_name: str, *, lock_digest: bytes | None = None) -> Path:
     if platform_name == "linux" and env.filesystem(root.resolve()) in env.CROSS_OS_FILESYSTEMS:
         base = env.build_root().resolve()
-        target = base / "venvs" / _lock_digest(root)[:16]
+        if lock_digest is None:
+            lock_digest = _lock_digest(root)
+        target = base / "venvs" / lock_digest.hex()
         return _require_persistent_native(root, target, "Python environment")
     return root / "out" / f"venv-{platform_name}"
 
 
+def _environment_identity(root: Path, platform_name: str) -> tuple[Path, str]:
+    """Use the same fixed-width lock digest for directory selection and the path-bound token."""
+    lock_digest = _lock_digest(root)
+    target = environment_dir(root, platform_name, lock_digest=lock_digest)
+    return target, hashlib.sha256(lock_digest + str(target).encode("utf-8")).hexdigest()
+
+
 def environment_token(root: Path, platform_name: str) -> str:
-    digest = hashlib.sha256(str(environment_dir(root, platform_name)).encode("utf-8"))
-    for name in (PROJECT, LOCK):
-        digest.update((root / name).read_bytes())
-    return digest.hexdigest()
+    return _environment_identity(root, platform_name)[1]
 
 
 @contextlib.contextmanager
@@ -234,8 +243,7 @@ def bootstrap(root: Path, argv: list[str], *, probe: str | None = None) -> int |
         print(str(err), file=sys.stderr)
         return 1
     try:
-        target = environment_dir(root, sys.platform)
-        token = environment_token(root, sys.platform)
+        target, token = _environment_identity(root, sys.platform)
         pycache = pycache_prefix(root, sys.platform)
     except (OSError, ValueError) as err:
         print(f"the tools require {PROJECT} and {LOCK}: {err}", file=sys.stderr)

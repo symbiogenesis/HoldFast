@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """The locked resolver refuses stale input before running a tool command."""
 
+import hashlib
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from tests.harness import Case, ensure
 from toolchain import corpus, pyversion, toolenv
@@ -75,8 +76,10 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
         base = Path(directory)
         repo = base / "mnt-repo"
         (repo / "tools").mkdir(parents=True)
-        (repo / toolenv.PROJECT).write_text('[project]\nname = "fixture"\n', encoding="utf-8")
-        (repo / toolenv.LOCK).write_text("version = 1\n", encoding="utf-8")
+        project = b'[project]\nname = "fixture"\n'
+        lock = b"version = 1\n"
+        (repo / toolenv.PROJECT).write_bytes(project)
+        (repo / toolenv.LOCK).write_bytes(lock)
         native_root = Path("/var/cache/holdfast-fixture-build")
 
         def fake_fs(path: Path | str) -> str:
@@ -97,6 +100,30 @@ def _guest_native_cache_and_warm_bootstrap() -> None:
                 linked_b = toolenv.environment_dir(repo, "linux")
             ensure(primary == linked_a == linked_b and primary.parent == native_root.resolve() / "venvs",
                    "primary and linked worktrees with identical lockfiles did not share one lock-keyed venv")
+            framed = len(project).to_bytes(8, "big") + project + len(lock).to_bytes(8, "big") + lock
+            expected = hashlib.sha256(framed).digest()
+            ensure(primary.name == expected.hex(), "guest venv key lost the full framed SHA-256")
+            token = toolenv.environment_token(repo, "linux")
+            ensure(token == hashlib.sha256(expected + str(primary).encode()).hexdigest(),
+                   "guest token did not bind the selected environment and complete lock digest")
+            with (patch.object(toolenv.pyversion, "require_supported"),
+                  patch.object(toolenv.sys, "platform", "linux"),
+                  patch.object(toolenv.sys, "prefix", str(primary)),
+                  patch.dict(os.environ, {toolenv.READY: token}),
+                  patch.object(toolenv, "pycache_prefix", return_value=None),
+                  patch.object(toolenv, "_sync_environment", return_value=1),
+                  patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as reads):
+                ensure(toolenv.bootstrap(repo, ["gate"]) is None, "settled guest did not reuse its environment")
+                ensure(reads.call_args_list == [call(repo / toolenv.PROJECT), call(repo / toolenv.LOCK)],
+                       f"unexpected bootstrap digest reads: {reads.call_args_list!r}")
+
+            host_token = toolenv.environment_token(repo, "win32")
+            (repo / toolenv.PROJECT).write_bytes(project[:-1])
+            (repo / toolenv.LOCK).write_bytes(b"\n" + lock)
+            ensure(toolenv.environment_dir(repo, "linux") != primary
+                   and toolenv.environment_token(repo, "win32") != host_token,
+                   "moving a newline across the project/lock boundary preserved an environment identity")
+            (repo / toolenv.PROJECT).write_bytes(project)
             (repo / toolenv.LOCK).write_text("version = 2\n", encoding="utf-8")
             with patch.object(toolenv.env, "lane_of", return_value=""):
                 primary_updated = toolenv.environment_dir(repo, "linux")
