@@ -53,6 +53,11 @@ pair(opening): opening RPAREN { () }
                    "higher-order application and conflict resolved to different rules")
         with patch.object(highlight, "TREE_SITTER_CONFLICTS", [["pair(LBRACKET)"]]):
             _reject(lambda: highlight.tree_sitter_grammar(root))
+            with (patch.object(highlight, "sha256_bytes", return_value="a" * 64),
+                  raises(ValueError, msg="colliding conflict member reused another rule") as failure):
+                highlight.tree_sitter_grammar(root)
+            ensure("rule name collision: pair_aaaaaaaaaa" in str(failure.exception),
+                   f"wrong collision refusal: {failure.exception}")
 
 
 def _owner_drift() -> None:

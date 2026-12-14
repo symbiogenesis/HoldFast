@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Commit-trace normalization and fingerprinting for simulator runs."""
 
-import hashlib
 import re
+
+from toolchain.hashing import sha256_bytes
 
 # --- Commit trace (`--trace-commit`) ---------------------------------------
 #
@@ -36,6 +37,5 @@ def normalize_records(lines: list[str]) -> list[str]:
 
 
 def digest(records: list[str]) -> str:
-    """Return the first 16 hex digits of the SHA-256 digest of newline-joined `records`."""
-    blob = "\n".join(records).encode()
-    return hashlib.sha256(blob).hexdigest()[:16]
+    """Return the first 16 hex digits of SHA-256 for FreeHold reports. Compare records directly for equality."""
+    return sha256_bytes("\n".join(records).encode())[:16]

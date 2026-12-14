@@ -888,7 +888,7 @@ def audit_packet_entry(
     case_reports: dict[str, dict[str, object]] = {}
     passing_short_elf: bytes | None = None
     passing_short_labels: dict[str, tuple[str, int]] | None = None
-    passing_short_trace_digest: str | None = None
+    passing_short_records: list[str] | None = None
 
     with tempfile.TemporaryDirectory(prefix="holdfast-packet-entry-audit-") as tmp:
         workdir = Path(tmp)
@@ -917,18 +917,17 @@ def audit_packet_entry(
             if sail is not None:
                 simulator, profile = sail
                 records, process = _run_sail_case(simulator, profile, elf_path, workdir, elf_bytes)
-                trace_digest = commit_trace.digest(records)
                 if case.expect_raw:
                     observed = packet_protected.observe(case.name, records, labels)
                 else:
                     observed = verify_refusal_trace(case.name, records, labels)
                 entry_report["sail"] = {
                     "observed": observed,
-                    "trace_digest": trace_digest,
+                    "trace_digest": commit_trace.digest(records),
                     "returncode": process["returncode"],
                 }
                 if case.name == "short":
-                    passing_short_trace_digest = trace_digest
+                    passing_short_records = records
 
             if case.name == "short":
                 passing_short_elf = elf_bytes
@@ -972,8 +971,7 @@ def audit_packet_entry(
             mutated_path = workdir / "short_cold_branch.elf"
             mutated_path.write_bytes(mutated_elf)
             mutated_records, _ = _run_sail_case(simulator, profile, mutated_path, workdir, mutated_elf)
-            mutated_digest = commit_trace.digest(mutated_records)
-            if mutated_digest != passing_short_trace_digest:
+            if mutated_records != passing_short_records:
                 raise ValueError("cold-branch mutation altered the passing Sail execution trace")
             cold_sail_trace_matches = True
 
