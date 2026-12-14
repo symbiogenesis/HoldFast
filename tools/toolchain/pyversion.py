@@ -7,7 +7,7 @@ import tomllib
 from pathlib import Path
 
 PROJECT = "tools/pyproject.toml"
-_EXACT_VERSION = re.compile(r"==([1-9][0-9]*(?:\.(?:0|[1-9][0-9]*)){2})")
+_EXACT_VERSION = re.compile(r"==[1-9][0-9]*(?:\.(?:0|[1-9][0-9]*)){2}")
 
 
 def supported_version(root: Path) -> str:
@@ -20,7 +20,7 @@ def supported_version(root: Path) -> str:
     match = _EXACT_VERSION.fullmatch(required) if isinstance(required, str) else None
     if match is None:
         raise ValueError(f"{PROJECT} requires-python must pin an exact release as ==major.minor.patch")
-    return match[1]
+    return match.group().removeprefix("==")
 
 
 def supported_minor(root: Path) -> str:
