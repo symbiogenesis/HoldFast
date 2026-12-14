@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from toolchain.elaborate_ranges import _range, _truth
 from toolchain.elaborate_types import (
     _INT_SPECS,
+    _U8,
     _USIZE,
     _WORD_SPAN_ELEMENTS,
     _apps,
@@ -58,7 +59,8 @@ class Search:
             name = self.partition(elab, goal, result, result)
             if name is None:
                 return None
-        return _apps(_constant(f"search_{name}"), _term("nat", value=self.element.tag), self.span, self.key, self.order)
+        view = _apps(_constant("search_bytes"), self.span) if self.element.const == _U8 else self.span
+        return _apps(_constant(f"search_{name}"), _term("nat", value=self.element.tag), view, self.key, self.order)
 
 
 def search_step(
@@ -88,7 +90,7 @@ def search_step(
         return None
     ty, span, _ = operands
     spec = elab._int_spec(ty)
-    if (ty not in _WORD_SPAN_ELEMENTS or spec is None or op != _constant(f"int_lt_{spec.name}")
+    if ((ty != _U8 and ty not in _WORD_SPAN_ELEMENTS) or spec is None or op != _constant(f"int_lt_{spec.name}")
             or entry[last].term != _apps(_constant("Span_Length"), ty, span)):
         return None
     # The branch operands must keep their entry meanings across the fold.
@@ -107,6 +109,8 @@ def search_step(
 
 _SEARCH_PRELUDE = r"""
 Module HoldFastSearch.
+Definition bytes (s : holdfast_Span (holdfast_int 0)) : holdfast_WordSpan (holdfast_int 0) :=
+  (s, holdfast_Span_Read _ s).
 Local Open Scope Z_scope.
 Module W := HoldFastWordReplay.
 Module M := HoldFastMidpoint.

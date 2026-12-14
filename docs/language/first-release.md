@@ -538,16 +538,50 @@ bounded input corpus.
 
 #### Bounded paired sort
 
-The [paired sort example](../../examples/paired_sort.hf) uses two disjoint
+The [paired sort](../../examples/math-packages/sequences/v1/PairedSort.hf) uses two disjoint
 byte spans as keys and payloads. It sorts up to three pairs by exchanging the
 two keys and their payloads together. The checked swap specifies all four
 byte updates. Unequal lengths or more than three entries return `false` with
 both spans unchanged. The
-[Rocq model](../../tools/rocq/paired_sort.v) proves key order and permutation
-of whole pairs for every admitted length, including repeated keys and pairs.
+[Rocq model](../../tools/rocq/paired_sort.v) proves key order, permutation
+of whole pairs and stability for every admitted length. Filtering both lists
+by any one key gives exactly the same sequence of rows. Starting the
+three-comparison sort from the other end gives the same output.
 The [native oracle](../../tools/tests/test_holdfast_paired_sort.py) exercises
 those observations on emitted C. A key-only mutant still sorts the keys and
 fails the pair-preservation control.
+
+#### Settings lookup
+
+The [settings package](../../examples/math-packages/settings/v1/Lookup.hf)
+imports the sort and [byte searches](../../examples/math-packages/sequences/v1/Search.hf).
+For rows `(8, 21), (3, 5), (8, 34)`, sorting puts key 3 first. Looking up 8
+selects index 1 and value 21. Looking up 4 gives the same insertion point
+but no value. The strict prefix excludes all earlier indices. On a miss
+inside the table, the key at the cut is strictly larger than the query,
+so sortedness excludes the whole suffix too. A cut at the end leaves
+only the strict prefix.
+
+These are the bounds for the emitted C functions. The local count sums
+fixed-size scalar and span variables along the longest call chain in
+the package, excluding parameters and the shared primitive helpers.
+It gives a source-level scratch bound. Machine stack bytes depend on
+the compiler and ABI.
+
+| Operation | Input and result | Worst-case key comparisons | Local variables |
+| --- | --- | ---: | ---: |
+| `Sort` | Two disjoint writable spans of equal length `n ≤ 3` | `n(n − 1)/2` | 16 |
+| `LowerBound` | Readable sorted keys, first index at or above the query or `n` | `ceil(log2(n + 1))` | 5 |
+| `BinarySearch` | Same input, first equal index or `n` | Lower bound plus at most one equality | 8 |
+| `Find` | Readable keys in any order, first equal index or `n` | `n` | 3 |
+| `Any` | At least one equal byte | `n` | 4 |
+| `All` | No unequal byte | `n` | 3 |
+
+The searches leave the bytes unchanged. Linear traversals stop on the
+first decisive byte. For empty input both index searches and `Find`
+return zero, `Any` returns false and `All` returns true.
+[Native observations](../../tools/tests/test_holdfast_settings_lookup.py) ·
+[Package replay](../tooling/elaboration-prototype.md#settings-table)
 
 ### Initialization and fallible builders
 

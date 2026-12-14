@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+module Settings.Lookup;
+
+import PairedSort;
+
+import Sequences.Search;
+
+/// Sort the caller's key and value bytes together before searching.
+public bool Prepare(ref Span<byte> keys, ref Span<byte> values)
+    ~> writes(keys, values)
+    requires keys.CanRead && keys.CanWrite && values.CanRead && values.CanWrite
+    requires keys.Disjoint(values)
+    ensures result == (old(keys.Length) == old(values.Length) && old(keys.Length) <= 3usize)
+{
+    return PairedSort.Sort(ref keys, ref values);
+}
+
+/// A match at the insertion point is the first equal key.
+public usize FirstMatch(in Span<byte> keys, byte query)
+    ~> reads(keys)
+    requires keys.CanRead
+    requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])
+    requires Search.LowerBound(in keys, query) < keys.Length
+    requires keys[Search.LowerBound(in keys, query)] == query
+    ensures result < keys.Length
+    ensures keys[result] == query
+    ensures (forall (usize i) when 0usize <= i < result => keys[i] < query)
+{
+    return Search.LowerBound(in keys, query);
+}
+
+/// A miss strictly separates all earlier and later keys, including duplicates.
+public usize Gap(in Span<byte> keys, byte query)
+    ~> reads(keys)
+    requires keys.CanRead
+    requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])
+    requires Search.LowerBound(in keys, query) < keys.Length
+    requires query < keys[Search.LowerBound(in keys, query)]
+    ensures result < keys.Length
+    ensures (forall (usize i) when 0usize <= i < result => keys[i] < query)
+    ensures (forall (usize i) when result <= i < keys.Length => query < keys[i])
+{
+    return Search.LowerBound(in keys, query);
+}
+
+/// At the end, the strict prefix covers the whole table, even when empty.
+public usize PastEnd(in Span<byte> keys, byte query)
+    ~> reads(keys)
+    requires keys.CanRead
+    requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])
+    requires Search.LowerBound(in keys, query) == keys.Length
+    ensures result == keys.Length
+    ensures (forall (usize i) when 0usize <= i < result => keys[i] < query)
+{
+    return Search.LowerBound(in keys, query);
+}
+
+/// Look up the insertion point and retain both halves of the public contract.
+public usize Locate(in Span<byte> keys, byte query)
+    ~> reads(keys)
+    requires keys.CanRead
+    requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])
+    ensures result <= keys.Length
+    ensures (forall (usize i) when 0usize <= i < result => keys[i] < query)
+    ensures (forall (usize i) when result <= i < keys.Length => query <= keys[i])
+{
+    return Search.LowerBound(in keys, query);
+}

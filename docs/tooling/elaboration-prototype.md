@@ -935,6 +935,30 @@ the linked proof units and reject a stale lock, a changed endpoint and a
 missing guard. The library models mathematical values. Its claims cover
 lookup results and domain size.
 
+### Settings table
+
+Run the [settings caller](../../examples/math-packages/settings/v1/Lookup.hf)
+against the locked [sequence library](../../examples/math-packages/sequences/v1/holdfast-package.toml).
+
+```console
+python tools/run.py holdfast-parser lock-package examples/math-packages settings v1 --output settings.lock
+python tools/run.py holdfast-parser check-assurance examples/math-packages settings.lock --preset safe --replay
+```
+
+The [range library](../../examples/math-packages/common/v1/Common.hf) supplies
+half-open lengths and offset bounds for [generic slices](../../examples/math-packages/sequences/v1/Order.hf).
+For byte spans, the binary search proof uses the descriptor and its byte
+reader in the same partition theorem as the [word searches](../../examples/lower_bound.hf).
+A forwarding function can use a provider's quantified postconditions and
+the restoration laws for both writable spans while the provider stays opaque.
+Removing the strict prefix leaves the caller unable to prove the first hit.
+
+The source proof covers the search cut and its use on sorted input.
+The [paired sort model](../language/first-release.md#bounded-paired-sort)
+and [C execution](../language/first-release.md#settings-lookup) check ordering
+and whole-row behavior separately. The caller still needs the sortedness
+premise when using the search.
+
 ### Retained caller proof trial
 
 ```console

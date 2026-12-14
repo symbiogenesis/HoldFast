@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "settings"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = ["lookup.toml"]
+
+[modules]
+"Settings.Lookup" = "Lookup.hf"
+
+[dependencies]
+sequences = "v1"

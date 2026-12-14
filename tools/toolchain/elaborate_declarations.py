@@ -1663,6 +1663,14 @@ class _DeclarationsMixin:
         self.sealed_bodies.update(mod.sealed_bodies)
         self.sealed_updates.update(mod.sealed_updates)
         self.imported_postconditions.update(mod.imported_postconditions)
+        # Restoration is a guarantee on each opaque post-state, even when the
+        # caller discards the result or the call has multiple writable loans.
+        for owner, (_, updates) in mod.sealed_updates.items():
+            restores = tuple(key for key in mod.constants if key.startswith(f"{owner}_restores_"))
+            if restores:
+                for update in updates.values():
+                    head, _ = self.spine(update)
+                    self.imported_postconditions[str(head.value)] = restores
         for name in mod.sealed_bodies:
             prefix = f"{name}_ensures_"
             contracts = tuple(key for key in mod.constants if key.startswith(prefix) and key[len(prefix):].isdecimal())
@@ -1703,6 +1711,8 @@ class _DeclarationsMixin:
         self.fix_names.update(mod.fix_names)
         existing_out = set(self.output)
         if self.proof_unit is None:
+            if mod.search_folds or mod.imports_search:
+                self.imports_search = True
             if mod.uses_word_span:
                 self.uses_word_span = True
             if mod.uses_extent_bound or mod.word_proofs:
@@ -4331,6 +4341,7 @@ class _DeclarationsMixin:
                             ref_param_names=ref_param_names,
                             post_env=post_env,
                             post_vars=post_vars,
+                            post_req_facts=post_req_facts if self.imported_postconditions else (),
                             post_var_ids=post_var_ids,
                             call_term=call_term,
                             result=result,
@@ -4364,8 +4375,15 @@ class _DeclarationsMixin:
                         try:
                             search = self.search_folds.get(body) if self.search_folds else None
                             ens_proof = search.prove(self, ens_prop, call_term) if search is not None else None
+                            goal = ens_prop
+                            if ens_proof is None and self.imported_postconditions:
+                                # Expose a forwarding call without opening the imported implementation.
+                                callee, _ = self.spine(body)
+                                if (callee.kind == "const" and callee.value in self.imported_postconditions
+                                        and self.convertible(call_term, body)):
+                                    goal = self._replace_images(ens_prop, [(call_term, body)])
                             if ens_proof is None:
-                                ens_proof = self._prove_proposition(ens_prop, post_env, post_req_facts, ens_contract)
+                                ens_proof = self._prove_proposition(goal, post_env, post_req_facts, ens_contract)
                         except HoldFastError as error:
                             self.reset_budget()
                             peeled_prop = ens_prop
@@ -4503,6 +4521,7 @@ class _DeclarationsMixin:
         ref_param_names: set[str],
         post_env: dict[str, _Binding],
         post_vars: list[_Term],
+        post_req_facts: tuple[_Binding, ...],
         post_var_ids: set[int],
         call_term: _Term,
         result: _Term,
@@ -4542,7 +4561,7 @@ class _DeclarationsMixin:
                 lhs_f = _apps(_constant(f"Span_{field_tag}"), _U8, restored)
                 rhs_f = _apps(_constant(f"Span_{field_tag}"), _U8, param_b.term)
                 rest_prop = _apps(_constant("Eq"), eq_ty, lhs_f, rhs_f)
-                rest_proof = self._prove_proposition(rest_prop, post_env, (), rest_site)
+                rest_proof = self._prove_proposition(rest_prop, post_env, post_req_facts, rest_site)
                 self._emit_obligation(
                     f"{emitted}_restores_{rest_idx}_{field_tag}",
                     post_vars,
@@ -4565,7 +4584,7 @@ class _DeclarationsMixin:
                     lhs_f = _apps(_constant(f"Slots_{field_tag}"), elem_t, cap_t, restored)
                     rhs_f = _apps(_constant(f"Slots_{field_tag}"), elem_t, cap_t, param_b.term)
                 rest_prop = _apps(_constant("Eq"), eq_ty, lhs_f, rhs_f)
-                rest_proof = self._prove_proposition(rest_prop, post_env, (), rest_site)
+                rest_proof = self._prove_proposition(rest_prop, post_env, post_req_facts, rest_site)
                 self._emit_obligation(
                     f"{emitted}_restores_{rest_idx}_{field_tag}",
                     post_vars,

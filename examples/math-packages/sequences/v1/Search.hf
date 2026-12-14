@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+module Sequences.Search;
+
+/// Return the first index at or above key, or the length when all keys are smaller.
+public usize LowerBound(in Span<byte> keys, byte key)
+    ~> reads(keys)
+    requires keys.CanRead
+    requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])
+    ensures result <= keys.Length
+    ensures (forall (usize i) when 0usize <= i < result => keys[i] < key)
+    ensures (forall (usize i) when result <= i < keys.Length => key <= keys[i])
+{
+    var lo = 0usize;
+    var hi = keys.Length;
+    while (lo < hi)
+        invariant lo <= hi <= keys.Length
+        invariant (forall (usize i) when 0usize <= i < lo => keys[i] < key)
+        invariant (forall (usize i) when hi <= i < keys.Length => key <= keys[i])
+        decreases hi - lo
+    {
+        let mid = lo + (hi - lo) / 2usize;
+        if (keys[mid] < key)
+        {
+            lo = mid + 1usize;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return lo;
+}
+
+/// Return the first equal index in sorted keys, or the length on a miss.
+public usize BinarySearch(in Span<byte> keys, byte key)
+    ~> reads(keys)
+    requires keys.CanRead
+    requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])
+    ensures (let cut = LowerBound(in keys, key) in (result == (if (cut < keys.Length && keys[cut] == key) cut
+else keys.Length)))
+{
+    let cut = LowerBound(in keys, key);
+    if (cut < keys.Length && keys[cut] == key)
+    {
+        return cut;
+    }
+    return keys.Length;
+}
+
+/// Scan in order for the first match, returning the length on exhaustion.
+public usize Find(in Span<byte> keys, byte key)
+    ~> reads(keys)
+    requires keys.CanRead
+{
+    foreach (let i in 0usize .. keys.Length)
+    {
+        if (keys[i] == key)
+        {
+            return i;
+        }
+    }
+    return keys.Length;
+}
+
+/// Stop at the first equal byte.
+public bool Any(in Span<byte> keys, byte key)
+    ~> reads(keys)
+    requires keys.CanRead
+{
+    return Find(in keys, key) < keys.Length;
+}
+
+/// Stop at the first unequal byte. Empty inputs pass.
+public bool All(in Span<byte> keys, byte key)
+    ~> reads(keys)
+    requires keys.CanRead
+{
+    foreach (let i in 0usize .. keys.Length)
+    {
+        if (keys[i] != key)
+        {
+            return false;
+        }
+    }
+    return true;
+}

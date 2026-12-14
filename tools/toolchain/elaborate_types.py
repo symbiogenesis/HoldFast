@@ -736,6 +736,7 @@ _GALLINA = {
     "PrefixModel": "holdfast_PrefixModel",
     "NatFold": "holdfast_NatFold",
     "search_bound": "HoldFastSearch.bound",
+    "search_bytes": "HoldFastSearch.bytes",
     "search_prefix": "HoldFastSearch.prefix",
     "search_suffix": "HoldFastSearch.suffix",
     "+": "Corelib.Init.Nat.add", "*": "Corelib.Init.Nat.mul", "-": "Corelib.Init.Nat.sub",
