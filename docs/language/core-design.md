@@ -12,7 +12,8 @@ The synchronous core uses stable dependent values, sequenced computations,
 resource-indexed exits, fixed representations and modes, erased proofs and
 a finite loan tree. It covers fallthrough, return, `Result` propagation,
 branch-sensitive shared returns, bounded loops with `break`/`continue`, disjoint
-fields and nested reborrowing. Extensions preserve these contracts.
+fields and nested reborrowing. The [ownership loop](#ownership-loops)
+extension applies the same resource judgments to explicit iteration arguments.
 [Extension designs](../extensions/README.md)
 
 Core judgments require checked elaboration. In particular, returned views need
@@ -183,6 +184,56 @@ The [ownership library contract](first-release.md#ownership-libraries) specifies
 bounded iteration, `out` initialization, selective invariant lifting, bulk
 relocation and fallible builders. Lifting an invariant introduces a linear
 `CloseDebt` in `Delta` for the lifted clauses.
+
+### Ownership loops
+
+The [loop expression](reference.md#ownership-loops) transfers a tuple of
+values to a fresh set of immutable binders on each iteration. The binder
+types and initializers use the outer scope. All binders are in scope for
+the invariants, measure and body. The conjunction of the invariants
+`I(s)` describes the tuple `s`, the available resources in `Delta` and any
+stable enclosing permissions. Its measure `m(s)` is a natural number or a
+represented unsigned integer interpreted as a natural. Its normal exit
+predicate `Q(v)` describes the result and the resources available after
+the loop. Use the ordinary [join rules](#dependency-and-joins) for exits
+with different resources.
+
+| Edge | Required derivation |
+| --- | --- |
+| Entry | Require distinct binders. Evaluate the initializers and establish `I(s)` before entering the body, even if the first step breaks. |
+| `recur(args);` | Supply one value per binder at its declared type. For the new tuple `t`, establish `I(t)` and `m(t) < m(s)` against the measure at the start of this iteration. At zero, no repeat step is possible. |
+| `break value;` | Check the value at the common result type and establish `Q(value)`. No decrease is required. |
+| `return` or `?` failure | Check the function's corresponding exit predicate, cleanup and `out` initialization, including any resources already transferred while evaluating arguments. |
+
+Evaluate operands once from left to right. Transferring a noncopyable
+place requires `move`, which takes effect immediately. A later operand
+cannot reuse that place. Install the new bindings together only after
+all operands succeed. If an operand propagates a failure, include every
+earlier operand in the exit check. Charge all effects, including those of
+initializers and exit expressions.
+
+Account for each linear resource exactly once by transfer or a checked
+consuming operation. Apply the ordinary discard rule to affine values.
+A [tracked permit](../assurance/verification-strategy.md#typestate-and-protocol-resources)
+can travel in the tuple. Its transfer survives in the resource derivation
+after erasure. Only represented values can select a runtime branch.
+
+Check jumps against the innermost loop in the current function. Refuse
+`recur` and value `break` while an [invariant is open](first-release.md#initialization-and-fallible-builders)
+or when the jump would cross a [`using` boundary](first-release.md#scoped-cleanup-and-receiver-calls).
+Close iteration-local loans before `recur` and value `break`. Moving an
+owner requires that its outstanding borrows have ended. Check captures
+transitively so a new tuple or result cannot hide a local loan. Carrying
+an owner grants no permission to extend a borrow across iterations.
+[Carried-loan qualification](../../PLAN.md#q25cf)
+
+Lower `recur` to a bounded back edge with explicit arguments and `break`
+to the exit carrying its result. Derive owner availability from the
+transfers themselves. Omit mutable owner slots, vacancy sentinels and
+drop flags used only to reconstruct those transfers. Keep observable
+state, genuine result tags and required restoration evidence. Prove that
+the lowering preserves evaluation order, resource exits and the frame
+with bounded storage and no recursive stack growth.
 
 ### Two-phase receiver borrows
 

@@ -32,6 +32,8 @@ subject to the nesting limit.
 `schedule` and `cycle` can name parameters, locals, expressions and members.
 `when` is reserved for guards. In a hardware update, `next` precedes a storage
 name with optional field and index projections.
+The [ownership loop](#ownership-loops) design adds two contextual words
+beyond the current parser.
 
 `import Storage.Blocks as Blocks;` aliases a module namespace.
 `import Storage.Blocks { Block, Empty as Free };` selects public names and
@@ -775,6 +777,37 @@ alias identity and range conversions, empty and nonempty match arms,
 nested patterns and motives, and the body delimiters. Generic fixtures
 cover grouping, nested applications, higher-order values, loan modes,
 comments, newlines, UTF-8 spans, incomplete delimiters, and probe exhaustion.
+
+### Ownership loops
+
+The [bounded ownership loop](reference.md#ownership-loops) is a design
+extension. The following productions specify a primary expression and two
+statements. The loop body is a braced block.
+
+```text
+ownership-loop = "loop" "(" binding { "," binding } ")"
+                 invariant { invariant } "decreases" expression block
+binding        = type identifier "=" expression
+invariant      = "invariant" [ identifier ":" ] expression
+repeat-step    = "recur" "(" expression { "," expression } ")" ";"
+value-break    = "break" expression ";"
+```
+
+Recognize `loop` at the start of a primary when the opening parenthesis
+introduces a type, name and `=` under the bounded type-first lookahead.
+The ordinary type grammar includes [`tracked` types](reference.md#types).
+`loop(x)` remains a call. Inside an ownership loop body, an unqualified
+`recur(...);` occupying a whole statement denotes a repeat step. A
+qualified call such as `Worker.recur(x);` remains a call. These decisions
+use syntax alone. Check the [jump target](core-design.md#ownership-loops)
+before accepting a repeat step inside a nested loop.
+
+Keep the ordered bindings, their types and initializers, each contract,
+the body, the ordered arguments of `recur` and the value of `break` as
+distinct located syntax. Preserve the original `move` sites. The enclosing
+statement supplies its own terminator, as in `let job = loop (...) ... { ... };`.
+Check missing arguments, malformed headers and missing measures separately
+from arity, type, ownership and progress errors.
 
 ### Ergonomic authoring and bounded collection iteration
 
