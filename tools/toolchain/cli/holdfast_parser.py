@@ -1654,6 +1654,12 @@ def _run_check_packet_clight(root: Path, args: argparse.Namespace) -> dict[str, 
     return packet_clight.qualify(root, args.receipt, args.ccomp)
 
 
+def _run_check_packet_representation(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import packet_clight_representation
+
+    return packet_clight_representation.qualify(root, args.receipt, args.ccomp)
+
+
 def _run_audit_packet_entry(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import packet_entry_audit
 
@@ -2254,12 +2260,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     c_pkt_src.set_defaults(report=_run_check_packet_source_core)
     c_pkt_src.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
-    c_clight = commands.add_parser(
-        "check-packet-clight", help="check Q39 typed sites and replay the packet sums, guards and read offset in Clight",
-    )
-    c_clight.set_defaults(report=_run_check_packet_clight)
-    c_clight.add_argument("receipt", type=Path, help="first-slice receipt or portable packet bundle")
-    c_clight.add_argument("--ccomp", type=Path, required=True, help="Q39 executable beside the compiler proof sources")
+    for name, run, description in (
+        ("check-packet-clight", _run_check_packet_clight,
+         "check Q39 typed sites and replay the packet sums, guards and read offset in Clight"),
+        ("check-packet-representation", _run_check_packet_representation,
+         "compare internal Q39 Clight annotations and replay the packet memory proofs"),
+    ):
+        c_clight = commands.add_parser(name, help=description)
+        c_clight.set_defaults(report=run)
+        c_clight.add_argument("receipt", type=Path, help="first-slice receipt or portable packet bundle")
+        c_clight.add_argument("--ccomp", type=Path, required=True, help="Q39 executable beside the compiler proof sources")
     c_pkt_audit = commands.add_parser(
         "audit-packet-entry",
         help="run Q25ap/Q25aq protected-entry exclusion audit across Rocq, ELF symtab, scalar profile, and Sail",

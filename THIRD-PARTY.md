@@ -396,8 +396,14 @@ privately for evaluation. The selected compiler's `LICENSE` provides an
 LGPL-2.1-or-later option for the used library, common, C frontend and
 RISC-V units and identifies Flocq as LGPL-3.0-or-later. Its list of
 dual-licensed files excludes `security/Split.v`. The compiler's INRIA
-non-commercial terms apply to this evaluation. HoldFast distributes
-no compiler sources, compiled libraries or runtime code.
+non-commercial terms apply to this evaluation. The
+[representation replay](tools/README.md#packet-clight-representation)
+also builds a private research copy from the selected OCaml sources,
+including the typed driver, with a call to HoldFast's
+[observer](tools/toolchain/PacketObserver.ml) before Clight printing.
+This temporary compiler and its linked libraries stay in the private
+build directory. HoldFast distributes no upstream compiler sources,
+compiled libraries or runtime code.
 [FreeHold compiler terms](https://github.com/symbiogenesis/FreeHold/blob/main/THIRD-PARTY.md#compcert-and-secomp)
 
 ## References evaluated for reuse

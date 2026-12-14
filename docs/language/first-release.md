@@ -963,9 +963,20 @@ register with its identifier in the compiler's ordered value declarations.
 Rocq checks the name, identifier and declared type of each operand before
 using the identifier in the temporary environment. This relies on the Q39
 printer and typed record describing the same program in declaration order.
-The record omits some expression annotations and the numeric span structure
-tag. Full node correspondence, memory representation and execution of the
-typed builtins, calls and control flow remain open.
+The [representation replay](../../tools/README.md#packet-clight-representation)
+compares the expression annotations and numeric span tag with a private
+rebuild's internal program. The same preprocessed input must produce
+identical printed Clight and assembly. This comparison trusts the observer
+and the rebuild for the unprinted fields.
+
+The [CompCert memory proof](../../tools/toolchain/PacketClightMemory.v)
+instantiates the [arena laws](../../tools/rocq/packet_resources.v) for one
+block and compartment. Given the initialized spans and write permissions,
+all modeled scrub and copy stores succeed. The proof preserves disjoint
+loads and derives the checksum byte load from initialization and successful
+framing, including the effects of clearing the destination. The caller
+must supply the initial memory mapping. Execution of the typed builtins,
+calls and control flow, and correspondence to the deployed image remain open.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with
