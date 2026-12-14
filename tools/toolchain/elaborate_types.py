@@ -824,6 +824,7 @@ _GALLINA = {
     "holdfast_nat_leb_antisym": "holdfast_nat_leb_antisym",
     "holdfast_nat_leb_of_ltb": "HoldFastAffine.leb_of_ltb",
     "holdfast_nat_positive": "HoldFastAffine.positive",
+    "holdfast_nat_ne_of_ltb": "HoldFastAffine.ne_of_ltb",
     "holdfast_nat_div_mod": "HoldFastAffine.div_mod",
     "holdfast_nat_mod_bound": "HoldFastAffine.mod_bound",
     "holdfast_nat_div_bound": "HoldFastAffine.div_bound",
@@ -4618,6 +4619,12 @@ Proof. intro H. apply Nat.leb_le, Nat.lt_le_incl, Nat.ltb_lt, H. Qed.
 Lemma positive (d : nat) : Nat.eqb d 0 = false -> Nat.ltb 0 d = true.
 Proof. destruct d; [discriminate | reflexivity]. Qed.
 
+Lemma ne_of_ltb (a b : nat) : Nat.ltb a b = true -> holdfast_ne_nat a b = true.
+Proof.
+  intro H. unfold holdfast_ne_nat. destruct (Nat.eqb a b) eqn:E; [| reflexivity].
+  apply Nat.eqb_eq in E. subst b. rewrite Nat.ltb_irrefl in H. discriminate.
+Qed.
+
 Lemma div_mod (n d : nat) : Nat.ltb 0 d = true -> n = d * (n / d) + n mod d.
 Proof. intro H. apply Nat.div_mod. intro E. subst d. discriminate. Qed.
 
@@ -4626,9 +4633,8 @@ Proof. intro H. apply Nat.ltb_lt, Nat.mod_upper_bound. intro E. subst d. discrim
 
 Lemma div_bound (n d : nat) : Nat.ltb 0 d = true -> Nat.leb (n / d) n = true.
 Proof.
-  destruct d as [|d]; [discriminate |]. intro H. apply Nat.leb_le, Nat.div_le_upper_bound.
-  - discriminate.
-  - cbn [Nat.mul]. apply Nat.le_add_r.
+  destruct d as [|d]; [discriminate |]. intro H. apply Nat.leb_le, Nat.Div0.div_le_upper_bound.
+  cbn [Nat.mul]. apply Nat.le_add_r.
 Qed.
 
 Lemma sub_bound (a b : nat) : Nat.leb (a - b) a = true.

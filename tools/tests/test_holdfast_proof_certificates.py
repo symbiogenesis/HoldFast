@@ -296,6 +296,120 @@ public Nat TwoFills(Nat used, Nat count, Nat limit, Nat capacity) {
            f"wrong Rocq refusal for the corrupt affine certificate: {message}")
 
 
+def _natural_arithmetic(*, batch: rocq_cache.BatchChecker) -> None:
+    source = (TOOLS.parent / "examples/arithmetic.hf").read_bytes()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        def check(program: bytes) -> str:
+            return elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True)).gallina
+
+        gallina = check(source)
+        for old, new in (
+            (b"requires columns <= maxColumns", b"requires maxColumns <= columns"),
+            (b"requires column < width", b"requires column <= width"),
+            (b"requires width != 0", b"requires width >= 0"),
+            (b"assert offset % width < width;", b"assert offset % width + 1 < width;"),
+            (b"assert offset / width < rows;", b"assert offset / width + 1 < rows;"),
+            (b"assert used + (capacity - used)", b"assert used + 1 + (capacity - used)"),
+            (b"requires left + right == total", b"requires left + right >= total"),
+            (b"requires capacity <= items", b""),
+        ):
+            ensure(old in source, f"missing arithmetic mutation: {old!r}")
+            with raises(HoldFastError) as failure:
+                check(source.replace(old, new))
+            ensure(failure.exception.kind == "type", f"unexpected refusal for {new!r}: {failure.exception}")
+        with patch.object(proof_certificates, "MAX_NAT_AFFINE_PAIRS", 0), raises(AssertionGoalError) as exhausted:
+            check(source)
+        ensure(exhausted.exception.kind == "limit" and "rows * columns" in exhausted.exception.message,
+               f"lost the arithmetic goal on exhaustion: {exhausted.exception}")
+
+    module = elaborate.gallina_module_name("Arithmetic")
+    exports = solver_ledger.math_exports(gallina)
+    ensure(len(exports) == 12, f"unexpected arithmetic exports: {exports}")
+    consumers = "".join(f"Print Assumptions {module}.{name}.\n" for name in exports)
+    for suffix, statement in (
+        ("Offset_ensures_0", "forall r c rows w, Nat.ltb r rows = true -> Nat.ltb c w = true -> "
+         "Nat.ltb (r * w + c) (rows * w) = true"),
+        ("RecoverCoordinates", "forall r c w, holdfast_ne_nat w 0 = true -> Nat.ltb c w = true -> "
+         "Nat.div (r * w + c) w = r"),
+        ("RecoverCoordinates_ensures_1", "forall r c w, holdfast_ne_nat w 0 = true -> Nat.ltb c w = true -> "
+         "Nat.modulo (r * w + c) w = c"),
+    ):
+        [name] = [item for item in exports if item.endswith("_" + suffix)]
+        consumers += f"Example check_{suffix} : {statement} := {module}.{name}.\n"
+    _replay_gallina("Arithmetic", gallina, f"Import {module}.\n" + consumers, len(exports), batch=batch)
+
+    # Substitute zero for a symbolic scale without altering the theorem or its reflected identity.
+    start = gallina.index("@holdfast_affine_scale holdfast_v") + len("@holdfast_affine_scale ")
+    tampered = gallina[:start] + "(0 : nat)" + gallina[gallina.index(" ", start):]
+    with raises(AssertionError) as rejected:
+        _replay_gallina("BadProduct", tampered, "", 0, batch=batch)
+    ensure("rocq c failed:" in str(rejected.exception) and "expected" in str(rejected.exception),
+           f"wrong refusal for corrupt multiplication: {rejected.exception}")
+
+
+def _arithmetic_scope(*, batch: rocq_cache.BatchChecker) -> None:
+    provider = b"""module Bounds;
+public theorem StrictScale(Nat a, Nat b, Nat width)
+    requires a < b
+    requires width != 0
+    ensures a * width < b * width
+proof { assert a * width < b * width; }
+"""
+    client = b"""module UseBounds;
+import Bounds;
+public theorem Specialize(Nat a, Nat b, Nat width)
+    requires a < b
+    requires width != 0
+    ensures a * width < b * width
+proof by Bounds.StrictScale(a, b, width);
+"""
+    scoped = b"""module Scope;
+public Nat UseBranch(Nat a, Nat b, Nat width, Nat total) {
+    if (a + b == total && a <= b) {
+        assert a * width * 2 <= width * total;
+    }
+    if (a < b && width != 0) {
+        assert b * width != a * width;
+        assert a * width != b * width;
+    }
+    return total;
+}
+public lemma Witness(Nat a, Nat b)
+    requires a < b
+    ensures exists (Nat n) => a + a < n
+proof by witness(b * 2);
+public lemma UseBound(Nat a, Nat b, Nat k, type[Eq<bool>(a <= b, true)] h, type[Eq<Nat>(a, a)] other)
+    ensures a * k <= b * k
+proof by h;
+"""
+    with parser.cached_build(TOOLS.parent) as compiled:
+        def parse(program: bytes) -> object:
+            return parser.parse_source(compiled, program, surface=True)
+
+        def check(program: bytes) -> str:
+            return elaborate.elaborate(program, parse(program)).gallina
+
+        imported = elaborate.elaborate_package([(src, parse(src)) for src in (provider, client)])["UseBounds"].gallina
+        ensure(imported.count("Module HoldFastAffine.") == 1, "missing or repeated imported arithmetic support")
+        branches = check(scoped)
+        for bad in (
+            provider.replace(b"requires width != 0", b""),
+            scoped.replace(b"return total;", b"assert a * width * 2 <= width * total; return total;"),
+            scoped.replace(b"&& width != 0", b""),
+            scoped.replace(b"witness(b * 2)", b"witness(a * 2)"),
+            scoped.replace(b"proof by h;", b"proof by other;"),
+        ):
+            with raises(HoldFastError) as failure:
+                check(bad)
+            ensure(failure.exception.kind == "type", f"wrong scoped arithmetic refusal: {failure.exception}")
+
+    for name, gallina in (("UseBounds", imported), ("Scope", branches)):
+        module = "HoldFastPackage_" + name.encode("ascii").hex() if name == "UseBounds" else elaborate.gallina_module_name(name)
+        names = solver_ledger.math_exports(gallina)
+        consumers = "".join(f"Print Assumptions {module}.{item}.\n" for item in names)
+        rocq_cache.replay_gallina(name, gallina, consumers, expected_reports=len(names), audit_module=module, batch=batch)
+
+
 def _int_order_shared_guard() -> None:
     elab = _Elaborator(_SurfaceSyntaxDecoder(b"module Guard;"))
     x, y = elab.fresh(_constant("u16")), elab.fresh(_constant("u16"))
@@ -1061,6 +1175,10 @@ def cases() -> list[Case]:
              partial(_nat_affine_capacity_certificates, batch=batch), lane="toolchain"),
         Case("nat-affine-div-cut-certificates",
              partial(_nat_affine_div_cut_certificates, batch=batch), lane="toolchain"),
+        Case("natural arithmetic round trips and corruption",
+             partial(_natural_arithmetic, batch=batch), lane="toolchain"),
+        Case("natural arithmetic scope, witnesses and imports",
+             partial(_arithmetic_scope, batch=batch), lane="toolchain"),
         Case("fixed-int-order-certificates",
              partial(_fixed_int_order_certificates, batch=batch), lane="toolchain"),
         Case("mizar-equalizer-nat-poly-replay",

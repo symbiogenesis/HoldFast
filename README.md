@@ -81,6 +81,21 @@ python tools/run.py holdfast emit examples/constants.hf
 Look for `c_StaticResult` in the output. The compiler squares `Gain` (4)
 at compile time, so the result is 16.
 
+The [arithmetic example](examples/arithmetic.hf) proves that a cell at
+`row * width + column` fits in a grid whenever both coordinates are in
+bounds. It also proves that dividing the offset by the width recovers
+the row and taking the remainder recovers the column. Run the
+[proof audit](docs/tooling/authoring-tools.md#compiler-commands-and-publication)
+to check these claims for all valid inputs.
+
+```text
+python tools/run.py holdfast audit examples/arithmetic.hf
+```
+
+For an example of reusing a proof in another package, see how the
+[shift roster](docs/tooling/elaboration-prototype.md#finite-maps) updates
+two ranges and proves every other hour keeps its assignment.
+
 To use the [local Playground](docs/tooling/playground.md#scope-and-launch),
 run `python tools/run.py holdfast-playground` and open the URL it prints.
 For the Monaco editor, run `python tools/run.py holdfast-site --prepare-monaco`

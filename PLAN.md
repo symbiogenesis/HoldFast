@@ -1143,6 +1143,7 @@ platform, general implementation or wider rollout separately.
   - **Owner** `holdfast-proofs`
   - **Start** Alongside [proof authorship](#q25db), freeze a finite map library and an independent client proving that a range update preserves unrelated entries. Use the quantified frame from the [SMT trial](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) for development. Compare lemma discovery, automation and maintenance with [Lean and Mathlib](https://lean-lang.org/learn/) and handwritten Rocq.
   - **Check** Generate reusable proof terms from [locked HoldFast packages](docs/tooling/elaboration-prototype.md#locked-mathematical-packages). Replay the same emitted closure through [both checkers](docs/extensions/proof-automation-kernel-diversity.md#local-gallina-packages) without hand translation, search or added assumptions. Reject a false lemma and a stale import. Report unsupported declarations, goals closed, lemma reuse, review and [repair cost](docs/assurance/workflow-contract.md#proof-search-and-replay-under-change) after changing a representation.
+  - The [finite map and roster packages](docs/tooling/elaboration-prototype.md#finite-maps) supply the library and client for the trial. [Rocq replay and controls](docs/assurance/completion-log.md#q25hz-build-and-reuse-a-mathematical-library-with-independently-checked-automation) cover both fills. Independent minimal-CIC replay, the comparison and the representation change remain open.
 
 <a id="q25ia"></a>
 

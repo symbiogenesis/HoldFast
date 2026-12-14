@@ -580,12 +580,51 @@ yield located refusals.
 
 ## Natural arithmetic
 
+The [grid example](../../examples/arithmetic.hf) uses a row number and
+column number starting at zero. A row holds `width` cells. Run
+`python tools/run.py holdfast audit examples/arithmetic.hf` to check the
+definitions and proofs with Rocq and inspect the assumptions.
+
+```hf
+module Grid;
+
+public definition Nat Offset(Nat row, Nat column, Nat rows, Nat width)
+    requires row < rows
+    requires column < width
+    ensures result < rows * width
+=> row * width + column;
+```
+
+From `row < rows` we get `row + 1 <= rows`. Multiplying both sides by
+`width` gives `row * width + width <= rows * width`. The column bound
+then puts the offset strictly below the size of the grid. If the column
+could equal the width, the last row could reach the first position past
+the grid. The checker rejects that change.
+
+The same arithmetic search works in lemma assertions, guarded universal
+claims, explicit witness checks and postconditions. It can use an equality
+in either direction. To prove equality by order, it proves both bounds
+separately. To prove `a != b`, it can establish either strict order.
+Deriving `a * k < b * k` from `a < b` also needs evidence that `k` is
+positive, since at zero the products are equal.
+An explicit `by` can supply a needed bound. Local definitions can expose
+the expression for `result` while sealed imports retain their contracts.
+
 `Nat` subtraction, division and remainder need checked premises. For
 `total - used`, `requires used <= total`, closed operands or branch facts
 can prove the bound. Missing premises point to the operation.
 `Nat.SaturatingSub(a, b)` is total. Unconstrained function values still
 check partial operations in their bodies.
 [Natural operation rules](../language/reference.md#expressions-and-operators)
+
+With evidence that `d != 0`, the checker can use
+`n == d * (n / d) + n % d`, `n % d < d` and `n / d <= n`. With
+`used <= total` it can recover `total` by adding `used` back to the
+difference. The opposite bound lets it prove that saturating subtraction
+returns zero. The [law collector](../../tools/toolchain/nat_laws.py#natural_laws)
+checks up to 128 arithmetic nodes and 128 scoped facts for the guards of
+up to four operations. A quotient and remainder with the same operands
+share one set of laws.
 
 ## Frozen static tables
 
@@ -644,7 +683,7 @@ obtained by adding or canceling a common addend. The checker tries up to
 proposition at the assertion, where an explicit `by` proof can supply
 it.
 
-Inline `Nat` comparisons that need several bounds can use an affine
+Natural comparisons that need several bounds can use an affine
 fallback. It searches for nonnegative integer weights that combine scoped
 inequalities and the negated assertion into a contradiction. The generated
 Gallina term applies the weighted inequalities and checks cancellation of
@@ -652,7 +691,8 @@ the symbolic coefficients in Rocq. It uses the evidence for the actual
 guard arm, including strict and false comparisons.
 
 The [affine search](../../tools/toolchain/proof_certificates.py#NatAffineProver)
-shares a limit of 256 pair combinations per assertion across two passes.
+shares a limit of 256 pair combinations per arithmetic goal across passes
+and directions.
 It first tries elimination without rounding. If that fails and a row permits
 rounding, the second pass can use up to eight Chvátal–Gomory cuts. For example,
 the two bounds `2 * i <= 2 * n + 1` and `2 * k <= 2 * i + 1` give
@@ -663,9 +703,20 @@ the divisor and the rounded inequality via `holdfast_affine_div_cut`.
 Each weighted sum of $n$ premises uses $n-1$ additions in a tree of depth
 $\lceil\log_2 n\rceil$ for $n \ge 1$. The search bounds input size and
 certificate weights. It reduces addition, successors and multiplication by
-small constants. Literals above 256 and products of symbolic terms are opaque
-and can cancel when identical. If neither pass finds a certificate or the
-budget runs out, the assertion needs another proof.
+small constants. Literals above 256 stay opaque. The affine passes treat a
+symbolic product as a single term.
+
+If those passes fail and a product occurs, the checker expands polynomials
+of degree at most eight. It can multiply a bound by factors drawn from
+the monomials in the problem. For example, `a <= b` and `c <= d` give
+`a * c <= b * c` and `b * c <= b * d`. The search uses at most 16
+symbolic terms and 32 inequalities per pass. It uses the remaining pair
+budget and makes no rounding cuts on polynomial rows. Rocq checks each
+multiplication and verifies that the resulting inequality contradicts a
+polynomial equality with a positive gap. This bounded search can leave
+true claims open. Split a large calculation into intermediate assertions
+or supply an explicit lemma.
+[Round trips and a corrupted certificate](../../tools/tests/test_holdfast_proof_certificates.py#_natural_arithmetic) ·
 [Proof search and replay under change](../assurance/workflow-contract.md#proof-search-and-replay-under-change)
 
 Equality and propositional checks also use bounded e-graph saturation,
@@ -780,6 +831,31 @@ both implications between the exact emitted propositions. With `--no-replay`,
 the report identifies candidates. Package compatibility and assumption review
 still use the original locks, declarations and client evidence.
 [Package review contract](../assurance/workflow-contract.md#reviewing-a-public-contract-change)
+
+### Finite maps
+
+[Math.Maps](../../examples/math-packages/finite-maps/v1/Maps.hf) represents
+a map by its size and a lookup function. `Read` and `Set` require
+`key < data.Size`. `Fill(data, start, limit, value)` updates the keys
+from `start` up to but excluding `limit` within the existing domain. An
+empty or reversed range changes no entries.
+
+[Roster.Shifts](../../examples/math-packages/roster/v1/Shifts.hf) imports the
+library and assigns two four-hour shifts with a one-hour break. At a start
+time of 8, the assignments cover hours 8 through 11 and 13 through 16.
+`OtherShiftsUnchanged` proves the general claim for every valid hour outside
+both shifts. It applies `ReadOutside` first to the afternoon fill and then
+to the morning fill.
+
+```console
+python tools/run.py holdfast-parser lock-package examples/math-packages roster v1 --output roster.lock
+python tools/run.py holdfast-parser check-assurance examples/math-packages roster.lock --preset safe --replay
+```
+
+The [package tests](../../tools/tests/test_holdfast_finite_maps.py) replay
+the linked proof units and reject a stale lock, a changed endpoint and a
+missing guard. The library models mathematical values. Its claims cover
+lookup results and domain size.
 
 ### Retained caller proof trial
 

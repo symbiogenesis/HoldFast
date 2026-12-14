@@ -1413,11 +1413,42 @@ class _ProofsMixin:
                 return pre_proof
             self.restore_metas(saved_pre)
 
+            # Only inline assertions have the statement context needed to
+            # report a failed join and discharge unreachable branches.
+            if self.in_inline_proof and node.get("kind") == "assert" and include_env:
+                if witness := self._inline_nat_bound(goal, environment, facts, node):
+                    return witness
+                if witness := self._inline_int_bound(goal, environment, facts):
+                    return witness
+                if witness := self._inline_order_contradiction(goal, environment, facts):
+                    return witness
+            try:
+                if witness := self._natural_arithmetic(goal, all_facts):
+                    return witness
+            except (NatAffineSearchLimitError, HoldFastError) as limit:
+                if isinstance(limit, HoldFastError) and limit.kind != "limit":
+                    raise
+                reason = limit.message if isinstance(limit, HoldFastError) else str(limit)
+                if node.get("kind") != "assert":
+                    raise self.fail("limit", f"natural arithmetic proof search exhausted its limit for {reason}", node) from limit
+                start, end = cast("list[int]", self.node(node["value"])["span"])
+                proposition = self.protocol.source[start:end].decode("utf-8")
+                pending = self.fail(
+                    "limit", f"assertion affine proof search exhausted its limit for {reason}: {proposition}; "
+                    "supply an explicit proof with 'by'", node,
+                )
+                raise HoleInspection(self).assertion_error(pending, goal, environment, facts) from limit
+
         raise self.fail(
             "type",
             "assertion could not be established; terms or dependent indices are not definitionally equal",
             node,
         )
+
+    def _natural_arithmetic(self: _Elaborator, goal: _Term, facts: tuple[_Binding, ...]) -> _Term | None:
+        if (proof := NatAffineProver(self).prove(goal, facts)) is not None:
+            self.uses_affine_bound = True
+        return proof
 
     def _same_cond_term(self: _Elaborator, a: _Term, b: _Term) -> bool:
         a = self.resolve(a)
@@ -1854,7 +1885,30 @@ class _ProofsMixin:
                             for _, eu, ev, ep in edges:
                                 if (eu == lhs or self._try_unify(eu, lhs)) and (ev == ju or self._try_unify(ev, ju)):
                                     return _apps(_constant("Trans"), goal_type, lhs, ju, rhs, ep, jp)
-        return self._normalize_explicit_match_assertion(goal, by_facts, justifications)
+        if normalized := self._normalize_explicit_match_assertion(goal, by_facts, justifications):
+            return normalized
+        if self._unsolved_metas or len(justifications) != 1:
+            return None
+        # A single named proof can supply a bound, but the certificate
+        # must actually use it. Tuple justifications have their own search.
+        try:
+            proof = NatAffineProver(self).prove(goal, by_facts)
+        except NatAffineSearchLimitError:
+            return None
+        if proof is None:
+            return None
+        seen: set[_Term] = set()
+        pending = [proof]
+        while pending:
+            self.tick()
+            term = pending.pop()
+            if term == justifications[0].term:
+                self.uses_affine_bound = True
+                return proof
+            if term not in seen:
+                seen.add(term)
+                pending.extend(term.args)
+        return None
 
     def _explicit_match_context(
         self: _Elaborator, term: _Term, scrutinee: _Term, proxy: _Term, depth: int = 0,
@@ -1929,12 +1983,11 @@ class _ProofsMixin:
         else:
             normalized = _apps(_constant("Eq"), _BOOL, current, truth)
             try:
-                witness = NatAffineProver(self).prove(normalized, {}, facts)
+                witness = self._natural_arithmetic(normalized, facts)
             except NatAffineSearchLimitError:
                 return None
             if witness is None:
                 return None
-            self.uses_affine_bound = True
             proof = witness
         for before, after, step in reversed(steps):
             proof = _apps(_constant("Trans"), _BOOL, before, after, truth, step, proof)
@@ -2606,28 +2659,8 @@ class _ProofsMixin:
             except HoldFastError as failure:
                 self.restore_metas(saved_prove_m)
                 if self.in_inline_proof and failure.kind == "type":
-                    if witness := self._inline_nat_bound(goal, environment, facts, node):
-                        return _Binding(witness, goal)
-                    if witness := self._inline_int_bound(goal, environment, facts):
-                        return _Binding(witness, goal)
-                    if witness := self._inline_order_contradiction(goal, environment, facts):
-                        return _Binding(witness, goal)
                     start, end = cast("list[int]", self.node(node["value"])["span"])
                     proposition = self.protocol.source[start:end].decode("utf-8")
-                    try:
-                        witness = NatAffineProver(self).prove(goal, environment, facts)
-                    except (NatAffineSearchLimitError, HoldFastError) as limit:
-                        if isinstance(limit, HoldFastError) and limit.kind != "limit":
-                            raise
-                        reason = limit.message if isinstance(limit, HoldFastError) else str(limit)
-                        pending = self.fail(
-                            "limit", f"assertion affine proof search exhausted its limit for {reason}: {proposition}; "
-                            "supply an explicit proof with 'by'", node,
-                        )
-                        raise HoleInspection(self).assertion_error(pending, goal, environment, facts) from limit
-                    if witness is not None:
-                        self.uses_affine_bound = True
-                        return _Binding(witness, goal)
                     pending = self.fail(
                         "type", f"assertion could not be established: {proposition}; supply an explicit proof with 'by'", node,
                     )

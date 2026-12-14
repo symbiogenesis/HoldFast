@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bounded reconstruction of Euclidean division and natural subtraction facts."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from itertools import islice
 from typing import TYPE_CHECKING
 
@@ -18,10 +18,11 @@ _MAX_NODES = 128
 _MAX_OPERATIONS = 4
 
 
-def _bounds(elab: _Elaborator, facts: tuple[_Binding, ...]) -> dict[tuple[_Term, _Term], _Term]:
-    """Index scoped proofs of a <= b, including 1 <= d for nonzero divisors."""
-    bounds: dict[tuple[_Term, _Term], _Term] = {}
-    for fact in facts[:_MAX_NODES]:
+def natural_bounds(
+    elab: _Elaborator, facts: tuple[_Binding, ...],
+) -> Iterator[tuple[_Term, _Term, bool, _Term]]:
+    """Yield lower and upper endpoints, strictness and evidence in the same orientation."""
+    for fact in facts:
         elab.tick()
         equality = elab._extract_equality(fact.type)
         if equality is None:
@@ -34,9 +35,9 @@ def _bounds(elab: _Elaborator, facts: tuple[_Binding, ...]) -> dict[tuple[_Term,
                 witness = _apps(_constant("holdfast_nat_eq_of_eqb"), *args, witness)
                 kind, lhs, rhs = _NAT, args[0], args[1]
         if kind == _NAT:
-            bounds[lhs, rhs] = _apps(_constant("holdfast_nat_leb_of_eq"), lhs, rhs, witness)
+            yield lhs, rhs, False, _apps(_constant("holdfast_nat_leb_of_eq"), lhs, rhs, witness)
             reverse = _apps(_constant("Symm"), _NAT, lhs, rhs, witness)
-            bounds[rhs, lhs] = _apps(_constant("holdfast_nat_leb_of_eq"), rhs, lhs, reverse)
+            yield rhs, lhs, False, _apps(_constant("holdfast_nat_leb_of_eq"), rhs, lhs, reverse)
             continue
         if kind != _BOOL or rhs.kind != "bool":
             continue
@@ -54,7 +55,7 @@ def _bounds(elab: _Elaborator, facts: tuple[_Binding, ...]) -> dict[tuple[_Term,
                 )
                 a, b = b, a
             if b == _ZERO:
-                bounds[_ONE, a] = _apps(_constant("holdfast_nat_positive"), a, witness)
+                yield _ONE, a, False, _apps(_constant("holdfast_nat_positive"), a, witness)
             continue
         if head not in {_constant("<="), _constant("<"), _constant(">="), _constant(">")}:
             continue
@@ -65,14 +66,20 @@ def _bounds(elab: _Elaborator, facts: tuple[_Binding, ...]) -> dict[tuple[_Term,
             lemma = "holdfast_nat_leb_of_ltb_false" if strict else "holdfast_nat_ltb_of_leb_false"
             witness = _apps(_constant(lemma), a, b, witness)
             a, b, strict = b, a, not strict
+        yield a, b, strict, witness
+
+
+def _bounds(elab: _Elaborator, facts: tuple[_Binding, ...]) -> dict[tuple[_Term, _Term], _Term]:
+    """Index scoped proofs of a <= b, including 1 <= d for nonzero divisors."""
+    bounds: dict[tuple[_Term, _Term], _Term] = {}
+    for a, b, strict, witness in natural_bounds(elab, facts[:_MAX_NODES]):
         if strict:
             # Nat.ltb a b reduces to Nat.leb (S a) b.
             bounds[_ONE, b] = witness if a == _ZERO else _apps(
                 _constant("holdfast_nat_leb_trans"), _ONE, _apps(_constant("Succ"), a), b,
                 _apps(_constant("holdfast_nat_zero_leb"), a), witness,
             )
-            witness = _apps(_constant("holdfast_nat_leb_of_ltb"), a, b, witness)
-        bounds[a, b] = witness
+        bounds[a, b] = _apps(_constant("holdfast_nat_leb_of_ltb"), a, b, witness) if strict else witness
     return bounds
 
 

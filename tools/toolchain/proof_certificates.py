@@ -3,6 +3,7 @@
 
 - VersionedEGraph tracks branch versions and reconstructs shortest paths by edge count.
 - NatDifferenceLogicProver handles Peano comparisons, guarded offsets and unreachable branches.
+- NatAffineProver combines bounds, including products by natural factors, with checked weights.
 - FixedWidthIntOrderProver proves order and contradictions for signed and unsigned words
   (u8 through i64 and usize).
 """
@@ -28,6 +29,7 @@ from toolchain.elaborate_types import (
     _Term,
     _term,
 )
+from toolchain.nat_laws import natural_bounds, natural_laws
 
 if TYPE_CHECKING:
     from toolchain.elaborate import _Elaborator
@@ -1745,6 +1747,7 @@ class NatAffineProver:
         self._cuts = 0
         self._cut_available = False
         self._env_cache: _Term | None = None
+        self._has_products = False
 
     def _reflect(self, term: _Term, depth: int = 0) -> tuple[_Term, dict[int, int]]:
         self.elab.tick()
@@ -1765,6 +1768,7 @@ class NatAffineProver:
                 return _apps(_constant("holdfast_npe_mul"), left, right), _linear_combination({}, b, 0, a.get(-1, 0))
             if all(index == -1 for index in b):
                 return _apps(_constant("holdfast_npe_mul"), left, right), _linear_combination({}, a, 0, b.get(-1, 0))
+            self._has_products = True
         if term not in self.atoms:
             if len(self.atoms) == _MAX_AFFINE_ATOMS:
                 raise NatAffineSearchLimitError("number of symbolic terms")
@@ -1772,7 +1776,16 @@ class NatAffineProver:
         index = self.atoms[term]
         return _app(_constant("holdfast_npe_var"), _term("nat", value=index)), {index: 1}
 
+    def _operand(self, term: _Term) -> _Term:
+        # In a postcondition, result is the application of the definition
+        # being checked. Sealed imports have no body in this environment.
+        head, _ = self.elab.spine(term)
+        if head.kind == "const" and head.value in self.elab.definitions:
+            return self.elab.whnf(term)
+        return term
+
     def _add_input(self, left: _Term, right: _Term, proof: _Term) -> None:
+        left, right = self._operand(left), self._operand(right)
         if left == right:
             return
         lhs, a = self._reflect(left)
@@ -1787,27 +1800,13 @@ class NatAffineProver:
         self.rows.append(_AffineRow(coefficients, {len(self.inputs): 1}))
         self.inputs.append(_AffineInput(left, right, lhs, rhs, proof))
 
-    def _comparison(self, prop: _Term) -> tuple[_Term, _Term, bool, bool] | None:
-        equality = self.elab._extract_equality(prop)
-        if equality is None or equality[0] != _BOOL or equality[2].kind != "bool":
-            return None
-        head, args = self.elab.spine(equality[1])
-        if len(args) == 2:
-            if head in {_constant("<="), _constant("<")}:
-                return args[0], args[1], head == _constant("<"), bool(equality[2].value)
-            if head in {_constant(">="), _constant(">")}:
-                return args[1], args[0], head == _constant(">"), bool(equality[2].value)
-        return None
-
-    def _add_comparison(self, left: _Term, right: _Term, strict: bool, truth: bool, proof: _Term) -> None:
-        if not truth:
-            lemma = "holdfast_nat_leb_of_ltb_false" if strict else "holdfast_nat_ltb_of_leb_false"
-            proof = _apps(_constant(lemma), left, right, proof)
-            left, right, strict = right, left, not strict
-        if strict:
-            proof = _apps(_constant("holdfast_nat_leb_succ_of_ltb"), left, right, proof)
-            left = _apps(_constant("+"), left, _term("nat", value=1))
-        self._add_input(left, right, proof)
+    def _add_bounds(self, facts: tuple[_Binding, ...]) -> None:
+        for lower, upper, strict, proof in natural_bounds(self.elab, facts):
+            if strict:
+                witness = _apps(_constant("holdfast_nat_leb_succ_of_ltb"), lower, upper, proof)
+                self._add_input(_apps(_constant("+"), lower, _term("nat", value=1)), upper, witness)
+            else:
+                self._add_input(lower, upper, proof)
 
     @staticmethod
     def _contradicts(row: _AffineRow) -> bool:
@@ -1909,12 +1908,20 @@ class NatAffineProver:
         self._cuts += 1
         return _AffineRow(new_coeffs, {new_index: 1})
 
-    def _search(self, *, use_cuts: bool = False) -> dict[int, int] | None:
+    def _search(
+        self, inputs: Sequence[_AffineRow], columns: int, *, use_cuts: bool | None,
+    ) -> dict[int, int] | None:
+        def reduce_row(row: _AffineRow) -> _AffineRow:
+            # Polynomial columns are monomials, outside the affine cut checker's input language.
+            if use_cuts is None:
+                return row
+            return self._try_div_cut(row, use_cuts=use_cuts) or row
+
         rows: list[_AffineRow] = []
-        for row in self.rows:
+        for row in inputs:
             if self._contradicts(row):
                 return row.weights
-            rows.append(self._try_div_cut(row, use_cuts=use_cuts) or row)
+            rows.append(reduce_row(row))
 
         def retain(row: _AffineRow, remaining: dict[tuple[tuple[int, int], ...], _AffineRow]) -> None:
             key = tuple(sorted((var, coeff) for var, coeff in row.coefficients.items() if var != -1))
@@ -1922,7 +1929,7 @@ class NatAffineProver:
             if previous is None or row.coefficients.get(-1, 0) > previous.coefficients.get(-1, 0):
                 remaining[key] = row
 
-        for index in range(len(self.atoms)):
+        for index in range(columns):
             positive: list[tuple[int, _AffineRow]] = []
             negative: list[tuple[int, _AffineRow]] = []
             remaining: dict[tuple[tuple[int, int], ...], _AffineRow] = {}
@@ -1952,7 +1959,7 @@ class NatAffineProver:
                     if self._contradicts(merged):
                         return weights
                     if any(var != -1 for var in coefficients):
-                        retain(self._try_div_cut(merged, use_cuts=use_cuts) or merged, remaining)
+                        retain(reduce_row(merged), remaining)
             rows = list(remaining.values())
         return None
 
@@ -1980,37 +1987,171 @@ class NatAffineProver:
             _apps(_constant("holdfast_affine_add"), left.left, left.right, right.left, right.right, left.proof, right.proof),
         )
 
-    def prove(self, goal: _Term, environment: dict[str, _Binding], facts: tuple[_Binding, ...]) -> _Term | None:
-        target = self._comparison(goal)
-        if target is None or not target[3]:
+    def _polynomial_contradiction(self, sources: Sequence[_AffineInput]) -> _Term | None:
+        """Search over monomials, then prove the resulting polynomial identity by reflection."""
+        normalizer = NatPolynomialEqualityProver(self.elab)
+        atoms: list[_Term] = []
+        indices: dict[_Term, int] = {}
+        columns: dict[tuple[int, ...], int] = {}
+        inputs: list[_AffineInput] = []
+        rows: list[_AffineRow] = []
+
+        def product(monomial: tuple[int, ...]) -> _Term:
+            term = atoms[monomial[0]]
+            for index in monomial[1:]:
+                term = _apps(_constant("*"), term, atoms[index])
+            return term
+
+        def insert(left: _Term, right: _Term, proof: _Term) -> None:
+            self.elab.tick()
+            a = normalizer._reflect(left, atoms, indices)
+            b = normalizer._reflect(right, atoms, indices)
+            if a is None or b is None:
+                raise NatAffineSearchLimitError("polynomial size")
+            coefficients: dict[int, int] = {}
+            for mono in sorted(a[1].keys() | b[1].keys()):
+                value = a[1].get(mono, 0) - b[1].get(mono, 0)
+                if value:
+                    index = columns.setdefault(mono, len(columns)) if mono else -1
+                    coefficients[index] = value
+            if not coefficients:
+                return
+            if len(columns) > _MAX_AFFINE_ATOMS or len(inputs) >= _MAX_AFFINE_INPUTS:
+                raise NatAffineSearchLimitError("polynomial inequalities")
+            if any(abs(c) > MAX_POLY_CONST for c in coefficients.values()):
+                raise NatAffineSearchLimitError("polynomial coefficient")
+            rows.append(_AffineRow(coefficients, {len(inputs): 1}))
+            inputs.append(_AffineInput(left, right, a[0], b[0], proof))
+
+        for source in sources:
+            insert(source.left, source.right, source.proof)
+
+        # Multiply a premise by the missing factors of a target monomial.
+        # For a*c <= b*d this can introduce b*c as the intermediate bound.
+        monomials = tuple(columns)
+        targets = [m for m in monomials if len(m) >= 2]
+        for source, row in tuple(zip(inputs, rows, strict=True)):
+            factors: set[tuple[int, ...]] = set()
+            for index in row.coefficients:
+                if index == -1:
+                    continue
+                for target in targets:
+                    rest = list(target)
+                    for variable in monomials[index]:
+                        if variable not in rest:
+                            break
+                        rest.remove(variable)
+                    else:
+                        if rest:
+                            factors.add(tuple(rest))
+            for factor in sorted(factors):
+                scale = product(factor)
+                insert(_apps(_constant("*"), scale, source.left), _apps(_constant("*"), scale, source.right),
+                       _apps(_constant("holdfast_affine_scale"), scale, source.left, source.right, source.proof))
+        for monomial in tuple(columns):
+            term = product(monomial)
+            insert(_term("nat", value=0), term, _app(_constant("holdfast_nat_zero_leb"), term))
+
+        weights = self._search(rows, len(columns), use_cuts=None)
+        if weights is None:
             return None
-        lhs, rhs, strict, _ = target
+        gap = sum(weight * rows[index].coefficients.get(-1, 0) for index, weight in weights.items())
+        if not 0 < gap <= MAX_POLY_CONST:
+            raise NatAffineSearchLimitError("polynomial gap")
+        combined = self._combine_balanced([
+            self._scale(weight, inputs[index]) for index, weight in sorted(weights.items())
+        ])
+        # The kernel checks right + gap == left, left <= right and 1 <= gap.
+        # Neither the monomial ordering nor the search result is trusted.
+        k = _term("nat", value=gap)
+        shifted = _apps(_constant("+"), combined.right, k)
+        equality = normalizer.prove_equal(shifted, combined.left)
+        if equality is None:
+            return None
+        bound = _apps(_constant("holdfast_nat_leb_trans"), shifted, combined.left, combined.right,
+                      _apps(_constant("holdfast_nat_leb_of_eq"), shifted, combined.left, equality), combined.proof)
+        return _apps(_constant("holdfast_nat_leb_add_contra_aux"), combined.right, k,
+                     _apps(_constant("Refl"), _BOOL, _term("bool", value=1)), bound)
+
+    def _prove_order(
+        self, lhs: _Term, rhs: _Term, strict: bool, facts: tuple[_Binding, ...],
+    ) -> _Term | None:
         operator = _constant("<" if strict else "<=")
         false_goal = _apps(_constant("Eq"), _BOOL, _apps(operator, lhs, rhs), _term("bool", value=0))
         assumed = self.elab.fresh(false_goal)
-        self._add_comparison(lhs, rhs, strict, False, assumed)
-        for fact in self.elab._expand_fact_bindings((*facts, *environment.values())):
-            if comparison := self._comparison(fact.type):
-                self._add_comparison(*comparison, fact.term)
+        self._add_bounds((_Binding(assumed, false_goal), *facts))
+        operands = [lhs, rhs, *(term for row in self.inputs for term in (row.left, row.right))]
+        self._add_bounds(natural_laws(self.elab, operands, facts))
+        source_count = len(self.inputs)
         zero = _term("nat", value=0)
         for atom in tuple(self.atoms):
             self._add_input(zero, atom, _app(_constant("holdfast_nat_zero_leb"), atom))
-        weights = self._search(use_cuts=False)
+        weights = self._search(self.rows, len(self.atoms), use_cuts=False)
         if weights is None and self._cut_available:
-            weights = self._search(use_cuts=True)
+            weights = self._search(self.rows, len(self.atoms), use_cuts=True)
         if weights is None:
-            return None
-        combined = self._combine_balanced([
-            self._scale(weight, self.inputs[index]) for index, weight in sorted(weights.items())
-        ])
-        env = self._env_cache or NatPolynomialEqualityProver._build_env(tuple(self.atoms))
-        checked = _apps(_constant("Refl"), _BOOL, _term("bool", value=1))
-        contradiction = _apps(
-            _constant("holdfast_affine_contra"), env, combined.reflected_left, combined.reflected_right,
-            checked, combined.proof,
-        )
+            if not self._has_products:
+                return None
+            contradiction = self._polynomial_contradiction(self.inputs[:source_count])
+            if contradiction is None:
+                return None
+        else:
+            combined = self._combine_balanced([
+                self._scale(weight, self.inputs[index]) for index, weight in sorted(weights.items())
+            ])
+            env = self._env_cache or NatPolynomialEqualityProver._build_env(tuple(self.atoms))
+            checked = _apps(_constant("Refl"), _BOOL, _term("bool", value=1))
+            contradiction = _apps(
+                _constant("holdfast_affine_contra"), env, combined.reflected_left, combined.reflected_right,
+                checked, combined.proof,
+            )
         refute = _constant("holdfast_affine_ltb_refute" if strict else "holdfast_affine_leb_refute")
         return _apps(refute, lhs, rhs, _term("lam", false_goal, contradiction, value=assumed.value))
+
+    def prove(self, goal: _Term, facts: tuple[_Binding, ...]) -> _Term | None:
+        """Use only the supplied, already expanded premises for this goal."""
+        equality = self.elab._extract_equality(goal)
+        if equality is None:
+            return None
+        kind, lhs, rhs = equality
+        strict = unequal = False
+        if kind == _BOOL and rhs == _term("bool", value=1):
+            head, args = self.elab.spine(lhs)
+            if len(args) != 2 or head not in {
+                _constant("<"), _constant("<="), _constant(">"), _constant(">="), _constant("ne_nat"),
+            }:
+                return None
+            lhs, rhs = args
+            if head in {_constant(">"), _constant(">=")}:
+                lhs, rhs = rhs, lhs
+            unequal = head == _constant("ne_nat")
+            strict = unequal or head in {_constant("<"), _constant(">")}
+        elif kind != _NAT:
+            return None
+        lhs, rhs = self._operand(lhs), self._operand(rhs)
+        scoped = tuple({fact.type: fact for fact in facts}.values())
+        forward = self._prove_order(lhs, rhs, strict, scoped)
+        if kind == _BOOL:
+            if not unequal:
+                return forward
+            if forward is not None:
+                return _apps(_constant("holdfast_nat_ne_of_ltb"), lhs, rhs, forward)
+        elif forward is None:
+            return None
+        # Use fresh rows for the reverse implication. A negated goal must
+        # never become a premise of the other half of antisymmetry.
+        reverse = NatAffineProver(self.elab)
+        reverse._pairs = self._pairs
+        reverse._cuts = self._cuts
+        backward = reverse._prove_order(rhs, lhs, strict, scoped)
+        if backward is None:
+            return None
+        if forward is not None:
+            return _apps(_constant("holdfast_nat_leb_antisym"), lhs, rhs, forward, backward)
+        return _apps(_constant("Trans"), _BOOL, _apps(_constant("ne_nat"), lhs, rhs),
+                     _apps(_constant("ne_nat"), rhs, lhs), _term("bool", value=1),
+                     _apps(_constant("holdfast_ne_nat_comm"), lhs, rhs),
+                     _apps(_constant("holdfast_nat_ne_of_ltb"), rhs, lhs, backward))
 
 
 @dataclass(frozen=True)

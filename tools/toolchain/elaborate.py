@@ -118,7 +118,7 @@ FRONTEND_SOURCES = (
     "elaborate_lints.py", "elaborate_resource_lints.py", "graded_domains.py", "graded_ir.py", "graded_lowerer.py",
     "graded_replay.py", "graded_source.py", "graded_inference.py", "graded_combinators.py",
     "graded_demand_graph.py", "graded_synthesis.py", "rocq_cache.py", "slotted_egraph.py", "source_file.py",
-    "package_navigation.py", "proof_certificates.py",
+    "package_navigation.py", "proof_certificates.py", "nat_laws.py",
 )
 
 __all__ = [

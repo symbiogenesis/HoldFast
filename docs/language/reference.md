@@ -553,7 +553,10 @@ See [concise syntax refinements](surface-grammar.md#concise-syntax-refinements)
 for the exact elaboration and restrictions on these shorter forms.
 
 Checking tries conversion, resource rules, linear arithmetic, domain lemmas,
-then explicit proof. Bounded-range quantifiers of the form
+then explicit proof. For `Nat`, [arithmetic proofs](../tooling/elaboration-prototype.md#natural-arithmetic)
+can also combine bounds on factors, reconstruct a dividend from its
+quotient and remainder, and cancel a guarded subtraction.
+Bounded-range quantifiers of the form
 `forall (usize i) when lo <= i < hi => P(i)` target the domain-lemma tier.
 Timeouts and unsupported formulas leave open goals.
 [Refinement rules](core-design.md#refinement-effects-and-staging) ·
