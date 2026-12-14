@@ -23,10 +23,36 @@ INDEPENDENT_CASES = True
 FILES = {".gitignore": "/.worktrees/\n", "README.md": "fixture\n"}
 
 
+def _windows_git_launcher() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-git-install-") as tmp:
+        install = Path(tmp).resolve()
+        launcher = install / "cmd" / "git.exe"
+        launcher.parent.mkdir()
+        launcher.touch()
+        native = install / "clangarm64"
+        binary = native / "bin" / "git.exe"
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+        reported = native / "libexec" / "git-core"
+        try:
+            with patch.object(subprocess, "check_output", return_value=str(reported).encode()) as query:
+                ensure(proofenv._windows_git(launcher) == str(binary), "native Git was missed")
+                ensure(proofenv._windows_git(launcher) == str(binary) and query.call_count == 1, "repeated Git probe")
+                ensure(proofenv._windows_git(binary) == "git", "unexpected launcher substitution")
+            proofenv._windows_git.cache_clear()
+            with patch.object(subprocess, "check_output", return_value=str(install / "other" / "libexec").encode()):
+                ensure(proofenv._windows_git(launcher) == "git", "unrecognized Git layout was accepted")
+            proofenv._windows_git.cache_clear()
+            with patch.object(subprocess, "check_output", side_effect=OSError):
+                ensure(proofenv._windows_git(launcher) == "git", "Git probe failure broke fallback")
+        finally:
+            proofenv._windows_git.cache_clear()
+
+
 def _git(root: Path, *args: str) -> str:
     done = subprocess.run(
         [
-            "git",
+            proofenv.git_executable(),
             "-C",
             str(root),
             "-c",
@@ -585,6 +611,7 @@ def _create_many_and_refusals() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("windows-git-launcher", _windows_git_launcher),
         Case("create-and-nested", _create_and_nested),
         Case("freshness", _freshness),
         Case("create-many-and-refusals", _create_many_and_refusals),
