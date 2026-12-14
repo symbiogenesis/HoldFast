@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Maps;
+
+/// A finite map on keys from zero up to but excluding Size.
+public record Map<T>(Nat Size, Fn(Nat) -> T Entry);
+
+/// Give every key the same initial value.
+public definition Map<T> Repeat<T>(Nat size, T value) => Map<T>(size, key => value);
+
+/// Look up a key in the finite domain.
+public definition T Read<T>(Map<T> data, Nat key)
+    requires key < data.Size
+=> let entry = data.Entry in entry(key);
+
+/// Fill the keys in [start, limit) that belong to the map.
+public definition Map<T> Fill<T>(Map<T> data, Nat start, Nat limit, T value) => Map<T>(data.Size, key => if (start <= key && key < limit) value
+else let entry = data.Entry in entry(key));
+
+/// Replace the value at one in-bounds key.
+public definition Map<T> Set<T>(Map<T> data, Nat key, T value)
+    requires key < data.Size
+=> Map<T>(data.Size, index => if (index == key) value
+else let entry = data.Entry in entry(index));
+
+/// A fill preserves the domain, even when its limit exceeds the map size.
+public lemma SizePreserved<T>(Map<T> data, Nat start, Nat limit, T value)
+    ensures Fill(data, start, limit, value).Size == data.Size
+proof
+{
+    assert Fill(data, start, limit, value).Size == data.Size;
+}
+
+private lemma SelectInside<T>(bool active, T fresh, T prior)
+    requires active
+    ensures (if (active) fresh
+else prior) == fresh
+proof
+{
+    assert (if (active) fresh
+    else prior) == fresh;
+}
+
+private lemma SelectOutside<T>(bool active, T fresh, T prior)
+    requires !active
+    ensures (if (active) fresh
+else prior) == prior
+proof
+{
+    assert (if (active) fresh
+    else prior) == prior;
+}
+
+/// Reading an updated key returns the new value.
+public lemma ReadInside<T>(Map<T> data, Nat start, Nat limit, T value, Nat key)
+    requires key < data.Size
+    requires start <= key && key < limit
+    ensures Read(Fill(data, start, limit, value), key) == value
+proof
+{
+    assert Read(Fill(data, start, limit, value), key) == value by SelectInside(start <= key && key < limit, value, Read(data, key));
+}
+
+/// Reading any other key returns the original value.
+public lemma ReadOutside<T>(Map<T> data, Nat start, Nat limit, T value, Nat key)
+    requires key < data.Size
+    requires !(start <= key && key < limit)
+    ensures Read(Fill(data, start, limit, value), key) == Read(data, key)
+proof
+{
+    assert Read(Fill(data, start, limit, value), key) == Read(data, key) by SelectOutside(start <= key && key < limit, value, Read(data, key));
+}
+
+/// Reading a key immediately after setting it returns the supplied value.
+public lemma ReadSet<T>(Map<T> data, Nat key, T value)
+    requires key < data.Size
+    ensures Read(Set(data, key, value), key) == value
+proof
+{
+    assert Read(Set(data, key, value), key) == value by SelectInside(key == key, value, Read(data, key));
+}
+
+/// Setting one key leaves every other key unchanged.
+public lemma ReadOther<T>(Map<T> data, Nat key, T value, Nat other)
+    requires key < data.Size
+    requires other < data.Size
+    requires other != key
+    ensures Read(Set(data, key, value), other) == Read(data, other)
+proof
+{
+    assert Read(Set(data, key, value), other) == Read(data, other) by SelectOutside(other == key, value, Read(data, other));
+}
