@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+module Induction;
+
+public definition Nat SumTo(Nat n) decreases n =>
+    match (n) {
+        0 => 0,
+        Succ(k) => SumTo(k) + Succ(k),
+    };
+
+public theorem Triangle(Nat n)
+    decreases n
+    ensures 2 * SumTo(n) == n * (n + 1)
+proof
+{
+    match (n)
+    {
+        0 => assert 2 * SumTo(0) == 0;
+        Succ(k) => {
+            assert 2 * SumTo(k) == k * (k + 1) by Triangle(k);
+            assert 2 * SumTo(Succ(k)) == Succ(k) * (Succ(k) + 1) by {
+                assert 2 * SumTo(Succ(k)) == 2 * (SumTo(k) + Succ(k));
+                assert 2 * (SumTo(k) + Succ(k)) == 2 * SumTo(k) + 2 * Succ(k);
+                assert 2 * SumTo(k) + 2 * Succ(k) == k * (k + 1) + 2 * Succ(k);
+                assert k * (k + 1) + 2 * Succ(k) == Succ(k) * (Succ(k) + 1);
+            }
+        }
+    }
+}
+
+// The smaller triangle can have either side first. Neither argument
+// decreases on every call, but their sum drops by exactly one.
+public theorem SplitTriangle(Nat left, Nat right)
+    decreases left + right
+    ensures SumTo(left + right) == SumTo(left) + SumTo(right) + left * right
+proof
+{
+    match (left)
+    {
+        0 => {
+            assert SumTo(0) == 0;
+            assert SumTo(0 + right) == SumTo(right);
+            assert SumTo(0 + right) == SumTo(0) + SumTo(right) + 0 * right;
+        }
+        Succ(k) => {
+            assert SumTo(right + k) == SumTo(right) + SumTo(k) + right * k by SplitTriangle(right, k);
+            assert k + right == right + k;
+            assert SumTo(k + right) == SumTo(right + k);
+            assert SumTo(Succ(k)) == SumTo(k) + Succ(k);
+            assert SumTo(Succ(k) + right) == SumTo(Succ(k)) + SumTo(right) + Succ(k) * right by {
+                assert SumTo(Succ(k) + right) == SumTo(k + right) + Succ(k + right);
+                assert SumTo(k + right) + Succ(k + right) == SumTo(right + k) + Succ(k + right);
+                assert SumTo(right + k) + Succ(k + right) == SumTo(right) + SumTo(k) + right * k + Succ(k + right);
+                assert SumTo(right) + SumTo(k) + right * k + Succ(k + right) ==
+                    (SumTo(k) + Succ(k)) + SumTo(right) + Succ(k) * right;
+                assert (SumTo(k) + Succ(k)) + SumTo(right) + Succ(k) * right ==
+                    SumTo(Succ(k)) + SumTo(right) + Succ(k) * right;
+            }
+        }
+    }
+}

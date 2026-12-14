@@ -1581,6 +1581,26 @@ class _PatternsMixin:
             self._consume_call_updates(environment, value_node)
         if synthetic and expected_scrutinee_type == _BOOL:
             lint_branch(self, value_node, scrutinee.term, environment)
+        if (self.current_induction is not None and not expression_arms and expected is not None
+                and scrutinee.term.kind == "var" and self._is_prop_type(expected)):
+            # Revert dependent premises into the match motive. Every branch
+            # then gets evidence specialized to its constructor, including
+            # the upper bound needed for recursive proof calls.
+            subject_id = cast("int", scrutinee.term.value)
+            dependent: list[_Binding] = []
+            independent: list[_Binding] = []
+            for fact in facts:
+                (dependent if subject_id in self.free(fact.type) else independent).append(fact)
+            if dependent:
+                generalized = expected
+                for fact in reversed(dependent):
+                    generalized = self.pi(fact.type, generalized)
+                result = self.match(
+                    node, environment, generalized, expression_arms=False,
+                    facts=tuple(independent), visited_arms=visited_arms,
+                    synthetic=synthetic, scrutinee=scrutinee,
+                )
+                return _Binding(_apps(result.term, *(fact.term for fact in dependent)), expected)
         root_var = self.fresh(scrutinee.type)
         root_var_id = cast("int", root_var.value)
         motive_node = node["motive"]

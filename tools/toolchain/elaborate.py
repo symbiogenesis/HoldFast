@@ -21,7 +21,7 @@ from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, ValueType
 from toolchain.borrow_origins import ResultOutcome, ReturnOrigins
 from toolchain.elaborate_borrows import _BorrowMixin
 from toolchain.elaborate_contract_lints import _ContractLintsMixin
-from toolchain.elaborate_declarations import _DeclarationsMixin, _ParsedEffects
+from toolchain.elaborate_declarations import _DeclarationsMixin, _NatInduction, _ParsedEffects
 from toolchain.elaborate_graded import _GradedMixin
 from toolchain.elaborate_holes import AssertionInspection, HoleInspection
 from toolchain.elaborate_intrinsics import _IntrinsicsMixin
@@ -319,6 +319,8 @@ class _Elaborator(
         )
         self.fix_names: dict[int, str] = {}
         self.current_rec_var: _Term | None = None
+        self.current_induction: _NatInduction | None = None
+        self.induction_facts: tuple[_Binding, ...] = ()
         self.current_rec_effects: _ParsedEffects | None = None
         self.current_rec_name: str | None = None
         self.current_rec_generics: list[_Term] = []
@@ -2737,6 +2739,24 @@ class _Elaborator(
                     raise self.fail("type", "polymorphic recursion with varying generic arguments is not supported")
             if len(val_args) != len(self.current_rec_params) or not self.current_rec_params:
                 raise self.fail("type", f"recursive call to '{self.current_rec_name}' must supply all parameters")
+        if is_rec_call and self.current_induction is not None:
+            premise = self.whnf(value_type)
+            if premise.kind != "pi":
+                raise self.fail("type", "missing induction premise", call_site)
+            try:
+                decrease = self._prove_proposition(
+                    premise.args[0], environment, self.induction_facts, call_site or arguments[0],
+                )
+            except HoldFastError as error:
+                if error.kind != "type":
+                    raise
+                raise self.fail(
+                    "type", f"cannot prove that the measure strictly decreases in call to '{self.current_rec_name}'", call_site,
+                ) from error
+            term = _app(term, decrease)
+            specialized_term = _app(specialized_term, decrease)
+            value_type = premise.args[1]
+        elif is_rec_call:
             decreasing_indices = {
                 i
                 for i, pv in enumerate(self.current_rec_params)
