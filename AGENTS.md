@@ -127,7 +127,7 @@ integration, validation, and cleanup. On Linux and in WSL, use `python3`.
 
 ## Tool execution and validation
 
-Use the Python minor version set by `project.requires-python` in [tools/pyproject.toml](tools/pyproject.toml) for bootstrap, Windows, WSL, CI, standalone scripts and developer commands.
+Use the exact Python release pinned by `project.requires-python` in [tools/pyproject.toml](tools/pyproject.toml) for bootstrap, Windows, WSL, CI, standalone scripts and developer commands.
 Upgrade all consumers together and keep one version without compatibility paths.
 
 Run `python tools/run.py <command>` on Windows, which dispatches guest-only commands to WSL. On Linux and in WSL use `python3 tools/run.py <command>`.

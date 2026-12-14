@@ -1560,10 +1560,11 @@ def _run_wsl_probe(command: list[str], cwd: Path) -> tuple[int, bytes, bytes]:
 
 def _probe_wsl_checked_cache(inputs_digest: str, wanted: dict[str, str], cwd: Path) -> tuple[int, bytes, bytes]:
     """Check the guest ext4 runtime cache without touching /mnt/c or importing toolchain."""
-    fast_script = """import hashlib, json, os, pathlib, sys
-minor, digest, raw_inputs = sys.argv[1:]
-if '.'.join(map(str, sys.version_info[:2])) != minor:
-    sys.stderr.write(f'the tools require Python {minor} from tools/pyproject.toml; found {sys.version.split()[0]}\\n')
+    fast_script = """import hashlib, json, os, pathlib, platform, sys
+version, digest, raw_inputs = sys.argv[1:]
+found = platform.python_version()
+if found != version:
+    sys.stderr.write(f'the tools require Python {version} from tools/pyproject.toml; found {found}\\n')
     raise SystemExit(2)
 wanted = json.loads(raw_inputs)
 root = pathlib.Path(os.environ.get('VOS_BUILD_ROOT') or '/root/build') / 'holdfast-parser-checked-runtime' / 'builds' / digest
@@ -1586,7 +1587,7 @@ if not isinstance(outputs, dict) or not exe.is_file() or hashlib.sha256(exe.read
 print(f"{exe} {outputs['holdfast-parser']}")"""
     return _run_wsl_probe(
         ["wsl", "-u", "root", "--cd", "/root", "-e", "python3", "-c", fast_script,
-         pyversion.supported_minor(cwd), inputs_digest, json.dumps(wanted, sort_keys=True)],
+         pyversion.supported_version(cwd), inputs_digest, json.dumps(wanted, sort_keys=True)],
         cwd,
     )
 

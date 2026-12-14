@@ -31,7 +31,7 @@ vim.lsp.config['holdfast'] = {
 vim.lsp.enable('holdfast')
 ```
 
-Before connecting, use the manifest's Python minor version and run
+Before connecting, use the Python release pinned in the [tool manifest](../../tools/pyproject.toml) and run
 `python tools/run.py holdfast check examples/pure.hf` from the repository root.
 This prepares the locked Python environment and exercises the checked parser
 that the editor needs. [Native tooling setup](../../tools/README.md#native-tooling) ·

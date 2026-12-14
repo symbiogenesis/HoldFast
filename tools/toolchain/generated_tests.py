@@ -1595,7 +1595,7 @@ def evaluate_seeded_fault(
 
 
 def verify_installed_closure() -> dict[str, object]:
-    """Verify the isolated environment's Python minor version, package versions, and license/native hashes."""
+    """Verify the isolated environment's Python version, package versions, and license/native hashes."""
     pyversion.require_supported(Path(__file__).resolve().parents[2])
     packages: dict[str, dict[str, object]] = {}
     native_sha256: str | None = None
