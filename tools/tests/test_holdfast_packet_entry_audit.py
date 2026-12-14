@@ -9,17 +9,19 @@ from contextlib import redirect_stdout
 from hashlib import sha256
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_packet_protected import BOUND_CHECK, GUARD, REFUSAL, SYMBOLS, _trace
-from toolchain import compiler_diff as cd
 from toolchain import (
+    commit_trace,
     first_slice,
     packet_entry_audit,
     packet_protected,
     rocq_cache,
     solver_ledger,
 )
+from toolchain import compiler_diff as cd
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -257,6 +259,25 @@ def _cold_branch_scalar_profile_case() -> None:
         ensure("0x022180d7" in msg, f"missing 0x022180d7 encoding in error: {msg}")
 
 
+def _cold_branch_trace_collision() -> None:
+    trace = _trace("short")
+    fingerprint = sha256("\n".join(trace).encode()).hexdigest()[:16]
+    ensure(commit_trace.digest(trace) == fingerprint, "FreeHold trace fingerprint changed")
+    process = {"returncode": 0}
+    changed = [*trace[:-1], "T 0 1"]
+    with (
+        patch.object(first_slice, "_resolve_ccomp", return_value=None),
+        patch.object(packet_entry_audit, "_resolve_sail", return_value=(Path(__file__), Path(__file__))),
+        patch.object(packet_entry_audit, "ADVERSARIAL_CASES", packet_entry_audit.ADVERSARIAL_CASES[:1]),
+        patch.object(packet_entry_audit, "_run_sail_case", side_effect=[(trace, process), (changed, process)]),
+        patch.object(packet_protected, "observe", return_value={}),
+        patch.object(commit_trace, "digest", return_value=fingerprint),
+        raises(ValueError, msg="a matching fingerprint hid a changed cold-branch trace") as failure,
+    ):
+        packet_entry_audit.audit_packet_entry(ROOT, replay_rocq=False)
+    ensure("altered the passing Sail execution trace" in str(failure.exception), f"wrong refusal: {failure.exception}")
+
+
 def _end_to_end_audit_with_rocq_and_sail_case() -> None:
     report = packet_entry_audit.audit_packet_entry(ROOT, replay_rocq=True)
     ensure(report["rocq_verified"] is True, "expected rocq_verified=True")
@@ -350,6 +371,8 @@ def cases() -> list[Case]:
              _raw_entry_export_refusal_case, lane="any"),
         Case("Q25aq cold-branch 0x022180D7 scalar-profile detection with exact PC",
              _cold_branch_scalar_profile_case, lane="any"),
+        Case("Q25aq matching trace fingerprints cannot hide different records",
+             _cold_branch_trace_collision, lane="any"),
         Case("Q25ap/Q25aq end-to-end audit with Rocq replay and Sail execution",
              _end_to_end_audit_with_rocq_and_sail_case, lane="toolchain"),
         Case("Q25ap/Q25aq CompCert-backed protected-entry audit with localized exports",
