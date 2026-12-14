@@ -174,6 +174,10 @@ carry no completed hours.
 | Q25hq | I | 26 | 15–37 | n/a | n/a |
 | Q25ey | I | 16 | 10–22 | n/a | n/a |
 | Q25bn | X | 40 | 22–58 | n/a | n/a |
+| Q25hl | I | 160 | 96–224 | n/a | n/a |
+| Q25ij | I | 40 | 24–56 | n/a | n/a |
+| Q25il | I | 72 | 40–104 | n/a | n/a |
+| Q25im | I | 64 | 40–88 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -8918,3 +8922,95 @@ Controls cover a nondecreasing recursive call, an out-of-range index,
 a corrupted congruence proof, a wrong witness type and an attempt to
 return a witness from executable code.
 [Proof rules](../tooling/elaboration-prototype.md#induction) · [Remaining inventory work](../../PLAN.md#q25db)
+
+<a id="q25hj-package-common-values-arithmetic-bytes-and-text-helpers"></a>
+
+## Q25hj · Package common values, arithmetic, bytes and text helpers
+
+Partial evidence on 2026-12-14. Rocq checked 14 public
+[range and order laws](../../examples/math-packages/common/v1/Common.hf)
+and four [importing proofs](../../examples/math-packages/slices/v1/Slices.hf)
+without added assumptions. The [controls](../../tools/tests/test_holdfast_common_laws.py)
+reject a stale lock, an inclusive upper bound, a broken maximum, an invalid
+slice offset and an overlap at touching endpoints. The
+[remaining helpers](../../PLAN.md#q25hj) still need their importing and
+executable checks.
+
+<a id="q25hl-publish-reusable-algorithms-and-proofs-for-bounded-sequences"></a>
+
+## Q25hl · Publish reusable algorithms and proofs for bounded sequences
+
+The [settings cases](../../examples/math-packages/settings/v1/lookup.toml)
+froze the sort, cut and first-value observations in `94370d7d`. The
+[locked caller](../../examples/math-packages/settings/v1/Lookup.hf)
+uses the opaque [byte search](../../examples/math-packages/sequences/v1/Search.hf)
+partition for a first hit, a gap and a miss at the end. Removing the
+strict prefix loses the first-hit proof. Linked and standalone kernel
+replay checked the caller without added assumptions. Swapping the order
+of the private sort comparisons required a new lock and no caller edits.
+
+The [paired sort model](../../tools/rocq/paired_sort.v) proves order,
+permutation of whole rows, stability and agreement of both networks for
+the three-row case. The [native controls](../../tools/tests/test_holdfast_paired_sort.py)
+reject sorting keys without payloads. The [settings replay](../../tools/tests/test_holdfast_settings_lookup.py)
+checks both networks, 17 frozen queries and 66,048 length and query pairs
+per network at C11 `-O0` and `-O2`. A last-equal implementation and a
+tie-swapping sort each fail. The [bounds](../language/first-release.md#settings-lookup)
+cover comparisons, early stops and fixed C locals. Sorting admits up to
+three byte pairs. Sortedness remains an input to the source search proof.
+Represented release and machine correspondence remain with
+[ownership](../../PLAN.md#q25ay) and [lowering](../../PLAN.md#q25az).
+
+<a id="q25ij-explain-successful-verification-and-surviving-checks"></a>
+
+## Q25ij · Explain successful verification and surviving checks
+
+The [batch reader and hover](../tooling/tooling-protocols.md#verification-at-a-source-site)
+share a source-bound record. At index 64, mask 63 produces zero and passes
+the guard. Mask 127 produces 64 and takes the zero fallback. Rocq and
+`rocqchk` replay the first mask's range certificate without added axioms.
+The [controls](../../tools/tests/test_holdfast_verification_site.py) observe
+the C11 branches at both optimization levels and exercise skipped and
+timed-out replay, changed capacity, stale certificates and missing maps.
+A result arriving after a processed edit loses its old claims.
+[Neovim and Eglot](../../tools/toolchain/lsp_verification_clients.py)
+exercise unsaved changes. The guarantee stops at the mapped C guard.
+[Exact-image optimization evidence](../../PLAN.md#q25dg) remains separate.
+
+<a id="q25il-bind-services-statically-for-deterministic-tests"></a>
+
+## Q25il · Bind services statically for deterministic tests
+
+The [frozen recovery script](../../tools/tests/fixtures/append_trial.py)
+runs one [caller](../../tools/tests/fixtures/append_caller.hf) with memory,
+SQLite and a dropped reply after SQLite commit.
+[Static composition](../../tools/toolchain/static_services.py) checks
+closed effects and the locked inputs. Rocq replays the commands and
+request handles. [Host observations](../../tools/tests/test_holdfast_hosted_recovery_bindings.py)
+check exactly one append, recovery, retry, key conflict and fresh-process
+SQLite recovery. Missing, ambiguous, mixed, stale or weaker providers
+and a helper hiding live I/O in the memory test refuse.
+
+The [trusted adapters](../../tools/tests/fixtures/append_bindings.py)
+execute the schedule. The memory test establishes caller behavior only.
+The [hosted application trial](../../PLAN.md#q25ei) still requires its
+own foreign binding, persistence and recovery evidence.
+
+<a id="q25im-explain-and-rerun-affected-package-checks-proofs-and-tests"></a>
+
+## Q25im · Explain and rerun affected package checks, proofs and tests
+
+The [selection trial](../../tools/tests/test_holdfast_package_selection.py)
+compares a complete passing baseline with 11 independent edits to the
+copy-service manifest and locked scale example. It selected 16 of 44 case
+slots, with no surplus against the frozen expectations. All four seeded
+failures agreed with the fresh runs. A harness-only edit selected just
+`copy-service-observations`. Controls cover removed reads, stale locks,
+changed providers, incomplete graphs and edits during execution.
+
+One WSL development run took 15.79 seconds for affected runs and
+27.49 seconds for fresh runs in aggregate. Separate previews took
+4.62 seconds. Set `HOLDFAST_SELECTION_TIMINGS=1` when running the trial
+to collect timings. [Selection](../tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests)
+rechecks changed components and requires a trusted local baseline.
+Skipped cases earn no verdict and partial runs cannot advance the baseline.
