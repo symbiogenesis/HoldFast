@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import cast, override
 
 from toolchain import compiler_trace, trace_html, trace_viewer
-from toolchain.hashing import file_sha256
-from toolchain.jsonutil import unique_object
+from toolchain.hashing import DigestLimitError, digest_stream, file_sha256, sha256_bytes
+from toolchain.jsonutil import json_digest, unique_object
 
 MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024
 MAX_OUTPUT_BYTES = 2_097_152
@@ -67,15 +67,12 @@ EXPECTED: Object = {
 def browser_identity(executable: Path, expected: str) -> str:
     if not isinstance(expected, str) or _SHA256.fullmatch(expected) is None:
         raise ValueError("browser SHA-256 must be explicitly selected")
-    digest = hashlib.sha256()
-    size = 0
     with executable.open("rb") as stream:
-        while chunk := stream.read(1024 * 1024):
-            size += len(chunk)
-            if size > MAX_EXECUTABLE_BYTES:
-                raise ValueError("browser executable exceeds byte limit")
-            digest.update(chunk)
-    if digest.hexdigest() != expected:
+        try:
+            digest, _ = digest_stream(stream, limit=MAX_EXECUTABLE_BYTES)
+        except DigestLimitError as error:
+            raise ValueError("browser executable exceeds byte limit") from error
+    if digest != expected:
         raise ValueError("browser executable differs from selected SHA-256")
     return expected
 
@@ -134,8 +131,7 @@ def harness_identity() -> str:
                Path(compiler_trace.__file__), Path(__file__).with_name("jsonutil.py"),
                Path(__file__).with_name("hashing.py"), Path(__file__).with_name("atomic.py"),
                Path(__file__).parent / "cli" / "holdfast.py")
-    return hashlib.sha256(json.dumps({path.name: file_sha256(path)
-                                     for path in modules}, sort_keys=True).encode()).hexdigest()
+    return sha256_bytes(json.dumps({path.name: file_sha256(path) for path in modules}, sort_keys=True).encode())
 
 
 def check_current(executable: Path, expected: str, report: Object) -> None:
@@ -181,10 +177,9 @@ def qualify(executable: Path, expected: str) -> Object:
     report: Object = {
         "schema": 1, "scope": "pure-trace-offline-browser-rendering", "accepted": True,
         "browser_sha256": expected, "harness_sha256": harness, "viewer_sha256": viewer,
-        "fixture_sha256": hashlib.sha256(artifact.encode()).hexdigest(),
+        "fixture_sha256": sha256_bytes(artifact.encode()),
         "observations": observations,
         "browser_stderr": completed.stderr.decode("utf-8", errors="replace"),
     }
-    report["binding_sha256"] = hashlib.sha256(json.dumps(
-        report, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+    report["binding_sha256"] = json_digest(report)
     return report
