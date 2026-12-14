@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, cast
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_flow_lints import observe
 from toolchain.elaborate_holes import HoleInspection
+from toolchain.elaborate_quantifiers import universal_instances
 from toolchain.elaborate_ranges import prove_range
 from toolchain.elaborate_types import (
     _BOOL,
@@ -1095,6 +1096,14 @@ class _ProofsMixin:
                 inst = self._try_instantiate_existential(goal_whnf, fact.term, fact.type, environment)
                 if inst is not None:
                     return inst
+
+        if allow_refl and goal.kind == "app" and any(f.type.kind == "pi" for f in all_facts):
+            instances: list[_Binding] = []
+            for instance in universal_instances(self, goal, all_facts, node):
+                if instance.type == goal:
+                    return instance.term
+                instances.append(instance)
+            all_facts += self._expand_fact_bindings(tuple(instances))
 
         goal_eq = self._extract_equality(goal)
         if goal_eq is not None:
