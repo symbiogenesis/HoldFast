@@ -26,8 +26,8 @@ from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
 if TYPE_CHECKING:
     from types import ModuleType
 
-_FORMAT = "holdfast-test-verdict-cache-v1"
-_SCHEMA = 1
+_SCHEMA = 2
+_FORMAT = f"holdfast-test-verdict-cache-v{_SCHEMA}"
 _MAX_ENTRIES_PER_MODULE = 4
 _MAX_CACHE_FILE_BYTES = 512 * 1024
 _BASE_SHARED_FILES: tuple[str, ...] = (
@@ -1353,7 +1353,13 @@ def _hash_paths_with_missing(paths: Sequence[Path]) -> dict[Path, str]:
     return out
 
 
-def _read_cache_entries(path: Path, context_key: str) -> list[dict[str, object]]:
+def _entry_digest(context_key: str, module: str, entry: dict[str, object]) -> str:
+    """Bind a module's dependencies and pass counts. Timing only guides scheduling."""
+    verdict = {k: v for k, v in entry.items() if k not in {"entry_digest", "worker_seconds"}}
+    return json_digest({"context_key": context_key, "module": module, "verdict": verdict})
+
+
+def _read_cache_entries(path: Path, context_key: str, module: str) -> list[dict[str, object]]:
     if not path.is_file():
         return []
     try:
@@ -1371,11 +1377,24 @@ def _read_cache_entries(path: Path, context_key: str) -> list[dict[str, object]]
     entries = payload.get("entries")
     if not isinstance(entries, list):
         return []
-    return [
-        cast("dict[str, object]", item)
-        for item in entries
-        if isinstance(item, dict) and isinstance(item.get("entry_digest"), str)
-    ]
+    verified: list[dict[str, object]] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            continue
+        entry = cast("dict[str, object]", item)
+        digest = entry.get("entry_digest")
+        seconds = entry.get("worker_seconds")
+        if (not isinstance(digest, str) or len(digest) != 64
+                or not isinstance(seconds, int | float) or isinstance(seconds, bool)
+                or not 0 <= seconds <= sys.float_info.max):
+            continue
+        try:
+            expected = _entry_digest(context_key, module, entry)
+        except ValueError:
+            continue
+        if digest == expected:
+            verified.append(entry)
+    return verified
 
 
 def _str_dict(raw: object) -> dict[str, str] | None:
@@ -1411,7 +1430,7 @@ def lookup_many(
     needed_rustc: str | None = None
 
     for name in names:
-        entries = _read_cache_entries(bucket / f"{name}.json", ctx.context_key)
+        entries = _read_cache_entries(bucket / f"{name}.json", ctx.context_key, name)
         if not entries:
             continue
         candidates_by_mod[name] = entries
@@ -1498,15 +1517,10 @@ def lookup_many(
             cases = entry.get("cases")
             skipped_slow = entry.get("skipped_slow")
             skipped_lane = entry.get("skipped_lane")
-            worker_seconds = entry.get("worker_seconds")
-            entry_digest = entry.get("entry_digest")
             if (
                 type(cases) is not int
                 or type(skipped_slow) is not int
                 or type(skipped_lane) is not int
-                or not isinstance(worker_seconds, int | float)
-                or isinstance(worker_seconds, bool)
-                or not isinstance(entry_digest, str)
             ):
                 continue
             hits[name] = CachedVerdict(
@@ -1514,8 +1528,8 @@ def lookup_many(
                 cases=cases,
                 skipped_slow=skipped_slow,
                 skipped_lane=skipped_lane,
-                worker_seconds=float(worker_seconds),
-                entry_digest=entry_digest,
+                worker_seconds=float(cast("float", entry["worker_seconds"])),
+                entry_digest=cast("str", entry["entry_digest"]),
             )
             break
     return hits
@@ -1617,7 +1631,7 @@ def store_many(
         ext_map = {ext: digests[Path(ext)] for ext in sorted(prov.external_files)}
         tool_map = {exe: digests[Path(exe)] for exe in sorted(prov.tool_executables)}
         rustc_exe = next((exe for exe in sorted(prov.tool_executables) if _tool_basename(Path(exe)) == "rustc"), None)
-        fingerprint_payload: dict[str, object] = {
+        entry: dict[str, object] = {
             "python_files": py_map,
             "repo_files": rf_map,
             "repo_dirs": dir_map,
@@ -1627,21 +1641,18 @@ def store_many(
             "rustc_exe": rustc_exe,
             "rustc_fp": rustc_fps.get(rustc_exe) if rustc_exe is not None else None,
             "git_index_digest": ctx.git_index_digest if prov.uses_git_index else None,
-        }
-        if prov.uses_repo_git_head:
-            fingerprint_payload["git_head"] = ctx.git_head
-        entry_digest = json_digest(fingerprint_payload)
-        entry: dict[str, object] = {
-            **fingerprint_payload,
             "cases": cases,
             "skipped_slow": skipped_slow,
             "skipped_lane": skipped_lane,
             "worker_seconds": round(worker_seconds, 3),
-            "entry_digest": entry_digest,
         }
+        if prov.uses_repo_git_head:
+            entry["git_head"] = ctx.git_head
+        entry_digest = _entry_digest(ctx.context_key, name, entry)
+        entry["entry_digest"] = entry_digest
         target = bucket / f"{name}.json"
         existing = [
-            old for old in _read_cache_entries(target, ctx.context_key)
+            old for old in _read_cache_entries(target, ctx.context_key, name)
             if old.get("entry_digest") != entry_digest
         ]
         entries = [entry, *existing][:_MAX_ENTRIES_PER_MODULE]
