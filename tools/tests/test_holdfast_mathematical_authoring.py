@@ -261,8 +261,7 @@ def _proofs() -> None:
 
 
 def _accepted_corpus() -> None:
-    fixtures = elaboration_check.fixtures((ROOT / elaboration_check.EXAMPLE).read_bytes(),
-                                          (ROOT / elaboration_check.WORD_COUNT_EXAMPLE).read_bytes())
+    fixtures = elaboration_check.fixtures(ROOT)
     with parser.cached_build(ROOT) as compiled:
         for fixture in fixtures:
             if not fixture.pure and fixture.expected == "accepted":
