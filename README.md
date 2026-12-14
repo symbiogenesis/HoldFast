@@ -1,95 +1,76 @@
 # HoldFast
 
-**HoldFast** puts low-level systems code and mathematical proofs in the same
-file. At a call, `move` transfers ownership, `in` shares read access, and
-`ref` lends exclusive access to initialized storage. With `out`, the callee
-must initialize the storage before returning normally. A function declares
-what its caller must establish with `requires` and what it guarantees on
-return with `ensures`. A block that opens a named invariant must restore it
-on exit.
+HoldFast is a systems programming language that lets you write code and
+mathematical proofs in the same file. You can specify which data a function
+may change and prove what it returns.
 
-The first systems release is in development. The FreeHold packet validator
-has source-level proofs. The bounded file checker resolves the validator and
-both helpers, checks their operand types and compares the parsed specification
-with all five modeled exits. Rocq checks the four auxiliary definitions
-and the statements of all 19 theorems. It proves that both annotated loops
-make progress and checks the destination on all seven scenarios, including
-the returned view on each success. Removing the theorems preserves the
-computation and the 35 remaining contract statements. The file proof
-connects the retained operations to the re-elaborated validator's result
-and destination on every exit. Given initialized, represented spans in the
-[arena model](tools/rocq/packet_resources.v), Rocq connects the destination
-and returned view to their backing bytes and checks when the caller may
-write again. The [Clight replay](tools/README.md#packet-clight-additions)
-uses the FreeHold compiler's temporary identifiers to check length widening,
-three additions, five comparisons and the selected checksum byte. The
-[representation replay](tools/README.md#packet-clight-representation)
-checks the expression types and span tag in a private compiler rebuild.
-Given initialized spans in a CompCert block, Rocq proves that the modeled
-stores preserve unrelated memory and the checksum reads the expected
-packet byte after the destination scrub.
-General frontend correspondence, builtin execution and the remaining
-Clight operations are open.
-Three properties still need proof on the deployed executable.
-Descriptors must be valid before the first metadata read. The
-result and destination bytes must match the contract on every exit. On
-success, the returned view must grant read-only access to exactly the payload.
-An independent copy-service package must then qualify its own executable.
-The proposed hosted application profile shares the language rules and
-requires a separate comparison of its runtime and foreign bindings against
-a host-native baseline.
-[Release delivery](PLAN.md#holdfast-first-release-delivery) ·
-[Hosted application profile](docs/language/application-profile.md) ·
-[Assurance policy](docs/extensions/assurance-profiles.md#scope-and-the-governing-rule)
-
-Write your first function in the [HoldFast Playground](https://symbiogenesis.github.io/HoldFast/)
-with the [browser tutorial](https://symbiogenesis.github.io/HoldFast/getting-started/).
-Explore [borrow checking](https://symbiogenesis.github.io/HoldFast/borrow-checking/),
-[graded types](https://symbiogenesis.github.io/HoldFast/graded-types/),
-[dependent types](https://symbiogenesis.github.io/HoldFast/dependent-types/),
-[effects](https://symbiogenesis.github.io/HoldFast/effect-system/), and
-[formal verification](https://symbiogenesis.github.io/HoldFast/formal-verification/).
-See the [source examples](examples/) and [language reference](docs/language/reference.md)
-for syntax and tool coverage.
-
-## Development tools
-
-The [compiler service architecture](docs/tooling/tooling-protocols.md#compiler-service-architecture)
-describes how tools reuse checked declarations across edits, share source locations
-and keep editor results separate from proof and executable evidence.
-
-- The [pure compiler](docs/tooling/pure-prototype.md) uses a Rocq-extracted
-  parser, checks `Nat` and `bool` programs, and emits Gallina. The
-  [language server](docs/tooling/lsp-prototype.md) provides editor diagnostics
-  for that subset. Its optional modes show proof goals or
-  [clause diagnostics](docs/tooling/tooling-protocols.md#standalone-clause-diagnostics)
-  in standalone mathematical files and navigate to definitions in locked packages.
-- The [Menhir parser](docs/tooling/parser.md) accepts a wider surface. The
-  [mathematical elaborator](docs/tooling/elaboration-prototype.md) checks its
-  supported constructs and emits Gallina for [Rocq](https://rocq-prover.org/) replay.
-  The [model checker](tools/README.md#finite-state-model-checking) explores
-  finite `machine` declarations and reports shortest invariant counterexamples.
-- The [packet walkthrough](docs/tooling/packet-walkthrough.md) runs lowered C on
-  valid and invalid packets and inspects the buffer and returned view. See the
-  [first-slice contract](docs/language/first-release.md#first-slice-qualification)
-  for the proofs and target checks required for deployment.
-
-<a id="commands"></a>
+The [first release](#release-status) is in development.
+You can [try HoldFast in your browser](https://symbiogenesis.github.io/HoldFast/)
+without installing anything.
 
 ## Quick start
 
-For local development, install the Python minor version and uv release pinned
-in the [tool manifest](tools/pyproject.toml). Run commands from the repository
-root. On Linux or in WSL, use `python3` in place of `python`. On Windows, the
-runner dispatches native parser and proof commands to WSL.
+You have 17 items and each box holds five. How many boxes can you fill?
+
+1. Open the [division example in the Playground](https://symbiogenesis.github.io/HoldFast/?example=division#playground).
+2. In **Console**, enter `Groups(17, 5)`. Set **Result type** to `Nat`
+   (a whole number, including zero) and select **Run**. The result is `3`.
+3. Run `Leftover(17, 5)` to see how many items remain. You get `2`.
+
+In `Groups`, the check `size != 0` prevents division by zero. Change it to
+`count != 0` and select **Compile**. The compiler rejects the change because
+`size` could still be zero. Restore `size != 0` and compile again.
+
+The [browser tutorial](https://symbiogenesis.github.io/HoldFast/getting-started/)
+shows how to write and test your own packing rule.
+
+## Who can change the data?
+
+This call comes from the [FreeHold packet validator](examples/first_slice.hf).
+
+```hf
+let outcome = PrepareAndValidatePacket(ref dst, in pkt);
+```
+
+The validator can read and write the destination buffer (`ref dst`), but
+it can only read the input packet (`in pkt`).
+
+| [Argument mode](docs/language/reference.md#loans-and-parameter-modes) | Meaning |
+| --- | --- |
+| `in` | The function shares read access. |
+| `ref` | The function has exclusive read and write access to an initialized value. |
+| `out` | The function must initialize the storage before returning normally. |
+| `move` | The caller transfers ownership of the value to the function. |
+
+## What does the function guarantee?
+
+A function's [contract](docs/language/reference.md#contracts) states what
+must be true when you call it (`requires`) and what it promises on return
+(`ensures`). For example, the validator requires a writable destination.
+The [packet walkthrough](docs/tooling/packet-walkthrough.md) shows what
+happens to that destination in three cases.
+
+- If the header is too short, the validator leaves the destination unchanged.
+- If the checksum fails, it clears the first eight bytes of the destination.
+- If the packet is valid, it copies the header and payload into the destination
+  and returns a read-only view of just the payload.
+
+<a id="commands"></a>
+
+## Run locally
+
+Install the versions of Python and uv listed in the [tool manifest](tools/pyproject.toml).
+Run commands from the repository root. Use `python3` on Linux or in WSL.
+On Windows, the runner uses WSL for the native parser and proof tools.
 
 ```text
 python tools/run.py --help
 ```
 
-After installing the [native toolchain](tools/README.md#native-tooling), build
-[checked parser support](docs/tooling/parser.md#rocq-support-prerequisite),
-check the constants example, and print its Gallina translation.
+Install the [native toolchain](tools/README.md#native-tooling), then build the
+[parser](docs/tooling/parser.md#rocq-support-prerequisite), check the
+[constants example](examples/constants.hf) and translate it to Gallina,
+the language of the [Rocq proof assistant](https://rocq-prover.org/).
 
 ```text
 python tools/run.py holdfast-parser support
@@ -97,13 +78,56 @@ python tools/run.py holdfast check examples/constants.hf
 python tools/run.py holdfast emit examples/constants.hf
 ```
 
-The example sets `Gain` to 4. The emitted `c_StaticResult` is 16, its square.
-To try the local compiler interactively, run
-`python tools/run.py holdfast-playground` and open the URL it prints. For the
-Monaco editor, run `python tools/run.py holdfast-site --prepare-monaco` first.
-[Browser editor setup](docs/tooling/playground.md#scope-and-launch)
+Look for `c_StaticResult` in the output. The compiler squares `Gain` (4)
+at compile time, so the result is 16.
 
-See the [tool guide](tools/README.md) for commands and validation,
-the [documentation index](docs/README.md) for language, tooling and assurance,
-the [first-release contract](docs/language/first-release.md) for release
-requirements, and [PLAN.md](PLAN.md) for progress.
+To use the [local Playground](docs/tooling/playground.md#scope-and-launch),
+run `python tools/run.py holdfast-playground` and open the URL it prints.
+For the Monaco editor, run `python tools/run.py holdfast-site --prepare-monaco`
+before starting the Playground.
+
+## Development tools
+
+| Tool | What it does |
+| --- | --- |
+| [Pure compiler](docs/tooling/pure-prototype.md) | Checks and translates simple programs that use natural numbers (`Nat`) and Booleans (`bool`). |
+| [Language server](docs/tooling/lsp-prototype.md) | Reports errors in your editor. It can also show proof goals, explain [failed checks](docs/tooling/tooling-protocols.md#standalone-clause-diagnostics) or find definitions in a locked package. |
+| [Menhir parser](docs/tooling/parser.md) | Reads more of the language than the pure compiler can check. |
+| [Mathematical elaborator](docs/tooling/elaboration-prototype.md) | Translates supported definitions and proofs into Gallina for Rocq to check. |
+| [Model checker](tools/README.md#finite-state-model-checking) | Explores finite state machines and shows the shortest path to a rule violation if it finds one. |
+
+## Release status
+
+Rocq has checked proofs that the packet validator's source code meets
+[its contract](docs/language/first-release.md#first-slice-qualification).
+In the [memory model](tools/rocq/packet_resources.v), the caller can write
+to the buffer again immediately after a failure. After success, the caller
+must first close the returned view.
+
+Checks also cover some [operations](tools/README.md#packet-clight-additions)
+and [types](tools/README.md#packet-clight-representation) in the compiler's
+internal form of C. Three properties still need proof for the
+[deployed executable](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
+
+- Each buffer's description, including its length, is valid before the program reads it.
+- Every return value and every byte in the destination match the contract.
+- On success, the returned view grants read-only access to exactly the payload.
+
+The [first release](docs/language/first-release.md) also requires proof for
+the [copy service](PLAN.md#independent-copy-service-trial) as a separate executable.
+The proposed [hosted application profile](docs/language/application-profile.md)
+uses the same language rules. Its runtime and connections to host libraries
+need a separate comparison with a native application.
+
+## Learn more
+
+- [Source examples](examples/) and [language reference](docs/language/reference.md)
+- [Borrow checking](https://symbiogenesis.github.io/HoldFast/borrow-checking/),
+  [graded types](https://symbiogenesis.github.io/HoldFast/graded-types/),
+  [dependent types](https://symbiogenesis.github.io/HoldFast/dependent-types/),
+  [effects](https://symbiogenesis.github.io/HoldFast/effect-system/) and
+  [formal verification](https://symbiogenesis.github.io/HoldFast/formal-verification/)
+- [Tool guide](tools/README.md) and [compiler architecture](docs/tooling/tooling-protocols.md#compiler-service-architecture)
+- [Proof requirements](docs/extensions/assurance-profiles.md#scope-and-the-governing-rule),
+  [current progress](PLAN.md#current-execution) and [release plan](PLAN.md#holdfast-first-release-delivery)
+- [Documentation index](docs/README.md)
