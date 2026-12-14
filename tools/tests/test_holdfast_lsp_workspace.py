@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check locked workspace navigation through the language server's real stdio path."""
 
+import hashlib
 import subprocess
 from io import BytesIO
 from pathlib import Path
@@ -187,12 +188,13 @@ def _navigation_reuse() -> None:
         session = lsp_workspace._WorkspaceSession(workspace, lock)
         definition: dict[str, object] = {"uri": client.as_uri(), "offset": source.index("Count"),
                                          "include_declaration": None, "overlays": {}}
+        overlay = {provider.as_uri(): hashlib.sha256(_PROVIDER.encode()).hexdigest()}
         expected = _expected(provider, _PROVIDER, 1)
         with patch.object(packages, "checked_modules", wraps=packages.checked_modules) as build:
             ensure(session.lookup(definition) == expected, "missing initial definition")
             ensure(session.lookup({**definition, "include_declaration": False})
                    == [_location(client, 0, source.index("Count"))], "wrong cached reference")
-            symbols = session.lookup({"query": "Count", "overlays": {}})
+            symbols = session.lookup({"query": "Count", "overlays": overlay})
             ensure(symbols == [_count_symbol("Measure.Core", expected)], "wrong cached workspace symbols")
             with raises(InspectionError, msg="desynchronized overlay reused cached facts"):
                 session.lookup({**definition, "overlays": {provider.as_uri(): None}})
@@ -210,8 +212,11 @@ def _navigation_reuse() -> None:
 
             provider.write_bytes(moved.encode())
             packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
+            with raises(InspectionError, msg="refreshed lock accepted the previous source digest"):
+                session.lookup({**definition, "overlays": overlay})
+            refreshed = {provider.as_uri(): hashlib.sha256(moved.encode()).hexdigest()}
             for _ in range(2):
-                ensure(session.lookup(definition) == _expected(provider, moved, 2),
+                ensure(session.lookup({**definition, "overlays": refreshed}) == _expected(provider, moved, 2),
                        "refreshed lock retained an old source location")
             ensure(build.call_count == 2, "new lock should cause one new package elaboration")
 

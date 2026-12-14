@@ -11,7 +11,6 @@ from typing import cast
 
 from toolchain._isolated_worker import IsolatedBatchWorker, write_batch_reply
 from toolchain.ast import HoldFastError
-from toolchain.hashing import sha256_bytes
 from toolchain.lsp_services import InspectionError, Position
 from toolchain.package_navigation import (
     Declaration,
@@ -64,7 +63,7 @@ def symbols(workspace: Path, lock: Path, query: str, documents: Mapping[str, Sou
 def _request(workspace: Path, lock: Path, payload: Mapping[str, object], documents: Mapping[str, SourceSnapshot],
              desynchronized: Set[str]) -> Result:
     overlays = {
-        uri: None if uri in desynchronized else sha256_bytes(document.source)
+        uri: None if uri in desynchronized else document.source_sha256
         for uri, document in documents.items()
     }
     request = encode_body({**payload, "overlays": overlays})
@@ -90,6 +89,7 @@ class _NavigationSnapshot:
     lock_bytes: bytes
     paths: Mapping[str, Path]
     sources: Mapping[str, bytes]
+    source_sha256: Mapping[str, str]
     declarations: Mapping[Site, Declaration]
     references: frozenset[tuple[Site, Site]]
     complete_references: bool
@@ -108,6 +108,7 @@ def _build_snapshot(root: Path, workspace: Path, lock: Path) -> _NavigationSnaps
     complete = all(has_complete_reference_coverage(module, output, nav, qualified_imports=True)
                    for module, output in outputs.items())
     return _NavigationSnapshot(lock_bytes, MappingProxyType(paths), MappingProxyType(closure.sources.copy()),
+                               MappingProxyType({module: output.source_sha256 for module, output in outputs.items()}),
                                MappingProxyType(nav.declarations.copy()), frozenset(nav.references), complete)
 
 
@@ -171,7 +172,7 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object]) -> Result
 
     for uri, digest in packages._object(request["overlays"], "open overlays").items():
         module = modules.get(_local_path(uri))
-        if module is not None and digest != sha256_bytes(snapshot.sources[module]):
+        if module is not None and digest != snapshot.source_sha256[module]:
             raise InspectionError("Open module differs from the locked package source")
 
     if query is not None:
