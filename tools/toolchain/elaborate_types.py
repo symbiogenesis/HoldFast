@@ -820,6 +820,16 @@ _GALLINA = {
     "holdfast_nat_leb_offset_cancel": "holdfast_nat_leb_offset_cancel",
     "holdfast_nat_leb_contra": "holdfast_nat_leb_contra",
     "holdfast_nat_leb_add_contra": "holdfast_nat_leb_add_contra",
+    "holdfast_nat_leb_add_contra_aux": "holdfast_nat_leb_add_contra_aux",
+    "holdfast_nat_leb_antisym": "holdfast_nat_leb_antisym",
+    "holdfast_nat_leb_of_ltb": "HoldFastAffine.leb_of_ltb",
+    "holdfast_nat_positive": "HoldFastAffine.positive",
+    "holdfast_nat_div_mod": "HoldFastAffine.div_mod",
+    "holdfast_nat_mod_bound": "HoldFastAffine.mod_bound",
+    "holdfast_nat_div_bound": "HoldFastAffine.div_bound",
+    "holdfast_nat_sub_bound": "HoldFastAffine.sub_bound",
+    "holdfast_nat_sub_add": "HoldFastAffine.sub_add",
+    "holdfast_nat_sub_zero": "HoldFastAffine.sub_zero",
     "holdfast_nat_zero_leb": "holdfast_nat_zero_leb",
     "holdfast_nat_leb_add0_r": "holdfast_nat_leb_add0_r",
     "holdfast_nat_leb_drop0_r": "holdfast_nat_leb_drop0_r",
@@ -4598,7 +4608,42 @@ Proof. destruct (Nat.leb a b); intro H; [reflexivity | exfalso; exact (H eq_refl
 
 Lemma ltb_refute (a b : nat) : (Nat.ltb a b = false -> False) -> Nat.ltb a b = true.
 Proof. destruct (Nat.ltb a b); intro H; [reflexivity | exfalso; exact (H eq_refl)]. Qed.
+
+From Stdlib Require Import Arith.PeanoNat.
+Local Open Scope nat_scope.
+
+Lemma leb_of_ltb (a b : nat) : Nat.ltb a b = true -> Nat.leb a b = true.
+Proof. intro H. apply Nat.leb_le, Nat.lt_le_incl, Nat.ltb_lt, H. Qed.
+
+Lemma positive (d : nat) : Nat.eqb d 0 = false -> Nat.ltb 0 d = true.
+Proof. destruct d; [discriminate | reflexivity]. Qed.
+
+Lemma div_mod (n d : nat) : Nat.ltb 0 d = true -> n = d * (n / d) + n mod d.
+Proof. intro H. apply Nat.div_mod. intro E. subst d. discriminate. Qed.
+
+Lemma mod_bound (n d : nat) : Nat.ltb 0 d = true -> Nat.ltb (n mod d) d = true.
+Proof. intro H. apply Nat.ltb_lt, Nat.mod_upper_bound. intro E. subst d. discriminate. Qed.
+
+Lemma div_bound (n d : nat) : Nat.ltb 0 d = true -> Nat.leb (n / d) n = true.
+Proof.
+  destruct d as [|d]; [discriminate |]. intro H. apply Nat.leb_le, Nat.div_le_upper_bound.
+  - discriminate.
+  - cbn [Nat.mul]. apply Nat.le_add_r.
+Qed.
+
+Lemma sub_bound (a b : nat) : Nat.leb (a - b) a = true.
+Proof. apply Nat.leb_le, Nat.le_sub_l. Qed.
+
+Lemma sub_add (a b : nat) : Nat.leb b a = true -> (a - b) + b = a.
+Proof. intro H. apply HoldFastNat.sub_add, HoldFastNat.leb_to_le, H. Qed.
+
+Lemma sub_zero (a b : nat) : Nat.leb a b = true -> a - b = 0.
+Proof. intro H. apply Nat.sub_0_le, HoldFastNat.leb_to_le, H. Qed.
 End HoldFastAffine.
+
+Lemma holdfast_nat_leb_antisym (a b : nat) :
+  Nat.leb a b = true -> Nat.leb b a = true -> a = b.
+Proof. intros H1 H2. apply HoldFastNat.le_antisymm; now apply HoldFastNat.leb_to_le. Qed.
 
 Definition holdfast_affine_check := HoldFastAffine.check.
 Definition holdfast_affine_add := HoldFastAffine.add_le.
