@@ -180,7 +180,7 @@ def _git(root: Path, *args: str) -> list[str]:
     """Read a NUL-framed listing without quoting or newline translation of paths."""
     try:
         proc = subprocess.run(
-            ["git", *args], cwd=root, capture_output=True, check=False,
+            [proofenv.git_executable(), *args], cwd=root, capture_output=True, check=False,
             env=git_environment(root), stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT,
         )
     except subprocess.TimeoutExpired as error:

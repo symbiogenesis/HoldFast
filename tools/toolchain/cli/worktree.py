@@ -80,7 +80,7 @@ def _git(
         )
     child_env = {key: value for key, value in os.environ.items() if key not in _GIT_LOCATION}
     done = subprocess.run(
-        ["git", "-C", str(root), *args],
+        [proofenv.git_executable(), "-C", str(root), *args],
         capture_output=True,
         env={**child_env, **proofenv.git_env(root)},
         input=stdin,

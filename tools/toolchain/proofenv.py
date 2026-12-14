@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
@@ -188,6 +189,40 @@ def rocqchk_command() -> list[str]:
         return [found]
     raise SystemExit(f"no kernel checker: neither $VOS_ROCQCHK, nor {pinned}, nor rocqchk on PATH. "
                      f"{install_line(ROCQ_SWITCH, 'rocq.lock')}")
+
+
+@lru_cache(maxsize=4)
+def _windows_git(launcher: Path) -> str:
+    """Use the native Git behind a recognized Git for Windows launcher in a test worker."""
+    if not launcher.is_absolute() or launcher.parent.name.lower() != "cmd" or launcher.name.lower() != "git.exe":
+        return "git"
+    try:
+        prefix = launcher.resolve(strict=True).parent.parent
+        raw = subprocess.check_output(
+            [str(launcher), "--exec-path"], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=PATH_TIMEOUT,
+        )
+        libexec = Path(raw.decode("utf-8").strip())
+        native = libexec.parent.parent
+        binary = native / "bin" / "git.exe"
+        if (
+            native.parent == prefix and native.name in {"clangarm64", "mingw64", "mingw32"}
+            and libexec == native / "libexec" / "git-core"
+            and binary.resolve(strict=True) == binary and binary.is_file()
+        ):
+            return str(binary)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return "git"
+
+
+def git_executable() -> str:
+    """Skip a second process per Git call for Windows test workers only."""
+    if sys.platform == "win32" and "GIT_EXEC_PATH" not in os.environ:
+        from toolchain.hashing import TEST_WORKERS_ENV
+
+        if os.environ.get(TEST_WORKERS_ENV) and (launcher := shutil.which("git")):
+            return _windows_git(Path(launcher))
+    return "git"
 
 
 def git_dir(root: Path) -> Path | None:

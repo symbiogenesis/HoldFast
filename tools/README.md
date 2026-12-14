@@ -142,8 +142,17 @@ Add `--check` to report differences without rewriting the files.
 Tests report runs and skips separately. They skip other lanes and missing
 toolchains, and include slow cases with `test --slow`. The default worker count
 uses the CPUs available to the process, up to eight on Windows and twelve on
-Linux (one worker if the CPU count is unknown). Set `--jobs N` to override it.
-Run `python3 tools/run.py test` inside WSL for guest and kernel cases.
+Linux (one worker if the CPU count is unknown). On Windows, when the existing
+Git worktree listing takes at least 100 ms, unfiltered runs cap automatic
+concurrency at two workers to reduce contention for editor deadlines. Set
+`--jobs N` to override the limit. Unfiltered runs report the module, worker
+and cache counts before launching workers. Run `python3 tools/run.py test`
+inside WSL for guest and kernel cases.
+
+For repeated checkout and fixture operations, Windows test workers use the
+native Git executable when the [launcher probe](toolchain/proofenv.py) finds
+it in the same Git for Windows installation. Other layouts and an explicit
+`GIT_EXEC_PATH` retain the configured command.
 
 The playground behavior tests need Node.js 22 on PATH. On Windows they also
 accept Node on the WSL PATH. The source-map, Boolean web-output and syntax-asset
@@ -205,8 +214,13 @@ imports, all opened or hashed repository/external files, scanned directories,
 and allowlisted external tool fingerprints. Any module that writes inside the
 repository, launches an unallowlisted subprocess, opens non-loopback network
 connections, or runs under an extra `PYTHONPATH` fails closed and is never
-cached. Pass `--no-cache` to `test` or `validate` (or run `validate --full`) to
-execute every selected module fresh.
+cached. The runner resolves Git paths relative to each successive `-C`
+directory, so an isolated temporary repository can use its own files without
+invalidating a verdict for the checkout. The
+[worktree process checks](tests/test_worktree_process.py) run separately
+from [reusable Git fixtures](tests/test_worktree.py). Pass `--no-cache` to
+`test` or `validate` (or run `validate --full`) to execute every selected
+module fresh.
 
 The [verdict cache](toolchain/test_cache.py) uses a 16-digit directory prefix
 to find candidates. Before consulting their dependencies it checks the full
@@ -625,9 +639,11 @@ paragraph. [Pages source and discovery](../docs/tooling/playground.md#language-g
 
 `validate` runs `gate` and `test` sequentially to avoid competition for editor
 worker deadlines. The gate shares one document index across repository and
-Markdown checks. Validation uses the CPUs available to the process, up to eight
-test workers on Windows and twelve on Linux. If the CPU count is unknown,
-validation requests eight workers. Override this with a positive `--jobs N`.
+Markdown checks. Windows validation uses the [test runner](toolchain/cli/test.py)
+limit of eight workers, reduced to two on a slow Git checkout probe. Linux
+uses up to twelve workers. If the CPU count is unknown, Windows host tests use
+one worker and Linux validation requests eight. Set a positive `--jobs N` to
+override the worker count.
 Logs go under `out/validation/`. A failure or timeout stops the profile and
 prints the log path and the end of the log.
 

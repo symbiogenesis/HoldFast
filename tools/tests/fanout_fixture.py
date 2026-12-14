@@ -11,6 +11,7 @@ from functools import cache
 from pathlib import Path
 
 from tests.harness import ensure
+from toolchain import proofenv
 from toolchain.cli import fanout, worktree
 
 FILES = {
@@ -25,7 +26,7 @@ type Skeleton = tuple[tuple[str, ...], tuple[tuple[str, bytes, int], ...]]
 
 def _raw_git(root: Path, *args: str) -> None:
     done = subprocess.run(
-        ["git", "-C", str(root), *args],
+        [proofenv.git_executable(), "-C", str(root), *args],
         capture_output=True,
         encoding="utf-8",
         errors="replace",
@@ -98,7 +99,7 @@ def sandbox_tree(files: dict[str, str]) -> Generator[Path]:
 
 def git(root: Path, *args: str) -> str:
     done = subprocess.run(
-        ["git", "-C", str(root), *args],
+        [proofenv.git_executable(), "-C", str(root), *args],
         check=False,
         capture_output=True,
         encoding="utf-8",
