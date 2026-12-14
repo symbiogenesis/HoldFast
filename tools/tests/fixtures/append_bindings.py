@@ -23,6 +23,7 @@ from toolchain.hashing import file_sha256
 from toolchain.jsonutil import canonical_bytes
 
 ROOT = Path(__file__).resolve().parents[3]
+FIXTURES = Path(__file__).parent
 type Result = Committed | Indeterminate | KeyConflict | Cancelled | None
 type Operation = Callable[[str, bytes], Result]
 type Rows = tuple[tuple[int, str, bytes], ...]
@@ -37,20 +38,20 @@ def compose(candidates: Sequence[services.Provider]) -> services.Composition:
     provider = services.select(candidates)
     if provider.faults != trial.FAULTS[provider.name] or provider.exits != trial.EXITS:
         raise ValueError("provider does not implement the frozen recovery contract")
+    types = FIXTURES / "append_types.hf"
+    caller = FIXTURES / "append_caller.hf"
+    host = FIXTURES / "append_host.hf"
     inputs = canonical_bytes({
         "requests": [(key, body.hex()) for key, body in trial.REQUESTS],
         "calls": trial.CALLS,
+        "sources": {path.name: file_sha256(path) for path in (types, caller, host)},
         "adapters": {
             path.name: file_sha256(path)
             for path in (Path(__file__), Path(trial.__file__), Path(hosted_recovery.__file__))
         },
         "sqlite": sqlite3.sqlite_version if provider != services.MEMORY else None,
     })
-    return services.Composition(
-        provider, Path(__file__).with_name("append_types.hf"), Path(__file__).with_name("append_caller.hf"),
-        Path(__file__).with_name("append_host.hf"),
-        inputs, _schedule(provider),
-    )
+    return services.Composition(provider, types, caller, host, inputs, _schedule(provider))
 
 
 class MemoryStore:

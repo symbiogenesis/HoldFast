@@ -82,6 +82,20 @@ def _provider_refusals() -> None:
         ensure(reason in str(refusal.exception), str(refusal.exception))
 
 
+def _source_changes() -> None:
+    original = host.compose([services.MEMORY])
+    with TemporaryDirectory() as tmp, patch.object(host, "FIXTURES", Path(tmp)):
+        for source in (original.types, original.caller, original.host):
+            (Path(tmp) / source.name).write_bytes(source.read_bytes())
+        baseline = host.compose([services.MEMORY])
+        ensure(baseline.inputs == original.inputs, "moving unchanged sources changed their identity")
+        for source in (baseline.types, baseline.caller, baseline.host):
+            before = source.read_bytes()
+            source.write_bytes(before + b"\n")
+            ensure(host.compose([services.MEMORY]) != baseline, f"missed a change to {source.name}")
+            source.write_bytes(before)
+
+
 def _memory_only() -> None:
     memory = host.compose([services.MEMORY])
     denied = AssertionError("the in-memory caller used a live service")
@@ -158,6 +172,7 @@ def _schedule_mismatch() -> None:
 def cases() -> list[Case]:
     return [
         Case("static service provider selection and authority", _provider_refusals),
+        Case("recheck original HoldFast provider sources by content", _source_changes),
         Case("deterministic recovery without live host operations", _memory_only),
         Case("SQLite replay with and without acknowledgement loss", _host_sqlite, lane="host"),
         Case("missing policy and wrong request in a relocked schedule", _schedule_mismatch, lane="toolchain"),
