@@ -28,6 +28,9 @@ NODES: Final = (
     "builtin 206 __vos_typed_50_7 u8(*u8) __vos_typed_50_6_result#205:*u8",
     "return __vos_typed_50_7_result#206:u8",
     "body (((200,((((201,202),203),204),205)),206),return)",
+    "ComputePacketChecksum#81 compartment#48 call #121:u8 holdfast_span_read#50 u8(*u8,*struct#1,u64) "
+    "__vos_typed_81_5_result#361:*u8 __vos_typed_81_6_result#362:*struct#1 add:u64(4:u64,__vos_typed_81_7_result#363:u64)",
+    "next builtin 364 __vos_typed_81_8 u8(u8) #121:u8",
 )
 _EXPECTED: Final = ("\n".join(NODES) + "\n").encode("ascii")
 
@@ -38,13 +41,29 @@ def _declarations(dump: bytes, manifest: Record, temps: dict[str, Record]) -> No
     # complete helper, including operation kinds, widths, effects and order.
     if canonical_bytes(packet_clight_dump.typed_temporaries(dump, manifest)) != canonical_bytes(temps):
         raise ValueError("packet reader temporary bindings differ from the typed manifest")
-    function, = (row for row in packet_clight_dump._records(manifest, "functions")
-                 if row.get("name") == "holdfast_span_read")
+    functions = packet_clight_dump._records(manifest, "functions")
+    function, = (row for row in functions if row.get("name") == "holdfast_span_read")
     identifiers = [row["value_id"] for row in packet_clight_dump._records(function, "values")]
     if (packet_clight_dump._identifier(function, "function_id") != 50
             or packet_clight_dump._identifier(function, "compartment_id") != 48
             or identifiers != [43, 48, 49, 206, 205, 204, 203, 202, 201, 200]):
         raise ValueError("packet reader declaration differs from the checked function")
+    caller, = (row for row in functions if row.get("name") == "ComputePacketChecksum")
+    _, (_, checksum, _) = packet_clight_dump._parse(dump)
+    # The checksum parser stops just after the call. Follow the returned byte
+    # into the next typed move, including its declaration and effect record.
+    move = checksum.builtin("unsigned char", "$121")
+    values = packet_clight_dump._records(caller, "values")[len(checksum.parameters):]
+    ids = {name: row["value_id"] for name, row in zip(checksum.types, values, strict=True)}
+    if (packet_clight_dump._identifier(caller, "function_id") != 81
+            or packet_clight_dump._identifier(caller, "compartment_id") != 48
+            or checksum.words[checksum.words.index("holdfast_span_read") - 2] != "$121"
+            or checksum.counts["$121"] != 3 or move != "$__vos_typed_81_8_result"
+            or [ids.get(f"$__vos_typed_81_{i}_result") for i in range(5, 9)] != [361, 362, 363, 364]):
+        raise ValueError("checksum call differs from the checked packet reader site")
+    operation, = (row for row in packet_clight_dump._records(manifest, "operations")
+                  if row.get("token") == "__vos_typed_81_8")
+    packet_clight_dump._producer(operation, "move", "I32")
 
 
 def _check(raw: bytes) -> None:
@@ -61,6 +80,9 @@ def _controls(raw: bytes) -> list[str]:
         ("index_move", b"u64(u64) idx#49", b"u64(u64) idx#48"),
         ("read_signature", b" u8(*u8)", b" i32(*u8)"),
         ("return_temporary", b"return __vos_typed_50_7_result#206", b"return __vos_typed_50_6_result#205"),
+        ("call_result", b"call #121:u8", b"call #120:u8"),
+        ("caller_compartment", b"compartment#48 call", b"compartment#49 call"),
+        ("result_move", b"u8(u8) #121:u8", b"u8(u8) #120:u8"),
     ):
         try:
             _check(raw.replace(old, new, 1))

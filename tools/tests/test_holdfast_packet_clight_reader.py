@@ -25,16 +25,55 @@ def _input() -> tuple[bytes, Record]:
         value["value_id"] = ident
     for fn in functions[1:3]:
         cast("list[Record]", fn["values"])[0]["value_id"] = 43
-    for number, op in enumerate(cast("list[Record]", manifest["operations"])[:7], 1):
+    operations = cast("list[Record]", manifest["operations"])
+    for number, op in enumerate(operations[:7], 1):
         token = f"__vos_typed_50_{number}"
         op.update(function_id=50, token=token, label=token + "_site")
-    return dump.replace(b"__vos_typed_11_", b"__vos_typed_50_"), manifest
+    # Add the two byte moves around the selected region of the checksum fixture.
+    checksum = functions[1]
+    checksum.update(function_id=81, compartment_id=48)
+    values = cast("list[Record]", checksum["values"])
+    values[-1]["value_id"] = 121
+    byte: Record = {"kind": "I32", "handle_id": []}
+    values.insert(5, byte.copy())
+    values.insert(12, byte.copy())
+    for index, value in enumerate(reversed(values[4:13]), 357):
+        value["value_id"] = index
+    dump = dump.replace(b"__vos_typed_11_", b"__vos_typed_50_").replace(b"$42", b"$121")
+    for old, new in enumerate((2, 3, 4, 5, 6, 7, 9), 1):
+        dump = dump.replace(f"__vos_typed_22_{old}".encode(), f"__vos_typed_81_{new}".encode())
+    for number, before in ((1, 2), (8, 9)):
+        decl = b"  register unsigned long long $__vos_typed_81_" + str(before).encode() + b"_result;\n"
+        dump = dump.replace(decl, decl + f"  register unsigned char $__vos_typed_81_{number}_result;\n".encode())
+        operations.insert(6 + number, {
+            "operation": {"name": "move", "payload_kind": "I32"}, "ordered_effects": ["pure"],
+            "parameter_kinds": ["I32"], "result_kind": ["I32"], "parameter_handle_ids": [[]], "result_handle_id": [],
+        })
+    for number, op in enumerate(operations[7:16], 1):
+        token = f"__vos_typed_81_{number}"
+        op.update(function_id=81, operation_id=number, token=token, label=token + "_site")
+    dump = dump.replace(b"$i = 0LLU;",
+                        b'$__vos_typed_81_1_result = builtin builtin "__vos_typed_81_1"($rawLen);\n  $i = 0LLU;')
+    call_end = b"$__vos_typed_81_7_result);"
+    dump = dump.replace(call_end, call_end + b'\n      $__vos_typed_81_8_result = builtin builtin "__vos_typed_81_8"($121);')
+    return dump.replace(b"return $121;", b"return $__vos_typed_81_8_result;"), manifest
 
 
 def _declarations() -> None:
     dump, manifest = _input()
     temps = packet_clight_dump.typed_temporaries(dump, manifest)
     packet_clight_reader._declarations(dump, manifest, temps)
+    for table, index, changes in (
+        ("functions", 1, {"compartment_id": 47}), ("functions", 1, {"function_id": 82}),
+        ("operations", 14, {"ordered_effects": ["memory_read"]}),
+    ):
+        changed = deepcopy(manifest)
+        cast("list[Record]", changed[table])[index].update(changes)
+        with raises(ValueError, msg=f"changed caller {changes}"):
+            packet_clight_reader._declarations(dump, changed, temps)
+    for old, new in ((b"($121)", b"($rawLen)"), (b"$121 =", b"$rawLen =")):
+        with raises(ValueError, msg="changed checksum result"):
+            packet_clight_reader._declarations(dump.replace(old, new), manifest, temps)
     for key, value in (("compartment_id", 49), ("compartment_id", 48.0), ("function_id", 51)):
         changed = deepcopy(manifest)
         cast("list[Record]", changed["functions"])[0][key] = value
@@ -55,7 +94,7 @@ def _declarations() -> None:
 
 def _observations() -> None:
     raw = ("\n".join(packet_clight_reader.NODES) + "\n").encode("ascii")
-    ensure(sha256_bytes(raw) == "fa3b85b720eeea0385720b9346a01fd1ba5f8478ddef591ed2c58a0dbd413abe",
+    ensure(sha256_bytes(raw) == "81b234d1027894e91187fed841adbe3db3a4d606affa698de3b734e8a8ddf359",
            "the reviewed reader projection changed")
     for old, new in (
         (b"u8 default", b"u8 variadic"), (b"compartment#48", b"compartment#49"),
@@ -63,6 +102,8 @@ def _observations() -> None:
         (b"*u64(*struct#1,i64)", b"*u64(*struct#1,u64)"),
         (b"builtin 206 __vos_typed_50_7", b"builtin 206 __vos_typed_50_6"),
         (b"return __vos_typed_50_7", b"return __vos_typed_50_5"),
+        (b"call #121:u8", b"call #120:u8"), (b"ComputePacketChecksum#81", b"ComputePacketChecksum#82"),
+        (b"next builtin 364", b"next builtin 365"), (b"call #121:u8", b"call #121:i32"),
     ):
         with raises(ValueError, msg=f"modified reader {old!r}"):
             packet_clight_reader._check(raw.replace(old, new, 1))
@@ -84,7 +125,8 @@ def _observations() -> None:
 
         ensure(run(raw)["reader"] == {
             "nodes": raw.decode("ascii").splitlines(), "nodes_sha256": sha256_bytes(raw),
-            "refused_observations": ["sequence_tree", "cursor_field", "index_move", "read_signature", "return_temporary"],
+            "refused_observations": ["sequence_tree", "cursor_field", "index_move", "read_signature",
+                                     "return_temporary", "call_result", "caller_compartment", "result_move"],
         }, "wrong reader report")
         for changed in (raw[:-1], raw + b"\x00", raw * 2, raw.replace(b"\n", b"\r\n")):
             with raises(ValueError, msg="unexpected packet reader bytes"):
