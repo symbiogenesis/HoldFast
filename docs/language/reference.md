@@ -360,9 +360,9 @@ public Unit Clear(ref Span<byte> dst)
     ~> writes(dst)
     requires dst.CanWrite
 {
-    foreach (let index in 0..dst.Length)
+    foreach (let index in 0usize..dst.Length)
         invariant index <= dst.Length
-        invariant dst.CanWrite
+        invariant dst.CanWrite && dst.Length == old(dst.Length)
     {
         dst[index] = 0byte;
     }
