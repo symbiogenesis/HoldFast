@@ -58,6 +58,28 @@ other. Closing the subscription releases its registration and permits
 reclamation. Files, sockets, subscriptions, and tasks have deterministic close
 or join contracts independent of heap reclamation.
 
+## Static service providers
+
+In this design, a caller takes service operations as explicit callable
+parameters. At package composition, bind each service to one provider.
+Operations that share state, such as append and recovery, use the same
+instance. Record the resolved operations, provider revision, configuration
+and transitive dependencies in the [package lock](first-release.md#modules-and-packages).
+Bind test results to that lock and the exact input and fault script.
+Changing providers requires a fresh check of the composition.
+
+The selected operations must match the declared types and parameter modes,
+accept every legal input and preserve the promised results, resource exits
+and progress guarantees.
+Check their [effect bounds](first-release.md#package-effect-contracts) at the
+actual arguments, including calls through helpers, callbacks and cleanup.
+Supply the required [authority](core-design.md#kinded-authority) separately.
+Reject missing or ambiguous bindings, uncovered effects and undeclared host
+access before execution. A test provider cannot fall back to a live service.
+These are ordinary calls with explicit [failure results](reference.md#errors-and-failure).
+They require no [continuation capture](../extensions/handlers-async.md#handler-lookup-capture-and-return).
+[Provider qualification](../../PLAN.md#q25il)
+
 ## Foreign calls and callbacks
 
 Each binding records the actual foreign ABI, representations, text conversion,
@@ -116,6 +138,21 @@ conflicting reuse of the key adds no record. An injected failure while
 recording the key rolls back the append as well. The fixture exercises the
 provider contract through Python's SQLite binding. Application and foreign
 ABI qualification follow the acceptance contract below.
+
+### Testing recovery across providers
+
+Run one unchanged caller with [static bindings](#static-service-providers)
+to SQLite, a deterministic in-memory store and a SQLite wrapper that drops
+the first reply after commit. Start each run from the same confirmed prefix.
+The first two runs return the committed event. The wrapper returns
+`Indeterminate(key)` and recovery must return the original event. Within the
+retention interval, retry the same key and bytes, then reuse the key with
+different bytes. Require the original event followed by `KeyConflict`.
+Inspect the records independently for exactly one new append in each run.
+Repeat recovery in a fresh process against SQLite to check durability.
+The in-memory run tests caller behavior only. Give it no file, network or
+clock access. Reject a memory provider that reaches SQLite through a helper
+even if all its results agree. [Hosted recovery trial](../../PLAN.md#q25ei)
 
 ## Application acceptance
 

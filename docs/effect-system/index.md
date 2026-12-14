@@ -123,6 +123,20 @@ manifest policy, including `forbid_calls`, `forbid_effects`, and
 `require_explicit_effects`.
 [Named sets, confinement, and package policy](../language/first-release.md#package-effect-contracts)
 
+## Testing with explicit providers
+
+The proposed [hosted profile](../language/application-profile.md#static-service-providers)
+lets a test supply an in-memory store to the same caller that uses a database
+in production. The caller declares which operations it can invoke with
+`calls(append, recover)`. It also declares reads and writes to caller-visible
+storage. A separate [`Result` type](../language/reference.md#errors-and-failure)
+describes what can go wrong, including a lost reply after a successful append.
+
+In the [recovery test](../language/application-profile.md#testing-recovery-across-providers),
+only the provider changes. The caller must recover the original event without
+duplicating it. A test that accidentally uses the live database through a
+helper fails the effect check even if the event is correct.
+
 ## Try the native checker
 
 Start the local Playground and open the URL it prints. The **Local compiler**
