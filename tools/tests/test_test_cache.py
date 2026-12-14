@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Soundness and invalidation tests for persistent digest caching and per-module test verdict caching."""
 
+import json
 import os
 import subprocess
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -383,6 +385,51 @@ def _subprocess_classifier_and_rocq_sources() -> None:
             os.chdir(saved_cwd)
 
 
+def _check_verdict_binding(
+    cache_dir: Path,
+    ctx: test_cache.ContextSnapshot,
+    provenance: test_cache.ModuleProvenance,
+) -> None:
+    bucket = cache_dir / ctx.context_key[:16]
+    path = bucket / "test_sample.json"
+    original = json.loads(path.read_bytes())
+    digest = original["entries"][0]["entry_digest"]
+    test_cache.store_many(cache_dir, ctx, {"test_sample": (3, 1, 0, 2.5, provenance)})
+    saved = path.read_bytes()
+    payload = json.loads(saved)
+    entry, = payload["entries"]
+    ensure(len(digest) == 64 and entry["entry_digest"] == digest and entry["worker_seconds"] == 2.5,
+           "a new timing should replace the scheduling hint for the same verdict")
+
+    with patch.object(test_cache, "_hash_paths_with_missing", side_effect=AssertionError("unverified dependencies")):
+        for field, value in (
+            ("entry_digest", digest[:16]),
+            ("entry_digest", "0" * 64),
+            ("repo_files", {}),
+            ("cases", 4),
+            ("skipped_slow", 0),
+            ("skipped_lane", 1),
+            ("worker_seconds", -1),
+            ("git_index_digest", float("nan")),
+        ):
+            payload["entries"] = [{**entry, field: value}]
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            ensure(not test_cache.lookup_many(cache_dir, ctx, ["test_sample"]), f"accepted corrupt {field}")
+
+        (bucket / "test_other.json").write_bytes(saved)
+        ensure(not test_cache.lookup_many(cache_dir, ctx, ["test_other"]), "accepted another module's verdict")
+        path.write_bytes(saved)
+        last = "1" if ctx.context_key.endswith("0") else "0"
+        other = replace(ctx, context_key=ctx.context_key[:-1] + last)
+        ensure(not test_cache.lookup_many(cache_dir, other, ["test_sample"]), "accepted a context prefix match")
+        payload = json.loads(saved)
+        path.write_text(json.dumps({**payload, "context_key": other.context_key}), encoding="utf-8")
+        ensure(not test_cache.lookup_many(cache_dir, other, ["test_sample"]), "accepted a relabeled context")
+        path.write_text(json.dumps({**payload, "format": "holdfast-test-verdict-cache-v1"}), encoding="utf-8")
+        ensure(not test_cache.lookup_many(cache_dir, ctx, ["test_sample"]), "accepted a legacy cache file")
+    path.write_bytes(saved)
+
+
 def _invalidation_across_all_dependency_surfaces() -> None:
     files = {
         ".gitignore": "/out/\n",
@@ -461,6 +508,7 @@ def _invalidation_across_all_dependency_surfaces() -> None:
             hits = test_cache.lookup_many(cache_dir, ctx, ["test_sample", "test_git_user"])
             ensure(set(hits) == {"test_sample", "test_git_user"}, f"clean lookup missed: {hits!r}")
             ensure(hits["test_sample"].cases == 3 and hits["test_sample"].skipped_slow == 1, "metadata mismatch")
+            _check_verdict_binding(cache_dir, ctx, sample_prov)
 
             # Unrelated toolchain module edit keeps test_sample cached!
             unrelated = repo / "tools/toolchain/unrelated.py"
