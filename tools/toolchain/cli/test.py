@@ -40,6 +40,7 @@ TESTS = Path(__file__).resolve().parents[2] / "tests"
 INDEPENDENT = "INDEPENDENT_CASES"
 _DECLARED = re.compile(rf"(?m)^{INDEPENDENT} = True$")
 _TIMINGS_FORMAT = "holdfast-test-timings-v1"
+_SLOW_GIT_SECONDS = 0.1
 
 
 class ModuleReport(Reporter):
@@ -139,6 +140,16 @@ def _primary_checkout(root: Path | None) -> Path | None:
         return None
     primary = Path(rows[0].removeprefix("worktree "))
     return primary if primary.is_absolute() and primary.is_dir() else None
+
+
+def _worker_budget(jobs: int | None, checkout_seconds: float) -> int:
+    """Limit contention for editor deadlines on Windows hosts with slow Git launches."""
+    if jobs is not None:
+        return jobs
+    limit = 12
+    if sys.platform == "win32":
+        limit = 2 if checkout_seconds >= _SLOW_GIT_SECONDS else 8
+    return min(limit, max(1, os.process_cpu_count() or 1))
 
 
 def _timing_hints_path(baseline_root: Path | None, *, slow: bool, require_toolchain: bool) -> Path | None:
@@ -364,7 +375,8 @@ def _merge_reports(name: str, parts: list[ModuleReport]) -> ModuleReport:
 def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         shard: Shard | None = None, record: Path | None = None,
         require_toolchain: bool = False, *, baseline_root: Path | None = None,
-        affected: bool = False, preview: bool = False, use_cache: bool = False) -> Reporter:
+        affected: bool = False, preview: bool = False, use_cache: bool = False,
+        progress: Callable[[str], None] | None = None) -> Reporter:
     """Run the suite and aggregate its verdicts. Optional record gets module counts and durations."""
     if jobs is not None and jobs < 1:
         raise ValueError("jobs must be positive")
@@ -447,11 +459,10 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                     cached_hits = test_cache.lookup_many(cache_dir, cache_ctx, names)
     run_names = [name for name in names if name not in cached_hits]
     if names:
-        max_default_jobs = 8 if sys.platform == "win32" else 12
-        default_jobs = min(max_default_jobs, max(1, os.process_cpu_count() or 1))
-        worker_budget = jobs or default_jobs
         timing_hints_path = _timing_hints_path(baseline_root, slow=slow, require_toolchain=require_toolchain)
+        probe_start = time.monotonic()
         primary_root = _primary_checkout(baseline_root)
+        worker_budget = _worker_budget(jobs, time.monotonic() - probe_start if primary_root is not None else 0.0)
         primary_hints_path = _timing_hints_path(primary_root, slow=slow, require_toolchain=require_toolchain)
         timing_hints = (
             _load_timing_hints(timing_hints_path) or _load_timing_hints(primary_hints_path)
@@ -489,6 +500,9 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             )
             scheduled_items = [(work_entries[idx][2], work_entries[idx][3]) for idx in scheduled_order]
             workers = min(worker_budget, len(scheduled_items))
+            if progress is not None:
+                progress(f"Running {len(run_names)} of {len(names)} test module(s) "
+                         f"with {workers} worker(s) ({len(cached_hits)} cached).")
             previous_workers = os.environ.get(hashing.TEST_WORKERS_ENV)
             previous_digest_cache = os.environ.get(hashing.DIGEST_CACHE_ENV)
             digest_cache_path = (
@@ -636,7 +650,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-cache", action="store_true",
                         help="run every selected module fresh without reusing cached passing verdicts")
     parser.add_argument("--jobs", type=int,
-                        help="worker processes (default: available CPUs capped at 8 on Windows, 12 on Linux)")
+                        help="worker processes (default: up to 12 on Linux, 8 on Windows or 2 with slow Git)")
     args = parser.parse_args(argv)
     if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be positive")
@@ -649,6 +663,7 @@ def main(argv: list[str] | None = None) -> int:
                  record=None if args.preview else timings.take_output_path(), require_toolchain=args.require_toolchain,
                  baseline_root=corpus.find_root() if args.only is None and args.shard is None else None,
                  affected=args.affected, preview=args.preview,
+                 progress=partial(print, file=sys.stderr, flush=True) if args.only is None and args.shard is None else None,
                  use_cache=not args.no_cache and args.only is None and args.shard is None and not args.affected)
     print("\n".join(report.out))
     return 1 if report.findings else 0

@@ -40,6 +40,13 @@ def _profiles() -> None:
                "full profile must run exactly one isolated generated campaign")
         ensure(all(step.seconds > 0 for step in full), "a validation step has no finite timeout")
         if platform == "win32":
+            automatic = validate.plan(platform, None, full=True)
+            ensure("--jobs" not in validate.plan(platform, None)[1].command
+                   and "--jobs" not in automatic[2].command,
+                   "default host validation must let the Windows runner adapt its worker count")
+            ensure(automatic[4].command[-2:] == ("--jobs", str(validate.DEFAULT_JOBS))
+                   and all(step.command[-2:] == ("--jobs", "4") for step in tests),
+                   "host scheduling changed the guest budget or ignored explicit jobs")
             ensure(full[0].command[:6] == ("wsl", "-u", "root", "-e", "python3", "-B")
                    and all(step.command[:6] == ("wsl", "-u", "root", "-e", "python3", "-B") for step in full[-3:]),
                    "Windows native qualification did not use the existing local WSL lane")

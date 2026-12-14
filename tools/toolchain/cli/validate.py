@@ -43,25 +43,27 @@ def require_toolchains() -> int:
     return 0
 
 
-def plan(platform: str, jobs: int, *, full: bool = False, static: bool = False,
+def plan(platform: str, jobs: int | None, *, full: bool = False, static: bool = False,
          no_cache: bool = False) -> tuple[Step, ...]:
     """Select complete command invocations without duplicating native qualification."""
-    if platform not in {"win32", "linux"} or jobs < 1 or (full and static):
+    if platform not in {"win32", "linux"} or (jobs is not None and jobs < 1) or (full and static):
         raise ValueError("validation requires Windows/Linux, positive jobs and one profile")
     local = (sys.executable, "tools/run.py")
     guest = ("wsl", "-u", "root", "-e", "python3", "-B", "tools/run.py") if platform == "win32" else local
     if static:
         return (Step("gate", (*local, "gate", "--portable"), 900),)
+    # Let the Windows runner choose its own limit from the checkout probe.
+    local_jobs = () if platform == "win32" and jobs is None else ("--jobs", str(jobs or DEFAULT_JOBS))
     if not full:
-        test_cmd = (*local, "test", "--no-cache", "--jobs", str(jobs)) if no_cache else (*local, "test", "--jobs", str(jobs))
+        cache_flags = ("--no-cache",) if no_cache else ()
         return (Step("gate", (*local, "gate"), 900),
-                Step("tests", test_cmd, 1800))
+                Step("tests", (*local, "test", *cache_flags, *local_jobs), 1800))
     probe = ("import sys; sys.path.insert(0, 'tools'); "
              "from toolchain.cli.validate import require_toolchains; "
              "raise SystemExit(require_toolchains())")
     preflight = (("wsl", "-u", "root", "-e", "python3", "-B", "-c", probe)
                  if platform == "win32" else (sys.executable, "-c", probe))
-    tests = (*local, "test", "--slow", "--no-cache", "--jobs", str(jobs))
+    tests = (*local, "test", "--slow", "--no-cache", *local_jobs)
     if platform == "linux":
         tests = (*tests, "--require-toolchain")
     steps = [Step("native-prerequisites", preflight, 90),
@@ -70,7 +72,7 @@ def plan(platform: str, jobs: int, *, full: bool = False, static: bool = False,
              Step("isolated-generated-tests", (*local, "holdfast", "generated-tests"), 240)]
     if platform == "win32":
         steps.append(Step("guest-tests-with-slow-cases", (
-            *guest, "test", "--slow", "--no-cache", "--require-toolchain", "--jobs", str(jobs)), 1800))
+            *guest, "test", "--slow", "--no-cache", "--require-toolchain", "--jobs", str(jobs or DEFAULT_JOBS)), 1800))
     steps.extend((Step("fresh-checked-parser-support", (*guest, "holdfast-parser", "support"), 3600),
                   Step("syntax-campaigns-and-migration", (*guest, "holdfast-parser", "syntax-campaigns"), 1800),
                   Step("elaboration-kernel-replay", (*guest, "holdfast-parser", "elaborate-qualify"), 1800)))
@@ -188,10 +190,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="append a quoted tools/run.py command for the guarantee being changed (repeatable)")
     parser.add_argument("--no-cache", action="store_true",
                         help="run behavioral tests fresh without reusing cached passing verdicts")
-    parser.add_argument("--jobs", type=int, default=DEFAULT_JOBS,
-                        help=f"behavioral-test worker processes (default: {DEFAULT_JOBS}); steps run sequentially")
+    parser.add_argument("--jobs", type=int,
+                        help="override the automatic behavioral-test worker count; steps run sequentially")
     args = parser.parse_args(argv)
-    if args.jobs < 1:
+    if args.jobs is not None and args.jobs < 1:
         parser.error("--jobs must be positive")
     if args.static and args.candidate:
         parser.error("--candidate requires the gate and behavioral suite")
