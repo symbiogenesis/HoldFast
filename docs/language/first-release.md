@@ -975,8 +975,17 @@ block and compartment. Given the initialized spans and write permissions,
 all modeled scrub and copy stores succeed. The proof preserves disjoint
 loads and derives the checksum byte load from initialization and successful
 framing, including the effects of clearing the destination. The caller
-must supply the initial memory mapping. Execution of the typed builtins,
-calls and control flow, and correspondence to the deployed image remain open.
+must supply the initial memory mapping.
+
+The [checksum call proof](../../tools/README.md#packet-clight-call) starts
+after the modeled clear with a selected payload index and the cursor in a
+separate descriptor block. It checks that the clear preserves the cursor,
+the pointer advance fits the 64-bit target and the unsigned load returns
+the selected byte. For the observed Clight call, the proof assumes the
+three argument temporaries, same-compartment symbol resolution and
+external operation laws for the seven builtins. It reaches the caller's
+result temporary with unchanged memory. The builtin implementation, loop
+execution and correspondence to the deployed image remain open.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with
