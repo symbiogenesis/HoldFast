@@ -53,6 +53,40 @@ def _dependent_edits() -> None:
     ensure(session.translate(_SOURCE) == holdfast.translate(_SOURCE), "failed edit poisoned repair")
 
 
+def _indirect_reads() -> None:
+    session = pure_session.PureSession()
+    source = b"""module Indirect;
+public const Nat Base = 2;
+public Nat Read() => Base;
+public Nat Proxy() => Read();
+public const Nat Limit = Proxy();
+public Nat Divide(Nat x) => x / Proxy();
+"""
+    changed = source.replace(b"Base = 2", b"Base = 5")
+    doubled = changed.replace(b"=> Base;", b"=> Base * 2;")
+    for current, expected in ((source, 2), (changed, 5), (doubled, 10)):
+        ensure(session.translate(current) == holdfast.translate(current), "stale transitive static call")
+        ensure(session.evaluate(current, "Limit", "Nat") == holdfast.StaticEvaluation("Nat", expected),
+               "indirect call retained an earlier body or constant")
+    zero = doubled.replace(b"Base = 5", b"Base = 0")
+    _same_refusal("type", lambda: holdfast.translate(zero), lambda: session.translate(zero))
+
+
+def _binding_edits() -> None:
+    session = pure_session.PureSession()
+    source = b"""module Bindings;
+public Nat Step(Nat x) => x;
+public Nat Call(Nat y) => Step(x: y);
+"""
+    session.translate(source)
+    for invalid, kind in ((source.replace(b"Nat x) => x", b"Nat z) => z"), "name"),
+                          (source.replace(b"Nat x", b"const Nat x"), "unsupported"),
+                          (source.replace(b"Nat Step", b"Nat Call"), "name"),
+                          (source.replace(b"Nat Step(Nat x) => x", b"bool Step(Nat x) => true"), "type")):
+        _same_refusal(kind, lambda invalid=invalid: holdfast.translate(invalid),
+                      lambda invalid=invalid: session.translate(invalid))
+
+
 def _inspection_views() -> None:
     session = pure_session.PureSession()
     edited = _SOURCE.replace(b"Initial", "Revised 🚀".encode()).replace(b"\n", b"\r\n")
@@ -75,6 +109,48 @@ def _inspection_views() -> None:
                "completion limits changed ordinary translation")
 
 
+def _resolver_edits() -> None:
+    source = b"""module Choices;
+public const Nat Spare = 1;
+public Nat Identity(Nat x) => x;
+public Nat Call(Nat Spare) => Identity(x: Spare) + 1;
+"""
+    # Renaming the constant removes shadowing and adds a completion in Call.
+    renamed = source.replace(b"Nat Spare =", b"Nat Other =")
+    extra = renamed.replace(b"=> x;", b"{ let copy = x; return copy; }")
+    for choices in (False, True):
+        session = pure_session.PureSession()
+        for current in (source, renamed, extra, source):
+            ensure(session.inspect(current, completion_options=choices)
+                   == holdfast.inspect_source(current, completion_options=choices),
+                   "stale symbol, argument label or visible completion after an earlier edit")
+
+
+def _counter_edits() -> None:
+    session = pure_session.PureSession()
+    independent = _SOURCE.replace(b"First(x)", b"x")
+    for current in (independent, independent.replace(b"Scale(Gain, x)", b"x"), independent):
+        ensure(session.translate(current) == holdfast.translate(current), "stale specialization binder")
+
+    source = b"""module Work;
+public const Nat Base = 1;
+public Nat Zero() => 0;
+public Nat Choose(const Nat x) { if (Zero() == x) { return 1; } else { return 2; } }
+public Nat Use() => Choose(0);
+"""
+    costly = source.replace(b"Base = 1", b"Base = 1 + 0")
+    # The costlier initializer exhausts optional guard evaluation during specialization.
+    with patch.object(holdfast, "MAX_STATIC_WORK", 14):
+        for current in (costly, source, costly):
+            emitted = session.translate(current)
+            ensure(emitted == holdfast.translate(current), "stale guard evaluation")
+            ensure(("(if " in emitted.gallina.split("Definition f_Use")[1]) == (current == costly),
+                   "expected only the expensive initializer to leave the guard undecided")
+    with patch.object(holdfast, "MAX_STATIC_WORK", 10):
+        session.translate(source)
+        _same_refusal("limit", lambda: holdfast.translate(costly), lambda: session.translate(costly))
+
+
 def _budgets() -> None:
     session = pure_session.PureSession()
     prefix = b"module Budget; public const Nat Base = 1;"
@@ -93,5 +169,9 @@ def _budgets() -> None:
 
 def cases() -> list[Case]:
     return [Case("incremental-dependencies-refusals-and-repair", _dependent_edits),
+            Case("incremental-transitive-static-and-divisor-reads", _indirect_reads),
+            Case("incremental-signature-and-duplicate-refusals", _binding_edits),
             Case("incremental-inspection-modes-and-detached-results", _inspection_views),
+            Case("incremental-symbol-and-completion-edits", _resolver_edits),
+            Case("incremental-binders-and-static-work", _counter_edits),
             Case("incremental-budget-changes-and-prefix-accounting", _budgets)]
