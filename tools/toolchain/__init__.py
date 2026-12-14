@@ -7,7 +7,7 @@ import hashlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from importlib import import_module
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain import ast as syntax
 from toolchain.ast import (
@@ -60,6 +60,7 @@ MAX_STATIC_DEPTH = 128
 MAX_STATIC_NAT = 10 ** MAX_LITERAL_DIGITS - 1
 MAX_OUTPUT_BYTES = 1_048_576
 type _Premises = frozenset[tuple[str, str, str]]
+type _Dependency = tuple[Literal["binding", "body"], str]
 
 
 def _nat_term(value: int) -> str:
@@ -128,10 +129,12 @@ class _Expression:
 
 @dataclass(frozen=True)
 class _Signature:
-    parameters: tuple[tuple[syntax.Name, ValueType, int | None], ...]
+    name: str
+    parameters: tuple[tuple[str, ValueType, int | None], ...]
     result: ValueType
     symbol: int | None
-    source: syntax.Function
+    const_parameters: frozenset[str]
+    is_const: bool
 
 
 @dataclass(frozen=True)
@@ -224,8 +227,9 @@ class _Elaborator:
     """Resolve and type located syntax, emitting only the established pure terms."""
 
     def __init__(self, facts: Facts | None = None, *, decisions: Decisions | None = None,
-                 lint_facts: bool = False) -> None:
-        self.functions: dict[str, _Signature] = {}
+                 lint_facts: bool = False, reads: set[_Dependency] | None = None) -> None:
+        self.reads = reads
+        self.functions: dict[str, tuple[_Signature, syntax.Function]] = {}
         # Functions see earlier constants only. Later declarations add fresh names.
         self.constants: dict[str, _Local] = {}
         self.static_work = MAX_STATIC_WORK
@@ -236,6 +240,23 @@ class _Elaborator:
         self.decisions = decisions
         self.lint_facts = lint_facts
         self.lint_error: HoldFastError | None = None
+
+    def _lookup_constant(self, name: str) -> _Local | None:
+        if self.reads is not None:
+            self.reads.add(("binding", name))
+        return self.constants.get(name)
+
+    def _lookup_function(self, name: str) -> _Signature | None:
+        if self.reads is not None:
+            self.reads.add(("binding", name))
+        entry = self.functions.get(name)
+        return None if entry is None else entry[0]
+
+    def _function_body(self, name: str) -> syntax.Function:
+        """Only evaluation and specialization depend on an earlier function's implementation."""
+        if self.reads is not None:
+            self.reads.add(("body", name))
+        return self.functions[name][1]
 
     def declaration(self, declaration: syntax.Function | syntax.Constant) -> str:
         if self.decisions is not None:
@@ -292,7 +313,7 @@ class _Elaborator:
         if self.facts is not None:
             self.facts.enter_scope("function", name.site)
         environment: dict[str, _Local] = {}
-        parameter_facts: list[tuple[syntax.Name, ValueType, int | None]] = []
+        parameter_facts: list[tuple[str, ValueType, int | None]] = []
         for parameter, value_type in function.parameters:
             if parameter.text in environment:
                 raise _error("name", f"duplicate parameter '{parameter.text}'", parameter.site)
@@ -301,15 +322,16 @@ class _Elaborator:
                                    f"{'const ' if required_static else ''}{parameter.text}: {value_type}",
                                    PureType(value_type))
             environment[parameter.text] = _Local(value_type, symbol, required_static=required_static)
-            parameter_facts.append((parameter, value_type, symbol))
+            parameter_facts.append((parameter.text, value_type, symbol))
         body = self._block(function.body, environment, 1)
         if self.facts is not None:
             self.facts.leave_scope()
         if body.value_type != function.result:
             raise _error("type", f"function '{name.text}' returns {body.value_type}, "
                          f"expected {function.result}", function.body.site)
-        self.functions[name.text] = _Signature(tuple(parameter_facts),
-                                               function.result, identity, function)
+        signature = _Signature(name.text, tuple(parameter_facts), function.result, identity,
+                               function.const_parameters, function.is_const)
+        self.functions[name.text] = signature, function
         binders = "".join(f" (v_{parameter.text} : {_TYPES[value_type]})"
                           for parameter, value_type in function.parameters)
         return f"Definition f_{name.text}{binders} : {_TYPES[function.result]} :=\n  {body.gallina}."
@@ -333,7 +355,7 @@ class _Elaborator:
                 self.facts.require_static_literal(current.site)
             if current.kind == "name":
                 name = cast("str", current.value)
-                local = environment.get(name) or self.constants.get(name)
+                local = environment.get(name) or self._lookup_constant(name)
                 if local is not None and local.static is None and not local.required_static:
                     raise _error("unsupported", f"constant initializer depends on runtime binding '{name}'; "
                                  "only earlier constants and static pure-call arguments are permitted", current.site)
@@ -347,7 +369,7 @@ class _Elaborator:
             self._static_tick(current.site)
             if current.kind == "name":
                 name = cast("str", current.value)
-                local = environment.get(name) or self.constants.get(name)
+                local = environment.get(name) or self._lookup_constant(name)
                 if local is not None and local.static is None:
                     return None
             pending.extend(current.children)
@@ -390,7 +412,7 @@ class _Elaborator:
         if kind == "name":
             binding = environment.get(name)
             if binding is None:
-                binding = self.constants.get(name)
+                binding = self._lookup_constant(name)
             value = binding.static if isinstance(binding, _Local) else binding
             if value is None:
                 raise _error("unsupported", f"constant initializer has no static value for '{name}'", expression.site)
@@ -409,10 +431,10 @@ class _Elaborator:
             return self._evaluate(expression.children[1], environment, depth + 1)
         depth += 1
         if kind == "call" and name != _SATURATING_SUB:
-            signature = self.functions[name]
+            function = self._function_body(name)
             inputs = {parameter.text: self._evaluate(child, environment, depth)
-                      for (parameter, _, _), child in zip(signature.parameters, expression.children, strict=True)}
-            return self._evaluate_block(signature.source.body, inputs, depth)
+                      for (parameter, _), child in zip(function.parameters, expression.children, strict=True)}
+            return self._evaluate_block(function.body, inputs, depth)
         left, right = expression.children
         first = self._evaluate(left, environment, depth).value
         second = self._evaluate(right, environment, depth).value
@@ -467,7 +489,7 @@ class _Elaborator:
         values: list[tuple[syntax.Binding | syntax.Constant, _Expression]] = []
         for binding in block.bindings:
             if isinstance(binding, syntax.Reassignment):
-                selected = extended.get(binding.name.text) or self.constants.get(binding.name.text)
+                selected = extended.get(binding.name.text) or self._lookup_constant(binding.name.text)
                 if selected is None:
                     raise _error("name", f"unbound assignment target '{binding.name.text}'", binding.name.site)
                 mode = "const" if selected.static is not None or selected.required_static else "immutable binding"
@@ -548,7 +570,7 @@ class _Elaborator:
             return self._expression(expression.children[0], environment, premises)
         name = cast("str", value)
         if kind == "name":
-            local = environment.get(name) or self.constants.get(name)
+            local = environment.get(name) or self._lookup_constant(name)
             if local is None:
                 raise _error("name", f"unbound value '{name}'", site)
             self._reference(local.symbol, site)
@@ -589,9 +611,9 @@ class _Elaborator:
             if any(label is not None for label in expression.labels):
                 raise _error("type", f"'{name}' takes positional arguments", site)
         elif kind == "call":
-            signature = self.functions.get(name)
+            signature = self._lookup_function(name)
             if signature is None:
-                local = environment.get(name) or self.constants.get(name)
+                local = environment.get(name) or self._lookup_constant(name)
                 if local is not None and (local.static is not None or local.required_static):
                     raise _error("type", f"constant '{name}' is a value and cannot be called", site)
                 raise _error("name", f"unknown or forward function '{name}'; "
@@ -607,39 +629,39 @@ class _Elaborator:
                         raise _error("name", "positional arguments cannot follow a named argument", expression.children[index - 1].site)
                 else:
                     labeled = True
-                    if label.text != parameter.text:
-                        raise _error("name", f"argument {index} to '{name}' must name parameter '{parameter.text}', "
+                    if label.text != parameter:
+                        raise _error("name", f"argument {index} to '{name}' must name parameter '{parameter}', "
                                      f"got '{label.text}'", label.site)
                     self._reference(symbol, label.site)
                 if argument.value_type != expected:
                     raise _error("type", f"argument {index} to '{name}' must be {expected}, "
                                  f"got {argument.value_type}", site)
-                if parameter.text in signature.source.const_parameters:
+                if parameter in signature.const_parameters:
                     try:
                         self._require_static(expression.children[index - 1], environment)
                     except HoldFastError as error:
                         if self.decisions is not None:
-                            self.decisions.refused(site, signature.source.name, error)
+                            self.decisions.refused(site, self._function_body(name).name, error)
                         raise
             self._reference(signature.symbol, site)
-            if signature.source.const_parameters:
+            if signature.const_parameters:
                 try:
-                    static_arguments = {parameter.text: self._static_value(source, environment)
+                    static_arguments = {parameter: self._static_value(source, environment)
                                         for (parameter, _, _), source in zip(signature.parameters, expression.children, strict=True)
-                                        if parameter.text in signature.source.const_parameters}
+                                        if parameter in signature.const_parameters}
                     closed_arguments = {key: value for key, value in static_arguments.items() if value is not None}
                     if len(closed_arguments) == len(static_arguments):
                         specialized = self._specialize(signature, arguments, closed_arguments, site)
                         if self.decisions is not None:
-                            self.decisions.record("Specialized", site, signature.source.name, "closed static inputs substituted; call eliminated")
+                            self.decisions.record("Specialized", site, self._function_body(name).name, "closed static inputs substituted; call eliminated")
                         return specialized
                 except HoldFastError as error:
                     if self.decisions is not None:
-                        self.decisions.refused(site, signature.source.name, error)
+                        self.decisions.refused(site, self._function_body(name).name, error)
                     raise
                 if self.decisions is not None:
                     pending = ", ".join(key for key, value in static_arguments.items() if value is None)
-                    self.decisions.record("SymbolicStaticArgument", site, signature.source.name,
+                    self.decisions.record("SymbolicStaticArgument", site, self._function_body(name).name,
                                           f"call retained pending static parameter(s): {pending}")
             term = f"f_{name}"
             if arguments:
@@ -769,7 +791,7 @@ class _Elaborator:
         """Instantiate static binders while evaluating each runtime argument exactly once."""
         self.specialization_depth += 1
         if self.decisions is not None:
-            self.decisions.expansions.append(syntax.Name(signature.source.name.text, site))
+            self.decisions.expansions.append(syntax.Name(signature.name, site))
         previous_facts = self.facts
         self.facts = None
         try:
@@ -777,15 +799,15 @@ class _Elaborator:
             environment: dict[str, _Local] = {}
             bindings: list[tuple[str, _Expression]] = []
             for (parameter, value_type, _), argument in zip(signature.parameters, arguments, strict=True):
-                value = static_arguments.get(parameter.text)
+                value = static_arguments.get(parameter)
                 if value is not None:
-                    environment[parameter.text] = _Local(value_type, None, value, True, self._literal(value))
+                    environment[parameter] = _Local(value_type, None, value, True, self._literal(value))
                 else:
                     fresh = f"holdfast_arg_{self.fresh_argument}"
                     self.fresh_argument += 1
                     bindings.append((fresh, argument))
-                    environment[parameter.text] = _Local(value_type, None, gallina=fresh)
-            body = self._block(signature.source.body, environment, 1)
+                    environment[parameter] = _Local(value_type, None, gallina=fresh)
+            body = self._block(self._function_body(signature.name).body, environment, 1)
             for fresh, argument in reversed(bindings):
                 body = self._bounded(body.value_type, f"(let {fresh} := {argument.gallina} in {body.gallina})",
                                      (argument, body), site)
