@@ -5,7 +5,7 @@ See the [authoring tools contract](../../docs/tooling/authoring-tools.md).
 """
 
 import re
-from dataclasses import dataclass, fields, is_dataclass
+from dataclasses import dataclass
 from typing import cast
 
 import toolchain as holdfast
@@ -118,16 +118,6 @@ def _fingerprint(parts: list[_Part]) -> tuple[object, ...]:
     return tuple(result)
 
 
-def _shape(value: object) -> object:
-    """Erase source positions from the existing compiler's located syntax."""
-    if is_dataclass(value) and not isinstance(value, type):
-        return (type(value).__name__, tuple((field.name, _shape(getattr(value, field.name)))
-                                            for field in fields(value) if field.name != "site"))
-    if isinstance(value, tuple):
-        return tuple(_shape(child) for child in value)
-    return value
-
-
 def _render(parts: list[_Part]) -> bytes:
     lines: list[str] = []
     current = ""
@@ -223,7 +213,7 @@ def _format(
     if checked is not None:
         checked = holdfast._check_parsed(result, candidate, lint=checked.collects_lints)
     rendered = _parts(result)
-    if _fingerprint(parts) != _fingerprint(rendered) or _shape(original) != _shape(candidate):
+    if _fingerprint(parts) != _fingerprint(rendered) or syntax.match_syntax(original, candidate) is None:
         raise syntax.HoldFastError("format", 1, 1, "formatting changed tokens, comments or syntax")
     if _render(rendered) != result:
         raise syntax.HoldFastError("format", 1, 1, "formatting did not reach a stable layout")

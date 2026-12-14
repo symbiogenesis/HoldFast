@@ -94,36 +94,55 @@ finding must match the requested source digest.
 
 ### Rechecking after an edit
 
-Each [pure declaration](../../tools/toolchain/__init__.py) can see all earlier
-declarations. The session compares the new located syntax with its last
-successful revision, starting at the module name. It reuses the matching
-prefix and checks everything from the first difference onward. For example,
-editing the third of four functions rechecks the third and fourth functions,
-even if the fourth has no direct call to the third. Moving a declaration to
-another line changes its site and stops reuse there.
+A [pure declaration](../../tools/toolchain/__init__.py) can use only earlier
+declarations. The session walks the new module in source order. For each name,
+it compares the [decoded syntax](../../tools/toolchain/ast.py) with the last
+successful revision. The [formatter](authoring-tools.md#qualification) shares
+this comparison. Moving a declaration or changing whitespace can preserve its
+meaning. The resolver maps the old sites to the new ones before publishing
+symbols, uses and completion choices. It reads documentation from the new bytes.
+
+The checker records which earlier bindings and function bodies it reads.
+An ordinary call reads a signature, including parameter names, types and
+static requirements. Static evaluation and specialization also read the
+bodies they enter and the bindings used inside those bodies. This includes
+evaluation to establish an [arithmetic premise](pure-prototype.md#extended-pure-expressions).
+
+For example, suppose `Call` calls `Add`, a constant `Result` evaluates
+`Call(1)`, and `Divide` uses `Result` as its divisor. Editing only the body of
+`Add` rechecks `Add` and `Result`. The signature still satisfies `Call`.
+If the checked value and facts of `Result` are unchanged, the session can
+reuse `Divide`. If the divisor becomes zero, the checker reports the error at
+the current site. Deleting a dependency or moving it below a use forces the
+resolver to check the use again.
 
 The session keeps one revision for translation and evaluation and one for
-resolver inspection. Each retained declaration contributes one binding and
-its emitted definition. The session restores the remaining static work,
-guard evaluation state, fresh argument counter and resolver inventory lengths.
-Changing the relevant limits or requesting a different completion inventory
-forces a fresh check. Inspection limits never restrict ordinary translation.
+resolver inspection. It retains the emitted definition, binding, reads and
+resource use of each declaration. Reuse charges static work and output bytes.
+If a budget could change a guard decision, a generated binder would have
+a different name, or a resolver limit could be exceeded, the checker runs
+again. Resolver reuse also requires matching symbol IDs. Completion considers
+all visible constants, including those the expression never names. Changing
+the module name, relevant limits or completion profile starts a fresh check.
 Full syntax and scope exports, compiler traces and decision remarks run fresh.
 
-Every emission charges the complete output and hashes the current bytes.
-The resolver reads documentation from the current source, even when changing
-a comment leaves all declaration sites intact. A failed check publishes no
-partial result. A later repair can reuse the previous successful prefix.
-Worker exit releases the retained revisions. This reuse applies to the pure
-single-module language. Locked packages check their
-[dependency closure](elaboration-prototype.md#locked-mathematical-packages)
-and proof sessions enforce their own
+Every emission hashes the current source. Failed checks leave the last
+successful revision intact. Worker exit releases both revisions. The
+[edit tests](../../tools/tests/test_holdfast_incremental.py) compare results
+and refusals with fresh checks. The
+[worker tests](../../tools/tests/test_holdfast_compiler_worker.py) count
+the declarations checked through the framed interface.
+
+[Locked package navigation](lsp-prototype.md#locked-mathematical-package-navigation)
+shares a separate immutable snapshot across editor queries. Its reuse requires
+revalidating the [complete dependency closure](elaboration-prototype.md#locked-mathematical-packages)
+and overlays. Proof sessions enforce their own
 [invalidation rules](../language/core-design.md#typed-holes-and-invalidation).
 
-The [edit tests](../../tools/tests/test_holdfast_incremental.py) compare
-incremental results and refusals with fresh checks. The
-[worker tests](../../tools/tests/test_holdfast_compiler_worker.py) count
-the declarations actually checked through the framed interface.
+These boundaries draw on [Roslyn's immutable compilations](https://learn.microsoft.com/en-us/dotnet/csharp/roslyn-sdk/compiler-api-model),
+[rustc's comparison of query results](https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation-in-detail.html)
+and [Zig's distinction between types and compile-time values](https://mlugg.co.uk/posts/incremental-compilation-internals/).
+Source order lets HoldFast validate the pure dependencies in a single forward pass.
 
 ### Coordinates and identity
 

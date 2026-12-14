@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bounded diagnostic facts recorded by the pure compiler's own resolver."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from toolchain.ast import HoldFastError, Name, Site, ValueType
@@ -101,17 +101,36 @@ class Facts:
         return Resolution(self.collect_completion_options, tuple(self.symbols), tuple(self.occurrences),
                           tuple(self.completions.items()), tuple(self.literal_completions.items()))
 
-    def inherit(self, previous: Resolution, boundary: ResolutionBoundary) -> None:
-        """Copy only an unchanged prefix. Read documentation from the new source."""
+    def replay(self, previous: Resolution, start: ResolutionBoundary, end: ResolutionBoundary,
+               sites: dict[Site, Site]) -> bool:
+        """Append one checked declaration or leave it to the resolver for a precise refusal."""
         if (self.collect_expression_types
                 or self.collect_completion_options != previous.collect_completion_options):
             raise ValueError("incompatible inspection profiles")
-        self.symbols = list(previous.symbols[:boundary.symbols])
-        self.occurrences = list(previous.occurrences[:boundary.occurrences])
-        self.completions = dict(previous.completions[:boundary.completions])
-        self.literal_completions = dict(previous.literals[:boundary.literals])
-        # Static filtering can narrow the recorded choices after the work has been charged.
-        self.completion_count = boundary.option_count
+        # Keep absolute symbol IDs. Charge options before static filtering narrowed the choices.
+        options = end.option_count - start.option_count
+        choices_used = len(self.completions) + len(self.literal_completions)
+        extra_choices = (end.completions - start.completions) + (end.literals - start.literals)
+        if (len(self.symbols) != start.symbols or end.symbols > MAX_SYMBOLS
+                or len(self.occurrences) + end.occurrences - start.occurrences > MAX_OCCURRENCES
+                or choices_used + extra_choices > MAX_OCCURRENCES
+                or self.completion_count + options > MAX_COMPLETION_OPTIONS):
+            return False
+        symbols = previous.symbols[start.symbols:end.symbols]
+        occurrences = previous.occurrences[start.occurrences:end.occurrences]
+        if sites:
+            self.symbols.extend(replace(item, name=Name(item.name.text, sites.get(item.name.site, item.name.site)))
+                                for item in symbols)
+            self.occurrences.extend(replace(item, site=sites.get(item.site, item.site)) for item in occurrences)
+        else:
+            self.symbols.extend(symbols)
+            self.occurrences.extend(occurrences)
+        for site, choices in previous.completions[start.completions:end.completions]:
+            self.completions[sites.get(site, site)] = choices
+        for site, literal in previous.literals[start.literals:end.literals]:
+            self.literal_completions[sites.get(site, site)] = literal
+        self.completion_count += options
+        return True
 
     def enter_scope(self, kind: str, site: Site) -> None:
         """Record the resolver's lexical environment boundaries for full snapshots."""

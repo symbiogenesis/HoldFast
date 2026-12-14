@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import toolchain as pure
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, raises
 from toolchain import ast, compiler_worker, facts
 from toolchain.pure_session import PureSession
 
@@ -50,14 +50,14 @@ def _batch(requests: list[tuple[bytes, list[str]]]) -> tuple[list[str], list[obj
     return visited, results
 
 
-def _prefix_work() -> None:
+def _diagnostic_work() -> None:
     edited = _SOURCE.replace(b"Add(x)", b"Add(0)")
     broken = edited.replace(b"Add(0)", b"Bad(0)")
     dependency = edited.replace(b"x + Base", b"x * Base")
     visited, results = _batch([(source, []) for source in
                                (_SOURCE, edited, broken, edited, dependency, dependency)])
-    ensure(visited == ["Base", "Add", "Call", "Call", "Call", "Add", "Call"],
-           f"expected exactly the changed suffix and its dependents, got {visited}")
+    ensure(visited == ["Base", "Add", "Call", "Call", "Call", "Add"],
+           f"body-only edit invalidated a runtime caller or lost a check: {visited}")
     refusal = results[2]
     ensure(results == [None, None, refusal, None, None, None]
            and isinstance(refusal, dict) and refusal["kind"] == "name",
@@ -65,12 +65,43 @@ def _prefix_work() -> None:
     ensure(_batch([(edited, [])])[0] == ["Base", "Add", "Call"], "worker restart retained a revision")
 
 
+def _static_reads() -> None:
+    source = _SOURCE + b"""public const Nat Result = Call(1);
+public Nat Divide(Nat x) => x / Result;
+public Nat Independent() => 7;
+"""
+    # Add(1) still returns 2. Re-evaluate Result, then stop at its unchanged value.
+    same = source.replace(b"x + Base", b"x * 2")
+    changed = same.replace(b"x * 2", b"x * 3")
+    broken = changed.replace(b"x * 3", b"x * 0")
+    visited, results = _batch([(current, []) for current in (source, same, changed, broken, changed)])
+    ensure(visited == ["Base", "Add", "Call", "Result", "Divide", "Independent",
+                       "Add", "Result", "Add", "Result", "Divide", "Add", "Result", "Divide"],
+           f"unexpected transitive work or failure recovery: {visited}")
+    refusal = results[3]
+    ensure(isinstance(refusal, dict) and refusal["kind"] == "type" and refusal["line"] == 7
+           and results == [None, None, None, refusal, None], "stale divisor proof or worker state")
+
+
+def _source_order() -> None:
+    inserted = _SOURCE.replace(b"public Nat Add", b"public Nat Extra() => 0;\npublic Nat Add")
+    forward = _SOURCE.replace(b"public Nat Add(Nat x) => x + Base;\n", b"") + b"public Nat Add(Nat x) => x + Base;"
+    visited, results = _batch([(source, []) for source in (_SOURCE, inserted, forward, _SOURCE)])
+    ensure(visited == ["Base", "Add", "Call", "Extra", "Call"],
+           f"unexpected work after insert, forward reference and repair: {visited}")
+    refusal = results[2]
+    ensure(isinstance(refusal, dict) and refusal["kind"] == "name" and refusal["line"] == 4,
+           "a later declaration supplied an earlier call")
+
+
 def _resolver_work() -> None:
     new_doc = _SOURCE.replace(b"Original", "Revised 🚀".encode()).replace(b"\n", b"\r\n")
     new_tail = new_doc.replace(b"Add(x)", b"Add(2)")
-    sources = [_SOURCE, new_doc, new_tail]
+    moved = new_tail.replace(b"public Nat Add", b"\npublic Nat Add").replace(b"Add(2)", b"Add(  2  )")
+    body = moved.replace(b"x + Base", b"x * Base")
+    sources = [_SOURCE, new_doc, new_tail, moved, body]
     visited, results = _batch([(source, ["--inspect-completion"]) for source in sources])
-    ensure(visited == ["Base", "Add", "Call", "Call"], f"unexpected resolver work {visited}")
+    ensure(visited == ["Base", "Add", "Call", "Call", "Add"], f"unexpected resolver work {visited}")
     for source, result in zip(sources, results, strict=True):
         expected = pure.inspect_source(source, completion_options=True)
         expected["source_sha256"] = hashlib.sha256(source).hexdigest()
@@ -92,7 +123,25 @@ def _completion_budget() -> None:
                 raise AssertionError("static narrowing refunded the prefix's charged completion options")
 
 
+def _resolver_budget_after_edit() -> None:
+    source = b"module M;\npublic Nat A(Nat x) => x;\npublic Nat B(Nat y) => y;"
+    more = source.replace(b"=> x;", b"=> x + x;")
+    for limit, maximum in (("MAX_OCCURRENCES", 6), ("MAX_COMPLETION_OPTIONS", 2)):
+        with patch.object(facts, limit, maximum):
+            session = PureSession()
+            session.inspect(source, completion_options=True)
+            for inspect in (pure.inspect_source, session.inspect):
+                with raises(pure.HoldFastError, msg=f"reuse bypassed {limit} after an earlier edit") as raised:
+                    inspect(more, completion_options=True)
+                error = raised.exception
+                ensure(error.kind == "inspection-limit" and error.line == 3 and error.column == 24,
+                       f"wrong refusal site for {limit}: {error.line}, {error.column}")
+
+
 def cases() -> list[Case]:
-    return [Case("diagnostics-recheck-declaration-suffix", _prefix_work),
+    return [Case("diagnostics-recheck-changed-declarations", _diagnostic_work),
+            Case("static-body-and-value-dependencies", _static_reads),
+            Case("reordered-declarations-still-require-earlier-bindings", _source_order),
             Case("resolver-reuses-decisions-and-rebinds-source", _resolver_work),
-            Case("reused-completions-retain-budget", _completion_budget)]
+            Case("reused-completions-retain-budget", _completion_budget),
+            Case("recheck-cached-sites-at-resolver-limits", _resolver_budget_after_edit)]

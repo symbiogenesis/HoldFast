@@ -7,8 +7,8 @@ import bisect
 import hashlib
 import re
 from collections.abc import Callable
-from dataclasses import dataclass
-from functools import cached_property
+from dataclasses import dataclass, fields, is_dataclass
+from functools import cache, cached_property
 from typing import Literal, cast
 
 MAX_SOURCE_BYTES = 65_536
@@ -213,6 +213,45 @@ class Function:
 class Module:
     name: Name
     declarations: tuple[Function | Constant, ...]
+
+
+@cache
+def _syntax_fields(node: type[object], locate: bool) -> tuple[str, ...]:
+    if not is_dataclass(node):
+        return ()
+    return tuple(field.name for field in fields(node) if locate or field.name != "site")
+
+
+def match_syntax(old: Module | Function | Constant, current: Module | Function | Constant, *,
+                 locate: bool = False) -> dict[Site, Site] | None:
+    """Compare decoded syntax modulo locations. Optionally map old sites to current ones.
+
+    An empty mapping means no relocation is needed. A mismatch or an ambiguous
+    relocation returns None. Token and comment checks belong to the formatter.
+    """
+    if old == current:
+        return {}
+    sites: dict[Site, Site] = {}
+    pending: list[tuple[object, object]] = [(old, current)]
+    while pending:
+        left, right = pending.pop()
+        if type(left) is not type(right):
+            return None
+        if isinstance(left, tuple) and isinstance(right, tuple):
+            if len(left) != len(right):
+                return None
+            pending.extend(zip(left, right, strict=True))
+        elif isinstance(left, Site) and isinstance(right, Site):
+            if sites.setdefault(left, right) != right:
+                return None
+        elif names := _syntax_fields(type(left), locate):
+            for name in names:
+                first, second = getattr(left, name), getattr(right, name)
+                if first is not second:
+                    pending.append((first, second))
+        elif left != right:
+            return None
+    return sites
 
 
 def position(prefix: str) -> Site:

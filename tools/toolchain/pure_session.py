@@ -10,38 +10,68 @@ type _Declaration = ast.Function | ast.Constant
 
 
 @dataclass(frozen=True)
+class _State:
+    work: int
+    guard_exhausted: bool
+    fresh: int
+    constants: int
+    boundary: facts.ResolutionBoundary | None
+
+    @classmethod
+    def capture(cls, checker: pure._Elaborator) -> _State:
+        return cls(checker.static_work, checker.guard_evaluation_exhausted, checker.fresh_argument,
+                   len(checker.constants), None if checker.facts is None else checker.facts.boundary())
+
+
+@dataclass(frozen=True)
 class _Definition:
     declaration: _Declaration
     gallina: str
     binding: pure._Signature | pure._Local
-    static_work: int
-    guard_evaluation_exhausted: bool
-    fresh_argument: int
-    boundary: facts.ResolutionBoundary | None
+    reads: frozenset[pure._Dependency]
+    before: _State
+    after: _State
+
+    def replay(self, checker: pure._Elaborator, current: _Declaration, sites: dict[ast.Site, ast.Site],
+               previous: facts.Resolution | None, same_constants: bool) -> bool:
+        name = current.name.text
+        if name in checker.functions or name in checker.constants:
+            return False
+        work = self.before.work - self.after.work
+        fresh = self.after.fresh - self.before.fresh
+        # An optional guard can roll back its work on exhaustion. A different budget
+        # may let it succeed, changing which branch gets specialized.
+        if (checker.static_work < work or checker.guard_evaluation_exhausted != self.before.guard_exhausted
+                or (self.before.guard_exhausted != self.after.guard_exhausted and checker.static_work != self.before.work)
+                or (fresh and checker.fresh_argument != self.before.fresh)):
+            return False
+        if checker.facts is not None:
+            if previous is None or self.before.boundary is None or self.after.boundary is None:
+                raise RuntimeError("missing resolver decisions")
+            if (previous.collect_completion_options
+                    and (not same_constants or self.before.constants != len(checker.constants))):
+                return False
+            if not checker.facts.replay(previous, self.before.boundary, self.after.boundary, sites):
+                return False
+
+        checker.static_work -= work
+        checker.guard_evaluation_exhausted = self.after.guard_exhausted
+        checker.fresh_argument += fresh
+        if isinstance(self.binding, pure._Signature):
+            if not isinstance(current, ast.Function):
+                raise TypeError("expected function declaration")
+            checker.functions[name] = self.binding, current
+        else:
+            checker.constants[name] = self.binding
+        return True
 
 
 @dataclass(frozen=True)
 class _Revision:
-    name: ast.Name
+    name: str
     limits: tuple[int, ...]
     definitions: tuple[_Definition, ...]
     resolutions: facts.Resolution | None
-
-    def prefix(self, module: ast.Module, limits: tuple[int, ...],
-               resolutions: facts.Facts | None) -> tuple[_Definition, ...]:
-        if self.name != module.name or self.limits != limits:
-            return ()
-        if (self.resolutions is None) != (resolutions is None):
-            return ()
-        if (self.resolutions is not None and resolutions is not None
-                and self.resolutions.collect_completion_options != resolutions.collect_completion_options):
-            return ()
-        count = 0
-        for old, current in zip(self.definitions, module.declarations, strict=False):
-            if old.declaration != current:
-                break
-            count += 1
-        return self.definitions[:count]
 
 
 def _compile(source: bytes, module: ast.Module, previous: _Revision | None,
@@ -49,52 +79,60 @@ def _compile(source: bytes, module: ast.Module, previous: _Revision | None,
     limits = (pure.MAX_STATIC_WORK, pure.MAX_STATIC_DEPTH, pure.MAX_STATIC_NAT, pure.MAX_LITERAL_DIGITS,
               pure.MAX_BLOCK_DEPTH, pure.MAX_EXPRESSION_DEPTH, pure.MAX_OUTPUT_BYTES)
     if resolutions is not None:
-        limits += (facts.MAX_SYMBOLS, facts.MAX_OCCURRENCES, facts.MAX_COMPLETION_OPTIONS)
-    prefix = () if previous is None else previous.prefix(module, limits, resolutions)
-    checker = pure._Elaborator(resolutions)
-    if prefix:
-        # A definition adds exactly one binding. Keep linear storage even for long modules.
-        for item in prefix:
-            name = item.declaration.name.text
-            if isinstance(item.binding, pure._Signature):
-                checker.functions[name] = item.binding
-            else:
-                checker.constants[name] = item.binding
-        last = prefix[-1]
-        checker.static_work = last.static_work
-        checker.guard_evaluation_exhausted = last.guard_evaluation_exhausted
-        checker.fresh_argument = last.fresh_argument
-        if resolutions is not None:
-            if previous is None or previous.resolutions is None or last.boundary is None:
-                raise RuntimeError("missing resolver prefix")
-            resolutions.inherit(previous.resolutions, last.boundary)
-
+        limits += (facts.MAX_SYMBOLS, facts.MAX_OCCURRENCES, facts.MAX_COMPLETION_OPTIONS,
+                   int(resolutions.collect_completion_options))
+    if previous is not None and (previous.name != module.name.text or previous.limits != limits):
+        previous = None
+    prior = {} if previous is None else {item.declaration.name.text: item for item in previous.definitions}
+    prior_facts = None if previous is None else previous.resolutions
+    reads: set[pure._Dependency] = set()
+    checker = pure._Elaborator(resolutions, reads=reads)
     definitions: list[_Definition] = []
+    unchanged: set[pure._Dependency] = set()
+    same_constants = True
 
     def define(declaration: _Declaration) -> str:
-        if len(definitions) < len(prefix):
-            item = prefix[len(definitions)]
+        nonlocal same_constants
+        name = declaration.name.text
+        old = prior.get(name)
+        sites = None if old is None else ast.match_syntax(old.declaration, declaration, locate=resolutions is not None)
+        before = definitions[-1].after if definitions else _State.capture(checker)
+        if (old is not None and sites is not None and old.reads <= unchanged
+                and old.replay(checker, declaration, sites, prior_facts, same_constants)):
+            gallina, dependencies = old.gallina, old.reads
         else:
+            reads.clear()
             gallina = checker.declaration(declaration)
-            name = declaration.name.text
-            binding = checker.functions[name] if isinstance(declaration, ast.Function) else checker.constants[name]
-            item = _Definition(declaration, gallina, binding, checker.static_work,
-                               checker.guard_evaluation_exhausted, checker.fresh_argument,
-                               None if resolutions is None else resolutions.boundary())
-        definitions.append(item)
-        return item.gallina
+            dependencies = frozenset(reads)
+
+        # Only earlier, still available results can satisfy the next declaration's reads.
+        # A different implementation can publish the same signature or constant.
+        if isinstance(declaration, ast.Function):
+            binding = checker.functions[name][0]
+            if sites is not None:
+                unchanged.add(("body", name))
+        else:
+            binding = checker.constants[name]
+            # Completions enumerate even otherwise unread constants. Their absolute
+            # symbol IDs and the count at the replay point also rule out removals.
+            if (old is None or not isinstance(old.binding, pure._Local)
+                    or old.binding.symbol != binding.symbol or old.binding.value_type != binding.value_type):
+                same_constants = False
+        if old is not None and old.binding == binding:
+            unchanged.add(("binding", name))
+        definitions.append(_Definition(declaration, gallina, binding, dependencies, before, _State.capture(checker)))
+        return gallina
 
     translation = pure._emit_module(source, module, define)
     frozen = None if resolutions is None else resolutions.freeze_resolution()
-    return translation, checker, _Revision(module.name, limits, tuple(definitions), frozen)
+    return translation, checker, _Revision(module.name.text, limits, tuple(definitions), frozen)
 
 
 class PureSession:
     """One sequential caller's last successful check and last resolver inspection.
 
-    Each request parses and decodes its exact bytes. Only the common prefix of
-    located declarations has identical inputs, including all earlier bindings.
-    Never return retained mutable state or publish an unfinished revision.
+    Parse each request's exact bytes, then validate declaration reads in source
+    order. Never return retained mutable state or publish an unfinished revision.
     """
 
     def __init__(self) -> None:
