@@ -8901,3 +8901,20 @@ stated propositions. Rocq rejects a zero substituted for a symbolic factor.
 The [independent checker](../extensions/proof-automation-kernel-diversity.md#local-gallina-packages)
 supports a smaller Gallina fragment than the linked packages use.
 [Remaining trial](../../PLAN.md#q25hz)
+
+<a id="q25db-qualify-complete-proof-authorship-for-the-frozen-proof-inventory"></a>
+
+## Q25db · Qualify complete proof authorship for the frozen proof inventory
+
+Partial evidence on 2026-12-14. Rocq checked [triangular sums](../../examples/induction.hf)
+by induction on a natural measure, [price bounds](../../examples/quantifiers.hf)
+by specializing universal premises and [remainder identities](../../examples/number_theory.hf)
+by congruence and polynomial division. The audits reported no added axioms.
+The [divisibility and packing replay](../../tools/tests/test_holdfast_divisibility.py)
+checks six public claims across two locked packages with no assumptions.
+The client opens the quotient and remainder of an imported theorem.
+
+Controls cover a nondecreasing recursive call, an out-of-range index,
+a corrupted congruence proof, a wrong witness type and an attempt to
+return a witness from executable code.
+[Proof rules](../tooling/elaboration-prototype.md#induction) · [Remaining inventory work](../../PLAN.md#q25db)

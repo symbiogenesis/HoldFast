@@ -976,15 +976,27 @@ Multiple postconditions keep the explicit proof block. The ordinary
 premises, termination, proof checking, obligations and replay remain
 unchanged. A proof assertion of an existential can directly supply a
 witness, for example `assert exists (Nat n) => n + 1 == 2 by witness(1);`.
-For a single existential binder this checks the witness against the
-binder's type and discharges the optional [guard](#quantifier-guards) and
-the body with capture-avoiding substitution of that witness. A wrong
-witness, unresolved proof or unsupported goal
-cannot become an assumption. The witness name is contextual in a direct
+For a single binder the expression supplies one witness, even when the
+witness is a pair. For successive binders, `witness((a, b))` supplies
+two witnesses. Check each expression against its binder's type after
+substituting earlier witnesses. Prove the optional [guard](#quantifier-guards)
+and the body at the chosen witnesses. A wrong witness, unresolved proof
+or unsupported goal cannot become an assumption.
+The witness name is contextual in a direct
 `by witness(e)` justification
 (including a short declaration proof). Elsewhere it is an ordinary identifier;
 parenthesize an ordinary call to distinguish it from witness introduction.
 [Proof mode](reference.md#proof-mode)
+
+In a lemma or theorem proof of a proposition, or an assertion's `by`
+block, `let (x, h) = evidence;` opens an existential proof. The right
+side can be a lemma call, a proof in scope or an existential proposition
+such as `(exists (Nat i) => n == d * i)` that the checker must first
+prove. Each name except the last binds one witness. The last binds the
+proof of the remaining proposition, including any guard. Use `_` to
+omit a name. The fact is still available to proof search. These bindings
+are local to the proof and cannot supply an executable result.
+[Example with two witnesses](../tooling/elaboration-prototype.md#divisibility-and-packing)
 
 **Nested record updates.** `table with { First.Count = count }` updates
 the selected field of a copyable record without repeating its receiver.

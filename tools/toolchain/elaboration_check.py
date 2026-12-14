@@ -36,8 +36,15 @@ from toolchain.hashing import file_sha256, installed_library_hashes
 from toolchain.hashing import sha256_bytes as _sha256
 
 TIMEOUT = 120
-EXAMPLE = "examples/dependent.hf"
-WORD_COUNT_EXAMPLE = "examples/word_count.hf"
+EXAMPLES = {
+    "authored-example": "examples/dependent.hf",
+    "borrowed-word-count": "examples/word_count.hf",
+    "grid-arithmetic": "examples/arithmetic.hf",
+    "modular-arithmetic": "examples/number_theory.hf",
+    "quantified-prices": "examples/quantifiers.hf",
+    "measured-induction": "examples/induction.hf",
+    "divisibility": "examples/math-packages/divisibility/v1/Divisibility.hf",
+}
 
 
 @dataclass(frozen=True)
@@ -53,7 +60,7 @@ class Fixture:
     freeze_expectations: tuple[tuple[str, str], ...] = ()
 
 
-def fixtures(example: bytes, word_count: bytes) -> tuple[Fixture, ...]:
+def fixtures(root: Path) -> tuple[Fixture, ...]:
     """Independent source examples and well-formed semantic negative neighbors."""
     positives = (
         ("generic-slot-prefix-relocation", """module SlotsProof;
@@ -1090,6 +1097,16 @@ public Nat RoundTripOwned()
          "proof { assert value == value; }", "name"),
         ("existential-invalid-witness", "lemma Wrong() ensures exists (Nat value) => value == 1 "
          "proof { assert exists (Nat value) => value == 1 by 0; }", "type"),
+        ("existential-wrong-remainder", "lemma Wrong() ensures exists (Nat q, Nat r) when r < 5 => 17 == 5 * q + r "
+         "proof by witness((2, 7));", "type"),
+        ("unproved-existential", "lemma Wrong(Nat n) ensures n == 0 proof { "
+         "let (k, _) = (exists (Nat x) when x == 0 => n == x); assert n == 0; }", "type"),
+        ("universal-outside-guard", "lemma Wrong(Fn(Nat) -> Nat f, Nat n) "
+         "requires forall (Nat i) when i < n => f(i) == 0 ensures f(n) == 0 proof { assert f(n) == 0; }", "type"),
+        ("induction-equal-measure", "lemma Wrong(Nat n) decreases n + 1 ensures n == 0 "
+         "proof { assert n == 0 by Wrong(n); }", "type"),
+        ("different-residue", "lemma Wrong(Nat x) ensures (x + 1) % 2 == x % 2 "
+         "proof { assert (x + 1) % 2 == x % 2; }", "type"),
         ("recursion-non-decreasing", "definition Nat Bad(Nat n) => Bad(n);", "type"),
         ("recursion-wrong-decreases-parameter",
          "definition Nat Bad(Nat a, Nat b) decreases a => match (b) { 0 => 0, Succ(k) => Bad(a, k) };", "type"),
@@ -1897,7 +1914,7 @@ Nat Wrong() ~> none => Apply(Forward);
               for name, source, expected in wide_refusals),
             *(Fixture(name, ("module SignedNegative; " + source).encode(), "type", word_proofs=True,
                       refusal_contains=f"integer {operation} may overflow") for name, source, operation in signed_refusals),
-            Fixture("authored-example", example), Fixture("borrowed-word-count", word_count),
+            *(Fixture(name, holdfast_parser.read_source(root / path)) for name, path in EXAMPLES.items()),
             pure, division, natural_arithmetic, dependent_playground, intervals, span_model, *composed_checks,
             *indexed_loan_checks, slots, capacity, widths,
             *(Fixture(name, ("module NatNegativeReplay; " + source).encode(), "type", refusal_contains=message)
@@ -1971,8 +1988,7 @@ def _run(arguments: list[str], directory: Path, log: Path,
 
 def _inputs(root: Path) -> dict[str, str]:
     paths = (
-        EXAMPLE,
-        WORD_COUNT_EXAMPLE,
+        *EXAMPLES.values(),
         "tools/opam/rocq.lock",
         "tools/pyproject.toml",
         "tools/uv.lock",
@@ -2298,7 +2314,7 @@ def qualify(root: Path) -> dict[str, object]:
             outputs = _parser_outputs(compiled)
             attempt.update({"inputs": inputs, "toolchain": tools, "runtime": runtime,
                             "parser": parser_receipt, "parser_outputs": outputs})
-            cases = fixtures(holdfast_parser.read_source(root / EXAMPLE), holdfast_parser.read_source(root / WORD_COUNT_EXAMPLE))
+            cases = fixtures(root)
             with tempfile.TemporaryDirectory(prefix="holdfast-prelude-") as prelude_tmp:
                 prelude_dir = Path(prelude_tmp)
                 if cast("object", _case) is _UNPATCHED_CASE and any(not case.pure and case.expected == "accepted" for case in cases):

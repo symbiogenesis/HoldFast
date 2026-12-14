@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: Apache-2.0
+module Packing.Batches;
+
+import Math.Divisibility;
+
+/// Pack the enlarged order using the original remainder.
+public theorem ExtraBoxes(Nat items, Nat size, Nat extra)
+    requires size != 0
+    ensures exists (Nat boxes, Nat loose) when loose < size => items + extra * size == boxes * size + loose
+proof
+{
+    let (q, r, _) = Divisibility.Division(items, size);
+    assert r < size;
+    assert items == size * q + r;
+    assert exists (Nat boxes, Nat loose) when loose < size => items + extra * size == boxes * size + loose by witness((q + extra, r));
+}
+
+/// When each order fills whole boxes, shipping two copies still fills whole boxes.
+public theorem DoubleOrder(Nat first, Nat second, Nat size)
+    requires exists (Nat i) => first == size * i
+    requires exists (Nat j) => second == size * j
+    ensures exists (Nat boxes) => 2 * (first + second) == size * boxes
+proof
+{
+    let (total, _) = Divisibility.Add(size, first, second);
+    assert exists (Nat boxes) => 2 * (first + second) == size * boxes by witness(2 * total);
+}

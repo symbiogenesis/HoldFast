@@ -112,7 +112,7 @@ FRONTEND_SOURCES = (
     "hashing.py", "jsonutil.py", "loans.py", "regions.py", "source.py", "surface_syntax.py", "trace_runtime.py", "elaborate.py",
     "elaborate_types.py", "elaborate_protocol.py", "elaborate_whnf.py", "elaboration_trace.py", "borrow_origins.py",
     "elaborate_patterns.py", "elaborate_proofs.py", "elaborate_quantifiers.py", "elaborate_ranges.py", "elaborate_search.py",
-    "elaborate_holes.py", "elaborate_statements.py", "elaborate_strings.py", "elaborate_solver.py",
+    "elaborate_holes.py", "elaborate_existentials.py", "elaborate_statements.py", "elaborate_strings.py", "elaborate_solver.py",
     "elaborate_intrinsics.py", "elaborate_borrows.py", "elaborate_declarations.py", "elaborate_graded.py",
     "elaborate_contract_lints.py", "elaborate_descriptor_lints.py", "elaborate_flow_lints.py",
     "elaborate_lints.py", "elaborate_resource_lints.py", "graded_domains.py", "graded_ir.py", "graded_lowerer.py",

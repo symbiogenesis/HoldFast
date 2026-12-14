@@ -21,6 +21,7 @@ from toolchain import (
 def _qualification_input_closure() -> None:
     root = Path(__file__).resolve().parents[2]
     bound = replay._inputs(root)
+    ensure(set(replay.EXAMPLES.values()) <= bound.keys(), "an authored example is missing from the replay hashes")
     pending = ["elaboration_check"]
     visited: set[str] = set()
     while pending:
@@ -282,7 +283,7 @@ def _pure_semantic_negatives_and_inventory() -> None:
             with raises(HoldFastError, msg="a parsing refusal satisfied a pure semantic negative") as raised:
                 replay._case(compiled, fixture, directory, 1, [])
             ensure(raised.exception.kind == "syntax", "parsing refusal changed kind")
-    fixtures = replay.fixtures(b"module M;", b"module WordCount;")
+    fixtures = replay.fixtures(Path(__file__).resolve().parents[2])
     operators = next(case for case in fixtures if case.name == "pure-expression-operators")
     ensure(operators.pure and ("f_Difference 8 3", "5") in operators.observations
            and ("c_Saturated", "0") in operators.observations
@@ -313,9 +314,7 @@ def _pure_semantic_negatives_and_inventory() -> None:
 
 def _interface_witness_inference() -> None:
     root = Path(__file__).resolve().parents[2]
-    fixtures = {case.name: case for case in replay.fixtures(
-        (root / replay.EXAMPLE).read_bytes(), (root / replay.WORD_COUNT_EXAMPLE).read_bytes(),
-    )}
+    fixtures = {case.name: case for case in replay.fixtures(root)}
     with replay.holdfast_parser.cached_build(root) as compiled:
         for name in ("interface-type-and-arity-resolution", "interface-indexed-and-multiple-bounds"):
             source = fixtures[name].source

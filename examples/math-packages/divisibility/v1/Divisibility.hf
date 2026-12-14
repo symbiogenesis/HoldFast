@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Divisibility;
+
+/// A number divides itself, including zero.
+public lemma Reflexive(Nat n)
+    ensures exists (Nat k) => n == n * k
+proof by witness(1);
+
+/// A common divisor of two numbers also divides their sum.
+public lemma Add(Nat d, Nat a, Nat b)
+    requires exists (Nat i) => a == d * i
+    requires exists (Nat j) => b == d * j
+    ensures exists (Nat k) => a + b == d * k
+proof
+{
+    let (x, _) = (exists (Nat i) => a == d * i);
+    let (y, _) = (exists (Nat j) => b == d * j);
+    assert exists (Nat k) => a + b == d * k by witness(x + y);
+}
+
+/// Compose factors without dividing by either of them.
+public theorem Transitive(Nat a, Nat b, Nat c)
+    requires exists (Nat i) => b == a * i
+    requires exists (Nat j) => c == b * j
+    ensures exists (Nat k) => c == a * k
+proof
+{
+    let (x, _) = (exists (Nat i) => b == a * i);
+    let (y, _) = (exists (Nat j) => c == b * j);
+    assert exists (Nat k) => c == a * k by witness(x * y);
+}
+
+/// The remainder is strictly smaller than a positive divisor.
+public theorem Division(Nat n, Nat d)
+    requires d != 0
+    ensures exists (Nat q, Nat r) when r < d => n == d * q + r
+proof by witness((n / d, n % d));
