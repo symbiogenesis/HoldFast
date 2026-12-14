@@ -34,8 +34,9 @@ lock = "scale.lock"
 PROBES = (
     Probe("private body", SOURCE, "return (b0 | b1) | (b2 | b3);",
           "return b0 | (b1 | (b2 | b3));", (NATIVE, PROOF)),
-    Probe("public law", SOURCE, "ensures result < CAPACITY",
-          "ensures result < CAPACITY\n    ensures result <= 63u32", (NATIVE, PROOF)),
+    Probe("public law", SOURCE, "    ensures result < CAPACITY\n", "", (NATIVE, PROOF)),
+    Probe("unresolved public law", SOURCE, "ensures result < CAPACITY",
+          "ensures result < CAPACITY\n    ensures result <= 63u32", (NATIVE, PROOF), "unresolved solver obligations"),
     Probe("proof", SOURCE, "assert !(readers == 0u32);",
           "assert readers != 0u32;", (PROOF,)),
     Probe("provider", PROVIDER, "value.Units + 2", "value.Units + 1 + 1", (LOCKED,)),
