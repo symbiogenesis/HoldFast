@@ -876,6 +876,8 @@ def _classify_subprocess(
 
     if base == "git":
         tool_executables.add(str(exe_path))
+        if argv[1:] == ("--exec-path",):
+            return
         invocation = _parse_git_invocation(argv, cwd)
         if invocation is None:
             uncacheable.add("git:unresolved-target")

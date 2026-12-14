@@ -299,6 +299,11 @@ def _subprocess_classifier_and_rocq_sources() -> None:
 
         git_bin = tools_dir / "git"
         git_bin.write_text("", encoding="utf-8")
+        _, seen, flags, reasons = classify(git_bin, (str(git_bin), "--exec-path"), repo)
+        ensure(str(git_bin) in seen and not reasons and not any(flags.values()),
+               "Git launcher discovery must depend only on the executable")
+        _, _, _, reasons = classify(git_bin, (str(git_bin), "--exec-path=other", "add", "file"), repo)
+        ensure("git:add" in reasons, "Git launcher discovery hid a checkout write")
 
         def git_in_fixture(*args: str) -> tuple[dict[str, bool], set[str]]:
             _, seen, flags, reasons = classify(
