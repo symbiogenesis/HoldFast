@@ -1852,6 +1852,13 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+FreeHold replayed the [packet](https://github.com/symbiogenesis/FreeHold/blob/8e10764407882d431ba7eb789011a94487786b19/docs/implementation/retained-evidence/holdfast-q25ba-0e19e94-20261214/manifest.json)
+and [copy service](https://github.com/symbiogenesis/FreeHold/blob/8e10764407882d431ba7eb789011a94487786b19/docs/implementation/retained-evidence/holdfast-q25bb-pin-0e19e94-20261214/manifest.json)
+at HoldFast `0e19e94`. The packet replay matched all 14 development images
+and 34 calls against `33a470e`. The copy-service replay matched the 16
+development images and five native-to-target exits. This pin covers the
+expression and memory reports and the original Stage 0 schema.
+
 The [expression replay](../../tools/README.md#packet-clight-additions)
 verifies the first-slice receipt and recompiles the regenerated packet C.
 The [Clight reader](../../tools/toolchain/packet_clight_dump.py) reconstructs
@@ -3841,6 +3848,21 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+On 2026-12-14 the [checksum call replay](../../tools/README.md#packet-clight-call)
+matched 14 records from the private Q39 observer. The
+[reader controls](../../tools/tests/test_holdfast_packet_clight_reader.py)
+refused eight substitutions. Rocq checked the observed helper and call
+against the [Clight definitions](../../tools/toolchain/PacketClightRead.v)
+without assumptions. Changing the result register broke the equality.
+The fresh descriptor had no initialized cursor. After the cursor store
+the helper's operations recovered 120 and 75 from a separate arena.
+The operation proof and fixture used the five expression assumptions. Both
+conditional execution proofs used seven assumptions, including the two
+external semantics parameters. The recursive audit retained fifteen.
+The call resumed in the same compartment with the selected byte in
+temporary 121 and unchanged post-scrub memory, conditional on the
+caller inputs and external operation laws.
 
 The [representation replay](../../tools/README.md#packet-clight-representation)
 matched the 16 operands and their expression annotations to the internal
@@ -8008,6 +8030,16 @@ replace the current result. The repaired source replays in Rocq.
 <a id="q25dd-define-and-admit-the-native-compiler-interpretations"></a>
 
 ## Q25dd · Define and admit the native compiler interpretations
+
+On 2026-12-14 the [Stage 0 export controls](../../tools/tests/test_holdfast_native_stage0_ir.py)
+matched both schema 1 digests reviewed at `0e19e94`.
+[Schema 2](../../tools/README.md#stage-0-client-exports) retained 239 packet
+nodes. The copy-service export carried 14 constants, 16 executable match
+arms, 1,065 runtime nodes and 48 static calls. The controls checked
+the slot transitions, live-reader condition and both integer conversions.
+A computed constant, guarded arm and unsupported payload each failed export.
+These checks cover the exported structure. Independent interpretation and
+target correspondence remain open.
 
 FreeHold selects the direct HoldFast route for resident distribution, with
 M1.10 qualification after M8a. The Stage 0 review at `6e00873` reproduces both

@@ -119,11 +119,13 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-packet-source-core [--no-rocq]` | guest | Check the [packet validator and helper bodies](#freehold-packet-pilot-replay) against their projected operations and report the Rocq replay status. |
 | `python tools/run.py holdfast-parser check-packet-clight RECEIPT --ccomp FILE` | guest | Check the [typed packet operands, sums, guards and checksum read offset](#packet-clight-additions) using the contained compiler's Clight semantics |
 | `python tools/run.py holdfast-parser check-packet-representation RECEIPT --ccomp FILE` | guest | Check the [internal Clight expressions and packet memory proofs](#packet-clight-representation) against the same compiler-backed packet receipt |
+| `python tools/run.py holdfast-parser check-packet-read RECEIPT --ccomp FILE` | guest | Replay the [checksum call and byte return](#packet-clight-call) in Clight under explicit external operation laws |
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
 | `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
 | `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena and model-check the device-grant lifecycle. [Driver and target qualification](../PLAN.md#q25bs) |
 | `python tools/run.py holdfast-parser check-opaque-loans [--no-rocq]` | guest | Compare independent and joint summaries of [paired views](../docs/language/loan-analysis.md#opaque-loan-interfaces) under two package locks and replay their cleanup schedules in C11. `--no-rocq` skips the kernel audits. |
 | `python tools/run.py holdfast-parser check-native-ir [--no-rocq]` | guest | Lower the validator and copy service to stage-0 capability IR. Check coverage of nine rule families and report proof erasure and Rocq replay. [Native backend acceptance](../PLAN.md#q25dd) |
+| `python tools/run.py holdfast-parser emit-native-ir SOURCE` | guest | Export [Stage 0 schema 2](#stage-0-client-exports) with constants and executable match arms for consumer review |
 | `python tools/run.py holdfast-parser check-grades SOURCE DEFINITION [--domain DOMAIN] [--infer-grades]` | guest | Report [graded computation and type demand](../docs/tooling/elaboration-prototype.md#pure-graded-source-replay). The default domain is `NatExact`. |
 | `python tools/run.py holdfast-parser emit-web SOURCE FUNCTION --output MODULE.mjs` | guest | Export one [Boolean function](../docs/tooling/pure-prototype.md#boolean-web-output) after exhaustive Node execution and kernel replay |
 | `python tools/run.py holdfast-parser qualify-web` | guest | Check four independent Boolean web-client tables and two corrupted output modules |
@@ -629,6 +631,46 @@ contents. The [deployment proofs](../docs/assurance/compiler-route-contract.md#e
 must connect builtin execution, branches and calls to those memory operations
 and to the installed image.
 
+### Packet Clight call
+
+Run the supplemental call proof with the same receipt or portable bundle
+and private build tree as the [representation replay](#packet-clight-representation).
+Keep the original two reports for consumers using their existing checks.
+
+```sh
+python3 tools/run.py holdfast-parser check-packet-read \
+    /path/to/holdfast-first-slice/qualification.json \
+    --ccomp /path/to/qualified/compiler/ccomp > /path/to/evidence/packet-read.json
+```
+
+The [observer extension](toolchain/PacketReader.ml) records the complete
+`holdfast_span_read` function, the checksum call and the first move of
+its return value. The [reader](toolchain/packet_clight_reader.py) checks
+the compartments, declarations, typed operations and exact statement
+tree. The `holdfast-packet-clight-read` report includes these observations
+under `internal_clight.reader`. Its `execution` record binds the proof,
+[generated equality](toolchain/packet_clight_binding.py), statements,
+assumptions and refusal control to the observed nodes.
+
+| [Proof](toolchain/PacketClightRead.v) | What Rocq checks |
+| --- | --- |
+| `observed_read` | The observed function parameterized by compartment and the call statement equal their Clight definitions. Changing the call result from 121 to 120 breaks equality. |
+| `checksum_operations` | The eight-byte clear preserves the cursor in a separate block. Seven typed operations compute the pointer without wrapping and load the selected byte. |
+| `checksum_call` | From the internal call, Clight binds the arguments, executes the helper and returns the unsigned byte with no memory change or trace events. |
+| `checksum_site` | From the caller's three argument temporaries and a resolved function symbol, the same-compartment Clight call places the byte in temporary 121 and resumes the caller. |
+| `reader_controls` | A fresh 40-byte descriptor has no readable cursor value until the store. After initialization, the seven operations read 120 and 75 at the two payload positions in a separate 22-byte arena. |
+
+The equality uses no assumptions. The operation proof and fixture use the five
+[expression assumptions](#packet-clight-additions). The two call proofs
+also reference CompCert's external function and inline assembly semantics
+through its transition relation. The recursive audit permits the same
+fifteen assumptions. Both call proofs require `implements_reads`, which
+specifies silent, memory-preserving moves, pointer advances and loads for
+these tokens. Q39 leaves their external semantics abstract. The proof
+establishes an execution under this premise. It stops before the caller's
+next move. The installed caller still owes the memory mapping, descriptor,
+symbol resolution, 64-bit target and argument values.
+
 ### Copy-service trial replay
 
 Run `python tools/run.py holdfast-parser qualify-copy-service` to check the
@@ -660,6 +702,33 @@ inputs, compiler and native images. Q25bb still needs caller proof replay,
 installed target execution, measured target costs and exact-image admission.
 [Fixture](tests/fixtures/q25bb-copy-client.c) · [Public ABI](tests/fixtures/q25bb-copy-client.h) ·
 [Q25bb](../PLAN.md#q25bb)
+
+### Stage 0 client exports
+
+For the [resident backend review](../PLAN.md#q25dd), export either
+client with a path relative to the repository root.
+
+```sh
+python3 tools/run.py holdfast-parser emit-native-ir examples/first_slice.hf > /path/to/evidence/packet-ir.json
+python3 tools/run.py holdfast-parser emit-native-ir examples/copy_service.hf > /path/to/evidence/copy-ir.json
+```
+
+The [exporter](toolchain/native_stage0_ir.py) emits
+`holdfast-native-stage0-ir-v2` and checks proof erasure against a second
+lowering. Both IRs include a `constants` table with each unsigned literal's
+type, value and declaration span. Its uses carry the name, type and
+literal in `const_nat`. Match arms contain their executable statements.
+`branch_arm` and `pattern_test` identify the constructor in `ctor`.
+Positional `bindings` record the integer slot of a successful unsigned
+`TryFrom` conversion and use JSON `null` for a wildcard. Guarded arms,
+unsupported payloads and nonliteral constants fail export.
+
+`check-native-ir` retains the reviewed schema 1 reports and abstract
+evaluator proof. Schema 2 requires a matching consumer. The
+[client controls](tests/test_holdfast_native_stage0_ir.py) check both
+exports, the six slot transitions and the conversion branches.
+The [native compiler contract](../docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)
+governs execution and qualification.
 
 ### Retained native caller trial
 

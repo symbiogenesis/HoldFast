@@ -121,8 +121,12 @@ must first close the returned view.
 
 Checks also cover some [operations](tools/README.md#packet-clight-additions)
 and [types](tools/README.md#packet-clight-representation) in the compiler's
-internal form of C. Three properties still need proof for the
-[deployed executable](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
+internal form of C. A [checksum read proof](tools/README.md#packet-clight-call)
+follows one call from the loop to the helper and back. It shows that the
+caller gets the selected packet byte if the memory layout, arguments and
+compiler operations meet the stated conditions.
+
+Three properties still need proof for the [deployed executable](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
 
 - Each buffer's description, including its length, is valid before the program reads it.
 - Every return value and every byte in the destination match the contract.
