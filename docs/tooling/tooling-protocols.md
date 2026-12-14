@@ -224,7 +224,7 @@ for their stable public views.
 | Concrete syntax | Tokens, comments/trivia, half-open source spans, syntax structure and explicit missing/error nodes; enough information for source-preserving tools |
 | Resolved and typed syntax | Declaration and reference identities, binding/scope links, inferred types, implicit arguments and selected instances |
 | Elaboration | Desugared and generated definitions, concrete specializations and origin links to source requests, generators and instantiations |
-| Analysis and proof state | Effects, ownership/loan facts, resource grades, obligations, assumptions, erasure decisions and each result's current status |
+| Analysis and proof state | Effects, ownership/loan facts, resource grades, obligations, assumptions, erasure decisions and [verification at a source site](#verification-at-a-source-site) |
 | Lowering | The compiler's own intermediate representations, control/data-flow edges, concrete layouts and source-to-final-instruction mappings when the corresponding backend exists |
 
 Use the same producers for bounded type-at-location, explain-obligation and
@@ -741,6 +741,35 @@ measurement claim. Compiler traces
 measure the compiler run, separately from emitted-program WCET and constant-time
 evidence. Runtime profiling or coverage formats need their own named consumers
 and commissioning; these compiler exports do not implement them.
+
+### Verification at a source site
+
+The proposed [inspection view](#compiler-inspection-api) answers two questions
+at a guard, index or arithmetic operation. What did the checker prove here?
+What happened to the check in this build? The editor and batch reader use the
+same record, keyed by source snapshot, declaration, byte span and instantiation.
+Show successful results alongside open goals. The current `holdfast remarks`
+command reports static specialization only.
+[Inspection trial](../../PLAN.md#q25ij)
+
+| Evidence | What the author sees |
+| --- | --- |
+| Source | The obligation, path facts and assumptions, [claim status](../extensions/assurance-profiles.md#evidence-beside-the-declaration) and whether redundancy is proved, refuted or unresolved. |
+| Replay | The discharge method and a link to the exact proof or certificate, checker, input closure and [replay result](../assurance/workflow-contract.md#proof-search-and-replay-under-change). Distinguish skipped replay, timeout and checked refutation. |
+| Compiler | For each mapped operation, the pass, stage, decision and reason. A redundant check can survive lowering. Link the [remark](#compiler-decisions-and-performance-traces) and [operation receipt](#retained-lowering-snapshots) when available. |
+| Target | Report retention or elimination only with [checked correspondence](../extensions/unified-source-contract.md#optimization-stages-and-evidence) through the [exact image](../assurance/compiler-route-contract.md#equivalent-artifact-endpoint), including every specialized copy. Otherwise show the missing evidence. |
+
+For example, [`SlotIndex`](../../examples/copy_service.hf) masks a `u32` with
+`63u32`. The [SMT trial](../assurance/workflow-contract.md#smt-solver-trial)
+replays the [mask bound](../../tools/toolchain/smt_trial.py)
+`copy_service.slot_index_mask_bound`. To explain why the fallback is unreachable,
+also connect that formula to the authored operation and resolve `CAPACITY` to
+`64u32`. The trial alone leaves target elimination unknown.
+
+Change the mask to `127u32`. At index 64 the guard fails and the fallback returns
+zero, still satisfying the postcondition. Withdraw the old range and redundancy
+claims immediately. A stale certificate, a missing map entry or a late reply
+cannot establish a current result.
 
 ## Debug Adapter Protocol
 
