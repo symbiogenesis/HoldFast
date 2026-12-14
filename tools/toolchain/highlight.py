@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Secondary editor assets generated from the canonical Menhir syntax owner."""
 
-import hashlib
 import json
 import re
 from pathlib import Path
 
+from toolchain.hashing import sha256_bytes
 from toolchain.parser_checked import _strip_comments_and_actions
 
 ASSETS = "tools/editor"
@@ -123,6 +123,7 @@ def tree_sitter_grammar(root: Path) -> str:
     emitted: dict[str, str] = {}
     pending: list[tuple[str, tuple[str, ...]]] = []
     instances: dict[tuple[str, tuple[str, ...]], str] = {}
+    instance_names: set[str] = set()
 
     def expr(text: str, substitutions: dict[str, str]) -> str:
         symbols: list[str] = []
@@ -180,8 +181,12 @@ def tree_sitter_grammar(root: Path) -> str:
                     raise ValueError(f"unknown Menhir rule or wrong arity: {name} with {len(arguments)} arguments")
                 key = (name, tuple(arguments))
                 if key not in instances:
-                    suffix = "_" + hashlib.sha256(repr(key).encode()).hexdigest()[:10] if arguments else ""
-                    instances[key] = ("source_identifier" if name == "s_identifier" else name.removeprefix("s_")) + suffix
+                    suffix = "_" + sha256_bytes(repr(key).encode())[:10] if arguments else ""
+                    instance = ("source_identifier" if name == "s_identifier" else name.removeprefix("s_")) + suffix
+                    if instance in instance_names:
+                        raise ValueError(f"Tree-sitter rule name collision: {instance}")
+                    instance_names.add(instance)
+                    instances[key] = instance
                     pending.append(key)
                 value = "$." + instances[key]
             if value:
