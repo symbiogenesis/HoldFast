@@ -30,7 +30,9 @@ Runtime calls have closed effects, explicit at exports and inferable for
 argument evaluation to read the receiver before exclusive access.
 [Two-phase borrowing](core-design.md#two-phase-receiver-borrows)
 Iteration-local loans end at each iteration boundary. Ordinary checking
-supports lending and spatial separation.
+supports lending and spatial separation. The release uses `while` and
+`foreach`. The [ownership loop](reference.md#ownership-loops) is a bounded
+extension with a separate [qualification trial](../../PLAN.md#q25ik).
 [Loop resources](core-design.md#loans-and-control-flow) · [Loan checking](#default-borrow-checking)
 
 Specifications and proofs use kernel-admitted mathematical definitions and
@@ -361,6 +363,11 @@ still prints the development evidence and exits with status 1 because
 qualification requires kernel replay.
 [Copy-service effect evidence](../assurance/completion-log.md#q25ey-bind-mandatory-release-effects-to-checked-frontend-evidence)
 
+The [static provider design](application-profile.md#static-service-providers)
+uses these same rules after binding a service parameter. The composed caller
+must cover the selected implementation's effects. Its [failure type](reference.md#errors-and-failure)
+describes outcomes and confers no authority to perform the operation.
+
 ### Public API evolution
 
 Adding a case to a public closed union can break downstream exhaustive matches;
@@ -566,7 +573,8 @@ conjuncts and open only the ones they affect with
 `open (ref this) lifts Clause, ... { ... }`. Unlifted conjuncts remain in
 force. The block must restore every lifted conjunct before it can exit. It
 cannot return, propagate, break, continue, suspend, capture, or call on the
-whole receiver while those clauses are open.
+whole receiver while those clauses are open. The same restriction applies
+to `recur` in the [ownership loop design](core-design.md#ownership-loops).
 [Invariant lifting](reference.md#contracts)
 
 For a selected packed-bitset client, keep the fixed domain and backing extent

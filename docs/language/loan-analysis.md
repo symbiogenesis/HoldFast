@@ -56,6 +56,23 @@ distinct join states and terminal reports. Exhaustion raises
 [Analyzer](../../tools/toolchain/loans.py) ·
 [Promotion contract](core-design.md#borrow-analysis-promotion)
 
+### Ownership loop transfers
+
+For a proposed [ownership loop](core-design.md#ownership-loops), map each
+incoming argument to its header binder. On `recur`, follow demand for that
+binder back to the corresponding argument on that edge. A move consumes the old
+binding. Installing the successor preserves the transferred owner's identity,
+captures and outstanding duties. Compare states at the header using binder
+positions so a fresh iteration needs no growing history of local names.
+Distinct loan origins and restoration routes must still remain distinct.
+
+For `break move current;`, send the owner straight to the result. There is
+no path on which that transfer also supplies the next iteration. Report a
+second move at its use and a missing transfer at the responsible exit. For a
+loan surviving the transfer, show the loan origin, move and later demand.
+This [design trial](../../PLAN.md#q25ik) is separate from the current
+[lending replay](#lending-filtering-loops-with-borrowed-returns).
+
 ## Inference and obligations
 
 States track captures, active and suspended loans and per-conjunct debts.

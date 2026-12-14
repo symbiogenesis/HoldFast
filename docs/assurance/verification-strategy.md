@@ -960,7 +960,7 @@ public record BoundedBuffer<T, ghost Nat capacity>
 }
 ```
 
-`open (ref this, ref destination) lifts InitializedPrefix, VacantSuffix` records a linear [`CloseDebt`](../extensions/interior-mutability.md#representation-authority-and-open-invariants) for those two conjuncts while keeping `LengthBound` active until `length` writes (immediately re-discharged via `count <= capacity`). While lifted, early exits (`return`, `break`, `continue`, `?`), `await`, handler capture, and whole-receiver calls are refused; closing re-proves only lifted conjuncts. Inside, `CopyRepresentation` performs a tag-preserving copy of `[0..count)` into logically `Vacant<T>` destination slots (recording revision-bound representation equality without destructors or duplicated ownership), and erased `TransferType<T>` consumes that equality plus initialized source and vacant destination to flip source `[0..count)` to vacant and destination `[0..count)` to live initialized `T` in one $O(1)$ range step.
+`open (ref this, ref destination) lifts InitializedPrefix, VacantSuffix` records a linear [`CloseDebt`](../extensions/interior-mutability.md#representation-authority-and-open-invariants) for those two conjuncts while keeping `LengthBound` active until `length` writes (immediately re-discharged via `count <= capacity`). While lifted, control transfers (`return`, `break`, `continue`, `recur`, `?`), `await`, handler capture and whole-receiver calls are refused. Closing re-proves only lifted conjuncts. Inside, `CopyRepresentation` performs a tag-preserving copy of `[0..count)` into logically `Vacant<T>` destination slots (recording revision-bound representation equality without destructors or duplicated ownership), and erased `TransferType<T>` consumes that equality plus initialized source and vacant destination to flip source `[0..count)` to vacant and destination `[0..count)` to live initialized `T` in one $O(1)$ range step.
 
 This generic method requires an element relocation law for `T` (destination invariant preservation and absence/discharge of old-address observers); opaque elements without it and pinned elements with live address observers are refused. See [the ownership library contract](../language/first-release.md#ownership-libraries).
 
@@ -980,7 +980,52 @@ public PublishResult<id> TryPublish<ghost Identity id>(
     ensures PublicationProtocol.Step(old(slot.Model), slot.Model, result.Model);
 ```
 
-`PublicationSlot` is runtime storage and `PublishPermit` is a module-protected protocol token tied to its identity; `TryPublish(ref slot, move permit)` returns a tag-selected case carrying erased state evidence (`Retry` restores `Populated`; partial publication would require a distinct recovery case). Both cases return a linear token (unlike affine discard), and pure `let ghost Seq<byte> before = target.Model` snapshots copy freely when justified without duplicating permission. Sequential example only (no concurrency, eventual publication, crash recovery, or device ordering); split/restore stays inside [the resource-law explanation](../language/first-release.md#ownership-libraries).
+`PublicationSlot` is runtime storage. Each result carries one linear,
+module-protected `PublishPermit` tied to that slot. Only `Retry` restores the right to try
+again. Partial publication would need a distinct recovery case. A pure
+snapshot such as `let ghost Seq<byte> before = target.Model` copies no
+permission. [Ownership laws](../language/first-release.md#ownership-libraries)
+
+##### Bounded publication retries
+
+In the [ownership loop design](../language/reference.md#ownership-loops),
+require `attempts > 0usize` at entry to the caller. The loop itself
+returns the final `PublishResult<id>`. Here `attempts` is a `usize` and
+`PublishError` is a copyable error code.
+
+```text
+return loop (tracked PublishPermit<id, Populated> current = move permit,
+             usize left = attempts)
+    invariant 0usize < left && left <= attempts
+    decreases left
+{
+    match (TryPublish(ref slot, move current))
+    {
+        Success(done) => { break Success(move done); },
+        Retry(error, restored) => {
+            if (left == 1usize) {
+                break Retry(error, move restored);
+            }
+            recur(move restored, left - 1usize);
+        },
+    }
+};
+```
+
+Prove the protocol by induction on `left`. At entry and on each back edge,
+one permit authorizes the next call on the same populated slot. The call
+ends its exclusive loan before either arm. Success transfers the published
+permit to the caller. On the last failed attempt the caller gets the error
+and restored permit together. Otherwise the restored permit alone authorizes
+the next attempt. No path requires a mutable permit slot, ownership flag,
+saved error or separate result variable.
+
+After erasure, compare the attempts, slot writes, final tag and any returned
+error with a bounded sequence of calls. Keep the runtime branch on the call
+result and erase the permit. A branch on a proof, a repeated call after
+success or a lost permit on exhaustion breaks correspondence. The
+[trial](../../PLAN.md#q25ik) concerns sequential retries. It makes no
+eventual success, concurrency, crash recovery or device ordering claim.
 
 #### Captures and Graded Use
 

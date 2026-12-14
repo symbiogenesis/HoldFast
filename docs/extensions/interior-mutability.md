@@ -55,7 +55,7 @@ Opening needs exclusive permission, a reentry mask and separation from
 overlapping permissions. `open (ref ...) lifts Clause, ... { ... }` records
 `CloseDebt(c, scope, lifted)`. Restore lifted clauses at the closing brace and
 unlifted clauses at every write that invalidates them. Live debt forbids
-`return`, `break`, `continue`, `?`, suspension, capture and whole-receiver calls.
+`return`, `break`, `continue`, `recur`, `?`, suspension, capture and whole-receiver calls.
 Nest in acyclic order over disjoint footprints and frame unborrowed resources.
 [Selective invariant syntax](../language/surface-grammar.md#resource-contracts-and-lexical-handler-capabilities)
 
@@ -208,7 +208,8 @@ Ordinary outcome-indexed exits restore invariants and end guards without unprove
 | Exit or control event | Closure obligation |
 | --- | --- |
 | Fallthrough, return, `Result` propagation | End descendants, discharge close/release debts and establish the outcome's cell state and resources. Roll back only if contracted. |
-| `break`, `continue`, bounded-loop back edge | Close loop-local invariants/guards and restore loop predicate before jump. |
+| `continue`, [`recur`](../language/core-design.md#ownership-loops), other back edges | Close loop-local invariants and guards. Reestablish the loop predicate and prove progress on the successor state. |
+| `break` | Close loop-local invariants and guards. Establish the exit predicate and transfer any result resources. |
 | Effect operation, callback, reentrant call | Close before calls that can capture, suspend or reenter. Running a callback while open requires a contract excluding those behaviors. |
 | Ready/pending `await`, cancellation checkpoint | Closed invariants, no default guards, stable frame storage, explicit `Suspend`/cleanup derivation (direct helpers share the task without fresh guard/cancel budgets; ready does not skip checkpoint). |
 | Handler discard / deferred multi-shot | Account for transitive `Dispose` or `Dup` (open debts/guards/allowances fail unsupported discard/duplication). |
