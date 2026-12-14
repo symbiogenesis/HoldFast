@@ -186,6 +186,7 @@ class _Elaborator(
         self.uses_extent_bound = False
         self.uses_affine_bound = False
         self.uses_word_span = False
+        self.imports_search = False
         self.uses_midpoint = False
         self.search_folds: dict[_Term, Search] = {}
         self.word_proofs: dict[tuple[int, int, str], str] = {}
@@ -3778,7 +3779,8 @@ def _elaborate_module(
                         owner += 1
                     chunk_origins[len(elaborator.output)] = (assertion_span, declarations[owner], "inline-assertion")
                 elaborator.output.append(witness)
-            if elaborator.word_proofs and not elaborator.search_folds:
+            search = bool(elaborator.search_folds) or elaborator.imports_search
+            if elaborator.word_proofs and not search:
                 elaborator.output.append(_WORD_REPLAY_PRELUDE)
                 if elaborator.uses_midpoint:
                     elaborator.output.append(_MIDPOINT_PRELUDE)
@@ -3819,24 +3821,29 @@ def _elaborate_module(
                         raise RuntimeError(f"module '{dependency}' has no linked proof unit")
                     requires += f"Require {unit.name}.\n"
                     prelude += f"Import {unit.name}.{unit.module}.\n"
-            search = bool(elaborator.search_folds)
             # REUSE-IgnoreStart
             header = ("(* SPDX-License-Identifier: Apache-2.0 *)\n"
                        # REUSE-IgnoreEnd
                        "(* HoldFast mathematical elaboration: unqualified kernel proposal. "
                        f"Source SHA256: {source_digest} *)\n"
                       + "".join(grade_replay.receipts) + requires + f"Module {generated_module}.\n\n" + prelude + "\n"
-                      + (_WORD_SPAN_PRELUDE + "\n" if elaborator.uses_word_span else "")
+                      + (_WORD_SPAN_PRELUDE + "\n" if elaborator.uses_word_span or search else "")
                       + (_EXTENT_PRELUDE + "\n" if elaborator.uses_extent_bound or elaborator.word_proofs or search else "")
                       + (_WORD_REPLAY_PRELUDE + _MIDPOINT_PRELUDE + _SEARCH_PRELUDE if search else "")
                       + (_AFFINE_PRELUDE + "\n" if elaborator.uses_affine_bound else ""))
-            body, hoisted_lines = _proof_module_body(elaborator.output)
+            # A flattened provider may already carry the word support that
+            # search needs in the header. Keep the chunk indices for origins.
+            chunks = elaborator.output
+            if search:
+                chunks = ["" if chunk in (_WORD_REPLAY_PRELUDE, _MIDPOINT_PRELUDE) else chunk
+                          for chunk in chunks]
+            body, hoisted_lines = _proof_module_body(chunks)
             gallina = header + body + f"\n\nEnd {generated_module}.\n"
         if len(gallina.encode("utf-8")) > MAX_OUTPUT_BYTES:
             raise protocol.error("limit", "generated Gallina exceeds the output bound")
         if origins is not None:
             line = header.count("\n") + hoisted_lines
-            for index, chunk in enumerate(elaborator.output):
+            for index, chunk in enumerate(chunks):
                 count = chunk.count("\n") + 1
                 if index in chunk_origins:
                     origins.append(GallinaOrigin(line, count, *chunk_origins[index]))
