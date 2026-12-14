@@ -15,6 +15,7 @@ from toolchain import (
     lsp_clients,
     lsp_proof_clients,
     lsp_rename_clients,
+    lsp_verification_clients,
     lsp_workspace,
     lsp_workspace_clients,
 )
@@ -51,6 +52,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--smt", action="store_true", help="Use Z3 for linear clause counterexamples")
     qualifiers.add_argument("--proof-hover", action="store_true",
                             help="Inspect mathematical holes and assertions through standard hover in the native lane")
+    qualifiers.add_argument("--verification-hover", action="store_true",
+                            help="Inspect the copy-service SlotIndex mask and guard in unsaved source")
+    qualifiers.add_argument("--qualify-verification-hover", action="store_const", dest="qualification",
+                            const=lsp_verification_clients.qualify,
+                            help="Check SlotIndex verification hover in Neovim and Emacs Eglot")
     qualifiers.add_argument("--package-definition", type=Path, nargs=2, metavar=("WORKSPACE", "LOCK"),
                             help="Serve definitions, references and workspace symbols in a locked mathematical workspace")
     qualifiers.add_argument(
@@ -126,6 +132,18 @@ def main(argv: list[str] | None = None) -> int:
                 exit_code = serve(sys.stdin.buffer, sys.stdout.buffer, transcript=frames, clause_checker=checker)
         except (OSError, RuntimeError, ValueError, Timeout) as error:
             print(f"holdfast-lsp: clause diagnostics unavailable: {str(error)[:256]}", file=sys.stderr)
+            return 1
+    elif args.verification_hover:
+        from toolchain import parser as holdfast_parser
+        from toolchain import verification_site
+
+        root = Path(__file__).resolve().parents[3]
+        try:
+            with holdfast_parser.cached_build(root) as compiled:
+                hover = partial(verification_site.hover, root, compiled)
+                exit_code = serve(sys.stdin.buffer, sys.stdout.buffer, transcript=frames, verification_hover=hover)
+        except (OSError, RuntimeError, ValueError, Timeout) as error:
+            print(f"holdfast-lsp: verification hover unavailable: {str(error)[:256]}", file=sys.stderr)
             return 1
     elif args.proof_hover:
         try:

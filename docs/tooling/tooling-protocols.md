@@ -746,13 +746,19 @@ and commissioning; these compiler exports do not implement them.
 
 ### Verification at a source site
 
-The proposed [inspection view](#compiler-inspection-api) answers two questions
-at a guard, index or arithmetic operation. What did the checker prove here?
-What happened to the check in this build? The editor and batch reader use the
-same record, keyed by source snapshot, declaration, byte span and instantiation.
-Show successful results alongside open goals. The current `holdfast remarks`
-command reports static specialization only.
-[Inspection trial](../../PLAN.md#q25ij)
+The [verification view](../../tools/toolchain/verification_site.py) answers two
+questions about [`SlotIndex`](../../examples/copy_service.hf). Can the fallback
+run? Does the emitted code still check the index? Run
+`python tools/run.py holdfast-parser inspect-verification examples/copy_service.hf`
+for the JSON record. In an editor, start `holdfast-lsp --verification-hover`
+and hover over `index & 63u32` or `raw < CAPACITY`. The editor displays the
+same summary and evidence digest for the current buffer. This read-only mode
+suppresses pure-subset diagnostics. The separate `holdfast remarks` command
+reports static specialization.
+
+The [inspection record](#compiler-inspection-api) binds the source snapshot,
+declaration, UTF-8 byte spans, resolved types, producer and checker. Each
+endpoint has its own verdict.
 
 | Evidence | What the author sees |
 | --- | --- |
@@ -761,17 +767,29 @@ command reports static specialization only.
 | Compiler | For each mapped operation, the pass, stage, decision and reason. A redundant check can survive lowering. Link the [remark](#compiler-decisions-and-performance-traces) and [operation receipt](#retained-lowering-snapshots) when available. |
 | Target | Report retention or elimination only with [checked correspondence](../extensions/unified-source-contract.md#optimization-stages-and-evidence) through the [exact image](../assurance/compiler-route-contract.md#equivalent-artifact-endpoint), including every specialized copy. Otherwise show the missing evidence. |
 
-For example, [`SlotIndex`](../../examples/copy_service.hf) masks a `u32` with
-`63u32`. The [SMT trial](../assurance/workflow-contract.md#smt-solver-trial)
-replays the [mask bound](../../tools/toolchain/smt_trial.py)
-`copy_service.slot_index_mask_bound`. To explain why the fallback is unreachable,
-also connect that formula to the authored operation and resolve `CAPACITY` to
-`64u32`. The trial alone leaves target elimination unknown.
+The reader checks the function signature, contract, immutable binding,
+word operations and both returns. It resolves the earlier `CAPACITY` constant
+to `64u32` and builds the [SMT trial's](../assurance/workflow-contract.md#smt-solver-trial)
+[`copy_service.slot_index_mask_bound`](../../tools/toolchain/smt_trial.py)
+from the two literals. Rocq and `rocqchk` replay the bit-vector certificate
+without search. The JSON includes the certificate and checker identities.
+With `--no-replay` or a timeout the bound stays unresolved.
 
-Change the mask to `127u32`. At index 64 the guard fails and the fallback returns
-zero, still satisfying the postcondition. Withdraw the old range and redundancy
-claims immediately. A stale certificate, a missing map entry or a late reply
-cannot establish a current result.
+| Mask | Raw value at index 64 | Guard at index 64 | Return | Fallback over all inputs |
+| --- | ---: | --- | ---: | --- |
+| `63u32` | 0 | True | 0 | Unreachable |
+| `127u32` | 64 | False | 0 | Reachable |
+
+Both versions meet the postcondition at index 64. The [native controls](../../tools/tests/test_holdfast_verification_site.py)
+observe the raw value and branch in instrumented C11 at `-O0` and `-O2`.
+The reader reports the guard in emitted C only when the mask receipt,
+statement mappings and emitted body agree. Missing mappings leave the C
+decision unknown. Exact-image retention and elimination remain unknown.
+
+Run `python tools/run.py holdfast-lsp --qualify-verification-hover` to
+repeat the unsaved mask edit in [Neovim and Emacs Eglot](../../tools/toolchain/lsp_verification_clients.py).
+The new hover replaces the proof with the counterexample. The server discards
+a late reply after a source or producer change.
 
 ## Debug Adapter Protocol
 
