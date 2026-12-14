@@ -100,6 +100,20 @@ and measured cost. Exercise an unavailable target guarantee and report the first
 missing law. The [machine contract](../extensions/unified-source-contract.md#machine-model)
 owns the instruction and device semantics.
 
+### Bounded byte search
+
+For a portable SIMD trial, find the first occurrence of a byte in a
+readable, initialized span. Compare the exact first index or absence with a
+scalar search. For a 32-byte block, prove `at <= length` before subtraction
+and require `length - at >= 32` before loading. Advance by 32 only after a
+miss. Scan the final partial block one byte at a time.
+
+Use lengths 0, 31, 32 and 33 with the span ending at the access boundary.
+Include a hit in the final byte, repeated matches and a miss. Reject a
+full-width tail load that reads beyond the span even if a later mask discards
+the extra bytes. Check the selected target instructions and accesses for each
+implementation. [Vector preservation cases](../extensions/unified-source-contract.md#qualification-cases)
+
 ## Runtime costs and reproducibility
 
 Compare costs on a frozen workload. A claimed erased loan witness adds zero

@@ -165,6 +165,14 @@ proof-only argument, stored witness or branch fails erasure.
 Report code bytes, stack, peak storage, traffic and cycles on agreed exit paths using instruments or checked bounds. Charge proof checking to
 developer effort. Apply frozen thresholds once equivalent baseline and target measurements exist.
 
+For [verification at a source site](../tooling/tooling-protocols.md#verification-at-a-source-site),
+compare the reported proof and compiler decision with independent observations.
+Use `SlotIndex(64u32)` in the [copy service](../../examples/copy_service.hf).
+With mask 63 the masked value is zero and the guard holds. With mask 127 the
+value is 64 and the fallback returns zero. Both results meet the contract.
+Check which branch is reachable in each version, then check the corresponding
+lowered operation. Equal output bytes alone cannot distinguish the paths.
+
 ### Packed bitset qualification trial
 
 A [bitset design comparison](https://willcrichton.net/notes/verus-lean-bitset/)
@@ -423,6 +431,14 @@ For the packet and independent package trial, track per-goal discharge methods, 
 2. Change a semantic dependency while preserving goal syntax: show staleness pre-replay; replaying an old certificate for a different proposition must fail at that obligation (cached success flags prove nothing).
 3. Exhaust automatic search on a provable goal; insert the missing lemma at the reported site and replay within the same limit.
 4. Reprove a private provider representation preserving public laws and recheck the unchanged caller; report rediscovered vs replayed proofs and per-side repair effort under [invalidation rules](../language/core-design.md#typed-holes-and-invalidation).
+
+For [affected checks, proofs and tests](../tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests),
+freeze the expected dependencies before each edit. Compare the preview with
+that inventory and compare the resulting diagnostics, proof goals and test
+outcomes with a fresh run on the same inputs. Seed failures in the changed
+dependencies, including a provider behind an unchanged signature. A missed
+failure disqualifies the selection rule. Record extra work and edit latency
+separately. Keep cold replay independent of the preview.
 
 #### SMT solver trial
 
