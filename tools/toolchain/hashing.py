@@ -22,6 +22,7 @@ from typing import Literal, Protocol, cast
 RACILY_CLEAN_NS = 2_000_000_000
 TEST_WORKERS_ENV = "HOLDFAST_TEST_WORKERS"
 DIGEST_CACHE_ENV = "HOLDFAST_DIGEST_CACHE"
+_SMALL_FILE_BYTES = 64 * 1024
 _MAX_CACHE_ENTRIES = 65536
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _GIT_OID = {"sha1": re.compile(r"[0-9a-f]{40}"), "sha256": _SHA256}
@@ -127,6 +128,12 @@ class _Hasher(Protocol):
     def hexdigest(self) -> str: ...
 
 
+def _portable_hash(algorithm: _Algorithm, data: bytes = b"") -> _Hasher:
+    if algorithm == "sha1":
+        return hashlib.sha1(data, usedforsecurity=False)
+    return hashlib.sha256(data)
+
+
 class _CngHash:
     def __init__(self, bcrypt: ctypes.CDLL, handle: ctypes.c_void_p, size: int) -> None:
         self.bcrypt = bcrypt
@@ -157,24 +164,31 @@ def _stream_hasher(algorithm: _Algorithm) -> Generator[_Hasher]:
             finally:
                 bcrypt.BCryptDestroyHash(handle)
             return
-    yield hashlib.sha256() if algorithm == "sha256" else hashlib.sha1(usedforsecurity=False)
+    yield _portable_hash(algorithm)
 
 
 def sha256_bytes(data: bytes | bytearray | memoryview) -> str:
     """Return the SHA-256 hex digest of a byte snapshot."""
     raw = data if isinstance(data, bytes) else bytes(data)
-    provider = _cng("sha256")
+    if sys.platform != "win32":
+        return hashlib.sha256(raw).hexdigest()
+    return _digest_bytes(raw, "sha256")
+
+
+def _digest_bytes(raw: bytes, algorithm: _Algorithm) -> str:
+    provider = _cng(algorithm)
     if provider is not None and len(raw) <= 0xFFFFFFFF:
         bcrypt, alg, has_oneshot = provider
         if has_oneshot:
-            out = (ctypes.c_ubyte * 32)()
-            if bcrypt.BCryptHash(alg, None, 0, raw, len(raw), out, 32) == 0:
+            size = 32 if algorithm == "sha256" else 20
+            out = (ctypes.c_ubyte * size)()
+            if bcrypt.BCryptHash(alg, None, 0, raw, len(raw), out, size) == 0:
                 return bytes(out).hex()
         else:
-            with _stream_hasher("sha256") as hasher:
+            with _stream_hasher(algorithm) as hasher:
                 hasher.update(raw)
                 return hasher.hexdigest()
-    return hashlib.sha256(raw).hexdigest()
+    return _portable_hash(algorithm, raw).hexdigest()
 
 
 class DigestLimitError(ValueError):
@@ -460,6 +474,14 @@ def store_file_digest(path: Path, info: os.stat_result, digest: str) -> None:
         _NEW_FILE_ENTRIES[key] = digest
 
 
+def _small_file(stream: _ReadableBytes, size: int, path: Path) -> bytes:
+    """Check the expected size in one bounded read from a buffered regular file."""
+    data = stream.read(_SMALL_FILE_BYTES + 1)
+    if len(data) != size:
+        raise OSError(errno.EINVAL, "file size changed while hashing", str(path))
+    return data
+
+
 def file_sha256(path: Path) -> str:
     notify_path_read(path)
     before = path.stat()
@@ -471,7 +493,10 @@ def file_sha256(path: Path) -> str:
         if cached is not None:
             return cached
     with path.open("rb") as stream:
-        digest = digest_stream(stream)[0]
+        if stat.S_ISREG(before.st_mode) and 0 < before.st_size <= _SMALL_FILE_BYTES:
+            digest = sha256_bytes(_small_file(stream, before.st_size, path))
+        else:
+            digest = digest_stream(stream)[0]
     after = path.stat()
     if os.path.samestat(before, after) and (before.st_size, before.st_mtime_ns, before.st_ctime_ns) == (
             after.st_size, after.st_mtime_ns, after.st_ctime_ns):
@@ -494,15 +519,27 @@ def file_git_and_sha256(path: Path, git_algorithm: str) -> tuple[str, str]:
             cached = _GIT_SHA256_CACHE.get(gkey)
         if cached is not None:
             return cached
-    with path.open("rb") as stream, _stream_hasher(git_algorithm) as git_hash:
+    with path.open("rb") as stream:
         fd_stat = os.fstat(stream.fileno())
         if not os.path.samestat(before, fd_stat):
             raise OSError(errno.EINVAL, "file replaced during open", str(path))
-        git_hash.update(f"blob {fd_stat.st_size}\0".encode("ascii"))
-        source_digest, size = digest_stream(stream, on_chunk=git_hash.update)
-        if size != fd_stat.st_size:
-            raise OSError(errno.EINVAL, "file size changed while hashing", str(path))
-        git_digest = git_hash.hexdigest()
+        header = f"blob {fd_stat.st_size}\0".encode("ascii")
+        if fd_stat.st_size <= _SMALL_FILE_BYTES:
+            data = _small_file(stream, fd_stat.st_size, path)
+            if sys.platform == "win32":
+                git_digest = _digest_bytes(header + data, git_algorithm)
+            else:
+                git_hash = _portable_hash(git_algorithm, header)
+                git_hash.update(data)
+                git_digest = git_hash.hexdigest()
+            source_digest = sha256_bytes(data)
+        else:
+            with _stream_hasher(git_algorithm) as git_hash:
+                git_hash.update(header)
+                source_digest, size = digest_stream(stream, on_chunk=git_hash.update)
+                if size != fd_stat.st_size:
+                    raise OSError(errno.EINVAL, "file size changed while hashing", str(path))
+                git_digest = git_hash.hexdigest()
     after = os.lstat(path)
     now_ns = time.time_ns()
     if (

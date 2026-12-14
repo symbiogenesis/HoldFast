@@ -105,7 +105,12 @@ def _file_and_git_digests() -> None:
     large = bytes(range(256)) * 6000  # > 1 MiB multi-chunk path
     with tempfile.TemporaryDirectory(prefix="holdfast-hashing-") as td:
         root = Path(td).resolve()
-        samples = (("empty.bin", b""), ("small.bin", small), ("boundary.bin", large[:1024 * 1024]), ("large.bin", large))
+        samples = (
+            ("empty.bin", b""), ("small.bin", small),
+            ("last-small.bin", large[:hashing._SMALL_FILE_BYTES]),
+            ("first-streamed.bin", large[:hashing._SMALL_FILE_BYTES + 1]),
+            ("boundary.bin", large[:1024 * 1024]), ("large.bin", large),
+        )
         for name, payload in samples:
             target = root / name
             target.write_bytes(payload)
