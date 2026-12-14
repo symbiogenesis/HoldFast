@@ -505,6 +505,11 @@ def _run_qualify_retained_native_caller(root: Path, _args: argparse.Namespace) -
 def _run_test_package(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import package_cases
 
+    if args.affected is not None or args.save_baseline is not None:
+        from toolchain import package_selection
+
+        return package_selection.run(root, args.manifest, affected=args.affected,
+                                     save_baseline=args.save_baseline, list_only=args.list)
     return package_cases.run_manifest(root, args.manifest, names=args.case, list_only=args.list)
 
 
@@ -1943,7 +1948,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     package_tests.set_defaults(report=_run_test_package)
     package_tests.add_argument("manifest", type=Path)
-    package_tests.add_argument("--case", action="append", default=[], help="select an exact case name")
+    selection = package_tests.add_mutually_exclusive_group()
+    selection.add_argument("--case", action="append", default=[], help="select an exact case name")
+    selection.add_argument("--save-baseline", type=Path, help="record a complete passing run for local selection")
+    selection.add_argument("--affected", type=Path, help="select affected cases against a complete local baseline")
     package_tests.add_argument("--list", action="store_true", help="list selected cases without executing them")
     codec = commands.add_parser(
         "derive-codec", help="reify a union descriptor and derive a bounded HoldFast codec hygienically",
