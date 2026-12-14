@@ -300,6 +300,18 @@ def _affected_baseline_lifecycle() -> None:
                "invalid baseline selected a subset of modules")
 
 
+def _worker_limits() -> None:
+    with patch.object(runner.os, "process_cpu_count", return_value=24):
+        with patch.object(runner.sys, "platform", "win32"):
+            ensure(runner._worker_budget(None, 0.099) == 8, "fast Windows host lost parallelism")
+            ensure(runner._worker_budget(None, 0.1) == 2, "slow Windows host did not limit contention")
+            ensure(runner._worker_budget(6, 0.4) == 6, "slow Git overrode explicit jobs")
+        with patch.object(runner.sys, "platform", "linux"):
+            ensure(runner._worker_budget(None, 0.4) == 12, "Windows limit applied to Linux")
+    with patch.object(runner.os, "process_cpu_count", return_value=1):
+        ensure(runner._worker_budget(None, 0.4) == 1, "automatic limit exceeded available CPUs")
+
+
 def _timing_guided_lpt_and_worker_env() -> None:
     scheduled: list[str] = []
     seen_env: list[str | None] = []
@@ -334,7 +346,10 @@ def _timing_guided_lpt_and_worker_env() -> None:
               patch.object(runner, "ProcessPoolExecutor") as pool,
               patch.object(test_selection, "capture", return_value=None)):
             pool.return_value.__enter__.return_value.map.side_effect = map
-            report = runner.run(jobs=6, baseline_root=root)
+            progress: list[str] = []
+            report = runner.run(jobs=6, baseline_root=root, progress=progress.append)
+        ensure(progress == ["Running 3 of 3 test module(s) with 6 worker(s) (0 cached)."],
+               f"progress must count modules separately from scheduled slices: {progress}")
         ensure(report.findings == 0, f"timing-guided run failed: {report.out}")
         ensure(os.environ.get(hashing.TEST_WORKERS_ENV) == prior,
                f"{hashing.TEST_WORKERS_ENV} leaked across runner.run()")
@@ -353,6 +368,7 @@ def cases() -> list[Case]:
             Case("runner schedules LPT slices and merges independent fan-out", _lpt_and_fanout_merging),
             Case("runner fans out local BatchChecker modules while preserving shared final_check",
                  _fanout_batch_and_final_check_controls),
+            Case("worker limits adapt to slow Git on Windows and honor explicit jobs", _worker_limits),
             Case("timing-guided LPT and worker budget env stay consistent across runs",
                  _timing_guided_lpt_and_worker_env),
             Case("affected-test capture binds working-tree inputs, runtime, lane, and profile", _affected_input_capture),
