@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: Apache-2.0
+module Sequences.Order;
+
+import Math.Common;
+
+/// Every index before the lower bound holds a strictly smaller key.
+public lemma BeforeCut(Fn(Nat) -> Nat keys, Nat query, Nat cut, Nat i)
+    requires forall (Nat j) when j < cut => keys(j) < query
+    requires i < cut
+    ensures keys(i) < query
+proof
+{
+    assert keys(i) < query;
+}
+
+/// If the cut points past the query, sortedness excludes every later key too.
+public lemma AfterGap(Fn(Nat) -> Nat keys, Nat n, Nat query, Nat cut, Nat i)
+    requires forall (Nat j, Nat k) when j <= k && k < n => keys(j) <= keys(k)
+    requires cut <= i
+    requires i < n
+    requires query < keys(cut)
+    ensures query < keys(i)
+proof
+{
+    assert keys(cut) <= keys(i);
+    assert query < keys(i);
+}
+
+/// Only indices below Length belong to the window.
+public record Window<T>(Nat Length, Fn(Nat) -> T Entry);
+
+/// Slice a sequence model at half-open endpoints.
+public definition Window<T> Slice<T>(Fn(Nat) -> T keys, Nat start, Nat limit) => Window<T>(Common.Length(start, limit), i => keys(start + i));
+
+public lemma SliceLength<T>(Fn(Nat) -> T keys, Nat start, Nat limit)
+    requires start <= limit
+    ensures start + Slice(keys, start, limit).Length == limit
+proof
+{
+    assert start + Common.Length(start, limit) == limit by Common.LengthEnd(start, limit);
+}
+
+/// Every in-bounds slice access selects the original element at the shifted index.
+public lemma SliceIndex<T>(Fn(Nat) -> T keys, Nat start, Nat limit, Nat n, Nat i)
+    requires start <= limit
+    requires limit <= n
+    requires i < Common.Length(start, limit)
+    ensures start + i < n
+    ensures (let entry = Slice(keys, start, limit).Entry in entry(i)) == keys(start + i)
+proof
+{
+    assert start + i < limit by Common.OffsetBound(start, limit, i);
+    assert start + i < n;
+    assert (let entry = Slice(keys, start, limit).Entry in entry(i)) == keys(start + i);
+}

@@ -22,6 +22,8 @@ def _check_model() -> None:
             "PairedSortModel.sort_three_ordered",
             "PairedSortModel.sort_three_permutation",
             "PairedSortModel.sort_rows_contract",
+            "PairedSortModel.sort_rows_stable",
+            "PairedSortModel.same_order",
             "PairedSortModel.sorted_keys_do_not_imply_pair_permutation",
         ),
         module_name="PairedSortModel",
@@ -32,7 +34,7 @@ def _check_model() -> None:
 
 def _check_native_sort() -> None:
     root = TOOLS.parent
-    source = (root / "examples" / "paired_sort.hf").read_bytes()
+    source = (root / "examples/math-packages/sequences/v1/PairedSort.hf").read_bytes()
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source, surface=True)
     checked = elaborate.elaborate(source, parsed)

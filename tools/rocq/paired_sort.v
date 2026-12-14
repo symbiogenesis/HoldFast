@@ -3,7 +3,7 @@
 From Stdlib Require Import Arith.PeanoNat Lists.List Sorting.Permutation Sorting.Sorted Lia.
 Import ListNotations.
 
-(* Model of the compare/exchange sequence in [PairedSort](../../examples/paired_sort.hf). *)
+(* Model of the compare/exchange sequence in [PairedSort](../../examples/math-packages/sequences/v1/PairedSort.hf). *)
 Module PairedSortModel.
 
 Definition row := (nat * nat)%type.
@@ -82,6 +82,56 @@ Proof.
       unfold key_le. now apply Nat.ltb_ge in Horder.
   - inversion Hsort. split; [apply sort_three_ordered | apply sort_three_permutation].
   - discriminate.
+Qed.
+
+Definition matches (key : nat) (r : row) := fst r =? key.
+
+Lemma stable_exchange key a b c d tail :
+  compare_exchange a b = (c, d) ->
+  filter (matches key) (a :: b :: tail) = filter (matches key) (c :: d :: tail).
+Proof.
+  unfold compare_exchange. destruct (fst b <? fst a) eqn:E; intro H;
+    inversion H; subst c d; [|reflexivity].
+  apply Nat.ltb_lt in E. cbn [filter]. unfold matches.
+  destruct (fst a =? key) eqn:A, (fst b =? key) eqn:B; try reflexivity.
+  apply Nat.eqb_eq in A, B. lia.
+Qed.
+
+Theorem sort_rows_stable before after key :
+  sort_rows before = Some after ->
+  filter (matches key) before = filter (matches key) after.
+Proof.
+  destruct before as [|a [|b [|c [|d rest]]]]; cbn [sort_rows]; try discriminate.
+  - intros [= <-]. reflexivity.
+  - intros [= <-]. reflexivity.
+  - destruct (compare_exchange a b) as [x y] eqn:E.
+    intros [= <-]. now apply stable_exchange.
+  - unfold sort_three. destruct (compare_exchange a b) as [x y] eqn:E.
+    destruct (compare_exchange y c) as [v w] eqn:F.
+    destruct (compare_exchange x v) as [p q] eqn:G.
+    intros [= <-]. rewrite (stable_exchange key _ _ _ _ [c] E).
+    rewrite <- (stable_exchange key _ _ _ _ [w] G).
+    change (filter (matches key) ([x] ++ [y; c]) = filter (matches key) ([x] ++ [v; w])).
+    now rewrite !filter_app, (stable_exchange key _ _ _ _ [] F).
+Qed.
+
+(* A second network begins on the other end. Ties keep the earlier row. *)
+Definition from_right (a b c : row) :=
+  let '(b, c) := compare_exchange b c in
+  let '(a, b) := compare_exchange a b in
+  let '(b, c) := compare_exchange b c in
+  [a; b; c].
+
+Theorem same_order a b c : from_right a b c = sort_three a b c.
+Proof.
+  unfold from_right, sort_three, compare_exchange.
+  repeat match goal with
+  | |- context [Nat.ltb ?x ?y] => destruct (x <? y) eqn:?
+  end; try reflexivity;
+  repeat match goal with
+  | H : (_ <? _) = true |- _ => apply Nat.ltb_lt in H
+  | H : (_ <? _) = false |- _ => apply Nat.ltb_ge in H
+  end; lia.
 Qed.
 
 Definition duplicate_rows : list row := [(2, 17); (1, 42); (2, 17)].

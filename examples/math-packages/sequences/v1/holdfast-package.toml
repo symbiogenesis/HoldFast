@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "sequences"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"PairedSort" = "PairedSort.hf"
+"Sequences.Order" = "Order.hf"
+"Sequences.Search" = "Search.hf"
+
+[dependencies]
+common = "v1"
