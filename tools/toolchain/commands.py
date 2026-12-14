@@ -57,7 +57,7 @@ COMMANDS: tuple[Command, ...] = (
     Command("holdfast-lsp", "toolchain.cli.holdfast_lsp",
             "serve HoldFast over stdio or run pinned LSP client qualification",
             guest_flags=frozenset({"--package-definition", "--proof-hover", "--clause-diagnostics", "--qualify-package-definition",
-                                   "--qualify-proof-hover"})),
+                                   "--qualify-proof-hover", "--verification-hover", "--qualify-verification-hover"})),
     Command("holdfast-highlight", "toolchain.cli.holdfast_highlight",
             "generate and qualify syntax-only Tree-sitter and TextMate editor assets",
             lane="guest", host_first_args=frozenset({"check", "generate", "--help", "-h"})),

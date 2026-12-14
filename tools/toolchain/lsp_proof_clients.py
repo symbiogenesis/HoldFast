@@ -80,8 +80,6 @@ ELISP = ELISP_SETUP + r"""
 
 def verify_session(wire: dict[str, object], observation: dict[str, object], uri: str) -> None:
     """Replay overlay delivery and compare resulting hovers to the source oracle."""
-    require, obj, array = clients._require, clients._object, clients._array
-    require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0, "unclean editor exit")
     scenarios = (
         ("opened", OPEN, 30, 36, "Named proof or term hole ?bound (unresolved)\nExpected Eq(Nat, n, 4)\n", "n: Nat"),
         ("changed", CHANGED, 30, 36, "Named proof or term hole ?bound (unresolved)\nExpected Eq(Nat, n, 5)\n", "n: Nat"),
@@ -90,6 +88,17 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
         ("removed", REPAIRED, 26, 26, "", ""),
         ("weakened", WEAKENED, 13, 19, "Assertion unresolved\nExpected Eq(Nat, n, 5)\n", "branch fact eq_nat(n, 6)"),
     )
+    verify_hovers(wire, observation, uri, DISK, 2, scenarios)
+
+
+type HoverScenario = tuple[str, str, int, int, str, str]
+
+
+def verify_hovers(wire: dict[str, object], observation: dict[str, object], uri: str,
+                  disk: str, line: int, scenarios: tuple[HoverScenario, ...]) -> None:
+    """Check versioned delivery, requested position, response and editor observation together."""
+    require, obj, array = clients._require, clients._object, clients._array
+    require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0, "unclean editor exit")
     require(set(observation) == {"source", *(scenario[0] for scenario in scenarios)}, "incomplete client observations")
     source, version = "", -1
     received = 0
@@ -121,7 +130,7 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                         hover = obj(result)
                         content = obj(hover.get("contents"))
                         value = content.get("value")
-                        require(hover.get("range") == _range(2, start, end) and content.get("kind") == "plaintext"
+                        require(hover.get("range") == _range(line, start, end) and content.get("kind") == "plaintext"
                                 and isinstance(value, str) and value.startswith(prefix) and context in value,
                                 f"{key} differs from the proof hover oracle")
                     received += 1
@@ -141,7 +150,7 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 require(initialized and received < len(scenarios), "unexpected proof-hover request")
                 key, expected_source, start, _, _, _ = scenarios[received]
                 require(source == expected_source and params == {"textDocument": {"uri": uri},
-                        "position": {"line": 2, "character": start}}, f"{key} used the wrong overlay or position")
+                        "position": {"line": line, "character": start}}, f"{key} used the wrong overlay or position")
             else:
                 require(not initialized, "editor initialized twice")
             pending = identifier
@@ -153,14 +162,14 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 raise ValueError("unrelated or stale proof-hover overlay")
             version = next_version
             if method == "textDocument/didOpen":
-                require(initialized and source == "" and document.get("text") == DISK, "unexpected opening source")
-                source = DISK
+                require(initialized and source == "" and document.get("text") == disk, "unexpected opening source")
+                source = disk
             else:
                 require(source != "", "changed unopened source")
                 for change in array(params.get("contentChanges")):
                     source = clients._wire_source_edit(source, obj(change))
     require(received == len(scenarios) and pending is None, "incomplete proof-hover sequence")
-    require(observation["source"] == source == WEAKENED, "proof inspection changed the source")
+    require(observation["source"] == source == scenarios[-1][1], "proof inspection changed the source")
 
 
 def qualify() -> dict[str, object]:

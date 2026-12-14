@@ -44,6 +44,7 @@ MAX_CHANGES = 64
 _SEMANTIC_DELTA = "textDocument/semanticTokens/full/delta"
 _SEMANTIC_FULL = "textDocument/semanticTokens/full"
 _RENAME_METHODS = {"textDocument/prepareRename", "textDocument/rename"}
+type VerificationHover = Callable[[bytes, int], dict[str, object] | None]
 
 
 @dataclass(frozen=True)
@@ -123,6 +124,7 @@ class Server:
     def __init__(self, checker: Checker | None = None, inspector: Inspector | None = None,
                  formatter: Formatter | None = None, completer: Completer | None = None,
                  *, proof_compiler: lsp_proofs.Compiler | None = None,
+                 verification_hover: VerificationHover | None = None,
                  clause_checker: Callable[[SourceSnapshot], list[dict[str, object]]] | None = None,
                  workspace_lookup: lsp_workspace.Lookup | None = None,
                  workspace_symbols: lsp_workspace.Symbols | None = None) -> None:
@@ -131,6 +133,7 @@ class Server:
         self.completer = inspect_recovery if completer is None and inspector is None else completer
         self.formatter = format_document if formatter is None else formatter
         self.proof_compiler = proof_compiler
+        self.verification_hover = verification_hover
         self.clause_checker = clause_checker
         self.workspace_lookup = workspace_lookup
         self.workspace_symbols = workspace_symbols
@@ -234,6 +237,9 @@ class Server:
         if self.clause_checker is not None:
             diagnostics = self.clause_checker(snapshot)
             result = None
+        elif self.verification_hover is not None:
+            # A pure-subset parse error would mislabel the synchronous source being inspected.
+            result = None
         else:
             result = self.checker(snapshot.source)
         if result is not None:
@@ -281,6 +287,7 @@ class Server:
         inspector, generation = self.inspector, self._inspection_generation
         completer = self.completer
         proof_compiler = self.proof_compiler
+        verification_hover = self.verification_hover
         workspace_lookup = self.workspace_lookup
         position: Position | None = None
         requested_range: QueryRange | None = None
@@ -334,6 +341,11 @@ class Server:
                 result = prepare(snapshot, self._inspect_snapshot(snapshot), position)
             elif method == "textDocument/rename":
                 result = rename(snapshot, self._inspect_snapshot(snapshot), position, new_name, inspector)
+            elif method == "textDocument/hover" and position is not None and verification_hover is not None:
+                try:
+                    result = verification_hover(snapshot.source, snapshot.position_byte_offset(*position))
+                except (RuntimeError, ValueError) as error:
+                    raise InspectionError("Verification evidence unavailable") from error
             elif (method in {"textDocument/definition", "textDocument/references"} and workspace_lookup is not None
                   and position is not None):
                 documents = self.documents.copy()
@@ -362,6 +374,7 @@ class Server:
             if (self.documents.get(uri) is not snapshot or uri in self.desynchronized
                     or self.inspector is not inspector or self.completer is not completer
                     or self.proof_compiler is not proof_compiler
+                    or self.verification_hover is not verification_hover
                     or self._inspection_generation != generation):
                 _modified()
             reply: dict[str, object] = {"jsonrpc": "2.0", "id": request_id, "result": result}
@@ -544,10 +557,12 @@ class Server:
 def serve(input_stream: BinaryIO, output_stream: BinaryIO,
           *, transcript: list[dict[str, object]] | None = None,
           proof_compiler: lsp_proofs.Compiler | None = None,
+          verification_hover: VerificationHover | None = None,
           clause_checker: Callable[[SourceSnapshot], list[dict[str, object]]] | None = None,
           workspace_lookup: lsp_workspace.Lookup | None = None,
           workspace_symbols: lsp_workspace.Symbols | None = None) -> int:
     server = Server(proof_compiler=proof_compiler, clause_checker=clause_checker,
+                    verification_hover=verification_hover,
                     workspace_lookup=workspace_lookup, workspace_symbols=workspace_symbols)
     try:
         while server.exit_code is None:

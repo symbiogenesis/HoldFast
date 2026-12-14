@@ -1255,6 +1255,29 @@ def _dependency_context(root: Path) -> dict[str, dict[str, object]]:
     }
 
 
+SLOT_INDEX_BOUND: Final = "copy_service.slot_index_mask_bound"
+
+
+def slot_index_obligation(mask: int, capacity: int) -> dict[str, object]:
+    """Encode the unsigned strict guard as a non-strict bit-vector bound."""
+    maximum = WIDTH_RANGES["W_u32"][1]
+    if not (0 <= mask <= maximum and 1 <= capacity <= maximum):
+        raise ValueError("SlotIndex needs a u32 mask and a positive u32 capacity")
+    return {
+        "kind": "QFBV",
+        "width": 32,
+        "pred": {
+            "kind": "BVUle",
+            "e1": {
+                "kind": "BVAnd",
+                "e1": {"kind": "BVVar", "id": 0},
+                "e2": {"kind": "BVConst", "val": mask},
+            },
+            "e2": {"kind": "BVConst", "val": capacity - 1},
+        },
+    }
+
+
 def _freeze_obligations(root: Path) -> tuple[list[dict[str, object]], list[dict[str, object]], dict[str, object]]:
     first_path = root / FIRST_SLICE_HF
     copy_path = root / COPY_SERVICE_HF
@@ -1498,7 +1521,7 @@ def _freeze_obligations(root: Path) -> tuple[list[dict[str, object]], list[dict[
             "summary": "((produced - consumed) & 0xFFu32) <= 255u32 across all 32-bit wrapping differences",
         },
         {
-            "obligation_id": "copy_service.slot_index_mask_bound",
+            "obligation_id": SLOT_INDEX_BOUND,
             "source_path": COPY_SERVICE_HF.as_posix(),
             "source_line": _locate_line(copy_text, "let raw = index & 63u32;", str(COPY_SERVICE_HF)),
             "source_sha256": copy_sha,
@@ -1506,19 +1529,7 @@ def _freeze_obligations(root: Path) -> tuple[list[dict[str, object]], list[dict[
             "width_bounds": [
                 {"var": 0, "name": "index", "width": "W_u32", "lo": 0, "hi": WIDTH_RANGES["W_u32"][1]},
             ],
-            "obligation": {
-                "kind": "QFBV",
-                "width": 32,
-                "pred": {
-                    "kind": "BVUle",
-                    "e1": {
-                        "kind": "BVAnd",
-                        "e1": {"kind": "BVVar", "id": 0},
-                        "e2": {"kind": "BVConst", "val": 63},
-                    },
-                    "e2": {"kind": "BVConst", "val": 63},
-                },
-            },
+            "obligation": slot_index_obligation(63, 64),
             "summary": "(index & 63u32) <= 63u32 (< CAPACITY=64) across all 32-bit slot indices",
         },
         {
@@ -2488,6 +2499,28 @@ def _run_rocq_replay_timed(
         "audited_replay_theorems": replay_theorems,
         "replay_gallina_bytes": replay_len,
     }
+
+
+def replay_slot_index(root: Path, mask: int, capacity: int) -> dict[str, object]:
+    """Check a single mask certificate against a freshly encoded source obligation."""
+    obligation = slot_index_obligation(mask, capacity)
+    cert = synthesize_bv_rup_cert(32, cast("dict[str, object]", obligation["pred"]))
+    if cert is None or not check_qf_cert_py(obligation, cert):
+        raise ValueError("SlotIndex certificate did not check against the current mask and capacity")
+    records = [{"obligation_id": SLOT_INDEX_BOUND, "obligation": obligation, "certificate": cert}]
+    unit, names = _emit_replay_gallina(records)
+    compiler = proofenv.rocq_command()
+    tools = {"rocq": rocq_cache.compiler_sha256(compiler),
+             "rocqchk": rocq_cache.compiler_sha256(proofenv.rocqchk_command())}
+    if not all(tools.values()):
+        raise ValueError("missing SlotIndex proof tool identity")
+    audit = _run_rocq_replay_timed(root, records, compiler=[*compiler, "-q"], use_persistent_cache=True)
+    if not (audit["replayed"] and audit["zero_axioms"] and audit["search_disabled"]
+            and audit["audited_replay_theorems"] == names):
+        raise ValueError("incomplete SlotIndex proof replay")
+    return {"certificate": cert, "certificate_sha256": _canonical_sha256(cert),
+            "gallina_sha256": sha256_bytes(unit.encode()), "theorems": names,
+            "tools": tools, "search_disabled_during_replay": True, "axioms": []}
 
 
 def _run_batched_rocq_replay_timed(

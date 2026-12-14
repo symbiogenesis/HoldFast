@@ -1382,6 +1382,17 @@ def _run_emit_sync_dwarf(root: Path, args: argparse.Namespace) -> dict[str, obje
     )
 
 
+def _run_inspect_verification(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import verification_site
+
+    source = holdfast_parser.read_source(args.source)
+    with holdfast_parser.cached_build(root) as compiled:
+        report = verification_site.inspect_site(root, compiled, source, replay=not args.no_replay)
+    if holdfast_parser.read_source(args.source) != source:
+        raise ValueError("source changed during verification inspection")
+    return report
+
+
 def _run_inspect_lowering(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import lowering_inspection
 
@@ -2165,6 +2176,10 @@ def main(argv: list[str] | None = None) -> int:
     c_emit_sync_dwarf.add_argument("source", type=Path, help="HoldFast synchronous source file")
     c_emit_sync_dwarf.add_argument("--output", required=True, type=Path, help="destination bundle directory")
     c_emit_sync_dwarf.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
+    verification = commands.add_parser("inspect-verification", help="explain the copy-service SlotIndex mask and guard")
+    verification.set_defaults(report=_run_inspect_verification)
+    verification.add_argument("source", type=Path)
+    verification.add_argument("--no-replay", action="store_true", help="leave the bound and redundancy unresolved")
     c_insp_low = commands.add_parser(
         "inspect-lowering",
         help="export or offline-verify a lowering inspection snapshot for a synchronous module",
