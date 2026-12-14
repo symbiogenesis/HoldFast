@@ -42,6 +42,10 @@ STANDALONE_SOURCE = (
     "    requires n >= 1\r\n"
     "    ensures result >= 2\r\n"
     "    => n + 1;\r\n"
+    "public u32 BoundedSum(u32 a, u32 b)\r\n"
+    "    requires a <= 10u32 && b <= 10u32\r\n"
+    "    ensures result <= 20u32\r\n"
+    "    => a + b;\r\n"
     "public u32 Step(ref u32 state, u32 delta)\r\n"
     "    ~> writes(state)\r\n"
     "{\r\n"
@@ -197,15 +201,21 @@ def _standalone_module_and_all_queries() -> None:
     obl_add = snap.query(STANDALONE_SOURCE, _req(exported, "explain-obligation", declaration=by_name["AddOne"]["id"]))
     validate(math_inspection.SCHEMA_PATH, obl_add)
     obl_add_items = cast("list[dict[str, object]]", obl_add["items"])
-    ensure(any(item["kind"] == "ensures" and item["status"] == "solver-trusted" for item in obl_add_items),
-           f"explain-obligation missed solver-trusted ensures on AddOne: {obl_add_items}")
+    ensure(any(item["kind"] == "ensures" and item["status"] == "discharged" for item in obl_add_items),
+           f"explain-obligation missed the arithmetic proof on AddOne: {obl_add_items}")
+
+    word_sum = snap.query(STANDALONE_SOURCE, _req(exported, "explain-obligation", declaration=by_name["BoundedSum"]["id"]))
+    validate(math_inspection.SCHEMA_PATH, word_sum)
+    ensure(any(item["kind"] == "ensures" and item["status"] == "solver-trusted"
+               for item in cast("list[dict[str, object]]", word_sum["items"])),
+           f"explain-obligation missed solver-trusted ensures on BoundedSum: {word_sum}")
 
     assump_resp = snap.query(STANDALONE_SOURCE, _req(exported, "assumptions"))
     validate(math_inspection.SCHEMA_PATH, assump_resp)
     assump_items = cast("list[dict[str, object]]", assump_resp["items"])
     ensure(assump_resp["status"] == "checked" and len(assump_items) == 1
-           and "AddOne_ensures_0" in cast("str", assump_items[0]["export"]),
-           f"expected AddOne solver-ledger assumption, got {assump_items}")
+           and "BoundedSum_ensures_0" in cast("str", assump_items[0]["export"]),
+           f"expected BoundedSum solver-ledger assumption, got {assump_items}")
 
 
 def _locked_package_cross_module_and_impl() -> None:

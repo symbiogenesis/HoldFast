@@ -1651,6 +1651,8 @@ class _DeclarationsMixin:
                 self.uses_word_span = True
             if mod.uses_extent_bound or mod.word_proofs:
                 self.uses_extent_bound = True
+            if mod.uses_affine_bound:
+                self.uses_affine_bound = True
             for line in mod.output:
                 if line not in existing_out:
                     self.output.append(line)

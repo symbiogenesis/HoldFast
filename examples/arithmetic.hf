@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: Apache-2.0
+// Bounds for row-major storage and the inverse calculation.
+module Arithmetic;
+
+public lemma AreaBound(Nat rows, Nat columns, Nat maxRows, Nat maxColumns)
+    requires rows <= maxRows
+    requires columns <= maxColumns
+    ensures rows * columns <= maxRows * maxColumns
+proof
+{
+    assert rows * columns <= maxRows * maxColumns;
+}
+
+public definition Nat Offset(Nat row, Nat column, Nat rows, Nat width)
+    requires row < rows
+    requires column < width
+    ensures result < rows * width
+=> row * width + column;
+
+public theorem EveryColumnFits(Nat row, Nat rows, Nat width)
+    requires row < rows
+    ensures forall (Nat column) when column < width => row * width + column < rows * width
+proof
+{
+    assert forall (Nat column) when column < width => row * width + column < rows * width;
+}
+
+public theorem RecoverOffset(Nat offset, Nat width)
+    requires width != 0
+    ensures (offset / width) * width + offset % width == offset
+    ensures offset % width < width
+proof
+{
+    assert (offset / width) * width + offset % width == offset;
+    assert offset % width < width;
+}
+
+public theorem RecoverCoordinates(Nat row, Nat column, Nat width)
+    requires width != 0
+    requires column < width
+    ensures (row * width + column) / width == row
+    ensures (row * width + column) % width == column
+proof
+{
+    assert (row * width + column) / width == row;
+    assert (row * width + column) % width == column;
+}
+
+public lemma RowFits(Nat offset, Nat rows, Nat width)
+    requires width != 0
+    requires offset < rows * width
+    ensures offset / width < rows
+proof
+{
+    assert offset / width < rows;
+}
+
+public lemma FreeSpace(Nat used, Nat capacity)
+    requires used <= capacity
+    ensures used + (capacity - used) == capacity
+proof
+{
+    assert used + (capacity - used) == capacity;
+}
+
+public lemma SmallerHalf(Nat left, Nat right, Nat total)
+    requires left + right == total
+    requires left <= right
+    ensures 2 * left <= total
+proof
+{
+    assert 2 * left <= total;
+}
+
+public theorem UniqueSize(Nat items, Nat capacity)
+    requires items <= capacity
+    requires capacity <= items
+    ensures items == capacity
+proof
+{
+    assert items == capacity;
+}
