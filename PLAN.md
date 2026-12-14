@@ -179,6 +179,13 @@ eligible named consumer.
 The [comparative research trials](#comparative-research-trials) can reuse
 these results as they qualify. They add no prerequisites to the first release.
 
+For the [Blood design comparisons](docs/language/language-landscape.md#blood),
+start with [verification at a source site](#q25ij) on the copy service.
+Use the same declaration identities for [affected tests and proofs](#q25im).
+Run [ownership loops](#q25ik) alongside the lending work and
+[static service providers](#q25il) alongside hosted recovery. These trials
+leave the packet and independent client acceptance criteria unchanged.
+
 ### Feedback while implementing a slice
 
 Reproduce bugs with a minimal case through the affected entry point. For
@@ -201,7 +208,7 @@ the public laws. On a private change, check the new provider and replay the
 [retained caller proof](docs/assurance/workflow-contract.md#reusing-a-retained-caller-proof)
 with search off. If a semantic input changes, withdraw affected verdicts
 immediately, rebuild correspondence and recheck dependent proofs and images.
-Invalidate the entire component until finer dependencies qualify.
+Invalidate the entire component until [finer dependencies](#q25im) qualify.
 [Invalidation rules](docs/language/core-design.md#typed-holes-and-invalidation)
 
 **Share discovery costs.** Send the first missing lemma to its owner with the
@@ -620,13 +627,20 @@ observation model and executable at its declared endpoint.
   - Accelerate FFI/handle ownership and state-protocol proofs with `Diaframe`, [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness), and [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations).
   - Verify native fixed-width scalar ABI lowering with zero `Nat`/`BigInt` runtime leakage under [the hosted profile](docs/language/application-profile.md#shared-language-and-hosted-libraries).
 
+<a id="q25il"></a>
+
+- [ ] **Q25il · Bind services statically for deterministic tests** · 72 h, range 40–104 · I
+  - **Owner** `hosted-runtime`
+  - **Start** Use [closed package effects](docs/language/first-release.md#package-effect-contracts) and freeze the append and recovery contract, input sequence and fault script. Bind the [provider](docs/language/application-profile.md#static-service-providers) in each locked composition without depending on continuation handlers.
+  - **Check** Run one unchanged caller against memory, SQLite and a wrapper that drops the reply after commit. Check the returned key, recovered event, conflicting reuse and exactly one new durable record on SQLite. Repeat recovery after restart. Compare memory observations separately. Refuse missing or ambiguous bindings, a stale provider lock, weaker resource guarantees and live I/O hidden behind a helper in the memory test. [Recovery cases](docs/language/application-profile.md#testing-recovery-across-providers)
+
 <a id="q25ei"></a>
 
 - [ ] **Q25ei · Trial hosted application usability and recovery** · 240 h, range 120–360 · X
   - **Owner** `hosted-client`
   - **Start** Use the [qualified hosted runtime](#q25eh), the independently chosen app, and the frozen workload, C# or TypeScript baseline and thresholds.
   - **Check** Run and debug the selected application across its qualified foreign boundary. Replay helper extraction and a library upgrade. Evaluate the specified progress assumptions and measure application repair, edit-to-run, binding and runtime costs. [Application acceptance](docs/language/application-profile.md#application-acceptance) · [Progress claims](docs/assurance/verification-strategy.md#progress-at-a-component-boundary)
-  - The [hosted replay fixture](docs/language/application-profile.md#cancellation-and-transactions) uses durable operation keys. Repeat its recovery cases through the application's provider contract. Exercise late cancellation, loss of acknowledgement after durable commit, and retry after process restart. [Hosted recovery evidence](docs/assurance/completion-log.md#q25ei-trial-hosted-application-usability-and-recovery)
+  - The [hosted replay fixture](docs/language/application-profile.md#cancellation-and-transactions) uses durable operation keys. Reuse the [provider trial](#q25il) cases through the application's actual binding. Exercise late cancellation, loss of acknowledgement after durable commit, and retry after process restart. [Hosted recovery evidence](docs/assurance/completion-log.md#q25ei-trial-hosted-application-usability-and-recovery)
 
 <a id="q25ej"></a>
 
@@ -635,6 +649,7 @@ observation model and executable at its declared endpoint.
   - **Start** Use the admitted first target and select one independent third-party driver, a second target, a frozen public interface and actual device, ordering, representation and compiler producers.
   - **Check** Qualify buffer grants through completion, cancellation and reuse. Replay stale completion and stale backing, confirm publication ordering, and exercise device, atomic and vector operations used by the client. Report missing target laws or qualify the selected fallback; retain exact-image cost and rebuild evidence. [Systems profile](docs/language/systems-profile.md)
   - Discharge MMIO/device register contracts and buffer-grant obligations with `Katamaran`, [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness), and [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations).
+  - For a selected SIMD operation, use [bounded byte search](docs/language/systems-profile.md#bounded-byte-search) to compare the scalar and vector paths. Reject a widened tail read even when it preserves the returned index.
 
 <a id="q25ek"></a>
 
@@ -803,6 +818,14 @@ observation model and executable at its declared endpoint.
   - **Owner:** `borrow-alias`. **Start:** Measured alias need and borrow-comparison selection. **Check:** Qualify one selected local-alias rule with explicit identity/lifetime, restoration, interference and escape controls under the [borrowing promotion contract](docs/language/core-design.md#borrow-analysis-promotion). No general alias facility follows from this envelope.
   - The abstract movable-handle trial checks a unique release duty and fixed backing while a child loan stays live. A source client still needs checked capture, cleanup and represented lowering. [Resource replay](docs/assurance/completion-log.md#q25ce-trial-a-selected-local-borrowing-alias-extension)
 
+<a id="q25ik"></a>
+
+- [ ] **Q25ik · Check and lower bounded ownership loops** · 112 h, range 64–160 · X
+  - **Owner** `loop-borrow`
+  - **Start** Use the [worker](docs/language/reference.md#ownership-loops) and [bounded publication retries](docs/assurance/verification-strategy.md#bounded-publication-retries) with the synchronous resource and exit rules. Freeze independent call traces and results. Run beside [Q25cf](#q25cf). Moving an owner does not qualify a carried loan.
+  - **Check** Parse and format the [contextual forms](docs/language/surface-grammar.md#ownership-loops). Check every [transfer](docs/language/loan-analysis.md#ownership-loop-transfers), invariant, decreasing measure, effect and exit against the [core rules](docs/language/core-design.md#ownership-loops). Replay a worker with zero budget, early completion, repeated publication attempts and exhaustion. Reject fallthrough, wrong arity, stalled progress, lost or duplicated permits, escaping reborrows and failure after a partial transfer with an unaccounted resource.
+  - Compare represented lowering with a bounded baseline for results, writes, cleanup, stack use and code size. Require direct transfers and a single result. Eliminate duplicate owner slots, live flags, vacancy sentinels and mirrored counters from source and lowering. Retain genuine data, result tags and restoration evidence. Require erasure of the tracked permit and no stack growth with iteration count.
+
 <a id="q25cf"></a>
 
 - [ ] **Q25cf · Trial selected loop-carried borrowing**
@@ -919,6 +942,20 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
     - The offline expansion reader checks source spans and declaration ownership in the selected module. Combined handle and position queries respect both selectors. [Expansion lookup evidence](docs/assurance/completion-log.md#q25gy-qualify-module-scoped-mathematical-expansion-inspection)
     - Offline inspection resolves nested and imported generic calls to their declarations and inferred or explicit scalar type arguments. [Specialization evidence](docs/assurance/completion-log.md#q25hc-qualify-offline-inspection-of-scalar-generic-call-specializations)
 
+<a id="q25ij"></a>
+
+- [ ] **Q25ij · Explain successful verification and surviving checks** · 40 h, range 24–56 · I
+  - **Owner** `holdfast-compiler-services`
+  - **Start** Join the [inspection records](#q25ch) for `SlotIndex` to the [mask obligation](tools/toolchain/smt_trial.py), its replay and the resolved capacity. Start with source results. Add compiler and image observations only as their producers qualify.
+  - **Check** Show [the same evidence](docs/tooling/tooling-protocols.md#verification-at-a-source-site) in a batch reader and editor. Distinguish a proved range, unreachable fallback, checked replay, retained guard and missing target correspondence. Use [both masks at index 64](docs/assurance/workflow-contract.md#cost-of-the-verified-abstraction), skipped replay, a late reply and a missing operation map. Withdraw stale claims. Leave actual optimization and image preservation to [Q25dg](#q25dg) and its consumers.
+
+<a id="q25im"></a>
+
+- [ ] **Q25im · Explain and rerun affected package checks, proofs and tests** · 64 h, range 40–88 · I
+  - **Owner** `holdfast-compiler-services`
+  - **Start** Extend [declaration reads](docs/tooling/tooling-protocols.md#rechecking-after-an-edit) to locked dependencies and the [copy-service manifest](examples/copy_service.cases.toml). Freeze a complete passing baseline and expected selections.
+  - **Check** Show reasons for each rerun and skip in the [package preview](docs/tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests). Edit a private body, public law, proof, provider, documentation and harness independently. A harness-only edit must select just its native case. Detect removed dependencies and reject stale locks. Require conservative fallback for unknown edges. Compare with [fresh runs](docs/assurance/workflow-contract.md#proof-search-and-replay-under-change), including seeded failures, and measure latency and surplus work. Keep full validation and cold replay independent.
+
 <a id="q25ci"></a>
 
 - [ ] **Q25ci · Extend semantic editor services beyond the pure prototype**
@@ -1012,6 +1049,7 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 - [ ] **Q25dg · Qualify the selected native optimization families** · 360 h, range 200–520 · X
   - **Owner:** `native-optimization`. **Start:** native-ir, native-representation and frozen held-out workloads, retained-route baselines, thresholds and hard envelopes. **Check:** Meet the [optimization evidence contract](docs/extensions/unified-source-contract.md#optimization-stages-and-evidence) for selected specialization, inlining, redundant-check elimination and scoped loop/layout/vector families where the target supports them; freeze the chosen list before dispatch. Qualify independent behavior, relational/resource preservation and measured applied/missed cases. No LLVM parity or blanket performance saving is assumed.
   - Replace per-pass simulation proofs with a clean-room Apache-2.0 BTL block symbolic-execution validator, OOPSLA 2026 spatial/temporal TV decomposition, and reflective verified e-graphs.
+  - Feed applied and missed check eliminations to [Q25ij](#q25ij). Include a bound that permits removal and a reachable failure that requires preservation. Bind each observation to the actual transformed operation and track every specialized copy.
 
 <a id="q25dh"></a>
 
@@ -1154,9 +1192,9 @@ platform, general implementation or wider rollout separately.
 
 - **Effort.** Estimates and ranges are judgments in attended engineering hours,
   including design, implementation, proofs, review preparation, tests,
-  documentation and initial qualification. The four core estimates and 27
-  extension ranges are allocated once. Keep human effort, summed agent-session
-  wall time and machine time separate. Research estimates use no multiplier
+  documentation and initial qualification. Count each shared producer once.
+  Keep human effort, summed agent-session wall time and machine time
+  separate. Research estimates use no multiplier
   from historical actuals or person-month comparisons. Each repriced entry identifies
   the verification-architecture substitutions and preserves every guarantee.
 - **Release scope.** One canonical CHERI-RISC-V profile/ABI, one retained
@@ -1188,24 +1226,24 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-At revision `018ff33`, the 70 priced leaves total **13,164 engineering
-hours**. The following example schedules every leaf once, assuming all
-conditional work is selected. It gives three teams equal capacity of one
+The 78 open leaves total **14,440 engineering hours**. This example schedules
+every leaf once, assuming all conditional work is selected. It gives three
+teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
 dependencies arrive on time and coordination adds no delay. It credits no
 savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25cc, Q25fa, Q25dt and Q25dv | 4,170 |
-| Compiler team | Q25dd through Q25dk, native debug information (Q25cq) and optional SMT packaging (Q25ff) | 2,852 |
-| Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek) | 2,856 |
-| Applications and extensions team | All remaining [language extensions](#language-extensions), including the hosted and device profiles, plus metaprogramming (Q25cz) | 2,886 |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25cc, Q25fa, Q25dt and Q25dv | 3,978 |
+| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), verification feedback and test selection (Q25ij, Q25im), and trials Q25hy, Q25id and Q25if | 3,292 |
+| Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 3,296 |
+| Applications and extensions team | Remaining [language extensions](#language-extensions), including ownership loops and static providers, metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 3,474 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`4,170 + max(2,852, 2,856, 2,886) + 400 = 7,456` elapsed working hours,
-**43% shorter than fully serial execution**. The serial allowance counts
+`3,978 + max(3,292, 3,296, 3,474) + 400 = 7,852` elapsed working hours,
+**46% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients. Even within the library,
 overlapping collections and algorithms after the common helpers gives
