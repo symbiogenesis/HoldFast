@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+module Trial.Caller;
+
+import Trial.Types
+{
+    Command
+};
+
+public record Schedule(Command Submitted, Command Recovered, Command Retry, Command Conflict);
+
+public Schedule Run(Fn(Nat request) -> Command append, Fn(Nat request) -> Command recover)
+    ~> calls(append, recover)
+{
+    let submitted = append(1);
+    let recovered = recover(1);
+    let retry = append(1);
+    let conflict = append(2);
+    return Schedule(submitted, recovered, retry, conflict);
+}

@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: Apache-2.0
+module Trial.Host;
+
+import Trial.Types
+{
+    Command
+};
+
+public Command MemoryAppend(Nat request) ~> none => Command(0, request);
+
+public Command MemoryRecover(Nat request) ~> none => Command(1, request);
+
+public Command SQLiteAppend(Nat request) ~> none => Command(2, request);
+
+public Command SQLiteRecover(Nat request) ~> none => Command(3, request);
+
+public Command DropFirstReply(Command append) ~> none => Command(4, append.Request);

@@ -60,7 +60,7 @@ or join contracts independent of heap reclamation.
 
 ## Static service providers
 
-In this design, a caller takes service operations as explicit callable
+A caller takes service operations as explicit callable
 parameters. At package composition, bind each service to one provider.
 Operations that share state, such as append and recovery, use the same
 instance. Record the resolved operations, provider revision, configuration
@@ -78,7 +78,7 @@ Reject missing or ambiguous bindings, uncovered effects and undeclared host
 access before execution. A test provider cannot fall back to a live service.
 These are ordinary calls with explicit [failure results](reference.md#errors-and-failure).
 They require no [continuation capture](../extensions/handlers-async.md#handler-lookup-capture-and-return).
-[Provider qualification](../../PLAN.md#q25il)
+[Provider qualification](../assurance/completion-log.md#q25il-bind-services-statically-for-deterministic-tests)
 
 ## Foreign calls and callbacks
 
@@ -141,18 +141,37 @@ ABI qualification follow the acceptance contract below.
 
 ### Testing recovery across providers
 
-Run one unchanged caller with [static bindings](#static-service-providers)
-to SQLite, a deterministic in-memory store and a SQLite wrapper that drops
-the first reply after commit. Start each run from the same confirmed prefix.
-The first two runs return the committed event. The wrapper returns
-`Indeterminate(key)` and recovery must return the original event. Within the
-retention interval, retry the same key and bytes, then reuse the key with
-different bytes. Require the original event followed by `KeyConflict`.
-Inspect the records independently for exactly one new append in each run.
-Repeat recovery in a fresh process against SQLite to check durability.
-The in-memory run tests caller behavior only. Give it no file, network or
-clock access. Reject a memory provider that reaches SQLite through a helper
-even if all its results agree. [Hosted recovery trial](../../PLAN.md#q25ei)
+The [same HoldFast caller](../../tools/tests/fixtures/append_caller.hf)
+takes append and recovery callbacks. Its only package dependency declares the
+[command type](../../tools/tests/fixtures/append_types.hf). Each
+[static binding](../../tools/toolchain/static_services.py) selects both
+callbacks for one store. The lock binds the resolved
+[operations](../../tools/tests/fixtures/append_host.hf), adapter sources,
+[frozen requests and fault script](../../tools/tests/fixtures/append_trial.py),
+resource guarantees and attempt limit. Each call returns the store after one
+attempt. The store retains replay identities throughout the trial.
+
+The [package effect checker](first-release.md#package-effect-contracts)
+rejects a memory binding that calls SQLite through a private helper even
+when the helper's result is discarded. Rocq checks that the linked caller
+produces exactly the four commands and request handles executed by the
+[host adapters](../../tools/tests/fixtures/append_bindings.py).
+The adapters and SQLite are trusted for their host behavior. The memory
+adapter receives no database handle, file, network or clock service.
+
+| Provider | First append after the confirmed prefix | Recovery and retry | Reuse with different bytes |
+| --- | --- | --- | --- |
+| Memory | `Committed(2)` | `Committed(2)` | `KeyConflict` |
+| SQLite | `Committed(2)` | `Committed(2)` | `KeyConflict` |
+| SQLite with the first reply dropped after commit | `Indeterminate("second")` | `Committed(2)` | `KeyConflict` |
+
+The [trial](../../tools/tests/test_holdfast_hosted_recovery_bindings.py)
+inspects records independently for exactly one new append. It repeats
+recovery and retry in a fresh process for both SQLite runs. Memory results
+cover caller behavior only. Run the locked trial in WSL or Linux with
+`python3 tools/run.py test --only holdfast_hosted_recovery --require-toolchain`.
+The [hosted application trial](../../PLAN.md#q25ei) covers recovery through
+the selected application's foreign binding.
 
 ## Application acceptance
 
