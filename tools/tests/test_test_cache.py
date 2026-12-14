@@ -263,6 +263,8 @@ def _subprocess_classifier_and_rocq_sources() -> None:
             exe_path: Path,
             argv: tuple[str, ...],
             cwd_path: Path,
+            *,
+            temp_prefixes: tuple[Path, ...] = (),
         ) -> tuple[set[str], set[str], dict[str, bool], set[str]]:
             runtime_imports: set[str] = set()
             repo_files: set[str] = set()
@@ -285,7 +287,7 @@ def _subprocess_classifier_and_rocq_sources() -> None:
                 str(cwd_path),
                 repo_root=repo,
                 start_cwd=repo,
-                temp_prefixes=(),
+                temp_prefixes=temp_prefixes,
                 runtime_imports=runtime_imports,
                 repo_files=repo_files,
                 repo_dirs=repo_dirs,
@@ -294,6 +296,38 @@ def _subprocess_classifier_and_rocq_sources() -> None:
                 flags=flags,
             )
             return runtime_imports, tool_executables, flags, uncacheable
+
+        git_bin = tools_dir / "git"
+        git_bin.write_text("", encoding="utf-8")
+
+        def git_in_fixture(*args: str) -> tuple[dict[str, bool], set[str]]:
+            _, seen, flags, reasons = classify(
+                git_bin, (str(git_bin), "-C", str(ext_work), *args), repo, temp_prefixes=(ext_work,),
+            )
+            ensure(str(git_bin) in seen, "fixture Git identity was lost")
+            return flags, reasons
+
+        for args in (("add", "--", "README.md"), ("merge-base", "--is-ancestor", "HEAD", "main"),
+                     ("-C", "worker", "rev-parse", "HEAD")):
+            flags, reasons = git_in_fixture(*args)
+            ensure(not reasons and not any(flags.values()), f"fixture depended on the checkout: {args!r} {reasons!r}")
+        for args in (("add", str(repo / "file")), ("add", "../repo/file"),
+                     ("-C", "worker", "-C../../repo", "add", "file"),
+                     ("--work-tree=../repo", "add", "file")):
+            _, reasons = git_in_fixture(*args)
+            ensure("git:add" in reasons, f"Git write to the checkout escaped detection: {args!r}")
+        _, reasons = git_in_fixture("worktree", "add", str(repo))
+        ensure("git:worktree" in reasons, "checkout worktree mutation was treated as a listing")
+        _, reasons = git_in_fixture("-C", str(tools_dir), "commit", "-m", "external")
+        ensure("git:external-checkout" in reasons, "non-temporary Git target was treated as a fixture")
+        _, reasons = git_in_fixture("--git-dir")
+        ensure("git:unresolved-target" in reasons, "missing Git directory was ignored")
+        flags, _ = git_in_fixture("-C", "../repo", "worktree", "list")
+        ensure(flags["uses_repo_git_head"], "worktree listing lost the checkout dependency")
+        flags, _ = git_in_fixture("-C../repo", "ls-files", "--stage")
+        ensure(flags["uses_git_index"], "relative -C lost the checkout index dependency")
+        flags, _ = git_in_fixture("-C", "../repo", "rev-parse", "HEAD")
+        ensure(flags["uses_repo_git_head"], "relative -C lost the checkout HEAD dependency")
 
         for tool_name, flag_key in (
             ("ocamlc.opt", "uses_parser_sources"),

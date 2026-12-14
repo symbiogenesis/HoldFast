@@ -105,7 +105,6 @@ _GIT_READONLY_SUBCOMMANDS = frozenset({
     "rev-parse",
     "ls-tree",
     "diff-index",
-    "worktree",
     "status",
     "ls-files",
 })
@@ -757,44 +756,46 @@ def _bind_repo_dir_files(
                 repo_files.add(entry.relative_to(repo_root).as_posix())
 
 
-def _parse_git_invocation(argv: Sequence[str], cwd: Path) -> tuple[list[Path], str | None, tuple[str, ...]]:
-    """Return ``(targeted_paths, subcommand, subcommand_args)`` for a git subprocess."""
-    explicit_targets: list[Path] = []
-    uses_cwd = True
+def _parse_git_invocation(
+    argv: Sequence[str], cwd: Path,
+) -> tuple[Path, list[Path], str | None, tuple[str, ...]] | None:
+    """Resolve successive -C options before interpreting Git paths and subcommand arguments."""
+    targets: list[Path] = []
+    overrides: list[str] = []
     idx = 1
-    while idx < len(argv):
+    while idx < len(argv) and argv[idx].startswith("-"):
         tok = argv[idx]
-        if tok == "--no-replace-objects":
+        idx += 1
+        if tok in {"-C", "-c", "--git-dir", "--work-tree"}:
+            if idx == len(argv):
+                return None
+            value = argv[idx]
             idx += 1
-        elif tok == "-C" and idx + 1 < len(argv):
-            uses_cwd = False
-            if (p := _resolve_candidate(argv[idx + 1], cwd)) is not None:
-                explicit_targets.append(p)
-            idx += 2
-        elif tok.startswith("-C") and len(tok) > 2:
-            uses_cwd = False
-            if (p := _resolve_candidate(tok[2:], cwd)) is not None:
-                explicit_targets.append(p)
-            idx += 1
-        elif tok in {"-c", "--git-dir", "--work-tree"} and idx + 1 < len(argv):
-            if tok in {"--git-dir", "--work-tree"}:
-                uses_cwd = False
-                if (p := _resolve_candidate(argv[idx + 1], cwd)) is not None:
-                    explicit_targets.append(p)
-            idx += 2
+            if tok == "-c":
+                continue
+            if tok != "-C":
+                overrides.append(value)
+                continue
+            if not value:
+                continue
+        elif tok.startswith("-C"):
+            value = tok[2:]
         elif tok.startswith(("--git-dir=", "--work-tree=")):
-            uses_cwd = False
-            _, _, val = tok.partition("=")
-            if (p := _resolve_candidate(val, cwd)) is not None:
-                explicit_targets.append(p)
-            idx += 1
-        elif tok.startswith("-"):
-            idx += 1
+            overrides.append(tok.partition("=")[2])
+            continue
         else:
-            targets = [cwd, *explicit_targets] if uses_cwd else explicit_targets
-            return targets, tok, tuple(argv[idx + 1 :])
-    targets = [cwd, *explicit_targets] if uses_cwd else explicit_targets
-    return targets, None, ()
+            continue
+        target = _resolve_candidate(value, cwd)
+        if target is None:
+            return None
+        cwd = target
+        targets.append(cwd)
+    for value in overrides:
+        target = _resolve_candidate(value, cwd)
+        if target is None:
+            return None
+        targets.append(target)
+    return cwd, targets, argv[idx] if idx < len(argv) else None, tuple(argv[idx + 1 :])
 
 
 def _is_ignored_in_repo_path(rel_posix: str, resolved: Path, digest_cache: Path | None) -> bool:
@@ -874,21 +875,28 @@ def _classify_subprocess(
     base = _tool_basename(exe_path)
 
     if base == "git":
-        targets, subcmd, subargs = _parse_git_invocation(argv, cwd)
-        touches_repo = any(in_repo(t) for t in targets)
+        tool_executables.add(str(exe_path))
+        invocation = _parse_git_invocation(argv, cwd)
+        if invocation is None:
+            uncacheable.add("git:unresolved-target")
+            return
+        git_cwd, targets, subcmd, subargs = invocation
+        touches_repo = in_repo(git_cwd) or any(in_repo(t) for t in targets)
         if not touches_repo:
+            if any(not _is_under_any(target, temp_prefixes) for target in targets):
+                uncacheable.add("git:external-checkout")
+                return
             for tok in subargs:
-                cand = _resolve_candidate(tok, cwd)
+                cand = _resolve_candidate(tok, git_cwd)
                 if cand is not None and in_repo(cand):
                     touches_repo = True
                     break
-        tool_executables.add(str(exe_path))
         if not touches_repo:
             return
         if subcmd == "ls-files" and "--stage" in subargs:
             flags["uses_git_index"] = True
             return
-        if subcmd in _GIT_READONLY_SUBCOMMANDS:
+        if subcmd in _GIT_READONLY_SUBCOMMANDS or (subcmd == "worktree" and subargs[:1] == ("list",)):
             flags["uses_repo_git_head"] = True
             return
         uncacheable.add(f"git:{subcmd or 'unknown'}")
