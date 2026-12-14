@@ -8850,3 +8850,22 @@ two-byte view and unchanged suffix, then reject a missing byte, a shifted
 origin, a read-only destination and a changed packet byte.
 Instantiating the byte bank and caller
 on the [admitted machine](../../PLAN.md#q25an) remains open.
+
+<a id="q25hz-build-and-reuse-a-mathematical-library-with-independently-checked-automation"></a>
+
+## Q25hz · Build and reuse a mathematical library with independently checked automation
+
+Partial evidence on 2026-12-14. The [linked package test](../../tools/tests/test_holdfast_finite_maps.py)
+replays the finite map and shift roster with Rocq and `rocqchk`. The client
+uses `ReadOutside` twice to preserve every in-bounds entry outside two
+updates. Seven public lemmas and theorems have kernel proofs. The audit
+reports no assumptions. Changing the range endpoint, a boundary value,
+a read index, a guard or a locked dependency causes refusal.
+
+The [arithmetic audit](../../examples/arithmetic.hf) establishes all nine
+declarations with no solver assumptions. The [replay test](../../tools/tests/test_holdfast_proof_certificates.py#_natural_arithmetic)
+checks the grid bound and both recovered coordinates against independently
+stated propositions. Rocq rejects a zero substituted for a symbolic factor.
+The [independent checker](../extensions/proof-automation-kernel-diversity.md#local-gallina-packages)
+supports a smaller Gallina fragment than the linked packages use.
+[Remaining trial](../../PLAN.md#q25hz)
