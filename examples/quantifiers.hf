@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: Apache-2.0
+// Reading a tariff table through its pointwise specification.
+module Quantifiers;
+
+public lemma SamePrice(Fn(Nat) -> Nat price, Fn(Nat) -> Nat copy, Nat item)
+    requires forall (Nat i) => price(i) == copy(i)
+    ensures price(item + 1) == copy(item + 1)
+proof
+{
+    assert price(item + 1) == copy(item + 1);
+}
+
+public theorem PairBudget(Fn(Nat) -> Nat price, Nat size, Nat limit, Nat first, Nat second)
+    requires forall (Nat i) when i < size => price(i) <= limit
+    requires first < size
+    requires second < size
+    ensures price(first) + price(second) <= 2 * limit
+proof
+{
+    assert price(first) + price(second) <= 2 * limit;
+}
+
+public lemma NextPrice(Fn(Nat) -> Nat price, Nat size, Nat item)
+    requires forall (Nat i, Nat j) when i < j && j < size => price(i) <= price(j)
+    requires item + 1 < size
+    ensures price(item) <= price(item + 1)
+proof
+{
+    assert price(item) <= price(item + 1);
+}
+
+public lemma PrefixBudget(Fn(Nat) -> Nat price, Nat size, Nat prefix, Nat limit)
+    requires forall (Nat i) when i < size => price(i) <= limit
+    requires prefix <= size
+    ensures forall (Nat j) when j < prefix => price(j) <= limit
+proof
+{
+    assert price(j) <= limit;
+}
