@@ -138,6 +138,8 @@ shares a separate immutable snapshot across editor queries. Its reuse requires
 revalidating the [complete dependency closure](elaboration-prototype.md#locked-mathematical-packages)
 and overlays. Proof sessions enforce their own
 [invalidation rules](../language/core-design.md#typed-holes-and-invalidation).
+The proposed [package preview](#selecting-affected-checks-proofs-and-tests)
+extends dependency tracking to proof and test selection.
 
 These boundaries draw on [Roslyn's immutable compilations](https://learn.microsoft.com/en-us/dotnet/csharp/roslyn-sdk/compiler-api-model),
 [rustc's comparison of query results](https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation-in-detail.html)
@@ -1029,6 +1031,41 @@ diagnostic text. Setup errors and unexpected diagnostics fail the case. Each
 result records its own evidence endpoint.
 [Copy-service manifest](../../examples/copy_service.cases.toml) ·
 [Independent package trial](../../PLAN.md#q25bb)
+
+### Selecting affected checks, proofs and tests
+
+The proposed [development preview](../../PLAN.md#q25im) explains which
+declarations, proofs and package cases an edit affects. Today `test-package`
+selects cases by name and [`test --affected`](../../tools/README.md#affected-test-selection)
+selects Python test modules.
+
+Compare the current inputs with a complete passing baseline. Use the
+[build graph](#build-integration) and [declaration reads](#rechecking-after-an-edit)
+to follow dependencies transitively across both revisions, including removed
+bindings and new resolutions. For each item, show its endpoint, whether to
+rerun it and why. Trace a selection back to a changed input. Explain each skip
+by the unchanged inputs it relies on.
+
+| Edit | Development work to select |
+| --- | --- |
+| Private body | Recheck the definition and any proofs or static computations that read it. Rerun cases that can execute it. Callers relying only on an unchanged signature can reuse typing. |
+| Published contract, effect or resource bound | Recheck dependent callers, proof obligations and cases, even when executable bodies are unchanged. |
+| Proof body | Recheck the proof and its dependents. Skip native execution only after confirming unchanged erased code and build inputs. |
+| [Statically selected provider](../language/application-profile.md#static-service-providers) | Recheck the binding and provider conformance, then rerun affected proofs and cases through the new provider even if its public type matches. |
+| Harness, fixture or expected diagnostic | Select every case consuming that input. A change only to [`observations.c`](../../examples/copy_service_cases/observations.c) selects `copy-service-observations` alone in the copy-service manifest. |
+| Documentation | Rebuild affected documentation and check its examples. Refresh source identities and locations for edits inside source files. |
+
+Bind decisions to both snapshots, the manifest, locks, generators, toolchains,
+flags, target, environment and proof policy. Revalidate before execution and
+publication. Refuse stale locks. A missing baseline selects the full suite.
+Under the [invalidation rules](../language/core-design.md#typed-holes-and-invalidation),
+an incomplete or unqualified dependency graph selects the whole component,
+or the full suite if the boundary is unknown. Qualify finer selection by
+comparing outcomes with fresh runs, including failures.
+
+Run selected cases in manifest order. A skipped item earns no new verdict.
+Partial runs cannot replace the baseline or satisfy full validation, required
+cold replay or [artifact admission](../assurance/compiler-route-contract.md#equivalent-artifact-endpoint).
 
 ## Qualification and delivery
 
