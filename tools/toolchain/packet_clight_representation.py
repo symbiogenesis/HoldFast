@@ -92,7 +92,7 @@ def _read(work: Path, source: bytes, observation: Record) -> Record:
     if sha256_bytes(("\n".join(nodes) + "\n").encode("ascii")) != observation["nodes_sha256"]:
         raise ValueError("packet reader digest differs from the checked nodes")
     audit = _unit(work, _READ, source + binding, {
-        "observed_read": (), "checksum_operations": packet_clight._USED,
+        "observed_read": (), "checksum_operations": packet_clight._USED, "reader_controls": packet_clight._USED,
         "checksum_call": _CALL_ASSUMPTIONS, "checksum_site": _CALL_ASSUMPTIONS,
     }, ("read_site = Scall (Some 121%positive)", "read_site = Scall (Some 120%positive)", "Scall (Some 120%positive)"))
     return {

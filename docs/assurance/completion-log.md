@@ -3855,7 +3855,9 @@ matched 14 records from the private Q39 observer. The
 refused eight substitutions. Rocq checked the observed helper and call
 against the [Clight definitions](../../tools/toolchain/PacketClightRead.v)
 without assumptions. Changing the result register broke the equality.
-The seven-operation proof used the five expression assumptions. Both
+The fresh descriptor had no initialized cursor. After the cursor store
+the helper's operations recovered 120 and 75 from a separate arena.
+The operation proof and fixture used the five expression assumptions. Both
 conditional execution proofs used seven assumptions, including the two
 external semantics parameters. The recursive audit retained fifteen.
 The call resumed in the same compartment with the selected byte in

@@ -310,3 +310,56 @@ Proof.
 Qed.
 
 End Checksum.
+
+Lemma other_block_cursor b cp s m n after :
+  s <> b -> stores b cp m 0%N example_octet n = Some after ->
+  Mem.load Mint64 after s 0 cp = Mem.load Mint64 m s 0 cp.
+Proof.
+  intro apart. revert after. induction n as [|n IH]; intros after ok; cbn [stores] in ok.
+  - now injection ok as <-.
+  - destruct (stores b cp m 0%N example_octet n) as [mid |] eqn:first; [|discriminate].
+    unfold store_byte in ok. rewrite (Mem.load_store_other _ _ _ _ _ _ _ ok) by (left; congruence).
+    apply IH. reflexivity.
+Qed.
+
+(* Exercise both payload positions on a freshly allocated descriptor and
+   the [22-byte arena](PacketClightMemory.v#memory_controls). Only the cursor
+   field is needed here. Before its store no long value can be loaded. *)
+Theorem reader_controls ge cp h :
+  Archi.ptr64 = true ->
+  exists descriptor s written arena b ready,
+    Mem.alloc h cp 0 40 = (descriptor, s) /\
+    (forall x, Mem.load Mint64 descriptor s 0 cp <> Some (Vlong x)) /\
+    Mem.store Mint64 descriptor s 0 (Vlong (word 16)) cp = Some written /\
+    Mem.alloc written cp 0 22 = (arena, b) /\ s <> b /\
+    stores b cp arena 0%N example_octet 22 = Some ready /\
+    forall i, i < 2 -> exists cleared last,
+      stores b cp ready 0%N (fun _ => 0) 8 = Some cleared /\
+      run ge cp cleared read_code
+        (initial (Vptr b Ptrofs.zero) (Vptr s Ptrofs.zero) (Vlong (word (4 + i)))) last /\
+      PTree.get 206%positive last = Some (Vint (Int.repr (if i =? 0 then 120 else 75))).
+Proof.
+  intro wide. destruct (Mem.alloc h cp 0 40) as [desc s] eqn:allocated.
+  assert (valid : Mem.valid_access desc Mint64 s 0 Writable cp).
+  { apply Mem.valid_access_freeable_any.
+    apply (Mem.valid_access_alloc_same _ _ _ _ _ _ allocated);
+      [lia |change (0 + 8 <= 40)%Z; lia |apply Z.divide_0_r]. }
+  destruct (Mem.valid_access_store _ _ _ _ _ (Vlong (word 16)) valid) as [written put].
+  destruct (Mem.alloc written cp 0 22) as [fresh b] eqn:arena.
+  assert (apart : s <> b).
+  { intro same. apply (Mem.fresh_block_alloc _ _ _ _ _ _ arena). rewrite <- same.
+    exact (Mem.store_valid_block_1 _ _ _ _ _ _ _ put s (Mem.valid_new_block _ _ _ _ _ _ allocated)). }
+  destruct (memory_controls _ _ _ _ arena) as [partial [ready [_ [_ [filled [entry _]]]]]].
+  exists desc, s, written, fresh, b, ready. split; [reflexivity |]. split.
+  - intros x loaded. discriminate (Mem.load_alloc_same _ _ _ _ _ _ allocated _ _ _ _ loaded).
+  - split; [exact put |]. split; [exact arena |]. split; [exact apart |]. split; [exact filled |].
+    assert (cursor : Mem.load Mint64 ready s 0 cp = Some (Vlong (word 16))).
+    { rewrite (other_block_cursor _ _ _ _ _ _ apart filled).
+      eapply Mem.load_alloc_other; [exact arena |].
+      exact (Mem.load_store_same _ _ _ _ _ _ _ put). }
+    intros i inside.
+    pose proof (checksum_operations ge cp b s Ptrofs.zero ready 0%N 22%N R.example_input (fun _ => 203)
+      i wide ltac:(lia) entry apart cursor eq_refl eq_refl
+      (proj2 (Nat.ltb_lt i 2) inside) (Nat.le_refl 6)) as execution.
+    destruct i as [|[|i]]; [exact execution |exact execution |lia].
+Qed.

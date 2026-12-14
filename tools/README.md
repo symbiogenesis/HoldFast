@@ -658,8 +658,9 @@ assumptions and refusal control to the observed nodes.
 | `checksum_operations` | The eight-byte clear preserves the cursor in a separate block. Seven typed operations compute the pointer without wrapping and load the selected byte. |
 | `checksum_call` | From the internal call, Clight binds the arguments, executes the helper and returns the unsigned byte with no memory change or trace events. |
 | `checksum_site` | From the caller's three argument temporaries and a resolved function symbol, the same-compartment Clight call places the byte in temporary 121 and resumes the caller. |
+| `reader_controls` | A fresh 40-byte descriptor has no readable cursor value until the store. After initialization, the seven operations read 120 and 75 at the two payload positions in a separate 22-byte arena. |
 
-The equality uses no assumptions. The operation proof uses the five
+The equality uses no assumptions. The operation proof and fixture use the five
 [expression assumptions](#packet-clight-additions). The two call proofs
 also reference CompCert's external function and inline assembly semantics
 through its transition relation. The recursive audit permits the same

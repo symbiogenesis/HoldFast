@@ -139,7 +139,7 @@ def _read_binding() -> None:
         _, name, unit, axioms, control = replay.call_args.args
         ensure(name == "PacketClightRead.v" and unit == proof + binding.encode(), "wrong reader proof replay")
         ensure({key: len(items) for key, items in axioms.items()} == {
-            "observed_read": 0, "checksum_operations": 5, "checksum_call": 7, "checksum_site": 7,
+            "observed_read": 0, "checksum_operations": 5, "reader_controls": 5, "checksum_call": 7, "checksum_site": 7,
         }, "incorrect theorem or assumption inventory")
         ensure(binding.count(control[0]) == 1 and control[1] not in binding, "wrong call substitution")
         ensure(report["nodes_sha256"] == digest and report["external_call_laws_proved"] is False,
