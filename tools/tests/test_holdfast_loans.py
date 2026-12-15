@@ -1392,6 +1392,26 @@ def _holdfast_parser_schema2_surface_ast_lowering() -> None:
     )
 
 
+def _indexed_assignment_accesses() -> None:
+    def name(text: str) -> dict[str, str]:
+        return {"kind": "name", "name": text}
+
+    row = {"kind": "index", "value": name("grid"), "index": name("row")}
+    target = {"kind": "index", "value": row, "index": name("column")}
+    cell = Place("grid", ("@row", "@column"))
+    indices = [Access(Place("row")), Access(Place("column"))]
+    rhs = Access(Place("value"))
+    for operator in ("=", "+=", "&=", "|=", "^="):
+        lowered = lower_function({
+            "kind": "function", "name": "Update",
+            "parameters": [{"kind": "parameter", "name": key} for key in ("grid", "row", "column", "value")],
+            "body": [{"kind": "assignment", "target": target, "operator": {"text": operator}, "value": name("value")}],
+        })
+        accesses = [node.event for node in lowered.graph.nodes if isinstance(node.event, Access)]
+        expected = [rhs, *indices] if operator == "=" else [*indices, Access(cell), rhs]
+        ensure(accesses == [*expected, Access(cell, "write")], f"unexpected accesses for {operator}: {accesses}")
+
+
 def _located_receiver_timing() -> None:
     source = b"""module ReceiverTrial;
 public record Buffer {
@@ -3299,6 +3319,7 @@ def _lowered_proved_facts_and_richer_guards() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("indexed assignment visits each subscript once and reads before updating", _indexed_assignment_accesses),
         Case("located receiver order, snapshots, views and retained loans", _located_receiver_timing, lane="toolchain"),
         Case("public receiver views across private field renaming", _receiver_view_representation_change, lane="toolchain"),
         Case("checked implicit receiver reads on actual slots", _checked_receiver_read, lane="toolchain"),
