@@ -214,6 +214,8 @@ def _projected_slot_case() -> None:
             "short_metadata_refused", "take_reclaim_guard", "slot_decode_total", "take_requires_read_permission",
             "occupancy_total", "wire_occupancy", "counter_occupancy", "wraparound_distance", "view_valid_total",
             "slot_index_total", "payload_limit_total", "low_byte_total", "usize_conversion_total",
+            "read_word_execution", "write_word_execution", "packed_little_endian", "stored_bytes",
+            "metadata_word_roundtrip", "short_word_refused", "scan_read_agrees", "denied_word_access",
         ],
         f"incomplete slot interpretation: {report}",
     )
@@ -230,7 +232,20 @@ def _projected_slot_case() -> None:
     with raises(ValueError) as refused:
         native_slot_replay.project(stale)
     ensure("stale constant" in str(refused.exception), "changed capacity missed its binding")
-    for control in ("reader guard", "metadata source", "caller read", "swapped indices", "low byte", "size fallback"):
+    for control in ("wrong ReadU32 parameter modes", "unsupported u32 byte shift"):
+        bad_word = copy.deepcopy(service)
+        reader, = [fn for fn in bad_word["functions"] if fn["name"] == "ReadU32"]
+        if control == "wrong ReadU32 parameter modes":
+            reader["parameters"][0]["mode"] = "ref"
+        else:
+            reader["frame"]["body"]["stmts"][5]["expr"]["args"][0]["literal"] = "32"
+        with raises(ValueError) as rejected:
+            native_slot_replay.project(bad_word)
+        ensure(control in str(rejected.exception), f"wrong word projection refusal: {rejected.exception}")
+    for control in (
+        "reader guard", "metadata source", "caller read", "swapped indices", "low byte", "size fallback",
+        "word load shift", "word store shift",
+    ):
         mutant = copy.deepcopy(service)
         frames = {fn["name"]: fn["frame"]["body"]["stmts"] for fn in mutant["functions"]}
         if control == "reader guard":
@@ -245,8 +260,12 @@ def _projected_slot_case() -> None:
             frames["ViewValid"][0]["value"]["left"]["args"].reverse()
         elif control == "low byte":
             frames["LowByte"][0]["scrutinee"]["args"][0]["right"]["literal"] = "0x7F"
-        else:
+        elif control == "size fallback":
             frames["UsizeToU32"][0]["arms"][1]["body"]["stmts"][0]["value"]["literal"] = "1"
+        elif control == "word load shift":
+            frames["ReadU32"][3]["expr"]["args"][0]["literal"] = "16"
+        else:
+            frames["WriteU32"][5]["value"]["args"][0]["args"][0]["literal"] = "8"
         changed = native_slot_replay.project(mutant)
         ensure(changed != projection, f"slot projector dropped changed {control}")
         with raises(RuntimeError, msg=f"Rocq accepted changed {control}") as refusal:

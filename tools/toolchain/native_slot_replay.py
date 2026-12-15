@@ -31,6 +31,8 @@ _SIGNATURES = {
     "PayloadLimit": ("usize", (("op", "u32"),)),
     "LowByte": ("u8", (("v", "u32"),)),
     "UsizeToU32": ("u32", (("v", "usize"),)),
+    "WriteU32": ("Unit", (("buf", "Span"), ("off", "usize"), ("v", "u32"))),
+    "ReadU32": ("u32", (("buf", "Span"), ("off", "usize"))),
 }
 _LOCALS = {
     "WriteSlotStateBytes": (("sub", "Span"),),
@@ -38,6 +40,8 @@ _LOCALS = {
     "SlotIndex": (("raw", "u32"),),
     "LowByte": (("b", "u8"),),
     "UsizeToU32": (("x", "u32"),),
+    "WriteU32": (("sub", "Span"),),
+    "ReadU32": (("sub", "Span"), ("b0", "u32"), ("b1", "u32"), ("b2", "u32"), ("b3", "u32")),
 }
 THEOREMS = (
     "slot_guard_terminates", "slot_step_terminates", "slot_encoding", "slot_decode_roundtrip",
@@ -45,6 +49,8 @@ THEOREMS = (
     "short_metadata_refused", "take_reclaim_guard", "slot_decode_total", "take_requires_read_permission",
     "occupancy_total", "wire_occupancy", "counter_occupancy", "wraparound_distance", "view_valid_total", "slot_index_total",
     "payload_limit_total", "low_byte_total", "usize_conversion_total",
+    "read_word_execution", "write_word_execution", "packed_little_endian", "stored_bytes",
+    "metadata_word_roundtrip", "short_word_refused", "scan_read_agrees", "denied_word_access",
 )
 
 
@@ -176,24 +182,82 @@ def _conversion(body: list[Row], slots: dict[str, int], target: str, payload: Ro
             f"(IRSeq (IRValAssign {payload['slot']} (EVar 5)) (IRValAssign 6 {success})) (IRValAssign 6 {failure})))")
 
 
-def _metadata(body: list[Row], slots: dict[str, int], stride: Row) -> str:
-    move, spill, first, second, ret = body
+def _slice(move: Row, spill: Row, slots: dict[str, int]) -> list[str]:
     narrow = move["expr"]
     _require(move["op"] == "cap_move" and narrow["op"] == "cap_narrow", "missing slice")
     offset, width = narrow["args"]
-    _require(_register(offset, slots) == 1 and width["constant"] == "META_STRIDE"
-             and (width["type"], width["literal"]) == (stride["type"], stride["literal"]), "wrong metadata slice arguments")
-    _require(move["slot"] == spill["slot"] == slots[move["dst"]] == 4 and spill["op"] == "cap_spill"
+    _require(_register(offset, slots) == 1 and _register(narrow["cap"], slots) == 0
+             and narrow["bounds_checked"] is True and narrow["widens_bounds"] is False, "wrong metadata slice arguments")
+    _require(move["slot"] == spill["slot"] == slots[move["dst"]] == slots["sub"] and spill["op"] == "cap_spill"
              and spill["src"] == move["dst"]
              and move["slot_kind"] == spill["slot_kind"] == "cap", "invalid capability slot")
+    return [f"(IRCap {move['slot']} 0 (CapNarrow off {_literal(width)}))",
+            f"(IRSpillCap {spill['slot']} {slots[spill['src']]})"]
+
+
+def _sequence(instructions: list[str], result: str) -> str:
+    for instruction in reversed(instructions):
+        result = f"(IRSeq {instruction} {result})"
+    return result
+
+
+def _shift(node: Row, direction: str) -> tuple[Row, int]:
+    if node["op"] != "scalar_intrinsic" or node["intrinsic"] != direction:
+        return node, 0
+    amount, = node["args"]
+    bits = _literal(amount)
+    _require(bits in (8, 16, 24), "unsupported u32 byte shift")
+    return node["target"], bits
+
+
+def _metadata(name: str, body: list[Row], slots: dict[str, int]) -> str:
+    move, spill, *writes, ret = body
+    instructions = _slice(move, spill, slots)
+    state = name == "WriteSlotStateBytes"
+    width = move["expr"]["args"][1]
+    _require((width.get("constant") == "META_STRIDE" if state else _literal(width) == 4)
+             and len(writes) == (2 if state else 4), "wrong metadata shape")
     _require(ret["op"] == "ret" and ret["value"]["op"] == "const_unit" and ret["loans_restored"] is True, "expected unit return")
-    result = "IRNop"
-    for write in (second, first):
+    for write in writes:
         _require(write["op"] == "mem_write", "missing metadata write")
         reg = _register(write["cap"], slots)
-        result = f"(IRSeq (IRWrite {reg} {_expr(write['index'], slots)} {_expr(write['value'], slots)}) {result})"
-    result = f"(IRSeq (IRSpillCap {spill['slot']} {slots[spill['src']]}) {result})"
-    return f"(IRSeq (IRCap {move['slot']} {_register(narrow['cap'], slots)} (CapNarrow off {_literal(width)})) {result})"
+        if state:
+            value = _expr(write["value"], slots)
+        else:
+            call = write["value"]
+            _require(call["op"] == "call_static" and call["callee"] == "LowByte"
+                     and call["preserves_caller_frame"] is True, "wrong byte extraction call")
+            arg, = call["args"]
+            src, bits = _shift(arg, "ShiftRight")
+            source = _register(src, slots)
+            _require(source == slots["v"], "wrong word operand")
+            if bits:
+                instructions.append(f"(IRValAssign 5 (EBin BShiftRight (EVar {source}) (EConst {bits})))")
+                source = 5
+            instructions.append(f"(IRCall 4 [{source}%nat] 5)")
+            value = "(EVar 5)"
+        instructions.append(f"(IRWrite {reg} {_expr(write['index'], slots)} {value})")
+    return _sequence(instructions, "IRNop")
+
+
+def _read_word(body: list[Row], slots: dict[str, int]) -> str:
+    move, spill, *loads, ret = body
+    instructions = _slice(move, spill, slots)
+    _require(_literal(move["expr"]["args"][1]) == 4 and len(loads) == 4, "wrong word read shape")
+    for i, load in enumerate(loads):
+        dst = load["slot"]
+        _require(load["op"] == "val_assign" and load["slot_kind"] == "int"
+                 and dst == slots[load["dst"]] == slots[f"b{i}"], "invalid byte destination")
+        widen, bits = _shift(load["expr"], "ShiftLeft")
+        _require(widen["op"] == "scalar_intrinsic" and widen["intrinsic"] == "From"
+                 and widen["target"]["op"] == "var" and widen["target"]["name"] == "u32", "wrong byte widening")
+        read, = widen["args"]
+        _require(read["op"] == "mem_read", "expected a byte read")
+        instructions.append(f"(IRRead {dst} {_register(read['cap'], slots)} {_expr(read['index'], slots)})")
+        if bits:
+            instructions.append(f"(IRValAssign {dst} (EBin BShiftLeft (EVar {dst}) (EConst {bits})))")
+    _require(ret["op"] == "ret" and ret["loans_restored"] is True, "expected word return")
+    return _sequence(instructions, f"(IRValAssign 6 {_expr(ret['value'], slots)})")
 
 
 def _take_guard(fn: Row) -> str:
@@ -238,9 +302,7 @@ def _take_guard(fn: Row) -> str:
              and reject["op"] == "const_bool" and reject["literal"] is False
              and guard["else"]["op"] == "nop", "wrong Take refusal")
     result = f"(IRBranch (EUn UNot {_expr(cond['expr'], slots)}) (IRFailExit 0) IRNop)"
-    for instruction in reversed(instructions):
-        result = f"(IRSeq {instruction} {result})"
-    return result
+    return _sequence(instructions, result)
 
 
 def project(ir: Row) -> bytes:
@@ -264,7 +326,8 @@ def project(ir: Row) -> bytes:
             {"name": key, "type": ty, "slot_kind": "cap" if ty == "Span" else "int", "slot": i}
             for i, (key, ty) in enumerate(params)
         ]
-        _require(fn["parameters"] == [{**p, "mode": "ref" if p["type"] == "Span" else "byval"} for p in expected],
+        span_mode = "in" if name == "ReadU32" else "ref"
+        _require(fn["parameters"] == [{**p, "mode": span_mode if p["type"] == "Span" else "byval"} for p in expected],
                  f"wrong {name} parameter modes")
         for key, ty in _LOCALS.get(name, ()):
             expected.append({"name": key, "type": ty, "slot_kind": "cap" if ty == "Span" else "int", "slot": len(expected)})
@@ -287,8 +350,8 @@ def project(ir: Row) -> bytes:
             term = _view_valid(frame["body"], slots)
         elif name in ("LowByte", "UsizeToU32"):
             term = _conversion(body, slots, result, expected[-1])
-        elif name == "WriteSlotStateBytes":
-            term = _metadata(body, slots, ir["constants"]["META_STRIDE"])
+        elif name in ("WriteSlotStateBytes", "WriteU32", "ReadU32"):
+            term = _read_word(body, slots) if name == "ReadU32" else _metadata(name, body, slots)
             parameter = " (off : nat)"
         else:
             term = _branches(body, slots)

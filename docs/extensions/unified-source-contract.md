@@ -152,6 +152,16 @@ representable range. `PayloadLimit` checks all five operations and
 the fallback for unknown codes. All six preserve memory, caller slots
 and loan flags.
 
+At depth 24, `WriteU32` slices four bytes and calls `LowByte` once
+per byte. `ReadU32` uses a read-only slice and reconstructs the word
+in little-endian order. The evaluator shifts natural numbers. The
+projection accepts shifts of 8, 16 and 24 bits on byte loads or 32-bit
+store inputs. For any 32-bit value and any offset with four bytes left,
+the write followed by the read returns that value, preserves every other
+byte and restores caller slots and loan flags. The read agrees with
+the live request ID scan when the four metadata bytes agree. A short
+slice or missing permission traps without changing memory.
+
 Given a tagged read-write metadata span, `WriteSlotStateBytes` narrows it
 to 16 bytes and writes the state and reader count at offsets 12 and 13.
 All other memory, caller slots and loan flags survive. An insufficient
@@ -163,9 +173,10 @@ is 24. Removing read permission traps on the first load.
 
 The [controls](../../tools/tests/test_holdfast_native_stage0_ir.py) change
 the reader guard, the source of a metadata store, the caller's load
-offset, the order of the ring arguments, the low-byte mask and the
-conversion fallback separately. Each changed projection fails its consumer
-proof. A constant that disagrees with its declaration fails projection.
+offset, the order of the ring arguments, the low-byte mask, the conversion
+fallback and the shifts on the load and store paths separately. Each
+changed projection fails its consumer proof. Projection rejects stale
+constants, a writable reader parameter and a shift of 32.
 These results trust the projection from exported instructions. They
 cover the selected frames and guard under the evaluator's memory model.
 Whole-client execution, source correspondence and concrete CHERI machine

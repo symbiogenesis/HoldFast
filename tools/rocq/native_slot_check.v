@@ -281,4 +281,168 @@ Proof.
   cbn [st_mem]. rewrite Hstate. destruct (st_mem st (base + 13)); reflexivity.
 Qed.
 
+Definition word_entry (st : Stage0State) base len off v rd wr :=
+  mkState (st_mem st)
+    (fun r => match r with
+              | 0 => VCap (mkCapVal true base len base rd wr)
+              | 1 => VInt (N.of_nat off) | 2 => VInt v
+              | _ => st_regs st r
+              end)
+    (st_slots st) (st_loans st).
+
+Definition packed (m : nat -> N) p :=
+  N.lor (N.lor (m (p + 0)) (N.shiftl (m (p + 1)) 8))
+        (N.lor (N.shiftl (m (p + 2)) 16) (N.shiftl (m (p + 3)) 24)).
+
+Definition stored m p v :=
+  upd_mem (upd_mem (upd_mem (upd_mem m
+    (p + 0) (v mod 256)%N)
+    (p + 1) (N.shiftr v 8 mod 256)%N)
+    (p + 2) (N.shiftr v 16 mod 256)%N)
+    (p + 3) (N.shiftr v 24 mod 256)%N.
+
+Definition read_word st base len off :=
+  match eval_stage0 24 calls (emitted_ReadU32 off) (word_entry st base len off 0 true false) with
+  | Some (ResOk final) => Some (result final)
+  | _ => None
+  end.
+
+Lemma word_access p i : i < 4 ->
+  (Nat.leb p (p + i) && Nat.ltb (p + i) (p + 4))%bool = true.
+Proof. intro L. apply Bool.andb_true_iff. split; [apply Nat.leb_le | apply Nat.ltb_lt]; lia. Qed.
+
+Ltac access_byte p i :=
+  let good := fresh "good" in
+  pose proof (word_access p i ltac:(lia)) as good;
+  let idx := eval compute in (Pos.of_nat i) in
+  try (change (Pos.to_nat idx) with i);
+  cbn in good; rewrite good; cbn.
+
+Theorem read_word_execution st base len off :
+  off + 4 <= len ->
+  read_word st base len off = returned st (packed (st_mem st) (base + off)).
+Proof.
+  intro H. apply Nat.leb_le in H. unfold read_word. cbn. rewrite H. cbn.
+  access_byte (base + off) 0.
+  access_byte (base + off) 1.
+  access_byte (base + off) 2.
+  access_byte (base + off) 3. reflexivity.
+Qed.
+
+Theorem scan_read_agrees st base len off rows :
+  off + 4 <= len ->
+  (forall i, i < 4 ->
+    st_mem st (base + off + i) = C.scan_meta_byte rows (N.of_nat off + N.of_nat i)) ->
+  read_word st base len off = returned st (C.scan_read_u32 rows (N.of_nat off)).
+Proof.
+  intros extent same. rewrite read_word_execution by assumption. unfold packed.
+  rewrite (same 0), (same 1), (same 2), (same 3) by lia.
+  change (N.of_nat 0) with 0%N. now rewrite N.add_0_r.
+Qed.
+
+Lemma mask_byte v : (N.land v 255 <? 256)%N = true.
+Proof. change 255%N with (N.ones 8). rewrite N.land_ones. apply N.ltb_lt, N.mod_lt. discriminate. Qed.
+
+Theorem write_word_execution st base len off v :
+  off + 4 <= len ->
+  exists final,
+    eval_stage0 24 calls (emitted_WriteU32 off) (word_entry st base len off v true true) = Some (ResOk final) /\
+    st_mem final = stored (st_mem st) (base + off) v /\
+    st_slots final = st_slots st /\ st_loans final = st_loans st.
+Proof.
+  intro H. apply Nat.leb_le in H. cbn. rewrite H. cbn.
+  rewrite mask_byte. cbn. access_byte (base + off) 0.
+  rewrite mask_byte. cbn. access_byte (base + off) 1.
+  rewrite mask_byte. cbn. access_byte (base + off) 2.
+  rewrite mask_byte. cbn. access_byte (base + off) 3.
+  eexists. split; [reflexivity |]. cbn [st_mem st_slots st_loans].
+  change 255%N with (N.ones 8). rewrite !N.land_ones. split; [reflexivity | split; reflexivity].
+Qed.
+
+Lemma packed_little_endian (m : nat -> N) (p : nat) :
+  (forall i, i < 4 -> (m (p + i)%nat < 256)%N) ->
+  packed m p =
+  (m (p + 0)%nat + 256 * m (p + 1)%nat + 65536 * m (p + 2)%nat + 16777216 * m (p + 3)%nat)%N.
+Proof.
+  intro bytes.
+  pose proof (bytes 0 ltac:(lia)). pose proof (bytes 1 ltac:(lia)). pose proof (bytes 2 ltac:(lia)).
+  unfold packed. rewrite N.lor_assoc.
+  rewrite (C.lor_shifted_byte _ _ 8) by assumption.
+  rewrite (C.lor_shifted_byte _ _ 16) by (change (2^8)%N with 256%N; change (2^16)%N with 65536%N; lia).
+  rewrite (C.lor_shifted_byte _ _ 24) by
+    (change (2^8)%N with 256%N; change (2^16)%N with 65536%N; change (2^24)%N with 16777216%N; lia).
+  change (2^8)%N with 256%N. change (2^16)%N with 65536%N. change (2^24)%N with 16777216%N. lia.
+Qed.
+
+Lemma stored_bytes m p v :
+  (forall i, i < 4 -> (stored m p v (p + i) < 256)%N) /\
+  (forall k, k < p \/ p + 4 <= k -> stored m p v k = m k).
+Proof.
+  unfold stored, upd_mem. split.
+  - intros i B. destruct i as [|[|[|[|i]]]]; try lia;
+      repeat match goal with
+      | |- context[Nat.eqb ?a ?b] => first [rewrite Nat.eqb_refl | rewrite (proj2 (Nat.eqb_neq a b) ltac:(lia))]
+      end;
+      apply N.mod_lt; discriminate.
+  - intros k outside. repeat match goal with
+    | |- context[Nat.eqb k ?addr] => rewrite (proj2 (Nat.eqb_neq k addr) ltac:(lia))
+    end. reflexivity.
+Qed.
+
+Lemma word_roundtrip m p v : (v < 2^32)%N -> packed (stored m p v) p = v.
+Proof.
+  intro bound. rewrite packed_little_endian by apply stored_bytes.
+  unfold stored, upd_mem. repeat match goal with
+    | |- context[Nat.eqb ?a ?b] => first [rewrite Nat.eqb_refl | rewrite (proj2 (Nat.eqb_neq a b) ltac:(lia))]
+    end.
+  rewrite !N.shiftr_div_pow2.
+  pose proof (N.div_mod v 256 ltac:(discriminate)) as D0.
+  pose proof (N.div_mod (v / 256) 256 ltac:(discriminate)) as D1.
+  pose proof (N.div_mod (v / 65536) 256 ltac:(discriminate)) as D2.
+  rewrite N.Div0.div_div in D1, D2.
+  change (256 * 256)%N with 65536%N in D1. change (65536 * 256)%N with 16777216%N in D2.
+  change (2^8)%N with 256%N. change (2^16)%N with 65536%N. change (2^24)%N with 16777216%N.
+  rewrite (N.mod_small (v / 16777216) 256) by (apply N.Div0.div_lt_upper_bound; exact bound).
+  lia.
+Qed.
+
+Theorem metadata_word_roundtrip st base len off v :
+  off + 4 <= len -> (v < 2^32)%N ->
+  exists final,
+    eval_stage0 24 calls (emitted_WriteU32 off) (word_entry st base len off v true true) = Some (ResOk final) /\
+    read_word final base len off = returned final v /\
+    st_slots final = st_slots st /\ st_loans final = st_loans st /\
+    (forall k, k < base + off \/ base + off + 4 <= k -> st_mem final k = st_mem st k).
+Proof.
+  intros extent bound.
+  destruct (write_word_execution st base len off v extent) as [final [run [memory [slots loans]]]].
+  exists final. split; [exact run |]. split.
+  - now rewrite read_word_execution, memory, word_roundtrip.
+  - split; [exact slots |]. split; [exact loans |]. rewrite memory. apply stored_bytes.
+Qed.
+
+Theorem short_word_refused st base len off v :
+  len < off + 4 ->
+  eval_stage0 24 calls (emitted_WriteU32 off) (word_entry st base len off v true true) =
+    Some (ResTrap (word_entry st base len off v true true) 4) /\
+  eval_stage0 24 calls (emitted_ReadU32 off) (word_entry st base len off 0 true false) =
+    Some (ResTrap (word_entry st base len off 0 true false) 4).
+Proof. intro H. apply Nat.leb_gt in H. cbn. rewrite H. split; reflexivity. Qed.
+
+Definition refused (st : Stage0State) (execution : option StepRes) (code : N) :=
+  match execution with
+  | Some (ResTrap final reason) =>
+      reason = code /\ st_mem final = st_mem st /\
+      st_slots final = st_slots st /\ st_loans final = st_loans st
+  | _ => False
+  end.
+
+Theorem denied_word_access st base len off v :
+  off + 4 <= len ->
+  refused st (eval_stage0 24 calls (emitted_ReadU32 off) (word_entry st base len off 0 false false)) 2 /\
+  refused st (eval_stage0 24 calls (emitted_WriteU32 off) (word_entry st base len off v true false)) 3.
+Proof.
+  intro H. apply Nat.leb_le in H. cbn. rewrite H. cbn. rewrite mask_byte. repeat split.
+Qed.
+
 End NativeSlots.
