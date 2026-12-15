@@ -712,8 +712,16 @@ give six live payload bytes. One four-byte slot is occupied. Two slots,
 176 metadata bytes and three copy bytes reserve 187 bytes. In
 `QuarantineAndReuse`, a second allocation before the first slot is
 reclaimed brings occupied backing to eight bytes while peak payload
-stays at four. The [deployment budget](../extensions/assurance-profiles.md#what-complete-coverage-must-mean)
-also requires the actual layout, stack, frames and other retained storage.
+stays at four.
+
+The [C11 replay](../../tools/tests/test_holdfast_pool_layout.py) measures
+the separate header, slot, reference and byte arrays in the
+[fixed storage example](../../tools/tests/fixtures/pool_layout.c).
+It compares the contents, refusal and memory counters with the model
+after each step. The total covers those arrays. The caller's views,
+driver stack and other retained storage need separate entries in the
+[deployment budget](../extensions/assurance-profiles.md#what-complete-coverage-must-mean)
+using the actual target layout.
 
 ### Scoped cleanup and receiver calls
 
