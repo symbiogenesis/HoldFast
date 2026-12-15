@@ -6568,6 +6568,16 @@ def _multi_module_imports_and_visibility() -> None:
     error = raised.exception
     ensure(error.kind == "name" and "private declaration 'MathMod.Secret'" in error.message, f"unexpected error: {error}")
 
+    for access in (_member(_variable("M"), "Missing"), _call(_member(_variable("M"), "Missing"))):
+        missing = _Fixture("MissingConsumer")
+        _import_decl(missing, "MathMod", alias="M")
+        missing.definition("Bad", _NAT, (), access)
+        with raises(HoldFastError, msg="accepted an absent export") as raised:
+            elaborate_package([math_mod.response(), missing.response()])
+        error = raised.exception
+        ensure(error.kind == "name" and "no visible declaration 'M.Missing'" in error.message,
+               f"qualified diagnostic lost the member: {error}")
+
     cyc_a = _Fixture("CycA")
     _import_decl(cyc_a, "CycB")
     cyc_b = _Fixture("CycB")
