@@ -212,6 +212,8 @@ def _projected_slot_case() -> None:
             "slot_guard_terminates", "slot_step_terminates", "slot_encoding", "slot_decode_roundtrip",
             "live_readers_prevent_reclamation", "metadata_execution", "metadata_writes_and_frame",
             "short_metadata_refused", "take_reclaim_guard", "slot_decode_total", "take_requires_read_permission",
+            "occupancy_total", "wire_occupancy", "counter_occupancy", "wraparound_distance", "view_valid_total",
+            "slot_index_total", "payload_limit_total", "low_byte_total", "usize_conversion_total",
         ],
         f"incomplete slot interpretation: {report}",
     )
@@ -223,7 +225,12 @@ def _projected_slot_case() -> None:
         and report["projection_sha256"] == sha256_bytes(projection),
         "proof subject diverges from the schema 2 command export",
     )
-    for control in ("reader guard", "metadata source", "caller read"):
+    stale = copy.deepcopy(service)
+    stale["constants"]["CAPACITY"]["literal"] = "63"
+    with raises(ValueError) as refused:
+        native_slot_replay.project(stale)
+    ensure("stale constant" in str(refused.exception), "changed capacity missed its binding")
+    for control in ("reader guard", "metadata source", "caller read", "swapped indices", "low byte", "size fallback"):
         mutant = copy.deepcopy(service)
         frames = {fn["name"]: fn["frame"]["body"]["stmts"] for fn in mutant["functions"]}
         if control == "reader guard":
@@ -232,14 +239,21 @@ def _projected_slot_case() -> None:
             terminal["body"]["stmts"][0]["value"]["right"]["right"]["literal"] = "1"
         elif control == "metadata source":
             frames["WriteSlotStateBytes"][2]["value"]["name"] = "readers"
-        else:
+        elif control == "caller read":
             frames["Take"][11]["expr"]["args"][0]["index"]["literal"] = "12"
+        elif control == "swapped indices":
+            frames["ViewValid"][0]["value"]["left"]["args"].reverse()
+        elif control == "low byte":
+            frames["LowByte"][0]["scrutinee"]["args"][0]["right"]["literal"] = "0x7F"
+        else:
+            frames["UsizeToU32"][0]["arms"][1]["body"]["stmts"][0]["value"]["literal"] = "1"
         changed = native_slot_replay.project(mutant)
         ensure(changed != projection, f"slot projector dropped changed {control}")
         with raises(RuntimeError, msg=f"Rocq accepted changed {control}") as refusal:
             native_slot_replay.verify_projection(ROOT, changed)
         detail = str(refusal.exception)
-        ensure("native_slot_check.v" in detail and "Unable to unify" in detail,
+        reason = "Found no subterm" if control == "low byte" else "Unable to unify"
+        ensure("native_slot_check.v" in detail and reason in detail,
                f"{control} missed the consumer equation: {detail[:700]}")
 
 

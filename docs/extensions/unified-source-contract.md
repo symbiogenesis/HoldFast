@@ -138,7 +138,19 @@ The [Rocq proofs](../../tools/rocq/native_slot_check.v) check termination
 and results for all six current and requested states and every natural
 reader count. They check the static call from `StepSlotTransition` to
 `CanTransitionSlot`, the six wire codes and decoding, including the
-fallback to `Free`. The five helper frames use an evaluation depth of 12.
+fallback to `Free`. The five slot helper frames use an evaluation depth of 12.
+
+Six scalar frames also run at depth 12. The
+[copy-service laws](../../tools/rocq/copy_service_laws.v) supply the
+independent ring and payload specifications. The occupancy proof checks
+wrapping subtraction for 32-bit counters and recovers the distance across
+the 256-position wire boundary, including empty and full rings. `ViewValid`
+calls the emitted occupancy frame before testing the capacity of 64.
+`SlotIndex` and `LowByte` return the residues modulo 64 and 256.
+`UsizeToU32` preserves values below 2³² and returns zero above the
+representable range. `PayloadLimit` checks all five operations and
+the fallback for unknown codes. All six preserve memory, caller slots
+and loan flags.
 
 Given a tagged read-write metadata span, `WriteSlotStateBytes` narrows it
 to 16 bytes and writes the state and reader count at offsets 12 and 13.
@@ -150,8 +162,10 @@ slot it proceeds exactly when there are no readers. Its evaluation depth
 is 24. Removing read permission traps on the first load.
 
 The [controls](../../tools/tests/test_holdfast_native_stage0_ir.py) change
-the reader guard, the source of a metadata store and the caller's load
-offset separately. Each changed projection fails its consumer proof.
+the reader guard, the source of a metadata store, the caller's load
+offset, the order of the ring arguments, the low-byte mask and the
+conversion fallback separately. Each changed projection fails its consumer
+proof. A constant that disagrees with its declaration fails projection.
 These results trust the projection from exported instructions. They
 cover the selected frames and guard under the evaluator's memory model.
 Whole-client execution, source correspondence and concrete CHERI machine

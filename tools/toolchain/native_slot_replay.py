@@ -2,10 +2,11 @@
 """Interpret a closed [copy service](../../examples/copy_service.hf) subset of schema 2.
 
 The [Stage 0 evaluator](../rocq/native_stage0_ir.v) uses scalar registers for
-tags. Register 5 carries the one call result and 6 the enclosing return value.
+tags. Register 5 holds a call result or conversion operand and 6 the return value.
 The only dynamic slice offset is a parameter of the generated statement.
 """
 
+import re
 from pathlib import Path
 from typing import Any, cast
 
@@ -17,17 +18,33 @@ type Row = dict[str, Any]
 
 _STATES = ("Free", "Writing", "Submitted", "Accepted", "Terminal", "Reclaimed")
 _PARAMS = (("current", "SlotState"), ("next", "SlotState"), ("readers", "u32"))
+_INDICES = (("produced", "u32"), ("consumed", "u32"))
 _SIGNATURES = {
     "CanTransitionSlot": ("bool", _PARAMS),
     "StepSlotTransition": ("SlotState", _PARAMS),
     "SlotStateCode": ("u8", (("state", "SlotState"),)),
     "DecodeSlotState": ("SlotState", (("code", "u8"),)),
     "WriteSlotStateBytes": ("Unit", (("meta", "Span"), ("metaOff", "usize"), ("stateCode", "u8"), ("readers", "u8"))),
+    "RingOccupancy": ("u32", _INDICES),
+    "ViewValid": ("bool", _INDICES),
+    "SlotIndex": ("u32", (("index", "u32"),)),
+    "PayloadLimit": ("usize", (("op", "u32"),)),
+    "LowByte": ("u8", (("v", "u32"),)),
+    "UsizeToU32": ("u32", (("v", "usize"),)),
+}
+_LOCALS = {
+    "WriteSlotStateBytes": (("sub", "Span"),),
+    "RingOccupancy": (("raw", "u32"),),
+    "SlotIndex": (("raw", "u32"),),
+    "LowByte": (("b", "u8"),),
+    "UsizeToU32": (("x", "u32"),),
 }
 THEOREMS = (
     "slot_guard_terminates", "slot_step_terminates", "slot_encoding", "slot_decode_roundtrip",
     "live_readers_prevent_reclamation", "metadata_execution", "metadata_writes_and_frame",
     "short_metadata_refused", "take_reclaim_guard", "slot_decode_total", "take_requires_read_permission",
+    "occupancy_total", "wire_occupancy", "counter_occupancy", "wraparound_distance", "view_valid_total", "slot_index_total",
+    "payload_limit_total", "low_byte_total", "usize_conversion_total",
 )
 
 
@@ -37,9 +54,11 @@ def _require(condition: bool, message: str) -> None:
 
 
 def _literal(node: Row) -> int:
-    _require(node["op"] == "const_nat" and node["literal"].isascii() and node["literal"].isdecimal(), "expected unsigned literal")
-    value = int(node["literal"])
-    _require(value <= 255, "literal outside the selected range")
+    token = node.get("literal")
+    _require(node["op"] == "const_nat" and isinstance(token, str)
+             and re.fullmatch(r"(?:[0-9]+|0x[0-9a-fA-F]+)", token) is not None, "expected unsigned literal")
+    value = int(node["literal"], 16 if node["literal"].startswith("0x") else 10)
+    _require(value <= 4096, "literal outside the selected range")
     return value
 
 
@@ -63,8 +82,14 @@ def _expr(node: Row, slots: dict[str, int]) -> str:
             return f"(EConst {_tag(node)})"
         case "pattern_test":
             return f"(EBin BEq {_expr(node['value'], slots)} (EConst {_tag(node)}))"
-        case "scalar_binary" if node["operator"] == "==":
-            return f"(EBin BEq {_expr(node['left'], slots)} {_expr(node['right'], slots)})"
+        case "scalar_binary" if node["operator"] in ("==", "<", "<=", "&", "|"):
+            op = {"==": "BEq", "<": "BLt", "<=": "BLe", "&": "BAnd", "|": "BOr"}[node["operator"]]
+            return f"(EBin {op} {_expr(node['left'], slots)} {_expr(node['right'], slots)})"
+        case "scalar_intrinsic" if node["intrinsic"] == "WrappingSub":
+            arg, = node["args"]
+            left, right = _register(node["target"], slots), _register(arg, slots)
+            _require(slots.get("produced") == 0 and slots.get("consumed") == 1, "expected u32 wire indices")
+            return f"(EBin BAnd (EBin BSub (EBin BAdd (EVar {left}) (EConst 4294967296)) (EVar {right})) (EConst 4294967295))"
         case _:
             raise ValueError(f"unsupported slot expression at {node['site_id']}")
 
@@ -112,6 +137,43 @@ def _branches(body: list[Row], slots: dict[str, int]) -> str:
             args = "; ".join(f"{_register(arg, slots)}%nat" for arg in cond["args"])
             result = f"(IRSeq (IRCall 0 [{args}] 5) {result})"
     return result
+
+
+def _masked_index(body: list[Row], slots: dict[str, int]) -> str:
+    raw, *rest = body
+    _require(raw["op"] == "val_assign" and raw["slot_kind"] == "int"
+             and raw["slot"] == slots[raw["dst"]] == slots["raw"], "wrong raw index assignment")
+    params = {name: i for name, i in slots.items() if name != "raw"}
+    return f"(IRSeq (IRValAssign {raw['slot']} {_expr(raw['expr'], params)}) {_branches(rest, slots)})"
+
+
+def _view_valid(body: Row, slots: dict[str, int]) -> str:
+    value = _return(body)
+    _require(value["op"] == "scalar_binary" and value["operator"] == "<=", "expected capacity test")
+    call = value["left"]
+    _require(call["op"] == "call_static" and call["callee"] == "RingOccupancy"
+             and call["preserves_caller_frame"] is True and len(call["args"]) == 2, "wrong occupancy call")
+    args = "; ".join(f"{_register(arg, slots)}%nat" for arg in call["args"])
+    return f"(IRSeq (IRCall 3 [{args}] 5) (IRValAssign 6 (EBin BLe (EVar 5) {_expr(value['right'], slots)})))"
+
+
+def _conversion(body: list[Row], slots: dict[str, int], target: str, payload: Row) -> str:
+    branch, = body
+    _require(branch["op"] == "branch_match", "expected conversion arms")
+    cast_op = branch["scrutinee"]
+    _require(cast_op["op"] == "scalar_intrinsic" and cast_op["intrinsic"] == "TryFrom"
+             and cast_op["target"]["op"] == "var" and cast_op["target"]["name"] == target, "wrong conversion")
+    ok, err = branch["arms"]
+    _require(all(a["op"] == "branch_arm" and a["pattern_kind"] == "constructor_pattern" for a in (ok, err))
+             and ok["ctor"] == "Ok" and ok["bindings"] == [payload]
+             and err["ctor"] == "Err" and err["bindings"] == [None], "wrong conversion payload")
+    arg, = cast_op["args"]
+    value = _expr(arg, {"v": 0})
+    limit = {"u8": 256, "u32": 2**32}[target]
+    success = _expr(_return(ok["body"]), slots)
+    failure = _expr(_return(err["body"]), {"v": 0})
+    return (f"(IRSeq (IRValAssign 5 {value}) (IRBranch (EBin BLt (EVar 5) (EConst {limit})) "
+            f"(IRSeq (IRValAssign {payload['slot']} (EVar 5)) (IRValAssign 6 {success})) (IRValAssign 6 {failure})))")
 
 
 def _metadata(body: list[Row], slots: dict[str, int], stride: Row) -> str:
@@ -204,15 +266,27 @@ def project(ir: Row) -> bytes:
         ]
         _require(fn["parameters"] == [{**p, "mode": "ref" if p["type"] == "Span" else "byval"} for p in expected],
                  f"wrong {name} parameter modes")
-        if name == "WriteSlotStateBytes":
-            expected.append({"name": "sub", "type": "Span", "slot_kind": "cap", "slot": 4})
+        for key, ty in _LOCALS.get(name, ()):
+            expected.append({"name": key, "type": ty, "slot_kind": "cap" if ty == "Span" else "int", "slot": len(expected)})
         _require(frame["spill_slots"] == expected, f"wrong {name} slots")
+        for node in native_stage0_ir._iter_ir_nodes(frame):
+            if "constant" in node:
+                constant = ir["constants"].get(node["constant"])
+                _require(constant is not None and node["op"] == "const_nat"
+                         and node["literal"] == constant["literal"] and node["type"] == constant["type"],
+                         f"stale constant in {name}")
         slots = {slot["name"]: slot["slot"] for slot in frame["spill_slots"]}
         kinds = "; ".join("SlotCap" if slot["slot_kind"] == "cap" else "SlotInt" for slot in frame["spill_slots"])
         body = frame["body"]["stmts"]
         parameter = ""
         if name in ("SlotStateCode", "CanTransitionSlot"):
             term = _branch_match(body, slots)
+        elif name in ("RingOccupancy", "SlotIndex"):
+            term = _masked_index(body, slots)
+        elif name == "ViewValid":
+            term = _view_valid(frame["body"], slots)
+        elif name in ("LowByte", "UsizeToU32"):
+            term = _conversion(body, slots, result, expected[-1])
         elif name == "WriteSlotStateBytes":
             term = _metadata(body, slots, ir["constants"]["META_STRIDE"])
             parameter = " (off : nat)"
@@ -228,6 +302,7 @@ def verify_projection(root: Path, projection: bytes) -> list[str]:
     """Run the fixed consumer proofs against a projected module and audit their assumptions."""
     units = [
         ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
+        ("copy_service_laws.v", (root / "tools/rocq/copy_service_laws.v").read_bytes()),
         ("emitted_slots.v", projection),
         ("native_slot_check.v", (root / "tools/rocq/native_slot_check.v").read_bytes()),
     ]

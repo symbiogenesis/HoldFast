@@ -2,7 +2,7 @@
 (* Interpret the [projected slot frames](../toolchain/native_slot_replay.py)
    under the [Stage 0 semantics](native_stage0_ir.v). *)
 From Stdlib Require Import Lists.List NArith.NArith Arith.PeanoNat Lia.
-Require Import native_stage0_ir emitted_slots.
+Require Import native_stage0_ir emitted_slots copy_service_laws.
 Import NativeStage0IR ListNotations.
 Open Scope nat_scope.
 
@@ -28,6 +28,8 @@ Definition calls : FuncEnv := fun id =>
        | 0 => emitted_CanTransitionSlot
        | 1 => emitted_StepSlotTransition
        | 2 => emitted_DecodeSlotState
+       | 3 => emitted_RingOccupancy
+       | 4 => emitted_LowByte
        | _ => IRUnknownOp id
        end, 6).
 Definition input (st : Stage0State) (s next : State) (readers : N) :=
@@ -49,6 +51,99 @@ Definition run (code : IRStmt) (st : Stage0State) :=
   end.
 Definition returned (st : Stage0State) (v : N) :=
   Some (VInt v, st_mem st, st_slots st, st_loans st).
+
+Module C := CopyServiceLaws.
+
+Definition scalar (st : Stage0State) (x y : N) :=
+  mkState (st_mem st)
+    (fun r => match r with 0 => VInt x | 1 => VInt y | _ => st_regs st r end)
+    (st_slots st) (st_loans st).
+
+(* Evaluate the projected expressions without unfolding the arithmetic
+   until it can be compared with the [copy service laws](copy_service_laws.v). *)
+Ltac evaluate_scalar :=
+  cbv [run result scalar returned calls eval_stage0 eval_expr eval_binop st_regs st_mem st_slots st_loans
+       upd_reg init_callee_regs_list with_slots Nat.eqb emitted_RingOccupancy emitted_ViewValid
+       emitted_SlotIndex emitted_UsizeToU32 emitted_LowByte].
+
+Local Open Scope N_scope.
+
+Theorem occupancy_total st produced consumed :
+  run emitted_RingOccupancy (scalar st produced consumed) =
+  returned st (C.scan_occupancy produced consumed).
+Proof.
+  evaluate_scalar. change 4294967295 with (N.ones 32). rewrite N.land_ones.
+  unfold C.scan_occupancy. change 4294967296 with (2^32).
+  destruct (N.leb _ 255); reflexivity.
+Qed.
+
+Theorem wire_occupancy st produced consumed :
+  consumed < C.INDEX_SPAN ->
+  run emitted_RingOccupancy (scalar st produced consumed) =
+  returned st (C.ring_occupancy produced consumed).
+Proof. intro bound. now rewrite occupancy_total, C.scan_occupancy_exact. Qed.
+
+Theorem counter_occupancy st produced consumed :
+  consumed < 2^32 ->
+  run emitted_RingOccupancy (scalar st produced consumed) =
+  returned st (C.ring_occupancy produced (consumed mod 256)).
+Proof.
+  intro bound. rewrite occupancy_total.
+  unfold C.scan_occupancy, C.ring_occupancy, C.INDEX_SPAN.
+  change 255 with (N.ones 8). rewrite N.land_ones. change (N.ones 8) with 255.
+  change (2^32) with (16777216 * 256) in *. change (2^8) with 256.
+  rewrite C.mod_multiple_low by discriminate.
+  pose proof (N.div_mod consumed 256 ltac:(discriminate)).
+  pose proof (N.mod_lt consumed 256 ltac:(discriminate)).
+  assert (consumed / 256 < 16777216) by (apply N.Div0.div_lt_upper_bound; exact bound).
+  replace (produced + 16777216 * 256 - consumed)
+    with (produced + 256 - consumed mod 256 + (16777215 - consumed / 256) * 256) by nia.
+  rewrite N.Div0.mod_add.
+  pose proof (N.mod_lt (produced + 256 - consumed mod 256) 256 ltac:(discriminate)).
+  assert (fits : ((produced + 256 - consumed mod 256) mod 256 <=? 255) = true) by (apply N.leb_le; lia).
+  now rewrite fits.
+Qed.
+
+Theorem wraparound_distance st consumed distance :
+  consumed < C.INDEX_SPAN -> distance <= C.CAPACITY ->
+  run emitted_RingOccupancy (scalar st ((consumed + distance) mod C.INDEX_SPAN) consumed) =
+  returned st distance.
+Proof. intros. now rewrite wire_occupancy, C.occupancy_wrap_exact. Qed.
+
+Theorem view_valid_total st produced consumed :
+  run emitted_ViewValid (scalar st produced consumed) =
+  returned st (bool_to_N (C.scan_occupancy produced consumed <=? C.CAPACITY)).
+Proof.
+  evaluate_scalar. change 4294967295 with (N.ones 32). rewrite N.land_ones.
+  unfold C.scan_occupancy. change 4294967296 with (2^32).
+  destruct (N.leb _ 255); reflexivity.
+Qed.
+
+Theorem slot_index_total st index :
+  run emitted_SlotIndex (scalar st index 0) = returned st (C.slot_index index).
+Proof.
+  evaluate_scalar. unfold C.slot_index, C.CAPACITY.
+  change 63 with (N.ones 6). rewrite N.land_ones. change (2^6) with 64.
+  rewrite (proj2 (N.ltb_lt _ _) (N.mod_lt index 64 ltac:(discriminate))). reflexivity.
+Qed.
+
+Theorem payload_limit_total st op :
+  run emitted_PayloadLimit (scalar st op 0) = returned st (C.payload_limit op).
+Proof. destruct op as [|[[[]|[]|]|[[]|[]|]|]]; reflexivity. Qed.
+
+Theorem low_byte_total st value :
+  run emitted_LowByte (scalar st value 0) = returned st (value mod 256).
+Proof.
+  evaluate_scalar. change 255 with (N.ones 8). rewrite N.land_ones. change (2^8) with 256.
+  rewrite (proj2 (N.ltb_lt _ _) (N.mod_lt value 256 ltac:(discriminate))). reflexivity.
+Qed.
+
+Theorem usize_conversion_total st value :
+  run emitted_UsizeToU32 (scalar st value 0) =
+  returned st (if value <? 2^32 then value else 0).
+Proof. evaluate_scalar. change 4294967296 with (2^32). destruct (value <? 2^32); reflexivity. Qed.
+
+Local Close Scope N_scope.
 
 Theorem slot_guard_terminates : forall st s next readers,
   run emitted_CanTransitionSlot (input st s next readers) =
