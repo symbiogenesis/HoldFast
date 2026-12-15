@@ -34,9 +34,10 @@ can verify a lemma with an empty body. [F*](https://fstar-lang.org/tutorial/book
 can express a lemma as a function returning unit with a postcondition.
 HoldFast's [`proof {}`](reference.md#proof-mode) asks the checker to
 prove the sole postcondition. Intermediate steps remain explicit.
-[Lean's `calc`](https://lean-lang.org/theorem_proving_in_lean4/Quantifiers-and-Equality/)
-can elide repeated terms in a chain like [`SplitTriangle`](../../examples/induction.hf).
-Each link still needs a justification and a rule for composing relations.
+Like [Lean's `calc`](https://lean-lang.org/theorem_proving_in_lean4/Quantifiers-and-Equality/),
+HoldFast's [`calc` block](reference.md#calculational-proofs) lets
+[`SplitTriangle`](../../examples/induction.hf) write each intermediate term
+once. Each step starts with the relation and accepts the usual `by` proof.
 
 **Binding and transferring resources.** [Goose](https://github.com/aardappel/goose)
 distinguishes copying a value from binding a reference with `.=`.

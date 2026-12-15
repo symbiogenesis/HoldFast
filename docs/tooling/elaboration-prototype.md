@@ -431,9 +431,10 @@ yield located refusals.
   effects need the broader callable checker.
 - `requires` and multiple `ensures` clauses express assumptions
   and guarantees. Proofs can use immutable locals, existential witnesses,
-  inductive matches and `assert ... by` with a term, tuple of facts or
-  block. Equality in expression position returns `bool`. Equality in
-  proposition position denotes an equality proposition.
+  inductive matches, [calculational proofs](#calculational-proofs) and
+  `assert ... by` with a term, tuple of facts or block. Equality in
+  expression position returns `bool`. Equality in proposition position
+  denotes an equality proposition.
 - Natural recursion on a smaller `Succ` binder lowers to Gallina
   `fix`. Definitions and functions can name the decreasing parameter.
   Recursive calls must retain the generic arguments and fully apply the
@@ -577,6 +578,35 @@ yield located refusals.
   including `A.B` and `A_B`. Locked source provenance follows the
   defining module, including through private helpers.
   [Locked packages](#locked-mathematical-packages)
+
+## Calculational proofs
+
+In the [triangular sum proof](../../examples/induction.hf), the successor
+case of `Triangle` doubles the sum, distributes the factor of two and
+uses the induction hypothesis on the smaller sum.
+
+```hf
+calc
+{
+    2 * SumTo(Succ(k));
+    == 2 * (SumTo(k) + Succ(k));
+    == 2 * SumTo(k) + 2 * Succ(k);
+    == k * (k + 1) + 2 * Succ(k) by Triangle(k);
+    == Succ(k) * (Succ(k) + 1);
+}
+```
+
+The elaborator checks each adjacent pair as an assertion. On the third
+step, `Triangle(k)` proves `2 * SumTo(k) == k * (k + 1)`. Congruence
+justifies adding `2 * Succ(k)` to both sides. The recursive call still
+owes the [decrease check](#induction).
+
+Each checked step supplies a local fact to later steps. A missing proof
+points to the step's operator, even if the checker could establish the
+endpoints directly. The elaborator composes the steps in order with
+checked transitivity proofs. Only the [resulting relation](../language/reference.md#calculational-proofs)
+leaves the block. Use separate assertions when later statements need
+the intermediate facts.
 
 ## Induction
 
@@ -781,7 +811,7 @@ symbolic terms and 32 inequalities per pass. It uses the remaining pair
 budget and makes no rounding cuts on polynomial rows. Rocq checks each
 multiplication and verifies that the resulting inequality contradicts a
 polynomial equality with a positive gap. This bounded search can leave
-true claims open. Split a large calculation into intermediate assertions
+true claims open. Split a large calculation into [steps](#calculational-proofs)
 or supply an explicit lemma.
 [Round trips and a corrupted certificate](../../tools/tests/test_holdfast_proof_certificates.py#_natural_arithmetic) ·
 [Proof search and replay under change](../assurance/workflow-contract.md#proof-search-and-replay-under-change)
@@ -936,8 +966,8 @@ empty or reversed range changes no entries.
 library and assigns two four-hour shifts with a one-hour break. At a start
 time of 8, the assignments cover hours 8 through 11 and 13 through 16.
 `OtherShiftsUnchanged` proves the general claim for every valid hour outside
-both shifts. It applies `ReadOutside` first to the afternoon fill and then
-to the morning fill.
+both shifts. Its [calculation](#calculational-proofs) applies `ReadOutside`
+first to the afternoon fill and then to the morning fill.
 
 ```console
 python tools/run.py holdfast-parser lock-package examples/math-packages roster v1 --output roster.lock
@@ -1027,7 +1057,7 @@ python tools/run.py holdfast-parser elaborate-qualify
 
 The dependent example infers vector lengths and type arguments, passes and
 returns higher-order functions, and uses `Fin` to check vector lookup.
-Its proof blocks use `assert` and `by`. It also shows how to pass
+Its proof blocks use `assert`, `calc` and `by`. It also shows how to pass
 an equality proposition with `type[Eq<T>(left, right)]`.
 The first command prints Gallina. The second runs the kernel replay suite.
 [Dependent example](../../examples/dependent.hf)

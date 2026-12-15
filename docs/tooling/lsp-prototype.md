@@ -249,10 +249,12 @@ cannot apply versioned document changes. Workspace-wide rename remains open.
 
 Add `--proof-hover` to the server command to prepare the locked native parser
 and enable standard hover on named holes and `assert` keywords in standalone
-mathematical modules. The server sends the current open buffer to the bounded
+mathematical modules. In inline `proof` blocks, hover on the operator of a
+[`calc` step](../language/reference.md#calculational-proofs) to inspect the
+comparison. The server sends the current open buffer to the bounded
 mathematical compiler worker. Hover reports the expected proposition and local
 context for an open goal, or the proposition and branch facts for a reconstructed
-assertion. Its range selects the hole or keyword in UTF-16 coordinates.
+assertion. Its range selects the hole, keyword or operator in UTF-16 coordinates.
 [Mathematical diagnostic rules](../language/core-design.md#typed-holes-and-invalidation)
 
 These observations describe elaboration of the current buffer. Batch proof

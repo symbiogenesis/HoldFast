@@ -33,7 +33,8 @@ subject to the nesting limit.
 `when` is reserved for guards. In a hardware update, `next` precedes a storage
 name with optional field and index projections.
 The surface parser recognizes `loop` and `recur` contextually in
-[ownership loops](#ownership-loops).
+[ownership loops](#ownership-loops) and `calc` before a
+[calculation block](#assertions-and-calculations).
 
 `import Storage.Blocks as Blocks;` aliases a module namespace.
 `import Storage.Blocks { Block, Empty as Free };` selects public names and
@@ -52,7 +53,7 @@ Grammar actions construct located syntax. Consumers check meaning and well-forme
 | Control | Immutable/mutable and typed locals, required-static local constants, scoped `using` disposal (`using let \| var h = init;`), local effect confinement blocks (`effect (...) { ... }`), assignments, blocks, returns, if/else, bounded-loop syntax, exhaustive-match syntax, break/continue and explicit propagation |
 | Grades | Domain carrier/zero/one/add/mul/admits/interpret/laws declarations and parameter use grades |
 | Effects and tasks | Effect operations and resumption bounds, deep/shallow handlers, return/operation clauses, resume/dispose/rehandle, async functions, structured task scopes (`scope (...) { ... }`)/spawn/await/commit and on-cancel cleanup |
-| Mathematical proofs | Definitions, theorems and lemmas, `proof` blocks, `proof by` expressions, assertions with optional `by` justifications, quantifiers, inductive and coinductive declarations, constructors, universes and typed holes |
+| Mathematical proofs | Definitions, theorems and lemmas, `proof` blocks, `proof by` expressions, assertions and `calc` steps with optional `by` justifications, quantifiers, inductive and coinductive declarations, constructors, universes and typed holes |
 | Architecture and hardware | Machine/hardware containers, state/register declarations, transitions/rules, guards, next-state assignments and explicit schedules/cycles |
 
 Declarations are type-first and containers and loop bodies use braces.
@@ -864,11 +865,6 @@ contain one. The represented API checks templates inside calls such as
 `builder.Write($"...")`, using a static `IFormat<T>` for each hole and
 returning `Result<usize, CapacityError>`. [Formatting contract](first-release.md#bytes-and-text)
 
-**Assertions.** The forms `assert EXPR;`, `assert EXPR by EXPR;`, and
-`assert EXPR by { ... }` emit `assert` with `value` and a `by` field
-that is null, an expression, or a block. A justification block contains
-`let` and `assert` steps and ends at its closing brace.
-
 **Conditional expressions.** `if (COND) THEN else ELSE` emits
 `if_expression` with `condition`, `then`, and `else`. The final branch is
 required. At statement start, group the expression to distinguish it from
@@ -905,6 +901,31 @@ neighbors for conditional expressions, labeled patterns, updates, guards,
 and properties, along with missing binders and loop delimiters. Represented
 inference and iterator qualification require cases through their actual
 semantic consumers. [Native qualification](#native-qualification)
+
+### Assertions and calculations
+
+```text
+assertion      = "assert" expression assertion-tail
+calculation    = "calc" "{" operand ";" step { step } "}"
+step           = relation operand assertion-tail
+relation       = "==" | "<" | "<=" | ">" | ">="
+assertion-tail = ";" | "by" expression ";" | "by" block
+```
+
+At statement start, `calc` followed by `{` introduces a
+[proof calculation](reference.md#calculational-proofs). Elsewhere it
+remains an identifier, as in `calc(x)`. Each operand has the precedence
+of a comparison operand, including pipelines. Parenthesize expressions
+that bind more loosely. The parser rejects changes of direction.
+It rejects `!=` even in a single step. The relation begins the step,
+with no placeholder for the preceding operand. A block ends at its
+closing brace.
+
+An `assert` node contains `value` and `by`. A `calc` node contains
+`start` and a nonempty `steps` array. Each `calc_step` records the
+located `operator`, the new `value` and `by`. In both forms `by` is null,
+an expression or a block. A justification block can contain local
+bindings, assertions and calculations.
 
 ### Concise syntax refinements
 
