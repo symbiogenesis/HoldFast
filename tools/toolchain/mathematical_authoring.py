@@ -79,6 +79,8 @@ class Document:
             kind = item["kind"]
             if kind in ("binary", "unary", "assignment"):
                 roles[_start(cast("Node", item["operator"]))] = str(kind)
+            elif kind == "calc_step":
+                roles[_start(cast("Node", item["operator"]))] = "binary"
             elif kind == "ownership_loop":
                 roles[_start(item)] = "ownership_loop"
             elif kind == "comparison_chain":

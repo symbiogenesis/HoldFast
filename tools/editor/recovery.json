@@ -45,12 +45,12 @@
       "cases": ["bare-generic-before-greater", "bare-generic-before-plus"]
     },
     {
-      "reason": "Compiler expression actions require comparison chains to be monotonic and exclude != from chains. The editor retains their operand and operator structure.",
+      "reason": "Compiler actions require monotone comparison chains and calculations and exclude != from their links. The editor retains their operand and operator structure.",
       "cases": [
         "nonassociative-unequal", "non-monotonic-lt-gt", "non-monotonic-le-ge",
         "non-monotonic-gt-lt", "non-monotonic-eq-lt-gt",
         "chained-ne-all", "chained-eq-ne", "chained-lt-ne", "chained-ne-lt",
-        "generic-looking-comparison-group", "generic-looking-comparison-argument"
+        "generic-looking-comparison-group", "generic-looking-comparison-argument", "calc-unequal", "calc-turn"
       ]
     }
   ],

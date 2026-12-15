@@ -77,6 +77,19 @@
       ]
     },
     {
+      "name": "calculation-steps",
+      "source": "module Steps; lemma Bound(Nat n) ensures n < n + 1 proof {\n    calc\n    {\n        n;\n        == n by Refl(n);\n        < n + 1;\n    }\n}\n",
+      "scopes": [
+        {"text": "calc", "scope": "keyword.control.holdfast"},
+        {"text": "by", "scope": "keyword.control.holdfast"}
+      ]
+    },
+    {
+      "name": "contextual-calc-name",
+      "source": "module Contextual; definition Nat calc(Nat x) => x;\n",
+      "scopes": [{"text": "calc", "scope": "source.holdfast", "tree_scope": "variable"}]
+    },
+    {
       "name": "contextual-ownership-loop",
       "source": "module Worker; public Job Work(owned Job x, usize n) { loop(x); return loop (Job owner = move x, usize left = n) invariant left <= n decreases left { if (left == 0) break move owner; recur(move owner, left - 1); }; }\n",
       "scopes": [
@@ -106,6 +119,7 @@
     {"name": "interpolated-newline", "source": "module Recovery; public Format Value() => $\"first\nsecond\";", "scopes": [{"text": "second", "scope": "string.quoted.double.interpolated.holdfast"}]}
   ],
   "edits": [
+    {"name": "calculation-step", "source": "module Edit; lemma Test(Nat n) ensures n < n + 1 proof { calc { n; == n; < n + 1; } }", "needle": "< n + 1;", "replacement": "< ;", "error": true, "restore": true},
     {"name": "ownership-loop-measure", "source": "module Edit; public Job Test(owned Job x) { return loop (Job j = move x) invariant true decreases 0 { break move j; }; }", "needle": "decreases 0", "replacement": "decreases", "error": true, "restore": true},
     {"name": "unicode-before-edit", "source": "module Edit; // 🧭\npublic Nat Value(Nat x) => x + 1;", "needle": "x + 1", "replacement": "x + 2", "error": false},
     {"name": "comment-becomes-open", "source": "module Edit; /* outer /* nested */ done */ public Nat Value() => 1;", "needle": "done */", "replacement": "done", "error": true},

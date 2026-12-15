@@ -113,11 +113,14 @@ def tree_sitter_grammar(root: Path) -> str:
                             [part.strip() for part in rhs.split("|")])
     terminals = {token: json.dumps(word) for word, token in lexer_keywords(root).items()}
     terminals.update({name: json.dumps(value) for name, value in PUNCTUATION.items()})
-    # Project [contextual loop syntax](../../docs/language/surface-grammar.md#ownership-loops)
-    # and shared references while keeping both words available as identifiers.
+    # Match the contextual opener checked by Menhir's semantic action.
+    if rules.get("s_calc_open") == ([], ["IDENT LBRACE"]):
+        terminals["s_calc_open"] = 'seq("calc", "{")'
+    # Keep contextual words available as identifiers outside their special forms.
     terminals.update({"IDENT": "$.identifier",
                       "OWNERSHIP_LOOP": '"loop"',
-                      "ANNOTATION_NAME": 'choice($.identifier, "Nat", "bool", alias("shared", $.identifier), alias("loop", $.identifier))',
+                      "ANNOTATION_NAME": 'choice($.identifier, "Nat", "bool", alias("shared", $.identifier), '
+                                         'alias("loop", $.identifier), alias("calc", $.identifier))',
                       "DECIMAL": "$.number", "NUMBER": "$.number", "STRING": "$.string",
                       "INTERPOLATED_STRING": "$.interpolated_string", "CHARACTER": "$.character",
                       "LIFETIME": "$.lifetime", "HOLE": "$.hole", "SHARED": '"shared"', "EOF": ""})
@@ -283,6 +286,7 @@ def textmate_grammar(root: Path) -> dict[str, object]:
                        "patterns": [{"name": "constant.character.escape.holdfast", "match": r"\\."}]},
             "character": {"name": "string.quoted.single.holdfast", "match": r"'(?:[^'\\\r\n]|\\.)'"},
             "tokens": {"patterns": [
+                {"name": "keyword.control.holdfast", "match": r"\bcalc(?=\s*(?:\{|$))"},
                 {"name": "keyword.control.holdfast", "match": r"\b(?:" + "|".join(words) + r")\b"},
                 {"name": "storage.type.holdfast", "match": r"\b(?:Nat|bool)\b"},
                 {"name": "constant.language.holdfast", "match": r"\b(?:true|false)\b"},
@@ -306,6 +310,7 @@ def generated_assets(root: Path) -> dict[str, str]:
                '["true" "false"] @boolean']
     words = sorted(set(lexer_keywords(root)) - {"Nat", "bool", "true", "false"})
     queries.append("[" + " ".join(json.dumps(word) for word in words) + "] @keyword")
+    queries.append('"calc" @keyword')
     queries.append('["(" ")" "{" "}" "[" "]"] @punctuation.bracket')
     queries.append('[";" "," "."] @punctuation.delimiter')
     queries.append('"~>" @operator')

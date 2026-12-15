@@ -42,6 +42,7 @@ class CodeHighlighter:
                     (r"'(?:[^'\\\n]|\\.)'", String),
                     (r"(?:0[xX][\da-fA-F_]+|0[bB][01_]+|[0-9][0-9_]*)(?:[A-Za-z_][A-Za-z0-9_]*)?", Number),
                     (r"\b(?:Nat|bool|byte|Unit)\b", Keyword.Type),
+                    (r"\bcalc(?=\s*\{)", Keyword),
                     (words(language_words, suffix=r"\b"), Keyword),
                     (r"[A-Za-z_]\w*(?=\s*\()", Name.Function),
                     (r"[A-Z]\w*", Name.Class),
