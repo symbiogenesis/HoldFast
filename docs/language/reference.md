@@ -248,7 +248,7 @@ Operators run from weakest to strongest binding.
 | 13 | Record update `e with { Field = v, ... }` | Left | M |
 | 14 | Prefix `!`, `-`, `~`, `*p`, `&place`, `move`, `in`, `ref`, `out` | Right | P (`!`), M (`-`, `~`, `move`, `in`, `ref`, `out`), S (rest) |
 | 15 | Postfix call `f(...)`, member `.Name`, index `e[i]`, generic `F<T>`, propagation `e?` | Left | P (calls), M |
-| 16 | Literals, names, `$`, `(e)`, tuples, `match`, holes `?name`, operator values `(+)`, `loop` | n/a | P (literals, names, grouping), M (except `loop`), D ([ownership loops](#ownership-loops)) |
+| 16 | Literals, names, `$`, `(e)`, tuples, `match`, holes `?name`, operator values `(+)`, `loop` | n/a | P (literals, names, grouping), M (except `loop`), S ([ownership loops](#ownership-loops)) |
 
 Comparison chains are monotonic (`0 <= i < len`, `hi >= mid > lo`,
 `a == b == c`). They short-circuit like `&&` and evaluate each middle operand
@@ -311,11 +311,11 @@ public Nat Groups(Nat count, Nat size)
 | Range loop | `foreach (let i in low..high) invariant P { ... }` | M |
 | Collection loop | `foreach (let x in xs)`, `foreach (in x in xs)`, `foreach (ref x in xs)` select value, shared-read, and exclusive element iteration | M (selected models), D ([represented iteration](first-release.md#ownership-libraries)) |
 | While loop | `while (c) invariant P decreases m { ... }` | M |
-| [Ownership loop](#ownership-loops) | `loop (T x = move seed) invariant P decreases m { ... }` yields a value | D |
+| [Ownership loop](#ownership-loops) | `loop (T x = move seed) invariant P decreases m { ... }` yields a value | S |
 | Scoped disposal | `using let h = init;` invokes `IDispose.Dispose(in h)` returning `Unit` on fallthrough, `return`, and `?` for the rest of the enclosing block (skipping disposal if `?` exits from `init`) | M |
 | Local effect confinement | `effect (!writes(x), !RawIO) { ... }` enforces tighter positive or negative (`!`) effect bounds over the block | M |
 | `break;`, `continue;` | Leave or restart the innermost `while` or `foreach`, closing local loans | M |
-| `break move x;`, `recur(move next);` | Yield the loop result or supply the next iteration's arguments | D ([ownership loops](#ownership-loops)) |
+| `break move x;`, `recur(move next);` | Yield the loop result or supply the next iteration's arguments | S ([ownership loops](#ownership-loops)) |
 | Assignment | `x = e;`, `x += e;` and the other compound forms, on `var` locals, fields and indexed elements | M |
 | Propagation | `e?` yields the payload of `Ok` or `Some`. On `Err` or `None`, it returns the failure from the enclosing function. | M |
 
@@ -372,7 +372,7 @@ public Unit Clear(ref Span<byte> dst)
 
 ### Ownership loops
 
-**Design example** (D). A worker advances a job at most `limit` times.
+The [worker](../../tools/tests/fixtures/ownership-loops.hf) advances a job at most `limit` times.
 `Done` borrows it for the test. `Advance` consumes it and returns the
 successor job. Both stopping conditions bind the current job to `job`.
 
@@ -403,7 +403,7 @@ and cannot transfer state to an enclosing loop. A function return or
 propagated failure must still account for the job.
 [Grammar](surface-grammar.md#ownership-loops) ·
 [Resource and termination rules](core-design.md#ownership-loops) ·
-[Qualification plan](../../PLAN.md#q25ik)
+[Worker and publication replay](../tooling/ownership-loops.md)
 
 ## Loans and parameter modes
 

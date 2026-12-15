@@ -32,8 +32,8 @@ subject to the nesting limit.
 `schedule` and `cycle` can name parameters, locals, expressions and members.
 `when` is reserved for guards. In a hardware update, `next` precedes a storage
 name with optional field and index projections.
-The [ownership loop](#ownership-loops) design adds two contextual words
-beyond the current parser.
+The surface parser recognizes `loop` and `recur` contextually in
+[ownership loops](#ownership-loops).
 
 `import Storage.Blocks as Blocks;` aliases a module namespace.
 `import Storage.Blocks { Block, Empty as Free };` selects public names and
@@ -780,9 +780,8 @@ comments, newlines, UTF-8 spans, incomplete delimiters, and probe exhaustion.
 
 ### Ownership loops
 
-The [bounded ownership loop](reference.md#ownership-loops) is a design
-extension. The following productions specify a primary expression and two
-statements. The loop body is a braced block.
+The [bounded ownership loop](reference.md#ownership-loops) adds a primary
+expression and two statements. The loop body is a braced block.
 
 ```text
 ownership-loop = "loop" "(" binding { "," binding } ")"
@@ -793,21 +792,24 @@ repeat-step    = "recur" "(" expression { "," expression } ")" ";"
 value-break    = "break" expression ";"
 ```
 
-Recognize `loop` at the start of a primary when the opening parenthesis
+The lexer recognizes `loop` at the start of a primary when the opening parenthesis
 introduces a type, name and `=` under the bounded type-first lookahead.
 The ordinary type grammar includes [`tracked` types](reference.md#types).
 `loop(x)` remains a call. Inside an ownership loop body, an unqualified
 `recur(...);` occupying a whole statement denotes a repeat step. A
 qualified call such as `Worker.recur(x);` remains a call. These decisions
-use syntax alone. Check the [jump target](core-design.md#ownership-loops)
-before accepting a repeat step inside a nested loop.
+use syntax alone. The prefix probe shares the generic-application budget.
+Checking the [jump target](core-design.md#ownership-loops) belongs to the
+semantic consumer.
 
-Keep the ordered bindings, their types and initializers, each contract,
-the body, the ordered arguments of `recur` and the value of `break` as
-distinct located syntax. Preserve the original `move` sites. The enclosing
+An `ownership_loop` contains ordered `loop_binding` nodes with their types
+and initializers, the contracts and the body. Each `recur` records ordered
+arguments. A `value_break` holds one expression. The tree keeps the original
+byte spans, including each `move` site. The enclosing
 statement supplies its own terminator, as in `let job = loop (...) ... { ... };`.
-Check missing arguments, malformed headers and missing measures separately
-from arity, type, ownership and progress errors.
+Missing arguments, malformed headers and missing measures fail during parsing.
+The [worker and publication checker](../tooling/ownership-loops.md)
+checks arity, types, ownership and progress within its two clients.
 
 ### Ergonomic authoring and bounded collection iteration
 
