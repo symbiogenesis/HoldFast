@@ -42,9 +42,10 @@ def _static_audit_and_carrier_digest() -> None:
     ensure("tools/rocq/graded_core_closure.v" in tracked, "graded_core_closure.v missing from tracked files")
     ensure(tree_audit["word_search_importers"] == ["tools/rocq/lower_bound_words.v"],
            f"unexpected word search dependencies: {tree_audit['word_search_importers']!r}")
-    ensure(tree_audit["bounded_bytes_importers"] == ["tools/rocq/bounded_collections.v", "tools/rocq/bounded_fifo.v"],
+    slot_client = "tools/rocq/bounded_collection_slots.v"
+    ensure(tree_audit["bounded_bytes_importers"] == [slot_client, "tools/rocq/bounded_collections.v", "tools/rocq/bounded_fifo.v"],
            f"unexpected byte collection dependencies: {tree_audit['bounded_bytes_importers']!r}")
-    ensure(tree_audit["bounded_words_importers"] == ["tools/rocq/bounded_fifo.v"],
+    ensure(tree_audit["bounded_words_importers"] == [slot_client, "tools/rocq/bounded_fifo.v"],
            f"unexpected FIFO word dependencies: {tree_audit['bounded_words_importers']!r}")
     ensure(tree_audit["emitted_slots_importers"] == ["tools/rocq/native_slot_check.v"],
            f"unexpected slot dependencies: {tree_audit['emitted_slots_importers']!r}")
