@@ -92,7 +92,7 @@ def _checked_grammar_sources_and_assumptions() -> None:
     template = checked.CHECKED_GRAMMAR_TEMPLATE
     pure_mly, token_stub = checked._emit_checked_grammar_sources(mly_text, template)
     grammar_digest = "fc963be708d3e3fc27f5bda64b9c20d8a10317bc2d6fb60c62ba6c378244c651"
-    stub_digest = "ed8cd559ab11baac05b35edab3639a9f0a980024c2c8c525c5c29cb5e5dba905"
+    stub_digest = "5e1fe93bdad496176a5cc17c45b9b51fdcf597be676465beffb3ace060d35a83"
     ensure(checked._sha256(pure_mly.encode()) == grammar_digest, "emitted checked grammar changed")
     ensure(checked._sha256(token_stub.encode()) == stub_digest, "emitted OCaml lexer token stub changed")
     for mutated in (
