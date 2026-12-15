@@ -31,6 +31,7 @@ from typing import cast
 
 from toolchain import (
     corpus,
+    elaborate,
     elaborate_types,
     first_slice,
     lower_bound,
@@ -38,6 +39,9 @@ from toolchain import (
     rocq_audit_shadow,
     rocq_cache,
     solver_ledger,
+)
+from toolchain import (
+    parser as holdfast_parser,
 )
 from toolchain.hashing import file_sha256, sha256_bytes
 
@@ -175,6 +179,18 @@ def _toposort_rocq_units(root: Path, tracked: Sequence[str]) -> list[str]:
     return ordered
 
 
+def bounded_bytes_gallina(root: Path) -> bytes:
+    """Build the [collection laws](../rocq/bounded_collections.v) against the public provider alone."""
+    source = holdfast_parser.read_source(root / "examples/math-packages/collections/v1/Bytes.hf")
+    with holdfast_parser.cached_build(root) as compiled:
+        parsed = holdfast_parser.parse_source(compiled, source, surface=True)
+    generated = elaborate.elaborate(source, parsed).gallina
+    solver_ledger.check_kernel_profile(generated)
+    if solver_ledger.ledger(generated):
+        raise ValueError("byte collection provider declares solver-trust axioms")
+    return generated.encode("utf-8")
+
+
 def replay_full_rocq_tree(root: Path) -> dict[str, object]:
     """Compile every tracked ``tools/rocq/*.v`` unit from a clean temp dir and audit via ``rocqchk``."""
     t_start = time.perf_counter()
@@ -187,6 +203,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
     carrier_src = carrier_bytes()
     packet_src = first_slice.packet_gallina(root)
     search_src = lower_bound.word_prelude()
+    collection_src = bounded_bytes_gallina(root)
     compiler = [*proofenv.rocq_command(), "-q"]
     solver_ledger.check_prover_flags(compiler)
 
@@ -200,7 +217,12 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
                 f"{CARRIER_UNIT} SHA-256 mismatch: expected {expected_sha256}, got {verified_sha256}"
             )
 
-        units = [(f"{CARRIER_UNIT}.v", carrier_src), ("FirstSlice.v", packet_src), ("WordSearchPrelude.v", search_src)]
+        units = [
+            (f"{CARRIER_UNIT}.v", carrier_src),
+            ("FirstSlice.v", packet_src),
+            ("WordSearchPrelude.v", search_src),
+            ("bounded_bytes.v", collection_src),
+        ]
         units.extend((Path(rel).name, (root / rel).read_bytes()) for rel in ordered_rels)
 
         rocq_cache.materialize_units(tmp_dir, units, compiler=compiler)
@@ -223,6 +245,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
         "carrier_sha256": expected_sha256,
         "first_slice_gallina_sha256": sha256_bytes(packet_src),
         "word_search_prelude_sha256": sha256_bytes(search_src),
+        "bounded_bytes_gallina_sha256": sha256_bytes(collection_src),
         "rocqchk_axioms": rocqchk_axioms,
         "elapsed_s": elapsed_s,
     }
@@ -246,6 +269,7 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
     carrier_importers: list[str] = []
     packet_importers: list[str] = []
     search_importers: list[str] = []
+    collection_importers: list[str] = []
     for rel, data in sources.items():
         text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         solver_ledger.check_kernel_profile(text)
@@ -259,13 +283,17 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
             packet_importers.append(rel)
         if "WordSearchPrelude" in imports:
             search_importers.append(rel)
+        if "bounded_bytes" in imports:
+            collection_importers.append(rel)
+    importers = set(carrier_importers).union(packet_importers, search_importers, collection_importers)
     return {
         "tracked_count": len(sources),
         "tracked_files": list(sources),
         "carrier_importers": carrier_importers,
         "first_slice_importers": packet_importers,
         "word_search_importers": search_importers,
-        "self_contained_count": len(sources) - len(set(carrier_importers).union(packet_importers, search_importers)),
+        "bounded_bytes_importers": collection_importers,
+        "self_contained_count": len(sources) - len(importers),
         "kernel_profile": "minimal-cic-clean",
         "solver_trust_axioms": 0,
     }

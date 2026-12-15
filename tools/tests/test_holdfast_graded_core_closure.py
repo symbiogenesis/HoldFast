@@ -42,6 +42,8 @@ def _static_audit_and_carrier_digest() -> None:
     ensure("tools/rocq/graded_core_closure.v" in tracked, "graded_core_closure.v missing from tracked files")
     ensure(tree_audit["word_search_importers"] == ["tools/rocq/lower_bound_words.v"],
            f"unexpected word search dependencies: {tree_audit['word_search_importers']!r}")
+    ensure(tree_audit["bounded_bytes_importers"] == ["tools/rocq/bounded_collections.v"],
+           f"unexpected byte collection dependencies: {tree_audit['bounded_bytes_importers']!r}")
     ensure(tree_audit["first_slice_importers"] == [
         "tools/rocq/packet_auxiliary.v",
         "tools/rocq/packet_laws.v",
@@ -164,12 +166,16 @@ def _native_rocq_closure_replay() -> None:
     tree_audit = cast("dict[str, object]", report["rocq_tree_audit"])
     tracked_files = cast("list[str]", tree_audit["tracked_files"])
     unit_names = cast("list[str]", full_tree["unit_names"])
-    expected_units = {Path(rel).stem for rel in tracked_files} | {gcc.CARRIER_UNIT, "FirstSlice", "WordSearchPrelude"}
+    expected_units = {Path(rel).stem for rel in tracked_files} | {
+        gcc.CARRIER_UNIT, "FirstSlice", "WordSearchPrelude", "bounded_bytes",
+    }
     ensure(set(unit_names) == expected_units, f"unexpected full-tree unit set: {unit_names!r}")
     ensure(full_tree["first_slice_gallina_sha256"] == sha256_bytes(first_slice.packet_gallina(root)),
            "full-tree replay checked different Gallina from the validator producer")
     ensure(full_tree["word_search_prelude_sha256"] == sha256_bytes(lower_bound.word_prelude()),
            "full-tree replay checked different word definitions from the search proof")
+    ensure(full_tree["bounded_bytes_gallina_sha256"] == sha256_bytes(gcc.bounded_bytes_gallina(root)),
+           "full-tree replay checked different byte definitions from the public provider")
     ensure(full_tree["unit_count"] == len(unit_names), f"unit_count mismatch: {full_tree!r}")
     ensure(full_tree["tracked_count"] == len(tracked_files), f"tracked_count mismatch: {full_tree!r}")
     elapsed_s = full_tree["elapsed_s"]
