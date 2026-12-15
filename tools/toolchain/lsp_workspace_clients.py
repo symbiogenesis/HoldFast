@@ -17,7 +17,10 @@ DISK = ("module Editor.Client;\nimport Editor.Provider as P;\n"
         "public definition Nat Count(Nat n) => n;\n")
 DIRTY = DISK + "// unsaved\n"
 PREFIX = DISK.replace("P.Count", "P.Co")
+MISSING = DISK.replace("(n, 1)", "(n, )")
 PROVIDER = "module Editor.Provider;\npublic definition Nat /* 🚀 */ Count(Nat n, Nat step) => n + step;\n"
+RENAMED = DISK.replace("P.Count", "P.Measure")
+RENAMED_PROVIDER = PROVIDER.replace("Count", "Measure")
 METHOD = "textDocument/definition"
 REFERENCES = "textDocument/references"
 SYMBOLS = "workspace/symbol"
@@ -25,18 +28,22 @@ HOVER = "textDocument/hover"
 SIGNATURE = "textDocument/signatureHelp"
 OUTLINE = "textDocument/documentSymbol"
 COMPLETION = "textDocument/completion"
+PREPARE = "textDocument/prepareRename"
+RENAME = "textDocument/rename"
+ACTION = "textDocument/codeAction"
 
 NEOVIM = NEOVIM_CONNECT + r"""
 local function request(method, params)
   local reply = assert(client:request_sync(method, params, 20000, buf))
   return reply.err and reply.err.code or assert(reply.result)
 end
-local function lookup(method, include)
+local function lookup(method, include, name, spelling)
   local line = vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1]
-  local site = method == "textDocument/signatureHelp" and "1)" or "Count"
+  local site = method == "textDocument/signatureHelp" and "1)" or spelling or "Count"
   vim.api.nvim_win_set_cursor(0, {3, assert(line:find(site, 1, true)) - 1})
   local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
   if include ~= nil then params.context = {includeDeclaration=include} end
+  params.newName = name
   return request(method, params)
 end
 local function find_symbols()
@@ -75,8 +82,36 @@ vim.api.nvim_buf_set_lines(buf, -2, -1, false, {})
 local proposal = complete()
 vim.lsp.util.apply_text_edits({vim.deepcopy(proposal.items[1].textEdit)}, buf, client.offset_encoding)
 local repaired = lookup("textDocument/definition")
+cursor = assert(line:find("1)", 1, true)) - 1
+vim.api.nvim_buf_set_text(buf, 2, cursor, 2, cursor + 1, {})
+local argument = complete()
+local point = vim.lsp.util.make_position_params(0, client.offset_encoding).position
+local params = {textDocument=doc, range={start=point, ["end"]=point},
+  context={diagnostics={}, only={"quickfix"}}}
+local fixes = request("textDocument/codeAction", params)
+vim.lsp.util.apply_workspace_edit(vim.deepcopy(fixes[1].edit), client.offset_encoding)
+local after = request("textDocument/codeAction", params)
+local blocked = lookup("textDocument/rename", nil, "Measure")
+local provider = vim.fn.bufadd(vim.fn.getcwd() .. "/provider/v1/editor.hf")
+vim.fn.bufload(provider)
+vim.bo[provider].filetype = "holdfast"
+assert(vim.lsp.buf_attach_client(provider, id))
+local prepared = lookup("textDocument/prepareRename")
+local conflict = lookup("textDocument/rename", nil, "Count", "Pick")
+local preview = lookup("textDocument/rename", nil, "Measure")
+local changed = false
+vim.api.nvim_create_autocmd("LspNotify", {callback=function(event)
+  if event.data.method == "textDocument/didChange"
+      and event.data.params.textDocument.uri == vim.uri_from_bufnr(provider) then changed = true end
+end})
+vim.lsp.util.apply_workspace_edit(vim.deepcopy(preview), client.offset_encoding)
+assert(vim.wait(5000, function() return changed end))
+local stale = lookup("textDocument/rename", nil, "Scale", "Measure")
+local dependency = table.concat(vim.api.nvim_buf_get_lines(provider, 0, -1, false), "\n") .. "\n"
 local output = assert(io.open(vim.env.HOLDFAST_OBSERVATION, "wb"))
 output:write(vim.json.encode({fresh=fresh, dirty=dirty, restored=restored, source=contents(),
+  argument=argument, fixes=fixes, after=after,
+  blocked=blocked, prepared=prepared, conflict=conflict, preview=preview, stale=stale, dependency=dependency,
   refused=refused, proposal=proposal, repaired=repaired,
   references=references, dirty_references=dirty_references, restored_references=restored_references,
   discovery=discovery, dirty_discovery=dirty_discovery, restored_discovery=restored_discovery,
@@ -84,18 +119,26 @@ output:write(vim.json.encode({fresh=fresh, dirty=dirty, restored=restored, sourc
 output:close()
 """ + NEOVIM_SHUTDOWN
 
-ELISP = ELISP_CONNECT + r"""
+ELISP = r"""
+(require 'project)
+(require 'eglot)
+(setq eglot-stay-out-of '(eldoc))
+(defvar holdfast-root default-directory)
+(setq project-find-functions (list (lambda (_dir) (cons 'transient holdfast-root))))
+""" + ELISP_CONNECT + r"""
   (cl-labels ((request (method params)
                 (condition-case err (jsonrpc-request server method params :timeout 20)
                   (jsonrpc-error (or (alist-get 'jsonrpc-error-code (cdr err))
                                      (signal (car err) (cdr err))))))
               (find-symbols () (request :workspace/symbol '(:query "count")))
-              (lookup (method &optional include)
+              (lookup (method &optional include name spelling)
                 (goto-char (point-min))
                 (forward-line 2)
-                (search-forward (if (eq method :textDocument/signatureHelp) "1)" "Count") (line-end-position))
+                (search-forward (if (eq method :textDocument/signatureHelp) "1)" (or spelling "Count"))
+                                (line-end-position))
                 (goto-char (match-beginning 0))
                 (request method (append (eglot--TextDocumentPositionParams)
+                                        (when name (list :newName name))
                                         (when include (list :context (list :includeDeclaration include))))))
               (discover ()
                 (list :hover (lookup :textDocument/hover)
@@ -107,7 +150,8 @@ ELISP = ELISP_CONNECT + r"""
           (symbols (find-symbols))
           (discovery (discover))
           dirty dirty-references dirty-symbols dirty-discovery
-          restored restored-references restored-symbols restored-discovery refused proposal repaired)
+          restored restored-references restored-symbols restored-discovery refused proposal repaired
+          argument fixes after blocked prepared conflict preview stale provider)
       (goto-char (point-max))
       (insert "// unsaved\n")
       (eglot--signal-textDocument/didChange)
@@ -136,9 +180,37 @@ ELISP = ELISP_CONNECT + r"""
       (eglot--apply-text-edits (vector (plist-get (aref (plist-get proposal :items) 0) :textEdit)))
       (eglot--signal-textDocument/didChange)
       (setq repaired (lookup :textDocument/definition))
-      (let ((source (buffer-string)) (coding-system-for-write 'utf-8-unix))
+      (search-forward "1)" (line-end-position))
+      (backward-char 2)
+      (delete-char 1)
+      (eglot--signal-textDocument/didChange)
+      (setq argument (request :textDocument/completion (eglot--TextDocumentPositionParams)))
+      (let* ((point (plist-get (eglot--TextDocumentPositionParams) :position))
+             (params (list :textDocument (eglot--TextDocumentIdentifier)
+                           :range (list :start point :end point)
+                           :context '(:diagnostics [] :only ["quickfix"]))))
+        (setq fixes (request :textDocument/codeAction params))
+        (eglot--apply-workspace-edit (plist-get (aref fixes 0) :edit) 'eglot-code-action-quickfix)
+        (eglot--signal-textDocument/didChange)
+        (setq after (request :textDocument/codeAction params)))
+      (setq blocked (lookup :textDocument/rename nil "Measure")
+            provider (find-file-noselect (expand-file-name "provider/v1/editor.hf" holdfast-root)))
+      (with-current-buffer provider
+        (unless (eq (eglot-current-server) server) (error "Provider outside the editor workspace")))
+      (setq prepared (lookup :textDocument/prepareRename)
+            conflict (lookup :textDocument/rename nil "Count" "Pick")
+            preview (lookup :textDocument/rename nil "Measure"))
+      (eglot--apply-workspace-edit preview 'eglot-rename)
+      (eglot--signal-textDocument/didChange)
+      (with-current-buffer provider (eglot--signal-textDocument/didChange))
+      (setq stale (lookup :textDocument/rename nil "Scale" "Measure"))
+      (let ((source (buffer-string)) (dependency (with-current-buffer provider (buffer-string)))
+            (coding-system-for-write 'utf-8-unix))
         (with-temp-file (getenv "HOLDFAST_OBSERVATION")
           (insert (json-serialize (list :fresh fresh :dirty dirty :restored restored :source source
+                                       :argument argument :fixes fixes :after after
+                                       :blocked blocked :prepared prepared :conflict conflict
+                                       :preview preview :stale stale :dependency dependency
                                        :refused refused :proposal proposal :repaired repaired
                                        :references references :dirty_references dirty-references
                                        :restored_references restored-references :symbols symbols
@@ -198,16 +270,26 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
     prefix = {"start": {"line": 2, "character": use_start}, "end": {"line": 2, "character": use_start + 2}}
     proposal = {"isIncomplete": True, "items": [{"label": "Count", "kind": 3,
                 "detail": label + "\nModule Editor.Provider", "textEdit": {"range": prefix, "newText": "Count"}}]}
+    prepared = {"range": use["range"], "placeholder": "Count"}
+    preview: dict[str, object] = {}
+    point = {"line": 2, "character": _column(DISK, 2, "1)")}
+    gap = {"start": point, "end": point}
+    insertion = {"range": gap, "newText": "1"}
+    argument = {"isIncomplete": True, "items": [{"label": "1", "kind": 12,
+                "detail": label + "\nModule Editor.Provider", "textEdit": insertion}]}
+    fixes: list[dict[str, object]] = []
     require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0, "unclean editor exit")
     require(client.read_bytes() == DISK.encode("utf-8") and provider.read_bytes() == PROVIDER.encode("utf-8"),
             "workspace navigation changed locked source bytes")
-    require(observation == {"fresh": location, "dirty": -32803, "restored": location, "source": DISK,
+    expected_observation = {"fresh": location, "dirty": -32803, "restored": location, "source": RENAMED,
+                            "argument": argument, "fixes": fixes, "after": [],
+                            "blocked": -32803, "prepared": prepared, "conflict": -32803, "preview": preview,
+                            "stale": -32803, "dependency": RENAMED_PROVIDER,
                             "refused": -32803, "proposal": proposal, "repaired": location,
                             "references": [use], "dirty_references": -32803, "restored_references": [use, location],
                             "discovery": discovery, "dirty_discovery": dict.fromkeys(discovery, -32803),
                             "restored_discovery": discovery,
-                            "symbols": symbols, "dirty_symbols": -32803, "restored_symbols": symbols},
-            f"workspace navigation observations differ from the fixture: {observation}")
+                            "symbols": symbols, "dirty_symbols": -32803, "restored_symbols": symbols}
     expected = ((METHOD, DISK, None, location), (REFERENCES, DISK, False, [use]), (SYMBOLS, DISK, None, symbols),
                 (HOVER, DISK, None, hover), (SIGNATURE, DISK, None, signature), (OUTLINE, DISK, None, outline),
                 (METHOD, DIRTY, None, None), (REFERENCES, DIRTY, True, None), (SYMBOLS, DIRTY, None, None),
@@ -215,8 +297,12 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 (METHOD, DISK, None, location), (REFERENCES, DISK, True, [use, location]), (SYMBOLS, DISK, None, symbols),
                 (HOVER, DISK, None, hover), (SIGNATURE, DISK, None, signature), (OUTLINE, DISK, None, outline),
                 (COMPLETION, PREFIX + "// unsaved\n", None, None), (COMPLETION, PREFIX, None, proposal),
-                (METHOD, DISK, None, location))
+                (METHOD, DISK, None, location), (COMPLETION, MISSING, None, argument),
+                (ACTION, MISSING, None, fixes), (ACTION, DISK, None, []),
+                (RENAME, DISK, None, None), (PREPARE, DISK, None, prepared),
+                (RENAME, DISK, None, None), (RENAME, DISK, None, preview), (RENAME, RENAMED, None, None))
     source, version = "", -1
+    dependency, dependency_version = "", -1
     completed = 0
     initialized = False
     pending: int | str | None = None
@@ -237,6 +323,8 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                             and caps.get("definitionProvider") is True and caps.get("referencesProvider") is True
                             and caps.get("workspaceSymbolProvider") is True and caps.get("hoverProvider") is True
                             and caps.get("documentSymbolProvider") is True
+                            and caps.get("renameProvider") == {"prepareProvider": True}
+                            and "quickfix" in clients._array(obj(caps.get("codeActionProvider")).get("codeActionKinds"))
                             and isinstance(caps.get("completionProvider"), dict)
                             and obj(caps.get("signatureHelpProvider")).get("triggerCharacters") == ["(", ","],
                             "server did not advertise UTF-16 navigation")
@@ -249,6 +337,10 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                     else:
                         require("error" not in message and message.get("result") == result,
                                 "navigation locations differ on the wire")
+                        if result is preview:
+                            for raw_change in clients._array(obj(message.get("result")).get("documentChanges")):
+                                require(type(obj(obj(raw_change).get("textDocument")).get("version")) is int,
+                                        "rename edit lacks an integer version")
                     completed += 1
                 pending = None
             continue
@@ -261,6 +353,19 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
             require(pending is None, "client changed the overlay while awaiting a navigation result")
             document = obj(params.get("textDocument"))
             next_version = document.get("version")
+            if document.get("uri") == provider.as_uri():
+                if type(next_version) is not int or next_version <= dependency_version:
+                    raise ValueError("stale provider overlay")
+                dependency_version = next_version
+                if method == "textDocument/didOpen":
+                    require(completed == len(expected) - 4 and not dependency and document.get("text") == PROVIDER,
+                            "unexpected provider opening")
+                    dependency = PROVIDER
+                else:
+                    require(completed == len(expected) - 1 and bool(dependency), "unexpected provider edit")
+                    for change in clients._array(params.get("contentChanges")):
+                        dependency = clients._wire_source_edit(dependency, obj(change))
+                continue
             if document.get("uri") != uri or type(next_version) is not int or next_version <= version:
                 raise ValueError("unrelated or stale definition overlay")
             version = next_version
@@ -271,34 +376,68 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 require(source != "", "client changed an unopened definition overlay")
                 for change in clients._array(params.get("contentChanges")):
                     source = clients._wire_source_edit(source, obj(change))
-        if method in ("initialize", METHOD, REFERENCES, SYMBOLS, HOVER, SIGNATURE, OUTLINE, COMPLETION):
+        if method in ("initialize", METHOD, REFERENCES, SYMBOLS, HOVER, SIGNATURE, OUTLINE, COMPLETION, PREPARE, RENAME, ACTION):
             if not isinstance(identity, (int, str)) or isinstance(identity, bool):
                 raise ValueError("invalid definition request id")
             require(pending is None and identity not in request_ids, "concurrent or reused definition request id")
             if method != "initialize":
                 require(initialized and completed < len(expected), "unexpected navigation request")
-                expected_method, expected_source, include, _ = expected[completed]
+                expected_method, expected_source, include, expected_result = expected[completed]
                 require(method == expected_method and source == expected_source,
-                        "navigation used an unexpected overlay or method")
+                        f"navigation used an unexpected overlay or method at {completed}: {method}")
                 if method == SYMBOLS:
                     require(params == {"query": "count"}, "client sent the wrong workspace symbol query")
                 elif method == OUTLINE:
                     require(params == {"textDocument": {"uri": uri}}, "client requested the wrong document outline")
+                elif method == ACTION:
+                    require(params == {"textDocument": {"uri": uri}, "range": gap,
+                                       "context": {"diagnostics": [], "only": ["quickfix"]}},
+                            "client requested the wrong locked quick fix")
+                    if expected_result is fixes:
+                        document = {"uri": uri, "version": version}
+                        fixes.append({"title": "Restore argument 2 of Count from locked source", "kind": "quickfix",
+                                      "edit": {"documentChanges": [{"textDocument": document, "edits": [insertion]}]}})
                 else:
                     column = _column(DISK, 2, "1)") if method == SIGNATURE else use_start
                     if method == COMPLETION:
-                        column += 2
+                        column = point["character"] if source == MISSING else column + 2
                     expected_params: dict[str, object] = {"textDocument": {"uri": uri},
                                                           "position": {"line": 2, "character": column}}
                     if include is not None:
                         expected_params["context"] = {"includeDeclaration": include}
+                    if method == PREPARE:
+                        require(dependency == PROVIDER, "rename preparation lacked a current provider")
+                    if method == RENAME:
+                        expected_params["newName"] = "Measure"
+                        if expected_result is preview:
+                            require(dependency == PROVIDER, "rename preview lacked a current provider")
+                            preview["documentChanges"] = [
+                                {"textDocument": {"uri": uri, "version": version},
+                                 "edits": [{"range": use["range"], "newText": "Measure"}]},
+                                {"textDocument": {"uri": provider.as_uri(), "version": dependency_version},
+                                 "edits": [{"range": location["range"], "newText": "Measure"}]},
+                            ]
+                        elif source == RENAMED:
+                            require(dependency == RENAMED_PROVIDER, f"incomplete workspace edit application: {uri}")
+                            expected_params["newName"] = "Scale"
+                        elif dependency:
+                            expected_params["position"] = {"line": 2, "character": _column(DISK, 2, "Pick")}
+                            expected_params["newName"] = "Count"
                     require(params == expected_params, "client sent the wrong UTF-16 position or reference context")
             else:
                 require(not initialized, "client initialized definition session twice")
+                capabilities = obj(params.get("capabilities"))
+                actions = obj(obj(capabilities.get("textDocument")).get("codeAction"))
+                literal = obj(actions.get("codeActionLiteralSupport"))
+                require("quickfix" in clients._array(obj(literal.get("codeActionKind")).get("valueSet")),
+                        "client lacks literal quick fixes")
+                require(obj(obj(capabilities.get("workspace")).get("workspaceEdit")).get("documentChanges") is True,
+                        "client lacks versioned edits")
             pending = identity
             request_ids.add(identity)
-    require(completed == len(expected) and pending is None and source == DISK,
+    require(completed == len(expected) and pending is None and source == RENAMED and dependency == RENAMED_PROVIDER,
             "incomplete workspace navigation sequence")
+    require(observation == expected_observation, f"workspace observations differ from the fixture: {observation}")
 
 
 def qualify() -> dict[str, object]:

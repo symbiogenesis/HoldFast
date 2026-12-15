@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Bounded LSP navigation through the checked mathematical package resolver."""
+"""Bounded LSP navigation and rename through the checked mathematical package resolver."""
 
 import json
 import sys
+from bisect import bisect_right
 from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from os.path import normpath
@@ -10,10 +11,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, cast
 
+from toolchain import lsp_actions
 from toolchain._isolated_worker import IsolatedBatchWorker, write_batch_reply
-from toolchain.ast import HoldFastError, trivia_end
-from toolchain.elaborate_types import CheckedElaboration
+from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, trivia_end
+from toolchain.elaborate_types import CheckedElaboration, PackageScope
 from toolchain.hashing import sha256_bytes
+from toolchain.lsp_rename import valid_name
 from toolchain.lsp_services import InspectionError, Position
 from toolchain.package_navigation import (
     Declaration,
@@ -29,13 +32,15 @@ type Result = dict[str, object] | list[dict[str, object]] | None
 # False means the document is outside this closure. Null is a checked miss within it.
 type Answer = Result | Literal[False]
 type Lookup = Callable[
-    [str, SourceSnapshot, Position | None, Mapping[str, SourceSnapshot], Set[str], bool], Answer,
+    [str, SourceSnapshot, Position | None, Mapping[str, SourceSnapshot], Set[str], bool, str], Answer,
 ]
 type Symbols = Callable[[str, Mapping[str, SourceSnapshot], Set[str]], Answer]
 
 SYMBOL_METHOD = "workspace/symbol"
+FIX_KIND = "quickfix"
+RENAME_METHODS = frozenset({"textDocument/prepareRename", "textDocument/rename"})
 METHODS = frozenset({"textDocument/definition", "textDocument/references", "textDocument/hover",
-                     "textDocument/signatureHelp", "textDocument/documentSymbol", "textDocument/completion"})
+                     "textDocument/signatureHelp", "textDocument/documentSymbol", "textDocument/completion"}) | RENAME_METHODS
 _WORKER = IsolatedBatchWorker()
 _TIMEOUT_SECONDS = 15
 _MAX_REFERENCE_LOCATIONS = 256
@@ -54,12 +59,17 @@ def _local_path(uri: str) -> Path | None:
 
 def lookup(workspace: Path, lock: Path, method: str, snapshot: SourceSnapshot, position: Position | None,
            documents: Mapping[str, SourceSnapshot], desynchronized: Set[str],
-           include_declaration: bool) -> Answer:
+           include_declaration: bool, new_name: str = "") -> Answer:
     path = _local_path(snapshot.uri)
     if path is None or workspace not in path.parents:
         return False
-    request = {"uri": snapshot.uri, "method": method, "include_declaration": include_declaration,
-               "offset": None if position is None else snapshot.position_byte_offset(*position)}
+    request: dict[str, object] = {"uri": snapshot.uri, "method": method, "include_declaration": include_declaration,
+                                  "offset": None if position is None else snapshot.position_byte_offset(*position)}
+    if method in RENAME_METHODS:
+        request["versions"] = {uri: document.version for uri, document in documents.items()}
+        request["new_name"] = new_name
+    if method == lsp_actions.METHOD:
+        request["version"] = snapshot.version
     return _request(workspace, lock, request, documents, desynchronized)
 
 
@@ -103,6 +113,7 @@ class _Call:
     commas: tuple[int, ...]
     name: Site | None
     target: Site | None
+    arguments: tuple[Site, ...]
 
 
 def _scalar_discovery(module: str, output: CheckedElaboration, source: bytes, targets: Mapping[Site, Site],
@@ -139,7 +150,8 @@ def _scalar_discovery(module: str, output: CheckedElaboration, source: bytes, ta
         if (not source.startswith(b"(", opening) or not source.startswith(b")", closing)
                 or any(not source.startswith(b",", comma) for comma in commas)):
             raise InspectionError("Call delimiters differ from the checked syntax")
-        calls.append(_Call(opening + 1, closing, commas, use, targets.get(use) if use else None))
+        calls.append(_Call(opening + 1, closing, commas, use, targets.get(use) if use else None,
+                           tuple(Site.at(module, arg) for arg in arguments)))
     return tuple(calls)
 
 
@@ -156,6 +168,7 @@ class _NavigationSnapshot:
     complete_references: bool
     signatures: Mapping[Site, _Signature]
     calls: Mapping[str, tuple[_Call, ...]]
+    scopes: Mapping[str, PackageScope]
 
 
 def _build_snapshot(root: Path, workspace: Path, lock: Path) -> _NavigationSnapshot:
@@ -179,7 +192,7 @@ def _build_snapshot(root: Path, workspace: Path, lock: Path) -> _NavigationSnaps
     return _NavigationSnapshot(lock_bytes, MappingProxyType(paths), MappingProxyType(closure.sources.copy()),
                                MappingProxyType({module: output.source_sha256 for module, output in outputs.items()}),
                                MappingProxyType(nav.declarations.copy()), frozenset(nav.references), complete,
-                               MappingProxyType(signatures), MappingProxyType(calls))
+                               MappingProxyType(signatures), MappingProxyType(calls), MappingProxyType(closure.scopes))
 
 
 class _WorkspaceSession:
@@ -200,7 +213,7 @@ class _WorkspaceSession:
             self._snapshot = snapshot
         else:
             packages.recheck_locked_inputs(root, self.workspace, self.lock, snapshot.lock_bytes)
-        return _lookup(snapshot, request)
+        return _lookup(snapshot, request, self.workspace, self.lock)
 
 
 def _locations(snapshot: _NavigationSnapshot, sites: Sequence[tuple[Site, str]]) -> list[dict[str, object]]:
@@ -248,28 +261,125 @@ def _signature_help(snapshot: _NavigationSnapshot, module: str, offset: int) -> 
     return result
 
 
-def _recover_call(snapshot: _NavigationSnapshot, module: str, offset: int, digest: str) -> dict[str, object]:
-    """Require that restoring one missing callee suffix yields the exact checked caller."""
-    for call in snapshot.calls.get(module, ()):
+@dataclass(frozen=True)
+class _Repair:
+    title: str
+    label: str
+    kind: int
+    detail: str
+    edit: dict[str, object]
+
+
+def _recover_call(snapshot: _NavigationSnapshot, module: str, offset: int, digest: str) -> _Repair:
+    """Require that restoring one missing suffix yields the exact checked caller."""
+    source = snapshot.sources[module]
+    document = SourceSnapshot(snapshot.paths[module].as_uri(), 0, source.decode("utf-8"), 1)
+    calls = snapshot.calls.get(module, ())
+    for call in calls:
         use, target = call.name, call.target
         if (use is None or target is None or target.module == module or not use.start <= offset < use.end
                 or target not in snapshot.signatures):
             continue
-        source = snapshot.sources[module]
         if sha256_bytes(source[:offset] + source[use.end:]) != digest:
             break
         name = snapshot.declarations[target].name
         if source[use.start:use.end] != name.encode("utf-8"):
             raise InspectionError("Completion differs from the resolved imported name")
-        document = SourceSnapshot(snapshot.paths[module].as_uri(), 0, source.decode("utf-8"), 1)
         span = {"start": document.byte_position(use.start), "end": document.byte_position(offset)}
-        return {"isIncomplete": True, "items": [{"label": name, "kind": 3,
-                "detail": f"{snapshot.signatures[target].label}\nModule {target.module}",
-                "textEdit": {"range": span, "newText": name}}]}
-    raise InspectionError("Open module differs beyond the selected imported call")
+        return _Repair(f"Restore {name} from locked source", name, 3,
+                       f"{snapshot.signatures[target].label}\nModule {target.module}", {"range": span, "newText": name})
+    for call in sorted(calls, key=lambda item: item.end - item.start):
+        target = call.target
+        if target is None or target not in snapshot.signatures:
+            continue
+        for index, arg in enumerate(call.arguments, 1):
+            if not arg.start <= offset < arg.end or sha256_bytes(source[:offset] + source[arg.end:]) != digest:
+                continue
+            point = document.byte_position(offset)
+            expression = source[arg.start:arg.end].decode("utf-8")
+            name = snapshot.declarations[target].name
+            edit = {"range": {"start": point, "end": point}, "newText": source[offset:arg.end].decode("utf-8")}
+            return _Repair(f"Restore argument {index} of {name} from locked source",
+                           expression.splitlines()[0][:128], 12,
+                           f"{snapshot.signatures[target].label}\nModule {target.module}", edit)
+    raise InspectionError("Open module differs beyond the selected call")
 
 
-def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object]) -> Answer:
+def _check_rename(snapshot: _NavigationSnapshot, workspace: Path, lock: Path, target: Site, name: str,
+                  sites: Mapping[str, list[Site]]) -> None:
+    """Re-elaborate the candidate in the locked scopes and check every reference, including unedited ones."""
+    from toolchain import packages
+
+    sources = dict(snapshot.sources)
+    replacement = name.encode("ascii")
+    delta = len(replacement) - len(snapshot.declarations[target].name.encode("utf-8"))
+    ends: dict[str, list[int]] = {}
+    for module, occurrences in sites.items():
+        if len(sources[module]) + delta * len(occurrences) > MAX_SOURCE_BYTES:
+            raise InspectionError("Renamed module exceeds the source budget")
+        source = bytearray(sources[module])
+        for site in reversed(occurrences):
+            source[site.start:site.end] = replacement
+        sources[module] = bytes(source)
+        ends[module] = [site.end for site in occurrences]
+
+    def shifted(site: Site) -> Site:
+        offsets = ends.get(site.module, [])
+        return Site(site.module, site.start + delta * bisect_right(offsets, site.start),
+                    site.end + delta * bisect_right(offsets, site.end))
+
+    candidate = packages.Closure(json.loads(snapshot.lock_bytes), sources, dict(snapshot.scopes), set())
+    navigation = Navigation()
+    raw, _, outputs = packages.checked_modules(Path(__file__).resolve().parents[2], workspace, lock,
+                                               closure=candidate, navigation=navigation)
+    if raw != snapshot.lock_bytes or not all(
+        has_complete_reference_coverage(module, output, navigation, qualified_imports=True)
+        for module, output in outputs.items()
+    ):
+        raise InspectionError("Rename lost complete package coverage")
+    declarations = {shifted(site): (name if site == target else decl.name, decl.kind)
+                    for site, decl in snapshot.declarations.items()}
+    if declarations != {site: (decl.name, decl.kind) for site, decl in navigation.declarations.items()}:
+        raise InspectionError("Rename changed a declaration")
+    if navigation.references != {(shifted(use), shifted(binding)) for use, binding in snapshot.references}:
+        raise InspectionError("Rename captured or rebound a source occurrence")
+
+
+def _rename(snapshot: _NavigationSnapshot, request: dict[str, object], selected: Site, target: Site,
+            workspace: Path, lock: Path) -> Result:
+    if target not in snapshot.signatures:
+        return None
+    name = snapshot.declarations[target].name
+    occurrences = sorted({target} | {use for use, binding in snapshot.references if binding == target})
+    if len(occurrences) > _MAX_REFERENCE_LOCATIONS:
+        raise InspectionError("Package rename exceeds its location budget")
+    sites: dict[str, list[Site]] = {}
+    for site in occurrences:
+        sites.setdefault(site.module, []).append(site)
+    versions = cast("dict[str, int]", request["versions"])
+    documents: dict[str, dict[str, object]] = {}
+    for module in sites:
+        uris = [uri for uri in versions if _local_path(uri) == snapshot.paths[module]]
+        if len(uris) != 1 or type(versions[uris[0]]) is not int:
+            raise InspectionError("Each edited module needs a unique open version")
+        uri, = uris
+        documents[module] = {"uri": uri, "version": versions[uri]}
+    if request["method"] == "textDocument/prepareRename":
+        return {"range": _locations(snapshot, [(selected, name)])[0]["range"], "placeholder": name}
+    new_name = cast("str", request["new_name"])
+    if not valid_name(new_name):
+        raise InspectionError("Invalid package rename")
+    if new_name == name:
+        return {"documentChanges": []}
+    _check_rename(snapshot, workspace, lock, target, new_name, sites)
+    return {"documentChanges": [
+        {"textDocument": documents[module], "edits": [{"range": location["range"], "newText": new_name}
+         for location in _locations(snapshot, [(site, name) for site in uses])]}
+        for module, uses in sites.items()
+    ]}
+
+
+def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace: Path, lock: Path) -> Answer:
     from toolchain import packages
 
     modules = {path: module for module, path in snapshot.paths.items()}
@@ -278,24 +388,32 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object]) -> Answer
     if query is None and primary is None:
         return False
 
-    completion = None
+    repair = None
     for uri, digest in packages._object(request["overlays"], "open overlays").items():
         module = modules.get(_local_path(uri))
         if module is not None and digest != snapshot.source_sha256[module]:
-            if (query is not None or request["method"] != "textDocument/completion"
+            if (query is not None or request["method"] not in ("textDocument/completion", lsp_actions.METHOD)
                     or uri != request["uri"] or not isinstance(digest, str)):
                 raise InspectionError("Open module differs from the locked package source")
-            completion = _recover_call(snapshot, module, cast("int", request["offset"]), digest)
+            repair = _recover_call(snapshot, module, cast("int", request["offset"]), digest)
 
     if query is not None:
         return _symbols(snapshot, query)
 
     method = request["method"]
     if method == "textDocument/completion":
-        return completion or {"isIncomplete": True, "items": []}
+        items = [] if repair is None else [{"label": repair.label, "kind": repair.kind,
+                                             "detail": repair.detail, "textEdit": repair.edit}]
+        return {"isIncomplete": True, "items": items}
+    if method == lsp_actions.METHOD:
+        if repair is None:
+            return []
+        document = {"uri": request["uri"], "version": request["version"]}
+        return [{"title": repair.title, "kind": FIX_KIND,
+                 "edit": {"documentChanges": [{"textDocument": document, "edits": [repair.edit]}]}}]
     if method == "textDocument/documentSymbol":
         return _symbols(snapshot, "", primary)
-    if method == "textDocument/references" and not snapshot.complete_references:
+    if (method == "textDocument/references" or method in RENAME_METHODS) and not snapshot.complete_references:
         raise InspectionError("Incomplete package value-reference coverage")
 
     offset = cast("int", request["offset"])
@@ -308,6 +426,8 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object]) -> Answer
     if len(hits) != 1:
         raise InspectionError("Ambiguous package navigation")
     (selected, target), = hits
+    if method in RENAME_METHODS:
+        return _rename(snapshot, request, selected, target, workspace, lock)
     name = snapshot.declarations[target].name
     if method == "textDocument/definition":
         return _locations(snapshot, [(target, name)])[0]

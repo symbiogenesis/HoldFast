@@ -43,7 +43,6 @@ MAX_DOCUMENTS = 16
 MAX_CHANGES = 64
 _SEMANTIC_DELTA = "textDocument/semanticTokens/full/delta"
 _SEMANTIC_FULL = "textDocument/semanticTokens/full"
-_RENAME_METHODS = {"textDocument/prepareRename", "textDocument/rename"}
 type VerificationHover = Callable[[bytes, int], dict[str, object] | None]
 
 
@@ -147,6 +146,7 @@ class Server:
         self._token_deltas = False
         self._versioned_edits = False
         self._comparison_actions = False
+        self._package_fixes = False
         self.generation = 0
         self.initialized = False
         self.ready = False
@@ -323,14 +323,20 @@ class Server:
                 _invalid("formatting requires positive tabSize and Boolean insertSpaces")
         new_name = ""
         wants_comparison = False
-        if method == lsp_actions.METHOD:
-            if not self._comparison_actions:
-                return _error(request_id, -32803, "Code actions require versioned edits and literal rewrite actions")
+        wants_fix = False
+        if method == lsp_actions.METHOD and requested_range is not None:
+            if not (self._comparison_actions or self._package_fixes):
+                return _error(request_id, -32803, "Code actions require versioned edits and supported literal actions")
             context = _object(params.get("context"))
             if not isinstance(context.get("diagnostics"), list):
                 _invalid("code action context requires a diagnostics list")
-            wants_comparison = "only" not in context or lsp_actions.supports(context["only"])
-        if method in _RENAME_METHODS and not self._versioned_edits:
+            kinds = context.get("only", [""])
+            wants_comparison = lsp_actions.supports(kinds) and self._comparison_actions
+            wants_fix = (self._package_fixes and lsp_actions.supports(kinds, lsp_workspace.FIX_KIND)
+                         and requested_range[0] == requested_range[1])
+            if wants_fix:
+                position = requested_range[0]
+        if method in lsp_workspace.RENAME_METHODS and not self._versioned_edits:
             return _error(request_id, -32803, "Rename requires versioned documentChanges support")
         if method == "textDocument/rename":
             new_name = _string(params.get("newName"))
@@ -338,7 +344,20 @@ class Server:
                 _invalid("newName must be a supported pure identifier")
         try:
             token_result = None
-            if method == "textDocument/formatting":
+            workspace_result: lsp_workspace.Answer = False
+            if (method in lsp_workspace.METHODS or wants_fix) and workspace_lookup is not None:
+                documents = self.documents.copy()
+                desynchronized = self.desynchronized.copy()
+                workspace_result = workspace_lookup(method, snapshot, position, documents, desynchronized,
+                                                    include_declaration, new_name)
+                if (self.documents != documents or self.desynchronized != desynchronized
+                        or self.workspace_lookup is not workspace_lookup):
+                    _modified()
+                if method == "textDocument/definition" and workspace_result is False:
+                    workspace_result = None
+            if workspace_result is not False:
+                result = workspace_result
+            elif method == "textDocument/formatting":
                 result = formatting_edits(snapshot, self.formatter(snapshot.source))
             elif method == lsp_actions.METHOD and requested_range is not None:
                 result = lsp_actions.actions(snapshot, requested_range) if wants_comparison else []
@@ -354,21 +373,6 @@ class Server:
                     result = verification_hover(snapshot.source, snapshot.position_byte_offset(*position))
                 except (RuntimeError, ValueError) as error:
                     raise InspectionError("Verification evidence unavailable") from error
-            elif method in lsp_workspace.METHODS and workspace_lookup is not None:
-                documents = self.documents.copy()
-                desynchronized = self.desynchronized.copy()
-                result = workspace_lookup(method, snapshot, position, documents, desynchronized, include_declaration)
-                if result is False:
-                    if method == "textDocument/definition":
-                        result = None
-                    elif method in lsp_discovery.METHODS:
-                        result = self._discover(snapshot, method, position, completer)
-                    else:
-                        result = project_inspection(snapshot, self._inspect_snapshot(snapshot), method, position,
-                                                    include_declaration)
-                if (self.documents != documents or self.desynchronized != desynchronized
-                        or self.workspace_lookup is not workspace_lookup):
-                    _modified()
             elif method in lsp_discovery.METHODS:
                 result = self._discover(snapshot, method, position, completer)
             else:
@@ -431,7 +435,10 @@ class Server:
                 code_actions = _object(text_capabilities.get("codeAction", {}))
                 literals = _object(code_actions.get("codeActionLiteralSupport", {}))
                 kinds = _object(literals.get("codeActionKind", {}))
-                comparison_actions = lsp_actions.supports(kinds.get("valueSet", [])) and versioned_edits
+                actions = kinds.get("valueSet", [])
+                comparison_actions = lsp_actions.supports(actions) and versioned_edits
+                package_fixes = (self.workspace_lookup is not None and versioned_edits
+                                 and lsp_actions.supports(actions, lsp_workspace.FIX_KIND))
                 semantic = _object(text_capabilities.get("semanticTokens", {}))
                 token_requests = _object(semantic.get("requests", {}))
                 full_tokens = token_requests.get("full", False)
@@ -461,9 +468,12 @@ class Server:
                 if versioned_edits:
                     _object(_object(reply.get("result")).get("capabilities"))["renameProvider"] = {
                         "prepareProvider": True}
-                if comparison_actions:
+                if comparison_actions or package_fixes:
+                    advertised = ([lsp_actions.KIND] if comparison_actions else [])
+                    if package_fixes:
+                        advertised.append(lsp_workspace.FIX_KIND)
                     _object(_object(reply.get("result")).get("capabilities"))["codeActionProvider"] = {
-                        "codeActionKinds": [lsp_actions.KIND]}
+                        "codeActionKinds": advertised}
                 if self.workspace_symbols is not None:
                     _object(_object(reply.get("result")).get("capabilities"))["workspaceSymbolProvider"] = True
                 try:
@@ -474,6 +484,7 @@ class Server:
                 self._token_deltas = token_deltas
                 self._versioned_edits = versioned_edits
                 self._comparison_actions = comparison_actions
+                self._package_fixes = package_fixes
                 return [reply]
             if method == "shutdown" and request:
                 self.invalidate_inspections()
@@ -486,7 +497,7 @@ class Server:
                 if method == lsp_workspace.SYMBOL_METHOD:
                     return [self._handle_workspace_symbols(request_id, params)]
                 if method in METHODS or method in ({"textDocument/formatting", _SEMANTIC_DELTA, lsp_actions.METHOD}
-                                                   | _RENAME_METHODS | lsp_discovery.METHODS):
+                                                   | lsp_workspace.RENAME_METHODS | lsp_discovery.METHODS):
                     return [self._handle_document_request(request_id, method, params)]
                 return [_error(request_id, -32601, "Method not found")]
             if method == "initialized":

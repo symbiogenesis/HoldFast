@@ -318,6 +318,8 @@ def _locked_package_cross_module_and_impl() -> None:
                f"generated Total did not map to the client module: {origin}")
         wrong_module = snap.query(client_bytes, req, gallina=cast("str", modules["Measure.Core"]).encode())
         ensure(wrong_module["reason"] == "stale-gallina", f"accepted dependency module output: {wrong_module}")
+        foreign = snap.query(client_bytes, _req(exported, "assumptions", declaration=iface_method["id"]), gallina=gallina)
+        ensure(foreign["reason"] == "foreign-module", f"claimed a trust verdict for an imported declaration: {foreign}")
 
         snapshot_path = workspace / "snapshot.json"
         snapshot_path.write_bytes(snap.publication)
@@ -515,6 +517,107 @@ def _generated_origin_offline() -> None:
             ):
                 ensure(response["status"] == "refused" and response["reason"] == reason and response["items"] == [],
                        f"offline reader accepted an inconsistent authored origin: {response}")
+
+
+def _solver_assumptions_offline() -> None:
+    source = (
+        "module Trust;\r\n"
+        "public definition Nat Other() => 0;\r\n"
+        "public u32 BoundedSum(u32 a, u32 b)\r\n"
+        "    requires a <= 10u32 && b <= 10u32\r\n"
+        "    /* 🚀 */ ensures result <= 20u32\r\n"
+        "    ensures result >= a\r\n"
+        "    => a + b;"
+    ).encode()
+    with TemporaryDirectory() as tmp:
+        source_path = Path(tmp) / "trust.hf"
+        map_path = Path(tmp) / "map"
+        source_path.write_bytes(source)
+        gallina_source_map.export(ROOT, source_path, map_path)
+        gallina = (map_path / gallina_source_map.GALLINA).read_bytes()
+        snap = math_inspection.inspect_math_source(ROOT, source, uri=source_path.as_uri())
+    exported = snap.export()
+    analysis = cast("dict[str, object]", exported["analysis"])
+    obligations = cast("list[dict[str, object]]", analysis["obligations"])
+    post, second = (obl for obl in obligations if obl["kind"] == "ensures")
+    word = next(obl for obl in obligations if obl["kind"] == "word-equation")
+    declarations = cast("list[dict[str, object]]", cast("dict[str, object]", exported["resolved"])["declarations"])
+    other = next(decl["id"] for decl in declarations if decl["name"] == "Other")
+    req = _req(exported, "assumptions", obligation=post["id"])
+    with (
+        patch.object(parser, "parse_source", side_effect=AssertionError("offline reader invoked parser")),
+        patch.object(elaborate, "_checked_elaboration", side_effect=AssertionError("offline reader invoked elaborator")),
+    ):
+        by_declaration = _req(exported, "assumptions", declaration=post["declaration"])
+        expected = [("holdfast_d1_BoundedSum_ensures_0", 5, 13), ("holdfast_d1_BoundedSum_ensures_1", 6, 5)]
+        for query, sites in (
+            (req, expected[:1]),
+            ({**by_declaration, "obligation": second["id"]}, expected[1:]),
+            (by_declaration, expected),
+            (_req(exported, "assumptions"), expected),
+        ):
+            result = snap.query(source, query, gallina=gallina)
+            validate(math_inspection.SCHEMA_PATH, result)
+            items = cast("list[dict[str, object]]", result["items"])
+            ensure(result["status"] == "checked" and result["gallina_sha256"] == sha256_bytes(gallina)
+                   and [(e["export"], e["line"], e["column"]) for e in items] == sites, f"wrong trust site: {result}")
+        limited = snap.query(source, {**by_declaration, "limit": 1}, gallina=gallina)
+        ensure(limited["status"] == "partial" and limited["total"] == 2 and limited["complete"] is False,
+               f"truncated trust ledger looked complete: {limited}")
+        for query in (
+            _req(exported, "assumptions", obligation=word["id"]),
+            _req(exported, "assumptions", declaration=other),
+            {**req, "declaration": other},
+            _req(exported, "explain-obligation", offset=len(source)),
+        ):
+            result = snap.query(source, query, gallina=gallina)
+            ensure(result["status"] == "checked" and result["items"] == [], f"trust crossed a source boundary: {result}")
+        ensure(snap.query(source, req)["reason"] == "missing-gallina", "scoped lookup accepted an unattested ledger")
+        for key in ("declaration", "obligation"):
+            bad = _req(exported, "assumptions", **{key: "unknown"})
+            refused = snap.query(source, bad, gallina=gallina)
+            ensure(refused["reason"] == f"stale-or-unknown-{key}", f"accepted unknown {key}: {refused}")
+
+    for change, reason in (
+        ("omit", "invalid-gallina-assumptions"),
+        ("duplicate", "invalid-gallina-assumptions"),
+        ("reorder", "invalid-gallina-assumptions"),
+        ("overlap", "invalid-gallina-assumptions"),
+        ("reason", "invalid-gallina-assumptions"),
+        ("origin", "invalid-gallina-assumptions"),
+        ("obligations", "invalid-gallina-assumptions"),
+        ("status", "invalid-gallina-assumptions"),
+        ("emitted", "invalid-gallina-assumptions"),
+        ("declaration", "invalid-obligation-owner"),
+        ("span", "invalid-obligation-span"),
+        ("owner-span", "invalid-gallina-assumptions"),
+        ("invalid-declaration", "invalid-declaration-span"),
+    ):
+        altered = json.loads(snap.publication)
+        ledger = altered["analysis"]["assumptions"]
+        contract = next(obl for obl in altered["analysis"]["obligations"] if obl["kind"] == "ensures")
+        if change == "omit":
+            ledger.clear()
+        elif change == "duplicate":
+            ledger.extend(ledger[:1])
+        elif change == "reorder":
+            ledger.reverse()
+        elif change == "overlap":
+            contract["span"][1] = cast("list[int]", second["span"])[1]
+        elif change == "reason":
+            ledger[0]["reason"] = "replacement"
+        elif change == "origin":
+            altered["elaboration"]["origins"] = []
+        elif change == "obligations":
+            altered["analysis"]["obligations"] = []
+        elif change in {"owner-span", "invalid-declaration"}:
+            owner = next(d for d in altered["resolved"]["declarations"] if d["id"] == post["declaration"])
+            owner["span"][0] = 0 if change == "owner-span" else owner["name_span"][1]
+        else:
+            contract[change] = {"status": "discharged", "emitted": "other", "declaration": other, "span": [0, 0]}[change]
+        for request in (None, req):
+            result = math_inspection.verify_and_query_snapshot(json.dumps(altered).encode(), source, gallina=gallina, request=request)
+            ensure(result.get("reason") == reason, f"incorrect trust verdict for {change}: {result.get('reason')}")
 
 
 def _open_typed_holes_snapshot() -> None:
@@ -716,6 +819,7 @@ def cases() -> list[Case]:
         Case("standalone-math-snapshot-concrete-queries-and-origins", _standalone_module_and_all_queries, lane="toolchain"),
         Case("locked-package-cross-module-symbols-imports-and-impl", _locked_package_cross_module_and_impl, lane="toolchain"),
         Case("generated-origin-binds-exact-gallina-and-maps-proof-offline", _generated_origin_offline, lane="toolchain"),
+        Case("solver-assumptions-bind-gallina-declarations-and-obligations", _solver_assumptions_offline, lane="toolchain"),
         Case("open-typed-holes-status-and-explain-obligation", _open_typed_holes_snapshot, lane="toolchain"),
         Case("offline-reader-agreement-and-strict-refusal-controls", _offline_reader_and_negative_controls, lane="toolchain"),
     ]
