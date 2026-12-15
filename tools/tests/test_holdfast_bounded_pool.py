@@ -7,10 +7,10 @@ import contextlib
 import io
 import json
 import tempfile
+from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import rocq_cache, solver_ledger
 from toolchain.bounded_pool import (
     BoundedPoolChecker,
@@ -18,6 +18,7 @@ from toolchain.bounded_pool import (
     PoolManifest,
     PoolOpSpec,
     PoolTraceSpec,
+    PoolUsage,
     main,
     spec_to_dict,
 )
@@ -35,6 +36,9 @@ _POOL_PROOFS = (
     "owned_copy_survives_reclaim_and_overwrite",
     "pool_capacity_invariant",
     "eval_trace_capacity_invariant",
+    "measured_final_state",
+    "measured_prefix_bound",
+    "measured_usage_bound",
 )
 
 
@@ -55,12 +59,14 @@ def _rocq_bounded_pool_proofs() -> None:
 
 def _emitted_pool_trace_rocq_replay() -> None:
     checker = BoundedPoolChecker()
-    specs = {spec.name: spec for spec in checker.builtin_qualification_specs()}
-    hazard_spec = specs["ZeroCSharpRestoreHazard"]
-    owned_spec = specs["OwnedCopySurvivesOverwrite"]
-
-    with patch.object(checker, "builtin_qualification_specs", return_value=(hazard_spec, owned_spec)):
-        hazard_verdict, owned_verdict = checker.qualify_builtin(verify_rocq=True)
+    verdicts = {v.name: v for v in checker.qualify_builtin(verify_rocq=True)}
+    for spec in checker.builtin_qualification_specs():
+        verdict = verdicts[spec.name]
+        ensure(verdict.rocq_verified and "trace_memory" in verdict.audited_targets
+               and verdict.accepted == spec.expected_accepted and verdict.refusal_reason == spec.expected_refusal,
+               f"unaudited pool outcome or accounting: {spec.name}")
+    hazard_verdict = verdicts["ZeroCSharpRestoreHazard"]
+    owned_verdict = verdicts["OwnedCopySurvivesOverwrite"]
     ensure(hazard_verdict.rocq_verified and owned_verdict.rocq_verified, "both traces must pass kernel replay")
 
     ensure(
@@ -82,6 +88,14 @@ def _emitted_pool_trace_rocq_replay() -> None:
     solver_ledger.check_kernel_profile(owned_verdict.emitted_gallina)
     ensure(not solver_ledger.ledger(hazard_verdict.emitted_gallina), "hazard replay must have zero axioms")
     ensure(not solver_ledger.ledger(owned_verdict.emitted_gallina), "owned replay must have zero axioms")
+
+    delayed = verdicts["QuarantineAndReuse"]
+    high = "BoundedPool.mkUsage 4 4 8 4"
+    ensure(delayed.emitted_gallina.count(high) == 1, "missing peak before reclamation")
+    altered = delayed.emitted_gallina.replace(high, "BoundedPool.mkUsage 4 4 4 0")
+    with raises(RuntimeError) as failure:
+        checker.verify_gallina_in_rocq(delayed.module_name, altered, delayed.audited_targets)
+    ensure("Unable to unify" in str(failure.exception), f"wrong accounting control: {failure.exception}")
 
 
 def _capacity_exhaustion_unchanged_inputs() -> None:
@@ -297,6 +311,80 @@ def _spec_json_roundtrip() -> None:
             cli_out["accepted"] is True and cli_out["owned_bytes"] == [42, 77, 99],
             f"unexpected CLI output: {cli_out}",
         )
+        ensure(cli_out["memory"]["reservation_bytes"] == 187
+               and cli_out["memory"]["peak_bytes"]["live_payload"] == 6, "CLI lost owned backing")
+        bad = replace(original, memory_budget_bytes=186, expected_accepted=False,
+                      expected_refusal="ErrRestoreHazard", expected_owned_bytes=None)
+        spec_path.write_text(json.dumps(spec_to_dict(bad)), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            rc = main(["--spec", str(spec_path)])
+        ensure(rc == 1, "budget refusal cannot witness a restore hazard")
+
+
+def _memory_accounting() -> None:
+    checker = BoundedPoolChecker()
+    # Fixed expectations from the slot histories, including the refused operation's unchanged state.
+    scratch = PoolUsage(3, 3, 4, 0)
+    copied = PoolUsage(6, 3, 4, 0)
+    tiny = PoolUsage(2, 2, 4, 0)
+    expected = {
+        "ZeroCSharpRestoreHazard": (8, 176, 184, scratch, scratch),
+        "OwnedCopySurvivesOverwrite": (8, 176, 187, copied, copied),
+        "CapacityExhaustion": (4, 104, 108, tiny, tiny),
+        "CrossPoolBorrowRefused": (12, 208, 220, tiny, tiny),
+        "QuarantineAndReuse": (8, 176, 184, PoolUsage(4, 4, 8, 4), PoolUsage(1, 1, 4, 0)),
+    }
+    verdicts = checker.qualify_builtin()
+    ensure(set(expected) == {v.name for v in verdicts}, "missing pool memory fixture")
+    for verdict in verdicts:
+        memory = verdict.memory
+        if memory is None:
+            raise AssertionError(f"unmeasured pool: {verdict.name}")
+        ensure((memory.pool_backing_bytes, memory.metadata_bytes, memory.reservation_bytes,
+                memory.peak_bytes, memory.final_bytes) == expected[verdict.name], f"{verdict.name}: {memory}")
+
+    first = PoolManifest(pool_id=3, name="a", capacity=1, slot_bytes=4)
+    second = PoolManifest(pool_id=5, name="b", capacity=1, slot_bytes=8)
+    spec = PoolTraceSpec(
+        name="SeparatePeaks", manifests=(first, second), memory_budget_bytes=220,
+        steps=(
+            PoolOpSpec("empty", "alloc", pool_id=3),
+            PoolOpSpec("fill", "write", pool_id=3, handle=HandleSpec(3, 0, 0), data=(1, 2, 3, 4)),
+            PoolOpSpec("end", "release", pool_id=3, handle=HandleSpec(3, 0, 0)),
+            PoolOpSpec("reuse", "reclaim", pool_id=3, slot_idx=0),
+            PoolOpSpec("second", "alloc", pool_id=5, data=(8, 9)),
+            PoolOpSpec("exhausted", "alloc", pool_id=5, data=(0,) * 8),
+            PoolOpSpec("unreachable", "alloc", pool_id=3, data=(1,) * 4),
+        ),
+    )
+    refused = checker.verify_trace(spec)
+    ensure(refused.refusal_reason == "ErrCapacityExhausted" and refused.memory is not None
+           and refused.memory.peak_bytes == PoolUsage(4, 4, 8, 4)
+           and refused.memory.final_bytes == PoolUsage(2, 2, 8, 0), "charged disjoint or refused lifetimes")
+    empty = checker.verify_trace(replace(spec, steps=spec.steps[:1]))
+    ensure(empty.memory is not None and empty.memory.final_bytes == PoolUsage(0, 0, 4, 0),
+           "empty allocation still occupies its slot")
+
+
+def _invalid_memory_manifest() -> None:
+    checker = BoundedPoolChecker()
+    specs = {spec.name: spec for spec in checker.builtin_qualification_specs()}
+    owned = specs["OwnedCopySurvivesOverwrite"]
+    reference = owned.steps[3]
+    large_write = PoolOpSpec("grow", "write", pool_id=1, handle=HandleSpec(1, 0, 0), data=(9,) * 5)
+    for bad, reason in (
+        (replace(owned, memory_budget_bytes=186), "exceeds the 186 byte budget"),
+        (replace(owned, owned_capacity_bytes=2), "exceeds owned_capacity_bytes"),
+        (replace(owned, manifests=(replace(owned.manifests[0], slot_bytes=2),)), "exceeds slot_bytes"),
+        (replace(owned, manifests=(replace(owned.manifests[0], slot_bytes=0),)), "positive slot_bytes"),
+        (replace(owned, steps=(*owned.steps[:4], reference, reference)), "reference table"),
+        (replace(owned, steps=(*owned.steps[:2], large_write)), "exceeds slot_bytes"),
+        (replace(owned, steps=(*owned.steps[:-1], replace(owned.steps[-1], data=(1,) * 5))), "exceeds slot_bytes"),
+    ):
+        verdict = checker.verify_trace(bad)
+        ensure(not verdict.accepted and verdict.refusal_reason == "ErrManifestViolation"
+               and reason in verdict.errors[0] and verdict.memory is None and not verdict.emitted_gallina,
+               f"unexpected memory verdict: {verdict}")
 
 
 def cases() -> list[Case]:
@@ -309,4 +397,6 @@ def cases() -> list[Case]:
         Case("Zero C# restore-hazard, cross-pool borrow, and R-08-046/R-08-047 manifest refusals", _restore_hazard_and_cross_pool_and_manifest_refusals),
         Case("owned-copy survives scratch reclaim and sentinel overwrite", _owned_copy_overwrite_acceptance),
         Case("--spec JSON roundtrip and CLI execution", _spec_json_roundtrip),
+        Case("pool peaks, quarantine, owned copies and disjoint lifetimes", _memory_accounting),
+        Case("pool memory budget and manifest size refusals", _invalid_memory_manifest),
     ]

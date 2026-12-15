@@ -1208,25 +1208,27 @@ def _run_check_pool(_root: Path, args: argparse.Namespace) -> dict[str, object]:
         verdict = checker.run_spec(spec_obj, verify_rocq=args.rocq)
         return {
             "name": verdict.name,
-            "accepted": verdict.accepted == spec_obj.expected_accepted,
+            "accepted": verdict.matches(spec_obj),
             "observed_accepted": verdict.accepted,
             "expected_accepted": spec_obj.expected_accepted,
             "refusal_reason": verdict.refusal_reason,
             "errors": list(verdict.errors),
             "owned_bytes": list(verdict.owned_bytes),
+            "memory": verdict.memory_report(),
             "unchanged_inputs": verdict.unchanged_inputs,
             "module_name": verdict.module_name,
             "rocq_verified": verdict.rocq_verified,
         }
     verdicts = checker.qualify_builtin(verify_rocq=args.rocq)
     return {
-        "accepted": True,
+        "accepted": all(v.matches(s) for v, s in zip(verdicts, checker.builtin_qualification_specs(), strict=True)),
         "results": [
             {
                 "name": v.name,
                 "accepted": v.accepted,
                 "refusal_reason": v.refusal_reason,
                 "owned_bytes": list(v.owned_bytes),
+                "memory": v.memory_report(),
                 "rocq_verified": v.rocq_verified,
             }
             for v in verdicts

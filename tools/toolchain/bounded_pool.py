@@ -7,7 +7,7 @@ import argparse
 import json
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal
 
@@ -61,6 +61,7 @@ class PoolManifest:
     implicit_alloc: bool = False
     allow_retry: bool = False
     allow_cross_pool_borrow: bool = False
+    slot_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -97,6 +98,39 @@ class PoolTraceSpec:
     expected_accepted: bool = True
     expected_refusal: str | None = None
     expected_owned_bytes: tuple[int, ...] | None = None
+    owned_capacity_bytes: int = 0
+    memory_budget_bytes: int | None = None
+
+
+@dataclass(frozen=True)
+class PoolUsage:
+    """Simultaneous byte counts across all pools and the client's retained copy."""
+
+    live_payload: int = 0
+    pool_payload: int = 0
+    occupied_backing: int = 0
+    quarantined_backing: int = 0
+
+    def maxima(self, other: PoolUsage) -> PoolUsage:
+        return PoolUsage(
+            max(self.live_payload, other.live_payload),
+            max(self.pool_payload, other.pool_payload),
+            max(self.occupied_backing, other.occupied_backing),
+            max(self.quarantined_backing, other.quarantined_backing),
+        )
+
+
+@dataclass(frozen=True)
+class PoolMemory:
+    """A model reservation for the whole trace, including unused and quarantined slots."""
+
+    pool_backing_bytes: int
+    metadata_bytes: int
+    owned_capacity_bytes: int
+    reservation_bytes: int
+    budget_bytes: int | None
+    peak_bytes: PoolUsage = PoolUsage()
+    final_bytes: PoolUsage = PoolUsage()
 
 
 @dataclass(frozen=True)
@@ -114,6 +148,18 @@ class PoolVerdict:
     module_name: str
     audited_targets: tuple[str, ...]
     rocq_verified: bool = False
+    memory: PoolMemory | None = None
+
+    def memory_report(self) -> dict[str, object] | None:
+        return asdict(self.memory) if self.memory is not None else None
+
+    def matches(self, spec: PoolTraceSpec) -> bool:
+        return (
+            self.name == spec.name
+            and self.accepted == spec.expected_accepted
+            and (spec.expected_refusal is None or self.refusal_reason == spec.expected_refusal)
+            and (spec.expected_owned_bytes is None or self.owned_bytes == spec.expected_owned_bytes)
+        )
 
 
 @dataclass
@@ -311,6 +357,7 @@ def spec_from_dict(raw: Mapping[str, object]) -> PoolTraceSpec:
                 allow_cross_pool_borrow=_as_bool(
                     entry.get("allow_cross_pool_borrow"), "manifest.allow_cross_pool_borrow"
                 ),
+                slot_bytes=_as_int(entry["slot_bytes"], "manifest.slot_bytes") if "slot_bytes" in entry else None,
             )
         )
 
@@ -367,6 +414,9 @@ def spec_from_dict(raw: Mapping[str, object]) -> PoolTraceSpec:
         expected_accepted=_as_bool(raw.get("expected_accepted"), "expected_accepted", default=True),
         expected_refusal=exp_refusal,
         expected_owned_bytes=exp_owned,
+        owned_capacity_bytes=_as_int(raw.get("owned_capacity_bytes", 0), "owned_capacity_bytes"),
+        memory_budget_bytes=(_as_int(raw["memory_budget_bytes"], "memory_budget_bytes")
+                             if "memory_budget_bytes" in raw else None),
     )
 
 
@@ -407,6 +457,7 @@ def spec_to_dict(spec: PoolTraceSpec) -> dict[str, object]:
                 "implicit_alloc": m.implicit_alloc,
                 "allow_retry": m.allow_retry,
                 "allow_cross_pool_borrow": m.allow_cross_pool_borrow,
+                **({"slot_bytes": m.slot_bytes} if m.slot_bytes is not None else {}),
             }
             for m in spec.manifests
         ],
@@ -417,7 +468,52 @@ def spec_to_dict(spec: PoolTraceSpec) -> dict[str, object]:
         out["expected_refusal"] = spec.expected_refusal
     if spec.expected_owned_bytes is not None:
         out["expected_owned_bytes"] = list(spec.expected_owned_bytes)
+    if spec.owned_capacity_bytes:
+        out["owned_capacity_bytes"] = spec.owned_capacity_bytes
+    if spec.memory_budget_bytes is not None:
+        out["memory_budget_bytes"] = spec.memory_budget_bytes
     return out
+
+
+def _reserve(spec: PoolTraceSpec) -> PoolMemory | None:
+    if (all(m.slot_bytes is None for m in spec.manifests)
+            and spec.memory_budget_bytes is None and not spec.owned_capacity_bytes):
+        return None
+    if spec.owned_capacity_bytes < 0:
+        raise ValueError("owned_capacity_bytes must be nonnegative")
+    backing = metadata = 0
+    for manifest in spec.manifests:
+        if manifest.slot_bytes is None or manifest.slot_bytes <= 0:
+            raise ValueError(f"pool {manifest.name}: accounting requires positive slot_bytes in every pool")
+        backing += manifest.capacity * manifest.slot_bytes
+        # Four header words, five slot words and a four-word reference entry per slot.
+        metadata += 8 * (4 + 9 * manifest.capacity)
+    total = backing + metadata + spec.owned_capacity_bytes
+    if spec.memory_budget_bytes is not None and total > spec.memory_budget_bytes:
+        raise ValueError(f"reservation of {total} bytes exceeds the {spec.memory_budget_bytes} byte budget")
+    return PoolMemory(backing, metadata, spec.owned_capacity_bytes, total, spec.memory_budget_bytes)
+
+
+def _measure(memory: PoolMemory, spec: PoolTraceSpec, pools: Mapping[int, _SimPool], owned: int) -> PoolMemory:
+    if owned > memory.owned_capacity_bytes:
+        raise ValueError("retained copy exceeds owned_capacity_bytes")
+    payload = occupied = quarantined = 0
+    for manifest in spec.manifests:
+        pool = pools[manifest.pool_id]
+        width = manifest.slot_bytes
+        if width is None or len(pool.refs) > pool.capacity:
+            raise ValueError(f"pool {pool.name}: reference table exceeds its reservation")
+        for slot in pool.slots:
+            if slot.state == "live":
+                if len(slot.bytes_data) > width:
+                    raise ValueError(f"pool {pool.name}: live payload exceeds slot_bytes")
+                payload += len(slot.bytes_data)
+                occupied += width
+            elif slot.state == "quarantined":
+                occupied += width
+                quarantined += width
+    current = PoolUsage(payload + owned, payload, occupied, quarantined)
+    return replace(memory, peak_bytes=memory.peak_bytes.maxima(current), final_bytes=current)
 
 
 class BoundedPoolChecker:
@@ -438,6 +534,11 @@ class BoundedPoolChecker:
     def verify_trace(self, spec: PoolTraceSpec, *, verify_rocq: bool = False) -> PoolVerdict:
         """Verify manifests and trace transitions, compiling a non-stub Gallina replay proof."""
         manifest_errors = self._validate_manifests(spec.manifests)
+        try:
+            memory = _reserve(spec)
+        except ValueError as error:
+            manifest_errors.append(str(error))
+            memory = None
         if manifest_errors:
             return PoolVerdict(
                 name=spec.name,
@@ -495,11 +596,21 @@ class BoundedPoolChecker:
             if step.kind == "copy_to_owned" and step.handle is not None:
                 pool = pools[step.pool_id]
                 owned_bytes = pool.slots[step.handle.idx].bytes_data
+            if memory is not None:
+                try:
+                    memory = _measure(memory, spec, pools, len(owned_bytes))
+                except ValueError as error:
+                    return PoolVerdict(
+                        name=spec.name, accepted=False, refusal_reason="ErrManifestViolation",
+                        errors=(f"{step.label}: {error}",), owned_bytes=(), final_pools=(),
+                        unchanged_inputs=True, emitted_gallina="", module_name="", audited_targets=(),
+                    )
 
         accepted = refusal_reason is None
         final_pools = tuple(pools[pid].snapshot() for pid in pool_order)
         mod_name, gallina, targets = self._compile_gallina(
             spec=spec,
+            memory=memory,
             manifests=spec.manifests,
             compiled_ops=compiled_ops,
             accepted=accepted,
@@ -531,6 +642,7 @@ class BoundedPoolChecker:
             module_name=mod_name,
             audited_targets=targets,
             rocq_verified=rocq_ok,
+            memory=memory,
         )
 
     def verify_gallina_in_rocq(
@@ -570,7 +682,8 @@ class BoundedPoolChecker:
         """Return the built-in Q25bx qualification traces (restore hazard, owned copy, refusals)."""
         restore_hazard = PoolTraceSpec(
             name="ZeroCSharpRestoreHazard",
-            manifests=(PoolManifest(pool_id=1, name="scratch", capacity=2),),
+            manifests=(PoolManifest(pool_id=1, name="scratch", capacity=2, slot_bytes=4),),
+            memory_budget_bytes=184,
             steps=(
                 PoolOpSpec("cp1", "checkpoint", pool_id=1),
                 PoolOpSpec("alloc_scratch", "alloc", pool_id=1, data=(11, 22, 33)),
@@ -590,7 +703,9 @@ class BoundedPoolChecker:
 
         owned_copy_overwrite = PoolTraceSpec(
             name="OwnedCopySurvivesOverwrite",
-            manifests=(PoolManifest(pool_id=1, name="scratch", capacity=2),),
+            manifests=(PoolManifest(pool_id=1, name="scratch", capacity=2, slot_bytes=4),),
+            owned_capacity_bytes=3,
+            memory_budget_bytes=187,
             steps=(
                 PoolOpSpec("cp1", "checkpoint", pool_id=1),
                 PoolOpSpec("alloc_scratch", "alloc", pool_id=1, data=(42, 77, 99)),
@@ -643,7 +758,8 @@ class BoundedPoolChecker:
 
         exhaustion = PoolTraceSpec(
             name="CapacityExhaustion",
-            manifests=(PoolManifest(pool_id=1, name="tiny", capacity=1),),
+            manifests=(PoolManifest(pool_id=1, name="tiny", capacity=1, slot_bytes=4),),
+            memory_budget_bytes=108,
             steps=(
                 PoolOpSpec("fill_slot0", "alloc", pool_id=1, data=(1, 2)),
                 PoolOpSpec("overflow_slot", "alloc", pool_id=1, data=(3, 4)),
@@ -655,9 +771,10 @@ class BoundedPoolChecker:
         cross_pool = PoolTraceSpec(
             name="CrossPoolBorrowRefused",
             manifests=(
-                PoolManifest(pool_id=1, name="pool_a", capacity=1),
-                PoolManifest(pool_id=2, name="pool_b", capacity=1),
+                PoolManifest(pool_id=1, name="pool_a", capacity=1, slot_bytes=4),
+                PoolManifest(pool_id=2, name="pool_b", capacity=1, slot_bytes=8),
             ),
+            memory_budget_bytes=220,
             steps=(
                 PoolOpSpec("alloc_a", "alloc", pool_id=1, data=(9, 8)),
                 PoolOpSpec(
@@ -671,7 +788,21 @@ class BoundedPoolChecker:
             expected_refusal="ErrCrossPool",
         )
 
-        return (restore_hazard, owned_copy_overwrite, exhaustion, cross_pool)
+        delayed = PoolTraceSpec(
+            name="QuarantineAndReuse",
+            manifests=(PoolManifest(pool_id=1, name="scratch", capacity=2, slot_bytes=4),),
+            memory_budget_bytes=184,
+            steps=(
+                PoolOpSpec("first", "alloc", pool_id=1, data=(1, 2, 3, 4)),
+                PoolOpSpec("retire", "release", pool_id=1, handle=HandleSpec(1, 0, 0)),
+                PoolOpSpec("second", "alloc", pool_id=1, data=(5,)),
+                PoolOpSpec("quiescent", "reclaim", pool_id=1, slot_idx=0),
+                PoolOpSpec("retire_second", "release", pool_id=1, handle=HandleSpec(1, 1, 0)),
+                PoolOpSpec("free_second", "reclaim", pool_id=1, slot_idx=1),
+                PoolOpSpec("reuse", "alloc", pool_id=1, data=(6,)),
+            ),
+        )
+        return (restore_hazard, owned_copy_overwrite, exhaustion, cross_pool, delayed)
 
     def qualify_builtin(self, *, verify_rocq: bool = False) -> tuple[PoolVerdict, ...]:
         """Run all built-in Q25bx qualification traces."""
@@ -926,6 +1057,7 @@ class BoundedPoolChecker:
         self,
         *,
         spec: PoolTraceSpec,
+        memory: PoolMemory | None,
         manifests: Sequence[PoolManifest],
         compiled_ops: Sequence[str],
         accepted: bool,
@@ -1026,6 +1158,25 @@ class BoundedPoolChecker:
                 ])
                 targets.extend(["trace_restore_hazard_prefix", "trace_restore_hazard_witness"])
 
+        if memory is not None:
+            widths = _render_nat_list([m.slot_bytes for m in manifests if m.slot_bytes is not None])
+            owned = memory.owned_capacity_bytes
+            peak, final = memory.peak_bytes, memory.final_bytes
+            lines.extend([
+                f"Definition widths := {widths}.",
+                "Theorem trace_memory :",
+                f"  BoundedPool.reservation (BoundedPool.w_pools init_world) widths {owned} =",
+                f"    ({memory.pool_backing_bytes}, {memory.metadata_bytes}, {memory.reservation_bytes}) /\\",
+            ])
+            if memory.budget_bytes is not None:
+                lines.append(f"  Nat.leb {memory.reservation_bytes} {memory.budget_bytes} = true /\\")
+            lines.extend([
+                f"  BoundedPool.measure_trace widths {owned} init_world trace_ops = Some (",
+                f"    BoundedPool.mkUsage {peak.live_payload} {peak.pool_payload} {peak.occupied_backing} {peak.quarantined_backing},",
+                f"    BoundedPool.mkUsage {final.live_payload} {final.pool_payload} {final.occupied_backing} {final.quarantined_backing}).",
+                "Proof. repeat split; reflexivity. Qed.",
+            ])
+            targets.append("trace_memory")
         lines.append(f"End {mod_name}.")
         return mod_name, "\n".join(lines) + "\n", tuple(targets)
 
@@ -1039,19 +1190,21 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     checker = BoundedPoolChecker()
     if args.spec is not None:
-        verdict = checker.run_spec(args.spec, verify_rocq=args.rocq)
+        spec = checker.load_spec(args.spec)
+        verdict = checker.run_spec(spec, verify_rocq=args.rocq)
         payload: object = {
             "name": verdict.name,
             "accepted": verdict.accepted,
             "refusal_reason": verdict.refusal_reason,
             "errors": list(verdict.errors),
             "owned_bytes": list(verdict.owned_bytes),
+            "memory": verdict.memory_report(),
             "unchanged_inputs": verdict.unchanged_inputs,
             "module_name": verdict.module_name,
             "rocq_verified": verdict.rocq_verified,
         }
         print(json.dumps(payload, indent=2))
-        return 0 if verdict.accepted == checker.load_spec(args.spec).expected_accepted else 1
+        return 0 if verdict.matches(spec) else 1
 
     verdicts = checker.qualify_builtin(verify_rocq=args.rocq)
     summary = [
@@ -1060,12 +1213,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             "accepted": v.accepted,
             "refusal_reason": v.refusal_reason,
             "owned_bytes": list(v.owned_bytes),
+            "memory": v.memory_report(),
             "rocq_verified": v.rocq_verified,
         }
         for v in verdicts
     ]
     print(json.dumps({"results": summary}, indent=2))
-    return 0
+    return 0 if all(v.matches(s) for v, s in zip(verdicts, checker.builtin_qualification_specs(), strict=True)) else 1
 
 
 if __name__ == "__main__":

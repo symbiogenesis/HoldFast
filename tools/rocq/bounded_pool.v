@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
-From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool.
+From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool Lia.
 Import ListNotations.
 
 (* Explicit bounded-pool library, quiescence gate, generation stamps, and
@@ -892,6 +892,160 @@ Proof.
   - destruct (step_world w op) as [w1 | err] eqn:Hstep; [| discriminate].
     eapply IH; [| exact Heval].
     eapply step_world_capacity_invariant; eassumption.
+Qed.
+
+(* Charge whole slots until reclamation and the entire reservation throughout
+   the [pool trial](../../docs/language/first-release.md#bounded-pool-accounting). *)
+Record Usage := mkUsage {
+  live_payload : nat;
+  pool_payload : nat;
+  occupied_backing : nat;
+  quarantined_backing : nat
+}.
+
+Definition peak (a b : Usage) :=
+  mkUsage (Nat.max (live_payload a) (live_payload b))
+    (Nat.max (pool_payload a) (pool_payload b))
+    (Nat.max (occupied_backing a) (occupied_backing b))
+    (Nat.max (quarantined_backing a) (quarantined_backing b)).
+
+Fixpoint reservation (pools : list Pool) (widths : list nat) (owned : nat) : nat * nat * nat :=
+  match pools, widths with
+  | p :: ps, width :: ws =>
+      let '(bytes, metadata, total) := reservation ps ws owned in
+      let storage := p_cap p * width in
+      let tables := 32 + p_cap p * 40 + p_cap p * 32 in
+      (bytes + storage, metadata + tables, total + storage + tables)
+  | _, _ => (0, 0, owned)
+  end.
+
+Definition is_free (s : SlotState) := match s with SlotFree _ => true | _ => false end.
+Definition awaiting (s : SlotState) := match s with SlotQuarantined _ _ => true | _ => false end.
+Definition payload (s : SlotState) := match s with SlotLive _ bs _ _ => length bs | _ => 0 end.
+
+Fixpoint measure_pools (pools : list Pool) (widths : list nat) (owned : nat) : option Usage :=
+  match pools, widths with
+  | [], [] => Some (mkUsage owned 0 0 0)
+  | p :: ps, width :: ws =>
+      let slots := p_slots p in
+      if (0 <? width) && (length slots =? p_cap p) && (length (p_refs p) <=? p_cap p)
+         && forallb (fun s => payload s <=? width) slots then
+        let used := p_cap p - length (filter is_free slots) in
+        let retained := length (filter awaiting slots) in
+        let data := fold_right Nat.add 0 (map payload slots) in
+        option_map (fun u =>
+          mkUsage (data + live_payload u) (data + pool_payload u)
+            (used * width + occupied_backing u) (retained * width + quarantined_backing u))
+          (measure_pools ps ws owned)
+      else None
+  | _, _ => None
+  end.
+
+Definition measure_world widths owned_capacity w :=
+  if length (w_owned w) <=? owned_capacity
+  then measure_pools (w_pools w) widths (length (w_owned w))
+  else None.
+
+Lemma slot_charge_bound slots width :
+  forallb (fun s => payload s <=? width) slots = true ->
+  fold_right Nat.add 0 (map payload slots) <= (length slots - length (filter is_free slots)) * width.
+Proof.
+  induction slots as [|s rest IH]; intro fits; [apply Nat.le_refl|].
+  apply andb_true_iff in fits as [one tail]. apply Nat.leb_le in one. specialize (IH tail).
+  assert (free : length (filter is_free rest) <= length rest).
+  { clear IH one tail. induction rest as [|r rest IH]; [apply Nat.le_refl|].
+    cbn [filter]. destruct (is_free r); cbn [length]; lia. }
+  destruct s; cbn [filter is_free length fold_right map].
+  - exact IH.
+  - rewrite Nat.sub_succ_l, Nat.mul_succ_l by assumption. lia.
+  - rewrite Nat.sub_succ_l, Nat.mul_succ_l by assumption. lia.
+Qed.
+
+Theorem measured_usage_bound pools widths owned u :
+  measure_pools pools widths owned = Some u ->
+  pool_payload u <= occupied_backing u /\
+  occupied_backing u <= fst (fst (reservation pools widths owned)) /\
+  live_payload u = owned + pool_payload u.
+Proof.
+  revert widths u. induction pools as [|p ps IH]; intros [|width ws] u measured;
+    cbn [measure_pools] in measured; try discriminate.
+  - inversion measured; subst. cbn. lia.
+  - destruct (_ && _) eqn:fits; try discriminate.
+    apply andb_true_iff in fits as [checks per_slot].
+    apply andb_true_iff in checks as [checks _].
+    apply andb_true_iff in checks as [_ count]. apply Nat.eqb_eq in count.
+    destruct (measure_pools ps ws owned) as [v|] eqn:rest; try discriminate.
+    specialize (IH ws v rest).
+    inversion measured; subst. cbn [reservation].
+    destruct (reservation ps ws owned) as [[backing meta] total].
+    cbn [fst occupied_backing live_payload pool_payload] in *.
+    pose proof (slot_charge_bound _ width per_slot) as charged. rewrite count in charged.
+    assert ((p_cap p - length (filter is_free (p_slots p))) * width <= p_cap p * width).
+    { apply Nat.mul_le_mono_r. lia. }
+    lia.
+Qed.
+
+Fixpoint measure_trace widths owned_capacity w ops : option (Usage * Usage) :=
+  match measure_world widths owned_capacity w with
+  | None => None
+  | Some current =>
+      match ops with
+      | [] => Some (current, current)
+      | op :: rest =>
+          match step_world w op with
+          | TraceRefused _ => Some (current, current)
+          | TraceAccepted next =>
+              option_map (fun pair => (peak current (fst pair), snd pair))
+                (measure_trace widths owned_capacity next rest)
+          end
+      end
+  end.
+
+Theorem measured_final_state widths owned_capacity ops w final high last :
+  eval_trace w ops = TraceAccepted final ->
+  measure_trace widths owned_capacity w ops = Some (high, last) ->
+  measure_world widths owned_capacity final = Some last.
+Proof.
+  revert w high. induction ops as [|op rest IH]; intros w high result accounting;
+    cbn [eval_trace] in result; cbn [measure_trace] in accounting;
+    destruct (measure_world widths owned_capacity w) eqn:M; try discriminate.
+  - inversion result; inversion accounting; subst. assumption.
+  - destruct (step_world w op) as [next|err] eqn:E; try discriminate.
+    destruct (measure_trace widths owned_capacity next rest) as [[top finish]|] eqn:N;
+      try discriminate.
+    inversion accounting; subst. eapply IH; eassumption.
+Qed.
+
+Definition within_usage (u high : Usage) :=
+  live_payload u <= live_payload high /\
+  pool_payload u <= pool_payload high /\
+  occupied_backing u <= occupied_backing high /\
+  quarantined_backing u <= quarantined_backing high.
+
+Theorem measured_prefix_bound widths owned_capacity prefix rest w reached high last :
+  eval_trace w prefix = TraceAccepted reached ->
+  measure_trace widths owned_capacity w (prefix ++ rest) = Some (high, last) ->
+  exists current, measure_world widths owned_capacity reached = Some current /\
+                  within_usage current high.
+Proof.
+  revert w high. induction prefix as [|op prefix IH]; intros w high result accounting;
+    cbn [eval_trace] in result; cbn [app] in accounting.
+  - inversion result; subst. destruct rest as [|op rest]; cbn [measure_trace] in accounting;
+      destruct (measure_world widths owned_capacity reached) as [u|] eqn:M; try discriminate.
+    + inversion accounting; subst. eexists. split; [reflexivity|]. repeat split; apply Nat.le_refl.
+    + destruct (step_world reached op) as [next|err].
+      * destruct (measure_trace widths owned_capacity next rest) as [[top finish]|]; try discriminate.
+        inversion accounting; subst. eexists. split; [reflexivity|]. repeat split; apply Nat.le_max_l.
+      * inversion accounting; subst. eexists. split; [reflexivity|]. repeat split; apply Nat.le_refl.
+  - cbn [measure_trace] in accounting.
+    destruct (measure_world widths owned_capacity w) as [u|]; try discriminate.
+    destruct (step_world w op) as [next|err]; try discriminate.
+    destruct (measure_trace widths owned_capacity next (prefix ++ rest)) as [[top finish]|] eqn:N;
+      try discriminate.
+    inversion accounting; subst.
+    destruct (IH next top result N) as (current & M & a & b & c & d).
+    exists current. split; [assumption|].
+    repeat split; (eapply Nat.le_trans; [eassumption|apply Nat.le_max_r]).
 Qed.
 
 End BoundedPool.
