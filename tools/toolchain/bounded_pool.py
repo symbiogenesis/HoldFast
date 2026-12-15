@@ -899,9 +899,11 @@ class BoundedPoolChecker:
                     f"stale generation handle gen={h.gen}, slot gen={slot.gen}",
                     None,
                 )
-            if slot.state != "live":
+            if slot.state != "live" and not (kind == "end_reader" and slot.state == "quarantined"):
                 return (op_term, "ErrInvalidSlot", f"slot {h.idx} is not live ({slot.state})", None)
             if kind == "write":
+                if slot.readers or any(ref.idx == h.idx for ref in pool.refs):
+                    return (op_term, "ErrNotQuiescent", f"slot {h.idx} still has readers or references", None)
                 slot.bytes_data = step.data
             elif kind == "borrow_reader":
                 slot.readers += 1
@@ -986,9 +988,20 @@ class BoundedPoolChecker:
             if ref.pool_id != pool.pool_id:
                 return (op_term, "ErrCrossPool", "surviving ref pool mismatch", None)
             if kind == "add_surviving_ref":
+                if not 0 <= ref.idx < len(pool.slots):
+                    return (op_term, "ErrInvalidSlot", "reference index is outside the pool", None)
+                slot = pool.slots[ref.idx]
+                if slot.gen != ref.gen:
+                    return (op_term, "ErrStaleGeneration", "reference generation differs from its slot", None)
+                if slot.state != "live":
+                    return (op_term, "ErrInvalidSlot", "only live backing can acquire a reference", None)
+                if slot.epoch != ref.epoch:
+                    return (op_term, "ErrInvalidEpoch", "reference epoch differs from its allocation", None)
                 pool.refs.insert(0, ref)
+            elif ref not in pool.refs:
+                return (op_term, "ErrMissingReference", "no matching outstanding reference", None)
             else:
-                pool.refs = [r for r in pool.refs if r != ref]
+                pool.refs.remove(ref)
             return (op_term, None, None, None)
 
         if kind == "checkpoint":

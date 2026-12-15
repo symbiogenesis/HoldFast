@@ -667,6 +667,23 @@ storage.
 
 ### Bounded pool accounting
 
+The [pool model](../../tools/rocq/bounded_pool.v) separates releasing a
+slot from reusing its backing. A live slot accepts a surviving reference
+only at the allocation's pool, index, generation and epoch. The epoch
+check prevents a new reference from passing as one created before a
+checkpoint. Each registration needs its own matching drop. A write
+requires zero readers and zero references to that slot.
+
+Release puts the slot in quarantine. A caller can still end an
+outstanding reader there, including during cancellation cleanup. It
+cannot borrow again, register a new reference or read the old payload.
+Reclamation requires all readers and references to be gone. It advances
+the generation so an old close cannot consume a reader of the next
+allocation. The [cleanup cases](../../tools/tests/test_holdfast_pool_quiescence.py)
+exercise these transitions and a missing close. The model counts readers
+by slot and generation. A client must still account for each reader's
+individual authority to close.
+
 Run `python tools/run.py holdfast-parser check-pool --rocq` to replay the
 [pool traces](../../tools/toolchain/bounded_pool.py) and check their
 [memory reports](../../tools/rocq/bounded_pool.v) in Rocq. For a JSON
