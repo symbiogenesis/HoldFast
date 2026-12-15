@@ -1058,6 +1058,7 @@ type token =
 
 exception Error
 let generic_application_prefix _ _ : unit = raise Error
+let ownership_loop_prefix _ _ : unit = raise Error
 let format_expression _ _ : Ast.node * int * bool = raise Error
 """
     return _pure_grammar(template, rules), token_stub

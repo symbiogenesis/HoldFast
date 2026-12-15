@@ -79,6 +79,8 @@ class Document:
             kind = item["kind"]
             if kind in ("binary", "unary"):
                 roles[_start(cast("Node", item["operator"]))] = str(kind)
+            elif kind == "ownership_loop":
+                roles[_start(item)] = "ownership_loop"
             elif kind == "comparison_chain":
                 for op in cast("Sequence[Node]", item["operators"]):
                     roles[_start(op)] = "binary"
@@ -211,7 +213,7 @@ def _needs_space(left: _LayoutToken, right: _LayoutToken, roles: dict[int, str])
     if before == b"<" and roles.get(left.start) != "binary":
         return False
     if after == b"(":
-        return (roles.get(left.start) in ("binary", "contract") or before in
+        return (roles.get(left.start) in ("binary", "contract", "ownership_loop") or before in
                 (b"if", b"while", b"match", b"when", b"foreach", b"forall", b"exists", b"let", b"in", b"return",
                  b"open", b"using", b"effect", b"assert", b"definition", b"public", b"private", b"internal", b"const",
                  b"=", b"==", b"=>", b"->", b"~>", b"|>", b",", b":"))
