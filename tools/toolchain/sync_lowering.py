@@ -4019,6 +4019,7 @@ class _FunctionLowerer:
                     else:
                         cond_c = self._lower_expr(cond_raw, prefix, pending_ops=pending_ops)
                         pat_binds = []
+                    self._emit_control_prefix(out, prefix, indent)
                     out.append(f"{indent}if ({cond_c}) {{")
                     out.extend(f"{indent}    {b}" for b in pat_binds)
                     then_b = cast("dict[str, object]", st["then"])
@@ -4055,12 +4056,13 @@ class _FunctionLowerer:
                     first = _unwrap_arg(rng["start"])
                     last = _unwrap_arg(rng["end"])
                     iter_t = self.local_types[iname]
-                    start_c = self._lower_expr(first, prefix)
+                    start_c = self._lower_expr(first, prefix, pending_ops=pending_ops)
                     if first.get("kind") != "nat":
                         start_c = self._hoist_eval(start_c, iter_t, prefix)
-                    end_c = self._lower_expr(last, prefix)
+                    end_c = self._lower_expr(last, prefix, pending_ops=pending_ops)
                     if last.get("kind") != "nat":
                         end_c = self._hoist_eval(end_c, iter_t, prefix)
+                    self._emit_control_prefix(out, prefix, indent)
                     out.append(f"{indent}for ({iname} = {start_c}; {iname} < {end_c}; {iname} += 1) {{")
                     self.loop_using_depths.append(len(self.active_usings))
                     try:
@@ -4068,7 +4070,7 @@ class _FunctionLowerer:
                     finally:
                         self.loop_using_depths.pop()
                     out.append(f"{indent}}}")
-                    pending_ops.append((st, "IBoundedIterable.Step", None))
+                    pending_ops.append((st, "IBoundedIterable.Step", "for"))
                     self._flush_stmt(out, prefix, first_line, indent, st, "loop", pending_ops)
 
                 elif skind == "while":
@@ -4357,6 +4359,13 @@ class _FunctionLowerer:
                 out.append(f"{indent}(void){symbol}({s_ptr}, {d_ptr}, {cnt});")
                 return True
         return False
+
+    def _emit_control_prefix(self, out: list[str], prefix: list[str], indent: str) -> None:
+        """Place guard and range temporaries before recording nested statement lines."""
+        if prefix:
+            self._rebase_two_phase_buf(prefix, out, len(out))
+            out.extend(f"{indent}{line}" for line in prefix)
+            prefix.clear()
 
     def _flush_stmt(
         self,
