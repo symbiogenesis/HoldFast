@@ -359,6 +359,95 @@ def _sync_dwarf_refusal_controls() -> None:
         )
 
 
+def _replay_sync_dwarf() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "sample.hf"
+        source.write_bytes(MULTI_FEATURE_PROOF_SOURCE)
+        directory = Path(tmp) / "debug"
+        with patch.object(sync_lowering, "lower_module", wraps=sync_lowering.lower_module) as lower:
+            bundle = sync_dwarf.emit_sync_debug_bundle(ROOT, source, directory)
+            ensure(lower.call_count == 1, "emission repeated checked lowering")
+            with patch.object(first_slice, "_resolve_ccomp", side_effect=AssertionError("unexpected ccomp lookup")):
+                status, report = _invoke_lowering_cli("verify-sync-dwarf", str(source), str(directory))
+            ensure(status == 0 and lower.call_count == 2 and report["scope"] == "synchronous-mapping-control"
+                   and report["readelf_verified"] is True, "verification did not replay the exact source and reader")
+        variables = cast("list[dict[str, object]]", report["variables"])
+        scopes = {row["name"]: row["scope"] for row in variables}
+        ensure(scopes.get("erased_theorem_LawZeroRight") == scopes.get("erased_definition_SpecSum") == "<unit>",
+               "unit-level proof inherited the preceding subprogram scope")
+        ensure(any(row["scope"] == "CheckedCombine" and "assert" in str(row["name"]) for row in variables),
+               "inline proof lost its function scope")
+
+        sidecar = Path(cast("str", bundle["sidecar_path"]))
+        manifest = Path(cast("str", bundle["manifest_path"]))
+        executable = Path(cast("str", bundle["executable_path"]))
+        c_path = Path(cast("str", bundle["c_path"]))
+        original = manifest.read_bytes()
+        debug_bytes = sidecar.read_bytes()
+        _, _, sections = dwarf_debug._parse_elf_sections(debug_bytes, "sidecar")
+        text_start = cast("int", report["text_addr"])
+        text_end = text_start + cast("int", report["text_size"])
+        _, dies = sync_dwarf._decode_sync_debug_info(
+            sections[".debug_info"].data, sections[".debug_abbrev"].data, sections[".debug_str"].data,
+            text_start, text_end,
+        )
+        reader = cast("str", report["readelf_output"])
+        low, high = [int(row["low_pc"]) for row in cast("list[dict[str, int]]", report["subprograms"])]
+        wrong_owner = reader.replace(f"{low:#x}", f"{high:#x}", 1)
+        _refusal(lambda: sync_dwarf._check_readelf_dies(wrong_owner, dies), "low_pc differs")
+
+        def verify() -> None:
+            sync_dwarf.verify_sync_dwarf_sidecar(sidecar, manifest, executable, source_path=source)
+
+        for field, key, value, reason in (
+            ("line_mappings", "declaration", "WrongOwner", "line_mappings"),
+            ("line_mappings", "c_start_line", 0, "line_mappings"),
+            ("line_mappings", "source_column", True, "line_mappings"),
+            ("subprograms", "decl_line", 1, "subprogram ranges"),
+            ("erased_variables", "scope", "WrongScope", "erased proof scope"),
+        ):
+            records = json.loads(original)
+            records[field][0][key] = value
+            manifest.write_bytes(canonical_bytes(records))
+            _refusal(verify, reason)
+
+        records = json.loads(original)
+        records["source"]["name"] = "../sample.hf"
+        manifest.write_bytes(canonical_bytes(records))
+        _refusal(verify, "invalid bound HoldFast source name")
+        manifest.write_bytes(original)
+        old_c = c_path.read_bytes()
+        c_path.write_bytes(old_c + b"\n")
+        _refusal(verify, "retained C differs")
+        c_path.write_bytes(old_c)
+        source.write_bytes(MULTI_FEATURE_PROOF_SOURCE + b"\n")
+        _refusal(verify, "source differs from the retained copy")
+        source.write_bytes(MULTI_FEATURE_PROOF_SOURCE)
+
+        # Rebind both the line table and its manifest to the same wrong but well-formed coordinate.
+        entries = dwarf_debug._decode_debug_line(sections[".debug_line"].data, text_start, text_end)
+        first = entries[0]
+        entries[0] = dwarf_debug.LineEntry(first.pc, first.line, first.column + 1)
+        debug_line = dwarf_debug._build_debug_line(source.name, len(MULTI_FEATURE_PROOF_SOURCE), tuple(entries), text_end)
+        records = json.loads(original)
+        records["line_mappings"][0]["source_column"] += 1
+        manifest.write_bytes(canonical_bytes(records))
+        _rebind_manifest_sidecar(manifest, sidecar, _rewrite_elf_section(debug_bytes, ".debug_line", debug_line))
+        _refusal(verify, "sidecar differs from regenerated mapping control")
+
+        # Rebinding all three image digests must still leave the independent source replay in charge.
+        changed = bytearray(executable.read_bytes())
+        changed[-1] ^= 1
+        executable.write_bytes(changed)
+        new_id = sha256_bytes(bytes(changed))
+        records = json.loads(original)
+        records["executable"]["sha256"] = records["build_id"] = new_id
+        manifest.write_bytes(canonical_bytes(records))
+        note = dwarf_debug._build_gnu_build_id(new_id)
+        _rebind_manifest_sidecar(manifest, sidecar, _rewrite_elf_section(debug_bytes, ".note.gnu.build-id", note))
+        _refusal(verify, "executable ELF differs from the regenerated mapping control")
+
+
 def _lowering_inspection_queries_and_refusals() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp_dir = Path(tmp)
@@ -1364,6 +1453,7 @@ public u32 Increment(u32 value) => value.WrappingAdd(1u32);
 
 def cases() -> list[Case]:
     return [
+        Case("sync-dwarf-replay-checked-control-and-source-origins", _replay_sync_dwarf, lane="toolchain"),
         Case("lowering-indexed-source-binding", _indexed_lowering, lane="toolchain"),
         Case(
             "sync-dwarf-first-slice-and-multifeature-readelf",

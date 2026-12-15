@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, cast
 
@@ -32,8 +33,10 @@ from toolchain import (
 from toolchain import (
     parser as holdfast_parser,
 )
+from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.atomic import publish_report
 from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import canonical_bytes
 from toolchain.source import SourceIndex
 
 MANIFEST_SCHEMA: Final = "holdfast-sync-dwarf-sidecar-v1"
@@ -84,6 +87,15 @@ _REQUIRED_DEBUG_SECTIONS: Final[tuple[str, ...]] = (
     ".debug_frame",
 )
 _DEBUG_SECTION_PREFIX: Final = ".debug_"
+
+
+@dataclass(frozen=True)
+class _Artifacts:
+    stem: str
+    executable: bytes
+    sidecar: bytes
+    lowered_c: bytes
+    manifest: dict[str, object]
 
 
 def default_readelf() -> Path | None:
@@ -440,6 +452,11 @@ def verify_no_alloc_debug_sections(sidecar_path: Path) -> dict[str, dwarf_debug.
     """Verify every section in `sidecar_path` has `SHF_ALLOC == 0` and debug/note sections have `sh_addr == 0`."""
     sidecar_bytes = dwarf_debug._read_bounded_file(sidecar_path, dwarf_debug.MAX_FILE_BYTES, "DWARF sidecar ELF")
     _, _, sidecar_sections = dwarf_debug._parse_elf_sections(sidecar_bytes, "DWARF sidecar ELF")
+    _check_section_flags(sidecar_sections)
+    return sidecar_sections
+
+
+def _check_section_flags(sidecar_sections: Mapping[str, dwarf_debug.ParsedSection]) -> None:
     for name, sec in sidecar_sections.items():
         if sec.sh_flags & SHF_ALLOC:
             raise ValueError(f"sidecar section {name} has SHF_ALLOC set (violates R-13-010c)")
@@ -447,7 +464,6 @@ def verify_no_alloc_debug_sections(sidecar_path: Path) -> dict[str, dwarf_debug.
             sec.sh_flags != 0 or sec.sh_addr != 0
         ):
             raise ValueError(f"sidecar section {name} must have sh_flags=0 and sh_addr=0")
-    return sidecar_sections
 
 
 def _decode_sync_debug_info(
@@ -526,13 +542,49 @@ def _decode_sync_debug_info(
     return cu_lang, dies
 
 
+def _check_readelf_dies(output: str, dies: list[dwarf_debug.DecodedDie]) -> None:
+    """Check each reader attribute on its owning DIE, including depth and type references."""
+    blocks = {}
+    for block in re.split(r"(?=^[ \t]*<\d+><[0-9a-fA-F]+>:)", output, flags=re.MULTILINE):
+        header = re.match(r"\s*<(\d+)><([0-9a-fA-F]+)>:[^\n]*\(DW_TAG_(\w+)\)", block)
+        if header:
+            offset = int(header[2], 16)
+            if offset in blocks:
+                raise ValueError("readelf returned duplicate DWARF entries")
+            blocks[offset] = (int(header[1]), header[3], block)
+    tags = {DW_TAG_COMPILE_UNIT: "compile_unit", DW_TAG_BASE_TYPE: "base_type",
+            DW_TAG_SUBPROGRAM: "subprogram", DW_TAG_VARIABLE: "variable"}
+    if set(blocks) != {die.offset for die in dies}:
+        raise ValueError("readelf debug entry inventory differs from sidecar")
+    for die in dies:
+        depth, tag, block = blocks[die.offset]
+        if depth != die.depth or tag != tags.get(die.tag):
+            raise ValueError(f"readelf scope or tag differs at {die.offset:#x}")
+        name = re.escape(str(die.attrs[DW_AT_NAME]))
+        if not re.search(rf"DW_AT_name\s*:.*:\s*{name}\s*$", block, re.MULTILINE):
+            raise ValueError(f"readelf name differs at {die.offset:#x}")
+        for attribute, spelling in ((DW_AT_LOW_PC, "low_pc"), (DW_AT_HIGH_PC, "high_pc"),
+                                    (DW_AT_DECL_LINE, "decl_line"), (DW_AT_DECL_COLUMN, "decl_column"),
+                                    (DW_AT_BYTE_SIZE, "byte_size")):
+            if attribute not in die.attrs:
+                continue
+            value = re.search(rf"DW_AT_{spelling}\s*:\s*(?:\(\w+\)\s*)?(0x[\da-fA-F]+|\d+)\s*$",
+                              block, re.MULTILINE)
+            if value is None or int(value[1], 0) != die.attrs[attribute]:
+                raise ValueError(f"readelf {spelling} differs at {die.offset:#x}")
+        if die.tag == DW_TAG_VARIABLE:
+            reference = re.search(r"DW_AT_type\s*:[^\n]*<(0x[\da-fA-F]+)>", block)
+            if reference is None or int(reference[1], 16) != die.attrs[DW_AT_TYPE] or "DW_AT_location" in block:
+                raise ValueError(f"readelf erased variable type or location differs at {die.offset:#x}")
+
+
 def _verify_sync_with_readelf(
     readelf_path: Path,
     sidecar_path: Path,
     exe_sha256: str,
     subprograms: list[tuple[str, int, int]],
     line_entries: list[dwarf_debug.LineEntry],
-    erased_names: set[str],
+    dies: list[dwarf_debug.DecodedDie],
 ) -> str:
     proc = subprocess.run(
         [
@@ -569,9 +621,8 @@ def _verify_sync_with_readelf(
                 if "A" in flags and not flags.startswith("0"):
                     raise ValueError(f"readelf reported SHF_ALLOC flag on {match.group(1)}: {flags!r}")
 
-    for name, low_pc, high_pc in subprograms:
-        if name not in stdout or f"{low_pc:#x}" not in stdout or f"{high_pc:#x}" not in stdout:
-            raise ValueError(f"readelf output missing subprogram {name} [{low_pc:#x}, {high_pc:#x})")
+    _check_readelf_dies(stdout, dies)
+    for _, low_pc, high_pc in subprograms:
         if f"pc={low_pc:016x}..{high_pc:016x}" not in stdout:
             raise ValueError(f"readelf .debug_frame missing FDE pc={low_pc:016x}..{high_pc:016x}")
 
@@ -580,18 +631,6 @@ def _verify_sync_with_readelf(
         if not re.search(rf"\b{entry.line}\s+{re.escape(expected_addr)}\b", stdout):
             raise ValueError(f"readelf decodedline missing line {entry.line} -> {expected_addr}")
 
-    die_blocks = re.split(r"(?=^\s*<\d+><[0-9a-fA-F]+>:)", stdout, flags=re.MULTILINE)
-    for erased_name in erased_names:
-        matching_dies = [
-            block
-            for block in die_blocks
-            if "DW_TAG_variable" in block
-            and re.search(rf"DW_AT_name\s*:.*:\s*{re.escape(erased_name)}\s*$", block, re.MULTILINE)
-        ]
-        if len(matching_dies) != 1:
-            raise ValueError(f"readelf missing unique erased variable DIE {erased_name}")
-        if "DW_AT_location" in matching_dies[0]:
-            raise ValueError(f"readelf reported DW_AT_location on erased variable {erased_name}")
     return stdout
 
 
@@ -603,7 +642,34 @@ def verify_sync_dwarf_sidecar(
     readelf_path: Path | None = None,
     source_path: Path | None = None,
 ) -> dict[str, object]:
-    """Verify sync-lowered ELF executable, DWARF v4 sidecar, build-id, `SHF_ALLOC == 0`, and optional `readelf`."""
+    """Replay lowering and the mapping control against the bundle and optional caller-supplied source."""
+    return _verify_sidecar(sidecar_path, manifest_path, executable_path, readelf_path=readelf_path,
+                           source_path=source_path, artifacts=None)
+
+
+def verify_sync_debug_bundle(root: Path, source_path: Path, directory: Path) -> dict[str, object]:
+    """Locate retained artifacts by the freshly checked module, never by paths in the manifest."""
+    source = holdfast_parser.read_source(source_path)
+    artifacts = _build_artifacts(root, source_path.name, source)
+    result = _verify_sidecar(
+        directory / f"{artifacts.stem}.elf.debug.elf", directory / "manifest.json",
+        directory / f"{artifacts.stem}.elf", readelf_path=default_readelf(),
+        source_path=source_path, artifacts=artifacts,
+    )
+    if holdfast_parser.read_source(source_path) != source:
+        raise ValueError("HoldFast source changed during debug verification")
+    return result
+
+
+def _verify_sidecar(
+    sidecar_path: Path,
+    manifest_path: Path,
+    executable_path: Path,
+    *,
+    readelf_path: Path | None,
+    source_path: Path | None,
+    artifacts: _Artifacts | None,
+) -> dict[str, object]:
     exe_bytes = dwarf_debug._read_bounded_file(executable_path, dwarf_debug.MAX_FILE_BYTES, "executable ELF")
     sidecar_bytes = dwarf_debug._read_bounded_file(sidecar_path, dwarf_debug.MAX_FILE_BYTES, "DWARF sidecar ELF")
     manifest = dwarf_debug._parse_manifest(
@@ -632,13 +698,17 @@ def verify_sync_dwarf_sidecar(
     if manifest.get("build_id") != exe_sha256:
         raise ValueError("DWARF manifest build_id does not match executable SHA-256")
 
-    resolved_source = source_path
     src_name = src_meta.get("name")
-    if resolved_source is None and isinstance(src_name, str):
-        resolved_source = manifest_path.parent / src_name
-    if resolved_source is None or not resolved_source.is_file():
-        raise ValueError("missing bound HoldFast source file")
-    src_bytes = dwarf_debug._read_bounded_file(resolved_source, dwarf_debug.MAX_FILE_BYTES, "HoldFast source")
+    if (not isinstance(src_name, str) or src_name in {"", ".", ".."} or Path(src_name).name != src_name
+            or "\\" in src_name or ":" in src_name):
+        raise ValueError("invalid bound HoldFast source name")
+    bundled_source = manifest_path.parent / src_name
+    resolved_source = source_path or bundled_source
+    if bundled_source.is_symlink() or resolved_source.name != src_name:
+        raise ValueError("HoldFast source name differs from the bound source")
+    src_bytes = dwarf_debug._read_bounded_file(bundled_source, MAX_SOURCE_BYTES, "HoldFast source")
+    if resolved_source != bundled_source and holdfast_parser.read_source(resolved_source) != src_bytes:
+        raise ValueError("HoldFast source differs from the retained copy")
     src_sha256 = sha256_bytes(src_bytes)
     if src_meta.get("sha256") != src_sha256 or src_meta.get("size") != len(src_bytes):
         raise ValueError("HoldFast source does not match bound DWARF manifest")
@@ -663,13 +733,15 @@ def verify_sync_dwarf_sidecar(
     if sidecar_entry != exe_entry:
         raise ValueError("DWARF sidecar entry point disagrees with executable ELF")
 
-    verify_no_alloc_debug_sections(sidecar_path)
+    _check_section_flags(sidecar_sections)
 
     for req in (*_REQUIRED_DEBUG_SECTIONS, ".note.gnu.build-id"):
         if req not in sidecar_sections:
             raise ValueError(f"DWARF sidecar missing required section {req}")
 
-    note_build_id = verify_executable_build_id(sidecar_path, executable_path)
+    note_build_id = dwarf_debug._parse_gnu_build_id(sidecar_sections[".note.gnu.build-id"].data)
+    if note_build_id != exe_sha256:
+        raise ValueError(".note.gnu.build-id does not match executable SHA-256")
 
     _, dies = _decode_sync_debug_info(
         sidecar_sections[".debug_info"].data,
@@ -700,13 +772,13 @@ def verify_sync_dwarf_sidecar(
     manifest_subprograms = manifest.get("subprograms")
     if type(manifest_subprograms) is not list:
         raise ValueError("DWARF manifest missing subprograms list")
-    expected_sp_names = {
-        str(item["name"])
-        for item in manifest_subprograms
-        if isinstance(item, dict) and isinstance(item.get("name"), str)
-    }
-    if not expected_sp_names.issubset({sp[0] for sp in subprograms}):
-        raise ValueError("DWARF .debug_info missing lowered subprograms from manifest")
+    decoded_subprograms = [
+        {"name": die.attrs.get(DW_AT_NAME), "low_pc": die.attrs.get(DW_AT_LOW_PC),
+         "high_pc": die.attrs.get(DW_AT_HIGH_PC), "decl_line": die.attrs.get(DW_AT_DECL_LINE)}
+        for die in dies if die.tag == DW_TAG_SUBPROGRAM
+    ]
+    if canonical_bytes(manifest_subprograms) != canonical_bytes(decoded_subprograms):
+        raise ValueError("DWARF .debug_info subprogram ranges or declarations disagree with manifest")
 
     fde_ranges = set(fdes)
     for sp_name, low, high in subprograms:
@@ -716,12 +788,37 @@ def verify_sync_dwarf_sidecar(
     erased_manifest = manifest.get("erased_variables")
     if type(erased_manifest) is not list:
         raise ValueError("DWARF manifest missing erased_variables list")
+    variables = dwarf_debug._decoded_variables(dies)
+    by_name = {v.name: v for v in variables}
+    if len(by_name) != len(variables) or len(variables) != len(erased_manifest):
+        raise ValueError("DWARF erased variable inventory differs from manifest")
     for item in erased_manifest:
-        if not isinstance(item, dict) or item.get("name") not in erased_names:
-            raise ValueError("manifest erased variable missing or unexpectedly has a location in DWARF")
+        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+            raise ValueError("invalid erased variable in manifest")
+        variable = by_name.get(item["name"])
+        if (variable is None or variable.type_name != "holdfast_ghost_proof" or variable.byte_size != 0
+                or (variable.scope, variable.decl_line, variable.decl_col)
+                != (item.get("scope"), item.get("decl_line"), item.get("decl_col"))):
+            raise ValueError("DWARF erased proof scope, coordinates or type disagree with manifest")
 
     if manifest.get("line_count") != len(line_entries):
         raise ValueError("DWARF .debug_line entry count disagrees with manifest")
+
+    if artifacts is None:
+        artifacts = _build_artifacts(Path(__file__).resolve().parents[2], src_name, src_bytes)
+    c_path = manifest_path.parent / f"{artifacts.stem}.c"
+    if (c_path.is_symlink() or dwarf_debug._read_bounded_file(c_path, dwarf_debug.MAX_FILE_BYTES, "lowered C")
+            != artifacts.lowered_c):
+        raise ValueError("retained C differs from checked synchronous lowering")
+    if exe_bytes != artifacts.executable:
+        raise ValueError("executable ELF differs from the regenerated mapping control")
+    if sidecar_bytes != artifacts.sidecar:
+        raise ValueError("DWARF sidecar differs from regenerated mapping control")
+    for key, value in artifacts.manifest.items():
+        if canonical_bytes(manifest.get(key)) != canonical_bytes(value):
+            raise ValueError(f"DWARF manifest {key} differs from checked synchronous lowering")
+    if set(manifest) != {*artifacts.manifest, "ccomp"} or not isinstance(manifest.get("ccomp"), dict):
+        raise ValueError("unexpected synchronous DWARF manifest fields")
 
     readelf_output = ""
     if readelf_path is not None:
@@ -731,7 +828,7 @@ def verify_sync_dwarf_sidecar(
             exe_sha256,
             subprograms,
             line_entries,
-            erased_names,
+            dies,
         )
 
     return {
@@ -740,6 +837,8 @@ def verify_sync_dwarf_sidecar(
         "executable_sha256": exe_sha256,
         "sidecar_sha256": sidecar_sha256,
         "source_sha256": src_sha256,
+        "lowered_c_sha256": sha256_bytes(artifacts.lowered_c),
+        "scope": "synchronous-mapping-control",
         "build_id": note_build_id,
         "language_code": HOLDFAST_DW_LANG,
         "text_addr": text_addr,
@@ -758,7 +857,7 @@ def verify_sync_dwarf_sidecar(
                 "decl_col": v.decl_col,
                 "erased": v.erased,
             }
-            for v in dwarf_debug._decoded_variables(dies)
+            for v in variables
         ],
         "erased_variables": sorted(erased_names),
         "readelf_verified": readelf_path is not None,
@@ -766,22 +865,14 @@ def verify_sync_dwarf_sidecar(
     }
 
 
-def emit_sync_debug_bundle(
-    root: Path,
-    source_path: Path,
-    output_dir: Path,
-    *,
-    ccomp_path: Path | None = None,
-) -> dict[str, object]:
-    """Lower `source_path` via `sync_lowering`, emit ELF64 RISC-V executable, DWARF v4 `.debug.elf`, and manifest."""
-    output_dir.mkdir(parents=True, exist_ok=True)
-    source_bytes = holdfast_parser.read_source(source_path)
+def _build_artifacts(root: Path, source_name: str, source_bytes: bytes) -> _Artifacts:
+    """Construct the mapping control entirely from the checked source, without invoking an external C compiler."""
     with holdfast_parser.cached_build(root) as compiled:
         parsed = holdfast_parser.parse_source(compiled, source_bytes, surface=True)
     checked = holdfast_elaborate.elaborate(source_bytes, parsed)
     solver_ledger.check_kernel_profile(checked.gallina)
     if ledger := solver_ledger.ledger(checked.gallina):
-        raise ValueError(f"{source_path} relies on solver axioms: {ledger}")
+        raise ValueError(f"{source_name} relies on solver axioms: {ledger}")
 
     index = SourceIndex(source_bytes)
     lowered = sync_lowering.lower_module(index, parsed, checked=checked)
@@ -799,37 +890,12 @@ def emit_sync_debug_bundle(
     ) = _build_sync_asm_and_metadata(index, lowered)
 
     stem = re.sub(r"[^A-Za-z0-9_.-]", "_", lowered.module_name)
-    exe_path = output_dir / f"{stem}.elf"
-    dbg_path = output_dir / f"{stem}.elf.debug.elf"
-    man_path = output_dir / "manifest.json"
-    bound_src_path = output_dir / source_path.name
-    c_path = output_dir / f"{stem}.c"
-
-    bound_src_path.write_bytes(source_bytes)
-    c_path.write_text(lowered.c_source, encoding="utf-8", newline="")
-    image.write_elf(exe_path, sections, symbols, entry)
-    exe_bytes = exe_path.read_bytes()
+    exe_bytes = image.build_elf_bytes(sections, symbols, entry)
     first_slice._check_purecap_control_image(exe_bytes)
 
     exe_sha256 = sha256_bytes(exe_bytes)
     source_sha256 = sha256_bytes(source_bytes)
-    c_sha256 = sha256_bytes(lowered.c_source.encode("utf-8"))
-
-    resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
-    if resolved_ccomp is not None:
-        comp_res = compiler_diff.compile_c([str(resolved_ccomp)], c_path, output_dir / "ccomp")
-        if comp_res.exit_code != 0 or comp_res.stream is None:
-            raise RuntimeError(f"CompCert compilation failed for {source_path}: {comp_res.output}")
-        ccomp_meta: dict[str, object] = {
-            "available": True,
-            "ccomp": str(resolved_ccomp),
-            "exit_code": comp_res.exit_code,
-            "assembly_sha256": comp_res.stream_sha256,
-            "assembly_line_count": comp_res.assembly_line_count,
-            **_extract_ccomp_instruction_metadata(comp_res.stream),
-        }
-    else:
-        ccomp_meta = {"available": False, "reason": "FreeHold ccomp executable not available"}
+    c_bytes = lowered.c_source.encode("utf-8")
 
     text_sec = next(sec for sec in sections if sec.name == ".text")
     text_addr = text_sec.addr
@@ -844,7 +910,7 @@ def emit_sync_debug_bundle(
     strtab = dwarf_debug._DebugStr()
     debug_abbrev = dwarf_debug._build_debug_abbrev()
     debug_info = _build_sync_debug_info(
-        bound_src_path.name,
+        source_name,
         text_addr,
         text_end,
         subprograms,
@@ -852,7 +918,7 @@ def emit_sync_debug_bundle(
         strtab,
     )
     debug_line = dwarf_debug._build_debug_line(
-        bound_src_path.name,
+        source_name,
         len(source_bytes),
         line_entries,
         text_end,
@@ -873,8 +939,7 @@ def emit_sync_debug_bundle(
         dwarf_debug._SidecarSection(".debug_str", SHT_PROGBITS, 0, 0, 1, bytes(strtab.blob)),
         dwarf_debug._SidecarSection(".debug_frame", SHT_PROGBITS, 0, 0, 8, debug_frame),
     ]
-    dwarf_debug._write_sidecar_elf(dbg_path, entry, sidecar_sections)
-    sidecar_bytes = dbg_path.read_bytes()
+    sidecar_bytes = dwarf_debug._sidecar_elf_bytes(entry, sidecar_sections)
     sidecar_sha256 = sha256_bytes(sidecar_bytes)
 
     manifest: dict[str, object] = {
@@ -886,7 +951,7 @@ def emit_sync_debug_bundle(
         "language_code": HOLDFAST_DW_LANG,
         "build_id": exe_sha256,
         "executable": {
-            "name": exe_path.name,
+            "name": f"{stem}.elf",
             "size": len(exe_bytes),
             "sha256": exe_sha256,
             "entry": entry,
@@ -894,23 +959,22 @@ def emit_sync_debug_bundle(
             "text_size": text_size,
         },
         "sidecar": {
-            "name": dbg_path.name,
+            "name": f"{stem}.elf.debug.elf",
             "size": len(sidecar_bytes),
             "sha256": sidecar_sha256,
         },
         "source": {
-            "name": bound_src_path.name,
+            "name": source_name,
             "size": len(source_bytes),
             "sha256": source_sha256,
             "lines": index.physical_line_count,
         },
         "lowered_c": {
-            "name": c_path.name,
-            "size": len(lowered.c_source.encode("utf-8")),
-            "sha256": c_sha256,
+            "name": f"{stem}.c",
+            "size": len(c_bytes),
+            "sha256": sha256_bytes(c_bytes),
             "source_map_sha256": receipt["source_map_sha256"],
         },
-        "ccomp": ccomp_meta,
         "subprograms": [
             {"name": sp.name, "low_pc": sp.low_pc, "high_pc": sp.high_pc, "decl_line": sp.decl_line}
             for sp in subprograms
@@ -919,36 +983,80 @@ def emit_sync_debug_bundle(
         "line_count": len(line_entries),
         "line_mappings": line_map_records,
     }
+    return _Artifacts(stem, exe_bytes, sidecar_bytes, c_bytes, manifest)
+
+
+def emit_sync_debug_bundle(
+    root: Path,
+    source_path: Path,
+    output_dir: Path,
+    *,
+    ccomp_path: Path | None = None,
+) -> dict[str, object]:
+    """Emit the mapping control, DWARF v4 sidecar and lowered source for one synchronous module."""
+    source_bytes = holdfast_parser.read_source(source_path)
+    artifacts = _build_artifacts(root, source_path.name, source_bytes)
+    stem = artifacts.stem
+    exe_path = output_dir / f"{stem}.elf"
+    dbg_path = output_dir / f"{stem}.elf.debug.elf"
+    man_path = output_dir / "manifest.json"
+    bound_src_path = output_dir / source_path.name
+    c_path = output_dir / f"{stem}.c"
+    if bound_src_path in (exe_path, dbg_path, man_path, c_path):
+        raise ValueError("HoldFast source name collides with a debug bundle output")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    bound_src_path.write_bytes(source_bytes)
+    c_path.write_bytes(artifacts.lowered_c)
+    exe_path.write_bytes(artifacts.executable)
+    dbg_path.write_bytes(artifacts.sidecar)
+
+    resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
+    if resolved_ccomp is not None:
+        comp_res = compiler_diff.compile_c([str(resolved_ccomp)], c_path, output_dir / "ccomp")
+        if comp_res.exit_code != 0 or comp_res.stream is None:
+            raise RuntimeError(f"CompCert compilation failed for {source_path}: {comp_res.output}")
+        ccomp_meta: dict[str, object] = {
+            "available": True,
+            "ccomp": str(resolved_ccomp),
+            "exit_code": comp_res.exit_code,
+            "assembly_sha256": comp_res.stream_sha256,
+            "assembly_line_count": comp_res.assembly_line_count,
+            **_extract_ccomp_instruction_metadata(comp_res.stream),
+        }
+    else:
+        ccomp_meta = {"available": False, "reason": "FreeHold ccomp executable not available"}
+    manifest = {**artifacts.manifest, "ccomp": ccomp_meta}
     publish_report(man_path, manifest)
 
-    verified = verify_sync_dwarf_sidecar(
+    verified = _verify_sidecar(
         dbg_path,
         man_path,
         exe_path,
         readelf_path=default_readelf(),
         source_path=bound_src_path,
+        artifacts=artifacts,
     )
 
     return {
         "schema": MANIFEST_SCHEMA,
-        "module": lowered.module_name,
+        "module": manifest["module"],
         "executable_path": str(exe_path),
         "sidecar_path": str(dbg_path),
         "manifest_path": str(man_path),
         "source_path": str(bound_src_path),
         "c_path": str(c_path),
-        "executable_sha256": exe_sha256,
-        "sidecar_sha256": sidecar_sha256,
-        "source_sha256": source_sha256,
-        "lowered_c_sha256": c_sha256,
-        "build_id": exe_sha256,
+        "executable_sha256": verified["executable_sha256"],
+        "sidecar_sha256": verified["sidecar_sha256"],
+        "source_sha256": verified["source_sha256"],
+        "lowered_c_sha256": verified["lowered_c_sha256"],
+        "build_id": verified["build_id"],
         "language_code": HOLDFAST_DW_LANG,
-        "text_addr": text_addr,
-        "text_size": text_size,
-        "entry": entry,
+        "text_addr": verified["text_addr"],
+        "text_size": verified["text_size"],
+        "entry": verified["entry"],
         "subprograms": manifest["subprograms"],
-        "erased_variables": erased_vars,
-        "line_count": len(line_entries),
+        "erased_variables": manifest["erased_variables"],
+        "line_count": manifest["line_count"],
         "ccomp": ccomp_meta,
         "verified": verified,
     }
