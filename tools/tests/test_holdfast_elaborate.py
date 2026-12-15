@@ -761,7 +761,7 @@ def _generic_application_source_binding() -> None:
                   "&&", "||", "&", "=>", "<", "<=", ">=", "is", "as"):
         protocol, application, end = application_with_suffix(" /* café /* nested */ */\n" + token)
         protocol.visit(application, (0, end), 0)
-    for token in ("??", "?.", "?hole", "..", "::<", "==>", "<==>", "ascent", "is2", ">", ""):
+    for token in ("??", "?.", "?hole", "..", "::<", "==>", "<==>", "&=", "|=", "^=", "ascent", "is2", ">", ""):
         protocol, application, end = application_with_suffix(" " + token)
         with raises(HoldFastError, msg=f"forged generic application accepted before {token!r}") as raised:
             protocol.visit(application, (0, end), 0)
@@ -2018,6 +2018,18 @@ def _pattern_matching_and_destructuring() -> None:
 
 
 def _pattern_matching_refusals_and_protocol() -> None:
+    for singleton in (_tuple(_NAT, types=True), _tuple(_natural(1)), _pat_tuple(_pat_bind("x"))):
+        forged = _Fixture("Singleton")
+        node = singleton(forged)
+        source_bytes = forged.text.encode()
+        for ending in (b")", b",)"):
+            spelling = source_bytes[:-1] + ending
+            cast("list[int]", node["span"])[1] = len(spelling)
+            with raises(HoldFastError, msg="accepted a forged singleton tuple") as failure:
+                _SurfaceSyntaxDecoder(spelling).visit(node, (0, len(spelling)))
+            ensure(failure.exception.kind == "protocol" and "at least two" in failure.exception.message,
+                   "singleton escaped the tuple arity check")
+
     for name, body, kind, fragment in (
         ("NonExhaustiveZero", _match_expr(_variable("value"), ((_pat_nat(0), _natural(0)),)),
          "type", "non-exhaustive"),

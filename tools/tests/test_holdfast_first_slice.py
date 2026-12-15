@@ -734,11 +734,12 @@ def _check_packet_statements(statements: str, start: bytes = b"    var u8 acc = 
     generated, _ = holdfast_first_slice.lower_to_c(source, parsed, checked=checked, observations=operations)
     observed_widths = {row["width"] for row in operations if row["kind"] == "nat"}
     ensure({"u8", "usize"} <= observed_widths, "lowering provenance omitted one of the packet literal widths")
-    if "+=" in statements:
-        ensure(any(row["kind"] == "assignment" and row["operation"] == "+" and row["width"] == "u8"
-                   and "+=" in source[slice(*cast("list[int]", row["span"]))].decode()
-                   and str(row["c_expression"]) in generated for row in operations),
-               "compound addition did not retain its source, checked width and emitted C")
+    for op in ("+", "^"):
+        if op + "=" in statements:
+            ensure(any(row["kind"] == "assignment" and row["operation"] == op and row["width"] == "u8"
+                       and op + "=" in source[slice(*cast("list[int]", row["span"]))].decode()
+                       and str(row["c_expression"]) in generated for row in operations),
+                   f"compound {op}= did not retain its source, checked width and emitted C")
     with tempfile.TemporaryDirectory() as temporary:
         executable = Path(temporary) / "packet"
         for optimization in ("-O0", "-O2"):
@@ -763,6 +764,11 @@ def _packet_complement_widening() -> None:
 
 
 def _packet_compound_updates() -> None:
+    _check_packet_statements(
+        "            acc ^= pkt[4 + i];",
+        b"            acc = acc ^ pkt[4 + i];",
+        replace=True,
+    )
     _check_packet_statements(
         "    var u8 probe = 1u8;\n"
         "    probe += 1u8;\n"

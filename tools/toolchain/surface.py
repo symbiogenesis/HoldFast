@@ -316,6 +316,9 @@ public Unit Pointers(Ptr<Nat> p, Nat i, Nat n) {
     let derived = (&)(p);
     *p = n;
     *p += 1;
+    *p &= mask;
+    *p |= field;
+    *p ^= flags;
 }
 """, ("unary", "binary", "index", "group", "member", "operator", "call", "assignment")),
     Fixture("explicit-values-errors-remain-syntax", """module ExplicitErrors;
@@ -999,7 +1002,7 @@ public Unit Use<grade q : NatExact>(in Fn(Nat count) -> Vec<byte, count> build) 
 }
 """, ("alias", "function_type", "parameter", "lambda_parameter", "tuple_type", "tuple")),
     Fixture("product-types-values-and-patterns", """module Products;
-alias Pair<T, U> = (T, U);
+alias Pair<T, U> = (T, U,);
 alias Group = (Nat);
 alias Empty = Unit;
 public (owned Buffer, (tracked Permit, Unit)) Package(owned Buffer buffer, tracked Permit permit) {
@@ -1007,7 +1010,7 @@ public (owned Buffer, (tracked Permit, Unit)) Package(owned Buffer buffer, track
 }
 public Unit Consume((owned Buffer, (tracked Permit, Unit)) package) {
     let (owner, (receipt, ())) = package;
-    var (left, right) = (1, 2);
+    var (left, right,) = (1, 2,);
     match ((move owner, (move receipt, ()))) {
         (live, (token, ())) =>
             Finish(move live, move token);
@@ -1547,7 +1550,7 @@ public effect RawIO = RawPrint | calls(ReadFile, WriteFile) canceled by calls(Sa
 public Unit Run(ref Nat x)
     ~> !RawIO, !writes(x)
 {
-    effect (!writes(x), !calls(RawPrint)) {
+    effect (!writes(x), !calls(RawPrint),) {
         let copy = x;
     }
     return;
@@ -2509,9 +2512,12 @@ def _pointer_roles(source: bytes, result: dict[str, Json]) -> None:
                 or source[span[0]:span[0] + 1] != str(symbol.get("text")).encode()):
             raise ValueError("surface pointer prefix original-byte span differs")
     assignments = [node for node in nodes(tree) if node.get("kind") == "assignment"]
-    if len(assignments) != 2 or [_texts(node.get("operator")) for node in assignments] != [["="], ["+="]]:
+    operators = ["=", "+=", "&=", "|=", "^="]
+    if [_texts(node.get("operator")) for node in assignments] != [[op] for op in operators]:
         raise ValueError("surface dereference assignments lost their operation")
-    for assignment in assignments:
+    offset = source.index(b"*p =")
+    for assignment, op in zip(assignments, operators, strict=True):
+        offset = _exact_span(source, _object(assignment.get("operator"), "assignment operator"), op.encode(), after=offset)
         if _explicit_shape(assignment.get("target")) != dereferenced:
             raise ValueError("surface pointer assignment target lost its dereference")
 
@@ -4078,7 +4084,7 @@ def _product_roles(source: bytes, result: dict[str, Json]) -> None:
     pair = _object(_named(result.get("ast"), "alias", "Pair").get("type"), "product alias")
     if pair.get("kind") != "tuple_type" or len(_sequence(pair.get("types"), "product components")) != 2:
         raise ValueError("surface product type lost component roles")
-    _exact_span(source, pair, b"(T, U)")
+    _exact_span(source, pair, b"(T, U,)")
     group = _object(_named(result.get("ast"), "alias", "Group").get("type"), "group type")
     if group.get("kind") != "group_type":
         raise ValueError("surface single type parentheses became a product")

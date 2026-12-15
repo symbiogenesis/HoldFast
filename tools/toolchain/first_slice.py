@@ -1720,6 +1720,11 @@ def _lower_function_to_c(
         representation = literal_type(node) if node["kind"] == "nat" else runtime.representation(node)
         return "u8" if representation == "byte" else representation
 
+    def bitwise_expr(op: str, width: str, lhs: str, rhs: str) -> str:
+        c_type = _c_scalar_type(width)
+        promoted = "unsigned int" if c_type == "unsigned char" else c_type
+        return f"({c_type})(({promoted}){lhs} {op} ({promoted}){rhs})"
+
     def lower_expr(expr: object, prefix: list[str]) -> str:
         node = _unwrap_arg(expr)
         ekind = str(node.get("kind", ""))
@@ -1779,9 +1784,7 @@ def _lower_function_to_c(
             if op in {"&", "|", "^"}:
                 bit_op, width = integer_operation(node)
                 lhs, rhs = ordered(operands, prefix)
-                c_type = _c_scalar_type(width)
-                promoted = "unsigned int" if c_type == "unsigned char" else c_type
-                expression = f"({c_type})(({promoted}){lhs} {bit_op} ({promoted}){rhs})"
+                expression = bitwise_expr(bit_op, width, lhs, rhs)
                 return observed(node, bit_op, width, expression)
             if op in {"+", "-", "*", "/", "%"}:
                 checked_op, width = integer_operation(node)
@@ -1855,7 +1858,8 @@ def _lower_function_to_c(
         op, width = integer_operation(st)
         old = temp(_c_scalar_type(width))
         prefix.append(f"{old} = {read};")
-        expression = f"({old} {op} {lower_expr(st['value'], prefix)})"
+        rhs = lower_expr(st["value"], prefix)
+        expression = bitwise_expr(op, width, old, rhs) if op in {"&", "|", "^"} else f"({old} {op} {rhs})"
         return observed(st, op, width, expression)
 
     def lower_stmts(stmts: list[dict[str, object]], indent: str) -> list[str]:

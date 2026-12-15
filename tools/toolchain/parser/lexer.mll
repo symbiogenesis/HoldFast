@@ -611,6 +611,7 @@ rule token state = parse
   | "&" { AMP } | "|" { BAR } | "^" { CARET } | "~" { TILDE }
   | "+=" { PLUS_ASSIGN } | "-=" { MINUS_ASSIGN } | "*=" { STAR_ASSIGN }
   | "/=" { SLASH_ASSIGN } | "%=" { MOD_ASSIGN }
+  | "&=" { AMP_ASSIGN } | "|=" { BAR_ASSIGN } | "^=" { CARET_ASSIGN }
   | '=' { EQUAL } | '+' { PLUS } | '*' { STAR } | '-' { MINUS }
   | '/' { SLASH } | '%' { PERCENT }
   | '<' { if state.surface && syntax_probe Parser.generic_application_prefix token state lexbuf then ANGLE_GENERIC_OPEN else LT }

@@ -7,6 +7,56 @@ These comparisons connect published designs to HoldFast's
 [surface grammar](surface-grammar.md), [handler and async rules](../extensions/handlers-async.md)
 and tooling. Each claim concerns its cited proposal, example or paper.
 
+## When the shorter form has one meaning
+
+**Updating one place.** [C#](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/operators/bitwise-and-shift-operators#compound-assignment),
+[Rust](https://doc.rust-lang.org/reference/expressions/operator-expr.html#compound-assignment-expressions)
+and [Zig](https://ziglang.org/documentation/master/#Table-of-Operators)
+all spell an in-place XOR as `^=`. In HoldFast, `data[Next()] ^= mask;`
+[reads and writes](reference.md#statements-and-control-flow) the same byte.
+Writing out the indexed expression twice could call `Next` twice.
+HoldFast evaluates the target first and uses its integer width.
+To produce a new record, [F#](https://learn.microsoft.com/en-us/dotnet/fsharp/language-reference/copy-and-update-record-expressions)
+and HoldFast both support [nested field paths](surface-grammar.md#concise-syntax-refinements)
+in a `with` expression.
+
+**Editing lists.** [Kotlin](https://kotlinlang.org/docs/coding-conventions.html#trailing-commas)
+and [Swift](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0439-trailing-comma-lists.md)
+illustrate why an item should keep its comma when it moves to the end.
+HoldFast applies the [same rule](surface-grammar.md#concise-authoring-syntax)
+to tuple types, values and patterns, ownership loop bindings and local
+effect lists. [Rust](https://doc.rust-lang.org/reference/expressions/tuple-expr.html)
+gives `(x,)` a distinct type. HoldFast has no one-element tuple, so
+`(x,)` remains an error and `(x)` still groups an expression.
+
+**Proving the stated goal.** [Dafny](https://dafny.org/latest/DafnyRef/DafnyRef.html)
+can verify a lemma with an empty body. [F*](https://fstar-lang.org/tutorial/book/part1/part1_lemmas.html)
+can express a lemma as a function returning unit with a postcondition.
+HoldFast's [`proof {}`](reference.md#proof-mode) asks the checker to
+prove the sole postcondition. Intermediate steps remain explicit.
+[Lean's `calc`](https://lean-lang.org/theorem_proving_in_lean4/Quantifiers-and-Equality/)
+can elide repeated terms in a chain like [`SplitTriangle`](../../examples/induction.hf).
+Each link still needs a justification and a rule for composing relations.
+
+**Binding and transferring resources.** [Goose](https://github.com/aardappel/goose)
+distinguishes copying a value from binding a reference with `.=`.
+HoldFast uses [parameter and loan modes](reference.md#loans-and-parameter-modes)
+to make access visible. [Ante's `while … is`](https://antelang.org/docs/language/#while-is-loops)
+can bind the result of a destructive pop. Extending HoldFast's
+[pattern scope](surface-grammar.md#pattern-test-scope) to that loop would
+require accounting for the last failed pop and deciding where the binding
+is visible in the invariant. The [Blood example](#blood) shows how an
+explicit transfer makes each iteration's inputs visible.
+
+**Counting uses.** [Idris 2](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html)
+and [Linear Haskell](https://ghc.gitlab.haskell.org/ghc/doc/users_guide/exts/linear_types.html)
+expose multiplicity in types. [Granule](https://github.com/granule-project/granule)
+allows more general grades, and [Gerty](https://github.com/granule-project/gerty)
+separates computation use from type use. HoldFast can infer type use for
+`ghost Nat count` because `ghost` fixes computation use at zero.
+Inferring a permission or a security label from a use count would conflate
+[different properties](../assurance/verification-strategy.md#reading-the-graded-type-claims).
+
 ## Blood
 
 Blood's [directory walker](https://blood-lang.org/bfd) passes a job to the

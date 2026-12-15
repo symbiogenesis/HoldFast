@@ -168,7 +168,7 @@ A proof or a claim about deployed behavior requires its own applicable evidence.
 | `Nat` | Unbounded mathematical natural number. Runtime use needs a selected representation and range relation | P, M |
 | `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `byte`, `usize` | Fixed-width integers. `byte` is `u8`. `usize` has the target's XLEN width. [Primitive semantics](first-release.md#primitive-semantics) | M ([word operations](../tooling/elaboration-prototype.md#values-and-control-flow)) |
 | `char` | One Unicode scalar value | M |
-| Tuples `(A, B)` | Products, eliminated by tuple patterns | M |
+| Tuples `(A, B)` | Products of two or more elements, eliminated by tuple patterns. Types, values and patterns allow a [trailing comma](surface-grammar.md#concise-authoring-syntax). | M |
 | `Option<T>`, `Result<T, E>` | Library unions with `Some(v)`/`None` and `Ok(v)`/`Err(e)`; absence and failure are explicit cases | M |
 | `Seq<T>`, `Vec<T, n>` | Specification sequence, and a mathematical vector of length `n` | M |
 | `Span<byte>` | A byte span in the [packet validator's source model](first-release.md#first-slice-qualification) | M |
@@ -316,8 +316,15 @@ public Nat Groups(Nat count, Nat size)
 | Local effect confinement | `effect (!writes(x), !RawIO) { ... }` enforces tighter positive or negative (`!`) effect bounds over the block | M |
 | `break;`, `continue;` | Leave or restart the innermost `while` or `foreach`, closing local loans | M |
 | `break move x;`, `recur(move next);` | Yield the loop result or supply the next iteration's arguments | S ([ownership loops](#ownership-loops)) |
-| Assignment | `x = e;`, `x += e;` and the other compound forms, on `var` locals, fields and indexed elements | M |
+| Assignment | `x = e;` or a [compound assignment](surface-grammar.md#concise-authoring-syntax) such as `count += 1;` or `flags \|= mask;` on a writable local, loan, field or indexed element | M |
 | Propagation | `e?` yields the payload of `Ok` or `Some`. On `Err` or `None`, it returns the failure from the enclosing function. | M |
+
+In `data[i] ^= mask;`, the program evaluates the target once, reads the
+byte at that index, evaluates `mask` and writes the XOR back to the same
+place. This requires both [read and write access](#contracts).
+`&=`, `|=` and `^=` use the same [fixed-width operations](first-release.md#primitive-semantics)
+as `&`, `|` and `^`. Both operands must have the same representation.
+An unsuffixed literal can take its width from the destination.
 
 A range loop supplies bounds, a representable increment and a decreasing
 measure. Author only its functional invariant. Each exit closes the iteration's
@@ -543,6 +550,7 @@ public record Buffer<ghost Nat capacity>
 | Construct | Meaning | Status |
 | --- | --- | --- |
 | `proof { ... }` | Proof block whose steps elaborate to checked obligations and erase from runtime code | M |
+| `proof {}` | For a lemma or theorem with one `ensures P`, ask the checker to prove `P` exactly as in `proof { assert P; }`. An unresolved goal fails at the clause. | M |
 | `proof by e;` | Single-postcondition theorem or lemma proof, equivalent to asserting the sole postcondition with justification `e` | M |
 | `assert exists (T x) => P(x) by witness(e);` | Check the witness type and prove `P(e)`. Supply several witnesses in order with `witness((a, b))`. | M |
 | `let (x, h) = evidence;` | In a proof of a proposition, [open existential evidence](surface-grammar.md#concise-syntax-refinements) as a local witness and a proof of its property. | M |

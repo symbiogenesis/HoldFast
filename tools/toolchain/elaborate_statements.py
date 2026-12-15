@@ -905,6 +905,13 @@ class _StatementsMixin:
             raise self.fail("protocol", "expected a supported assignment operator", statement)
         op = cast("str", raw_op["text"])
         val_node = self.node(statement["value"])
+        rhs_expr: Node = val_node if op == "=" else {
+            "kind": "binary",
+            "span": statement["span"],
+            "operator": {"text": op[:-1], "span": raw_op["span"]},
+            "left": target,
+            "right": val_node,
+        }
         updated = dict(extended)
         if target["kind"] == "name":
             tname = self.name(target["name"])
@@ -971,15 +978,7 @@ class _StatementsMixin:
                         f"cannot apply compound assignment '{op}' to uninitialized 'out' parameter '{tname}'",
                         target,
                     )
-                bin_op = op[:-1]
-                bin_node: Node = {
-                    "kind": "binary",
-                    "span": statement["span"],
-                    "operator": {"text": bin_op, "span": cast("Node", statement["operator"])["span"]},
-                    "left": target,
-                    "right": val_node,
-                }
-                rhs_term = self.check(bin_node, cur_b.type, updated)
+                rhs_term = self.check(rhs_expr, cur_b.type, updated)
                 self._consume_call_updates(updated, statement)
             if (rhs_hr := self._term_hr_region(rhs_term, updated)) is not None:
                 cur_hr = self.local_value_regions.get(tname)
@@ -1076,18 +1075,7 @@ class _StatementsMixin:
                 cur_b = updated[rname]
                 if self._is_readonly_span(cur_b.term):
                     raise self.fail("type", f"cannot mutate a read-only 'in' parameter '{rname}'", target)
-                rhs_expr_m: Node = (
-                    val_node
-                    if op == "="
-                    else {
-                        "kind": "binary",
-                        "span": statement["span"],
-                        "operator": {"text": op[:-1], "span": cast("Node", statement["operator"])["span"]},
-                        "left": target,
-                        "right": val_node,
-                    }
-                )
-                rhs_b_val = self.expression(rhs_expr_m, updated)
+                rhs_b_val = self.expression(rhs_expr, updated)
                 self._consume_call_updates(updated, statement)
 
                 def apply_member_at_chain(col_b: _Binding, chain_idx: int) -> _Binding:
@@ -1194,17 +1182,6 @@ class _StatementsMixin:
             field_index = next((idx for idx, rf in enumerate(record_info.fields) if rf.name == fname), None)
             if field_index is None:
                 raise self.fail("name", f"record '{record_info.name}' has no mutable field '{fname}'", target)
-            rhs_expr: Node = (
-                val_node
-                if op == "="
-                else {
-                    "kind": "binary",
-                    "span": statement["span"],
-                    "operator": {"text": op[:-1], "span": cast("Node", statement["operator"])["span"]},
-                    "left": target,
-                    "right": val_node,
-                }
-            )
             final_fields: list[_Term] = []
             for idx, rf in enumerate(record_info.fields):
                 ftype = self._instantiate_record_type(record_info, type_args, rf.type)
@@ -1275,18 +1252,7 @@ class _StatementsMixin:
                 cur_b = updated[rname]
                 if self._is_readonly_span(cur_b.term):
                     raise self.fail("type", f"cannot mutate a read-only 'in' parameter '{rname}'", target)
-                rhs_expr_i: Node = (
-                    val_node
-                    if op == "="
-                    else {
-                        "kind": "binary",
-                        "span": statement["span"],
-                        "operator": {"text": op[:-1], "span": cast("Node", statement["operator"])["span"]},
-                        "left": target,
-                        "right": val_node,
-                    }
-                )
-                rhs_b_i = self.expression(rhs_expr_i, updated)
+                rhs_b_i = self.expression(rhs_expr, updated)
                 self._consume_call_updates(updated, statement)
 
                 def apply_nested_write(col_b: _Binding, chain_idx: int) -> _Binding:
@@ -1349,24 +1315,21 @@ class _StatementsMixin:
             cur_b = updated[rname]
             if self._is_readonly_span(cur_b.term):
                 raise self.fail("type", f"cannot mutate a read-only 'in' parameter '{rname}'", target)
-            rhs_expr = (
-                val_node
-                if op == "="
-                else {
-                    "kind": "binary",
-                    "span": statement["span"],
-                    "operator": {"text": op[:-1], "span": cast("Node", statement["operator"])["span"]},
-                    "left": target,
-                    "right": val_node,
-                }
-            )
             cur_type = self.whnf(cur_b.type)
             head, type_args = self.spine(cur_type)
             span_idx_t: _Term | None = None
             span_rhs_t: _Term | None = None
             if head == _constant("Span") and len(type_args) == 1 and self.whnf(type_args[0]) == _U8:
-                span_idx_t = self.check(idx_node, _USIZE, updated)
-                span_rhs_t = self.check(rhs_expr, _U8, updated)
+                if op == "=":
+                    span_idx_t = self.check(idx_node, _USIZE, updated)
+                    span_rhs_t = self.check(val_node, _U8, updated)
+                else:
+                    old, index = self._read_indexed_place(target, updated, check_view=True)
+                    span_idx_t = index.term
+                    if self.in_executable_function:
+                        self._note_runtime_type(target, old.type)
+                    right = _Binding(self.check(val_node, _U8, updated), _U8)
+                    span_rhs_t = self._numeric_binary(rhs_expr, op[:-1], old, right, updated).term
                 self._check_span_can_write(cur_b.term, updated, statement)
                 len_t = _apps(_constant("Span_Length"), _U8, cur_b.term)
                 in_bounds = _apps(_constant("int_lt_usize"), span_idx_t, len_t)

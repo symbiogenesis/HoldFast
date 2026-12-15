@@ -679,6 +679,11 @@ overlapping/shared-mutation attempts. Their acceptance is no semantic verdict.
 - **Expression function bodies.** `Nat F(Nat x) requires x > 0 => x;`
   has an `expression_body` spanning the arrow through the semicolon. It
   checks like a single return under the same effect and resource rules.
+- **Compound assignment.** `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=` and
+  `^=` are single tokens. A statement such as `flags |= mask;` retains
+  its target, located operator and right operand in an `assignment` node.
+  Assignment cannot appear in an expression or serve as an operator value.
+  [Assignment semantics](reference.md#statements-and-control-flow)
 - **Contract expressions.** Parenthesize an outer lambda, quantifier,
   expression-local binding, or type value in an ordinary contract clause,
   for example `requires (forall (Nat n) => Valid(n))`. This distinguishes
@@ -686,8 +691,12 @@ overlapping/shared-mutation attempts. Their acceptance is no semantic verdict.
   `requires items.Model.All(x => x > 0)` need no extra parentheses.
   Theorem and lemma clauses accept outer quantifiers directly.
 - **Trailing commas.** Nonempty parameter, argument, generic, callable,
-  constructor, and pattern lists permit one trailing comma. A tuple must
-  still have at least two elements.
+  constructor and pattern lists permit one trailing comma. The same rule
+  applies to tuple types, values and patterns, [ownership loop](#ownership-loops)
+  bindings and local `effect (...)` lists. For example,
+  `let (count, ready,) = (3, true,);` binds two values.
+  A tuple still needs at least two elements. `(x)` groups one
+  expression and `(x,)` cannot stand for a tuple.
 - **Pattern bindings.** Token shape separates
   [bindings and constructors](#shared-operators-and-local-elimination).
   `== EXPR` makes a `pin_pattern` whose expression has bitwise-or precedence.
@@ -784,11 +793,11 @@ The [bounded ownership loop](reference.md#ownership-loops) adds a primary
 expression and two statements. The loop body is a braced block.
 
 ```text
-ownership-loop = "loop" "(" binding { "," binding } ")"
+ownership-loop = "loop" "(" binding { "," binding } [ "," ] ")"
                  invariant { invariant } "decreases" expression block
 binding        = type identifier "=" expression
 invariant      = "invariant" [ identifier ":" ] expression
-repeat-step    = "recur" "(" expression { "," expression } ")" ";"
+repeat-step    = "recur" "(" expression { "," expression } [ "," ] ")" ";"
 value-break    = "break" expression ";"
 ```
 
@@ -964,8 +973,15 @@ termination checks. It is not an imperative function body: assignment,
 admitted. The expression-body form remains available.
 [Expression-local bindings](#expression-local-bindings)
 
-**Concise proofs.** A sole theorem or lemma postcondition can be discharged
-with its ordinary checked justification:
+**Concise proofs.** When a theorem or lemma has one `ensures P`,
+`proof {}` asks the checker to prove `P` with no intermediate steps.
+It elaborates to `proof { assert P; }` and reports failure at the
+`ensures` clause. Comments inside the braces leave that meaning intact.
+Ending the declaration with `;` supplies no proof. This shorthand applies
+only to the declaration body. An empty `by {}` supplies no evidence.
+[Number theory examples](../../examples/number_theory.hf)
+
+Use `proof by` to supply a justification directly.
 
 ```hf
 lemma AddZero(Nat n)
