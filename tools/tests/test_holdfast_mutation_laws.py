@@ -85,7 +85,13 @@ def _compiled_protocols_rocq_replay() -> None:
             MutationStep("try_read", {"cell": "b1", "expect": "capacity", "verdict": "vcap"}),
             MutationStep("consume_verdict", {"verdict": "vcap"}),
             MutationStep("release_read", {"cell": "b1", "guard": "r1"}),
+            MutationStep("observe_read", {"cell": "b1", "guard": "r2", "val": 5}),
             MutationStep("release_read", {"cell": "b1", "guard": "r2"}),
+            MutationStep("try_write", {"cell": "b1", "guard": "writer"}),
+            MutationStep("release_write", {"cell": "b1", "guard": "writer", "val": 6, "aux": 7}),
+            MutationStep("try_read", {"cell": "b1", "guard": "r3"}),
+            MutationStep("observe_read", {"cell": "b1", "guard": "r3", "val": 6}),
+            MutationStep("release_read", {"cell": "b1", "guard": "r3"}),
             MutationStep("check_exit", {"kind": "return"}),
         ),
     )
@@ -116,6 +122,8 @@ def _compiled_protocols_rocq_replay() -> None:
         ensure(not solver_ledger.ledger(v.emitted_gallina), f"{v.name} must declare zero axioms")
 
     gallinas = [v.emitted_gallina for v in verdicts]
+    for operation in ("try_read", "try_write", "release_read", "release_write"):
+        ensure(f"MutationCellLaws.borrow_{operation} " in gallinas[1], f"missing {operation} replay")
     ensure(len(set(gallinas)) == 3, "distinct protocols must compile to distinct Gallina modules")
 
     base_rocq = (TOOLS / "rocq" / "mutation_cell_laws.v").read_bytes()
@@ -285,6 +293,35 @@ def _adversarial_negative_controls() -> None:
     )
 
 
+def _sealed_guard_controls() -> None:
+    checker = MutationCellChecker()
+    init = MutationStep("init_borrow_cell", {"max_readers": 2, "val": 5})
+    first = MutationStep("try_read", {"guard": "r"})
+    second = MutationStep("try_read", {"guard": "s"})
+    conflict = MutationStep("try_write", {"expect": "conflict", "verdict": "v"})
+    consume = MutationStep("consume_verdict", {"verdict": "v"})
+    release = MutationStep("release_read", {"guard": "r"})
+    controls = (
+        ("borrow-duplicate-guard", (first, release, MutationStep("check_exit"))),
+        ("borrow-duplicate-cell", (init,)),
+        ("borrow-duplicate-cell", (MutationStep("init_borrow_cell", {"cell": "other", "cell_id": 1}),)),
+        ("borrow-duplicate-verdict", (conflict, conflict, consume, release)),
+        ("borrow-invalid-verdict", (conflict, consume, consume, release)),
+        ("borrow-wrong-verdict", (MutationStep("try_write", {"expect": "capacity"}),)),
+        ("borrow-wrong-verdict", (second, MutationStep("try_read", {"expect": "conflict"}))),
+        ("borrow-invalid-observation", (release, MutationStep("observe_read", {"guard": "r", "val": 5}))),
+        ("borrow-observation-mismatch", (MutationStep("observe_read", {"guard": "r", "val": 6}),)),
+        ("exit-unconsumed-verdict", (conflict, release)),
+        ("exit-open-borrow-guard", ()),
+    )
+    for expected, tail in controls:
+        verdict = checker.verify(MutationScenario("GuardIdentity", (init, first, *tail)))
+        ensure(
+            not verdict.accepted and verdict.diagnostics[0].code == expected and not verdict.emitted_gallina,
+            f"{tail} expected {expected}, got {verdict!r}",
+        )
+
+
 def _spec_json_roundtrip() -> None:
     checker = MutationCellChecker()
     with tempfile.TemporaryDirectory(prefix="holdfast-mutspec-") as tmp:
@@ -337,5 +374,6 @@ def cases() -> list[Case]:
         Case("compiled cell/borrow/snapshot/counter protocols replay in Rocq and rocqchk", _compiled_protocols_rocq_replay, lane="toolchain"),
         Case("qualification suite positive and negative neighbors", _qualification_suite_and_controls),
         Case("adversarial negative controls across all five mutation law packages", _adversarial_negative_controls),
+        Case("sealed guard identities, exact verdicts and checked reader observations", _sealed_guard_controls),
         Case("--spec JSON load/run/CLI roundtrip", _spec_json_roundtrip),
     ]

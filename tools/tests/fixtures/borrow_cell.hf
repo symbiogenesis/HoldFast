@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0
+module BorrowCellGuards;
+
+public Unit Exercise() {
+    var cell = BorrowCell.New(5u8);
+    let other = shared ref cell;
+    let first = other.WithTryRead((scoped in byte outer) => {
+        assert outer == 5u8;
+        let second = cell.WithTryRead((scoped in byte inner) => {
+            assert inner == 5u8;
+            let third = other.WithTryRead((scoped in byte extra) => {
+                assert extra == 0u8;
+                return ();
+            });
+            assert third is CapacityExhausted;
+            let conflict = cell.WithTryWrite((scoped ref byte blocked) => {
+                blocked = 3u8;
+                return ();
+            });
+            assert conflict is BorrowConflict;
+            return ();
+        });
+        assert second is Updated(());
+        assert outer == 5u8;
+        return ();
+    });
+    assert first is Updated(());
+    let change = cell.WithTryWrite((scoped ref byte selected) => {
+        let attempt = other.WithTryRead((scoped in byte nested) => {
+            assert nested == 0u8;
+            return ();
+        });
+        assert attempt is BorrowConflict;
+        selected = 9u8;
+        return ();
+    });
+    assert change is Updated(());
+    let finalRead = other.WithTryRead((scoped in byte current) => {
+        assert current == 9u8;
+        return ();
+    });
+    assert finalRead is Updated(());
+    return ();
+}

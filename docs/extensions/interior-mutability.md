@@ -102,6 +102,39 @@ duplicated guards, missed or repeated releases and forged decrements.
 
 Reader guards permit compatible reads and forbid footprint mutation; writer guards exclude all overlapping parent, wrapper, device and closure access. Reborrows suspend parents until descendants end. Both scopes forbid suspension/capture, including ready `await`; a future stable read-guard extension needs its own `Suspend`, represented lifetime and cancellation release proof. A conflict branch runs only the sealed state operation, with no callback or second opening.
 
+### Scoped byte-cell replay
+
+Run the [two-reader example](../../tools/tests/fixtures/borrow_cell.hf) with
+the [cell checker](../../tools/toolchain/borrow_cell.py).
+
+```text
+python tools/run.py holdfast-parser check-cells --source tools/tests/fixtures/borrow_cell.hf --max-readers 2
+```
+
+The outer reader sees 5 before and after the second reader. A third reader
+gets `CapacityExhausted`, and a writer gets `BorrowConflict`. After both
+readers close, the writer obtains the cell, excludes an alias read and sets
+the byte to 9. The next alias read observes 9. Set `--max-readers 1` to see
+the checker reject the second reader's success assertion.
+
+The supported source is one closed public `Unit` function with a fresh
+`BorrowCell.New`, local `shared ref` aliases and up to 32 nested or sequential
+`WithTryRead` and `WithTryWrite` calls. Declare a reader capacity from 0 to 32.
+Use one `scoped in byte` or `scoped ref byte` parameter, a unit return and an
+immediate assertion of each call's outcome. A reader can assert its byte,
+and a writer can assign one literal replacement. No view may escape to a
+result or nested callback. The checker also checks skipped callbacks for
+forbidden operations, including suspension and explicit release.
+
+The [protocol checker](../../tools/toolchain/mutation_laws.py) derives each
+outcome independently from the active guards. The receipt binds source and
+Gallina digests and records the steps and source spans. Rocq checks each
+acquisition, observation, refusal and release against the
+[borrow-state definitions](../../tools/rocq/mutation_cell_laws.v).
+The source projection and scope checks run in the development tools.
+The proof covers the projected trace. General callback elaboration, task
+transfer and the target memory representation remain separate obligations.
+
 ## Snapshots and dependent indices
 
 `Snapshot(c,e,x)` records immutable `x` at logical event `e` unless the

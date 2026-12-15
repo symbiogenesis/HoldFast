@@ -1168,9 +1168,20 @@ def _run_check_handlers(_root: Path, args: argparse.Namespace) -> dict[str, obje
     }
 
 
-def _run_check_cells(_root: Path, args: argparse.Namespace) -> dict[str, object]:
+def _run_check_cells(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import mutation_laws
 
+    if args.source is not None:
+        from toolchain import borrow_cell
+
+        if args.max_readers is None:
+            raise ValueError("--source requires a declared --max-readers capacity")
+        source = holdfast_parser.read_source(args.source)
+        with holdfast_parser.cached_build(root) as compiled:
+            receipt = borrow_cell.check_source(compiled, source, capacity=args.max_readers, replay_rocq=True)
+        return {"accepted": True, **receipt}
+    if args.max_readers is not None:
+        raise ValueError("--max-readers applies only to --source")
     checker = mutation_laws.MutationCellChecker()
     if args.spec is not None:
         verdict = checker.run_spec(args.spec)
@@ -2130,7 +2141,10 @@ def main(argv: list[str] | None = None) -> int:
         "check-cells", help="check interior-mutability cell, borrow, snapshot, share, and CountCell laws",
     )
     c_cells.set_defaults(report=_run_check_cells)
-    c_cells.add_argument("--spec", type=Path, help="optional JSON input specification")
+    cells_input = c_cells.add_mutually_exclusive_group()
+    cells_input.add_argument("--spec", type=Path, help="optional JSON input specification")
+    cells_input.add_argument("--source", type=Path, help="check a closed scoped byte-cell client in Rocq")
+    c_cells.add_argument("--max-readers", type=int, help="reader capacity for --source (0 through 32)")
     c_pool = commands.add_parser(
         "check-pool", help="check explicit bounded-pool allocation, quiescence, and checkpoint reclamation",
     )
