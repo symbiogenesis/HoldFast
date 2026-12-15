@@ -4,6 +4,7 @@
 import json
 import re
 import sys
+from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,7 +17,7 @@ from toolchain.hashing import file_sha256, sha256_bytes, toolchain_source_hashes
 from toolchain.jsonutil import unique_object
 from toolchain.package_navigation import Navigation, Site
 from toolchain.schema import validate
-from toolchain.source import valid_source_offset
+from toolchain.source import SourceIndex, valid_source_offset
 from toolchain.surface_syntax import nodes
 
 SCHEMA_VERSION = 1
@@ -699,6 +700,19 @@ def _enclosing_declaration(
     return best_id
 
 
+def _ledger_offsets(source: bytes, entries: Sequence[solver_ledger.TrustedObligation]) -> tuple[int, ...]:
+    if not entries:
+        return ()
+    index = SourceIndex(source)
+    return tuple(index.byte_offset(entry.line, entry.column) for entry in entries)
+
+
+def _trust_status(sites: Sequence[int], first: int, last: int) -> str:
+    """Include every solver export for a grouped theorem or restoration in sorted site order."""
+    index = bisect_left(sites, first)
+    return "solver-trusted" if index < len(sites) and sites[index] < last else "discharged"
+
+
 def _extract_checked_analysis_and_elaboration(
     *,
     primary_module: str,
@@ -843,10 +857,10 @@ def _extract_checked_analysis_and_elaboration(
 
     ledger_entries = solver_ledger.ledger(gallina_text)
     assumptions = [entry.as_json() for entry in ledger_entries]
-    trusted_exports = {entry.export for entry in ledger_entries}
 
     obligations: list[dict[str, object]] = []
     primary_source = sources_by_module[primary_module]
+    trusted_sites = sorted(_ledger_offsets(primary_source, ledger_entries))
     primary_ast = asts_by_module[primary_module]
     decl_by_span = {
         (cast("list[int]", decl["span"])[0], cast("list[int]", decl["span"])[1]): decl
@@ -891,10 +905,9 @@ def _extract_checked_analysis_and_elaboration(
                 for c in cast("Sequence[Node]", raw_decl.get("contracts", ()))
                 if c.get("kind") == "contract" and c.get("role") == "ensures"
             ]
-            obl_status = "solver-trusted" if emitted in trusted_exports else "discharged"
             add_obligation(
                 kind=dkind,
-                status=obl_status,
+                status=_trust_status(trusted_sites, d_first, d_last),
                 decl_id=decl_id,
                 span=[d_first, d_last],
                 name=dname,
@@ -913,10 +926,9 @@ def _extract_checked_analysis_and_elaboration(
                     obl_emitted = f"{emitted}_ensures_{ens_idx}" if emitted is not None and role == "ensures" else None
                     if role == "ensures":
                         ens_idx += 1
-                    obl_status = "solver-trusted" if obl_emitted in trusted_exports else "discharged"
                     add_obligation(
                         kind=role,
-                        status=obl_status,
+                        status=_trust_status(trusted_sites, cspan[0], cspan[1]),
                         decl_id=decl_id,
                         span=cspan,
                         name=None,
@@ -1584,11 +1596,19 @@ def _verify_snapshot_handles(data: Mapping[str, object], source: bytes) -> str |
     snapshot_id = cast("str", binding["snapshot_sha256"])
     resolved = cast("Mapping[str, object]", data["resolved"])
     declarations = cast("list[dict[str, object]]", resolved["declarations"])
+    primary_module = cast("str | None", resolved["module"])
     decl_ids: set[str] = set()
     for idx, decl in enumerate(declarations):
         expected_id = f"{snapshot_id}:decl:{idx}"
         if decl["id"] != expected_id:
             return "foreign-or-reordered-handle"
+        if decl["module"] == primary_module:
+            start, end = cast("list[int]", decl["span"])
+            first, last = cast("list[int]", decl["name_span"])
+            if not start <= first < last <= end or not all(
+                valid_source_offset(offset, source) for offset in (start, end, first, last)
+            ):
+                return "invalid-declaration-span"
         decl_ids.add(expected_id)
     for decl in declarations:
         impl = decl["implements"]
@@ -1604,7 +1624,6 @@ def _verify_snapshot_handles(data: Mapping[str, object], source: bytes) -> str |
                 return "foreign-or-unknown-handle"
     elaboration = cast("Mapping[str, object]", data["elaboration"])
     owners: dict[tuple[int, int], str | None] = {}
-    primary_module = cast("str | None", resolved["module"])
     for origin in cast("list[dict[str, object]]", elaboration["origins"]):
         decl_ref = origin["declaration"]
         if decl_ref is not None and decl_ref not in decl_ids:
@@ -1643,6 +1662,17 @@ def _verify_snapshot_handles(data: Mapping[str, object], source: bytes) -> str |
         decl_ref = obl["declaration"]
         if decl_ref is not None and decl_ref not in decl_ids:
             return "foreign-or-unknown-handle"
+        first, last = cast("list[int]", obl["span"])
+        if primary_module is None or obl["module"] != primary_module:
+            return "invalid-obligation-owner"
+        if data["status"] == "open-goals" and first == last == 0 and decl_ref is None:
+            continue
+        if first >= last or not all(valid_source_offset(offset, source) for offset in (first, last)):
+            return "invalid-obligation-span"
+        if (first, last) not in owners:
+            owners[first, last] = _enclosing_declaration(declarations, primary_module, first, last)
+        if decl_ref != owners[first, last]:
+            return "invalid-obligation-owner"
     return None
 
 
@@ -1820,10 +1850,78 @@ def verify_and_query_snapshot(
             request=request,
         )
 
+    assumption_sites: tuple[int, ...] = ()
+    if gallina is not None:
+        try:
+            assumption_sites = _verify_assumptions(data, source, gallina)
+        except ValueError as error:
+            return _refusal_response(
+                binding=binding, reason="invalid-gallina-assumptions", message=str(error), request=request,
+            )
     if request is None:
         return data
 
-    return _execute_offline_query(data, source, request, gallina=gallina)
+    return _execute_offline_query(data, source, request, gallina=gallina, assumption_sites=assumption_sites)
+
+
+def _verify_assumptions(data: Mapping[str, object], source: bytes, gallina: bytes) -> tuple[int, ...]:
+    """Reconstruct the exact ordered ledger and its authored sites without re-elaboration."""
+    analysis = cast("Mapping[str, object]", data["analysis"])
+    entries = solver_ledger.ledger(gallina.decode("utf-8"))
+    if analysis["assumptions"] != [entry.as_json() for entry in entries]:
+        raise ValueError("snapshot assumptions disagree with the supplied Gallina ledger")
+    sites = _ledger_offsets(source, entries)
+    ordered_sites = sorted(sites)
+    by_export = {entry.export: site for entry, site in zip(entries, sites, strict=True)}
+    elaboration = cast("Mapping[str, object]", data["elaboration"])
+    resolved = cast("Mapping[str, object]", data["resolved"])
+    declarations = cast("list[dict[str, object]]", resolved["declarations"])
+    by_id = {cast("str", decl["id"]): decl for decl in declarations}
+    covered: set[str] = set()
+    postconditions: set[tuple[str, str]] = set()
+    theorems: set[str] = set()
+    for origin in cast("list[dict[str, object]]", elaboration["origins"]):
+        snippet = cast("str", origin["gallina"])
+        if "holdfast-solver-trust:" not in snippet:
+            continue
+        start, end = cast("list[int]", origin["declaration_span"])
+        for entry in solver_ledger.ledger(snippet):
+            site = by_export.get(entry.export, -1)
+            owner = cast("str | None", origin["declaration"])
+            if not start <= site < end or owner is None:
+                raise ValueError("assumption site is outside its generated declaration")
+            covered.add(entry.export)
+            kind = by_id[owner]["kind"]
+            if kind in {"function", "definition", "theorem", "lemma"} and by_id[owner]["span"] != [start, end]:
+                raise ValueError("solver assumption has a mismatched declaration span")
+            if kind in {"function", "definition"} and source.startswith(b"ensures", site):
+                postconditions.add((owner, entry.export))
+            elif kind in {"theorem", "lemma"}:
+                theorems.add(owner)
+    if covered != by_export.keys():
+        raise ValueError("missing generated origin for solver assumption")
+    for obl in cast("list[dict[str, object]]", analysis["obligations"]):
+        first, last = cast("list[int]", obl["span"])
+        expected = _trust_status(ordered_sites, first, last)
+        if obl["status"] != expected:
+            raise ValueError("obligation status disagrees with the supplied Gallina ledger")
+        if expected == "solver-trusted":
+            owner = cast("str", obl["declaration"])
+            if obl["kind"] == "ensures":
+                emitted = cast("str", obl["emitted"])
+                if (
+                    by_export.get(emitted) != first or (owner, emitted) not in postconditions
+                    or bisect_left(ordered_sites, last) - bisect_left(ordered_sites, first) != 1
+                ):
+                    raise ValueError("postcondition export disagrees with the supplied Gallina ledger")
+                postconditions.remove((owner, emitted))
+            elif owner in theorems and obl["kind"] == by_id[owner]["kind"] and obl["span"] == by_id[owner]["span"]:
+                theorems.remove(owner)
+            elif obl["kind"] != "restores":
+                raise ValueError("assumption has no corresponding trusted obligation")
+    if postconditions or theorems:
+        raise ValueError("missing solver-trusted obligation")
+    return sites
 
 
 def _verify_gallina_origins(elaboration: Mapping[str, object], gallina: bytes) -> bool:
@@ -1864,6 +1962,7 @@ def _execute_offline_query(
     request: Mapping[str, object],
     *,
     gallina: bytes | None,
+    assumption_sites: tuple[int, ...],
 ) -> dict[str, object]:
     binding = cast("dict[str, object]", data["binding"])
     snapshot_id = cast("str", binding["snapshot_sha256"])
@@ -1896,6 +1995,8 @@ def _execute_offline_query(
     allowed_optional = {"limit", "view"}
     if operation == "symbols":
         allowed_optional |= {"kind", "module"}
+    elif operation == "assumptions":
+        allowed_optional |= {"declaration", "obligation"}
     required = {"schema", "snapshot", "operation"}
     if operation in {"symbol-at", "type-at", "token-at", "specialization-at"}:
         required.add("offset")
@@ -2050,7 +2151,7 @@ def _execute_offline_query(
             if direct:
                 items = direct
             elif primary_module is not None:
-                enclosing = _enclosing_declaration(declarations, primary_module, offset_arg, offset_arg)
+                enclosing = _enclosing_declaration(declarations, primary_module, offset_arg, offset_arg + 1)
                 if enclosing is not None:
                     items = [obl for obl in obligations if obl["declaration"] == enclosing]
     elif operation == "inspect-expansion":
@@ -2109,6 +2210,27 @@ def _execute_offline_query(
         items = [eff for eff in effects if eff["declaration"] == decl_id]
     elif operation == "assumptions":
         items = assumptions
+        if "declaration" in request or "obligation" in request:
+            if gallina is None:
+                return refuse("missing-gallina", "scoped assumptions require the exact Gallina bytes", operation)
+            first, last = 0, len(source)
+            if "declaration" in request:
+                decl_id = check_handle(request["declaration"])
+                if decl_id is None:
+                    return refuse("stale-or-unknown-declaration", "unknown or cross-snapshot declaration handle", operation)
+                decl = decl_by_id[decl_id]
+                if decl["module"] != primary_module:
+                    return refuse("foreign-module", "assumptions require the selected module's declaration", operation)
+                first, last = cast("list[int]", decl["span"])
+            if "obligation" in request:
+                obligation = next((obl for obl in obligations if obl["id"] == request["obligation"]), None)
+                if obligation is None:
+                    return refuse("stale-or-unknown-obligation", "unknown or cross-snapshot obligation handle", operation)
+                start, end = cast("list[int]", obligation["span"])
+                first, last = max(first, start), min(last, end)
+            items = [
+                entry for entry, site in zip(assumptions, assumption_sites, strict=True) if first <= site < last
+            ]
 
     truncated = len(items) > limit
     if truncated:
@@ -2136,6 +2258,6 @@ def _execute_offline_query(
         "truncated": truncated,
         "items": items[:limit],
     }
-    if operation == "generated-origin":
+    if operation == "generated-origin" or (operation == "assumptions" and gallina is not None):
         response["gallina_sha256"] = elaboration["gallina_sha256"]
     return response

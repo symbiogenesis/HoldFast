@@ -348,6 +348,27 @@ requires a fresh snapshot and fresh query handles. With just `--snapshot`,
 the reader checks the retained publication against the supplied source and
 optional Gallina bytes. Refused offline queries exit nonzero.
 
+### Mathematical solver assumptions
+
+Query `assumptions` to list the solver axioms in the selected module. With
+`--gallina`, the reader reconstructs the ordered [solver ledger](../../tools/toolchain/solver_ledger.py)
+from the supplied output. It checks the published entries, generated
+declarations, source coordinates and obligation verdicts even when reading
+the bulk export. A grouped theorem is solver-trusted if any of its clauses
+uses a solver axiom. Changed, missing or duplicated entries refuse.
+
+To restrict the list, supply the exact [Gallina output](#mathematical-generated-origins)
+and add a `declaration` handle from `symbols`, an `obligation` handle from
+`explain-obligation`, or both. Each returned axiom's authored site must fall
+in every selected half-open byte span. Foreign snapshot handles and imported
+declarations refuse. The response includes `gallina_sha256` when the reader
+has checked the ledger. An unfiltered query without Gallina returns only the
+snapshot's published list.
+
+This lookup associates assumptions with their authored sites. An empty list
+leaves transitive dependencies and kernel validation to the proof audit.
+[Offline controls](../../tools/tests/test_holdfast_math_inspection.py)
+
 ### Retained lowering snapshots
 
 Run `python tools/run.py holdfast-parser lower-sync SOURCE --output MODULE.c`
