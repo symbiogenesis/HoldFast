@@ -81,7 +81,7 @@ def _native(closure: packages.Closure, modules: dict[str, CheckedElaboration]) -
     for unit in units:
         rows = unit.receipt["operation_receipts"]
         if not isinstance(rows, list):
-            raise AssertionError(f"missing receipts for {unit.module_name}")
+            raise TypeError(f"expected a list of operation receipts for {unit.module_name}")
         operations.extend(rows)
     for declaration, keys in expected.items():
         related = [row for row in operations if row["declaration"] == declaration]

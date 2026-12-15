@@ -152,7 +152,7 @@ def _bounds(unit: sync_lowering.LoweredModule) -> None:
             ensure(len(sites) == 1 and sites.isdisjoint(covered) and entry["rocq_theorem"] == "PacketSpanLayout.represented_backing_byte",
                    f"incorrect span operation receipt: {entry}")
             covered.update(sites)
-        ensure(covered and covered == actual, f"unmapped {symbol} call")
+        ensure(bool(covered) and covered == actual, f"unmapped {symbol} call")
 
 
 def _native() -> None:
