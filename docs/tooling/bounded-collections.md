@@ -1,0 +1,68 @@
+# Bounded byte collections
+
+Use [Collections.Bytes](../../examples/math-packages/collections/v1/Bytes.hf)
+to keep a vector, ring FIFO, map or set in caller-supplied storage.
+The [importing client](../../examples/math-packages/containers/v1/Client.hf)
+logs a byte, schedules a byte and reads and saves settings. To check its
+contracts against the locked provider, run these commands from the repository
+root. Use `python3` on Linux.
+
+```console
+python tools/run.py holdfast-parser lock-package examples/math-packages containers v1 --output containers.lock
+python tools/run.py holdfast-parser check-assurance examples/math-packages containers.lock --preset safe --replay
+```
+
+## Storage and results
+
+Initialize a readable and writable `Span<byte>` and set the live count to
+zero. Pass the same count by `ref` on each update. The span length fixes
+capacity, including zero. The ring also starts with head zero. A nonempty
+backing requires a head strictly below capacity. The map takes a second,
+disjoint span of equal length for values.
+
+| Collection | Logical contents | What an operation returns |
+| --- | --- | --- |
+| Vector | The first `count` bytes, in order | `Append` adds one byte. `VectorAt` copies a live element. `Pop` returns the last element and shortens the prefix. |
+| FIFO | `count` bytes in circular order from `head` | `Enqueue` adds at the tail. `Front` copies the oldest byte. `Dequeue` returns that byte and advances the head, wrapping after the final slot. |
+| Map | Each live key maps to the value at the same index | `Lookup` copies a bound value. `Put` grows the count on insertion and writes the displaced value to `prior` on replacement. `Remove` returns the old value in `prior`. |
+| Set | The distinct keys in the live prefix | `Contains` tests membership. `Insert` succeeds even for an existing member in a full set. `Erase` removes a member. |
+
+The Boolean operations return `false` for absence or exhaustion, leaving
+the caller's state unchanged. `Position` returns the first matching index
+or `count`. Both key collections use byte equality. Start from empty or
+supply distinct live keys. Removal fills the hole with the last live
+entry, so indices may change. Vacated storage stays initialized and can
+retain old bytes. Copy an element before removal if its value is needed
+afterward. A shared element loan still in use blocks that update.
+[Public library contract](../language/first-release.md#public-standard-library) ·
+[Relocation rules](../language/first-release.md#relocation-and-storage-reuse)
+
+## Cost and replay
+
+At capacity `c`, the caller supplies `c` bytes for the vector, ring or set,
+and `2c` bytes for the map, plus the descriptors and scalar state above.
+Vector and FIFO operations make at most one byte access. A map or set
+operation compares at most `count` keys. Beyond the scan, map removal
+reads at most three bytes and writes at most two. Other map operations
+need at most one extra read and two writes. Set updates need at most one
+extra read and one write. Scratch space is constant. The emitted functions
+use at most four scalar locals each and can call the key scan once.
+
+Run the [collection tests](../../tools/tests/test_holdfast_bounded_collections.py)
+in Linux or WSL.
+
+```console
+python3 tools/run.py test --only holdfast_bounded_collections --require-toolchain
+```
+
+The [Rocq proofs](../../tools/rocq/bounded_collections.v) use the generated
+results and post-states. They relate every head and count at capacity four
+to the [ring transfer model](../assurance/workflow-contract.md#bounded-fifo-ring-trial-and-disposition).
+They also check append framing, first-match search, binding replacement,
+reinsertion, exhaustion, removal and agreement between the map and set.
+The [C11 checks](../../tools/tests/fixtures/bounded_collections.c)
+run instrumented operations at capacities zero through 256. They cover
+every starting head and every byte key, including full replacement and
+wraparound. The source proofs and C checks concern initialized byte spans.
+The [executable assurance rules](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+govern deployment claims.

@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: Apache-2.0
+module Collections.Bytes;
+
+/// Copy the indexed live byte into value in constant time. On absence leave value unchanged.
+public bool VectorAt(in Span<byte> items, usize count, usize index, ref byte value)
+    ~> reads(items), writes(value)
+    requires items.CanRead && count <= items.Length
+    ensures result == (index < count)
+    ensures result ==> value == items[index]
+    ensures !result ==> value == old(value)
+{
+    if (index < count)
+    {
+        value = items[index];
+        return true;
+    }
+    return false;
+}
+
+/// Append a byte and increment count in constant time. A full vector stays unchanged.
+public bool Append(ref Span<byte> items, ref usize count, byte value)
+    ~> writes(items, count)
+    requires items.CanRead && items.CanWrite && count <= items.Length
+    ensures result == (old(count) < items.Length)
+    ensures result ==> count == old(count) + 1usize
+    ensures !result ==> count == old(count)
+    ensures (forall (usize i) when !result && i < items.Length => items[i] == old(items)[i])
+{
+    if (count < items.Length)
+    {
+        items[count] = value;
+        count = count + 1usize;
+        return true;
+    }
+    return false;
+}
+
+/// Remove the last live byte into value in constant time. Empty leaves count and value unchanged.
+public bool Pop(in Span<byte> items, ref usize count, ref byte value)
+    ~> reads(items), writes(count, value)
+    requires items.CanRead && count <= items.Length
+    ensures result == (0usize < old(count))
+    ensures result ==> count == old(count) - 1usize && value == items[count]
+    ensures !result ==> count == old(count) && value == old(value)
+{
+    if (0usize < count)
+    {
+        count = count - 1usize;
+        value = items[count];
+        return true;
+    }
+    return false;
+}
+
+/// Add one byte at the circular tail in constant time. Full preserves every slot and count.
+public bool Enqueue(ref Span<byte> items, usize head, ref usize count, byte value)
+    ~> writes(items, count)
+    requires items.CanRead && items.CanWrite && count <= items.Length
+    requires head <= items.Length
+    requires head < items.Length || items.Length == 0usize
+    ensures result == (old(count) < items.Length)
+    ensures result ==> count == old(count) + 1usize
+    ensures !result ==> count == old(count)
+    ensures (forall (usize i) when !result && i < items.Length => items[i] == old(items)[i])
+{
+    if (count < items.Length)
+    {
+        let untilEnd = items.Length - head;
+        if (count < untilEnd)
+        {
+            let end = head.WrappingAdd(count);
+            if (end < items.Length)
+            {
+                items[end] = value;
+            }
+        }
+        else
+        {
+            let start = count - untilEnd;
+            if (start < items.Length)
+            {
+                items[start] = value;
+            }
+        }
+        count = count + 1usize;
+        return true;
+    }
+    return false;
+}
+
+/// Copy the oldest byte into value in constant time. Empty leaves value unchanged.
+public bool Front(in Span<byte> items, usize head, usize count, ref byte value)
+    ~> reads(items), writes(value)
+    requires items.CanRead && count <= items.Length
+    requires head <= items.Length
+    requires head < items.Length || items.Length == 0usize
+    ensures result == (0usize < count && head < items.Length)
+    ensures result ==> value == items[head]
+    ensures !result ==> value == old(value)
+{
+    if (0usize < count && head < items.Length)
+    {
+        value = items[head];
+        return true;
+    }
+    return false;
+}
+
+/// Take the oldest byte and advance the head in constant time. Empty preserves all arguments.
+public bool Dequeue(in Span<byte> items, ref usize head, ref usize count, ref byte value)
+    ~> reads(items), writes(head, count, value)
+    requires items.CanRead && count <= items.Length
+    requires head <= items.Length
+    requires head < items.Length || items.Length == 0usize
+    ensures result == (0usize < old(count) && old(head) < items.Length)
+    ensures result ==> count == old(count) - 1usize && value == items[old(head)]
+    ensures !result ==> count == old(count) && head == old(head) && value == old(value)
+{
+    if (0usize < count && head < items.Length)
+    {
+        value = items[head];
+        count = count - 1usize;
+        if (head + 1usize == items.Length)
+        {
+            head = 0usize;
+        }
+        else
+        {
+            head = head + 1usize;
+        }
+        return true;
+    }
+    return false;
+}
+
+/// Scan at most count live keys. Return the matching index or count on absence without mutation.
+public usize Position(in Span<byte> keys, usize count, byte key)
+    ~> reads(keys)
+    requires keys.CanRead && count <= keys.Length
+{
+    foreach (let i in 0usize .. count)
+    {
+        if (keys[i] == key)
+        {
+            return i;
+        }
+    }
+    return count;
+}
+
+/// Scan at most count keys and copy the associated byte into value. Missing keys leave value unchanged.
+public bool Lookup(in Span<byte> keys, in Span<byte> values, usize count, byte key, ref byte value)
+    ~> reads(keys, values), writes(value)
+    requires keys.CanRead && values.CanRead && count <= keys.Length && keys.Length == values.Length
+    ensures result == (Position(in keys, count, key) < count)
+    ensures result ==> value == values[Position(in keys, count, key)]
+    ensures !result ==> value == old(value)
+{
+    let pos = Position(in keys, count, key);
+    if (pos < count)
+    {
+        value = values[pos];
+        return true;
+    }
+    return false;
+}
+
+/// Scan at most count keys. Replace into prior or append and grow count. Exhaustion changes nothing.
+public bool Put(ref Span<byte> keys, ref Span<byte> values, ref usize count, byte key, byte value, ref byte prior)
+    ~> writes(keys, values, count, prior)
+    requires keys.CanRead && keys.CanWrite && values.CanRead && values.CanWrite
+    requires keys.Disjoint(values) && count <= keys.Length && keys.Length == values.Length
+    ensures result == (Position(in old(keys), old(count), key) < old(count) || old(count) < old(keys).Length)
+    ensures !result ==> count == old(count) && prior == old(prior)
+    ensures (forall (usize i) when !result && i < keys.Length => keys[i] == old(keys)[i])
+    ensures (forall (usize i) when !result && i < values.Length => values[i] == old(values)[i])
+{
+    let pos = Position(in keys, count, key);
+    if (pos < count)
+    {
+        prior = values[pos];
+        values[pos] = value;
+        return true;
+    }
+    if (count < keys.Length)
+    {
+        keys[count] = key;
+        values[count] = value;
+        count = count + 1usize;
+        return true;
+    }
+    return false;
+}
+
+/// Scan at most count keys. Move the last pair over the removed binding, or preserve all inputs on a miss.
+public bool Remove(ref Span<byte> keys, ref Span<byte> values, ref usize count, byte key, ref byte prior)
+    ~> writes(keys, values, count, prior)
+    requires keys.CanRead && keys.CanWrite && values.CanRead && values.CanWrite
+    requires keys.Disjoint(values) && count <= keys.Length && keys.Length == values.Length
+    ensures result == (0usize < old(count) && Position(in old(keys), old(count), key) < old(count))
+    ensures result ==> count == old(count) - 1usize
+    ensures !result ==> count == old(count) && prior == old(prior)
+    ensures (forall (usize i) when !result && i < keys.Length => keys[i] == old(keys)[i])
+    ensures (forall (usize i) when !result && i < values.Length => values[i] == old(values)[i])
+{
+    let pos = Position(in keys, count, key);
+    if (0usize < count && pos < count)
+    {
+        prior = values[pos];
+        count = count - 1usize;
+        let lastKey = keys[count];
+        let lastValue = values[count];
+        keys[pos] = lastKey;
+        values[pos] = lastValue;
+        return true;
+    }
+    return false;
+}
+
+/// Test membership with at most count byte comparisons and no writes.
+public bool Contains(in Span<byte> keys, usize count, byte key)
+    ~> reads(keys)
+    requires keys.CanRead && count <= keys.Length
+    ensures result == (Position(in keys, count, key) < count)
+{
+    return Position(in keys, count, key) < count;
+}
+
+/// Scan at most count keys and append only a new member. Full refuses new members without mutation.
+public bool Insert(ref Span<byte> keys, ref usize count, byte key)
+    ~> writes(keys, count)
+    requires keys.CanRead && keys.CanWrite && count <= keys.Length
+    ensures result == (Position(in old(keys), old(count), key) < old(count) || old(count) < old(keys).Length)
+    ensures !result ==> count == old(count)
+    ensures (forall (usize i) when !result && i < keys.Length => keys[i] == old(keys)[i])
+{
+    let pos = Position(in keys, count, key);
+    if (pos < count)
+    {
+        return true;
+    }
+    if (count < keys.Length)
+    {
+        keys[count] = key;
+        count = count + 1usize;
+        return true;
+    }
+    return false;
+}
+
+/// Scan at most count keys and fill the gap with the last member. Absence leaves the set unchanged.
+public bool Erase(ref Span<byte> keys, ref usize count, byte key)
+    ~> writes(keys, count)
+    requires keys.CanRead && keys.CanWrite && count <= keys.Length
+    ensures result == (0usize < old(count) && Position(in old(keys), old(count), key) < old(count))
+    ensures result ==> count == old(count) - 1usize
+    ensures !result ==> count == old(count)
+    ensures (forall (usize i) when !result && i < keys.Length => keys[i] == old(keys)[i])
+{
+    let pos = Position(in keys, count, key);
+    if (0usize < count && pos < count)
+    {
+        count = count - 1usize;
+        let lastKey = keys[count];
+        keys[pos] = lastKey;
+        return true;
+    }
+    return false;
+}
