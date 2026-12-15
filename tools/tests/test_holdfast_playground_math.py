@@ -671,7 +671,8 @@ const tupleSource = [
   "public (Nat, Unit, (Nat, Nat,),) Parts() => (10, (), (20, 12,),);",
   "public (Nat) Sum((Nat, Unit, (Nat, Nat,),) parts) {",
   "    let (x, (), rest,) = parts;",
-  "    return match (rest) { ((y, (z),)) => (x + y + z) };",
+  "    let (Nat, Nat,) pair = rest;",
+  "    return match (pair) { ((y, (z),)) => (x + y + z) };",
   "}",
 ].join("\n");
 for (const source of [tupleSource, tupleSource.replaceAll(",)", ")")]) {
@@ -685,6 +686,7 @@ for (const declaration of [
   "() F() => ();",
   "Nat F() => (1,);",
   "Nat F() => match (1) { (x,) => x };",
+  "Nat F() { let (Nat,) x = 1; return x; }",
   "Nat F() { let (x,,) = 1; return x; }",
   "(Nat, Nat,,) F() => (1, 2);",
   "(Nat, Nat) F() => (1, 2,,);",

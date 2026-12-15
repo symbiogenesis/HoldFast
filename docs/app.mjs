@@ -4126,7 +4126,7 @@ class MathParser {
       const savedIdx = this.index;
       const constructorPattern = this.current.kind === "word" && /^[A-Z]/.test(this.current.text) &&
         (this.peek().text === "(" || this.peek().text === "=");
-      if (kw.text === "let" && (this.current.text === "(" || constructorPattern)) {
+      if (kw.text === "let" && (constructorPattern || this.parenthesizedBefore("="))) {
         const pattern = this.parsePattern();
         if (this.match("symbol", "=")) {
           const value = this.parseExpression();
@@ -4153,10 +4153,8 @@ class MathParser {
         this.expect("symbol", ";");
         return { kind: "local", role: kw.text, annotation: null, name: "_", value, site: kw.site };
       }
-      if (
-        this.current.kind === "word" &&
-        (this.peek().kind === "word" || this.peek().text === "<")
-      ) {
+      if (this.current.text === "(" ||
+          (this.current.kind === "word" && (this.peek().kind === "word" || this.peek().text === "<"))) {
         annotation = this.parseType();
       }
       const nameTok = this.expect("word", null, "local variable name");
@@ -4231,17 +4229,19 @@ class MathParser {
   }
 
   isLambdaStart() {
-    if (this.current.kind === "word" && this.peek().text === "=>") {
-      return true;
-    }
+    return (this.current.kind === "word" && this.peek().text === "=>") || this.parenthesizedBefore("=>");
+  }
+
+  parenthesizedBefore(symbol) {
     if (this.current.text !== "(") return false;
     let depth = 0;
     for (let i = this.index; i < this.tokens.length; i += 1) {
+      if (this.tokens[i].kind !== "symbol") continue;
       if (this.tokens[i].text === "(") depth += 1;
       else if (this.tokens[i].text === ")") {
         depth -= 1;
         if (depth === 0) {
-          return this.tokens[i + 1] && this.tokens[i + 1].text === "=>";
+          return this.tokens[i + 1]?.text === symbol;
         }
       }
     }
