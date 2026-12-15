@@ -56,7 +56,8 @@ def _source_proofs() -> None:
 
 
 def _reference() -> Iterator[tuple[int, ...]]:
-    for path in range(len(_WORDS) ** 4):
+    for sequence in range(len(_WORDS) ** 4):
+        path = sequence
         counts: dict[bytes, int] = {}
         for _ in range(4):
             path, index = divmod(path, len(_WORDS))
