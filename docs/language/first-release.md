@@ -1023,8 +1023,17 @@ the pointer advance fits the 64-bit target and the unsigned load returns
 the selected byte. For the observed Clight call, the proof assumes the
 three argument temporaries, same-compartment symbol resolution and
 external operation laws for the seven builtins. It reaches the caller's
-result temporary with unchanged memory. The builtin implementation, loop
-execution and correspondence to the deployed image remain open.
+result temporary with unchanged memory.
+
+The [caller replay](../../tools/README.md#packet-clight-caller) derives
+the cursor load from the six descriptor stores, resolves the reader from
+its program definition and executes the argument moves. Given the two
+preserved pointers, counter and comparison operands at the payload test,
+it follows both branches. A selected byte reaches the unsigned cast before
+the XOR. A skipped index leaves the temporaries unchanged. The proof
+assumes the external semantics of the seven reader operations and four
+caller moves. The builtin implementation, full loop execution and
+correspondence to the deployed image remain open.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with

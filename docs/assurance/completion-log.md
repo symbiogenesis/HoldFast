@@ -1861,6 +1861,14 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+At HoldFast `a7980fc`, FreeHold reproduced the
+[packet replay](https://github.com/symbiogenesis/FreeHold/blob/cbce08fb42a1f960592bba0ed5d3fef62a012e4f/docs/implementation/retained-evidence/holdfast-q25ba-a7980fc-20261214/manifest.json)
+and the [copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/cbce08fb42a1f960592bba0ed5d3fef62a012e4f/docs/implementation/retained-evidence/holdfast-q25bb-pin-a7980fc-20261214/manifest.json).
+All 14 packet images, 34 calls, three protected images and normalized Sail
+traces matched `0e19e94`. The consumer checked the reader's 14 observations,
+five theorems and assumption inventories. Its handoff bound 885 paths and
+39 producer entries. All 25 substituted manifests failed verification.
+
 FreeHold replayed the [packet](https://github.com/symbiogenesis/FreeHold/blob/8e10764407882d431ba7eb789011a94487786b19/docs/implementation/retained-evidence/holdfast-q25ba-0e19e94-20261214/manifest.json)
 and [copy service](https://github.com/symbiogenesis/FreeHold/blob/8e10764407882d431ba7eb789011a94487786b19/docs/implementation/retained-evidence/holdfast-q25bb-pin-0e19e94-20261214/manifest.json)
 at HoldFast `0e19e94`. The packet replay matched all 14 development images
@@ -3054,6 +3062,12 @@ and exact-image admission remain pending.
 
 #### Q25bb · Run the independent package and developer-value trial
 
+FreeHold's [`a7980fc` replay](https://github.com/symbiogenesis/FreeHold/blob/cbce08fb42a1f960592bba0ed5d3fef62a012e4f/docs/implementation/retained-evidence/holdfast-q25bb-pin-a7980fc-20261214/manifest.json)
+reproduced nine frozen preparation outputs. The 16 development ELFs,
+normalized Sail traces and five native-to-target exits matched `0e19e94`.
+Both placements matched on 5,436 executable bytes and eight public offsets.
+The compiler replay rejected all seven adapter footprint controls.
+
 At `d52b107`, FreeHold reproduced the frozen copy-service sources, all 16
 development images and the five native-to-target exits. The 16 retained files
 match the sizes and digests in the consumer manifest. Both fixed placements
@@ -3857,6 +3871,21 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+On 2026-12-14 the [caller replay](../../tools/README.md#packet-clight-caller)
+matched twelve checksum records from the private Q39 rebuild. The
+[observer controls](../../tools/tests/test_holdfast_packet_clight_caller.py)
+refused nine substitutions. Rocq and `rocqchk` checked six
+[linkage and descriptor theorems](../../tools/toolchain/PacketClightLink.v)
+and six [caller theorems](../../tools/toolchain/PacketClightCaller.v).
+Storing the length as the cursor and passing the length as the loop index
+each broke the proof. The two generated equalities used no assumptions.
+Resolution and entry used the pointer-width parameter. The descriptor and
+operation type proofs used the five expression assumptions. The conditional
+execution and reader dispatch proofs used seven, with fifteen across the
+recursive audit. For a counter below four and the supplied loop inputs,
+the payload test skipped the read or delivered the byte to temporary 80.
+The execution assumes the stated external operations and stops before the XOR.
 
 On 2026-12-14 the [checksum call replay](../../tools/README.md#packet-clight-call)
 matched 14 records from the private Q39 observer. The
@@ -8040,6 +8069,13 @@ replace the current result. The repaired source replays in Rocq.
 
 ## Q25dd · Define and admit the native compiler interpretations
 
+At `a7980fc`, FreeHold checked the [schema 2 exports](https://github.com/symbiogenesis/FreeHold/blob/cbce08fb42a1f960592bba0ed5d3fef62a012e4f/docs/implementation/retained-evidence/holdfast-native-ir-a7980fc-20261214/manifest.json)
+and [bounded execution](https://github.com/symbiogenesis/FreeHold/blob/cbce08fb42a1f960592bba0ed5d3fef62a012e4f/docs/implementation/retained-evidence/holdfast-native-execution-a7980fc-20261214/manifest.json).
+The reader followed `Submit` and `Take` through both returns and matched
+the ring state, scalar outputs and ordered byte accesses to the frozen
+caller. Cases covered wrap, generation changes, mutation of the staged
+source and refusals. This evidence covers a finite set of observations.
+
 On 2026-12-14 the [Stage 0 export controls](../../tools/tests/test_holdfast_native_stage0_ir.py)
 matched both schema 1 digests reviewed at `0e19e94`.
 [Schema 2](../../tools/README.md#stage-0-client-exports) retained 239 packet
@@ -8047,8 +8083,8 @@ nodes. The copy-service export carried 14 constants, 16 executable match
 arms, 1,065 runtime nodes and 48 static calls. The controls checked
 the slot transitions, live-reader condition and both integer conversions.
 A computed constant, guarded arm and unsupported payload each failed export.
-These checks cover the exported structure. Independent interpretation and
-target correspondence remain open.
+These checks cover the exported structure. A proof relating the emitted
+terms to the target machine remains open.
 
 FreeHold selects the direct HoldFast route for resident distribution, with
 M1.10 qualification after M8a. The Stage 0 review at `6e00873` reproduces both

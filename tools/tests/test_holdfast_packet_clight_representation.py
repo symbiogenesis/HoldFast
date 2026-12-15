@@ -2,11 +2,14 @@
 """Consumer controls for the [internal Clight replay](../toolchain/packet_clight_representation.py)."""
 
 import tempfile
+from copy import deepcopy
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_packet_clight_dump import _typed_input
+from tests.test_holdfast_packet_clight_reader import _input
 from toolchain import (
     packet_clight_binding,
     packet_clight_dump,
@@ -103,7 +106,8 @@ def _closure() -> None:
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         (root / "tools/toolchain").mkdir(parents=True)
-        for name in ("PacketObserver.ml", "PacketClightMemory.v", "PacketReader.ml", "PacketClightRead.v"):
+        for name in ("PacketObserver.ml", "PacketClightMemory.v", "PacketReader.ml", "PacketClightRead.v",
+                     "PacketCaller.ml", "PacketClightLink.v", "PacketClightCaller.v"):
             path = f"tools/toolchain/{name}"
             (root / path).write_bytes(b"unit")
             for closure in ({}, {path: sha256_bytes(b"other")}):
@@ -146,8 +150,33 @@ def _read_binding() -> None:
                "conditional execution must retain its call premises")
 
 
+def _operation_binding() -> None:
+    _, manifest = _input()
+    operations, binding = packet_clight_binding.observed_operations(manifest)
+    ensure([row["primitive"] for row in operations] == [
+        "MoveCap", "MoveCap", "Advance", "Load64", "Move64", "Advance", "Load8",
+        "MoveCap", "MoveCap", "Move64", "Move32",
+    ], "wrong interpretation of the reader or caller operations")
+    ensure(binding.count("typed_builtin") == 11
+           and 'typed_builtin "__vos_typed_50_4" Load64' in binding
+           and 'typed_builtin "__vos_typed_50_7" Load8' in binding
+           and 'typed_builtin "__vos_typed_81_7" Move64' in binding, "lost the typed operation binding")
+    for index, fields in (
+        (0, {"token": "__vos_typed_50_2"}), (2, {"function_id": 81}), (3, {"operation_id": 4.0}),
+        (3, {"operation": {"name": "load", "payload_kind": "I64", "width": 1, "extension": "none"}}),
+        (6, {"operation": {"name": "load", "payload_kind": "I32", "width": 1, "extension": "signed"}}),
+        (6, {"ordered_effects": ["pure"]}), (11, {"parameter_kinds": ["I64"]}),
+        (12, {"operation": None}), (13, {"result_kind": []}), (14, {"result_kind": ["Cap"]}),
+    ):
+        changed = deepcopy(manifest)
+        cast("list[dict[str, object]]", changed["operations"])[index].update(fields)
+        with raises(ValueError, msg=f"unexpected operation {fields}"):
+            packet_clight_binding.observed_operations(changed)
+
+
 def cases() -> list[Case]:
     return [
+        Case("Clight caller dispatch checks operation kinds, widths, extensions and effects", _operation_binding),
         Case("Clight reader binding checks the observed call and separates external assumptions", _read_binding),
         Case("Clight internal types, identifiers and tag agree with the expression proofs", _annotations),
         Case("Clight observer checks compiler and artifact identity on both sides of execution", _rebuild),
