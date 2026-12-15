@@ -112,22 +112,25 @@ let contextual_witness first value =
        | Some expr -> { value with syntax = Object [("kind", String "witness"); ("span", span); ("value", expr)] }
        | None -> refuse_syntax first "'by witness(...)' requires one unlabeled witness value")
 
+let check_chain first tail =
+  let rec check ascending descending = function
+    | [] ->
+        if ascending && descending then
+          refuse_syntax first
+            "chained comparisons must be monotonic (use '<'/'<=' with '==' or '>'/'>=' with '==')"
+    | (op, _) :: rest ->
+        match name_text op with
+        | "!=" -> refuse_syntax first "chained comparisons cannot include '!='; parenthesize or combine with '&&'"
+        | "<" | "<=" -> check true descending rest
+        | ">" | ">=" -> check ascending true rest
+        | _ -> check ascending descending rest in
+  check false false tail
+
 let build_comparison first last left tail =
   match tail with
   | [(op, right)] -> binary first last op left right
   | _ ->
-      let rec check ascending descending = function
-        | [] ->
-            if ascending && descending then
-              refuse_syntax first
-                "chained comparisons must be monotonic (use '<'/'<=' with '==' or '>'/'>=' with '==')"
-        | (op, _) :: rest ->
-            match name_text op with
-            | "!=" -> refuse_syntax first "chained comparisons cannot include '!='; parenthesize or combine with '&&'"
-            | "<" | "<=" -> check true descending rest
-            | ">" | ">=" -> check ascending true rest
-            | _ -> check ascending descending rest in
-      check false false tail;
+      check_chain first tail;
       let operands = left :: List.map snd tail in
       let operators = List.map fst tail in
       make "comparison_chain" first last
@@ -819,6 +822,10 @@ s_nonempty_simple_statement:
 | ASSERT value=s_expression justification=s_assert_tail
     { let by_node, parts = justification in
       make "assert" $startpos $endpos [("value", value.syntax); ("by", by_node)] (value :: parts) }
+| s_calc_open initial=s_pipe(s_parameter_open) SEMICOLON links=nonempty_list(s_calc_step) RBRACE
+    { check_chain $startpos links;
+      let steps = List.map snd links in
+      make "calc" $startpos $endpos [("start", initial.syntax); ("steps", array steps)] (initial :: steps) }
 | SCOPE values=s_resource_list body=s_block
     { make "scope" $startpos $endpos [("resources", array values); ("body", body.syntax)] (body :: values) }
 | USING binding=s_using_binding SEMICOLON
@@ -862,6 +869,14 @@ s_iteration_mode:
 s_iteration_binding:
   binding_name=s_identifier grade=option(s_grade) { binding_name, None, grade }
 | annotation=s_type binding_name=s_identifier grade=option(s_grade) { binding_name, Some annotation, grade }
+s_calc_open:
+  keyword=IDENT LBRACE
+    { if keyword <> "calc" then refuse_syntax $startpos "expected 'calc' before a calculation block" }
+s_calc_step:
+  step=s_comparison_tail justification=s_assert_tail
+    { let op, value = step and by_node, parts = justification in
+      op, make "calc_step" $startpos $endpos
+        [("operator", op); ("value", value.syntax); ("by", by_node)] (value :: parts) }
 s_assert_tail:
   SEMICOLON { Null, [] }
 | BY justification=s_by_expression SEMICOLON

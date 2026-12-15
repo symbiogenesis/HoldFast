@@ -1365,6 +1365,15 @@ public lemma Reflexive(Nat n)
     }
 public theorem Witness() ensures exists (Nat n) => n == 0;
 """, ("universe", "definition", "inductive", "coinductive", "lemma", "theorem", "quantifier", "assert", "hole")),
+    Fixture("proof-calculations", """// café
+module Calculations;
+definition Nat calc(Nat x) => x;
+lemma Bound(Nat n) ensures n < 9 proof {
+    calc /* link */ { calc(n); == n; < n + 1 by Step(n); <= 9 by { assert n + 1 <= 9; } }
+    calc { 9; >= n + 1; > n; }
+    calc { (n < 9); == true; }
+}
+""", ("calc", "calc_step", "group", "binary", "call", "assert")),
     Fixture("guarded-quantifiers", """module GuardedQuantifiers;
 public Unit Inspect(Slice<Nat> items, bool enabled)
     ensures (forall (usize i) when i < items.Length => Valid(items[i]))
@@ -1862,7 +1871,16 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("constructor-result-after-law", b"module M; union Result { Ok ensures Ready() : Result; }", "syntax"),
     ("definition-missing-law", b"module M; definition Nat F() requires => 0;", "syntax"),
     ("predicate-removed", b"module M; predicate P(Nat n) = true;", "syntax"),
-    ("calc-removed", b"module M; lemma L() ensures true proof { calc { assert true == true; } }", "syntax"),
+    ("calc-legacy-assert", b"module M; lemma L() ensures true proof { calc { assert true == true; } }", "syntax"),
+    ("calc-wrong-keyword", b"module M; lemma L() ensures true proof { chain { n; == n; } }", "syntax"),
+    ("calc-missing-step", b"module M; lemma L() ensures true proof { calc { n; } }", "syntax"),
+    ("calc-missing-separator", b"module M; lemma L() ensures true proof { calc { n == n; } }", "syntax"),
+    ("calc-unequal", b"module M; lemma L() ensures true proof { calc { a; != b; } }", "syntax"),
+    ("calc-turn", b"module M; lemma L() ensures true proof { calc { a; < b; == c; >= d; } }", "syntax"),
+    ("calc-ungrouped-comparison", b"module M; lemma L() ensures true proof { calc { a; == b == c; } }", "syntax"),
+    ("calc-extra-terminator", b"module M; lemma L() ensures true proof { calc { a; == b; }; }", "syntax"),
+    ("calc-placeholder", b"module M; lemma L() ensures true proof { calc { a; _ == b; } }", "syntax"),
+    ("calc-assignment", b"module M; lemma L() ensures true proof { calc { a; = b; } }", "syntax"),
     ("literal-generic-missing-neighbor", b"module M; alias A = Indexed<true,,>;", "syntax"),
     ("typed-callable-generic-depth", b"module M; Unit F() { let f = Fn<T : "
      + b"Box<" * 257 + b"T" + b">" * 257 + b">() -> T => value; }", "limit"),
@@ -4304,6 +4322,34 @@ def _indexed_constructor_roles(source: bytes, result: dict[str, Json]) -> None:
         raise ValueError("surface nested assert in by-block changed its role")
 
 
+def _calculation_roles(source: bytes, result: dict[str, Json]) -> None:
+    body = _object(_named(result.get("ast"), "lemma", "Bound").get("body"), "proof block")
+    first, descending, grouped = _sequence(body.get("statements"), "calculations")
+    calculation = _object(first, "calculation")
+    _literal_span(source, calculation,
+                  b"calc /* link */ { calc(n); == n; < n + 1 by Step(n); <= 9 by { assert n + 1 <= 9; } }",
+                  kind="calc")
+    _literal_span(source, _object(calculation.get("start"), "start"), b"calc(n)", kind="call")
+    links = _sequence(calculation.get("steps"), "steps")
+    for raw, (syntax, operator, rhs, reason) in zip(links, (
+            (b"== n;", b"==", b"n", None),
+            (b"< n + 1 by Step(n);", b"<", b"n + 1", b"Step(n)"),
+            (b"<= 9 by { assert n + 1 <= 9; }", b"<=", b"9", b"{ assert n + 1 <= 9; }")), strict=True):
+        step = _object(raw, "step")
+        _literal_span(source, step, syntax, kind="calc_step")
+        end = _literal_span(source, _object(step.get("operator"), "operator"), operator,
+                            after=source.index(syntax), text=operator.decode())
+        _exact_span(source, _object(step.get("value"), "operand"), rhs, after=end)
+        if reason is None:
+            if step["by"] is not None:
+                raise ValueError("bare calculation step fabricated a justification")
+        else:
+            _exact_span(source, _object(step.get("by"), "justification"), reason)
+    _literal_span(source, _object(descending, "descending chain"), b"calc { 9; >= n + 1; > n; }", kind="calc")
+    initial = _object(grouped, "grouped comparison").get("start")
+    _literal_span(source, _object(initial, "group"), b"(n < 9)", kind="group")
+
+
 def _numeric_pattern_roles(source: bytes, result: dict[str, Json]) -> None:
     patterns = [node for node in nodes(result.get("ast")) if node.get("kind") == "nat_pattern"]
     for pattern, (digits, suffix) in zip(patterns, (("0", "u8"), ("0b01", "")), strict=True):
@@ -5326,6 +5372,7 @@ _SOURCE_FIXTURE_CHECKS: dict[str, str] = {
     "generic-library-implementations": "_generic_impl_roles",
     "locally-quantified-callable-contracts": "_scoped_callable_roles",
     "mathematical-definitions-and-proofs": "_indexed_constructor_roles",
+    "proof-calculations": "_calculation_roles",
     "represented-numeric-patterns": "_numeric_pattern_roles",
     "dependent-callable-telescopes": "_callable_telescope_roles",
     "product-types-values-and-patterns": "_product_roles",
