@@ -132,6 +132,13 @@ def _replay() -> None:
         ("if (result.success) return result;", "if (result.success) (void)TryPublish(slot);"),
         ("if (left == 1) return result;", "if (left == 1) return (Result){0, 0};"),
         ("Result result = TryPublish(slot);", "Result result = TryPublish(slot); slot->frame = 0;"),
+        # Preserve call order, final values and frame while changing an operand at the call.
+        ("job = Advance(job);", "job = Advance(job + 1) - 1;"),
+        ("Result result = TryPublish(slot);",
+         "if (slot->failures) { ++slot->failures; } Result result = TryPublish(slot); "
+         "if (!result.success) { --slot->failures; --result.error; }"),
+        ("Result result = TryPublish(slot);",
+         "slot->frame ^= 1; Result result = TryPublish(slot); slot->frame ^= 1;"),
     ):
         with raises(ValueError) as refusal:
             ownership_trial.replay_c(code.replace(before, after), baseline)

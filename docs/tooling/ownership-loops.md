@@ -63,9 +63,12 @@ theorems with `Print Assumptions` and `rocqchk`.
 The native comparison exercises the checker and C emitter on concrete inputs.
 The [independent baseline](../../tools/tests/fixtures/ownership-baseline.c)
 calls the same instrumented operations in bounded loops. Both implementations
-must reproduce fixed traces, results, writes and frame values. Each client
-transfers its final resource directly to the caller. Neither client schedules
-a destructor. Publication retains the tag and error while erasing the permit.
+must reproduce the job passed to every test and advance, the slot payload
+and frame before and after every publication attempt, and the final result.
+The controls include changes that restore the expected values before exit.
+Each client transfers its final resource directly to the caller. Neither
+client schedules a destructor. Publication retains the tag and error while
+erasing the permit.
 Each back edge reuses the same stack frame.
 
 At `-O0` and `-O2` with inlining disabled, the report pairs code size in bytes
