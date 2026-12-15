@@ -6,7 +6,14 @@ from dataclasses import replace
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import elaborate, gallina_module_name, parser, rocq_cache, solver_ledger, sync_lowering
+from toolchain import (
+    elaborate,
+    gallina_module_name,
+    parser,
+    rocq_cache,
+    solver_ledger,
+    sync_lowering,
+)
 from toolchain.ast import HoldFastError
 
 INDEPENDENT_CASES = True
