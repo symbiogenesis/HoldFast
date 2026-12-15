@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Text;
+
+/// An invalid encoding takes precedence over bounds and split-scalar errors.
+public union SliceError
+{
+    InvalidEncoding;
+    InvalidRange;
+    SplitScalar;
+}
+
+/// Validate the input, then take count bytes at start. Both ends must be scalar boundaries.
+/// The model scans the input and at most one additional prefix through the requested end.
+public definition Result<Seq<Nat>, SliceError> Slice(Seq<Nat> bytes, Nat start, Nat count) => if (!ValidUtf8(bytes)) Err(InvalidEncoding)
+else if (start > bytes.Count || start + count > bytes.Count) Err(InvalidRange)
+else if (!ValidUtf8(bytes.Take(start))) Err(SplitScalar)
+else let part = bytes.Slice(start, count) in if (ValidUtf8(part)) Ok(part)
+else Err(SplitScalar);
+
+/// Append an equals sign and one to three decimal digits. On exhaustion Fits is false
+/// and the original prefix and length survive.
+public TextBuilder<capacity> Append<ghost Nat capacity>(TextBuilder<capacity> builder, byte value)
+    ensures result.Fits == builder.Write($"={value:d}").Fits
+    ensures result.WrittenBytes == builder.Write($"={value:d}").WrittenBytes
+=> builder.Write($"={value:d}");

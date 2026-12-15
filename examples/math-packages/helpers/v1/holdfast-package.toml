@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "helpers"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Math.Values" = "Values.hf"
+"Math.Wire" = "Wire.hf"
+"Math.Text" = "Text.hf"
+
+[dependencies]
