@@ -46,19 +46,19 @@ def _committed(root: Path, closure: dict[str, str], name: str) -> bytes:
 
 
 def _unit(work: Path, name: str, source: bytes, expected: dict[str, tuple[str, ...]],
-          control: tuple[str, str, str]) -> Record:
-    """Compile one unit with a localized negative control and audit each exact assumption set."""
+          control: tuple[str, str, str], *additional: tuple[str, str, str]) -> Record:
+    """Compile one unit, run each mutation independently and audit each exact assumption set."""
     text = source.decode("utf-8")
     if solver_ledger.ledger(text):
         raise ValueError(f"{name} declares solver assumptions")
     rocq = [*proofenv.rocq_command(), "-q", *packet_clight._ROOTS]
     (work / name).write_bytes(source)
     packet_clight._run(work, [*rocq, name])
-    original, replacement, refusal = control
-    if text.count(original) != 1:
-        raise ValueError(f"{name} control needs a unique site")
-    (work / "ChangedUnit.v").write_bytes(text.replace(original, replacement).encode())
-    packet_clight._run(work, [*rocq, "ChangedUnit.v"], refusal=refusal)
+    for original, replacement, refusal in (control, *additional):
+        if text.count(original) != 1:
+            raise ValueError(f"{name} control needs a unique site")
+        (work / "ChangedUnit.v").write_bytes(text.replace(original, replacement).encode())
+        packet_clight._run(work, [*rocq, "ChangedUnit.v"], refusal=refusal)
     module = Path(name).stem
     assumptions = {}
     statements = {}
@@ -165,12 +165,14 @@ def _decision(work: Path, source: bytes, observation: Record, manifest: Record) 
     audit = _unit(work, "PacketClightDecision.v", source + binding, {
         "observed_decision": (), "observed_validator_moves": (), "checksum_symbol": _POINTER,
         "decision_operation_types": packet_clight._USED, "guard_arguments": _CALL_ASSUMPTIONS,
-        "checksum_decision": _CALL_ASSUMPTIONS,
-    }, ("Ebinop One (Etempvar 459%positive (Tint", "Ebinop Oeq (Etempvar 459%positive (Tint", "Ebinop Oeq"))
+        "checksum_decision": _CALL_ASSUMPTIONS, "checksum_rejection": _CALL_ASSUMPTIONS,
+    }, ("Ebinop One (Etempvar 459%positive (Tint", "Ebinop Oeq (Etempvar 459%positive (Tint", "Ebinop Oeq"),
+        ("if i <? 8 then 0 else before i", "if i <? 7 then 0 else before i", "if i <? 7 then 0 else before i"))
     return {
         **audit, "proof_source_sha256": sha256_bytes(source), "binding_sha256": sha256_bytes(binding),
         "nodes_sha256": observation["nodes_sha256"], "additional_moves": moves,
         "reversed_comparison_refused": True, "source_decision_proved": True,
+        "shortened_scrub_refused": True, "rejection_entry_memory_proved": True,
         "guard_execution_proved": False, "exit_blocks_proved": False, "external_call_laws_proved": False,
     }
 
@@ -303,6 +305,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
             "Framing, header and length checks pass. The complete packet prefix covers the declared extent.",
             "The guards reach this fragment with the scrubbed memory, both pointers, raw and widened length "
             "and expected checksum byte in their source registers.",
+            "On checksum mismatch, the erased source spans represent the same packet and original destination bytes.",
             "Q39 external functions implement the twenty-seven recorded operations silently without changing memory.",
         ])
     elif whole is not None:

@@ -361,4 +361,68 @@ Proof.
   eapply star_left; [apply step_skip_seq | |reflexivity].
   apply star_one. apply (decision_step _ _ _ _ _ _ _ actual expected sa sb); unfold compared; reg.
 Qed.
+
+(* At entry to the rejection block the [erased validator](PacketClightMemory.v#packet_memory)
+   has no further arena writes to model. Identify its final bank with the
+   exact memory used by the checksum call. The result stores and return
+   in the Clight rejection block still require their own execution proof. *)
+Theorem checksum_rejection dst pkt :
+  Archi.ptr64 = true -> reader_definition p cp -> checksum_definition p cp ->
+  implements_decision ge cp ->
+  (arena + capacity <= 2 ^ 36)%N -> @R.initialized (bank b cp) h arena capacity inp before ->
+  s <> b -> descriptor_stores cp s off (pi_packet inp) h m ->
+  framing_ok inp = true -> header_ok inp = true -> evaluate_length extracted_length inp = true ->
+  pi_pkt_len inp <= List.length (pi_packet_bytes inp) ->
+  PTree.get 43%positive le = Some backing ->
+  PTree.get 64%positive le = Some descriptor ->
+  PTree.get 78%positive le = Some (octet n) ->
+  PTree.get 74%positive le = Some (Vlong (word n)) ->
+  PTree.get 83%positive le = Some (octet expected) ->
+  R.represents dst pkt inp before -> checksum_ok inp = false ->
+  let base := R.start arena (pi_destination inp) in
+  exists cleared post,
+    stores b cp m base (fun _ => 0) 8 = Some cleared /\
+    star (step2 (comp_of_main p)) ge (State f (decision reject tail) k empty_env le cleared) E0
+      (State f reject (Kseq tail k) empty_env last cleared) /\
+    erased_run dst pkt = Some (inl
+      (FirstSlice.HoldFast_HoldFast_FirstSlice.holdfast_d4_ValidationError_ChecksumRejected tt), post) /\
+    @R.backed (bank b cp) cleared arena capacity (pi_destination inp) post /\
+    @R.backed (bank b cp) cleared arena capacity (pi_packet inp) pkt /\
+    @R.reuse (bank b cp) cleared arena inp R.Caller.restored /\
+    framed b m cleared base 8 /\
+    (forall i, i < pi_dst_len inp ->
+       Mem.load Mint8unsigned cleared b (Z.of_N (R.at_offset base i)) cp =
+         Some (octet (if i <? 8 then 0 else before i))) /\
+    (forall i, i < pi_pkt_len inp ->
+       Mem.load Mint8unsigned cleared b (Z.of_N (R.at_offset (R.start arena (pi_packet inp)) i)) cp =
+         Some (octet (packet_byte inp i))).
+Proof.
+  intros wide reader_link checksum_link laws bound entry apart written fits header valid present
+    ptr packet raw len want rep mismatch base.
+  destruct (checksum_decision wide reader_link checksum_link laws bound entry apart written
+    fits header valid present ptr packet raw len want) as (cleared & rejected & stores_ok & exit & _ & steps).
+  assert (outcome : classifier_exit inp = ExitChecksumRejected).
+  { unfold classifier_exit. rewrite fits, header, <- binding_length_matches_reference, valid, mismatch. reflexivity. }
+  rewrite binding_matches_five_exits, outcome in exit. destruct rejected; [|discriminate].
+  pose proof (descriptor_frame _ _ _ _ _ _ _ _ _ _ written apart entry) as ready.
+  destruct (packet_memory b cp m arena capacity inp before dst pkt bound ready rep)
+    as (scrubbed & after & result & post & scrub & copy & frame & run & verdict & kept &
+        dst_bytes & _ & pkt_bytes & reuse).
+  destruct (R.write_extents extracted_model inp before binding_erasure_canonical)
+    as [extent [_ [_ bytes]]].
+  rewrite fits in extent. rewrite extent in scrub, frame, bytes.
+  rewrite stores_ok in scrub. injection scrub as <-.
+  pose proof (proj2 (binding_protocol_error_scrubs_work_area inp ltac:(rewrite outcome; reflexivity))) as no_copy.
+  unfold R.copy_count in copy, bytes. rewrite no_copy in copy, bytes. injection copy as <-.
+  rewrite outcome in verdict.
+  destruct result as [[[] | [[] | [[] | []]]] | [count view]]; try discriminate.
+  exists cleared, post. split; [exact stores_ok |]. split; [exact steps |]. split; [exact run |].
+  split; [exact dst_bytes |]. split; [exact pkt_bytes |]. split; [exact reuse |]. split; [exact frame |].
+  destruct kept as [destination [_ [input _]]]. split.
+  - intros i inside. apply read_exact.
+    transitivity (Some (destination_byte_after_execution (eval_authored_core extracted_model inp) inp before i)).
+    + exact (proj2 (destination i inside)).
+    + rewrite bytes. reflexivity.
+  - intros i inside. apply read_exact. exact (input i inside).
+Qed.
 End Validator.
