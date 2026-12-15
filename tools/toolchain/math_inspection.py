@@ -1900,8 +1900,18 @@ def _verify_assumptions(data: Mapping[str, object], source: bytes, gallina: byte
                 theorems.add(owner)
     if covered != by_export.keys():
         raise ValueError("missing generated origin for solver assumption")
+    clause_order: dict[str | None, tuple[int, int]] = {}
     for obl in cast("list[dict[str, object]]", analysis["obligations"]):
         first, last = cast("list[int]", obl["span"])
+        if obl["kind"] == "ensures":
+            # All clauses consume an ordinal, including discharged ones. Swapping
+            # both a span and its export must not retarget an obligation handle.
+            declaration = cast("str | None", obl["declaration"])
+            ordinal, previous_end = clause_order.get(declaration, (0, 0))
+            export = cast("str | None", obl["emitted"])
+            if first < previous_end or (export is not None and not export.endswith(f"_ensures_{ordinal}")):
+                raise ValueError("postcondition order disagrees with the authored declaration")
+            clause_order[declaration] = ordinal + 1, last
         expected = _trust_status(ordered_sites, first, last)
         if obl["status"] != expected:
             raise ValueError("obligation status disagrees with the supplied Gallina ledger")

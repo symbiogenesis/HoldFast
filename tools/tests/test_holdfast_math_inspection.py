@@ -582,6 +582,7 @@ def _solver_assumptions_offline() -> None:
         ("omit", "invalid-gallina-assumptions"),
         ("duplicate", "invalid-gallina-assumptions"),
         ("reorder", "invalid-gallina-assumptions"),
+        ("swap-sites", "invalid-gallina-assumptions"),
         ("overlap", "invalid-gallina-assumptions"),
         ("reason", "invalid-gallina-assumptions"),
         ("origin", "invalid-gallina-assumptions"),
@@ -602,6 +603,10 @@ def _solver_assumptions_offline() -> None:
             ledger.extend(ledger[:1])
         elif change == "reorder":
             ledger.reverse()
+        elif change == "swap-sites":
+            sibling = next(obl for obl in altered["analysis"]["obligations"] if obl["id"] == second["id"])
+            for key in ("span", "emitted"):
+                contract[key], sibling[key] = sibling[key], contract[key]
         elif change == "overlap":
             contract["span"][1] = cast("list[int]", second["span"])[1]
         elif change == "reason":
