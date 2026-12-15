@@ -863,6 +863,31 @@ for (const declaration of ["lemma Identity(Nat n) ensures n == n", "theorem Iden
     throw new Error(`Empty proof lost its unchecked obligation: ${JSON.stringify(result)}`);
   }
 }
+const calculation = [
+  "module Claims; public lemma Bound() ensures 0 < 3",
+  "proof { calc { 0; == 0 by Refl(0); < 1 by { assert 0 < 1; } <= 3; } }",
+].join("\n");
+const calcPreview = await mod.browserApi("/api/compile", { source: calculation });
+if (!calcPreview.ok || calcPreview.sourceStatus !== "evaluation-preview" || calcPreview.gallina !== null ||
+    calcPreview.uncheckedClaims?.[0]?.name !== "Bound") {
+  throw new Error("Browser calculation lost its unchecked proof obligation");
+}
+const brokenLink = await mod.browserApi("/api/compile", { source: calculation.replace("== 0 by", "== 1 by") });
+if (brokenLink.ok || brokenLink.error?.kind !== "type" || brokenLink.error.line !== 2 ||
+    brokenLink.error.column !== calculation.split("\n")[1].indexOf("==") + 1) {
+  throw new Error("Browser skipped an invalid intermediate step with a true endpoint");
+}
+const nestedLink = await mod.browserApi("/api/compile", {
+  source: calculation.replace("assert 0 < 1;", "calc { 0; == 1; }"),
+});
+if (nestedLink.ok || nestedLink.error?.kind !== "type") {
+  throw new Error("Browser skipped a false closed calculation in a step justification");
+}
+const calcName = "module Claims; public lemma Name(Nat calc) ensures calc == calc proof { calc { calc; == calc; } }";
+const calcHtml = mod.highlightHoldFastCodeHtml(calcName);
+if ((calcHtml.match(/tok-keyword">calc</g) || []).length !== 1 || !calcHtml.includes('tok-parameter">calc<')) {
+  throw new Error("Browser reserved the contextual calculation keyword");
+}
 const closedFalse = await mod.browserApi("/api/compile", {
   source: "module Claims; public theorem Wrong()\n    ensures 1 == 2\n    proof {}",
 });
@@ -875,6 +900,10 @@ for (const [tail, kind] of [
   ["ensures true ensures true proof {}", "type"],
   ["ensures true proof {", "syntax"],
   ["ensures true proof { assert true;", "syntax"],
+  ["ensures true proof { calc { 1; } }", "syntax"],
+  ["ensures true proof { calc { 1; != 2; } }", "syntax"],
+  ["ensures true proof { calc { 1; < 2; == 2; >= 1; } }", "syntax"],
+  ["ensures true proof { calc { 1; == 1 by { assert true; }; } }", "syntax"],
 ]) {
   const source = `module Claims; public lemma Bad() ${tail}`;
   const result = await mod.browserApi("/api/compile", { source });
@@ -1759,6 +1788,7 @@ def _assertion_reply_refusals() -> None:
         {**reply, "assertionGoal": {**goal, "branchFacts": ["guard"] * 129}},
         {**reply, "error": {**error, "kind": "unsupported"}},
         {**reply, "error": {**error, "column": start + 1}},
+        {**reply, "error": {**error, "column": source.index("<") + 1}},
         {**reply, "error": {**error, "line": 2}},
         {**reply, "editorServices": True},
     )

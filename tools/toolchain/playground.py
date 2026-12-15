@@ -44,6 +44,7 @@ from toolchain.graded_source import SUPPORT_FILES
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.jsonutil import json_digest
 from toolchain.lsp import Server
+from toolchain.lsp_proofs import assertion_token
 from toolchain.parser import bytecode_interpreter
 from toolchain.playground_worker import TIMEOUT_EXIT, verify_parser_digest
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message, encode_body
@@ -155,7 +156,7 @@ def _validate_assertion_goal(goal: object, error: dict[str, object], source: str
             and _assertion_comparison_bytes(goal["expected"], goal["branchFacts"]) > MAX_ASSERTION_COMPARISON_BYTES):
         raise ValueError("pending assertion comparison exceeds its budget")
     lines = source.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    _validate_assertion_site(lines, cast("int", error["line"]), cast("int", error["column"]))
+    assertion_token(lines, cast("int", error["line"]), cast("int", error["column"]))
 
 
 def _validate_checked_assertions(assertions: object, source: str) -> None:
@@ -172,7 +173,7 @@ def _validate_checked_assertions(assertions: object, source: str) -> None:
         remaining -= _assertion_comparison_bytes(assertion["expected"], assertion["branchFacts"])
         if site <= previous or remaining < 0:
             raise ValueError("checked assertions must be source ordered and fit their budget")
-        _validate_assertion_site(lines, *site)
+        assertion_token(lines, *site)
         previous = site
 
 
@@ -181,15 +182,6 @@ def _assertion_comparison_bytes(expected: object, facts: object) -> int:
             or len(facts) > MAX_BRANCH_FACTS or any(not isinstance(fact, str) or not fact for fact in facts)):
         raise ValueError("invalid assertion proposition or branch facts")
     return len(expected.encode()) + sum(len(fact.encode()) for fact in facts)
-
-
-def _validate_assertion_site(lines: list[str], line: int, column: int) -> None:
-    if not 1 <= line <= len(lines) or column < 1:
-        raise ValueError("invalid assertion location")
-    text = lines[line - 1]
-    if (re.match(r"assert(?![A-Za-z_0-9])", text[column - 1:]) is None
-            or (column > 1 and re.fullmatch(r"[A-Za-z_0-9]", text[column - 2]))):
-        raise ValueError("assertion location differs from source")
 
 
 def _validate_goals(goals: object, source: str) -> None:
