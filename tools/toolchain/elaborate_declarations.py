@@ -211,6 +211,12 @@ class _DeclarationsMixin:
         if term.args:
             children = tuple(self.complete(child, memo) for child in term.args)
             if any(child is not previous for child, previous in zip(children, term.args, strict=True)):
+                # Imported lambdas retain their binder identities. Inference in the
+                # caller must see the resolved domain, never a provider-local meta.
+                if term.kind in {"lam", "pi", "let"}:
+                    binder = cast("int", term.value)
+                    if self.types.get(binder) is term.args[0]:
+                        self.types[binder] = children[0]
                 term = _Term(term.kind, term.value, children)
         memo[tid] = (original, term)
         return term

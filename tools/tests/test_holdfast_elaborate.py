@@ -7556,6 +7556,22 @@ def _speculative_normalization_rollback() -> None:
     ensure(elaborator._try_unify(addition, two), "rollback prevented the true equality 2 + 0 = 2")
 
 
+def _inferred_binder_import() -> None:
+    provider = language._Elaborator(_SurfaceSyntaxDecoder(b""))
+    domain = provider.meta(terms._SORT, {})
+    variable = provider.fresh(domain)
+    provider.unify(domain, terms._NAT)
+    identity = provider.complete(terms._term("lam", domain, variable, value=variable.value))
+
+    caller = language._Elaborator(_SurfaceSyntaxDecoder(b""))
+    caller.types.update(provider.types)
+    expected = terms._term("pi", terms._NAT, terms._NAT, value=variable.value)
+    ensure(caller.infer(identity) == expected, "imported lambda retained the provider's inference variable")
+    local = caller.meta(terms._SORT, {})
+    caller.unify(local, terms._BOOL)
+    ensure(caller.infer(identity) == expected, "caller inference changed the imported lambda type")
+
+
 def _package_scope_and_identity() -> None:
     lib, client = _Fixture("Lib"), _Fixture("Main")
     lib.record("Item", (("Value", _NAT),))
@@ -7577,6 +7593,7 @@ def _package_scope_and_identity() -> None:
 
 def cases() -> list[Case]:
     return [Case("locked-package-import-scope-and-nominal-identity", _package_scope_and_identity),
+            Case("resolved-lambda-binder-survives-module-import", _inferred_binder_import),
             Case("qualified-import-default-in-mathematical-package-edition", _package_edition_imports),
             Case("upgrade-replay-against-unchanged-dependent-clients", _upgrade_client_replay),
             Case("selective-imports-and-renamed-constructors", _selective_imports),
