@@ -77,6 +77,15 @@
       ]
     },
     {
+      "name": "contextual-ownership-loop",
+      "source": "module Worker; public Job Work(owned Job x, usize n) { loop(x); return loop (Job owner = move x, usize left = n) invariant left <= n decreases left { if (left == 0) break move owner; recur(move owner, left - 1); }; }\n",
+      "scopes": [
+        {"text": "loop", "scope": "source.holdfast", "tree_scope": "variable"},
+        {"text": "break", "scope": "keyword.control.holdfast"},
+        {"text": "recur", "scope": "source.holdfast", "tree_scope": "variable"}
+      ]
+    },
+    {
       "name": "contextual-shared-name",
       "source": "module Contextual;\npublic record Data(Nat shared);\n",
       "scopes": [
@@ -97,6 +106,7 @@
     {"name": "interpolated-newline", "source": "module Recovery; public Format Value() => $\"first\nsecond\";", "scopes": [{"text": "second", "scope": "string.quoted.double.interpolated.holdfast"}]}
   ],
   "edits": [
+    {"name": "ownership-loop-measure", "source": "module Edit; public Job Test(owned Job x) { return loop (Job j = move x) invariant true decreases 0 { break move j; }; }", "needle": "decreases 0", "replacement": "decreases", "error": true, "restore": true},
     {"name": "unicode-before-edit", "source": "module Edit; // 🧭\npublic Nat Value(Nat x) => x + 1;", "needle": "x + 1", "replacement": "x + 2", "error": false},
     {"name": "comment-becomes-open", "source": "module Edit; /* outer /* nested */ done */ public Nat Value() => 1;", "needle": "done */", "replacement": "done", "error": true},
     {"name": "comment-repair", "source": "module Edit; /* open", "needle": "open", "replacement": "closed */ public Nat Value() => 1;", "error": false},
