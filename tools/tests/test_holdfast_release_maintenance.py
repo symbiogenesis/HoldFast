@@ -17,7 +17,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import maintenance_rehearsal, packages, parser, release_closure
+from toolchain import maintenance_rehearsal, offline_reference, packages, parser, release_closure
 from toolchain.ast import HoldFastError
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.jsonutil import canonical_bytes
@@ -121,6 +121,9 @@ def _release_closure_qualification() -> None:
 
         manifest_path = out_dir / "manifest.json"
         manifest = json.loads(manifest_path.read_bytes())
+        reference = out_dir / "artifacts" / offline_reference.PAGE
+        ensure("Rocq and rocqchk passed" in reference.read_text(encoding="utf-8"),
+               "installed reference lacks kernel replay")
         claims = manifest["package_claims"]
         ensure(set(claims) == {"scale@v1", "weights@v1"}, f"missing locked release packages: {claims}")
         scale = claims["scale@v1"]
@@ -158,6 +161,19 @@ def _release_closure_verifier_refusals() -> None:
         clean_manifest = clean_manifest_path.read_bytes()
         ensure(verified["walkthrough"] == json.loads(clean_manifest)["walkthrough"],
                "verified packet replay differs from the published walkthrough")
+
+        manifest = json.loads(clean_manifest)
+        page = clean / "artifacts" / offline_reference.PAGE
+        original = page.read_bytes()
+        page.write_bytes(original.replace(b"Math.Common.OffsetBound", b"Math.Common.Missing"))
+        manifest["artifact_sha256"][offline_reference.PAGE] = file_sha256(page)
+        del manifest["closure_sha256"]
+        manifest["closure_sha256"] = sha256_bytes(canonical_bytes(manifest))
+        clean_manifest_path.write_bytes(canonical_bytes(manifest))
+        with raises(ValueError) as changed:
+            release_closure.verify_release_closure(ROOT, clean, replay_rocq=False)
+        ensure("library reference differs" in str(changed.exception), str(changed.exception))
+        page.write_bytes(original)
 
         manifest = json.loads(clean_manifest)
         omitted_proof = manifest["categories"]["library_proofs"].pop()

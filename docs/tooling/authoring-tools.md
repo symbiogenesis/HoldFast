@@ -74,6 +74,53 @@ Use ordinary fences for fragments and illustrations. Keep minimized generated
 failures as replayable regressions in the owning tests.
 [Pure compiler](pure-prototype.md#source-fragment)
 
+## Offline library reference
+
+Build the [offline bundle](../../tools/README.md#offline-release-closure)
+with the pinned native tools. On Windows, run the command from the checkout.
+On Linux use `python3`.
+
+```console
+python tools/run.py holdfast-parser qualify-release-closure --output out/library
+```
+
+Open `out/library/artifacts/reference/index.html` in a browser. You can move
+the entire bundle to another directory. Search and navigation work without
+a server, network connection or compiler.
+
+- Choose **Look up a key** to find `Sequences.Search.BinarySearch`.
+  Follow `LowerBound` for the sorted input requirement and
+  `Settings.Lookup.FirstMatch` for a proof that earlier keys are smaller.
+- Choose **Fill a buffer** for a writable span example. Inspect the
+  `ensures` clause and expand the implementation to see the imported search.
+- Choose **Decode bytes** to read a two-byte field. The linked
+  `Client.Encoding.Transcode` example writes the opposite byte order and
+  returns the untouched byte past the destination.
+- Choose **Find a proof** to see why an in-range offset stays within a
+  slice. Search for `SliceIndex` to compare the model and the caller.
+
+The [lookup exercise](../../examples/lookup.md) uses a separate
+`settings@v1` lock for the smaller graph needed by the caller. Its
+[package cases](tooling-protocols.md#package-owned-acceptance-cases)
+run the native lookup and replay the importing proof independently.
+
+The [catalog](../../examples/math-packages/guide/v1/catalog.toml) belongs
+to the same lock as its providers and importing examples. The
+[generator](../../tools/toolchain/offline_reference.py) takes names and
+spans from the checked public interface, displays the authored clauses
+and [attached comments](#documentation-comments), and checks the public
+inventory in both directions. Law links must point to a public lemma or
+theorem. They express editorial relationships. Only the checked statements
+supply proof evidence. The refusal example removes sortedness from one
+caller and must fail at its lower-bound call.
+
+The bundle verifier regenerates the page from the locked sources and
+compares its exact bytes. A diagnostic build with `--no-rocq` labels the
+skipped replay on the page. The normal build checks the linked proof units
+with Rocq and `rocqchk`. This evidence covers source contracts. The
+[public library](../language/first-release.md#public-standard-library)
+also has independent execution and representation requirements.
+
 ## Compiler commands and publication
 
 The default build of a [locked root package](#locked-package-authoring)

@@ -43,7 +43,8 @@ def _public_methods(ast: Node) -> dict[str, Node]:
     return methods
 
 
-def _interface(ast: Node) -> tuple[dict[str, Node], list[Node]]:
+def public_interface(ast: Node) -> tuple[dict[str, Node], list[Node]]:
+    """Collect the named public declarations and their resolution context."""
     declarations = _public_methods(ast)
     resolution = []
     for declaration in cast("Sequence[Node]", ast["declarations"]):
@@ -242,8 +243,8 @@ def compare(
     module = _name(old_ast)
     if _name(new_ast) != module:
         raise ValueError("contract revisions must declare the same module")
-    before, old_resolution = _interface(old_ast)
-    after, new_resolution = _interface(new_ast)
+    before, old_resolution = public_interface(old_ast)
+    after, new_resolution = public_interface(new_ast)
     changed: dict[str, Changes] = {}
     for name in sorted(before.keys() & after.keys()):
         changes = _changes(before[name], after[name])

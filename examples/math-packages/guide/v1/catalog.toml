@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: Apache-2.0
+# Review changes against the compiler's public inventory, including the examples.
+[exports]
+"Math.Common" = [
+    "Contains", "Length", "IntersectsAt", "Less", "Min", "Max", "IntersectionLength",
+    "InRange", "LengthEnd", "EmptyLength", "SplitLength", "OffsetBound", "InIntersection",
+    "LessThan", "Reflexive", "Transitive", "Total", "Antisymmetric", "Before", "Ordered", "Reversed",
+]
+"Client.Slices" = ["SliceIndex", "PrefixMiss", "SplitSlice", "WindowEdges"]
+"PairedSort" = ["Sort"]
+"Sequences.Order" = ["BeforeCut", "AfterGap", "Window", "Slice", "SliceLength", "SliceIndex"]
+"Sequences.Search" = ["LowerBound", "BinarySearch", "Find", "Any", "All"]
+"Settings.Lookup" = ["Prepare", "FirstMatch", "Gap", "PastEnd", "Locate"]
+"Guide.Buffer" = ["Fill"]
+"Collections.Bytes" = [
+    "VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "Position",
+    "Lookup", "Put", "Remove", "Contains", "Insert", "Erase",
+]
+"Containers.Client" = ["Record", "Schedule", "ReadSetting", "SaveSetting", "Register"]
+"Math.Values" = ["Option", "MapOption", "MapResult", "Missing", "PreserveError", "Lookup", "Narrow", "TryByte", "AddBytes"]
+"Math.Wire" = ["Word", "ReadLittleEndian", "ReadBigEndian", "WriteBigEndian", "WriteLittleEndian"]
+"Math.Text" = ["SliceError", "Slice", "Append"]
+"Client.Encoding" = ["LookupByte", "Transcode", "ConversionCases", "TextCases", "CapacityCases"]
+
+[tasks]
+"Look up a key" = "Sequences.Search.BinarySearch"
+"Fill a buffer" = "Guide.Buffer.Fill"
+"Decode bytes" = "Math.Wire.ReadLittleEndian"
+"Find a proof" = "Math.Common.OffsetBound"
+
+[laws]
+"Math.Common.Contains" = ["Math.Common.InRange"]
+"Math.Common.Length" = ["Math.Common.LengthEnd", "Math.Common.EmptyLength", "Math.Common.SplitLength", "Math.Common.OffsetBound", "Client.Slices.SplitSlice"]
+"Math.Common.IntersectionLength" = ["Client.Slices.WindowEdges"]
+"Math.Common.IntersectsAt" = ["Math.Common.InIntersection"]
+"Math.Common.Less" = ["Math.Common.LessThan", "Math.Common.Total"]
+"Math.Common.Min" = ["Math.Common.Ordered", "Math.Common.Reversed"]
+"Math.Common.Max" = ["Math.Common.Ordered", "Math.Common.Reversed"]
+"Sequences.Order.Slice" = ["Sequences.Order.SliceLength", "Sequences.Order.SliceIndex"]
+"Sequences.Search.LowerBound" = ["Sequences.Order.BeforeCut", "Sequences.Order.AfterGap"]
+"Math.Values.MapOption" = ["Math.Values.Missing"]
+"Math.Values.MapResult" = ["Math.Values.PreserveError"]
+"Client.Encoding.LookupByte" = ["Client.Encoding.ConversionCases"]
+"Math.Values.TryByte" = ["Client.Encoding.ConversionCases"]
+"Math.Values.AddBytes" = ["Client.Encoding.ConversionCases"]
+"Math.Text.Slice" = ["Client.Encoding.TextCases"]
+"Math.Text.Append" = ["Client.Encoding.CapacityCases"]
+
+[related]
+"Math.Common.OffsetBound" = ["Client.Slices.SliceIndex", "Sequences.Order.SliceIndex"]
+"Math.Common.Before" = ["Client.Slices.PrefixMiss"]
+"Sequences.Search.LowerBound" = ["Settings.Lookup.Locate", "Settings.Lookup.FirstMatch", "Settings.Lookup.Gap", "Settings.Lookup.PastEnd", "Sequences.Search.BinarySearch"]
+"PairedSort.Sort" = ["Settings.Lookup.Prepare"]
+"Sequences.Search.Find" = ["Sequences.Search.Any", "Guide.Buffer.Fill"]
+"Client.Encoding.LookupByte" = ["Math.Values.Lookup", "Math.Values.Narrow"]
+"Client.Encoding.Transcode" = ["Math.Wire.ReadLittleEndian", "Math.Wire.WriteBigEndian"]
+"Collections.Bytes.Append" = ["Containers.Client.Record", "Collections.Bytes.Pop", "Collections.Bytes.VectorAt"]
+"Collections.Bytes.Enqueue" = ["Containers.Client.Schedule", "Collections.Bytes.Front", "Collections.Bytes.Dequeue"]
+"Collections.Bytes.Lookup" = ["Containers.Client.ReadSetting", "Collections.Bytes.Position"]
+"Collections.Bytes.Put" = ["Containers.Client.SaveSetting", "Collections.Bytes.Remove", "Collections.Bytes.Position"]
+"Collections.Bytes.Insert" = ["Containers.Client.Register", "Collections.Bytes.Erase", "Collections.Bytes.Contains"]
+
+[refusal]
+example = "Settings.Lookup.Locate"
+remove = "    requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])"
+at = "return Search.LowerBound(in keys, query);"
+kind = "type"

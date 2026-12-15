@@ -1024,7 +1024,7 @@ After erasure, compare the attempts, slot writes, final tag and any returned
 error with a bounded sequence of calls. Keep the runtime branch on the call
 result and erase the permit. A branch on a proof, a repeated call after
 success or a lost permit on exhaustion breaks correspondence. The
-[trial](../../PLAN.md#q25ik) concerns sequential retries. It makes no
+[trial](../tooling/ownership-loops.md) concerns sequential retries. It makes no
 eventual success, concurrency, crash recovery or device ordering claim.
 
 #### Captures and Graded Use

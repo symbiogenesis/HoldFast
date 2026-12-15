@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+schema = 1
+
+[[case]]
+name = "duplicate-and-miss"
+kind = "native"
+source = "math-packages/sequences/v1/Search.hf"
+harness = "lookup.c"
+
+[[case]]
+name = "lookup-proof"
+kind = "replay"
+workspace = "math-packages"
+lock = "settings.lock.json"

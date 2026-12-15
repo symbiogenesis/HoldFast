@@ -178,6 +178,11 @@ carry no completed hours.
 | Q25ij | I | 40 | 24–56 | n/a | n/a |
 | Q25il | I | 72 | 40–104 | n/a | n/a |
 | Q25im | I | 64 | 40–88 | n/a | n/a |
+| Q25hj | I | 64 | 40–88 | n/a | n/a |
+| Q25hm | I | 64 | 40–88 | n/a | n/a |
+| Q25ik | X | 112 | 64–160 | n/a | n/a |
+| Q25in | I | 144 | 88–200 | n/a | n/a |
+| Q25io | I | 16 | 8–24 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -8927,14 +8932,29 @@ return a witness from executable code.
 
 ## Q25hj · Package common values, arithmetic, bytes and text helpers
 
-Partial evidence on 2026-12-14. Rocq checked 14 public
+Rocq checked 14 public
 [range and order laws](../../examples/math-packages/common/v1/Common.hf)
 and four [importing proofs](../../examples/math-packages/slices/v1/Slices.hf)
 without added assumptions. The [controls](../../tools/tests/test_holdfast_common_laws.py)
 reject a stale lock, an inclusive upper bound, a broken maximum, an invalid
-slice offset and an overlap at touching endpoints. The
-[remaining helpers](../../PLAN.md#q25hj) still need their importing and
-executable checks.
+slice offset and an overlap at touching endpoints.
+
+The [locked encoding client](../tooling/elaboration-prototype.md#encoding-a-field)
+composes optional lookup and narrowing, converts a two-byte field between
+byte orders, checks UTF-8 slice boundaries and appends decimal text.
+Linked proofs distinguish absence from overflow. Standalone replay checks
+the exact write, a short read and a short write, including the suffix.
+Lookup and slicing use mathematical sequences.
+
+The [executable checks](../../tools/tests/test_holdfast_encoding.py)
+bind primitive receipts and compare the emitted C with an
+[independent oracle](../../tools/tests/fixtures/encoding.c) at `-O0` and
+`-O2`. They cover all 65,536 unsigned words, every pair of bytes and
+each byte formatted into exact-fit and one-byte-short builders. The
+regressions cover value copies of builder arguments, receipts inside
+matches and the domains of inferred binders imported from another module.
+[Primitive release qualification](../../PLAN.md#q25aw) and
+[general lowering](../../PLAN.md#q25az) retain their target obligations.
 
 <a id="q25hl-publish-reusable-algorithms-and-proofs-for-bounded-sequences"></a>
 
@@ -9014,3 +9034,80 @@ One WSL development run took 15.79 seconds for affected runs and
 to collect timings. [Selection](../tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests)
 rechecks changed components and requires a trusted local baseline.
 Skipped cases earn no verdict and partial runs cannot advance the baseline.
+
+<a id="q25hm-publish-a-searchable-offline-api-and-proof-reference"></a>
+
+## Q25hm · Publish a searchable offline API and proof reference
+
+The [offline bundle](../tooling/authoring-tools.md#offline-library-reference)
+includes the [catalog](../../examples/math-packages/guide/v1/catalog.toml),
+its lock, sources and a searchable page for 83 public declarations.
+The builder checks the importing packages together, then removes the
+sortedness requirement from `Locate` and checks the refusal at the call.
+The [reference tests](../../tools/tests/test_holdfast_offline_reference.py)
+cover missing exports, stale locks, broken or mistyped law links,
+plain-text rendering and a wrong expected diagnostic. The
+[bundle verifier](../../tools/tests/test_holdfast_release_maintenance.py)
+reconstructs the page even when the manifest digests match.
+
+Two cold builds agreed. In Edge, opening the installed file locally and
+searching for `SliceIndex` returned the two distinct owners. The qualified
+name `Math.Wire.ReadLittleEndian` returned one result. An absent name
+returned none. The page distinguishes diagnostic builds from kernel replay.
+
+<a id="q25ik-check-and-lower-bounded-ownership-loops"></a>
+
+## Q25ik · Check and lower bounded ownership loops
+
+The [worker and publication retry](../tooling/ownership-loops.md) parse
+and format with contextual loop syntax. The checker follows moves in order,
+checks the invariant and decreasing budget at each transfer and accounts
+for the returned job or same-slot permit. The
+[controls](../../tools/tests/test_holdfast_ownership_loops.py) cover
+37 source refusals including failure after a move and use of a captured
+loan. The editor grammar checks recovery and repair.
+
+Rocq and `rocqchk` checked five [transition laws](../../tools/rocq/ownership_loops.v)
+without added assumptions. The C11 replay at `-O0` and `-O2` compared
+ten traces against the [bounded baseline](../../tools/tests/fixtures/ownership-baseline.c),
+including job operands and the slot and frame at each attempt. Seven
+faults were detected, including three that repair the final state.
+The emitted loops use static stack frames and erase the permit.
+The trial covers these two sequential control flows. The model proof
+and native observations provide separate evidence.
+
+<a id="q25in-qualify-bounded-byte-collections-and-locked-callers"></a>
+
+## Q25in · Qualify bounded byte collections and locked callers
+
+This part of [Q25hk](../../PLAN.md#q25hk) carries 144 h (88–200).
+The remaining 64 h (40–88) cover general represented ownership and
+lowering. The [13 public operations](../tooling/bounded-collections.md)
+use initialized caller spans for a vector, FIFO, map and set.
+The [locked caller](../../examples/math-packages/containers/v1/Client.hf)
+uses only the public interfaces. The [proofs](../../tools/rocq/bounded_collections.v)
+relate the generated states to the four-slot ring model and check
+first-match search, replacement, reinsertion, exhaustion and removal.
+
+The [tests](../../tools/tests/test_holdfast_bounded_collections.py) check
+the live element conflict and reuse, operation receipts, access counts
+and scratch bounds. C11 replay at both optimization levels covers
+capacities zero through 256, every starting head and every byte key,
+with three fault controls. The four-slot order theorem has a narrower
+scope than the native comparisons.
+
+<a id="q25io-replay-the-locked-lookup-exercise-and-recover-after-a-breaking-change"></a>
+
+## Q25io · Replay the locked lookup exercise and recover after a breaking change
+
+This part of [Q25hn](../../PLAN.md#q25hn) carries 16 h (8–24).
+The remaining 64 h (40–88) cover installation and the independent
+two-host trial. The [starter guide](../../examples/lookup.md) and
+[cases](../../examples/lookup.cases.toml) use a separate settings lock.
+The native test checks the first duplicate, a missing key, its insertion
+point and unchanged bytes. Rocq replay checked 118 claims without added
+assumptions. After a provider rename, the old lock refused the changed
+bytes. A fresh lock exposed the missing `Search.LowerBound` at the
+member in the caller. Restoring the original provider in another directory
+reproduced the native observations and proof report. The exercise used
+the development tools and carries no developer timing verdict.

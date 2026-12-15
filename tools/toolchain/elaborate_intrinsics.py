@@ -915,6 +915,16 @@ class _IntrinsicsMixin:
                 return f"{prefix}.{suffix}"
         return None
 
+    def _check_missing_export(self: _Elaborator, member: Node, environment: dict[str, _Binding]) -> None:
+        """Once qualified lookup fails, distinguish an import from a value receiver."""
+        receiver = self.node(member["value"])
+        if receiver["kind"] == "name":
+            alias = self.name(receiver["name"])
+            if alias in self.module_aliases and alias not in environment:
+                name = self.name(member["name"])
+                raise self.fail("name", f"import '{alias}' has no visible declaration '{alias}.{name}'",
+                                cast("Node", member["name"]))
+
     def _resolve_int_type_receiver(self: _Elaborator, node: Node, environment: dict[str, _Binding]) -> _IntSpec | None:
         path = self._dotted_member_path(node)
         if path is None or path.split(".", 1)[0] in environment:
@@ -3917,6 +3927,7 @@ class _IntrinsicsMixin:
                     head, _ = self.spine(self.resolve(qualified.term))
                     self.navigation.reference(self.module_name, node["name"], head.value)
                 return qualified
+            self._check_missing_export(node, environment)
             prev_suppress = self._suppress_moved_owner_check
             if (member_path := self._split_member_path(node)) is not None:
                 self._check_path_not_moved(member_path[0], member_path[1], node)
@@ -4214,6 +4225,7 @@ class _IntrinsicsMixin:
                     raise self.fail("name", f"unknown char intrinsic 'char.{member_name}'", node)
                 if dst_spec is not None:
                     raise self.fail("name", f"integer type '{dst_spec.name}' has no associated function '{member_name}'", node)
+                self._check_missing_export(base_callee, environment)
                 if not gen_args and (
                     member_name in _INT_INTRINSICS
                     or member_name in {"At", "Update", "Append", "Take", "Skip", "Slice", "Contains", "All", "Any"}

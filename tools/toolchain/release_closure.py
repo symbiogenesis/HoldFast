@@ -30,6 +30,7 @@ from toolchain import (
     elaborate,
     first_slice,
     gallina_module_name,
+    offline_reference,
     packages,
     parser,
     proofenv,
@@ -487,6 +488,9 @@ def build_release_closure(
     package_claims, package_locks = _publish_package_claims(resolved_root, artifacts_root, replay_rocq=replay_rocq)
     categories["package_locks"] = package_locks
     artifact_sha256.update({rel: file_sha256(artifacts_root / rel) for rel in package_locks})
+    offline_reference.publish(resolved_root, artifacts_root, replay_rocq=replay_rocq)
+    categories["library_reference"] = list(offline_reference.FILES)
+    artifact_sha256.update({rel: file_sha256(artifacts_root / rel) for rel in offline_reference.FILES})
 
     rocq_and_tcb = _verify_rocq_and_tcb(
         resolved_root, categories["library_proofs"], replay_rocq=replay_rocq,
@@ -653,6 +657,7 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
     selections = _package_selections(resolved_root)
     categories = _collect_closure_paths(resolved_root)
     categories["package_locks"] = [_package_lock_path(name, revision) for name, revision in selections]
+    categories["library_reference"] = list(offline_reference.FILES)
     recorded_categories = _as_object(manifest.get("categories"), "categories")
     if recorded_categories != categories:
         differing = sorted(name for name in categories.keys() | recorded_categories.keys()
@@ -709,6 +714,9 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
     walkthrough = _run_walkthrough_qualification(resolved_root, artifacts_root)
     if canonical_bytes(manifest.get("walkthrough")) != canonical_bytes(walkthrough):
         raise ValueError("release walkthrough evidence differs from bundled replay")
+    reference = offline_reference.render(resolved_root, artifacts_root, replay_rocq=replay_rocq)
+    if reference != (artifacts_root / offline_reference.PAGE).read_bytes():
+        raise ValueError("library reference differs from the locked exports and examples")
     return {
         "status": "verified",
         "format": CLOSURE_FORMAT,
