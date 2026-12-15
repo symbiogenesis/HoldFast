@@ -227,6 +227,33 @@ public bool Check(Flag flag, bool enabled) {
             ensure(caught.exception.control == control, f"expected {control} refusal")
 
 
+def _indexed_compound_case() -> None:
+    source = """module Cases;
+public Unit Halve(ref Span<byte> data)
+    requires data.CanRead && data.CanWrite && data.Length > 0
+{
+    (data[0]) /= 2;
+}
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "cases.hf"
+        for schema in (1, 2):
+            path.write_text(source, encoding="utf-8")
+            with raises(native_stage0_ir.Stage0IRRefusalError) as caught:
+                native_stage0_ir.lower_source_to_stage0_ir(ROOT, path, schema=schema)
+            error = caught.exception
+            ensure(error.control == "indexed_compound_assignment" and "/=" in error.reason,
+                   f"schema {schema} lost the indexed compound operation: {error}")
+
+            local = "var value = data[0]; value /= 2; data[0] = value;"
+            path.write_text(source.replace("(data[0]) /= 2;", local), encoding="utf-8")
+            report = native_stage0_ir.lower_source_to_stage0_ir(ROOT, path, schema=schema)
+            frame = cast("list[Row]", report["functions"])[0]["frame"]
+            writes = [node for node in native_stage0_ir._iter_ir_nodes(frame) if node["rule_family"] == "write"]
+            ensure([(write["op"], write.get("operator")) for write in writes] == [("place_write", "/="), ("mem_write", None)],
+                   f"schema {schema} changed the local compound or plain indexed store: {writes}")
+
+
 def _negative_controls_case() -> None:
     first_rep = native_stage0_ir.lower_source_to_stage0_ir(ROOT, Path("examples/first_slice.hf"))
     base_ir = cast("dict[str, object]", first_rep["erased_ir"])
@@ -356,4 +383,5 @@ def cases() -> list[Case]:
         Case("Q25dd schema 2 refuses unsupported constants, payloads and guards", _export_refusals_case, lane="toolchain"),
         Case("Q25dd Stage-0 IR 5 independent negative controls", _negative_controls_case, lane="toolchain"),
         Case("Q25dd qualify_native_stage0_ir end-to-end", _qualify_end_to_end_case, lane="toolchain"),
+        Case("Stage 0 rejects indexed compounds without losing plain stores", _indexed_compound_case, lane="toolchain"),
     ]

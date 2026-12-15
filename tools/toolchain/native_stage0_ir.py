@@ -439,6 +439,12 @@ class _Stage0FunctionLowerer:
 
         if skind == "assignment":
             target = _unwrap_group(cast("dict[str, object]", st["target"]))
+            operator = _node_text(st["operator"])
+            if target.get("kind") == "index" and operator != "=":
+                raise Stage0IRRefusalError(
+                    "indexed_compound_assignment", self._next_site_id(st, "mem_write"),
+                    f"mem_write cannot represent the indexed read required by '{operator}'",
+                )
             val_node = _unwrap_arg(st["value"])
             val_ir = self._lower_expr(val_node)
             if target.get("kind") == "index":
@@ -460,7 +466,7 @@ class _Stage0FunctionLowerer:
                 "site_id": self._next_site_id(st, "place_write"),
                 "span": span,
                 "place": target_path,
-                "operator": _node_text(st["operator"]),
+                "operator": operator,
                 "value": val_ir,
             }]
 
