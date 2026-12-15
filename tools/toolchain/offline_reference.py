@@ -21,7 +21,8 @@ from toolchain.hashing import sha256_bytes
 WORKSPACE = "examples/math-packages"
 LOCK = "reference/guide.lock.json"
 PAGE = "reference/index.html"
-FILES = (LOCK, PAGE)
+STARTER_LOCK = "examples/settings.lock.json"
+FILES = (LOCK, PAGE, STARTER_LOCK)
 _TASKS = {"Look up a key", "Fill a buffer", "Decode bytes", "Find a proof"}
 
 
@@ -148,6 +149,11 @@ def render(root: Path, artifacts: Path, *, replay_rocq: bool) -> bytes:
     """Reconstruct a page only after checking the imports, examples and reviewed catalog."""
     workspace, lock = artifacts / WORKSPACE, artifacts / LOCK
     raw, closure, outputs = packages.checked_modules(root, workspace, lock, linked_proofs=True)
+    starter = artifacts / STARTER_LOCK
+    starter_bytes, _, name, revision = packages.read_lock(starter)
+    if (name, revision) != ("settings", "v1"):
+        raise ValueError("lookup exercise requires settings@v1")
+    packages.recheck_locked_inputs(root, workspace, starter, starter_bytes)
     catalog_path = workspace / "guide/v1/catalog.toml"
     if closure.lock["root"] != ["guide", "v1"] or catalog_path.resolve() not in closure.files:
         raise ValueError("reference needs the locked guide@v1 catalog")
@@ -177,6 +183,7 @@ def publish(root: Path, artifacts: Path, *, replay_rocq: bool) -> None:
         raise ValueError("reference destination follows a filesystem alias")
     (artifacts / LOCK).parent.mkdir(parents=True, exist_ok=True)
     packages.lock_package(root, artifacts / WORKSPACE, "guide", "v1", artifacts / LOCK)
+    packages.lock_package(root, artifacts / WORKSPACE, "settings", "v1", artifacts / STARTER_LOCK)
     page = render(root, artifacts, replay_rocq=replay_rocq)
     with atomic_path(artifacts / PAGE) as pending:
         pending.write_bytes(page)

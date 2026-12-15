@@ -99,6 +99,11 @@ a server, network connection or compiler.
 - Choose **Find a proof** to see why an in-range offset stays within a
   slice. Search for `SliceIndex` to compare the model and the caller.
 
+The [lookup exercise](../../examples/lookup.md) uses a separate
+`settings@v1` lock for the smaller graph needed by the caller. Its
+[package cases](tooling-protocols.md#package-owned-acceptance-cases)
+run the native lookup and replay the importing proof independently.
+
 The [catalog](../../examples/math-packages/guide/v1/catalog.toml) belongs
 to the same lock as its providers and importing examples. The
 [generator](../../tools/toolchain/offline_reference.py) takes names and
