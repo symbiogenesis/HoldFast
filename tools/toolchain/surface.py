@@ -316,6 +316,9 @@ public Unit Pointers(Ptr<Nat> p, Nat i, Nat n) {
     let derived = (&)(p);
     *p = n;
     *p += 1;
+    *p &= mask;
+    *p |= field;
+    *p ^= flags;
 }
 """, ("unary", "binary", "index", "group", "member", "operator", "call", "assignment")),
     Fixture("explicit-values-errors-remain-syntax", """module ExplicitErrors;
@@ -2509,9 +2512,12 @@ def _pointer_roles(source: bytes, result: dict[str, Json]) -> None:
                 or source[span[0]:span[0] + 1] != str(symbol.get("text")).encode()):
             raise ValueError("surface pointer prefix original-byte span differs")
     assignments = [node for node in nodes(tree) if node.get("kind") == "assignment"]
-    if len(assignments) != 2 or [_texts(node.get("operator")) for node in assignments] != [["="], ["+="]]:
+    operators = ["=", "+=", "&=", "|=", "^="]
+    if [_texts(node.get("operator")) for node in assignments] != [[op] for op in operators]:
         raise ValueError("surface dereference assignments lost their operation")
-    for assignment in assignments:
+    offset = source.index(b"*p =")
+    for assignment, op in zip(assignments, operators, strict=True):
+        offset = _exact_span(source, _object(assignment.get("operator"), "assignment operator"), op.encode(), after=offset)
         if _explicit_shape(assignment.get("target")) != dereferenced:
             raise ValueError("surface pointer assignment target lost its dereference")
 

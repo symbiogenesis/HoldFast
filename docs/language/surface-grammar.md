@@ -679,6 +679,11 @@ overlapping/shared-mutation attempts. Their acceptance is no semantic verdict.
 - **Expression function bodies.** `Nat F(Nat x) requires x > 0 => x;`
   has an `expression_body` spanning the arrow through the semicolon. It
   checks like a single return under the same effect and resource rules.
+- **Compound assignment.** `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=` and
+  `^=` are single tokens. A statement such as `flags |= mask;` retains
+  its target, located operator and right operand in an `assignment` node.
+  Assignment cannot appear in an expression or serve as an operator value.
+  [Assignment semantics](reference.md#statements-and-control-flow)
 - **Contract expressions.** Parenthesize an outer lambda, quantifier,
   expression-local binding, or type value in an ordinary contract clause,
   for example `requires (forall (Nat n) => Valid(n))`. This distinguishes

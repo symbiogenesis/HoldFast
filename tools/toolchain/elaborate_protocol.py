@@ -195,7 +195,7 @@ _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*")
 _HOLE_OR_LIFETIME = re.compile(r"[?'][A-Za-z_][A-Za-z_0-9]*")
 _NAME_TOKEN = re.compile(
     r"\?[A-Za-z_][A-Za-z_0-9]*|'[A-Za-z_][A-Za-z_0-9]*|[A-Za-z_][A-Za-z_0-9]*"
-    r"|<==>|==>|&&|\|\||==|!=|<=|>=|\+=|-=|\*=|/=|%=|[.+*\-/%<>!&|^~=]"
+    r"|<==>|==>|&&|\|\||==|!=|<=|>=|[+*\-/%&|^]=|[.+*\-/%<>!&|^~=]"
 )
 _HEX_LITERAL = re.compile(r"0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*")
 _BIN_LITERAL = re.compile(r"0[bB][01](?:_?[01])*")
@@ -205,12 +205,12 @@ _OPERATORS = {
     "==", "!=", "<", "<=", ">", ">=", "&&", "||", "!", "==>", "<==>",
 }
 _CHAIN_OPERATORS = {"==", "<", "<=", ">", ">="}
-_ASSIGN_OPERATORS = {"=", "+=", "-=", "*=", "/=", "%="}
+_ASSIGN_OPERATORS = {"=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^="}
 # Match the [generic follower](../../docs/language/surface-grammar.md#bindings-match-arms-and-generic-calls)
 # without accepting prefixes of longer lexer tokens.
 _GENERIC_APPLICATION_FOLLOW = re.compile(
     rb"""
-    [()\[\]};,^] | \|> | \|\|? | &&? | \.(?!\.) | :(?!:<) | \?(?![?.A-Za-z_])
+    [()\[\]};,] | \|> | \|\| | && | [&|^](?!=) | \.(?!\.) | :(?!:<) | \?(?![?.A-Za-z_])
   | ==(?!>) | != | <=(?!=>) | >= | => | ~> | <(?!=)
   | (?:is|as)(?![A-Za-z_0-9])
     """,

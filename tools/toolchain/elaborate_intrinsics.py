@@ -1768,6 +1768,12 @@ class _IntrinsicsMixin:
                 right_node,
                 node,
             )
+        return self._numeric_binary(node, operator, left, right, environment)
+
+    def _numeric_binary(
+        self: _Elaborator, node: Node, operator: str, left: _Binding, right: _Binding,
+        environment: dict[str, _Binding],
+    ) -> _Binding:
         if self._int_spec(left.type) is not None or self._int_spec(right.type) is not None:
             self.unify(left.type, right.type)
             spec = cast("_IntSpec", self._int_spec(left.type))

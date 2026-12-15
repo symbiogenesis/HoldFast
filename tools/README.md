@@ -780,6 +780,9 @@ literal in `const_nat`. Match arms contain their executable statements.
 Positional `bindings` record the integer slot of a successful unsigned
 `TryFrom` conversion and use JSON `null` for a wildcard. Guarded arms,
 unsupported payloads and nonliteral constants fail export.
+Both schemas refuse [compound assignments](../docs/language/reference.md#statements-and-control-flow)
+to indexed elements. Their `mem_write` instruction cannot express the read
+of the previous value.
 
 `check-native-ir` retains the reviewed schema 1 reports and abstract
 evaluator proof. FreeHold's [schema 2 replay](../docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)

@@ -138,7 +138,7 @@ module.exports = grammar({
     lifts: $ => seq("lifts", seq($.source_identifier, repeat(seq(",", $.source_identifier)), optional(","))),
     match_case: $ => seq($.match_arm_head, $.statement_with_7624db14c6, optional(",")),
     next_place: $ => choice($.value_identifier, seq($.next_place, $.projection)),
-    assignment: $ => choice("=", "+=", "-=", "*=", "/=", "%="),
+    assignment: $ => choice("=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^="),
     left_chain_d6c5bdd519: $ => choice($.conjunction_2b7fdaeaa8, seq($.left_chain_d6c5bdd519, $.disjunction_operator, $.conjunction_130b0556d4)),
     match_motive: $ => seq("as", $.source_identifier, optional($.grade), ":", $.type),
     annotation_type_atom: $ => choice($.named_type_08e6bfa520, $.computed_type, $.function_type, $.parenthesized_type_bba64590cf),

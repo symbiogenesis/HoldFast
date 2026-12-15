@@ -761,7 +761,7 @@ def _generic_application_source_binding() -> None:
                   "&&", "||", "&", "=>", "<", "<=", ">=", "is", "as"):
         protocol, application, end = application_with_suffix(" /* café /* nested */ */\n" + token)
         protocol.visit(application, (0, end), 0)
-    for token in ("??", "?.", "?hole", "..", "::<", "==>", "<==>", "ascent", "is2", ">", ""):
+    for token in ("??", "?.", "?hole", "..", "::<", "==>", "<==>", "&=", "|=", "^=", "ascent", "is2", ">", ""):
         protocol, application, end = application_with_suffix(" " + token)
         with raises(HoldFastError, msg=f"forged generic application accepted before {token!r}") as raised:
             protocol.visit(application, (0, end), 0)

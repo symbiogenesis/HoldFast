@@ -288,6 +288,14 @@ def _c_int_literal(width: str, value: int) -> str:
     return f"({spec.c_type})({value}U)"
 
 
+def _c_integer_expression(op: str, width: str, lhs: str, rhs: str) -> str:
+    spec = runtime_primitives.WIDTH_BY_NAME[width]
+    if op in {"&", "|", "^"}:
+        promoted = "unsigned int" if spec.bits < 32 else spec.unsigned_c_type
+        return f"({spec.c_type})(({promoted})({lhs}) {op} ({promoted})({rhs}))"
+    return f"({spec.c_type})(({lhs}) {op} ({rhs}))"
+
+
 def _decode_escaped_segment(segment: str) -> bytes:
     escapes = {"\\": "\\", '"': '"', "'": "'", "n": "\n", "r": "\r", "t": "\t", "0": "\0"}
     chars: list[str] = []
@@ -2681,16 +2689,12 @@ class _FunctionLowerer:
                 lhs = self._lower_expr(left_n, prefix, pending_ops=pending_ops)
                 lhs = self._hoist_eval(lhs, _TypeRef(width), prefix) if left_n.get("kind") not in {"nat", "name"} else lhs
                 rhs = self._lower_expr(right_n, prefix, pending_ops=pending_ops)
-                spec = runtime_primitives.WIDTH_BY_NAME[width]
                 if pending_ops is not None:
                     if op == "+" and width == "usize":
                         pending_ops.append((node, "PacketSpanLayout.packet_usize_add_no_overflow", None))
                     else:
                         pending_ops.append((node, f"type:{width}", None))
-                if op in {"&", "|", "^"}:
-                    promoted = "unsigned int" if spec.bits < 32 else spec.unsigned_c_type
-                    return f"({spec.c_type})(({promoted})({lhs}) {checked_op} ({promoted})({rhs}))"
-                return f"({spec.c_type})(({lhs}) {checked_op} ({rhs}))"
+                return _c_integer_expression(checked_op, width, lhs, rhs)
 
             if op in {"<", "<=", ">", ">="}:
                 lt = self._expr_type(left_n)
@@ -3957,8 +3961,7 @@ class _FunctionLowerer:
                             idx_c = self._hoist_eval(self._lower_expr(target["index"], prefix), _TypeRef("usize"), prefix)
                             old_v = self._hoist_eval(f"holdfast_span_read({self.backing_name}, {s_ptr}, {idx_c})", _TypeRef(width), prefix)
                             rhs_c = self._lower_expr(val, prefix, pending_ops=pending_ops)
-                            c_ty = self.owner._c_type(_TypeRef(width))
-                            val_c = f"({c_ty})({old_v} {bin_op} {rhs_c})"
+                            val_c = _c_integer_expression(bin_op, width, old_v, rhs_c)
                         else:
                             idx_c = self._lower_expr(target["index"], prefix, pending_ops=pending_ops)
                             if _unwrap_arg(target["index"]).get("kind") not in {"nat", "name"}:
@@ -3970,10 +3973,9 @@ class _FunctionLowerer:
                         lhs = self._lvalue_expr(target)
                         if compound:
                             bin_op, width = self._check_integer_op(st, op_text[:-1])
-                            c_ty = self.owner._c_type(_TypeRef(width))
                             old_v = self._hoist_eval(lhs, _TypeRef(width), prefix)
                             rhs_c = self._lower_expr(val, prefix, pending_ops=pending_ops)
-                            out.append(f"{indent}{lhs} = ({c_ty})({old_v} {bin_op} {rhs_c});")
+                            out.append(f"{indent}{lhs} = {_c_integer_expression(bin_op, width, old_v, rhs_c)};")
                         else:
                             rhs_c = self._lower_expr(val, prefix, pending_ops=pending_ops)
                             out.append(f"{indent}{lhs} = {rhs_c};")

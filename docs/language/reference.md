@@ -316,8 +316,15 @@ public Nat Groups(Nat count, Nat size)
 | Local effect confinement | `effect (!writes(x), !RawIO) { ... }` enforces tighter positive or negative (`!`) effect bounds over the block | M |
 | `break;`, `continue;` | Leave or restart the innermost `while` or `foreach`, closing local loans | M |
 | `break move x;`, `recur(move next);` | Yield the loop result or supply the next iteration's arguments | S ([ownership loops](#ownership-loops)) |
-| Assignment | `x = e;`, `x += e;` and the other compound forms, on `var` locals, fields and indexed elements | M |
+| Assignment | `x = e;` or a [compound assignment](surface-grammar.md#concise-authoring-syntax) such as `count += 1;` or `flags \|= mask;` on a writable local, loan, field or indexed element | M |
 | Propagation | `e?` yields the payload of `Ok` or `Some`. On `Err` or `None`, it returns the failure from the enclosing function. | M |
+
+In `data[i] ^= mask;`, the program evaluates the target once, reads the
+byte at that index, evaluates `mask` and writes the XOR back to the same
+place. This requires both [read and write access](#contracts).
+`&=`, `|=` and `^=` use the same [fixed-width operations](first-release.md#primitive-semantics)
+as `&`, `|` and `^`. Both operands must have the same representation.
+An unsuffixed literal can take its width from the destination.
 
 A range loop supplies bounds, a representable increment and a decreasing
 measure. Author only its functional invariant. Each exit closes the iteration's

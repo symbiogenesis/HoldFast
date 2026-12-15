@@ -202,6 +202,7 @@ let rec is_range = function
 %token LBRACKET RBRACKET DOT COLON AT QUESTION RANGE ARROW EFFECT_ARROW FATARROW IMPLIES IFF PIPE DOLLAR
 %token MINUS SLASH PERCENT LT GT GE NE AND OR NOT AMP BAR CARET TILDE
 %token PLUS_ASSIGN MINUS_ASSIGN STAR_ASSIGN SLASH_ASSIGN MOD_ASSIGN
+%token AMP_ASSIGN BAR_ASSIGN CARET_ASSIGN
 %token ANGLE_GENERIC_OPEN
 %token OWNERSHIP_LOOP
 %token ANNOTATION_OPEN LAMBDA_OPEN
@@ -905,6 +906,8 @@ s_assignment:
   EQUAL { name $startpos $endpos "=" } | PLUS_ASSIGN { name $startpos $endpos "+=" }
 | MINUS_ASSIGN { name $startpos $endpos "-=" } | STAR_ASSIGN { name $startpos $endpos "*=" }
 | SLASH_ASSIGN { name $startpos $endpos "/=" } | MOD_ASSIGN { name $startpos $endpos "%=" }
+| AMP_ASSIGN { name $startpos $endpos "&=" } | BAR_ASSIGN { name $startpos $endpos "|=" }
+| CARET_ASSIGN { name $startpos $endpos "^=" }
 s_match_arm_head:
   pattern=s_arm_pattern guard=option(s_expression_guard) FATARROW { pattern, guard }
 s_arm_pattern:

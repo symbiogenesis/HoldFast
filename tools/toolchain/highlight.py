@@ -34,6 +34,7 @@ PUNCTUATION = {
     "PERCENT": "%", "LT": "<", "GT": ">", "GE": ">=", "NE": "!=", "AND": "&&", "OR": "||",
     "NOT": "!", "AMP": "&", "BAR": "|", "CARET": "^", "TILDE": "~", "DOLLAR": "$", "PLUS_ASSIGN": "+=",
     "MINUS_ASSIGN": "-=", "STAR_ASSIGN": "*=", "SLASH_ASSIGN": "/=", "MOD_ASSIGN": "%=",
+    "AMP_ASSIGN": "&=", "BAR_ASSIGN": "|=", "CARET_ASSIGN": "^=",
     "ANGLE_GENERIC_OPEN": "<", "ANNOTATION_OPEN": "(", "LAMBDA_OPEN": "(",
 }
 

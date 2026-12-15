@@ -2,7 +2,15 @@
 """Compare concise syntax with its explicit semantic controls."""
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import elaborate, loans, parser, rocq_cache, solver_ledger, sync_lowering
+from toolchain import (
+    elaborate,
+    loans,
+    mathematical_authoring,
+    parser,
+    rocq_cache,
+    solver_ledger,
+    sync_lowering,
+)
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import CheckedElaboration
 
@@ -224,8 +232,87 @@ def _runtime() -> None:
     batch.verify_all()
 
 
+def _bitwise_assignments() -> None:
+    source = b"""module BitUpdates;
+public record Flags(byte Bits);
+public byte Mix(byte bits, byte mask) {
+    var value = bits;
+    value &= 0x0F;
+    var flags = Flags(value);
+    flags.Bits |= 0x80;
+    flags.Bits ^=(mask & 7);
+    return flags.Bits;
+}
+public i8 Flip(i8 bits) {
+    var value = bits;
+    value ^= -1i8;
+    return value;
+}
+private usize First() => 0usize;
+public Unit Update(ref Span<byte> data, byte mask)
+    requires data.CanRead && data.CanWrite && First() < data.Length
+{
+    data[First()] ^= mask;
+}
+"""
+    expanded = source
+    for target, op in ((b"value", b"&"), (b"flags.Bits", b"|"), (b"flags.Bits", b"^"),
+                       (b"value", b"^"), (b"data[First()]", b"^")):
+        expanded = expanded.replace(target + b" " + op + b"=", target + b" = " + target + b" " + op)
+    batch = rocq_cache.BatchChecker()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        tree = parser.parse_source(compiled, source, surface=True)
+        checked = elaborate.elaborate(source, tree)
+        plain = elaborate.elaborate(expanded, parser.parse_source(compiled, expanded, surface=True))
+        ensure(checked.gallina.replace(checked.source_sha256, "") == plain.gallina.replace(plain.source_sha256, ""),
+               "compound bitwise assignments changed the checked terms")
+        _replay(checked, batch, "_Mix")
+        for token in (b"&=", b"|=", b"^="):
+            ensure(checked.integer_operations[source.index(token)] == (chr(token[0]), "u8"),
+                   f"missing checked byte operation at {token!r}")
+        formatted = mathematical_authoring.format_checked(compiled, source)[0]
+        ensure(b"flags.Bits ^= (mask & 7);" in formatted, "lost compound assignment layout")
+        for code in (
+            "Nat F(Nat x) => (x ^= 1);", "Unit F() { x & = 1; }", "Unit F() { x |= ; }",
+            "Unit F() { x &&= y; }", "Unit F() { x ||= y; }", "Unit F() { x = (^=); }",
+        ):
+            with raises(HoldFastError, msg=f"accepted malformed assignment: {code}") as error:
+                parser.parse_source(compiled, ("module Bad; " + code).encode(), surface=True)
+            ensure(error.exception.kind == "syntax", str(error.exception))
+        for code in (
+            "Unit F() { let x = 1u8; x |= 2; }", "Unit F(out u8 x) { x &= 1; }",
+            "Unit F() { var x = 1u8; x ^= 256; }", "Unit F() { var x = 1u8; x ^= 1u16; }",
+            "Unit F() { var Nat x = 1; x |= 2; }", "Unit F() { var x = true; x &= false; }",
+            "Unit F(ref u8 x) ~> writes(x) { effect (!reads(x)) { x ^= 1; } return; }",
+            "Unit F(ref Span<byte> d) requires d.CanWrite && 0 < d.Length { d[0] |= 1; }",
+        ):
+            bad = ("module Bad; " + code).encode()
+            syntax = parser.parse_source(compiled, bad, surface=True)
+            with raises(HoldFastError, msg=f"accepted invalid update: {code}") as error:
+                elaborate.elaborate(bad, syntax)
+            ensure(error.exception.kind == "type", str(error.exception))
+    lowered = sync_lowering.lower_module(source, tree, checked=checked)
+    ensure(lowered.c_source.count("First()") == 1, "compound assignment repeated its index call")
+    sync_lowering.verify_lowered_c(lowered, """
+int main(void) {
+    unsigned char backing[2] = {0xf0, 0x55};
+    struct holdfast_span_byte data = {0UL, 0UL, 2UL, 1, 1, 1};
+    for (unsigned bits = 0; bits < 256; ++bits) {
+        for (unsigned mask = 0; mask < 256; ++mask) {
+            if (Mix(bits, mask) != (((bits & 15) | 128) ^ (mask & 7))) return 1;
+        }
+    }
+    if (Flip(-128) != 127 || Flip(0) != -1) return 2;
+    Update(backing, &data, 0x86);
+    return backing[0] != 0x76 || backing[1] != 0x55;
+}
+""")
+    batch.verify_all()
+
+
 def cases() -> list[Case]:
     return [
+        Case("bitwise updates preserve the checked operation and evaluate the index once", _bitwise_assignments, lane="toolchain"),
         Case("inline output locals preserve verdict duties", _verdicts, lane="toolchain"),
         Case("inline output records preserve each field verdict", _aggregate_verdicts, lane="toolchain"),
         Case("concise runtime forms agree under C and kernel replay", _runtime, lane="toolchain"),
