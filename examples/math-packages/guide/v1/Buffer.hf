@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+module Guide.Buffer;
+
+import Sequences.Search;
+
+/// Fill the entire writable span, including an empty one. Each byte is written once.
+/// Return the index of the first copy or the length if empty. Use constant scratch.
+public usize Fill(ref Span<byte> dst, byte value)
+    ~> writes(dst)
+    requires dst.CanRead && dst.CanWrite
+    ensures (forall (usize i) when i < dst.Length => dst[i] == value)
+{
+    dst.Fill(0usize, dst.Length, value);
+    return Search.Find(in dst, value);
+}

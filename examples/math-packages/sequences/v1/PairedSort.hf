@@ -37,6 +37,8 @@ private Unit CompareAdjacent(ref Span<byte> keys, ref Span<byte> payloads, usize
     return ();
 }
 
+/// Sort up to three key and payload pairs stably, using at most three comparisons and constant scratch.
+/// Return false without writing if the lengths differ or exceed three.
 public bool Sort(ref Span<byte> keys, ref Span<byte> payloads)
     ~> writes(keys, payloads)
     requires keys.CanRead && keys.CanWrite && payloads.CanRead && payloads.CanWrite

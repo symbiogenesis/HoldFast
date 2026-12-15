@@ -2,6 +2,7 @@
 module Sequences.Search;
 
 /// Return the first index at or above key, or the length when all keys are smaller.
+/// At most ceil(log2(n + 1)) comparisons on n keys, with constant scratch.
 public usize LowerBound(in Span<byte> keys, byte key)
     ~> reads(keys)
     requires keys.CanRead
@@ -32,6 +33,7 @@ public usize LowerBound(in Span<byte> keys, byte key)
 }
 
 /// Return the first equal index in sorted keys, or the length on a miss.
+/// One lower bound and at most one equality check, with constant scratch.
 public usize BinarySearch(in Span<byte> keys, byte key)
     ~> reads(keys)
     requires keys.CanRead
@@ -48,6 +50,7 @@ else keys.Length)))
 }
 
 /// Scan in order for the first match, returning the length on exhaustion.
+/// At most one comparison per byte and constant scratch.
 public usize Find(in Span<byte> keys, byte key)
     ~> reads(keys)
     requires keys.CanRead
@@ -62,7 +65,7 @@ public usize Find(in Span<byte> keys, byte key)
     return keys.Length;
 }
 
-/// Stop at the first equal byte.
+/// Stop at the first equal byte. Empty inputs fail. One scan with constant scratch.
 public bool Any(in Span<byte> keys, byte key)
     ~> reads(keys)
     requires keys.CanRead
@@ -70,7 +73,7 @@ public bool Any(in Span<byte> keys, byte key)
     return Find(in keys, key) < keys.Length;
 }
 
-/// Stop at the first unequal byte. Empty inputs pass.
+/// Stop at the first unequal byte. Empty inputs pass. One scan with constant scratch.
 public bool All(in Span<byte> keys, byte key)
     ~> reads(keys)
     requires keys.CanRead

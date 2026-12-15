@@ -32,6 +32,7 @@ public record Window<T>(Nat Length, Fn(Nat) -> T Entry);
 /// Slice a sequence model at half-open endpoints.
 public definition Window<T> Slice<T>(Fn(Nat) -> T keys, Nat start, Nat limit) => Window<T>(Common.Length(start, limit), i => keys(start + i));
 
+/// Adding the slice length to a valid start recovers the exclusive limit.
 public lemma SliceLength<T>(Fn(Nat) -> T keys, Nat start, Nat limit)
     requires start <= limit
     ensures start + Slice(keys, start, limit).Length == limit

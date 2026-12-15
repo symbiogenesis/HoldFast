@@ -6,6 +6,7 @@ import PairedSort;
 import Sequences.Search;
 
 /// Sort the caller's key and value bytes together before searching.
+/// Up to three comparisons and constant scratch. Reject lengths above three or unequal lengths without writing.
 public bool Prepare(ref Span<byte> keys, ref Span<byte> values)
     ~> writes(keys, values)
     requires keys.CanRead && keys.CanWrite && values.CanRead && values.CanWrite
@@ -16,6 +17,7 @@ public bool Prepare(ref Span<byte> keys, ref Span<byte> values)
 }
 
 /// A match at the insertion point is the first equal key.
+/// One lower bound with logarithmic comparisons and constant scratch.
 public usize FirstMatch(in Span<byte> keys, byte query)
     ~> reads(keys)
     requires keys.CanRead
@@ -30,6 +32,7 @@ public usize FirstMatch(in Span<byte> keys, byte query)
 }
 
 /// A miss strictly separates all earlier and later keys, including duplicates.
+/// One lower bound with logarithmic comparisons and constant scratch.
 public usize Gap(in Span<byte> keys, byte query)
     ~> reads(keys)
     requires keys.CanRead
@@ -44,6 +47,7 @@ public usize Gap(in Span<byte> keys, byte query)
 }
 
 /// At the end, the strict prefix covers the whole table, even when empty.
+/// One lower bound with logarithmic comparisons and constant scratch.
 public usize PastEnd(in Span<byte> keys, byte query)
     ~> reads(keys)
     requires keys.CanRead
@@ -56,6 +60,7 @@ public usize PastEnd(in Span<byte> keys, byte query)
 }
 
 /// Look up the insertion point and retain both halves of the public contract.
+/// One lower bound with logarithmic comparisons and constant scratch.
 public usize Locate(in Span<byte> keys, byte query)
     ~> reads(keys)
     requires keys.CanRead

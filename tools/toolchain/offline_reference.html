@@ -1,0 +1,99 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+<title>HoldFast · Library and proofs</title>
+<style>
+:root {color-scheme:light dark; --paper:light-dark(#f8f9f5,#162024); --ink:light-dark(#1b3033,#f4f5ef);
+  --line:light-dark(#ced9d7,#3a514e); --sea:light-dark(#006858,#85e5cc); --wash:light-dark(#eaf1ed,#22322f)}
+* {box-sizing:border-box}
+body {margin:0 auto; max-width:78rem; background:var(--paper); color:var(--ink); font:1rem/1.6 system-ui,sans-serif}
+a,summary {color:var(--sea); text-underline-offset:.2em; cursor:pointer}
+h1,h2,h3 {line-height:1.25; margin:.5em 0}
+h1 {font:600 clamp(2rem,5vw,3.5rem)/1.15 Georgia,serif; letter-spacing:-.03em}
+h2 a, nav a {text-decoration:none} a:hover,summary:hover {text-decoration:underline}
+small,h3 {font-weight:600; font-size:.85rem}
+header,nav,main {padding:1.5rem 2rem; overflow-wrap:anywhere}
+header {border-bottom:1px solid var(--line)}
+header a {display:inline-block; padding:.2rem .8rem; border:1px solid var(--line); border-radius:2rem; margin:.3rem .4rem .3rem 0}
+#layout {display:grid; grid-template-columns:17rem minmax(0,1fr)}
+nav {position:sticky; top:0; align-self:start; max-height:100vh; overflow:auto; border-right:1px solid var(--line)}
+nav a:not([hidden]) {display:block} section {margin-top:1.2rem}
+input {display:block; width:100%; padding:.65rem; font:inherit; border:1px solid var(--sea); border-radius:5px}
+article {border-top:1px solid var(--line); padding:1.5rem 0; scroll-margin:1rem}
+article:target {box-shadow:-4px 0 var(--sea); padding-left:1rem}
+article p {white-space:pre-line}
+code {font: .92rem/1.55 ui-monospace,Consolas,monospace}
+pre {white-space:pre-wrap; padding:1rem; background:var(--wash); border-radius:6px}
+details {margin:.75rem 0}
+@media(max-width:48rem) {
+  #layout {display:block} nav {position:static; max-height:17rem; border-bottom:1px solid var(--line)}
+  nav,main,header {padding:1rem} h2 {font-size:1.25rem}
+}
+</style>
+</head>
+<body>
+<header>
+<small>HOLDFAST &nbsp; / &nbsp; OFFLINE REFERENCE</small>
+<h1>Library and proofs</h1>
+<p>Explore $count public declarations and their importing examples. $verdict.</p>
+$tasks
+</header>
+<div id="layout">
+<nav aria-label="Module index">
+<label for="search"><strong>Search the library</strong></label>
+<input type="search" id="search" placeholder="Name, module or text">
+<output id="count" for="search" aria-live="polite"></output>
+$modules
+</nav>
+<main>
+<details><summary>Profile and package lock</summary>
+<p>The mathematical profile checks source contracts. Read <code>requires</code> before calling,
+<code>ensures</code> for the result and <code>~&gt;</code> for permitted effects.
+Proofs and definitions describe mathematical values. Cost notes describe the algorithms.
+Deployed execution needs separate qualification.</p>
+<a href="guide.lock.json">guide@v1 · SHA-256</a> <code>$digest</code>
+</details>
+$articles
+</main>
+</div>
+<script>
+const search = document.querySelector("#search");
+search.value = new URLSearchParams(location.search).get("q") || "";
+const cards = [...document.querySelectorAll("article")];
+const index = cards.map(card => (card.id + " " + card.querySelector("p").textContent +
+    " " + card.querySelector("pre").textContent).toLowerCase());
+function filter() {
+    const terms = search.value.trim().toLowerCase().split(/\s+/);
+    let matches = 0;
+    cards.forEach((card, i) => {
+        card.hidden = !terms.every(term => index[i].includes(term));
+        if (!card.hidden) matches++;
+    });
+    for (const section of document.querySelectorAll("nav section")) {
+        for (const link of section.querySelectorAll("a")) {
+            link.hidden = document.getElementById(link.hash.slice(1)).hidden;
+        }
+        section.hidden = !section.querySelector("a:not([hidden])");
+    }
+    document.querySelector("#count").textContent = matches + " of " + cards.length;
+}
+function reveal() {
+    search.value = "";
+    filter();
+}
+document.addEventListener("click", event => {
+    if (event.target.closest('a[href^="#"]')) reveal();
+});
+window.addEventListener("hashchange", () => {
+    reveal();
+    document.getElementById(location.hash.slice(1))?.scrollIntoView();
+});
+search.addEventListener("input", filter);
+filter();
+</script>
+</body>
+</html>

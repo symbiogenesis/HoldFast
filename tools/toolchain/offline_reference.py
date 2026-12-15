@@ -1,0 +1,182 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Build the [library reference](../../docs/tooling/authoring-tools.md#offline-library-reference) from one locked graph."""
+
+import json
+import tomllib
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from html import escape
+from pathlib import Path
+from string import Template
+from typing import cast
+
+from toolchain import assurance_presets, contract_diff, packages, parser, solver_ledger
+from toolchain.ast import HoldFastError
+from toolchain.atomic import atomic_path
+from toolchain.documentation import DocumentationSource
+from toolchain.elaborate import elaborate_package
+from toolchain.elaborate_types import CheckedElaboration
+from toolchain.hashing import sha256_bytes
+
+WORKSPACE = "examples/math-packages"
+LOCK = "reference/guide.lock.json"
+PAGE = "reference/index.html"
+FILES = (LOCK, PAGE)
+_TASKS = {"Look up a key", "Fill a buffer", "Decode bytes", "Find a proof"}
+
+
+@dataclass(frozen=True)
+class Entry:
+    module: str
+    kind: str
+    summary: str
+    source: str
+    path: str
+    start: int
+
+
+def _entries(closure: packages.Closure, outputs: Mapping[str, CheckedElaboration]) -> dict[str, Entry]:
+    entries: dict[str, Entry] = {}
+    for package, row in sorted(cast("dict[str, dict[str, object]]", closure.lock["packages"]).items()):
+        for module, path in sorted(cast("dict[str, str]", row["modules"]).items()):
+            source = closure.sources[module]
+            docs = DocumentationSource(source)
+            ast = json.loads(outputs[module].syntax)["ast"]
+            declarations, _ = contract_diff.public_interface(ast)
+            for name, node in declarations.items():
+                key = f"{module}.{name}"
+                start, end = cast("Sequence[int]", node["span"])
+                doc = docs.at_offset(start)
+                if not doc or not doc.text.strip() or key in entries:
+                    raise ValueError(f"missing documentation or ambiguous export for {key}")
+                entries[key] = Entry(module, str(node["kind"]), doc.text, source[start:end].decode(),
+                                     f"{package}/{row['revision']}/{path}", start)
+    return entries
+
+
+def _links(catalog: dict[str, object], entries: Mapping[str, Entry]) -> dict[str, set[str]]:
+    if set(catalog) != {"exports", "tasks", "laws", "related", "refusal"}:
+        raise ValueError("incomplete library reference catalog")
+    exports = cast("dict[str, list[str]]", catalog["exports"])
+    names = [f"{module}.{name}" for module, items in exports.items() for name in items]
+    if len(set(names)) != len(names) or set(names) != entries.keys():
+        raise ValueError(f"reference export mismatch: {sorted(set(names) ^ entries.keys())}")
+    tasks = cast("dict[str, str]", catalog["tasks"])
+    if tasks.keys() != _TASKS or not set(tasks.values()) <= entries.keys():
+        raise ValueError("missing task or invalid task destination")
+    links = {key: set[str]() for key in entries}
+    for section in ("laws", "related"):
+        for key, targets in cast("dict[str, list[str]]", catalog[section]).items():
+            if key not in entries or not isinstance(targets, list) or not targets:
+                raise ValueError(f"missing export or links for {key}")
+            for target in targets:
+                if (target not in entries or target == key
+                        or (section == "laws" and entries[target].kind not in {"lemma", "theorem"})):
+                    raise ValueError(f"stale {section} link from {key} to {target}")
+                links[key].add(target)
+                links[target].add(key)
+    return links
+
+
+def _refusal(root: Path, spec: dict[str, str], entries: Mapping[str, Entry], closure: packages.Closure,
+             outputs: Mapping[str, CheckedElaboration]) -> str:
+    """Replay one edit to the selected caller against its original providers, in memory."""
+    name = spec["example"]
+    entry = entries.get(name)
+    if (entry is None or not spec["remove"].strip() or entry.source.splitlines().count(spec["remove"]) != 1
+            or not spec["at"].strip() or entry.source.count(spec["at"]) != 1):
+        raise ValueError(f"stale refusal example for {name}")
+    module = entry.module
+    original = closure.sources[module]
+    change = entry.start + len(entry.source[:entry.source.index(spec["remove"])].encode())
+    edited = original[:change] + original[change + len(spec["remove"].encode()):]
+    line = original[:entry.start].count(b"\n") + entry.source[:entry.source.index(spec["at"])].count("\n") + 1
+    with parser.cached_build(root) as compiled:
+        parsed = parser.parse_source(compiled, edited, surface=True)
+    modules = [(edited, parsed) if key == module else (source, json.loads(outputs[key].syntax))
+               for key, source in closure.sources.items()]
+    try:
+        elaborate_package(modules, scopes=closure.scopes, linked_proofs=True,
+                          require_word_proofs=True, output_limit=packages.MAX_GENERATED_BYTES)
+    except HoldFastError as error:
+        if error.source_bytes != edited or error.kind != spec["kind"] or error.line != line:
+            raise ValueError(f"wrong example refusal for {name} at line {error.line}: {error}") from error
+        return (f'<p><strong>Checked refusal</strong> Removing <code>{escape(spec["remove"].strip())}</code> '
+                f'causes a {escape(error.kind)} error on line {line} at <code>{escape(spec["at"])}</code>.</p>')
+    raise ValueError(f"expected example refusal for {name}, but the edited caller passed")
+
+
+def _render(entries: Mapping[str, Entry], tasks: dict[str, str], links: Mapping[str, set[str]],
+            refusal: dict[str, str], lock_digest: str, *, replay_rocq: bool) -> bytes:
+    def link(key: str, label: str) -> str:
+        return f'<a href="#{escape(key)}">{escape(label)}</a>'
+
+    cards = []
+    index: dict[str, list[str]] = {}
+    for key, entry in sorted(entries.items()):
+        module = entry.module
+        index.setdefault(module, []).append(link(key, key.removeprefix(module + ".")))
+        related = " · ".join(link(target, target) for target in sorted(links[key]))
+        signature, block, body = entry.source.partition("\n{")
+        if entry.kind == "union":
+            signature, block = entry.source, ""
+        signature = signature.removesuffix("\nproof")
+        code = f"<pre><code>{escape(signature)}</code></pre>"
+        if block:
+            label = "Proof" if entry.kind in {"theorem", "lemma"} else "Implementation"
+            code += f"<details><summary>{label}</summary><pre><code>{escape('{' + body)}</code></pre></details>"
+        cards.append(
+            f'<article id="{escape(key)}"><small>{escape(entry.kind)} · math-2 · rocq-gallina</small>'
+            f'<h2>{link(key, key)}</h2><p>{escape(entry.summary)}</p>'
+            f'<code>import {escape(module)};</code>{code}'
+            + refusal.get(key, "")
+            + (f"<p>Related declarations · {related}</p>" if related else "")
+            + f'<a href="../{WORKSPACE}/{escape(entry.path)}">Open {escape(entry.path)}</a></article>'
+        )
+    template = Template(Path(__file__).with_name("offline_reference.html").read_text(encoding="utf-8"))
+    return template.substitute(
+        count=len(entries), digest=lock_digest,
+        verdict="Rocq and rocqchk passed" if replay_rocq else "Diagnostic build · kernel replay skipped",
+        tasks="".join(link(key, label) for label, key in tasks.items()),
+        modules="".join(f'<section><h3>{escape(module)}</h3>{"".join(items)}</section>'
+                        for module, items in index.items()),
+        articles="\n".join(cards),
+    ).encode()
+
+
+def render(root: Path, artifacts: Path, *, replay_rocq: bool) -> bytes:
+    """Reconstruct a page only after checking the imports, examples and reviewed catalog."""
+    workspace, lock = artifacts / WORKSPACE, artifacts / LOCK
+    raw, closure, outputs = packages.checked_modules(root, workspace, lock, linked_proofs=True)
+    catalog_path = workspace / "guide/v1/catalog.toml"
+    if closure.lock["root"] != ["guide", "v1"] or catalog_path.resolve() not in closure.files:
+        raise ValueError("reference needs the locked guide@v1 catalog")
+    data = catalog_path.read_bytes()
+    guide = cast("dict[str, dict[str, object]]", closure.lock["packages"])["guide"]
+    if sha256_bytes(data) != cast("dict[str, str]", guide["files"])["catalog.toml"]:
+        raise ValueError("stale reference catalog")
+    catalog = tomllib.loads(data.decode())
+    entries = _entries(closure, outputs)
+    links = _links(catalog, entries)
+    spec = catalog["refusal"]
+    refusal = _refusal(root, spec, entries, closure, outputs)
+    if any(solver_ledger.ledger(output.gallina) for output in outputs.values()):
+        raise ValueError("reference package has unproved obligations")
+    if replay_rocq:
+        errors, _ = assurance_presets._replay_outputs_in_rocq(outputs, use_cache=False)
+        if errors:
+            raise ValueError("reference kernel replay failed: " + "; ".join(errors))
+    page = _render(entries, catalog["tasks"], links, {spec["example"]: refusal},
+                   sha256_bytes(raw), replay_rocq=replay_rocq)
+    packages.recheck_locked_inputs(root, workspace, lock, raw)
+    return page
+
+
+def publish(root: Path, artifacts: Path, *, replay_rocq: bool) -> None:
+    if any((artifacts / rel).resolve() != artifacts.resolve() / rel for rel in FILES):
+        raise ValueError("reference destination follows a filesystem alias")
+    (artifacts / LOCK).parent.mkdir(parents=True, exist_ok=True)
+    packages.lock_package(root, artifacts / WORKSPACE, "guide", "v1", artifacts / LOCK)
+    page = render(root, artifacts, replay_rocq=replay_rocq)
+    with atomic_path(artifacts / PAGE) as pending:
+        pending.write_bytes(page)

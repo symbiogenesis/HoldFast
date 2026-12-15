@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "guide"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = ["catalog.toml"]
+
+[modules]
+"Guide.Buffer" = "Buffer.hf"
+
+[dependencies]
+containers = "v1"
+encoding = "v1"
+sequences = "v1"
+settings = "v1"
+slices = "v1"

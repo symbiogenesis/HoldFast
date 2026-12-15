@@ -293,6 +293,11 @@ wrapper directory `lib/rustlib/aarch64-unknown-linux-gnu/bin/gcc-ld` on PATH,
 
 ### Offline release closure
 
+Open `artifacts/reference/index.html` in the installed directory for the
+[searchable library and proof reference](../docs/tooling/authoring-tools.md#offline-library-reference).
+Its package lock binds the catalog, library sources and importing examples.
+The verifier rebuilds the index and rechecks the documented failure.
+
 Run `holdfast-parser qualify-release-closure --output DIR` to compare two cold
 builds, exercise the packet walkthrough, and publish the offline bundle. The
 manifest includes the `Contracted` claim inventory and locks for the bundled
