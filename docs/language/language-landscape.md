@@ -23,9 +23,11 @@ in a `with` expression.
 **Editing lists.** [Kotlin](https://kotlinlang.org/docs/coding-conventions.html#trailing-commas)
 and [Swift](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0439-trailing-comma-lists.md)
 illustrate why an item should keep its comma when it moves to the end.
-HoldFast applies the [same rule](surface-grammar.md#concise-authoring-syntax)
-to tuple types, values and patterns, ownership loop bindings and local
-effect lists. [Rust](https://doc.rust-lang.org/reference/expressions/tuple-expr.html)
+HoldFast [requires the comma](surface-grammar.md#concise-authoring-syntax)
+in multiline tuple patterns and forbids it in single-line patterns such as
+`let (x, y) = point;`. It stays optional in tuple types and values,
+ownership loop bindings and local effect lists.
+[Rust](https://doc.rust-lang.org/reference/expressions/tuple-expr.html)
 gives `(x,)` a distinct type. HoldFast has no one-element tuple, so
 `(x,)` remains an error and `(x)` still groups an expression.
 

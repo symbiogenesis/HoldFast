@@ -273,8 +273,10 @@ read-only style verdict. This mode gives no elaboration or proof verdict.
 
 The formatter works from Menhir's complete original token ranges. It preserves
 literal spellings, nested block comments, line comments and the groups of
-`///` comments attached to declarations. Raw and interpolated string tokens
-retain their contents. The formatter keeps a separator between a propagation
+`///` comments attached to declarations. It keeps line breaks inside
+[tuple patterns](../language/surface-grammar.md#concise-authoring-syntax)
+so each nested pattern retains the correct trailing comma. Raw and interpolated
+string tokens retain their contents. The formatter keeps a separator between a propagation
 `?` and an immediately following `?` or `.`. Byte-identical layout reuses the
 original parse and any checked elaboration. When layout changes, the formatter
 compares the complete location-independent syntax and ordered spellings and

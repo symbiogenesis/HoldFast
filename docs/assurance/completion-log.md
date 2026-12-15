@@ -8519,7 +8519,9 @@ occurs once and exercise all 65,536 byte and mask pairs at `-O0` and `-O2`.
 The [proof controls](../../tools/tests/test_holdfast_proof_syntax.py) compare
 empty declaration proofs with explicit assertions and reject false or
 unresolved goals. All seven [number theory theorems](../../examples/number_theory.hf)
-replay without axioms or holes. Trailing commas preserve tuple arity,
+replay without axioms or holes. [Tuple pattern checks](../../tools/tests/test_holdfast_mathematical_authoring.py)
+require the final comma across lines and reject it on one line, including
+in nested patterns. Trailing commas preserve tuple arity,
 [loop bindings](../../tools/tests/test_holdfast_ownership_loops.py) and
 [local effect bounds](../../tools/tests/test_holdfast_flow_effects.py).
 
