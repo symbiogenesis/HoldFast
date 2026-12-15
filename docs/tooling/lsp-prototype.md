@@ -282,7 +282,7 @@ identities, both wire transcripts and both editor observations.
 
 Run `python3 tools/run.py holdfast-lsp --package-definition WORKSPACE LOCK`
 in the native guest for definitions, references, hover, signature help,
-imported call completion, rename and document and workspace symbols in one
+call completion, quick fixes, rename and document and workspace symbols in one
 mathematical package closure. The
 server uses the ordinary locked builder's navigation facts and returns file
 URIs with half-open UTF-16 ranges. Imported aliases and local declarations keep
@@ -316,8 +316,17 @@ remove the whole name and request completion after the dot. The worker checks
 the cursor against a resolved call and compares the current overlay digest
 with the locked bytes minus exactly the missing suffix. It offers the checked
 name only when applying that one edit would restore the entire locked source.
-Another unsaved change, a different prefix or a changed dependency prevents
-the repair. An unchanged locked module needs no repair and gets an empty list.
+The same check can restore a missing argument or its missing suffix in a
+local or imported call. For example, after deleting `1` from `P.Count(n, 1)`,
+request completion just before the closing parenthesis. The edit inserts
+`1` there. The worker uses the innermost matching argument span, including
+for nested calls.
+
+Clients supporting literal `quickfix` actions and versioned document changes
+can also request a quick fix at the same cursor, with an empty selection.
+The action includes the current document version. Another unsaved change,
+a different prefix or a changed dependency prevents the repair. An unchanged
+locked module needs no repair and gets an empty list.
 
 Workspace symbol search covers authored top-level functions, definitions,
 constants, theorems and lemmas in the checked closure. A query matches a
@@ -336,7 +345,7 @@ worker rechecks the exact lock bytes, parser, compiler, manifests and all
 declared files against the lock. A new lock requires a successful package
 build before it can replace the snapshot. Worker exit releases the snapshot.
 
-Except for the single completion repair, every open member of the closure
+Except for a single checked repair, every open member of the closure
 must match its locked bytes on each query.
 A changed overlay, out-of-sync dependency, stale lock, failed build or worker
 timeout returns `RequestFailed`. An out-of-sync requested document returns
@@ -376,6 +385,8 @@ and hover range, and compare the local outline with a search for a name
 exported by two modules. Both clients receive the same UTF-16 ranges,
 see refusals after an unsaved edit and recover after restoring the source.
 They apply the completion edit and navigate to the imported declaration again.
+Both clients also request completion for a missing argument, apply its
+versioned quick fix and check that the repaired call needs no further edit.
 They check refusal when the provider is closed or the new name conflicts,
 apply a rename to both open files and check refusal against the stale lock. The
 report binds the observations to both client identities, the advertised

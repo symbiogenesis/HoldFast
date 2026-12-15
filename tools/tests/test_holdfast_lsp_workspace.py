@@ -76,10 +76,21 @@ def _change(path: Path, version: int, text: str) -> dict[str, object]:
                                              "contentChanges": [{"text": text}]})
 
 
+def _capabilities(edits: bool) -> dict[str, object]:
+    return {"workspace": {"workspaceEdit": {"documentChanges": edits}},
+            "textDocument": {"codeAction": {"codeActionLiteralSupport": {"codeActionKind": {"valueSet": ["quickfix"]}}}}}
+
+
+def _fix(identity: int, path: Path, row: int, column: int, kind: str = "quickfix") -> dict[str, object]:
+    point = {"line": row, "character": column}
+    return _request("textDocument/codeAction", {"textDocument": {"uri": path.as_uri()},
+                                                "range": {"start": point, "end": point},
+                                                "context": {"diagnostics": [], "only": [kind]}}, identity)
+
+
 def _session(workspace: Path, lock: Path, messages: list[dict[str, object]], *,
              edits: bool = False) -> dict[object, dict[str, object]]:
-    capabilities = {"workspace": {"workspaceEdit": {"documentChanges": edits}}}
-    wire = [_request("initialize", {"capabilities": capabilities}), _notice("initialized"), *messages,
+    wire = [_request("initialize", {"capabilities": _capabilities(edits)}), _notice("initialized"), *messages,
             _request("shutdown", identity=99), _notice("exit")]
     process = subprocess.run([*server_command(), "--package-definition", str(workspace), str(lock)],
                              input=b"".join(map(frame, wire)), capture_output=True, timeout=120, check=False)
@@ -278,6 +289,49 @@ def _recover_imported_call() -> None:
         stale = _session(workspace, lock, messages[:2])
         ensure(cast("dict[str, object]", stale[2]["error"])["code"] == -32803,
                "stale locked dependency supplied a completion")
+
+
+def _recover_argument() -> None:
+    with TemporaryDirectory(prefix="holdfast-call-fix-") as tmp:
+        workspace = Path(tmp)
+        provider = _module(workspace, "measure", "Measure.Core", _PROVIDER)
+        source = ("module Scale.App;\r\nimport Measure.Core as M;\r\n"
+                  "public definition Nat Total(Nat limit) => /* 🚀 */ M.Count(M.Count(limit) + 1);\r\n")
+        client = _module(workspace, "scale", "Scale.App", source, 'measure = "v1"\n')
+        lock = workspace / "lock.json"
+        packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
+        partial = source.replace("Count(limit)", "Count(li)")
+        column = _column(source.splitlines()[2], "limit) +") + 2
+        start = _column(source.splitlines()[2], "M.Count(M") + len("M.Count(")
+        messages = [_open(client, partial), _at("completion", 2, client, 2, column),
+                    _fix(3, client, 2, column), _fix(4, client, 2, column - 1),
+                    _fix(5, client, 2, column, "refactor"), _open(provider, _PROVIDER + "// changed"),
+                    _fix(6, client, 2, column), _change(provider, 2, _PROVIDER),
+                    _change(client, 8, source.replace("M.Count(limit) + 1", "")), _fix(7, client, 2, start),
+                    _change(client, 9, partial + "// unrelated"), _fix(8, client, 2, column),
+                    _change(client, 10, source), _fix(9, client, 2, column)]
+        replies = _session(workspace, lock, messages, edits=True)
+        for identity, version, cursor, text in ((3, 1, column, "mit"), (7, 8, start, "M.Count(limit) + 1")):
+            point = {"line": 2, "character": cursor}
+            insertion = {"range": {"start": point, "end": point}, "newText": text}
+            edit = {"documentChanges": [{"textDocument": {"uri": client.as_uri(), "version": version},
+                                          "edits": [insertion]}]}
+            ensure(replies[identity].get("result") == [{"title": "Restore argument 1 of Count from locked source",
+                                                       "kind": "quickfix", "edit": edit}],
+                   f"wrong checked argument repair: {replies[identity]}")
+            if identity == 3:
+                item = {"label": "limit", "kind": 12, "detail": "definition Nat Count(Nat n)\nModule Measure.Core",
+                        "textEdit": insertion}
+                ensure(replies[2].get("result") == {"isIncomplete": True, "items": [item]},
+                       f"wrong argument completion: {replies[2]}")
+        for identity in (4, 6, 8):
+            ensure(cast("dict[str, object]", replies[identity]["error"])["code"] == -32803,
+                   f"locked repair ignored input changes: {replies[identity]}")
+        ensure(replies[5].get("result") == replies[9].get("result") == [],
+               "excluded action or already repaired source received a quick fix")
+        unversioned = _session(workspace, lock, messages[:3])
+        ensure(cast("dict[str, object]", unversioned[3]["error"])["code"] == -32803,
+               "client lacking document versions got a workspace quick fix")
 
 
 def _rename(identity: int, path: Path, line: int, column: int, name: str) -> dict[str, object]:
@@ -479,6 +533,7 @@ def _qualification_transcript() -> None:
         proposal = {"isIncomplete": True, "items": [item]}
         capabilities = {"positionEncoding": "utf-16", "definitionProvider": True, "referencesProvider": True,
                         "renameProvider": {"prepareProvider": True},
+                        "codeActionProvider": {"codeActionKinds": ["quickfix"]},
                         "workspaceSymbolProvider": True, "hoverProvider": True, "documentSymbolProvider": True,
                         "completionProvider": {"resolveProvider": False},
                         "signatureHelpProvider": {"triggerCharacters": ["(", ","]}}
@@ -486,13 +541,20 @@ def _qualification_transcript() -> None:
         from_server = "server_to_client"
         prepared = {"range": use["range"], "placeholder": "Count"}
         preview = {"documentChanges": [
-            {"textDocument": {"uri": client.as_uri(), "version": 6},
+            {"textDocument": {"uri": client.as_uri(), "version": 8},
              "edits": [{"range": use["range"], "newText": "Measure"}]},
             {"textDocument": {"uri": provider.as_uri(), "version": 1},
              "edits": [{"range": opened["range"], "newText": "Measure"}]},
         ]}
+        point = {"line": 2, "character": argument}
+        insertion = {"range": {"start": point, "end": point}, "newText": "1"}
+        completion = {"isIncomplete": True, "items": [{"label": "1", "kind": 12,
+                      "detail": "definition Nat Count(Nat n, Nat step)\nModule Editor.Provider", "textEdit": insertion}]}
+        fixes = [{"title": "Restore argument 2 of Count from locked source", "kind": "quickfix",
+                  "edit": {"documentChanges": [{"textDocument": {"uri": client.as_uri(), "version": 7},
+                                                "edits": [insertion]}]}}]
         frames: list[tuple[str, dict[str, object]]] = [
-            (from_client, _request("initialize", {"capabilities": {"workspace": {"workspaceEdit": {"documentChanges": True}}}})),
+            (from_client, _request("initialize", {"capabilities": _capabilities(True)})),
             (from_server, {"id": 1, "result": {"capabilities": capabilities}}),
             (from_client, _open(client, trial.DISK)),
             (from_client, _definition(2, client, 2, column)),
@@ -542,6 +604,14 @@ def _qualification_transcript() -> None:
             (from_client, _change(client, 6, trial.DISK)),
             (from_client, _definition(41, client, 2, column)),
             (from_server, {"id": 41, "result": opened}),
+            (from_client, _change(client, 7, trial.MISSING)),
+            (from_client, _at("completion", 47, client, 2, argument)),
+            (from_server, {"id": 47, "result": completion}),
+            (from_client, _fix(48, client, 2, argument)),
+            (from_server, {"id": 48, "result": fixes}),
+            (from_client, _change(client, 8, trial.DISK)),
+            (from_client, _fix(49, client, 2, argument)),
+            (from_server, {"id": 49, "result": []}),
             (from_client, _rename(42, client, 2, column, "Measure")),
             (from_server, {"id": 42, "error": {"code": -32803}}),
             (from_client, _open(provider, trial.PROVIDER)),
@@ -551,12 +621,13 @@ def _qualification_transcript() -> None:
             (from_server, {"id": 44, "error": {"code": -32803}}),
             (from_client, _rename(45, client, 2, column, "Measure")),
             (from_server, {"id": 45, "result": preview}),
-            (from_client, _change(client, 7, trial.RENAMED)),
+            (from_client, _change(client, 9, trial.RENAMED)),
             (from_client, _change(provider, 2, trial.RENAMED_PROVIDER)),
             (from_client, _rename(46, client, 2, column, "Scale")),
             (from_server, {"id": 46, "error": {"code": -32803}}),
         ]
         observation: dict[str, object] = {"fresh": opened, "dirty": -32803, "restored": opened, "source": trial.RENAMED,
+                                         "argument": completion, "fixes": fixes, "after": [],
                                          "blocked": -32803, "prepared": prepared, "conflict": -32803,
                                          "preview": preview, "stale": -32803, "dependency": trial.RENAMED_PROVIDER,
                                          "refused": -32803, "proposal": proposal, "repaired": opened,
@@ -599,15 +670,19 @@ def _qualification_transcript() -> None:
             (45, (from_client, _at("completion", 40, client, 2, column)), "wrong UTF-16 position"),
             (46, (from_server, {"id": 40, "result": {**proposal, "items": []}}), "navigation locations differ"),
             (47, (from_client, _change(client, 6, trial.PREFIX)), "navigation used an unexpected overlay"),
-            (51, (from_server, {"id": 42, "result": preview}), "dirty overlay retained a navigation result"),
-            (54, (from_server, {"id": 43, "result": {"range": opened["range"], "placeholder": "Count"}}),
+            (51, (from_client, _at("completion", 47, client, 2, column)), "wrong UTF-16 position"),
+            (53, (from_client, _fix(48, client, 2, argument - 1)), "wrong locked quick fix"),
+            (54, (from_server, {"id": 48, "result": []}), "navigation locations differ on the wire"),
+            (57, (from_server, {"id": 49, "result": fixes}), "navigation locations differ on the wire"),
+            (59, (from_server, {"id": 42, "result": preview}), "dirty overlay retained a navigation result"),
+            (62, (from_server, {"id": 43, "result": {"range": opened["range"], "placeholder": "Count"}}),
              "navigation locations differ on the wire"),
-            (56, (from_server, {"id": 44, "result": preview}), "dirty overlay retained a navigation result"),
-            (58, (from_server, {"id": 45, "result": {"documentChanges": preview["documentChanges"][:1]}}),
+            (64, (from_server, {"id": 44, "result": preview}), "dirty overlay retained a navigation result"),
+            (66, (from_server, {"id": 45, "result": {"documentChanges": preview["documentChanges"][:1]}}),
              "navigation locations differ on the wire"),
-            (60, (from_client, _change(provider, 1, trial.RENAMED_PROVIDER)), "stale provider overlay"),
-            (60, (from_client, _change(provider, 2, trial.PROVIDER)), "incomplete workspace edit application"),
-            (62, (from_server, {"id": 46, "result": preview}), "dirty overlay retained a navigation result"),
+            (68, (from_client, _change(provider, 1, trial.RENAMED_PROVIDER)), "stale provider overlay"),
+            (68, (from_client, _change(provider, 2, trial.PROVIDER)), "incomplete workspace edit application"),
+            (70, (from_server, {"id": 46, "result": preview}), "dirty overlay retained a navigation result"),
         )
         for index, replacement, expected in controls:
             changed = frames.copy()
@@ -626,6 +701,8 @@ def cases() -> list[Case]:
         Case("LSP locked workspace repairs only the missing imported callee suffix", _recover_imported_call,
              lane="toolchain"),
         Case("LSP renames only bound scalar package references across versioned buffers", _workspace_rename,
+             lane="toolchain"),
+        Case("LSP repairs missing or partial arguments with versioned locked edits", _recover_argument,
              lane="toolchain"),
         Case("LSP locked workspace symbol search refuses oversized results", _workspace_symbol_budget, lane="toolchain"),
         Case("LSP locked workspace qualification binds the editor transcript", _qualification_transcript),

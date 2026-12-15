@@ -146,6 +146,7 @@ class Server:
         self._token_deltas = False
         self._versioned_edits = False
         self._comparison_actions = False
+        self._package_fixes = False
         self.generation = 0
         self.initialized = False
         self.ready = False
@@ -322,13 +323,19 @@ class Server:
                 _invalid("formatting requires positive tabSize and Boolean insertSpaces")
         new_name = ""
         wants_comparison = False
-        if method == lsp_actions.METHOD:
-            if not self._comparison_actions:
-                return _error(request_id, -32803, "Code actions require versioned edits and literal rewrite actions")
+        wants_fix = False
+        if method == lsp_actions.METHOD and requested_range is not None:
+            if not (self._comparison_actions or self._package_fixes):
+                return _error(request_id, -32803, "Code actions require versioned edits and supported literal actions")
             context = _object(params.get("context"))
             if not isinstance(context.get("diagnostics"), list):
                 _invalid("code action context requires a diagnostics list")
-            wants_comparison = "only" not in context or lsp_actions.supports(context["only"])
+            kinds = context.get("only", [""])
+            wants_comparison = lsp_actions.supports(kinds) and self._comparison_actions
+            wants_fix = (self._package_fixes and lsp_actions.supports(kinds, lsp_workspace.FIX_KIND)
+                         and requested_range[0] == requested_range[1])
+            if wants_fix:
+                position = requested_range[0]
         if method in lsp_workspace.RENAME_METHODS and not self._versioned_edits:
             return _error(request_id, -32803, "Rename requires versioned documentChanges support")
         if method == "textDocument/rename":
@@ -338,7 +345,7 @@ class Server:
         try:
             token_result = None
             workspace_result: lsp_workspace.Answer = False
-            if method in lsp_workspace.METHODS and workspace_lookup is not None:
+            if (method in lsp_workspace.METHODS or wants_fix) and workspace_lookup is not None:
                 documents = self.documents.copy()
                 desynchronized = self.desynchronized.copy()
                 workspace_result = workspace_lookup(method, snapshot, position, documents, desynchronized,
@@ -428,7 +435,10 @@ class Server:
                 code_actions = _object(text_capabilities.get("codeAction", {}))
                 literals = _object(code_actions.get("codeActionLiteralSupport", {}))
                 kinds = _object(literals.get("codeActionKind", {}))
-                comparison_actions = lsp_actions.supports(kinds.get("valueSet", [])) and versioned_edits
+                actions = kinds.get("valueSet", [])
+                comparison_actions = lsp_actions.supports(actions) and versioned_edits
+                package_fixes = (self.workspace_lookup is not None and versioned_edits
+                                 and lsp_actions.supports(actions, lsp_workspace.FIX_KIND))
                 semantic = _object(text_capabilities.get("semanticTokens", {}))
                 token_requests = _object(semantic.get("requests", {}))
                 full_tokens = token_requests.get("full", False)
@@ -458,9 +468,12 @@ class Server:
                 if versioned_edits:
                     _object(_object(reply.get("result")).get("capabilities"))["renameProvider"] = {
                         "prepareProvider": True}
-                if comparison_actions:
+                if comparison_actions or package_fixes:
+                    advertised = ([lsp_actions.KIND] if comparison_actions else [])
+                    if package_fixes:
+                        advertised.append(lsp_workspace.FIX_KIND)
                     _object(_object(reply.get("result")).get("capabilities"))["codeActionProvider"] = {
-                        "codeActionKinds": [lsp_actions.KIND]}
+                        "codeActionKinds": advertised}
                 if self.workspace_symbols is not None:
                     _object(_object(reply.get("result")).get("capabilities"))["workspaceSymbolProvider"] = True
                 try:
@@ -471,6 +484,7 @@ class Server:
                 self._token_deltas = token_deltas
                 self._versioned_edits = versioned_edits
                 self._comparison_actions = comparison_actions
+                self._package_fixes = package_fixes
                 return [reply]
             if method == "shutdown" and request:
                 self.invalidate_inspections()

@@ -13,10 +13,10 @@ METHOD = "textDocument/codeAction"
 KIND = "refactor.rewrite"
 
 
-def supports(kinds: object) -> bool:
+def supports(kinds: object, action: str = KIND) -> bool:
     if not isinstance(kinds, list) or not all(isinstance(kind, str) for kind in kinds):
         raise ValueError("expected a list of code action kinds")
-    return any(kind in {"", "refactor", KIND} for kind in kinds)
+    return any(not kind or kind == action or action.startswith(kind + ".") for kind in kinds)
 
 
 def actions(snapshot: SourceSnapshot, selection: QueryRange) -> list[dict[str, object]]:

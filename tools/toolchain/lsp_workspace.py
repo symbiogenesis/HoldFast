@@ -11,6 +11,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, cast
 
+from toolchain import lsp_actions
 from toolchain._isolated_worker import IsolatedBatchWorker, write_batch_reply
 from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, trivia_end
 from toolchain.elaborate_types import CheckedElaboration, PackageScope
@@ -36,6 +37,7 @@ type Lookup = Callable[
 type Symbols = Callable[[str, Mapping[str, SourceSnapshot], Set[str]], Answer]
 
 SYMBOL_METHOD = "workspace/symbol"
+FIX_KIND = "quickfix"
 RENAME_METHODS = frozenset({"textDocument/prepareRename", "textDocument/rename"})
 METHODS = frozenset({"textDocument/definition", "textDocument/references", "textDocument/hover",
                      "textDocument/signatureHelp", "textDocument/documentSymbol", "textDocument/completion"}) | RENAME_METHODS
@@ -66,6 +68,8 @@ def lookup(workspace: Path, lock: Path, method: str, snapshot: SourceSnapshot, p
     if method in RENAME_METHODS:
         request["versions"] = {uri: document.version for uri, document in documents.items()}
         request["new_name"] = new_name
+    if method == lsp_actions.METHOD:
+        request["version"] = snapshot.version
     return _request(workspace, lock, request, documents, desynchronized)
 
 
@@ -109,6 +113,7 @@ class _Call:
     commas: tuple[int, ...]
     name: Site | None
     target: Site | None
+    arguments: tuple[Site, ...]
 
 
 def _scalar_discovery(module: str, output: CheckedElaboration, source: bytes, targets: Mapping[Site, Site],
@@ -145,7 +150,8 @@ def _scalar_discovery(module: str, output: CheckedElaboration, source: bytes, ta
         if (not source.startswith(b"(", opening) or not source.startswith(b")", closing)
                 or any(not source.startswith(b",", comma) for comma in commas)):
             raise InspectionError("Call delimiters differ from the checked syntax")
-        calls.append(_Call(opening + 1, closing, commas, use, targets.get(use) if use else None))
+        calls.append(_Call(opening + 1, closing, commas, use, targets.get(use) if use else None,
+                           tuple(Site.at(module, arg) for arg in arguments)))
     return tuple(calls)
 
 
@@ -255,25 +261,48 @@ def _signature_help(snapshot: _NavigationSnapshot, module: str, offset: int) -> 
     return result
 
 
-def _recover_call(snapshot: _NavigationSnapshot, module: str, offset: int, digest: str) -> dict[str, object]:
-    """Require that restoring one missing callee suffix yields the exact checked caller."""
-    for call in snapshot.calls.get(module, ()):
+@dataclass(frozen=True)
+class _Repair:
+    title: str
+    label: str
+    kind: int
+    detail: str
+    edit: dict[str, object]
+
+
+def _recover_call(snapshot: _NavigationSnapshot, module: str, offset: int, digest: str) -> _Repair:
+    """Require that restoring one missing suffix yields the exact checked caller."""
+    source = snapshot.sources[module]
+    document = SourceSnapshot(snapshot.paths[module].as_uri(), 0, source.decode("utf-8"), 1)
+    calls = snapshot.calls.get(module, ())
+    for call in calls:
         use, target = call.name, call.target
         if (use is None or target is None or target.module == module or not use.start <= offset < use.end
                 or target not in snapshot.signatures):
             continue
-        source = snapshot.sources[module]
         if sha256_bytes(source[:offset] + source[use.end:]) != digest:
             break
         name = snapshot.declarations[target].name
         if source[use.start:use.end] != name.encode("utf-8"):
             raise InspectionError("Completion differs from the resolved imported name")
-        document = SourceSnapshot(snapshot.paths[module].as_uri(), 0, source.decode("utf-8"), 1)
         span = {"start": document.byte_position(use.start), "end": document.byte_position(offset)}
-        return {"isIncomplete": True, "items": [{"label": name, "kind": 3,
-                "detail": f"{snapshot.signatures[target].label}\nModule {target.module}",
-                "textEdit": {"range": span, "newText": name}}]}
-    raise InspectionError("Open module differs beyond the selected imported call")
+        return _Repair(f"Restore {name} from locked source", name, 3,
+                       f"{snapshot.signatures[target].label}\nModule {target.module}", {"range": span, "newText": name})
+    for call in sorted(calls, key=lambda item: item.end - item.start):
+        target = call.target
+        if target is None or target not in snapshot.signatures:
+            continue
+        for index, arg in enumerate(call.arguments, 1):
+            if not arg.start <= offset < arg.end or sha256_bytes(source[:offset] + source[arg.end:]) != digest:
+                continue
+            point = document.byte_position(offset)
+            expression = source[arg.start:arg.end].decode("utf-8")
+            name = snapshot.declarations[target].name
+            edit = {"range": {"start": point, "end": point}, "newText": source[offset:arg.end].decode("utf-8")}
+            return _Repair(f"Restore argument {index} of {name} from locked source",
+                           expression.splitlines()[0][:128], 12,
+                           f"{snapshot.signatures[target].label}\nModule {target.module}", edit)
+    raise InspectionError("Open module differs beyond the selected call")
 
 
 def _check_rename(snapshot: _NavigationSnapshot, workspace: Path, lock: Path, target: Site, name: str,
@@ -359,21 +388,29 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace
     if query is None and primary is None:
         return False
 
-    completion = None
+    repair = None
     for uri, digest in packages._object(request["overlays"], "open overlays").items():
         module = modules.get(_local_path(uri))
         if module is not None and digest != snapshot.source_sha256[module]:
-            if (query is not None or request["method"] != "textDocument/completion"
+            if (query is not None or request["method"] not in ("textDocument/completion", lsp_actions.METHOD)
                     or uri != request["uri"] or not isinstance(digest, str)):
                 raise InspectionError("Open module differs from the locked package source")
-            completion = _recover_call(snapshot, module, cast("int", request["offset"]), digest)
+            repair = _recover_call(snapshot, module, cast("int", request["offset"]), digest)
 
     if query is not None:
         return _symbols(snapshot, query)
 
     method = request["method"]
     if method == "textDocument/completion":
-        return completion or {"isIncomplete": True, "items": []}
+        items = [] if repair is None else [{"label": repair.label, "kind": repair.kind,
+                                             "detail": repair.detail, "textEdit": repair.edit}]
+        return {"isIncomplete": True, "items": items}
+    if method == lsp_actions.METHOD:
+        if repair is None:
+            return []
+        document = {"uri": request["uri"], "version": request["version"]}
+        return [{"title": repair.title, "kind": FIX_KIND,
+                 "edit": {"documentChanges": [{"textDocument": document, "edits": [repair.edit]}]}}]
     if method == "textDocument/documentSymbol":
         return _symbols(snapshot, "", primary)
     if (method == "textDocument/references" or method in RENAME_METHODS) and not snapshot.complete_references:
