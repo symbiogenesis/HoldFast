@@ -3,9 +3,9 @@
 Use [Collections.Bytes](../../examples/math-packages/collections/v1/Bytes.hf)
 to keep a vector, ring FIFO, map or set in caller-supplied storage.
 The [importing client](../../examples/math-packages/containers/v1/Client.hf)
-logs a byte, schedules a byte and reads and saves settings. To check its
-contracts against the locked provider, run these commands from the repository
-root. Use `python3` on Linux.
+logs a byte, schedules and dispatches bytes, and reads and saves settings.
+To check its contracts against the locked provider, run these commands from
+the repository root. Use `python3` on Linux.
 
 ```console
 python tools/run.py holdfast-parser lock-package examples/math-packages containers v1 --output containers.lock
@@ -55,14 +55,25 @@ in Linux or WSL.
 python3 tools/run.py test --only holdfast_bounded_collections --require-toolchain
 ```
 
-The [Rocq proofs](../../tools/rocq/bounded_collections.v) use the generated
-results and post-states. They relate every head and count at capacity four
-to the [ring transfer model](../assurance/workflow-contract.md#bounded-fifo-ring-trial-and-disposition).
+The [FIFO proof](../../tools/rocq/bounded_fifo.v) reads the generated results
+and post-states at every capacity representable by `usize`. It follows the
+head one step at a time. For each live position `i`, the slot is
+`(head + i) mod capacity` using unbounded arithmetic. With space available,
+`Enqueue` writes only the next free slot. On success, `Dequeue` removes the
+head from the live slots and returns the byte that `Front` sees. Repeated
+calls drain the sequence in order, then report absence. At capacity zero
+the ring is both full and empty. All three operations return `false`
+without changing caller state.
+
+The [collection proofs](../../tools/rocq/bounded_collections.v) retain the
+four-slot comparison with the [ring transfer model](../assurance/workflow-contract.md#bounded-fifo-ring-trial-and-disposition).
 They also check append framing, first-match search, binding replacement,
 reinsertion, exhaustion, removal and agreement between the map and set.
 The [C11 checks](../../tools/tests/fixtures/bounded_collections.c)
 run instrumented operations at capacities zero through 256. They cover
 every starting head and every byte key, including full replacement and
-wraparound. The source proofs and C checks concern initialized byte spans.
+wraparound. A fault that changes the wrapped byte when four entries are
+live first fails at capacity five. The source proofs and C checks concern
+initialized byte spans.
 The [executable assurance rules](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 govern deployment claims.

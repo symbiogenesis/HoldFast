@@ -1,0 +1,337 @@
+(* SPDX-License-Identifier: Apache-2.0 *)
+
+From Stdlib Require Import ZArith Lia Lists.List Bool.Bool.
+Require Import bounded_bytes bounded_words.
+Import HoldFast_Collections_Bytes.
+
+(* Interpret the [byte ring](../../examples/math-packages/collections/v1/Bytes.hf)
+   directly over its generated words and byte store. A logical traversal
+   takes one step per element, independently of the tail calculation. *)
+Module BoundedFifo.
+Module W := HoldFastWordReplay.
+Local Abbreviation byte := (holdfast_int 0).
+Local Abbreviation word := (holdfast_int 4).
+Local Abbreviation span := (holdfast_Span byte).
+Local Abbreviation read := (holdfast_Span_Read byte).
+Local Abbreviation len := (holdfast_Span_Length byte).
+Local Abbreviation write := (holdfast_Span_Write byte).
+Local Abbreviation ltIndex := (holdfast_int_lt 4).
+Local Abbreviation add := (holdfast_int_add 4).
+Local Abbreviation sub := (holdfast_int_sub 4).
+Local Abbreviation zero := (holdfast_nat_to_usize 0).
+Local Abbreviation one := (holdfast_nat_to_usize 1).
+
+Definition value (i : word) := Z.to_nat (W.unsigned 4 i).
+
+Lemma value_zero : value zero = 0.
+Proof. reflexivity. Qed.
+
+Lemma value_one : value one = 1.
+Proof. reflexivity. Qed.
+
+Lemma value_inj a b : value a = value b -> a = b.
+Proof.
+  unfold value. intro same. apply holdfast_int_le_antisym;
+    apply (proj2 (W.le 4 _ _ eq_refl)); pose proof (W.range 4 a); pose proof (W.range 4 b); lia.
+Qed.
+
+Lemma below a b : ltIndex a b = (value a <? value b).
+Proof.
+  apply eq_true_iff_eq. rewrite W.lt by reflexivity. rewrite Nat.ltb_lt.
+  unfold value. pose proof (W.range 4 a). pose proof (W.range 4 b). lia.
+Qed.
+
+Lemma sum_bounded a b c :
+  value a + value b <= value c -> value (add a b) = value a + value b.
+Proof.
+  unfold value. intro bound.
+  pose proof (W.range 4 a). pose proof (W.range 4 b). pose proof (W.range 4 c).
+  rewrite W.sum by lia. lia.
+Qed.
+
+Lemma difference a b :
+  value b <= value a -> value (sub a b) = value a - value b.
+Proof.
+  unfold value. intro bound. pose proof (W.range 4 a). pose proof (W.range 4 b).
+  pose proof (W.range 4 (sub a b)) as r. rewrite W.full_capacity in r.
+  pose proof (W.sum_cases 4 b (sub a b)) as h.
+  cbv zeta in h. rewrite holdfast_int_sub_add in h. lia.
+Qed.
+
+Local Opaque value holdfast_int_lt holdfast_int_add holdfast_int_sub holdfast_int_eq.
+
+Definition valid (s : span) h n :=
+  value n <= value (len s) /\ (value h < value (len s) \/ value h = 0).
+
+Definition step c h := if holdfast_int_eq 4 (add h one) c then zero else add h one.
+
+Lemma step_position c h : value h < value c ->
+  value (step c h) = if S (value h) =? value c then 0 else S (value h).
+Proof.
+  intro inside. assert (next : value (add h one) = S (value h)).
+  { rewrite (sum_bounded _ _ c); rewrite value_one; lia. }
+  unfold step. destruct (holdfast_int_eq 4 (add h one) c) eqn:equal.
+  - apply holdfast_int_eq_true in equal. rewrite equal in next.
+    now rewrite next, Nat.eqb_refl, value_zero.
+  - destruct (Nat.eqb_spec (S (value h)) (value c)); [|exact next].
+    assert (add h one = c) as same by (apply value_inj; lia).
+    rewrite same, holdfast_int_eq_refl in equal. discriminate.
+Qed.
+
+Lemma step_inside c h : value h < value c -> value (step c h) < value c.
+Proof.
+  intro inside. rewrite step_position by assumption.
+  destruct (Nat.eqb_spec (S (value h)) (value c)); lia.
+Qed.
+
+Fixpoint slot c h i :=
+  match i with
+  | 0 => h
+  | S k => slot c (step c h) k
+  end.
+
+Theorem slot_position c h i : value h < value c -> i < value c ->
+  value (slot c h i) =
+  if i <? value c - value h then value h + i else i - (value c - value h).
+Proof.
+  revert h. induction i as [|i IH]; intros h inside bound; cbn [slot].
+  - destruct (Nat.ltb_spec0 0 (value c - value h)); lia.
+  - rewrite IH by (try apply step_inside; lia).
+    rewrite step_position by assumption.
+    destruct (Nat.eqb_spec (S (value h)) (value c));
+      [destruct (Nat.ltb_spec0 i (value c - 0)) |
+       destruct (Nat.ltb_spec0 i (value c - S (value h)))];
+      destruct (Nat.ltb_spec0 (S i) (value c - value h)); lia.
+Qed.
+
+Lemma slot_distinct c h i j :
+  value h < value c -> i < j -> j < value c -> slot c h j <> slot c h i.
+Proof.
+  intros inside prior bound same.
+  apply (f_equal value) in same. rewrite !slot_position in same by lia.
+  destruct (Nat.ltb_spec0 j (value c - value h)),
+    (Nat.ltb_spec0 i (value c - value h)); lia.
+Qed.
+
+Definition live_slot (s : span) h n p :=
+  exists i, i < value n /\ p = slot (len s) h i.
+
+Theorem live_slot_location s h n i : valid s h n -> i < value n ->
+  let p := slot (len s) h i in
+  value p = (value h + i) mod value (len s) /\ value p < value (len s).
+Proof.
+  intros [live head] bound. cbv zeta. rewrite slot_position by lia.
+  destruct (Nat.ltb_spec0 i (value (len s) - value h)).
+  - rewrite Nat.mod_small by lia. lia.
+  - split; [apply Nat.mod_unique with (q := 1)|]; lia.
+Qed.
+
+Lemma write_frame s p q x : p <> q -> read (write s p x) q = read s q.
+Proof.
+  intro different. apply holdfast_Span_Read_write_other_ne.
+  unfold holdfast_int_ne. destruct (holdfast_int_eq 4 p q) eqn:E.
+  - now apply holdfast_int_eq_true in E.
+  - reflexivity.
+Qed.
+
+Fixpoint contents (s : span) h n : list byte :=
+  match n with
+  | 0 => nil
+  | S k => read s h :: contents s (step (len s) h) k
+  end.
+
+Theorem contents_length s h n : length (contents s h n) = n.
+Proof. revert h. induction n; intro h; cbn [contents length]; auto. Qed.
+
+Lemma contents_write_tail s h n x :
+  value h < value (len s) -> n < value (len s) ->
+  contents (write s (slot (len s) h n) x) h (S n) = contents s h n ++ (x :: nil).
+Proof.
+  revert h. induction n as [|n IH]; intros h inside bound.
+  - cbn [slot contents]. now rewrite holdfast_Span_Read_write_same.
+  - change (read (write s (slot (len s) h (S n)) x) h ::
+      contents (write s (slot (len s) (step (len s) h) n) x) (step (len s) h) (S n) =
+      read s h :: (contents s (step (len s) h) n ++ x :: nil)).
+    rewrite write_frame by exact (slot_distinct _ h 0 (S n) inside (Nat.lt_0_succ _) bound).
+    f_equal. apply IH; [now apply step_inside | lia].
+Qed.
+
+Lemma tail_write (s : span) h n x :
+  value h < value (len s) -> value n < value (len s) ->
+  holdfast_d23_Enqueue_post_items s h n x = write s (slot (len s) h (value n)) x.
+Proof.
+  intros inside room. unfold holdfast_d23_Enqueue_post_items, holdfast_int_wrap_add.
+  rewrite (below n (len s)), (proj2 (Nat.ltb_lt _ _) room).
+  rewrite (below n (sub _ _)), difference by lia.
+  destruct (Nat.ltb_spec0 (value n) (value (len s) - value h)) as [free|wrap].
+  - assert (sum : value (add h n) = value h + value n) by (apply (sum_bounded _ _ (len s)); lia).
+    assert (target : add h n = slot (len s) h (value n)).
+    { apply value_inj. rewrite slot_position by assumption.
+      rewrite (proj2 (Nat.ltb_lt _ _) free). exact sum. }
+    assert (guard : ltIndex (add h n) (len s) = true).
+    { rewrite below, sum. apply Nat.ltb_lt. lia. }
+    now rewrite guard, target.
+  - assert (offset : value (sub n (sub (len s) h)) = value n - (value (len s) - value h)).
+    { rewrite difference; rewrite difference; lia. }
+    assert (target : sub n (sub (len s) h) = slot (len s) h (value n)).
+    { apply value_inj. rewrite slot_position by assumption.
+      apply Nat.nlt_ge in wrap. rewrite (proj2 (Nat.ltb_ge _ _) wrap). exact offset. }
+    assert (guard : ltIndex (sub n (sub (len s) h)) (len s) = true).
+    { rewrite below, offset. apply Nat.ltb_lt. lia. }
+    now rewrite guard, target.
+Qed.
+
+Theorem enqueue_fifo (s : span) h n x :
+  valid s h n ->
+  let s' := holdfast_d23_Enqueue_post_items s h n x in
+  let n' := holdfast_d23_Enqueue_post_count s h n x in
+  let accepted := holdfast_d23_Enqueue s h n x in
+  valid s' h n' /\ len s' = len s /\
+  if value n <? value (len s) then
+    accepted = true /\ value n' = S (value n) /\
+    contents s' h (value n') = contents s h (value n) ++ (x :: nil)
+  else accepted = false /\ s' = s /\ n' = n.
+Proof.
+  intros [live head]. cbv zeta.
+  unfold holdfast_d23_Enqueue_post_count, holdfast_d23_Enqueue.
+  rewrite below. destruct (Nat.ltb_spec0 (value n) (value (len s))) as [room|full].
+  - assert (inside : value h < value (len s)) by lia.
+    rewrite tail_write by assumption.
+    match goal with |- context [add n ?unit] => change unit with one end.
+    assert (more : value (add n one) = S (value n)).
+    { rewrite (sum_bounded _ _ (len s)); rewrite value_one; lia. }
+    split.
+    + unfold valid. split; [change (value (add n one) <= value (len s)); lia|exact head].
+    + rewrite more. repeat split. now apply contents_write_tail.
+  - apply Nat.nlt_ge in full. unfold holdfast_d23_Enqueue_post_items.
+    rewrite below, (proj2 (Nat.ltb_ge _ _) full).
+    split; [now split|]. repeat split.
+Qed.
+
+Theorem dequeue_fifo (s : span) h n prior :
+  valid s h n ->
+  let accepted := holdfast_d40_Dequeue s h n prior in
+  let x := holdfast_d40_Dequeue_post_value s h n prior in
+  let h' := holdfast_d40_Dequeue_post_head s h n prior in
+  let n' := holdfast_d40_Dequeue_post_count s h n prior in
+  holdfast_d35_Front s h n prior = accepted /\
+  holdfast_d35_Front_post_value s h n prior = x /\
+  valid s h' n' /\
+  if 0 <? value n then
+    accepted = true /\ value n = S (value n') /\ h' = step (len s) h /\
+    contents s h (value n) = x :: contents s h' (value n')
+  else accepted = false /\ x = prior /\ h' = h /\ n' = n.
+Proof.
+  intro wf. cbv zeta. split; [reflexivity|]. split; [reflexivity|].
+  unfold holdfast_d40_Dequeue, holdfast_d40_Dequeue_post_value,
+    holdfast_d40_Dequeue_post_head, holdfast_d40_Dequeue_post_count.
+  match goal with |- context [ltIndex ?z n] => change z with zero end.
+  match goal with |- context [add h ?unit] => change unit with one end.
+  rewrite !below, value_zero. destruct (Nat.ltb_spec0 0 (value n)) as [present|empty].
+  - destruct wf as [live head]. assert (inside : value h < value (len s)) by lia.
+    rewrite (proj2 (Nat.ltb_lt _ _) inside). cbn [holdfast_and]. fold (step (len s) h).
+    assert (smaller : value n = S (value (sub n one))).
+    { rewrite difference; rewrite value_one; lia. }
+    split.
+    + split; [lia |left; now apply step_inside].
+    + split; [reflexivity|]. split; [assumption|]. split; [reflexivity|]. now rewrite smaller at 1.
+  - cbn [holdfast_and]. split; [assumption|]. repeat split.
+Qed.
+
+Fixpoint drain (s : span) h n prior fuel : option (list byte) :=
+  match fuel with
+  | 0 => if holdfast_d40_Dequeue s h n prior then None else Some nil
+  | S k =>
+      if holdfast_d40_Dequeue s h n prior then
+        let x := holdfast_d40_Dequeue_post_value s h n prior in
+        let h' := holdfast_d40_Dequeue_post_head s h n prior in
+        let n' := holdfast_d40_Dequeue_post_count s h n prior in
+        option_map (cons x) (drain s h' n' x k)
+      else None
+  end.
+
+Theorem drain_fifo s h n prior : valid s h n ->
+  drain s h n prior (value n) = Some (contents s h (value n)).
+Proof.
+  remember (value n) as count eqn:E. revert h n prior E.
+  induction count as [|k IH]; intros h n prior E wf;
+    destruct (dequeue_fifo s h n prior wf) as (_ & _ & valid_after & outcome);
+    rewrite <- E in outcome.
+  - destruct outcome as (absent & _). cbn [drain]. now rewrite absent.
+  - destruct outcome as (present & smaller & _ & front).
+    cbn [drain]. rewrite present, front. injection smaller as smaller.
+    rewrite IH by assumption. now rewrite smaller.
+Qed.
+
+Theorem enqueue_slot s h n x :
+  valid s h n -> value n < value (len s) ->
+  let s' := holdfast_d23_Enqueue_post_items s h n x in
+  let n' := holdfast_d23_Enqueue_post_count s h n x in
+  let tail := slot (len s) h (value n) in
+  ~live_slot s h n tail /\ read s' tail = x /\
+  (forall p, tail <> p -> read s' p = read s p) /\
+  (forall p, live_slot s' h n' p <-> p = tail \/ live_slot s h n p).
+Proof.
+  intros wf room. cbv zeta.
+  destruct (enqueue_fifo s h n x wf) as (_ & extent & effect).
+  rewrite (proj2 (Nat.ltb_lt _ _) room) in effect.
+  destruct effect as (_ & count & _). destruct wf as [live head].
+  split.
+  - intros (i & earlier & same).
+    exact (slot_distinct (len s) h i (value n) ltac:(lia) earlier room same).
+  - split; [rewrite tail_write by lia; apply holdfast_Span_Read_write_same|].
+    split; [intros; rewrite tail_write by lia; now apply write_frame|].
+    intro p. unfold live_slot. rewrite extent, count. split.
+    + intros (i & bound & same). destruct (Nat.eq_dec i (value n)) as [->|other]; auto.
+      right. exists i. split; [lia|assumption].
+    + intros [->|(i & bound & same)].
+      * exists (value n). split; [lia|reflexivity].
+      * exists i. split; [lia|assumption].
+Qed.
+
+Theorem dequeue_slot s h n prior :
+  valid s h n -> 0 < value n ->
+  let h' := holdfast_d40_Dequeue_post_head s h n prior in
+  let n' := holdfast_d40_Dequeue_post_count s h n prior in
+  ~live_slot s h' n' h /\
+  (forall p, live_slot s h n p <-> p = h \/ live_slot s h' n' p).
+Proof.
+  intros wf present. cbv zeta.
+  destruct (dequeue_fifo s h n prior wf) as (_ & _ & _ & effect).
+  rewrite (proj2 (Nat.ltb_lt _ _) present) in effect.
+  destruct effect as (_ & count & advance & _).
+  destruct wf as [live head]. unfold live_slot. rewrite advance. split.
+  - intros (i & bound & same).
+    apply (slot_distinct (len s) h 0 (S i)); try lia. symmetry. exact same.
+  - intro p. split.
+    + intros ([|i] & bound & same).
+      * left. exact same.
+      * right. exists i. split; [lia|exact same].
+    + intros [->|(i & bound & same)].
+      * exists 0. split; [lia|reflexivity].
+      * exists (S i). split; [lia|exact same].
+Qed.
+
+Theorem contents_index s h n i : i < n ->
+  nth_error (contents s h n) i = Some (read s (slot (len s) h i)).
+Proof.
+  revert h n. induction i as [|i IH]; intros h [|n] bound; try lia.
+  - reflexivity.
+  - cbn [contents slot nth_error]. apply IH. lia.
+Qed.
+
+Theorem enqueue_drain s h n x prior :
+  valid s h n ->
+  let s' := holdfast_d23_Enqueue_post_items s h n x in
+  let n' := holdfast_d23_Enqueue_post_count s h n x in
+  drain s' h n' prior (value n') =
+    Some (contents s h (value n) ++ (if value n <? value (len s) then x :: nil else nil)).
+Proof.
+  intro wf. cbv zeta. destruct (enqueue_fifo s h n x wf) as (after & _ & effect).
+  rewrite drain_fifo by exact after.
+  destruct (value n <? value (len s)).
+  - destruct effect as (_ & _ & appended). now rewrite appended.
+  - destruct effect as (_ & unchanged & same_count). now rewrite unchanged, same_count, app_nil_r.
+Qed.
+
+End BoundedFifo.

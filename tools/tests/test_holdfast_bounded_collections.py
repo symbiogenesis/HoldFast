@@ -12,6 +12,7 @@ from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     assurance_presets,
     elaborate,
+    elaborate_types,
     packages,
     parser,
     rocq_cache,
@@ -39,7 +40,9 @@ def _client() -> None:
         ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
                and not report.coverage["assumptions"], f"unaudited collection claims: {report.violations}")
         covered = {c.declaration for c in report.claims if c.establishing_outcome == "kernel-proof"}
-        expected = (_OPERATIONS - {"Position"}) | {"Record", "Schedule", "Register", "ReadSetting", "SaveSetting"}
+        expected = (_OPERATIONS - {"Position"}) | {
+            "Record", "Schedule", "Dispatch", "Register", "ReadSetting", "SaveSetting",
+        }
         ensure(expected <= covered, f"missing claims: {expected - covered}")
 
 
@@ -67,9 +70,12 @@ def _refusals() -> None:
 
         reject("Collections.Bytes")
         provider.write_bytes(accepted)
-        for site in (b"keys.Disjoint(values) && ", b"    requires head <= items.Length\n"):
-            ensure(customer.count(site) == 1, f"missing precondition: {site}")
-            client.write_bytes(customer.replace(site, b""))
+        for declaration, site in ((b"SaveSetting", b"keys.Disjoint(values) && "),
+                                  (b"Schedule", b"    requires head <= items.Length\n"),
+                                  (b"Dispatch", b" && count <= items.Length")):
+            prefix, marker, rest = customer.partition(b"public bool " + declaration)
+            ensure(bool(marker) and site in rest.partition(b"{")[0], f"missing precondition: {site}")
+            client.write_bytes(prefix + marker + rest.replace(site, b"", 1))
             reject("Containers.Client")
 
 
@@ -105,19 +111,29 @@ def _model() -> None:
     rocq = TOOLS / "rocq"
     laws = (rocq / "bounded_collections.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(laws)
+    words = ("Require Import bounded_bytes.\nImport HoldFast_Collections_Bytes.\n"
+             + elaborate_types._EXTENT_PRELUDE + elaborate_types._WORD_REPLAY_PRELUDE)
+    fifo = (rocq / "bounded_fifo.v").read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(fifo)
     audit = ("append_frame", "enqueue_transfer", "dequeue_transfer", "enqueue_order", "dequeue_order",
              "position_first", "map_replace", "set_reinsert", "insert_binding", "remove_pair",
              "map_set_membership", "full_refusal")
     snapshot, = [name for name in solver_ledger.math_exports(generated) if name.endswith("_Snapshot_ensures_0")]
+    fifo_laws = ("contents_length", "contents_index", "slot_position", "live_slot_location", "enqueue_fifo",
+                 "dequeue_fifo", "enqueue_slot", "dequeue_slot", "drain_fifo", "enqueue_drain")
     axioms, _, _ = rocq_cache.verify_gallina_units(
         [
             ("quotient_transfer.v", (rocq / "quotient_transfer.v").read_bytes()),
             ("proof_transfer_trial.v", (rocq / "proof_transfer_trial.v").read_bytes()),
             ("bounded_bytes.v", generated.encode()),
             ("bounded_collections.v", laws.encode()),
+            ("bounded_words.v", words.encode()),
+            ("bounded_fifo.v", fifo.encode()),
         ],
-        audit_imports=("bounded_bytes", "bounded_collections"),
-        theorem_refs=[f"BoundedCollections.{name}" for name in audit] + [f"HoldFast_Collections_Bytes.{snapshot}"],
+        audit_imports=("bounded_bytes", "bounded_collections", "bounded_fifo"),
+        theorem_refs=([f"BoundedCollections.{name}" for name in audit]
+                      + [f"BoundedFifo.{name}" for name in fifo_laws]
+                      + [f"HoldFast_Collections_Bytes.{snapshot}"]),
         module_name="BoundedCollections",
     )
     ensure(not axioms, f"assumptions in bounded collection laws: {axioms}")
@@ -155,17 +171,27 @@ def _bounds(unit: sync_lowering.LoweredModule) -> None:
         ensure(bool(covered) and covered == actual, f"unmapped {symbol} call")
 
 
-def _native() -> None:
-    source = (_PACKAGES / _PROVIDER).read_bytes()
+def _lower(source: bytes) -> sync_lowering.LoweredModule:
     with parser.cached_build(_ROOT) as compiled:
-        unit = sync_lowering.lower_module(source, parser.parse_source(compiled, source, surface=True))
-    _bounds(unit)
+        return sync_lowering.lower_module(source, parser.parse_source(compiled, source, surface=True))
+
+
+def _instrumented(unit: sync_lowering.LoweredModule) -> sync_lowering.LoweredModule:
     code = "static unsigned long reads, writes;\n" + unit.c_source
     for site, counter in (("return backing[s->cursor + idx];", "reads"), ("backing[s->cursor + idx] = val;", "writes")):
         ensure(code.count(site) == 1, f"missing span access: {site}")
         code = code.replace(site, f"++{counter}; {site}")
+    return replace(unit, c_source=code)
+
+
+def _native() -> None:
+    source = (_PACKAGES / _PROVIDER).read_bytes()
+    lowered = _lower(source)
+    _bounds(lowered)
+    unit = _instrumented(lowered)
+    code = unit.c_source
     driver = (TOOLS / "tests/fixtures/bounded_collections.c").read_text(encoding="utf-8")
-    result = sync_lowering.verify_lowered_c(replace(unit, c_source=code), driver)
+    result = sync_lowering.verify_lowered_c(unit, driver)
     ensure(result["stdout"] == "257 capacities, every ring head and every byte key\n", str(result["stdout"]))
     for site, wrong in (
         ("holdfast_span_write(backing, items, start, value);", "holdfast_span_write(backing, items, head, value);"),
@@ -177,11 +203,22 @@ def _native() -> None:
             sync_lowering.verify_lowered_c(replace(unit, c_source=code.replace(site, wrong)), driver)
         ensure("C11 execution exited 1 at -O0" in str(fault.exception), str(fault.exception))
 
+    # This edit preserves the access count and every outcome at capacity four.
+    site = b"items[start] = value;"
+    ensure(source.count(site) == 1, "missing wrapped tail")
+    wrong_source = source.replace(site, b"items[start] = if (count == 4usize) 255u8 else value;")
+    wrong_unit = _instrumented(_lower(wrong_source))
+    with raises(RuntimeError) as fault:
+        sync_lowering.verify_lowered_c(wrong_unit, driver)
+    message = str(fault.exception)
+    ensure("C11 execution exited 1 at -O0" in message and "v == (byte)i" in message
+           and "FIFO capacity 5, start 0" in message, message)
+
 
 def cases() -> list[Case]:
     return [
         Case("bounded byte collections through a locked importing client", _client, lane="toolchain"),
         Case("stale provider and lost capacity or separation facts", _refusals, lane="toolchain"),
         Case("post-state models, ring transfer and live element conflict", _model, lane="toolchain"),
-        Case("all byte keys, all ring heads, exact access counts and three mutants", _native, lane="toolchain"),
+        Case("all byte keys, all ring heads, exact access counts and four mutants", _native, lane="toolchain"),
     ]

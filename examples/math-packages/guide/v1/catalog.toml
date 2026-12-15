@@ -16,7 +16,7 @@
     "VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "Position",
     "Lookup", "Put", "Remove", "Contains", "Insert", "Erase",
 ]
-"Containers.Client" = ["Record", "Schedule", "ReadSetting", "SaveSetting", "Register"]
+"Containers.Client" = ["Record", "Schedule", "Dispatch", "ReadSetting", "SaveSetting", "Register"]
 "Math.Values" = ["Option", "MapOption", "MapResult", "Missing", "PreserveError", "Lookup", "Narrow", "TryByte", "AddBytes"]
 "Math.Wire" = ["Word", "ReadLittleEndian", "ReadBigEndian", "WriteBigEndian", "WriteLittleEndian"]
 "Math.Text" = ["SliceError", "Slice", "Append"]
@@ -56,6 +56,7 @@
 "Client.Encoding.Transcode" = ["Math.Wire.ReadLittleEndian", "Math.Wire.WriteBigEndian"]
 "Collections.Bytes.Append" = ["Containers.Client.Record", "Collections.Bytes.Pop", "Collections.Bytes.VectorAt"]
 "Collections.Bytes.Enqueue" = ["Containers.Client.Schedule", "Collections.Bytes.Front", "Collections.Bytes.Dequeue"]
+"Collections.Bytes.Dequeue" = ["Containers.Client.Dispatch", "Collections.Bytes.Front"]
 "Collections.Bytes.Lookup" = ["Containers.Client.ReadSetting", "Collections.Bytes.Position"]
 "Collections.Bytes.Put" = ["Containers.Client.SaveSetting", "Collections.Bytes.Remove", "Collections.Bytes.Position"]
 "Collections.Bytes.Insert" = ["Containers.Client.Register", "Collections.Bytes.Erase", "Collections.Bytes.Contains"]

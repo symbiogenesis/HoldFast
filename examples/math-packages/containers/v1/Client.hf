@@ -23,6 +23,18 @@ public bool Schedule(ref Span<byte> items, usize head, ref usize count, byte val
     return Bytes.Enqueue(ref items, head, ref count, value);
 }
 
+/// Take the next scheduled byte in constant time. An empty queue preserves all arguments.
+public bool Dispatch(in Span<byte> items, ref usize head, ref usize count, ref byte value)
+    ~> reads(items), writes(head, count, value)
+    requires items.CanRead && count <= items.Length
+    requires head <= items.Length
+    requires head < items.Length || items.Length == 0usize
+    ensures result == (0usize < old(count) && old(head) < items.Length)
+    ensures !result ==> count == old(count) && head == old(head) && value == old(value)
+{
+    return Bytes.Dequeue(in items, ref head, ref count, ref value);
+}
+
 /// Return a setting when its key is present. A miss leaves value unchanged after count comparisons.
 public bool ReadSetting(in Span<byte> keys, in Span<byte> values, usize count, byte key, ref byte value)
     ~> reads(keys, values), writes(value)

@@ -150,7 +150,10 @@ int main(void) {
     for (index_t cap = 0; cap <= 256; ++cap) {
         if (vector(cap) || bindings(cap)) return 1;
         for (index_t start = 0; start == 0 || start < cap; ++start) {
-            if (fifo(cap, start)) return 1;
+            if (fifo(cap, start)) {
+                fprintf(stderr, "FIFO capacity %lu, start %lu\n", cap, start);
+                return 1;
+            }
         }
     }
     puts("257 capacities, every ring head and every byte key");
