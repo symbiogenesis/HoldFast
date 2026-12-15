@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Values;
+
+/// Distinguish absence from every possible stored value.
+public union Option<T>
+{
+    None;
+    Some(T value);
+}
+
+/// Transform a present value once. Leave absence unchanged.
+public definition Option<U> MapOption<T, U>(Option<T> item, Fn(T) -> U transform) => match (item)
+{
+    None => None<U>, Some(value) => Some<U>(transform(value)),
+};
+
+/// Transform a success once. Preserve the error and its type on failure.
+public definition Result<U, E> MapResult<T, U, E>(Result<T, E> item, Fn(T) -> U transform) => match (item)
+{
+    Ok(value) => Ok<U, E>(transform(value)), Err(error) => Err<U, E>(error),
+};
+
+/// A missing value never invokes the transformation.
+public lemma Missing<T, U>(Fn(T) -> U transform)
+    ensures MapOption(None<T>, transform) == (None<U>)
+proof
+{
+    assert MapOption(None<T>, transform) == (None<U>);
+}
+
+/// Mapping a failure preserves its exact payload.
+public lemma PreserveError<T, U, E>(E error, Fn(T) -> U transform)
+    ensures MapResult(Err<T, E>(error), transform) == Err<U, E>(error)
+proof
+{
+    assert MapResult(Err<T, E>(error), transform) == Err<U, E>(error);
+}
+
+/// Read one entry from an immutable sequence or return None at and past its end.
+public definition Option<u16> Lookup(Seq<u16> values, Nat index) => if (index < values.Count) Some(values.At(index))
+else None<u16>;
+
+/// Apply a checked conversion only when an entry is present.
+public definition Option<Result<u8, ConversionError>> Narrow(Option<u16> item) => MapOption(item, value => u8.TryFrom(value));
+
+/// Narrow a word to a byte or return OutOfRange. No truncation.
+public Result<u8, ConversionError> TryByte(u16 value)
+    ensures result == u8.TryFrom(value)
+=> u8.TryFrom(value);
+
+/// Add two bytes or return Overflow without changing either input.
+public Result<u8, ArithmeticError> AddBytes(u8 left, u8 right)
+    ensures result == u8.CheckedAdd(left, right)
+=> u8.CheckedAdd(left, right);

@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Replay the encoding client and its locked helper modules."""
+
+import re
+import shutil
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import (
+    assurance_presets,
+    packages,
+    parser,
+    rocq_cache,
+    runtime_primitives,
+    sync_lowering,
+)
+from toolchain.ast import HoldFastError
+from toolchain.elaborate_types import CheckedElaboration
+
+ROOT = TOOLS.parent
+WORKSPACE = ROOT / "examples/math-packages"
+
+
+def _locked() -> None:
+    with TemporaryDirectory() as directory:
+        lock = Path(directory) / "encoding.lock"
+        packages.lock_package(ROOT, WORKSPACE, "encoding", "v1", lock)
+        _, closure, modules = packages.checked_modules(ROOT, WORKSPACE, lock, build_findings={})
+        _native(closure, modules)
+        source = modules["Client.Encoding"].gallina
+        module, = re.findall(r"^Module (HoldFastPackage_\w+)\.$", source, re.MULTILINE)
+        transcode, = re.findall(r"^Definition (\w+_Transcode) :", source, re.MULTILINE)
+        audit = f"""
+Import {module}.
+Definition size (n : nat) := holdfast_mk_int 4 (holdfast_nat_to_bits 64 n).
+Definition octet (n : nat) := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).
+Definition observed (src dst : nat) := {transcode} (size src) (size dst).
+Example exact : observed 2 2 = (true, (octet 18, (octet 52, octet 9))).
+Proof. vm_compute. reflexivity. Qed.
+Example short_read : observed 1 2 = (false, (octet 7, (octet 8, octet 9))).
+Proof. vm_compute. reflexivity. Qed.
+Example short_write : observed 2 1 = (false, (octet 7, (octet 8, octet 9))).
+Proof. vm_compute. reflexivity. Qed.
+Print Assumptions exact.
+Print Assumptions short_read.
+Print Assumptions short_write.
+"""
+        rocq_cache.replay_gallina("Encoding", source, audit, expected_reports=3, audit_module=module)
+        report = assurance_presets.evaluate_package_assurance(
+            ROOT, WORKSPACE, lock, assurance_presets.parse_policy({"preset": "safe"}),
+            replay=True, use_replay_cache=False,
+        )
+        ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
+               and not report.coverage["assumptions"], f"invalid assurance: {report.violations}")
+        proved = {claim.declaration for claim in report.claims if claim.establishing_outcome == "kernel-proof"}
+        required = {"ConversionCases", "CapacityCases", "TextCases", "Missing", "PreserveError",
+                    "TryByte", "AddBytes", "WriteBigEndian", "WriteLittleEndian", "Append"}
+        ensure(required <= proved, f"missing kernel proofs: {sorted(required - proved)}")
+
+
+def _native(closure: packages.Closure, modules: dict[str, CheckedElaboration]) -> None:
+    expected = {
+        "TryByte": ("u8.TryFrom(u16)",),
+        "AddBytes": ("u8.CheckedAdd",),
+        "Append": ("TextBuilder.Write", "IFormat<u8>"),
+        "ByteOrZero": ("u8.TryFrom(u16)",),
+        "ReadLittleEndian": ("u16.WrappingShiftLeft",),
+        "ReadBigEndian": ("u16.WrappingShiftLeft",),
+        "WriteLittleEndian": ("u16.CheckedShiftRight",),
+        "WriteBigEndian": ("u16.CheckedShiftRight",),
+    }
+    units = []
+    with parser.cached_build(ROOT) as compiled:
+        for name in ("Math.Values", "Math.Text", "Math.Wire"):
+            source = closure.sources[name]
+            parsed = parser.parse_source(compiled, source, surface=True)
+            units.append(sync_lowering.lower_module(source, parsed, checked=modules[name]))
+
+    operations: list[dict[str, object]] = []
+    for unit in units:
+        rows = unit.receipt["operation_receipts"]
+        if not isinstance(rows, list):
+            raise AssertionError(f"missing receipts for {unit.module_name}")
+        operations.extend(rows)
+    for declaration, keys in expected.items():
+        related = [row for row in operations if row["declaration"] == declaration]
+        for key in keys:
+            law = runtime_primitives.PRIMITIVE_REPRESENTATIONS[key]
+            ensure(any(row["holdfast_op"] == law.holdfast_op and row["rocq_theorem"] == law.rocq_theorem
+                       for row in related), f"missing {declaration} receipt for {key}")
+        if declaration.startswith(("Read", "Write")):
+            op = "holdfast_span_read" if declaration.startswith("Read") else "holdfast_span_write"
+            ensure(sum(row["c_symbol"] == op and row["rocq_theorem"] == "PacketSpanLayout.represented_backing_byte"
+                       for row in related) == 2, f"missing byte sites in {declaration}")
+
+    driver = (TOOLS / "tests/fixtures/encoding.c").read_text(encoding="utf-8")
+    remaining = "\n".join(unit.c_source for unit in units[1:])
+    result = sync_lowering.verify_lowered_c(units[0], remaining + "\n" + driver, ccomp_driver_c=remaining)
+    ensure(result["stdout"] == "encoding checks passed\n", str(result["stdout"]))
+
+
+def _refusals() -> None:
+    with TemporaryDirectory() as directory:
+        workspace = Path(directory) / "packages"
+        for name in ("helpers", "encoding"):
+            shutil.copytree(WORKSPACE / name, workspace / name)
+        lock = Path(directory) / "encoding.lock"
+        packages.lock_package(ROOT, workspace, "encoding", "v1", lock)
+        text = workspace / "helpers/v1/Text.hf"
+        provider = text.read_bytes()
+        text.write_bytes(provider.replace(b"else if (!ValidUtf8(bytes.Take(start))) Err(SplitScalar)", b""))
+        with raises(ValueError) as stale:
+            packages.checked_modules(ROOT, workspace, lock)
+        ensure("stale package lock" in str(stale.exception), str(stale.exception))
+
+        def refuse(module: str) -> None:
+            packages.lock_package(ROOT, workspace, "encoding", "v1", lock)
+            with raises(HoldFastError) as failure:
+                packages.checked_modules(ROOT, workspace, lock, linked_proofs=True)
+            error = failure.exception
+            ensure(error.kind == "type" and module in error.message, f"wrong refusal for {module}: {error}")
+
+        refuse("Client.Encoding")
+        text.write_bytes(provider)
+        wire = workspace / "helpers/v1/Wire.hf"
+        source = wire.read_bytes()
+        wire.write_bytes(source.replace(b"    return false;", b"    return true;", 1))
+        refuse("Math.Wire")
+        wire.write_bytes(source)
+        client = workspace / "encoding/v1/Encoding.hf"
+        caller = client.read_bytes()
+        for old, new in (
+            (b"256u16", b"255u16"),
+            (b"TextBuilder<5>", b"TextBuilder<6>"),
+            (b"255u8, 1u8", b"254u8, 1u8"),
+        ):
+            client.write_bytes(caller.replace(old, new))
+            refuse("Client.Encoding")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("locked encoding laws and represented byte operations", _locked, lane="toolchain"),
+        Case("stale helper lock and corrupted encoding cases", _refusals, lane="toolchain"),
+    ]

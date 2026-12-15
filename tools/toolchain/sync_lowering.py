@@ -2628,7 +2628,7 @@ class _FunctionLowerer:
                 return self._lower_expr(c_val, prefix)
             if self._is_pointer_var(vname):
                 pt = self._lookup_type(vname, node)
-                if pt.canonical in {"Span", "Slots", "TextBuilder"}:
+                if pt.canonical in {"Span", "Slots"}:
                     return vname
                 return f"(*{vname})"
             return vname
@@ -2909,7 +2909,7 @@ class _FunctionLowerer:
         if ekind == "match_expression":
             res_t = self._expr_type(node)
             tmp = self._new_temp(res_t)
-            self._emit_match(node, prefix, result_target=tmp, expression_arms=True)
+            self._emit_match(node, prefix, result_target=tmp, expression_arms=True, pending_ops=pending_ops)
             return tmp
 
         if ekind == "propagate":
@@ -3793,13 +3793,14 @@ class _FunctionLowerer:
         node: dict[str, object],
         out: list[str],
         *,
+        pending_ops: list[tuple[dict[str, object], str, str | None]] | None,
         indent: str = "",
         result_target: str | None = None,
         expression_arms: bool = False,
     ) -> bool:
         scrut_n = _unwrap_arg(node["value"])
         scrut_t = self._expr_type(scrut_n)
-        scrut_c = self._lower_expr(scrut_n, out)
+        scrut_c = self._lower_expr(scrut_n, out, pending_ops=pending_ops)
         if scrut_n.get("kind") != "name":
             scrut_c = self._hoist_eval(scrut_c, scrut_t, out)
         cases = cast("list[dict[str, object]]", node["cases"])
@@ -3811,7 +3812,7 @@ class _FunctionLowerer:
             guard_node = arm.get("guard")
             if isinstance(guard_node, dict):
                 guard_p: list[str] = []
-                guard_c = self._lower_expr(guard_node, guard_p)
+                guard_c = self._lower_expr(guard_node, guard_p, pending_ops=pending_ops)
                 if guard_p:
                     binds.extend(guard_p)
                 conds.append(f"({guard_c})")
@@ -3824,7 +3825,7 @@ class _FunctionLowerer:
             out.extend(f"{indent}    {b}" for b in binds)
             if expression_arms:
                 arm_p: list[str] = []
-                arm_c = self._lower_expr(arm["value"], arm_p)
+                arm_c = self._lower_expr(arm["value"], arm_p, pending_ops=pending_ops)
                 out.extend(f"{indent}    {ln}" for ln in arm_p)
                 out.append(f"{indent}    {result_target} = {arm_c};")
                 all_terminated = False
@@ -4031,7 +4032,7 @@ class _FunctionLowerer:
                         terminated = True
 
                 elif skind == "match":
-                    match_term = self._emit_match(st, out, indent=indent, expression_arms=False)
+                    match_term = self._emit_match(st, out, indent=indent, expression_arms=False, pending_ops=pending_ops)
                     self._flush_stmt(out, prefix, first_line, indent, st, "branch", pending_ops)
                     if match_term:
                         terminated = True

@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0
+module Client.Encoding;
+
+import Math.Values
+{
+    Narrow, Lookup, TryByte, AddBytes, Option, None, Some
+};
+
+import Math.Wire
+{
+    ReadLittleEndian, WriteBigEndian, Truncated, Decoded
+};
+
+import Math.Text
+{
+    SliceError, SplitScalar, InvalidRange, InvalidEncoding, Append, Slice
+};
+
+/// A missing word, an out-of-range word and an encodable byte give distinct results.
+public definition Option<Result<u8, ConversionError>> LookupByte(Seq<u16> values, Nat index) => Narrow(Lookup(values, index));
+
+/// Decode a little-endian field, then write network order into a distinct destination.
+/// Return the status, both destination bytes and an untouched suffix byte.
+public (bool, byte, byte, byte) Transcode(usize available, usize space)
+    requires available <= 2usize && space <= 2usize
+{
+    let packet = Span.AllocZeroed(2usize).Write(0usize, 0x34u8).Write(1usize, 0x12u8);
+    let src = packet.Slice(0usize, available);
+    var buffer = Span.AllocZeroed(3usize).Write(0usize, 7u8).Write(1usize, 8u8).Write(2usize, 9u8);
+    var dst = buffer.Slice(0usize, space);
+    match (ReadLittleEndian(in src))
+    {
+        Truncated =>
+        {
+            return (false, buffer[0usize], buffer[1usize], buffer[2usize]);
+        }, Decoded(word) =>
+        {
+            let ok = WriteBigEndian(ref dst, word);
+            return (ok, buffer[0usize], buffer[1usize], buffer[2usize]);
+        }
+    }
+}
+
+/// Distinguish the last exact conversion, overflow and a missing entry.
+public lemma ConversionCases()
+    ensures LookupByte(Seq.Singleton(255u16), 0) == Some(Ok<u8, ConversionError>(255u8))
+    ensures LookupByte(Seq.Singleton(256u16), 0) == Some(Err<u8, ConversionError>(OutOfRange))
+    ensures LookupByte(Seq.Singleton(7u16), 1) == (None<Result<u8, ConversionError>>)
+    ensures TryByte(256u16) == Err<u8, ConversionError>(OutOfRange)
+    ensures AddBytes(254u8, 1u8) == Ok<u8, ArithmeticError>(255u8)
+    ensures AddBytes(255u8, 1u8) == Err<u8, ArithmeticError>(Overflow)
+proof
+{
+    assert LookupByte(Seq.Singleton(255u16), 0) == Some(Ok<u8, ConversionError>(255u8));
+    assert LookupByte(Seq.Singleton(256u16), 0) == Some(Err<u8, ConversionError>(OutOfRange));
+    assert LookupByte(Seq.Singleton(7u16), 1) == (None<Result<u8, ConversionError>>);
+    assert TryByte(256u16) == Err<u8, ConversionError>(OutOfRange);
+    assert AddBytes(254u8, 1u8) == Ok<u8, ArithmeticError>(255u8);
+    assert AddBytes(255u8, 1u8) == Err<u8, ArithmeticError>(Overflow);
+}
+
+/// Check both split endpoints and an empty slice inside a scalar.
+public lemma TextCases()
+    ensures Slice("aé!".Model, 1, 2) == Ok<Seq<Nat>, SliceError>("é".Model)
+    ensures Slice("aé!".Model, 1, 1) == Err<Seq<Nat>, SliceError>(SplitScalar)
+    ensures Slice("aé!".Model, 2, 1) == Err<Seq<Nat>, SliceError>(SplitScalar)
+    ensures Slice("aé!".Model, 2, 0) == Err<Seq<Nat>, SliceError>(SplitScalar)
+    ensures Slice("aé!".Model, 4, 0) == Ok<Seq<Nat>, SliceError>("".Model)
+    ensures Slice("aé!".Model, 4, 1) == Err<Seq<Nat>, SliceError>(InvalidRange)
+    ensures Slice(Seq.Singleton(192), 0, 0) == Err<Seq<Nat>, SliceError>(InvalidEncoding)
+proof
+{
+    assert Slice("aé!".Model, 1, 2) == Ok<Seq<Nat>, SliceError>("é".Model);
+    assert Slice("aé!".Model, 1, 1) == Err<Seq<Nat>, SliceError>(SplitScalar);
+    assert Slice("aé!".Model, 2, 1) == Err<Seq<Nat>, SliceError>(SplitScalar);
+    assert Slice("aé!".Model, 2, 0) == Err<Seq<Nat>, SliceError>(SplitScalar);
+    assert Slice("aé!".Model, 4, 0) == Ok<Seq<Nat>, SliceError>("".Model);
+    assert Slice("aé!".Model, 4, 1) == Err<Seq<Nat>, SliceError>(InvalidRange);
+    assert Slice(Seq.Singleton(192), 0, 0) == Err<Seq<Nat>, SliceError>(InvalidEncoding);
+}
+
+/// The same decimal append exactly fills six bytes and preserves a five-byte destination.
+public lemma CapacityCases()
+    ensures Append(TextBuilder<6>.Empty().Write($"é"), 255u8).Fits
+    ensures Append(TextBuilder<6>.Empty().Write($"é"), 255u8).WrittenBytes == "é=255".Model
+    ensures Append(TextBuilder<5>.Empty().Write($"é"), 255u8).Fits == false
+    ensures Append(TextBuilder<5>.Empty().Write($"é"), 255u8).WrittenBytes == "é".Model
+proof
+{
+    assert Append(TextBuilder<6>.Empty().Write($"é"), 255u8).Fits;
+    assert Append(TextBuilder<6>.Empty().Write($"é"), 255u8).WrittenBytes == "é=255".Model;
+    assert Append(TextBuilder<5>.Empty().Write($"é"), 255u8).Fits == false;
+    assert Append(TextBuilder<5>.Empty().Write($"é"), 255u8).WrittenBytes == "é".Model;
+}

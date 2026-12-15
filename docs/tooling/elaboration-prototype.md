@@ -935,6 +935,32 @@ the linked proof units and reject a stale lock, a changed endpoint and a
 missing guard. The library models mathematical values. Its claims cover
 lookup results and domain size.
 
+### Encoding a field
+
+The [encoding client](../../examples/math-packages/encoding/v1/Encoding.hf)
+uses three modules from the [helpers package](../../examples/math-packages/helpers/v1/holdfast-package.toml).
+Lock the client to select all three, then replay its proofs.
+
+```console
+python tools/run.py holdfast-parser lock-package examples/math-packages encoding v1 --output encoding.lock
+python tools/run.py holdfast-parser check-assurance examples/math-packages encoding.lock --preset safe --replay
+```
+
+| Task | Operation and outcome |
+| --- | --- |
+| Look up a byte | [`Math.Values`](../../examples/math-packages/helpers/v1/Values.hf) supplies `Lookup` and `Narrow`. The client returns `None` for a missing entry, `Some(Err(OutOfRange))` for 256 and `Some(Ok(255))` for 255. |
+| Change byte order | [`Math.Wire`](../../examples/math-packages/helpers/v1/Wire.hf) reads and writes unsigned 16-bit words. `Transcode(2usize, 2usize)` reads `34 12` in little-endian order and writes `12 34` in big-endian order. Reducing either length to one leaves all three destination bytes unchanged. |
+| Slice UTF-8 | [`Math.Text`](../../examples/math-packages/helpers/v1/Text.hf) checks the encoding and then the byte range. In `"aé!"`, two bytes starting at offset one encode `é`. Even an empty slice at offset two splits that scalar. |
+| Append a number | `Append` takes a builder by value. Appending `=255` to `é` needs six bytes in total. With five, the returned builder keeps the prefix and reports `Fits == false`. |
+
+Lookup and slicing use immutable mathematical sequences. The
+[encoding tests](../../tools/tests/test_holdfast_encoding.py) also replay
+the client's observed bytes in Rocq and check the lowered C implementations
+of narrowing, checked byte addition, both byte orders and formatted append
+against [independent expected results](../../tools/tests/fixtures/encoding.c).
+[Primitive semantics](../language/first-release.md#primitive-semantics) ·
+[Bytes and text](../language/first-release.md#bytes-and-text)
+
 ### Settings table
 
 Run the [settings caller](../../examples/math-packages/settings/v1/Lookup.hf)

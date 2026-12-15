@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Wire;
+
+/// A two-byte read either yields the complete unsigned word or reports truncation.
+public union Word
+{
+    Truncated;
+    Decoded(u16 value);
+}
+
+private byte ByteOrZero(u16 word)
+{
+    match (u8.TryFrom(word))
+    {
+        Ok(value) =>
+        {
+            return value;
+        }, Err(_) =>
+        {
+            return 0u8;
+        }
+    }
+}
+
+/// Read the low byte first. A short input returns Truncated without a load.
+public Word ReadLittleEndian(in Span<byte> src)
+    ~> reads(src)
+    requires src.CanRead
+{
+    if (src.Length < 2usize)
+    {
+        return Truncated;
+    }
+    return Decoded(u16.From(src[0usize]) | (u16.From(src[1usize])).ShiftLeft(8usize));
+}
+
+/// Read the high byte first. A short input returns Truncated without a load.
+public Word ReadBigEndian(in Span<byte> src)
+    ~> reads(src)
+    requires src.CanRead
+{
+    if (src.Length < 2usize)
+    {
+        return Truncated;
+    }
+    return Decoded((u16.From(src[0usize])).ShiftLeft(8usize) | u16.From(src[1usize]));
+}
+
+/// Write two bytes, high first. A short destination returns false without a store.
+public bool WriteBigEndian(ref Span<byte> dst, u16 word)
+    ~> writes(dst)
+    requires dst.CanRead && dst.CanWrite
+    ensures result == (2usize <= dst.Length)
+    ensures (forall (usize i) when !result && i < dst.Length => dst[i] == old(dst)[i])
+{
+    if (2usize <= dst.Length)
+    {
+        dst[0usize] = ByteOrZero(word.ShiftRight(8usize));
+        dst[1usize] = ByteOrZero(word & 0xffu16);
+        return true;
+    }
+    return false;
+}
+
+/// Write two bytes, low first. A short destination returns false without a store.
+public bool WriteLittleEndian(ref Span<byte> dst, u16 word)
+    ~> writes(dst)
+    requires dst.CanRead && dst.CanWrite
+    ensures result == (2usize <= dst.Length)
+    ensures (forall (usize i) when !result && i < dst.Length => dst[i] == old(dst)[i])
+{
+    if (2usize <= dst.Length)
+    {
+        dst[0usize] = ByteOrZero(word & 0xffu16);
+        dst[1usize] = ByteOrZero(word.ShiftRight(8usize));
+        return true;
+    }
+    return false;
+}
