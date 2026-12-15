@@ -639,6 +639,17 @@ for (const [stateName, rules] of Object.entries(monarch.tokenizer)) {
 if (!Object.isFrozen(mod.HOLDFAST_LEXICAL_PATTERNS) || !(mod.HOLDFAST_LEXICAL_PATTERNS.callableWord instanceof RegExp)) {
   throw new Error("Expected frozen HOLDFAST_LEXICAL_PATTERNS export with shared RegExp patterns");
 }
+for (const op of ["&=", "|=", "^="]) {
+  if (mod.HOLDFAST_LEXICAL_PATTERNS.operatorPrefix.exec(op + "1u8")?.[0] !== op) {
+    throw new Error(`Browser highlighting split ${op}`);
+  }
+  const source = `module Bits; public u8 Mask() { var bits = 0u8; bits${op}1u8; return bits; }`;
+  const result = await mod.browserApi("/api/compile", { source });
+  if (result.ok || result.error?.kind !== "unsupported" || result.error.column !== source.indexOf(op) + 1 ||
+      !result.error.message.includes("native compiler")) {
+    throw new Error(`Browser did not direct ${op} to native checking: ${JSON.stringify(result)}`);
+  }
+}
 const tracker = mod.createTicketTracker((snap) => snap.ok);
 const t1 = tracker.next("compile");
 if (!tracker.isCurrent("compile", t1, { ok: true }) || tracker.isCurrent("compile", t1, { ok: false })) {
