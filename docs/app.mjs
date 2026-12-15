@@ -3715,12 +3715,12 @@ class MathParser {
     return pattern;
   }
 
-  parseProofBlock() {
+  parseProofBlock(postconditions = []) {
     const site = this.expect("word", "proof").site;
     this.expect("symbol", "{");
     const steps = [];
-    while (this.current.kind !== "eof" && !this.match("symbol", "}")) {
-      const assertSite = this.expect("word", "assert").site;
+    while (this.current.kind === "word" && this.current.text === "assert") {
+      const assertSite = this.advance().site;
       const prop = this.parseExpression();
       if (this.match("word", "by")) {
         if (this.current.text === "{") {
@@ -3731,6 +3731,11 @@ class MathParser {
       }
       this.expect("symbol", ";");
       steps.push({ kind: "assert", prop, site: assertSite });
+    }
+    this.expect("symbol", "}");
+    if (!steps.length && (postconditions.length !== 1 || postconditions[0].role !== "ensures")) {
+      const kind = postconditions.length > 1 ? "type" : "syntax";
+      throw new HoldFastError(kind, site.line, site.column, "proof {} requires exactly one ensures clause");
     }
     return { kind: "proof", steps, site };
   }
@@ -3768,7 +3773,7 @@ class MathParser {
       } else if (kw.text === "requires") {
         requires.push({ expr: this.parseExpression(), site: kw.site });
       } else if (kw.text === "ensures" || kw.text === "restores") {
-        ensures.push({ expr: this.parseExpression(), site: kw.site });
+        ensures.push({ role: kw.text, expr: this.parseExpression(), site: kw.site });
       } else if (kw.text === "decreases") {
         decreases = this.parseExpression();
       }
@@ -3941,7 +3946,7 @@ class MathParser {
         const generics = this.parseGenericParameters();
         const parameters = this.parseParameters();
         const contracts = this.parseContractClauses();
-        const proof = this.current.text === "proof" ? this.parseProofBlock() : null;
+        const proof = this.current.text === "proof" ? this.parseProofBlock(contracts.ensures) : null;
         declarations.push({
           kind: "lemma",
           role,

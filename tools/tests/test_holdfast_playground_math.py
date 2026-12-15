@@ -854,6 +854,33 @@ if (!unchecked.ok || unchecked.sourceStatus !== "evaluation-preview" || unchecke
     unchecked.uncheckedClaims?.[0]?.name !== "EveryNatIsZero") {
   throw new Error("A browser sample was presented as a proof");
 }
+for (const declaration of ["lemma Identity(Nat n) ensures n == n", "theorem Identity() ensures 1 == 1"]) {
+  const result = await mod.browserApi("/api/compile", { source: `module Claims; public ${declaration} proof {}` });
+  if (!result.ok || result.sourceStatus !== "evaluation-preview" || result.gallina !== null ||
+      result.uncheckedClaims?.[0]?.name !== "Identity") {
+    throw new Error(`Empty proof lost its unchecked obligation: ${JSON.stringify(result)}`);
+  }
+}
+const closedFalse = await mod.browserApi("/api/compile", {
+  source: "module Claims; public theorem Wrong()\n    ensures 1 == 2\n    proof {}",
+});
+if (closedFalse.ok || closedFalse.error?.kind !== "type" || closedFalse.error.line !== 2 || closedFalse.error.column !== 5) {
+  throw new Error(`Closed false claim lost its ensures location: ${JSON.stringify(closedFalse)}`);
+}
+for (const [tail, kind] of [
+  ["proof {}", "syntax"],
+  ["restores true proof {}", "syntax"],
+  ["ensures true ensures true proof {}", "type"],
+  ["ensures true proof {", "syntax"],
+  ["ensures true proof { assert true;", "syntax"],
+]) {
+  const source = `module Claims; public lemma Bad() ${tail}`;
+  const result = await mod.browserApi("/api/compile", { source });
+  if (result.ok || result.error?.kind !== kind ||
+      (kind === "type" && result.error.column !== source.indexOf("proof") + 1)) {
+    throw new Error(`Browser accepted malformed proof ${tail}: ${JSON.stringify(result)}`);
+  }
+}
 for (const expression of [
   "forall (Nat n) => n == 0",
   "forall (usize i) when i < items.Length => Valid(items[i])",
