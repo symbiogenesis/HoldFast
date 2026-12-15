@@ -1037,7 +1037,8 @@ def _open_goal_obligations(
 
     if isinstance(error, AssertionGoalError):
         assert_nodes = [
-            node for node in nodes(cast("parser.Json", cast("object", ast))) if node.get("kind") == "assert"
+            node for node in nodes(cast("parser.Json", cast("object", ast)))
+            if node.get("kind") in {"assert", "calc_step"}
         ]
         matched_span = [0, 0]
         for anode in assert_nodes:

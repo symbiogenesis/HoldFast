@@ -118,6 +118,7 @@ _FIELDS: dict[str, set[str]] = {
     "lifetime": {"name"},
     "propagate": {"value"},
     "assert": {"value", "by"}, "proof": {"body"},
+    "calc": {"start", "steps"}, "calc_step": {"operator", "value", "by"},
     "proof_by": {"value"}, "witness": {"value"},
     "hole": {"name"},
 }
@@ -360,6 +361,17 @@ class _SurfaceSyntaxDecoder:
             name = callee.get("name")
             if isinstance(name, dict) and name.get("text") == "witness":
                 raise self.error("protocol", "direct witness justification requires a witness node", owner)
+
+    def _check_chain(self, node: Node, operators: list[object]) -> None:
+        direction = ""
+        for operator in operators:
+            text = operator.get("text") if isinstance(operator, dict) else None
+            if not isinstance(text, str) or text not in _CHAIN_OPERATORS:
+                raise self.error("protocol", f"{node['kind']} operator differs from source or uses '!='", node)
+            if text != "==":
+                if direction and direction != text[0]:
+                    raise self.error("protocol", f"{node['kind']} must be monotonic", node)
+                direction = text[0]
 
     def _ordinary_envelope(self, node: Node, span: tuple[int, int]) -> None:
         kind = cast("str", node["kind"])
@@ -785,8 +797,27 @@ class _SurfaceSyntaxDecoder:
             if node["value"] is not None:
                 cursor = self._child(node, span, cursor, node["value"])
             cursor = self._token(node, cursor, b";")
-        elif kind == "assert":
-            cursor = self._token(node, cursor, b"assert")
+        elif kind == "calc":
+            cursor = self._token(node, cursor, b"calc")
+            cursor = self._token(node, cursor, b"{")
+            cursor = self._child(node, span, cursor, node["start"])
+            cursor = self._token(node, cursor, b";")
+            steps = node["steps"]
+            if not isinstance(steps, list) or not steps:
+                raise self.error("protocol", "calc requires at least one step", node)
+            step_operators: list[object] = []
+            for step in steps:
+                if not isinstance(step, dict) or step.get("kind") != "calc_step":
+                    raise self.error("protocol", "calc requires comparison steps", node)
+                step_operators.append(step.get("operator"))
+                cursor = self._child(node, span, cursor, step)
+            self._check_chain(node, step_operators)
+            cursor = self._token(node, cursor, b"}")
+        elif kind in {"assert", "calc_step"}:
+            if kind == "assert":
+                cursor = self._token(node, cursor, b"assert")
+            else:
+                cursor = self._child(node, span, cursor, node["operator"])
             cursor = self._child(node, span, cursor, node["value"])
             if node["by"] is not None:
                 self._check_by_justification(node["by"], node)
@@ -926,15 +957,7 @@ class _SurfaceSyntaxDecoder:
             if (not isinstance(operands, list) or not isinstance(operators, list)
                     or len(operators) < 2 or len(operands) != len(operators) + 1):
                 raise self.error("protocol", "comparison_chain arity is invalid", node)
-            op_texts: list[str] = []
-            for op in operators:
-                if not isinstance(op, dict) or op.get("text") not in _CHAIN_OPERATORS:
-                    raise self.error("protocol", "comparison_chain operator differs from source or uses '!='", node)
-                op_texts.append(cast("str", op["text"]))
-            has_asc = any(op in {"<", "<="} for op in op_texts)
-            has_desc = any(op in {">", ">="} for op in op_texts)
-            if has_asc and has_desc:
-                raise self.error("protocol", "comparison_chain must be monotonic", node)
+            self._check_chain(node, operators)
             cursor = self._child(node, span, cursor, operands[0])
             for op, rhs in zip(operators, operands[1:], strict=True):
                 cursor = self._child(node, span, cursor, op)
@@ -1258,14 +1281,14 @@ class _SurfaceSyntaxDecoder:
 
     def visit(
         self, raw: object, parent: tuple[int, int], depth: int = 0,
-        role: tuple[str, str] | None = None, *, allow_unchanged: bool = False,
+        role: tuple[str, str] | None = None, *, allow_unchanged: bool = False, in_proof: bool = False,
     ) -> None:
         if depth > MAX_DEPTH or self.remaining <= 0:
             raise self.error("limit", "surface syntax exceeds elaboration bounds")
         self.remaining -= 1
         if isinstance(raw, list):
             for value in raw:
-                self.visit(value, parent, depth + 1)
+                self.visit(value, parent, depth + 1, role, in_proof=in_proof)
             return
         if raw is None or isinstance(raw, (str, bool)):
             return
@@ -1317,7 +1340,11 @@ class _SurfaceSyntaxDecoder:
                 word = cast("str", op["text"])
                 self._token(node, span[0], word.encode("ascii"))
                 raise self.error("profile", f"the synchronous release excludes '{word}'", node)
-        if kind == "witness" and role not in {("assert", "by"), ("proof_by", "value")}:
+        if kind == "calc" and not in_proof:
+            raise self.error("type", "'calc' requires a proof block", node)
+        if kind == "calc_step" and role != ("calc", "steps"):
+            raise self.error("protocol", "calculation step requires a calc block", node)
+        if kind == "witness" and role not in {("assert", "by"), ("calc_step", "by"), ("proof_by", "value")}:
             raise self.error("protocol", "witness syntax requires a direct proof justification", node)
         if kind == "proof_by" and role not in {("theorem", "body"), ("lemma", "body")}:
             raise self.error("protocol", "proof by requires a theorem or lemma body", node)
@@ -1496,6 +1523,8 @@ class _SurfaceSyntaxDecoder:
         for key, value in node.items():
             if key not in {"span", "kind"}:
                 self.visit(value, span, depth + 1, (kind, key),
+                           in_proof=in_proof or (kind in {"lemma", "theorem", "proof"} and key == "body")
+                           or (kind in {"assert", "calc_step"} and key == "by"),
                            allow_unchanged=kind == "contract" and key == "value" and node["role"] == "ensures")
 
     def decode(self, response: object) -> Node:

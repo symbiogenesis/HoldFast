@@ -83,7 +83,7 @@ class _StatementsMixin:
     ) -> list[_Binding]:
         with self._inline_proof_scope():
             environment = dict(environment)
-            if statement["kind"] == "assert":
+            if statement["kind"] in {"assert", "calc"}:
                 return [self._elaborate_assert(statement, environment, facts)]
             body = self.node(statement["body"], "block")
             return self._elaborate_proof_statement(body, environment, facts)
@@ -2591,7 +2591,7 @@ class _StatementsMixin:
                 if kind == "expression_statement":
                     extended = self._elaborate_expression_statement(statement, extended)
                     continue
-                if kind in {"assert", "proof"}:
+                if kind in {"assert", "calc", "proof"}:
                     sub_facts = self._statement_proof_facts(statement, extended, (*facts, *statement_facts))
                     if kind == "assert" and statement["by"] is None:
                         observe(self, "HOLDFAST128", statement, "assertion repeats a proof fact already in scope"
@@ -4292,7 +4292,7 @@ class _StatementsMixin:
                     continue
                 if kind in {"break", "continue"}:
                     raise self.fail("type", f"'{kind}' statement is only permitted inside a loop", statement)
-                if kind in {"assert", "proof"}:
+                if kind in {"assert", "calc", "proof"}:
                     step_facts = self._statement_proof_facts(statement, extended, (*active_facts, *statement_facts))
                     if kind == "assert" and statement["by"] is None and index + 1 < len(statements):
                         observe(self, "HOLDFAST128", statement, "assertion repeats a proof fact already in scope"

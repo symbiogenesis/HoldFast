@@ -38,6 +38,8 @@ from toolchain.proof_certificates import (
     NatPolynomialEqualityProver,
     PropositionalPrechecker,
     VersionedEGraph,
+    compose_equalities,
+    compose_order_chain,
 )
 from toolchain.slotted_egraph import SlottedEGraph, SlottedExpr, SlottedRewriteRule
 
@@ -400,11 +402,7 @@ class _ProofsMixin:
         if current != rhs and not self._try_unify(current, rhs):
             self.restore_metas(saved)
             return None
-        acc_u, acc_v, acc_term = steps[0]
-        for _, next_v, next_term in steps[1:]:
-            acc_term = _apps(_constant("Trans"), goal_type, acc_u, acc_v, next_v, acc_term, next_term)
-            acc_v = next_v
-        return acc_term
+        return compose_equalities(goal_type, [lhs, *(v for _, v, _ in steps)], [p for _, _, p in steps])
 
     def _expand_fact_bindings(
         self: _Elaborator, facts: tuple[_Binding, ...]
@@ -1430,7 +1428,7 @@ class _ProofsMixin:
 
             # Only inline assertions have the statement context needed to
             # report a failed join and discharge unreachable branches.
-            if self.in_inline_proof and node.get("kind") == "assert" and include_env:
+            if self.in_inline_proof and node.get("kind") in {"assert", "calc_step"} and include_env:
                 if witness := self._inline_nat_bound(goal, environment, facts, node):
                     return witness
                 if witness := self._inline_int_bound(goal, environment, facts):
@@ -1444,10 +1442,9 @@ class _ProofsMixin:
                 if isinstance(limit, HoldFastError) and limit.kind != "limit":
                     raise
                 reason = limit.message if isinstance(limit, HoldFastError) else str(limit)
-                if node.get("kind") != "assert":
+                if node.get("kind") not in {"assert", "calc_step"}:
                     raise self.fail("limit", f"natural arithmetic proof search exhausted its limit for {reason}", node) from limit
-                start, end = cast("list[int]", self.node(node["value"])["span"])
-                proposition = self.protocol.source[start:end].decode("utf-8")
+                proposition = self._assertion_text(node)
                 pending = self.fail(
                     "limit", f"assertion affine proof search exhausted its limit for {reason}: {proposition}; "
                     "supply an explicit proof with 'by'", node,
@@ -2146,9 +2143,9 @@ class _ProofsMixin:
                     statement, child_env, child_facts, scope=scope, premises=tuple(active_facts), record_active=True,
                 )
                 continue
-            if kind == "assert":
+            if kind in {"assert", "calc"}:
                 fact = self._elaborate_assert(statement, child_env, (*active_facts, *child_facts))
-                if statement["by"] is None and index + 1 < len(statements):
+                if kind == "assert" and statement["by"] is None and index + 1 < len(statements):
                     observe(self, "HOLDFAST128", statement,
                             "assertion repeats a proof fact already in scope" if fact in child_facts else None)
                 child_facts.append(fact)
@@ -2199,7 +2196,7 @@ class _ProofsMixin:
     ) -> _Binding | None:
         if self._prove_extracted_equality_with_domain_solver(
             goal, environment, facts
-        ) or self._prove_bool_expr_with_domain_solver(self.node(node["value"]), environment):
+        ) or (node["kind"] == "assert" and self._prove_bool_expr_with_domain_solver(self.node(node["value"]), environment)):
             self.used_domain_solver_in_proof = True
             return _Binding(_apps(_constant("Refl"), _BOOL, _term("bool", value=1)), goal)
         return None
@@ -2305,8 +2302,7 @@ class _ProofsMixin:
                 for left, right, witness in edges:
                     joins += 1
                     if joins > _MAX_NAT_BOUND_JOINS:
-                        offset, stop = cast("list[int]", self.node(node["value"])["span"])
-                        proposition = self.protocol.source[offset:stop].decode("utf-8")
+                        proposition = self._assertion_text(node)
                         failure = self.fail(
                             "limit", f"assertion proof search exhausted {_MAX_NAT_BOUND_JOINS} Nat bound joins: "
                             f"{proposition}; supply an explicit proof with 'by'", node,
@@ -2604,14 +2600,75 @@ class _ProofsMixin:
         self.restore_metas(saved)
         return None
 
+    def _assertion_text(self: _Elaborator, node: Node) -> str:
+        start, end = cast("list[int]", self.node(node["value"])["span"])
+        if node["kind"] == "calc_step":
+            start = cast("list[int]", node["span"])[0]
+        return self.protocol.source[start:end].decode("utf-8")
+
+    def _elaborate_calc(
+        self: _Elaborator, node: Node, environment: dict[str, _Binding], facts: tuple[_Binding, ...],
+    ) -> _Binding:
+        steps = self.nodes(node["steps"])
+        operands = [self.node(node["start"]), *(self.node(step["value"]) for step in steps)]
+        operators = [self.operator(step["operator"]) for step in steps]
+        # Give leading integer literals the type of the first explicit operand.
+        anchor = next((i for i, operand in enumerate(operands) if not self._is_unsuffixed_int_expr(operand)), 0)
+        typed = self.expression(operands[anchor], environment)
+        domain = typed.type
+        self.unify(self.infer(domain), _SORT)
+        terms = [typed.term if anchor == 0 else self.check(operands[0], domain, environment)]
+        links: list[_Binding] = []
+        strongest: _Term | None = None
+        mark = len(self.active_facts)
+        try:
+            for index, (step, op) in enumerate(zip(steps, operators, strict=True), 1):
+                self.site = step
+                self.reset_budget()
+                if self.current_induction is not None:
+                    self.induction_facts = (*facts, *links)
+                left = terms[-1]
+                right = typed.term if index == anchor else self.check(operands[index], domain, environment)
+                terms.append(right)
+                if op == "==":
+                    goal = _apps(_constant("Eq"), domain, left, right)
+                else:
+                    comparison = self._elaborate_comparison_pair(
+                        op, cast("Node", step["operator"]), _Binding(left, domain), _Binding(right, domain),
+                        operands[index - 1], operands[index], step,
+                    )
+                    goal = _apps(_constant("Eq"), _BOOL, comparison.term, _term("bool", value=1))
+                    if strongest is None or op in {"<", ">"}:
+                        strongest = self.spine(comparison.term)[0]
+                link = self._elaborate_assert(step, environment, (*facts, *links), goal=goal)
+                links.append(link)
+                self.active_facts.extend(self._fact_bool_terms((link,), {}))
+        finally:
+            del self.active_facts[mark:]
+        proofs = [link.term for link in links]
+        if strongest is None:
+            proof = compose_equalities(domain, terms, proofs)
+            return _Binding(proof, _apps(_constant("Eq"), domain, terms[0], terms[-1]))
+        proof = compose_order_chain(self.whnf(domain), terms, operators, proofs)
+        test = _apps(strongest, terms[0], terms[-1])
+        return _Binding(proof, _apps(_constant("Eq"), _BOOL, test, _term("bool", value=1)))
+
     def _elaborate_assert(
-        self: _Elaborator, node: Node, environment: dict[str, _Binding], facts: tuple[_Binding, ...]
+        self: _Elaborator, node: Node, environment: dict[str, _Binding], facts: tuple[_Binding, ...],
+        *, goal: _Term | None = None,
     ) -> _Binding:
         saved_facts = self.induction_facts
         if self.current_induction is not None:
             self.induction_facts = facts
         try:
-            result = self._assertion_proof(node, environment, facts)
+            self.site = node
+            self.reset_budget()
+            if node["kind"] == "calc":
+                result = self._elaborate_calc(node, environment, facts)
+            else:
+                if goal is None:
+                    goal = self.asserted_proposition(self.node(node["value"]), environment)
+                result = self._assertion_proof(node, goal, environment, facts)
         finally:
             self.induction_facts = saved_facts
         if self.in_inline_proof:
@@ -2633,16 +2690,13 @@ class _ProofsMixin:
             name = f"{self.emission_prefix}_assert_{start}_{end}_{len(self.inline_assertions)}"
             witness = f"Definition {name} : {self.render(signature)} :=\n  {self.render(definition)}."
             self.inline_assertions.append(((start, end), witness))
-            if self.assertion_inspection is not None:
+            if self.assertion_inspection is not None and node["kind"] != "calc":
                 self.assertion_inspection.observe(start, result.type, environment)
         return result
 
     def _assertion_proof(
-        self: _Elaborator, node: Node, environment: dict[str, _Binding], facts: tuple[_Binding, ...]
+        self: _Elaborator, node: Node, goal: _Term, environment: dict[str, _Binding], facts: tuple[_Binding, ...],
     ) -> _Binding:
-        self.site = node
-        self.reset_budget()
-        goal = self.asserted_proposition(self.node(node["value"]), environment)
         by_raw = node["by"]
         if by_raw is None:
             if self.in_post_env_theorem and not self.in_inline_proof:
@@ -2655,8 +2709,7 @@ class _ProofsMixin:
             except HoldFastError as failure:
                 self.restore_metas(saved_prove_m)
                 if self.in_inline_proof and failure.kind == "type":
-                    start, end = cast("list[int]", self.node(node["value"])["span"])
-                    proposition = self.protocol.source[start:end].decode("utf-8")
+                    proposition = self._assertion_text(node)
                     pending = self.fail(
                         "type", f"assertion could not be established: {proposition}; supply an explicit proof with 'by'", node,
                     )
@@ -2701,9 +2754,9 @@ class _ProofsMixin:
             if kind in {"let", "typed_local", "let_pattern", "constant_local"}:
                 extended = self._local_with_facts(statement, extended, new_facts)
                 continue
-            if kind == "assert":
+            if kind in {"assert", "calc"}:
                 fact = self._elaborate_assert(statement, extended, (*facts, *new_facts))
-                if statement["by"] is None and index + 1 < len(statements):
+                if kind == "assert" and statement["by"] is None and index + 1 < len(statements):
                     observe(self, "HOLDFAST128", statement,
                             "assertion repeats a proof fact already in scope" if fact in new_facts else None)
                 new_facts.append(fact)
