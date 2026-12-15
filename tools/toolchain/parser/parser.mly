@@ -675,7 +675,7 @@ s_parenthesized_type(opening):
 s_parenthesized_type_body:
   value=s_type RPAREN
     { fun first -> make "group_type" first $endpos [("type", value.syntax)] [value] }
-| first=s_type COMMA rest=separated_nonempty_list(COMMA, s_type) RPAREN
+| first=s_type COMMA rest=comma_nonempty_list(s_type) RPAREN
     { let types = first :: rest in
       fun first_pos -> make "tuple_type" first_pos $endpos [("types", array types)] types }
 s_computed_type:
@@ -828,7 +828,7 @@ s_nonempty_simple_statement:
 | OPEN values=s_resource_list clauses=s_lifts body=s_block
     { make "open_invariant" $startpos $endpos [("resources", array values); ("lifts", Array clauses);
         ("body", body.syntax)] (body :: values) }
-| EFFECT s_open_paren values=separated_nonempty_list(COMMA, s_contract_expression) RPAREN body=s_block
+| EFFECT s_open_paren values=comma_nonempty_list(s_contract_expression) RPAREN body=s_block
     { make "effects_block" $startpos $endpos
         [("values", array values); ("body", body.syntax)] (body :: values) }
 | parts=s_match_head cases=nonempty_list(s_match_case) RBRACE
@@ -985,7 +985,7 @@ s_product_pattern:
   s_parameter_open RPAREN { make "unit_pattern" $startpos $endpos [] [] }
 | s_parameter_open value=s_pattern RPAREN
     { make "group_pattern" $startpos $endpos [("pattern", value.syntax)] [value] }
-| s_parameter_open first=s_pattern COMMA rest=separated_nonempty_list(COMMA, s_pattern) RPAREN
+| s_parameter_open first=s_pattern COMMA rest=comma_nonempty_list(s_pattern) RPAREN
     { let patterns = first :: rest in make "tuple_pattern" $startpos $endpos [("patterns", array patterns)] patterns }
 
 s_expression:
@@ -1155,7 +1155,7 @@ s_argument_value:
     { make "out_variable" $startpos $endpos [("name", binder); ("immutable", Boolean true)] [] }
 s_nonparen_atom:
   value=s_literal { value }
-| OWNERSHIP_LOOP s_open_paren bindings=separated_nonempty_list(COMMA, s_ownership_binding) RPAREN
+| OWNERSHIP_LOOP s_open_paren bindings=comma_nonempty_list(s_ownership_binding) RPAREN
   invariants=nonempty_list(s_invariant) measure=s_measure body=s_block
     { let contracts = invariants @ [measure] in
       make "ownership_loop" $startpos $endpos
@@ -1180,7 +1180,7 @@ s_paren_atom_body:
   RPAREN { fun first -> make "unit" first $endpos [] [] }
 | op=s_symbolic_operator RPAREN { fun first -> make "operator" first $endpos [("name", op)] [] }
 | value=s_expression RPAREN { fun first -> make "group" first $endpos [("value", value.syntax)] [value] }
-| first=s_expression COMMA rest=separated_nonempty_list(COMMA, s_expression) RPAREN
+| first=s_expression COMMA rest=comma_nonempty_list(s_expression) RPAREN
     { let values = first :: rest in fun first_pos -> make "tuple" first_pos $endpos [("values", array values)] values }
 s_literal:
   payload=s_literal_payload
@@ -1216,8 +1216,8 @@ s_symbolic_operator:
 | value=s_bit_and_operator | value=s_sum_operator | value=s_product_operator { value }
 | value=negation_operator { value } | TILDE { name $startpos $endpos "~" }
 
-/* Nonempty comma-delimited lists may end in one comma. Product productions
-   deliberately keep the non-trailing list combinator and their two-item floor. */
+/* A product requires a first component and a nonempty list of further
+   components. A final comma never supplies a component. */
 comma_list(item):
   { [] }
 | values=comma_nonempty_list(item) { values }

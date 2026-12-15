@@ -224,7 +224,7 @@ public Nat PreserveFrame(ref Nat x, Nat delta)
     ensures result == old(x) + delta
 {
     let saved = x;
-    effect (!writes(x), !PrintEff) {
+    effect (!writes(x), !PrintEff,) {
         let seen = SafeLog(x);
         assert seen == saved;
     }
@@ -249,7 +249,7 @@ public Nat ReturningScope(ref Nat x)
 """
     with parser.cached_build(ROOT) as compiled:
         formatted = mathematical_authoring.format_syntax(compiled, source)
-        ensure(b"effect (" in formatted, "formatter lost effects block")
+        ensure(b"effect (!writes(x), !PrintEff,)" in formatted, "formatter lost the final effect comma")
         ensure(mathematical_authoring.format_syntax(compiled, formatted) == formatted, "effects block formatting not idempotent")
         res = elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
 
@@ -285,7 +285,7 @@ public effect PrintEff = calls(RawPrint) canceled by calls(SafeLog);
         ),
         (
             "compound-assignment-reads-the-old-value",
-            "public Unit Bad(ref Nat x) ~> writes(x) { effect (!reads(x)) { x += 1; } return; }",
+            "public Unit Bad(ref Nat x) ~> writes(x) { effect (!reads(x),) { x += 1; } return; }",
             "type",
         ),
         (

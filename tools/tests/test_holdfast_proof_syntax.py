@@ -19,7 +19,7 @@ module ConciseProof;
 public definition Nat Twice(Nat x)
 {
     let Nat doubled = x + x;
-    let (a, b) = (doubled, 1);
+    let (a, b,) = (doubled, 1,);
     return a + b;
 }
 public lemma Reflexive(Nat n)
@@ -53,6 +53,7 @@ public lemma LogicalGuard<P : Prop>(P evidence)
 public lemma TwiceCheck()
     ensures Twice(7) == 15
     proof { assert Twice(7) == 15; }
+public definition (Nat, bool,) Pair(Nat n) => (n, true,);
 """
 
 
@@ -79,8 +80,8 @@ def _source_and_semantics() -> None:
                "proof-by witness was not distinguished from a proof term")
 
         elaborated = elaborate.elaborate(SOURCE, syntax)
-        alternate = SOURCE.replace(
-            b"{\n    let Nat doubled = x + x;\n    let (a, b) = (doubled, 1);\n    return a + b;\n}",
+        alternate = SOURCE.replace(b"(Nat, bool,)", b"(Nat, bool)").replace(b"(n, true,)", b"(n, true)").replace(
+            b"{\n    let Nat doubled = x + x;\n    let (a, b,) = (doubled, 1,);\n    return a + b;\n}",
             b"=> let Nat doubled = x + x in let (a, b) = (doubled, 1) in a + b;",
         ).replace(b"proof by Reflexive(n);", b"proof { assert n == n by Reflexive(n); }").replace(
             b"by witness(2);", b"by 2;",
@@ -96,7 +97,7 @@ def _source_and_semantics() -> None:
 
         formatted, _, _ = mathematical_authoring.format_checked(compiled, SOURCE)
         ensure(b"proof by Reflexive(n);" in formatted and b"by witness(2);" in formatted
-               and b"return a + b;" in formatted,
+               and b"let (a, b,) = (doubled, 1,);" in formatted and b"return a + b;" in formatted,
                "formatter rewrote authored proof or definition syntax")
         ensure(mathematical_authoring.format_checked(compiled, formatted)[0] == formatted,
                "formatting the new forms was not idempotent")
@@ -126,6 +127,11 @@ def _source_and_semantics() -> None:
             _SurfaceSyntaxDecoder(ordinary_name).decode({**ordinary_syntax, "ast": ordinary_tree})
 
         for text in (
+            "definition (Nat, Nat,,) F() => (1, 2);",
+            "definition Nat F() => let (x, y,,) = (1, 2) in x;",
+            "definition Nat F() => let (x, y) = (1, 2,,) in x;",
+            "Unit F() { effect (none,,) { return; } }",
+            "Unit F() { effect (,) { return; } }",
             "definition Nat F() { var x = 1; return x; }",
             "definition Nat F() { let x = 1; x = 2; return x; }",
             "definition Nat F() { let x = 1; }",

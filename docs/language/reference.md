@@ -168,7 +168,7 @@ A proof or a claim about deployed behavior requires its own applicable evidence.
 | `Nat` | Unbounded mathematical natural number. Runtime use needs a selected representation and range relation | P, M |
 | `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `byte`, `usize` | Fixed-width integers. `byte` is `u8`. `usize` has the target's XLEN width. [Primitive semantics](first-release.md#primitive-semantics) | M ([word operations](../tooling/elaboration-prototype.md#values-and-control-flow)) |
 | `char` | One Unicode scalar value | M |
-| Tuples `(A, B)` | Products, eliminated by tuple patterns | M |
+| Tuples `(A, B)` | Products of two or more elements, eliminated by tuple patterns. Types, values and patterns allow a [trailing comma](surface-grammar.md#concise-authoring-syntax). | M |
 | `Option<T>`, `Result<T, E>` | Library unions with `Some(v)`/`None` and `Ok(v)`/`Err(e)`; absence and failure are explicit cases | M |
 | `Seq<T>`, `Vec<T, n>` | Specification sequence, and a mathematical vector of length `n` | M |
 | `Span<byte>` | A byte span in the [packet validator's source model](first-release.md#first-slice-qualification) | M |

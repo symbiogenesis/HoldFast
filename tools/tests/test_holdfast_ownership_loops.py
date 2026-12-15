@@ -16,7 +16,9 @@ SOURCE = (TOOLS / "tests" / "fixtures" / "ownership-loops.hf").read_bytes()
 
 def _contextual_syntax() -> None:
     with parser.cached_build(TOOLS.parent) as compiled:
-        sample = SOURCE.replace(b"loop (Job", b"loop/* typed */ ( Job").replace(
+        sample = SOURCE.replace(b"left = limit)", b"left = limit,)").replace(
+            b"loop (Job", b"loop/* typed */ ( Job"
+        ).replace(
             b"if (left == 0", b"Worker.recur(current); if (left == 0"
         ) + b"\npublic Unit Other(Job x){loop(x);while(true){recur(x);break;}}\n"
         formatted = mathematical_authoring.format_syntax(compiled, sample)
@@ -31,6 +33,8 @@ def _contextual_syntax() -> None:
                 raise TypeError(f"invalid byte span {span}")
             kinds.setdefault(str(item["kind"]), []).append(formatted[span[0]:span[1]])
         ensure(len(kinds["ownership_loop"]) == 2 and len(kinds["loop_binding"]) == 4, "header roles")
+        ensure(b"left = limit,)" in formatted and b"usize left = limit" in kinds["loop_binding"],
+               "header comma must stay outside the binding")
         ensure(kinds["recur"] == [b"recur(move next, left - 1);", b"recur(move restored, left - 1usize);"],
                "ordered repeat steps and spans")
         ensure(kinds["value_break"] == [b"break move current;", b"break Success(move done);",
@@ -41,6 +45,7 @@ def _contextual_syntax() -> None:
         ensure(parser.parse_source(compiled, pure)["schema"] == 1, "pure names remain ordinary")
         for before, after in (
             (b"Job current =", b"Job current"),
+            (b"left = limit)", b"left = limit,,)"),
             (b"decreases left", b""),
             (b"invariant left <= limit", b""),
             (b"move next, left - 1", b""),
@@ -54,6 +59,9 @@ def _contextual_syntax() -> None:
 def _transfers() -> None:
     with parser.cached_build(TOOLS.parent) as compiled:
         emitted = ownership_loops.lower(compiled, SOURCE)
+        trailing = SOURCE.replace(b"left = limit)", b"left = limit,)").replace(b"left - 1);", b"left - 1,);")
+        ensure(ownership_loops.lower(compiled, trailing).c_source == emitted.c_source,
+               "trailing commas changed ownership transfers")
         ensure(len(emitted.transfers) == 12, "missing owner transfer or restoration")
         ensure([t["borrow"] for t in emitted.transfers if "borrow" in t] == ["current", "slot"],
                "job and slot loans must end before their branches")

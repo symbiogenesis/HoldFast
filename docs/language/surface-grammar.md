@@ -686,8 +686,12 @@ overlapping/shared-mutation attempts. Their acceptance is no semantic verdict.
   `requires items.Model.All(x => x > 0)` need no extra parentheses.
   Theorem and lemma clauses accept outer quantifiers directly.
 - **Trailing commas.** Nonempty parameter, argument, generic, callable,
-  constructor, and pattern lists permit one trailing comma. A tuple must
-  still have at least two elements.
+  constructor and pattern lists permit one trailing comma. The same rule
+  applies to tuple types, values and patterns, [ownership loop](#ownership-loops)
+  bindings and local `effect (...)` lists. For example,
+  `let (count, ready,) = (3, true,);` binds two values.
+  A tuple still needs at least two elements. `(x)` groups one
+  expression and `(x,)` cannot stand for a tuple.
 - **Pattern bindings.** Token shape separates
   [bindings and constructors](#shared-operators-and-local-elimination).
   `== EXPR` makes a `pin_pattern` whose expression has bitwise-or precedence.
@@ -784,11 +788,11 @@ The [bounded ownership loop](reference.md#ownership-loops) adds a primary
 expression and two statements. The loop body is a braced block.
 
 ```text
-ownership-loop = "loop" "(" binding { "," binding } ")"
+ownership-loop = "loop" "(" binding { "," binding } [ "," ] ")"
                  invariant { invariant } "decreases" expression block
 binding        = type identifier "=" expression
 invariant      = "invariant" [ identifier ":" ] expression
-repeat-step    = "recur" "(" expression { "," expression } ")" ";"
+repeat-step    = "recur" "(" expression { "," expression } [ "," ] ")" ";"
 value-break    = "break" expression ";"
 ```
 

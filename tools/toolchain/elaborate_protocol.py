@@ -332,7 +332,7 @@ class _SurfaceSyntaxDecoder:
         return child_span[1]
 
     def _list(self, node: Node, span: tuple[int, int], cursor: int, raw: object,
-              opening: bytes = b"(", closing: bytes = b")", *, trailing: bool = True) -> int:
+              opening: bytes = b"(", closing: bytes = b")") -> int:
         if not isinstance(raw, list):
             raise self.error("protocol", "syntax envelope requires a child list", node)
         cursor = self._token(node, cursor, opening)
@@ -340,7 +340,7 @@ class _SurfaceSyntaxDecoder:
             if index:
                 cursor = self._token(node, cursor, b",")
             cursor = self._child(node, span, cursor, value)
-        if raw and trailing:
+        if raw:
             after = trivia_end(self.source, cursor, block_comments=True)
             if self.source[after:after + 1] == b",":
                 cursor = after + 1
@@ -763,12 +763,7 @@ class _SurfaceSyntaxDecoder:
             if not isinstance(node["body"], dict) or node["body"].get("kind") != "block":
                 raise self.error("protocol", "effect block requires a block body", node)
             cursor = self._token(node, cursor, b"effect")
-            cursor = self._token(node, cursor, b"(")
-            for index, value in enumerate(values):
-                if index:
-                    cursor = self._token(node, cursor, b",")
-                cursor = self._child(node, span, cursor, value)
-            cursor = self._token(node, cursor, b")")
+            cursor = self._list(node, span, cursor, values)
             cursor = self._child(node, span, cursor, node["body"])
         elif kind == "effect_set":
             modifiers = node.get("modifiers", [])
@@ -981,12 +976,14 @@ class _SurfaceSyntaxDecoder:
             cursor = self._token(node, cursor, b")")
         elif kind in {"tuple", "tuple_type", "tuple_pattern"}:
             field = {"tuple": "values", "tuple_type": "types", "tuple_pattern": "patterns"}[kind]
-            if kind == "tuple_pattern":
-                patterns = node["patterns"]
-                if (not isinstance(patterns, list) or len(patterns) < 2
-                        or any(not isinstance(item, dict) or item.get("kind") not in _PATTERN_KINDS for item in patterns)):
-                    raise self.error("protocol", "tuple_pattern requires at least two pattern children", node)
-            cursor = self._list(node, span, cursor, node[field], trailing=False)
+            components = node[field]
+            if not isinstance(components, list) or len(components) < 2:
+                raise self.error("protocol", f"{kind} requires at least two components", node)
+            if kind == "tuple_pattern" and any(
+                not isinstance(item, dict) or item.get("kind") not in _PATTERN_KINDS for item in components
+            ):
+                raise self.error("protocol", "tuple_pattern requires pattern children", node)
+            cursor = self._list(node, span, cursor, components)
         elif kind == "type":
             cursor = self._child(node, span, cursor, node["name"])
             values = node["arguments"]
