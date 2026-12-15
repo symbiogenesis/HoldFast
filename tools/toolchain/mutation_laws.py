@@ -92,6 +92,7 @@ class MutationDiagnostic:
     code: str
     message: str
     premise: str
+    step_index: int
 
 
 @dataclass(frozen=True)
@@ -561,7 +562,7 @@ class MutationCellChecker:
         verified_ops: list[str] = []
 
         def fail(code: str, msg: str, premise: str) -> None:
-            diags.append(MutationDiagnostic(code=code, message=msg, premise=premise))
+            diags.append(MutationDiagnostic(code, msg, premise, len(verified_ops) - 1))
 
         for step in scenario.steps:
             op = step.op
@@ -775,6 +776,14 @@ class MutationCellChecker:
 
             elif op == "init_borrow_cell":
                 cname = str(args.get("cell", "bcell0"))
+                cell_id = _as_int(args.get("cell_id"), len(borrow_cells) + 1)
+                if cname in borrow_cells or any(b.cell_id == cell_id for b in borrow_cells.values()):
+                    fail("borrow-duplicate-cell", f"{cname}: cell identity already in use", "MUT-BORROW sealed state")
+                    continue
+                max_readers = args.get("max_readers", 4)
+                if not isinstance(max_readers, int) or isinstance(max_readers, bool) or max_readers < 0:
+                    fail("borrow-invalid-capacity", f"{cname}: expected a natural capacity", "MUT-BORROW bounded reader capacity")
+                    continue
                 rec = _parse_record(args)
                 clauses = _parse_clauses(args.get("clauses"))
                 if not _all_clauses_hold(clauses, rec):
@@ -786,103 +795,87 @@ class MutationCellChecker:
                     continue
                 borrow_cells[cname] = _BorrowCellState(
                     name=cname,
-                    cell_id=_as_int(args.get("cell_id"), len(borrow_cells) + 1),
+                    cell_id=cell_id,
                     state="Idle",
                     val=rec,
-                    max_readers=_as_int(args.get("max_readers"), 4),
+                    max_readers=max_readers,
                     next_id=1,
                     clauses=clauses,
                     initial_val=rec,
                 )
 
-            elif op == "try_read":
+            elif op in ("try_read", "try_write"):
                 cname = str(args.get("cell", "bcell0"))
                 bc = borrow_cells.get(cname)
                 if bc is None:
                     fail("borrow-unknown", f"unknown borrow cell {cname!r}", "MUT-BORROW lookup")
                     continue
-                gname = str(args.get("guard", f"{cname}_r{bc.next_id}"))
+                reading = op == "try_read"
+                gname = str(args.get("guard", f"{cname}_{'r' if reading else 'w'}{bc.next_id}"))
                 expect_outcome = str(args.get("expect", "ok"))
-                if bc.state == "Writer":
+                conflict = bc.state == "Writer" or (not reading and bc.state == "Readers")
+                exhausted = reading and len(bc.readers) >= bc.max_readers
+                if conflict or exhausted:
+                    outcome = "conflict" if conflict else "capacity"
                     if expect_outcome == "ok":
                         fail(
-                            "borrow-conflict-writer-active",
-                            f"{cname}: try_read returned BorrowConflict while writer active",
-                            "MUT-BORROW writer exclusion",
+                            ("borrow-conflict-writer-active" if reading else "borrow-conflict-active-borrow")
+                            if conflict else "borrow-reader-capacity-exhausted",
+                            f"{cname}: {op} returned {outcome} in state {bc.state}",
+                            "MUT-BORROW reader/writer exclusion" if conflict else "MUT-BORROW bounded reader capacity",
                         )
-                    else:
-                        vname = str(args.get("verdict", gname))
-                        pending_verdicts.add(vname)
-                        bc.trace.append(
-                            ("try_read_conflict", bc.state, None, bc.next_id, bc.val, list(bc.readers), bc.writer, bc.max_readers)
-                        )
-                    continue
-                if len(bc.readers) >= bc.max_readers:
-                    if expect_outcome == "ok":
+                        continue
+                    if expect_outcome != outcome:
                         fail(
-                            "borrow-reader-capacity-exhausted",
-                            f"{cname}: reader capacity ({bc.max_readers}) exhausted without wraparound",
-                            "MUT-BORROW bounded reader capacity",
+                            "borrow-wrong-verdict", f"{cname}: {op} returned {outcome}, expected {expect_outcome}",
+                            "MUT-BORROW outcome",
                         )
-                    else:
-                        vname = str(args.get("verdict", gname))
-                        pending_verdicts.add(vname)
-                        bc.trace.append(
-                            ("try_read_capacity", bc.state, None, bc.next_id, bc.val, list(bc.readers), bc.writer, bc.max_readers)
-                        )
+                        continue
+                    vname = str(args.get("verdict", gname))
+                    if vname in pending_verdicts or vname in guard_owners:
+                        fail("borrow-duplicate-verdict", f"{vname}: live binding already exists", "MUT-EXIT verdict identity")
+                        continue
+                    pending_verdicts.add(vname)
+                    bc.trace.append(
+                        (f"{op}_{outcome}", bc.state, None, bc.next_id, bc.val, list(bc.readers), bc.writer, bc.max_readers)
+                    )
                     continue
                 if expect_outcome != "ok":
                     fail(
                         "borrow-unexpected-success",
-                        f"{cname}: expected {expect_outcome} but try_read succeeded",
+                        f"{cname}: expected {expect_outcome} but {op} succeeded",
                         "MUT-BORROW outcome",
                     )
                     continue
+                if gname in guard_owners or gname in pending_verdicts:
+                    fail("borrow-duplicate-guard", f"{gname}: live binding already exists", "MUT-BORROW guard identity")
+                    continue
                 gid = bc.next_id
                 bc.next_id += 1
-                bc.state = "Readers"
-                bc.readers.append(gid)
-                guard_owners[gname] = (cname, "read", gid)
+                if reading:
+                    bc.state = "Readers"
+                    bc.readers.insert(0, gid)
+                    guard_owners[gname] = (cname, "read", gid)
+                else:
+                    bc.state = "Writer"
+                    bc.writer = gid
+                    guard_owners[gname] = (cname, "write", gid)
                 bc.trace.append(
-                    ("try_read", "Readers", gid, bc.next_id, bc.val, list(bc.readers), None, bc.max_readers)
+                    (op, bc.state, gid, bc.next_id, bc.val, list(bc.readers), bc.writer, bc.max_readers)
                 )
 
-            elif op == "try_write":
+            elif op == "observe_read":
                 cname = str(args.get("cell", "bcell0"))
                 bc = borrow_cells.get(cname)
-                if bc is None:
-                    fail("borrow-unknown", f"unknown borrow cell {cname!r}", "MUT-BORROW lookup")
+                owner = guard_owners.get(str(args.get("guard", "")))
+                if bc is None or owner is None or owner[:2] != (cname, "read") or owner[2] not in bc.readers:
+                    fail("borrow-invalid-observation", f"{cname}: missing live read guard", "MUT-BORROW guard identity")
                     continue
-                gname = str(args.get("guard", f"{cname}_w{bc.next_id}"))
-                expect_outcome = str(args.get("expect", "ok"))
-                if bc.state != "Idle":
-                    if expect_outcome == "ok":
-                        fail(
-                            "borrow-conflict-active-borrow",
-                            f"{cname}: try_write returned BorrowConflict in state {bc.state}",
-                            "MUT-BORROW reader/writer exclusion",
-                        )
-                    else:
-                        vname = str(args.get("verdict", gname))
-                        pending_verdicts.add(vname)
-                        bc.trace.append(
-                            ("try_write_conflict", bc.state, None, bc.next_id, bc.val, list(bc.readers), bc.writer, bc.max_readers)
-                        )
+                if bc.val.val != args.get("val"):
+                    fail("borrow-observation-mismatch", f"{cname}: guarded value is {bc.val.val}", "MUT-BORROW immutable read")
                     continue
-                if expect_outcome != "ok":
-                    fail(
-                        "borrow-unexpected-success",
-                        f"{cname}: expected {expect_outcome} but try_write succeeded",
-                        "MUT-BORROW outcome",
-                    )
-                    continue
-                gid = bc.next_id
-                bc.next_id += 1
-                bc.state = "Writer"
-                bc.writer = gid
-                guard_owners[gname] = (cname, "write", gid)
                 bc.trace.append(
-                    ("try_write", "Writer", gid, bc.next_id, bc.val, [], gid, bc.max_readers)
+                    (op, bc.state, owner[2], bc.next_id, bc.val, list(bc.readers), None, bc.max_readers)
                 )
 
             elif op == "release_read":
@@ -951,7 +944,10 @@ class MutationCellChecker:
 
             elif op == "consume_verdict":
                 vname = str(args.get("verdict", ""))
-                pending_verdicts.discard(vname)
+                if vname not in pending_verdicts:
+                    fail("borrow-invalid-verdict", f"{vname}: no pending verdict", "MUT-EXIT verdict identity")
+                    continue
+                pending_verdicts.remove(vname)
 
             elif op == "silent_promote_failed":
                 vname = str(args.get("verdict", "borrow_or_capacity_err"))
@@ -1420,6 +1416,10 @@ class MutationCellChecker:
             else:
                 fail("unknown-op", f"unsupported mutation protocol op {op!r}", "protocol schema")
 
+        if not diags and guard_owners:
+            fail("exit-open-borrow-guard", f"unreleased guards {sorted(guard_owners)}", "MUT-EXIT guard closure")
+        if not diags and pending_verdicts:
+            fail("exit-unconsumed-verdict", f"unconsumed verdicts {sorted(pending_verdicts)}", "MUT-EXIT verdict elimination")
         accepted = not diags
         gallina = ""
         if accepted and scenario.compile_gallina:
@@ -1558,7 +1558,7 @@ class MutationCellChecker:
             )
             cur_st_expr = f"(MutationCellLaws.BIdle {_render_cell_record(bc.initial_val)})"
             cur_nid = 1
-            for idx, (kind, st_name, _gid, nid, rec, readers, writer, max_r) in enumerate(bc.trace):
+            for idx, (kind, st_name, gid, nid, rec, readers, writer, max_r) in enumerate(bc.trace):
                 prev_cell = f"(MutationCellLaws.mkBorrowCell {cur_st_expr} {max_r} {cur_nid})"
                 if st_name == "Idle":
                     next_st_expr = f"(MutationCellLaws.BIdle {_render_cell_record(rec)})"
@@ -1567,6 +1567,29 @@ class MutationCellChecker:
                 else:
                     w_val = writer if writer is not None else 0
                     next_st_expr = f"(MutationCellLaws.BWriter {_render_cell_record(rec)} {w_val})"
+                if kind == "observe_read":
+                    emit_thm(
+                        f"borrow_{b_ident}_step_{idx}_observation",
+                        f"match MutationCellLaws.bc_state {prev_cell} with "
+                        f"| MutationCellLaws.BReaders r gs => if MutationCellLaws.mem_nat {gid} gs "
+                        f"then Some (MutationCellLaws.cr_val r) else None | _ => None end = Some {rec.val}",
+                        ["Proof. reflexivity."],
+                    )
+                    continue
+                if kind in ("try_read", "try_write", "release_read", "release_write"):
+                    next_cell = f"(MutationCellLaws.mkBorrowCell {next_st_expr} {max_r} {nid})"
+                    guard = f"(Some {gid})" if kind.startswith("try_") else "None"
+                    if kind == "release_write":
+                        invocation = f"borrow_release_write {_render_clauses(bc.clauses)} {prev_cell} {gid} {_render_cell_record(rec)}"
+                    elif kind == "release_read":
+                        invocation = f"borrow_release_read {prev_cell} {gid}"
+                    else:
+                        invocation = f"borrow_{kind} {prev_cell}"
+                    emit_thm(
+                        f"borrow_{b_ident}_step_{idx}_{kind}",
+                        f"MutationCellLaws.{invocation} = MutationCellLaws.BOk {next_cell} {guard}",
+                        ["Proof. reflexivity."],
+                    )
                 if kind == "try_write_conflict":
                     thm = f"borrow_{b_ident}_step_{idx}_write_conflict"
                     if st_name == "Readers":
