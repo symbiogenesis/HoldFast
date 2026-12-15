@@ -43,7 +43,6 @@ MAX_DOCUMENTS = 16
 MAX_CHANGES = 64
 _SEMANTIC_DELTA = "textDocument/semanticTokens/full/delta"
 _SEMANTIC_FULL = "textDocument/semanticTokens/full"
-_RENAME_METHODS = {"textDocument/prepareRename", "textDocument/rename"}
 type VerificationHover = Callable[[bytes, int], dict[str, object] | None]
 
 
@@ -330,7 +329,7 @@ class Server:
             if not isinstance(context.get("diagnostics"), list):
                 _invalid("code action context requires a diagnostics list")
             wants_comparison = "only" not in context or lsp_actions.supports(context["only"])
-        if method in _RENAME_METHODS and not self._versioned_edits:
+        if method in lsp_workspace.RENAME_METHODS and not self._versioned_edits:
             return _error(request_id, -32803, "Rename requires versioned documentChanges support")
         if method == "textDocument/rename":
             new_name = _string(params.get("newName"))
@@ -338,7 +337,20 @@ class Server:
                 _invalid("newName must be a supported pure identifier")
         try:
             token_result = None
-            if method == "textDocument/formatting":
+            workspace_result: lsp_workspace.Answer = False
+            if method in lsp_workspace.METHODS and workspace_lookup is not None:
+                documents = self.documents.copy()
+                desynchronized = self.desynchronized.copy()
+                workspace_result = workspace_lookup(method, snapshot, position, documents, desynchronized,
+                                                    include_declaration, new_name)
+                if (self.documents != documents or self.desynchronized != desynchronized
+                        or self.workspace_lookup is not workspace_lookup):
+                    _modified()
+                if method == "textDocument/definition" and workspace_result is False:
+                    workspace_result = None
+            if workspace_result is not False:
+                result = workspace_result
+            elif method == "textDocument/formatting":
                 result = formatting_edits(snapshot, self.formatter(snapshot.source))
             elif method == lsp_actions.METHOD and requested_range is not None:
                 result = lsp_actions.actions(snapshot, requested_range) if wants_comparison else []
@@ -354,21 +366,6 @@ class Server:
                     result = verification_hover(snapshot.source, snapshot.position_byte_offset(*position))
                 except (RuntimeError, ValueError) as error:
                     raise InspectionError("Verification evidence unavailable") from error
-            elif method in lsp_workspace.METHODS and workspace_lookup is not None:
-                documents = self.documents.copy()
-                desynchronized = self.desynchronized.copy()
-                result = workspace_lookup(method, snapshot, position, documents, desynchronized, include_declaration)
-                if result is False:
-                    if method == "textDocument/definition":
-                        result = None
-                    elif method in lsp_discovery.METHODS:
-                        result = self._discover(snapshot, method, position, completer)
-                    else:
-                        result = project_inspection(snapshot, self._inspect_snapshot(snapshot), method, position,
-                                                    include_declaration)
-                if (self.documents != documents or self.desynchronized != desynchronized
-                        or self.workspace_lookup is not workspace_lookup):
-                    _modified()
             elif method in lsp_discovery.METHODS:
                 result = self._discover(snapshot, method, position, completer)
             else:
@@ -486,7 +483,7 @@ class Server:
                 if method == lsp_workspace.SYMBOL_METHOD:
                     return [self._handle_workspace_symbols(request_id, params)]
                 if method in METHODS or method in ({"textDocument/formatting", _SEMANTIC_DELTA, lsp_actions.METHOD}
-                                                   | _RENAME_METHODS | lsp_discovery.METHODS):
+                                                   | lsp_workspace.RENAME_METHODS | lsp_discovery.METHODS):
                     return [self._handle_document_request(request_id, method, params)]
                 return [_error(request_id, -32601, "Method not found")]
             if method == "initialized":

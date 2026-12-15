@@ -76,8 +76,10 @@ def _change(path: Path, version: int, text: str) -> dict[str, object]:
                                              "contentChanges": [{"text": text}]})
 
 
-def _session(workspace: Path, lock: Path, messages: list[dict[str, object]]) -> dict[object, dict[str, object]]:
-    wire = [_request("initialize"), _notice("initialized"), *messages,
+def _session(workspace: Path, lock: Path, messages: list[dict[str, object]], *,
+             edits: bool = False) -> dict[object, dict[str, object]]:
+    capabilities = {"workspace": {"workspaceEdit": {"documentChanges": edits}}}
+    wire = [_request("initialize", {"capabilities": capabilities}), _notice("initialized"), *messages,
             _request("shutdown", identity=99), _notice("exit")]
     process = subprocess.run([*server_command(), "--package-definition", str(workspace), str(lock)],
                              input=b"".join(map(frame, wire)), capture_output=True, timeout=120, check=False)
@@ -278,6 +280,100 @@ def _recover_imported_call() -> None:
                "stale locked dependency supplied a completion")
 
 
+def _rename(identity: int, path: Path, line: int, column: int, name: str) -> dict[str, object]:
+    return _request("textDocument/rename", {"textDocument": {"uri": path.as_uri()},
+                                           "position": {"line": line, "character": column}, "newName": name}, identity)
+
+
+def _workspace_rename() -> None:
+    with TemporaryDirectory(prefix="holdfast-workspace-edit-") as tmp:
+        workspace = Path(tmp)
+        provider = _module(workspace, "measure", "Measure.Core", _PROVIDER)
+        other = _module(workspace, "other", "Other.Core", _OTHER)
+        client = _module(workspace, "scale", "Scale.App", _CLIENT, 'measure = "v1"\nother = "v1"\n')
+        lock = workspace / "lock.json"
+        packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
+        original = lock.read_bytes()
+        line = _CLIENT.splitlines()[4]
+        call = _column(line, "M.Count") + 2
+        declaration = _column(_PROVIDER.splitlines()[1], "Count")
+        parameter = _column(line, "Nat n") + 4
+        prefix = [_open(client, _CLIENT), _open(provider, _PROVIDER), _rename(2, client, 4, call, "Measure")]
+        unversioned = _session(workspace, lock, prefix)
+        ensure(cast("dict[str, object]", unversioned[2]["error"])["code"] == -32803,
+               "unversioned client received package edits")
+        replies = _session(workspace, lock, [
+            _open(client, _CLIENT), _rename(2, client, 4, call, "Measure"),
+            _open(provider, _PROVIDER), _change(provider, 7, _PROVIDER),
+            _at("prepareRename", 3, client, 4, call + 1), _rename(4, client, 4, call, "Measure"),
+            _rename(5, provider, 1, declaration, "Measure"), _rename(6, client, 4, call, "Count"),
+            _rename(7, client, 4, parameter, "arg"), _rename(8, client, 4, _column(line, "Total"), "Count"),
+            _rename(9, client, 4, call, "if"), _rename(10, client, 4, call - 2, "Alias"),
+            _open(other, _OTHER + "// unsaved"), _rename(11, client, 4, call, "Measure"),
+            _at("prepareRename", 12, client, 4, call), _change(other, 2, _OTHER),
+            _rename(13, client, 4, call, "Measure"), _rename(14, client, 4, call, "X" * 65_536),
+            _definition(15, client, 4, call),
+        ], edits=True)
+        selected = _location(client, 4, call)["range"]
+        expected = {"documentChanges": [
+            {"textDocument": {"uri": provider.as_uri(), "version": 7},
+             "edits": [{"range": _expected(provider, _PROVIDER, 1)["range"], "newText": "Measure"}]},
+            {"textDocument": {"uri": client.as_uri(), "version": 1},
+             "edits": [{"range": selected, "newText": "Measure"}]},
+        ]}
+        ensure(replies[3].get("result") == {"range": selected, "placeholder": "Count"},
+               f"prepare did not select the resolved imported call: {replies[3]}")
+        for identity in (4, 5, 13):
+            ensure(replies[identity].get("result") == expected, f"wrong versioned package edits: {replies[identity]}")
+        ensure(replies[6].get("result") == {"documentChanges": []} and replies[10]["result"] is None,
+               "rename edited an unchanged spelling or module alias")
+        offsets = [parameter, *(_column(line, site) + len(site) - 2 for site in ("M.Count(n)", "O.Count(n)", "+ Count(n)"))]
+        parameter_edits = [{"range": _location(client, 4, start, "n")["range"], "newText": "arg"} for start in offsets]
+        ensure(replies[7].get("result") == {"documentChanges": [
+            {"textDocument": {"uri": client.as_uri(), "version": 1}, "edits": parameter_edits}]},
+            f"parameter rename missed a use or edited another binding: {replies[7]}")
+        for identity in (2, 8, 9, 11, 12, 14):
+            ensure(cast("dict[str, object]", replies[identity]["error"])["code"] == (-32602 if identity == 9 else -32803),
+                   f"unsafe workspace edit was offered: {replies[identity]}")
+        ensure(replies[15]["result"] == _expected(provider, _PROVIDER, 1) and lock.read_bytes() == original
+               and client.read_bytes() == _CLIENT.encode() and provider.read_bytes() == _PROVIDER.encode(),
+               "a preview changed the active closure or the disk")
+        session = lsp_workspace._WorkspaceSession(workspace, lock)
+        request: dict[str, object] = {
+            "uri": client.as_uri(), "offset": _CLIENT.encode().index(b"M.Count") + 2,
+            "method": "textDocument/rename", "new_name": "Measure",
+            "versions": {client.as_uri(): 1, provider.as_uri(): 7},
+            "overlays": {path.as_uri(): hashlib.sha256(path.read_bytes()).hexdigest() for path in (client, provider)},
+        }
+        ensure(session.lookup(request) == expected, "worker did not check the complete rename")
+        reference = lsp_workspace.Navigation.reference
+
+        def rebind(nav: lsp_workspace.Navigation, module: str, name: object, binding: str | int) -> None:
+            reference(nav, module, name, binding)
+            # Redirect the untouched imported call to a same-spelled local with the same type.
+            if module == "Scale.App" and binding in nav.bindings and nav.bindings[binding].module == "Other.Core":
+                use = lsp_workspace.Site.at(module, cast("dict[str, object]", name))
+                local = next(site for site, decl in nav.declarations.items() if site.module == module and decl.name == "Count")
+                nav.references.remove((use, nav.bindings[binding]))
+                nav.references.add((use, local))
+
+        with patch.object(lsp_workspace.Navigation, "reference", rebind), raises(
+            InspectionError, msg="rename accepted a changed reference between equal types"
+        ) as refusal:
+            session.lookup(request)
+        ensure("captured or rebound" in str(refusal.exception), "wrong refusal for changed reference")
+        other.write_bytes((_OTHER + "// stale").encode())
+        stale = _session(workspace, lock, prefix, edits=True)
+        ensure(cast("dict[str, object]", stale[2]["error"])["code"] == -32803,
+               "a stale dependency supplied a package rename")
+        unsupported = _CLIENT.replace("Other.Core as O", "Other.Core {Count as Extra}").replace("O.Count", "Extra")
+        client.write_bytes(unsupported.encode())
+        packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
+        refused = _session(workspace, lock, [_open(client, unsupported), *prefix[1:]], edits=True)
+        ensure(cast("dict[str, object]", refused[2]["error"])["code"] == -32803,
+               "incomplete reference coverage supplied a package rename")
+
+
 def _navigation_reuse() -> None:
     with TemporaryDirectory(prefix="holdfast-navigation-") as tmp:
         workspace = Path(tmp)
@@ -382,13 +478,21 @@ def _qualification_transcript() -> None:
                 "textEdit": {"range": span, "newText": "Count"}}
         proposal = {"isIncomplete": True, "items": [item]}
         capabilities = {"positionEncoding": "utf-16", "definitionProvider": True, "referencesProvider": True,
+                        "renameProvider": {"prepareProvider": True},
                         "workspaceSymbolProvider": True, "hoverProvider": True, "documentSymbolProvider": True,
                         "completionProvider": {"resolveProvider": False},
                         "signatureHelpProvider": {"triggerCharacters": ["(", ","]}}
         from_client = "client_to_server"
         from_server = "server_to_client"
+        prepared = {"range": use["range"], "placeholder": "Count"}
+        preview = {"documentChanges": [
+            {"textDocument": {"uri": client.as_uri(), "version": 6},
+             "edits": [{"range": use["range"], "newText": "Measure"}]},
+            {"textDocument": {"uri": provider.as_uri(), "version": 1},
+             "edits": [{"range": opened["range"], "newText": "Measure"}]},
+        ]}
         frames: list[tuple[str, dict[str, object]]] = [
-            (from_client, _request("initialize")),
+            (from_client, _request("initialize", {"capabilities": {"workspace": {"workspaceEdit": {"documentChanges": True}}}})),
             (from_server, {"id": 1, "result": {"capabilities": capabilities}}),
             (from_client, _open(client, trial.DISK)),
             (from_client, _definition(2, client, 2, column)),
@@ -438,8 +542,23 @@ def _qualification_transcript() -> None:
             (from_client, _change(client, 6, trial.DISK)),
             (from_client, _definition(41, client, 2, column)),
             (from_server, {"id": 41, "result": opened}),
+            (from_client, _rename(42, client, 2, column, "Measure")),
+            (from_server, {"id": 42, "error": {"code": -32803}}),
+            (from_client, _open(provider, trial.PROVIDER)),
+            (from_client, _at("prepareRename", 43, client, 2, column)),
+            (from_server, {"id": 43, "result": prepared}),
+            (from_client, _rename(44, client, 2, _column(line, "Pick"), "Count")),
+            (from_server, {"id": 44, "error": {"code": -32803}}),
+            (from_client, _rename(45, client, 2, column, "Measure")),
+            (from_server, {"id": 45, "result": preview}),
+            (from_client, _change(client, 7, trial.RENAMED)),
+            (from_client, _change(provider, 2, trial.RENAMED_PROVIDER)),
+            (from_client, _rename(46, client, 2, column, "Scale")),
+            (from_server, {"id": 46, "error": {"code": -32803}}),
         ]
-        observation: dict[str, object] = {"fresh": opened, "dirty": -32803, "restored": opened, "source": trial.DISK,
+        observation: dict[str, object] = {"fresh": opened, "dirty": -32803, "restored": opened, "source": trial.RENAMED,
+                                         "blocked": -32803, "prepared": prepared, "conflict": -32803,
+                                         "preview": preview, "stale": -32803, "dependency": trial.RENAMED_PROVIDER,
                                          "refused": -32803, "proposal": proposal, "repaired": opened,
                                          "references": [use], "dirty_references": -32803,
                                          "restored_references": [use, opened], "symbols": symbols,
@@ -480,6 +599,15 @@ def _qualification_transcript() -> None:
             (45, (from_client, _at("completion", 40, client, 2, column)), "wrong UTF-16 position"),
             (46, (from_server, {"id": 40, "result": {**proposal, "items": []}}), "navigation locations differ"),
             (47, (from_client, _change(client, 6, trial.PREFIX)), "navigation used an unexpected overlay"),
+            (51, (from_server, {"id": 42, "result": preview}), "dirty overlay retained a navigation result"),
+            (54, (from_server, {"id": 43, "result": {"range": opened["range"], "placeholder": "Count"}}),
+             "navigation locations differ on the wire"),
+            (56, (from_server, {"id": 44, "result": preview}), "dirty overlay retained a navigation result"),
+            (58, (from_server, {"id": 45, "result": {"documentChanges": preview["documentChanges"][:1]}}),
+             "navigation locations differ on the wire"),
+            (60, (from_client, _change(provider, 1, trial.RENAMED_PROVIDER)), "stale provider overlay"),
+            (60, (from_client, _change(provider, 2, trial.PROVIDER)), "incomplete workspace edit application"),
+            (62, (from_server, {"id": 46, "result": preview}), "dirty overlay retained a navigation result"),
         )
         for index, replacement, expected in controls:
             changed = frames.copy()
@@ -496,6 +624,8 @@ def cases() -> list[Case]:
         Case("LSP navigation shares one checked closure and revalidates inputs", _navigation_reuse, lane="toolchain"),
         Case("LSP locked workspace projects scalar signatures and document symbols", _scalar_discovery, lane="toolchain"),
         Case("LSP locked workspace repairs only the missing imported callee suffix", _recover_imported_call,
+             lane="toolchain"),
+        Case("LSP renames only bound scalar package references across versioned buffers", _workspace_rename,
              lane="toolchain"),
         Case("LSP locked workspace symbol search refuses oversized results", _workspace_symbol_budget, lane="toolchain"),
         Case("LSP locked workspace qualification binds the editor transcript", _qualification_transcript),

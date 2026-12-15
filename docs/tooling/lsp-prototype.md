@@ -242,7 +242,8 @@ on Ubuntu 26.04 ARM64 to exercise Neovim 0.11.0 and GNU Emacs 30.2 with Eglot
 on unsaved Unicode buffers. The qualification checks edit application,
 declaration lookup after renaming, stale-version refusal and preservation of
 parameter bindings and on-disk source. Vim checks refusal when the client
-cannot apply versioned document changes. Workspace-wide rename remains open.
+cannot apply versioned document changes. For imported definitions, see
+[locked package rename](#locked-package-rename).
 [Pinned clients](../../THIRD-PARTY.md#independent-editor-clients)
 
 ## Mathematical proof hover
@@ -281,7 +282,7 @@ identities, both wire transcripts and both editor observations.
 
 Run `python3 tools/run.py holdfast-lsp --package-definition WORKSPACE LOCK`
 in the native guest for definitions, references, hover, signature help,
-imported call completion and document and workspace symbols in one
+imported call completion, rename and document and workspace symbols in one
 mathematical package closure. The
 server uses the ordinary locked builder's navigation facts and returns file
 URIs with half-open UTF-16 ranges. Imported aliases and local declarations keep
@@ -348,6 +349,25 @@ dependencies, Unicode coordinates and line endings, same-named definitions,
 incomplete reference coverage and recovery after refreshing the lock.
 [Workspace controls](../../tools/tests/test_holdfast_lsp_workspace.py)
 
+### Locked package rename
+
+Open every file that the rename will edit. In the scalar fragment with
+complete references, place the cursor on a definition, parameter or resolved
+use and request rename. For example, renaming `Count` in `P.Count(n, 1)`
+edits the definition in the provider and the calls bound to it across the
+locked closure. A local definition also spelled `Count` keeps its name.
+
+The server rechecks the candidate modules in memory with the locked package
+scopes. It compares the declarations and every use with their expected byte
+positions after the edit. Incomplete coverage, capture, duplicate declarations,
+ambiguous overlays and more than 256 changed sites prevent a preview.
+Each changed file receives its own versioned edit. Clients apply the edits.
+Save the files and refresh the lock to resume navigation. Review downstream
+callers outside this closure separately.
+[Versioned edits](tooling-protocols.md#language-server-protocol)
+
+### Locked package client qualification
+
 Run `python tools/run.py holdfast-lsp --qualify-package-definition --output FILE`
 on Ubuntu 26.04 ARM64 or from its Windows host. Pinned Neovim and Emacs Eglot
 independently convert editor cursor positions and request the imported definition
@@ -355,7 +375,9 @@ and its references. They also check the imported signature, active parameter
 and hover range, and compare the local outline with a search for a name
 exported by two modules. Both clients receive the same UTF-16 ranges,
 see refusals after an unsaved edit and recover after restoring the source.
-They apply the completion edit and navigate to the imported declaration again. The
+They apply the completion edit and navigate to the imported declaration again.
+They check refusal when the provider is closed or the new name conflicts,
+apply a rename to both open files and check refusal against the stale lock. The
 report binds the observations to both client identities, the advertised
 capabilities and each request and reply in its wire transcript. It checks that
 both locked files retain their original bytes. Controls refuse changed position

@@ -58,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
                             const=lsp_verification_clients.qualify,
                             help="Check SlotIndex verification hover in Neovim and Emacs Eglot")
     qualifiers.add_argument("--package-definition", type=Path, nargs=2, metavar=("WORKSPACE", "LOCK"),
-                            help="Serve locked math navigation, hover, signature help and imported call completion")
+                            help="Serve locked math navigation, hover, signature help, completion and checked rename")
     qualifiers.add_argument(
         "--qualify-clients",
         action="store_const",
