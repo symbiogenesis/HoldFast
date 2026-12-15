@@ -125,6 +125,38 @@ matching debug artifact and a qualified execution backend, preserving lifecycle
 authorization and CHERI authority. These interfaces have separate plan owners;
 compiler correctness and self-hosting alone do not qualify them.
 
+### Stage 0 copy-service slots
+
+Run `python tools/run.py holdfast-parser check-native-ir --slots` to replay
+the [copy service](../../examples/copy_service.hf) slot operations. The
+[projector](../../tools/toolchain/native_slot_replay.py) reads the erased
+[schema 2 export](../../tools/README.md#stage-0-client-exports) and emits
+terms for the [Stage 0 evaluator](../../tools/rocq/native_stage0_ir.v).
+The report records the source, erased module and projected term digests.
+
+The [Rocq proofs](../../tools/rocq/native_slot_check.v) check termination
+and results for all six current and requested states and every natural
+reader count. They check the static call from `StepSlotTransition` to
+`CanTransitionSlot`, the six wire codes and decoding, including the
+fallback to `Free`. The five helper frames use an evaluation depth of 12.
+
+Given a tagged read-write metadata span, `WriteSlotStateBytes` narrows it
+to 16 bytes and writes the state and reader count at offsets 12 and 13.
+All other memory, caller slots and loan flags survive. An insufficient
+extent traps before the stores. The `Take` fragment starts with an already
+narrowed metadata view. It reads the count and state, calls the decoder
+and both transition steps, then tests for reclamation. For an accepted
+slot it proceeds exactly when there are no readers. Its evaluation depth
+is 24. Removing read permission traps on the first load.
+
+The [controls](../../tools/tests/test_holdfast_native_stage0_ir.py) change
+the reader guard, the source of a metadata store and the caller's load
+offset separately. Each changed projection fails its consumer proof.
+These results trust the projection from exported instructions. They
+cover the selected frames and guard under the evaluator's memory model.
+Whole-client execution, source correspondence and concrete CHERI machine
+state require separate proofs.
+
 ### Optimization stages and evidence
 
 Native compilation uses intermediate representations suited to each optimization

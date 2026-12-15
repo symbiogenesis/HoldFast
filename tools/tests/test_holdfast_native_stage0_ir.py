@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import native_stage0_ir, rocq_cache, solver_ledger
+from toolchain import native_slot_replay, native_stage0_ir, rocq_cache, solver_ledger
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
@@ -200,6 +200,49 @@ def _copy_export_case() -> None:
         ensure(err["bindings"] == [None] and returned(err)["literal"] == "0", f"wrong {name} fallback")
 
 
+def _projected_slot_case() -> None:
+    output = io.StringIO()
+    with redirect_stdout(output):
+        status = holdfast_parser.main(["check-native-ir", "--slots"])
+    ensure(status == 0, "slot replay failed")
+    report = json.loads(output.getvalue())
+    ensure(
+        report["accepted"] and report["axioms"] == [] and not report["production_admission"]
+        and report["theorems"] == [
+            "slot_guard_terminates", "slot_step_terminates", "slot_encoding", "slot_decode_roundtrip",
+            "live_readers_prevent_reclamation", "metadata_execution", "metadata_writes_and_frame",
+            "short_metadata_refused", "take_reclaim_guard", "slot_decode_total", "take_requires_read_permission",
+        ],
+        f"incomplete slot interpretation: {report}",
+    )
+    service = _export("copy_service.hf")
+    projection = native_slot_replay.project(service)
+    ensure(
+        sha256_bytes(canonical_bytes(service)) == report["erased_ir_sha256"]
+        == "1f949d5e7983ba7a7bf42c102e9aa03a0f1d5277810b2e7197ef8ab1d45659cc"
+        and report["projection_sha256"] == sha256_bytes(projection),
+        "proof subject diverges from the schema 2 command export",
+    )
+    for control in ("reader guard", "metadata source", "caller read"):
+        mutant = copy.deepcopy(service)
+        frames = {fn["name"]: fn["frame"]["body"]["stmts"] for fn in mutant["functions"]}
+        if control == "reader guard":
+            arms = frames["CanTransitionSlot"][0]["arms"]
+            terminal, = (arm for arm in arms if arm["ctor"] == "Terminal")
+            terminal["body"]["stmts"][0]["value"]["right"]["right"]["literal"] = "1"
+        elif control == "metadata source":
+            frames["WriteSlotStateBytes"][2]["value"]["name"] = "readers"
+        else:
+            frames["Take"][11]["expr"]["args"][0]["index"]["literal"] = "12"
+        changed = native_slot_replay.project(mutant)
+        ensure(changed != projection, f"slot projector dropped changed {control}")
+        with raises(RuntimeError, msg=f"Rocq accepted changed {control}") as refusal:
+            native_slot_replay.verify_projection(ROOT, changed)
+        detail = str(refusal.exception)
+        ensure("native_slot_check.v" in detail and "Unable to unify" in detail,
+               f"{control} missed the consumer equation: {detail[:700]}")
+
+
 def _export_refusals_case() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "cases.hf"
@@ -353,6 +396,7 @@ def cases() -> list[Case]:
         Case("Q25dd Rocq Stage-0 IR proofs (8 theorems, 0 axioms under rocqchk)", _rocq_proofs_case, lane="toolchain"),
         Case("Q25dd Stage-0 IR lowering, closed 9-family census, and proof erasure", _clients_lowering_and_erasure_case, lane="toolchain"),
         Case("Q25dd schema 2 copy constants, slot transitions and conversion arms", _copy_export_case, lane="toolchain"),
+        Case("Q25dd schema 2 slot interpretation, frame and caller controls", _projected_slot_case, lane="toolchain"),
         Case("Q25dd schema 2 refuses unsupported constants, payloads and guards", _export_refusals_case, lane="toolchain"),
         Case("Q25dd Stage-0 IR 5 independent negative controls", _negative_controls_case, lane="toolchain"),
         Case("Q25dd qualify_native_stage0_ir end-to-end", _qualify_end_to_end_case, lane="toolchain"),

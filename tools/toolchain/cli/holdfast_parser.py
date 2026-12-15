@@ -1734,6 +1734,11 @@ def _run_emit_native_ir(root: Path, args: argparse.Namespace) -> dict[str, objec
 def _run_check_native_ir(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import native_stage0_ir
 
+    if args.slots:
+        from toolchain import native_slot_replay
+
+        return native_slot_replay.qualify(root)
+
     return native_stage0_ir.qualify_native_stage0_ir(
         root,
         replay_rocq=not args.no_rocq,
@@ -2357,7 +2362,9 @@ def main(argv: list[str] | None = None) -> int:
         help="qualify Q25dd Stage-0 explicit-memory capability IR, 9-family census, and Rocq proofs",
     )
     c_native_ir.set_defaults(report=_run_check_native_ir)
-    c_native_ir.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    native_checks = c_native_ir.add_mutually_exclusive_group()
+    native_checks.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    native_checks.add_argument("--slots", action="store_true", help="replay schema 2 copy-service slot frames in Rocq")
     c_ext_clients = commands.add_parser(
         "check-extension-clients",
         help="qualify Q25bg handler embedding, Q25bi scalar-counter MUT-CLIENT, and Q25bl cell protocols locally",
