@@ -154,19 +154,43 @@ def _loop(work: Path, source: bytes, observation: Record, manifest: Record) -> R
     }
 
 
-def _audit(work: Path, reports: dict[str, Record], whole: Record | None) -> None:
+def _decision(work: Path, source: bytes, observation: Record, manifest: Record) -> Record:
+    from toolchain import packet_clight_decision
+
+    nodes = cast("list[str]", observation["nodes"])
+    moves, text = packet_clight_decision.observed_equality(nodes, manifest)
+    if sha256_bytes(("\n".join(nodes) + "\n").encode("ascii")) != observation["nodes_sha256"]:
+        raise ValueError("validator decision digest differs from the checked nodes")
+    binding = text.encode()
+    audit = _unit(work, "PacketClightDecision.v", source + binding, {
+        "observed_decision": (), "observed_validator_moves": (), "checksum_symbol": _POINTER,
+        "decision_operation_types": packet_clight._USED, "guard_arguments": _CALL_ASSUMPTIONS,
+        "checksum_decision": _CALL_ASSUMPTIONS,
+    }, ("Ebinop One (Etempvar 459%positive (Tint", "Ebinop Oeq (Etempvar 459%positive (Tint", "Ebinop Oeq"))
+    return {
+        **audit, "proof_source_sha256": sha256_bytes(source), "binding_sha256": sha256_bytes(binding),
+        "nodes_sha256": observation["nodes_sha256"], "additional_moves": moves,
+        "reversed_comparison_refused": True, "source_decision_proved": True,
+        "guard_execution_proved": False, "exit_blocks_proved": False, "external_call_laws_proved": False,
+    }
+
+
+def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decision: Record | None = None) -> None:
     """Preserve standalone context reports for the earlier consumers."""
     if whole is None:
         for module, report in reports.items():
             report["context_axioms"] = packet_clight._context(work, [module])
         return
     roots = [*reports, "PacketClightLoop"]
+    if decision is not None:
+        roots.append("PacketClightDecision")
+        whole = decision
     whole["checked_modules"] = roots
     whole["context_axioms"] = packet_clight._context(work, roots)
 
 
 def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
-            caller: bool = False, loop: bool = False) -> Record:
+            caller: bool = False, loop: bool = False, decision: bool = False) -> Record:
     """Keep the existing observer and report formats for each earlier consumer."""
     compiler = ccomp.resolve(strict=True)
     if file_sha256(compiler) != packet_clight._CCOMP:
@@ -186,6 +210,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         raise ValueError("packet representation receipt has uncommitted inputs")
     observer = _committed(root, closure, _OBSERVER)
     memory = _committed(root, closure, _MEMORY)
+    loop = loop or decision
     caller = caller or loop
     if read or caller:
         observer += b"\n" + _committed(root, closure, "PacketReader.ml")
@@ -193,6 +218,9 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         observer += b"\n" + _committed(root, closure, "PacketCaller.ml")
     if loop:
         observer += b"\n" + _committed(root, closure, "PacketLoop.ml")
+    if decision:
+        observer += b"\n" + _committed(root, closure, "PacketDecision.ml")
+    validator = None
     whole = None
     execution = None
     branch = None
@@ -240,7 +268,13 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
             observation = packet_clight_loop.observe(work)
             internal["loop"] = observation
             whole = _loop(work, _committed(root, closure, "PacketClightLoop.v"), observation, manifest)
-        _audit(work, reports, whole)
+        if decision:
+            from toolchain import packet_clight_decision
+
+            observation = packet_clight_decision.observe(work)
+            internal["decision"] = observation
+            validator = _decision(work, _committed(root, closure, "PacketClightDecision.v"), observation, manifest)
+        _audit(work, reports, whole, validator)
     if (file_sha256(compiler) != packet_clight._CCOMP or file_sha256(path) != digest
             or packet_clight._retained_dump(directory, target) != dump
             or first_slice._revision(root) != revision or corpus.committed_source_closure(root, revision) != closure):
@@ -260,7 +294,18 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         "compiler_replayed": True, "proof_replayed": True, "production_admission": False,
         "full_machine_refinement_closed": False, "missing_deployed_evidence": binding["missing_deployed_evidence"],
     }
-    if whole is not None:
+    if validator is not None:
+        result.update(scope="holdfast-packet-clight-decision", execution=execution, linkage=linkage, caller=branch,
+                      loop=whole, decision=validator, premises=[
+            "The private rebuild faithfully observes the Q39 validator and both helpers.",
+            "The 64-bit program resolves the reader and checksum definitions in the validator compartment.",
+            "The initialized spans fit the bounded arena and all six packet descriptor stores succeed separately.",
+            "Framing, header and length checks pass. The complete packet prefix covers the declared extent.",
+            "The guards reach this fragment with the scrubbed memory, both pointers, raw and widened length "
+            "and expected checksum byte in their source registers.",
+            "Q39 external functions implement the twenty-seven recorded operations silently without changing memory.",
+        ])
+    elif whole is not None:
         result.update(scope="holdfast-packet-clight-loop", execution=execution, linkage=linkage, caller=branch,
                       loop=whole, premises=[
             "The private rebuild faithfully observes both Q39 functions.",

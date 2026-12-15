@@ -1072,8 +1072,11 @@ inputs from the checksum function's arguments. It follows the accumulator
 through all four iterations and the return, assuming the same operations
 and eight more typed moves. The returned byte agrees with the extracted
 checksum and with the elaborated helper on a span containing the same bytes.
-The validator still needs to establish the call arguments. The external
-operation laws and correspondence to the deployed image also remain open.
+The [validator replay](../../tools/README.md#packet-clight-decision) checks
+the length conversion and, given the preserved registers after the guards,
+the four argument moves, call and result comparison. The decision agrees
+with the extracted source exit. The preceding guards, the two exit blocks,
+the external operation laws and correspondence to the deployed image remain open.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with
