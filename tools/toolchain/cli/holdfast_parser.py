@@ -1398,6 +1398,12 @@ def _run_emit_sync_dwarf(root: Path, args: argparse.Namespace) -> dict[str, obje
     )
 
 
+def _run_verify_sync_dwarf(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import sync_dwarf
+
+    return sync_dwarf.verify_sync_debug_bundle(root, args.source, args.directory)
+
+
 def _run_inspect_verification(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import verification_site
 
@@ -2206,6 +2212,12 @@ def main(argv: list[str] | None = None) -> int:
     c_emit_sync_dwarf.add_argument("source", type=Path, help="HoldFast synchronous source file")
     c_emit_sync_dwarf.add_argument("--output", required=True, type=Path, help="destination bundle directory")
     c_emit_sync_dwarf.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
+    verify_sync_dwarf = commands.add_parser(
+        "verify-sync-dwarf", help="replay checked lowering against a retained synchronous DWARF mapping control",
+    )
+    verify_sync_dwarf.set_defaults(report=_run_verify_sync_dwarf)
+    verify_sync_dwarf.add_argument("source", type=Path, help="original HoldFast source file")
+    verify_sync_dwarf.add_argument("directory", type=Path, help="retained debug bundle directory")
     verification = commands.add_parser("inspect-verification", help="explain the copy-service SlotIndex mask and guard")
     verification.set_defaults(report=_run_inspect_verification)
     verification.add_argument("source", type=Path)

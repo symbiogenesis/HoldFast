@@ -969,6 +969,37 @@ in host sidecars or the authenticated store.
 install-path parser, admission certificate or capability authority is introduced
 by a debug sidecar.
 
+### Synchronous mapping control
+
+Use these commands to exercise the [synchronous lowerer](../../tools/toolchain/sync_lowering.py)
+and recheck the retained bundle with the current compiler.
+
+```text
+python tools/run.py holdfast-parser emit-sync-dwarf examples/first_slice.hf --output out/sync-debug
+python tools/run.py holdfast-parser verify-sync-dwarf examples/first_slice.hf out/sync-debug
+```
+
+The control ELF contains a no-op instruction for each mapped statement.
+Its function ranges, frame instructions and source positions exercise the
+DWARF producer and readers. The verdict covers this control image only.
+The optional CompCert assembly summary is informational. The verifier never
+runs a compiler named in the manifest. Relating locations to instructions in
+a deployed build requires the final linked image and its compiler maps.
+
+Emission uses one checked lowering. Verification independently lowers the
+specified source again, compares it with the bundled copy and checks the
+exact C, control ELF and sidecar bytes. It checks the ordered statement
+mappings, source coordinates, C line ranges, function extents, and erased
+proof entries against the regenerated data. An inline assertion belongs to
+its function. A top-level theorem belongs to the compilation unit. Both
+have a zero-byte proof type and no storage location.
+
+When available, GNU `readelf` checks the build ID, decoded lines and frame
+ranges. The [verifier](../../tools/toolchain/sync_dwarf.py) also compares each
+reader entry's offset, depth, name, ranges, declaration coordinates and type
+reference where applicable. The report records whether this reader ran.
+[Replay and mutation controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+
 ## Generated-source maps
 
 To find the HoldFast source of a generated Gallina proof, run

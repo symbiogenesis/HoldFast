@@ -748,8 +748,8 @@ def _build_gnu_build_id(exe_sha256_hex: str) -> bytes:
     return struct.pack("<III", 4, len(digest), NT_GNU_BUILD_ID) + b"GNU\0" + digest
 
 
-def _write_sidecar_elf(path: Path, entry: int, sections: list[_SidecarSection]) -> None:
-    """Write an ELF64 RISC-V debug sidecar whose sections all stay outside execution SRAM."""
+def _sidecar_elf_bytes(entry: int, sections: list[_SidecarSection]) -> bytes:
+    """Build an ELF64 RISC-V debug sidecar whose sections all stay outside execution SRAM."""
     for section in sections:
         if section.sh_flags & SHF_ALLOC:
             raise ValueError(f"debug sidecar section {section.name} must not set SHF_ALLOC")
@@ -820,7 +820,7 @@ def _write_sidecar_elf(path: Path, entry: int, sections: list[_SidecarSection]) 
             0,
         )
 
-    path.write_bytes(bytes(out))
+    return bytes(out)
 
 
 def emit_packet_debug_bundle(
@@ -889,7 +889,7 @@ def emit_packet_debug_bundle(
         _SidecarSection(".debug_str", SHT_PROGBITS, 0, 0, 1, bytes(strtab.blob)),
         _SidecarSection(".debug_frame", SHT_PROGBITS, 0, 0, 8, debug_frame),
     ]
-    _write_sidecar_elf(dbg_path, entry, sidecar_sections)
+    dbg_path.write_bytes(_sidecar_elf_bytes(entry, sidecar_sections))
     sidecar_bytes = dbg_path.read_bytes()
     sidecar_sha256 = sha256_bytes(sidecar_bytes)
 
@@ -1263,6 +1263,8 @@ def _decoded_variables(dies: list[DecodedDie]) -> list[DecodedVariable]:
     result: list[DecodedVariable] = []
     current_subprogram = "<unit>"
     for die in dies:
+        if die.depth <= 1:
+            current_subprogram = "<unit>"
         if die.tag == DW_TAG_SUBPROGRAM:
             sp_name = die.attrs.get(DW_AT_NAME)
             if isinstance(sp_name, str):
