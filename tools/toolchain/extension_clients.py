@@ -23,6 +23,7 @@ from typing import Final, Literal, cast
 
 from toolchain import (
     HoldFastError,
+    borrow_cell,
     compiler_diff,
     elaborate,
     first_slice,
@@ -1836,6 +1837,45 @@ Definition q25bl_immutable_payload_observations :
     )
 
 
+def _qualify_scoped_borrow(compiled: parser.Build, source: bytes, *, replay_rocq: bool) -> dict[str, object]:
+    receipt = borrow_cell.check_source(compiled, source, capacity=2, replay_rocq=replay_rocq)
+    controls = (
+        ("capacity_as_conflict", b"third is CapacityExhausted", b"third is BorrowConflict", "borrow-wrong-verdict"),
+        ("conflict_as_capacity", b"attempt is BorrowConflict", b"attempt is CapacityExhausted", "borrow-wrong-verdict"),
+        ("writer_under_readers", b"conflict is BorrowConflict", b"conflict is Updated(())", "borrow-conflict-active-borrow"),
+        ("reader_under_writer", b"attempt is BorrowConflict", b"attempt is Updated(())", "borrow-conflict-writer-active"),
+        ("unchecked_outcome", b"assert second is Updated(());", b"", "immediate outcome assertion"),
+        ("stale_after_release", b"selected = 9u8;", b"selected = 8u8;", "borrow-observation-mismatch"),
+        ("write_via_reader", b"assert inner == 5u8;", b"inner = 1u8;", "current scoped write view"),
+        ("write_via_skipped_reader", b"assert extra == 0u8;", b"extra = 1u8;", "current scoped write view"),
+        ("wrong_mode", b"scoped ref byte selected", b"scoped in byte selected", "matching parameter mode"),
+        ("nested_view_capture", b"assert inner == 5u8;", b"assert outer == 5u8;", "current scoped read view"),
+        ("escaping_result", b"return ();", b"return extra;", "view cannot escape"),
+        ("ready_await", b"selected = 9u8;", b"await Ready();", "excludes suspension"),
+        ("guard_release_forgery", b"selected = 9u8;", b"cell.ReleaseWrite(move selected);", "unsealed calls"),
+    )
+    negatives: list[dict[str, object]] = []
+    for name, old, new, reason in controls:
+        changed = source.replace(old, new, 1)
+        if changed == source:
+            raise ValueError(f"missing source control for {name}")
+        try:
+            borrow_cell.check_source(compiled, changed, capacity=2, replay_rocq=False)
+        except HoldFastError as error:
+            if error.kind != "type" or reason not in error.message:
+                raise ValueError(f"wrong refusal for {name}: {error}") from error
+            negatives.append({
+                "name": name,
+                "source_sha256": sha256_bytes(changed),
+                "line": error.line,
+                "column": error.column,
+                "message": error.message,
+            })
+        else:
+            raise ValueError(f"{name} unexpectedly passed scoped borrow checking")
+    return {**receipt, "negatives": negatives}
+
+
 def qualify_q25bl_cell_protocols(
     root: Path,
     *,
@@ -1847,6 +1887,9 @@ def qualify_q25bl_cell_protocols(
     control_receipt: dict[str, object] | None = None
 
     with parser.cached_build(root) as compiled:
+        scoped_borrow = _qualify_scoped_borrow(
+            compiled, (root / "tools/tests/fixtures/borrow_cell.hf").read_bytes(), replay_rocq=replay_rocq,
+        )
         pos_parsed = parser.parse_source(compiled, _Q25BL_POSITIVE_SOURCE, surface=True)
         pos_checked = elaborate.elaborate(_Q25BL_POSITIVE_SOURCE, pos_parsed)
         solver_ledger.check_kernel_profile(pos_checked.gallina)
@@ -1892,6 +1935,7 @@ def qualify_q25bl_cell_protocols(
         "source_positive_sha256": sha256_bytes(_Q25BL_POSITIVE_SOURCE),
         "source_negatives": source_negatives,
         "protocol_suite": portable,
+        "scoped_borrow": scoped_borrow,
         "rocq_source_replayed": replay_rocq,
         "source_observations": list(_Q25BL_OBSERVATION_THEOREMS) if replay_rocq else [],
         "source_observation_control": control_receipt,

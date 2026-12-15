@@ -3,10 +3,17 @@
 
 from __future__ import annotations
 
+import json
+import tempfile
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import extension_clients, handler_laws, rocq_cache, solver_ledger
+from toolchain.cli import holdfast_parser
+from toolchain.hashing import sha256_bytes
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -201,6 +208,38 @@ def _q25bl_source_bound_case() -> None:
         and control["checked_theorem"] == "q25bl_changed_snapshot_observations",
         f"missing changed-source observation refusal: {control!r}",
     )
+    scoped = cast("dict[str, object]", report["scoped_borrow"])
+    trace = cast("list[dict[str, object]]", scoped["trace"])
+    ensure(scoped["rocq_verified"] is True, "missing scoped guard kernel replay")
+    ensure(
+        [(s["op"], s["expect"]) for s in trace if "expect" in s]
+        == [
+            ("try_read", "ok"), ("try_read", "ok"),
+            ("try_read", "capacity"), ("try_write", "conflict"),
+            ("try_write", "ok"), ("try_read", "conflict"), ("try_read", "ok"),
+        ],
+        f"incorrect scoped acquisition order or outcome: {trace!r}",
+    )
+    ensure(
+        [s["guard"] for s in trace if str(s["op"]).startswith("release_")]
+        == ["guard2", "guard1", "guard5", "guard7"]
+        and [s["val"] for s in trace if s["op"] == "observe_read"] == [5, 5, 5, 9]
+        and trace[-1]["op"] == "check_exit",
+        f"missing exact guard release, callback suppression or fresh observation: {trace!r}",
+    )
+    controls = cast("list[dict[str, object]]", scoped["negatives"])
+    ensure(
+        {s["name"]: s["line"] for s in controls}
+        == {
+            "capacity_as_conflict": 15, "conflict_as_capacity": 33,
+            "writer_under_readers": 20, "reader_under_writer": 33,
+            "unchecked_outcome": 24, "stale_after_release": 39,
+            "write_via_reader": 10, "write_via_skipped_reader": 12,
+            "wrong_mode": 28, "nested_view_capture": 10, "escaping_result": 13,
+            "ready_await": 34, "guard_release_forgery": 34,
+        },
+        f"scoped borrow refusal locations changed: {controls!r}",
+    )
     negatives = cast("list[dict[str, object]]", report["source_negatives"])
     ensure(
         [str(n["name"]) for n in negatives]
@@ -220,6 +259,55 @@ def _q25bl_source_bound_case() -> None:
         ],
         f"unexpected Q25bl source negatives: {negatives!r}",
     )
+
+
+def _scoped_cell_command() -> None:
+    def invoke(*args: str) -> tuple[int, str, str]:
+        with redirect_stdout(out := StringIO()), redirect_stderr(err := StringIO()):
+            status = holdfast_parser.main(["check-cells", *args])
+        return status, out.getvalue(), err.getvalue()
+
+    source = TOOLS / "tests/fixtures/borrow_cell.hf"
+    for options, reason in (
+        (("--source", str(source)), "requires a declared --max-readers"),
+        (("--max-readers", "1"), "applies only to --source"),
+        (("--source", str(source), "--max-readers", "33"), "reader capacity from 0 through 32"),
+        (("--source", str(source), "--max-readers", "1"), ":23:9: type: borrow-reader-capacity-exhausted"),
+    ):
+        code, output, diagnostics = invoke(*options)
+        ensure(code == 1 and not output and reason in diagnostics, f"missing refusal for {options}: {diagnostics}")
+
+    # A zero reader capacity still allows a writer. The denied callback's
+    # false observation must never execute, even after the write.
+    with tempfile.TemporaryDirectory(prefix="holdfast-byte-cell-") as directory:
+        path = Path(directory) / "Zero.hf"
+        path.write_bytes(b"""module Zero;
+public Unit Exercise() {
+    var store = BorrowCell.New(0u8);
+    let wrote = store.WithTryWrite((scoped ref byte selected) => {
+        selected = 255u8;
+        return ();
+    });
+    assert wrote is Updated(());
+    let denied = store.WithTryRead((scoped in byte current) => {
+        assert current == 0u8;
+        return ();
+    });
+    assert denied is CapacityExhausted;
+    return ();
+}
+""")
+        code, output, diagnostics = invoke("--source", str(path), "--max-readers", "0")
+        ensure(code == 0 and not diagnostics, f"zero capacity failed: {diagnostics}")
+        receipt = json.loads(output)
+        ensure(
+            receipt["accepted"] and receipt["rocq_verified"] and receipt["max_readers"] == 0
+            and receipt["source_sha256"] == sha256_bytes(path.read_bytes())
+            and [step["op"] for step in receipt["trace"]]
+            == ["init_borrow_cell", "try_write", "release_write", "try_read", "consume_verdict", "check_exit"]
+            and receipt["trace"][2]["val"] == 255,
+            f"zero capacity trace mismatch: {receipt!r}",
+        )
 
 
 def _end_to_end_extension_clients_case() -> None:
@@ -275,6 +363,11 @@ def cases() -> list[Case]:
         Case(
             "Q25bl source-bound cell protocols and snapshot invalidation",
             _q25bl_source_bound_case,
+            lane="toolchain",
+        ),
+        Case(
+            "scoped byte-cell command requires a capacity and checks zero-reader execution",
+            _scoped_cell_command,
             lane="toolchain",
         ),
         Case(
