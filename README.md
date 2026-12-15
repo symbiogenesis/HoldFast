@@ -131,10 +131,10 @@ must first close the returned view.
 
 Checks also cover some [operations](tools/README.md#packet-clight-additions)
 and [types](tools/README.md#packet-clight-representation) in the compiler's
-internal form of C. A [checksum proof](tools/README.md#packet-clight-caller)
-follows both paths of the payload test. If the index is in range, the
-caller receives the selected packet byte. Otherwise it skips the read.
-This assumes the stated memory layout, loop inputs and compiler operations.
+internal form of C. A [checksum proof](tools/README.md#packet-clight-loop)
+follows the function from entry through all four iterations. It reads only
+the declared payload and returns the same checksum as the source helper.
+This assumes the stated memory layout, call arguments and compiler operations.
 
 Three properties still need proof for the [deployed executable](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
 

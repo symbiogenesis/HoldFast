@@ -132,6 +132,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-packet-representation RECEIPT --ccomp FILE` | guest | Check the [internal Clight expressions and packet memory proofs](#packet-clight-representation) against the same compiler-backed packet receipt |
 | `python tools/run.py holdfast-parser check-packet-read RECEIPT --ccomp FILE` | guest | Replay the [checksum call and byte return](#packet-clight-call) in Clight under explicit external operation laws |
 | `python tools/run.py holdfast-parser check-packet-caller RECEIPT --ccomp FILE` | guest | Replay both paths of the [checksum payload test](#packet-clight-caller) and the selected read through the byte cast |
+| `python tools/run.py holdfast-parser check-packet-loop RECEIPT --ccomp FILE` | guest | Replay the [complete checksum function](#packet-clight-loop) from entry through the fourth iteration and return |
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
 | `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
 | `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena and model-check the device-grant lifecycle. [Driver and target qualification](../PLAN.md#q25bs) |
@@ -728,6 +729,42 @@ operands. It also requires successful framing and length checks, initialized
 spans, complete packet bytes and successful descriptor stores. It stops
 before the XOR. The [deployed claims](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 require evidence about the actual caller, machine and installed executable.
+
+### Packet Clight loop
+
+Use the [caller replay](#packet-clight-caller) inputs for the complete
+`ComputePacketChecksum` proof.
+
+```sh
+python3 tools/run.py holdfast-parser check-packet-loop \
+    /path/to/holdfast-first-slice/qualification.json \
+    --ccomp /path/to/qualified/compiler/ccomp > /path/to/evidence/packet-loop.json
+```
+
+The [observer](toolchain/PacketLoop.ml) visits all 43 statements in preorder,
+including the loop increment, both branch arms and the final return.
+The [reader](toolchain/packet_clight_loop.py) reconstructs the Clight tree
+and checks the eight remaining typed moves against the Q39 record.
+Changing the seed from 90 to 91 breaks the checked equality.
+
+The [execution theorem](toolchain/PacketClightLoop.v#checksum_loop) starts
+at the internal call after the eight-byte scrub. It establishes the counter,
+pointer and accumulator invariants from the four arguments. For each of
+the four iterations it reads and XORs a byte only below the payload length.
+The returned byte agrees with the extracted source checksum and, for a
+span with the same contents, the elaborated helper. The run leaves memory
+unchanged and produces an empty trace.
+
+The `holdfast-packet-clight-loop` report includes the expression, memory,
+read, linkage and caller results. Each theorem has an individual assumption
+audit. One recursive `rocqchk` pass checks all six units together. See
+`loop.checked_modules` and `loop.context_axioms` for that shared check.
+The two new observed equalities are closed. Operation typing uses the
+five expression assumptions and execution uses the seven call assumptions.
+The result requires the caller's memory, descriptor and linkage premises,
+the actual call with the represented arguments, and silent implementations
+of all nineteen operations. It does not establish the validator's call site
+or the [deployed result](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
 
 ### Copy-service trial replay
 

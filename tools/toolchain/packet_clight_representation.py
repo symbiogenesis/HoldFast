@@ -72,12 +72,9 @@ def _unit(work: Path, name: str, source: bytes, expected: dict[str, tuple[str, .
             raise ValueError(f"missing {module} statement for {theorem}")
         assumptions[theorem] = solver_ledger.audit_linked([(reading, 1)], axioms)
         statements[theorem] = sha256_bytes(statement.encode())
-    context = packet_clight._run(work, [*proofenv.rocqchk_command(), "-silent", "-o",
-                                       *packet_clight._ROOTS, module])
     return {
         "unit_sha256": {name: sha256_bytes(source)}, "statement_sha256": statements,
         "theorem_assumptions": assumptions,
-        "context_axioms": solver_ledger.audit_rocqchk_context(context, allowed_axioms=packet_clight._LOADED),
     }
 
 
@@ -137,7 +134,39 @@ def _caller(work: Path, source: bytes, observation: Record, manifest: Record) ->
     }
 
 
-def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False, caller: bool = False) -> Record:
+def _loop(work: Path, source: bytes, observation: Record, manifest: Record) -> Record:
+    from toolchain import packet_clight_loop
+
+    nodes = cast("list[str]", observation["nodes"])
+    tree = packet_clight_loop.observed_equality(nodes)
+    if sha256_bytes(("\n".join(nodes) + "\n").encode("ascii")) != observation["nodes_sha256"]:
+        raise ValueError("checksum loop digest differs from the checked nodes")
+    moves, dispatch = packet_clight_loop.observed_moves(manifest)
+    binding = (tree + dispatch).encode()
+    audit = _unit(work, "PacketClightLoop.v", source + binding, {
+        "observed_loop": (), "observed_moves": (), "loop_operation_types": packet_clight._USED,
+        "checksum_loop": _CALL_ASSUMPTIONS,
+    }, ("Int.repr 90%Z", "Int.repr 91%Z", "Int.repr 91"))
+    return {
+        **audit, "proof_source_sha256": sha256_bytes(source), "binding_sha256": sha256_bytes(binding),
+        "nodes_sha256": observation["nodes_sha256"], "additional_moves": moves, "changed_seed_refused": True,
+        "external_call_laws_proved": False, "whole_loop_proved": True,
+    }
+
+
+def _audit(work: Path, reports: dict[str, Record], whole: Record | None) -> None:
+    """Preserve standalone context reports for the earlier consumers."""
+    if whole is None:
+        for module, report in reports.items():
+            report["context_axioms"] = packet_clight._context(work, [module])
+        return
+    roots = [*reports, "PacketClightLoop"]
+    whole["checked_modules"] = roots
+    whole["context_axioms"] = packet_clight._context(work, roots)
+
+
+def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
+            caller: bool = False, loop: bool = False) -> Record:
     """Keep the existing observer and report formats for each earlier consumer."""
     compiler = ccomp.resolve(strict=True)
     if file_sha256(compiler) != packet_clight._CCOMP:
@@ -157,10 +186,14 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False, calle
         raise ValueError("packet representation receipt has uncommitted inputs")
     observer = _committed(root, closure, _OBSERVER)
     memory = _committed(root, closure, _MEMORY)
+    caller = caller or loop
     if read or caller:
         observer += b"\n" + _committed(root, closure, "PacketReader.ml")
     if caller:
         observer += b"\n" + _committed(root, closure, "PacketCaller.ml")
+    if loop:
+        observer += b"\n" + _committed(root, closure, "PacketLoop.ml")
+    whole = None
     execution = None
     branch = None
     linkage = None
@@ -190,13 +223,24 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False, calle
                                                      manifest=manifest)
         else:
             internal = packet_clight_nodes.observe(work, compiler, observer, sites, dump, temps, evidence)
-        replay = packet_clight._replay(work, compiler.parent, units, proof)
+        replay = packet_clight._compile(work, compiler.parent, units, proof)
         memory_replay = _memory(work, memory)
+        reports = {"PacketClight": replay, "PacketClightMemory": memory_replay}
         if read or caller:
             execution = _read(work, _committed(root, closure, _READ), cast("Record", internal["reader"]))
+            reports["PacketClightRead"] = execution
         if caller:
             linkage = _link(work, _committed(root, closure, _LINK))
             branch = _caller(work, _committed(root, closure, _CALLER), cast("Record", internal["caller"]), manifest)
+            reports["PacketClightLink"] = linkage
+            reports["PacketClightCaller"] = branch
+        if loop:
+            from toolchain import packet_clight_loop
+
+            observation = packet_clight_loop.observe(work)
+            internal["loop"] = observation
+            whole = _loop(work, _committed(root, closure, "PacketClightLoop.v"), observation, manifest)
+        _audit(work, reports, whole)
     if (file_sha256(compiler) != packet_clight._CCOMP or file_sha256(path) != digest
             or packet_clight._retained_dump(directory, target) != dump
             or first_slice._revision(root) != revision or corpus.committed_source_closure(root, revision) != closure):
@@ -216,7 +260,17 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False, calle
         "compiler_replayed": True, "proof_replayed": True, "production_admission": False,
         "full_machine_refinement_closed": False, "missing_deployed_evidence": binding["missing_deployed_evidence"],
     }
-    if branch is not None:
+    if whole is not None:
+        result.update(scope="holdfast-packet-clight-loop", execution=execution, linkage=linkage, caller=branch,
+                      loop=whole, premises=[
+            "The private rebuild faithfully observes both Q39 functions.",
+            "The 64-bit program defines the reader in the checksum compartment without a later redefinition.",
+            "The initialized spans fit the bounded arena and all six packet descriptor stores succeed separately.",
+            "Framing and length checks pass and the initialized packet prefix covers its declared extent.",
+            "The validator enters the checksum function with the represented length and pointers after the scrub.",
+            "Q39 external functions implement the nineteen operations silently without changing memory.",
+        ])
+    elif branch is not None:
         result.update(scope="holdfast-packet-clight-caller", execution=execution, linkage=linkage, caller=branch,
                       premises=[
             "The private rebuild faithfully observes the Q39 functions and the guarded checksum fragment.",
