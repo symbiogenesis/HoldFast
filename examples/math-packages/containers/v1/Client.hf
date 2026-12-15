@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: Apache-2.0
+module Containers.Client;
+
+import Collections.Bytes;
+
+/// Append to a log if space remains. Exhaustion preserves the log in constant time.
+public bool Record(ref Span<byte> items, ref usize count, byte value)
+    ~> writes(items, count)
+    requires items.CanRead && items.CanWrite && count <= items.Length
+    ensures result == (old(count) < items.Length)
+{
+    return Bytes.Append(ref items, ref count, value);
+}
+
+/// Schedule a byte in constant time. A full ring stays unchanged.
+public bool Schedule(ref Span<byte> items, usize head, ref usize count, byte value)
+    ~> writes(items, count)
+    requires items.CanRead && items.CanWrite && count <= items.Length
+    requires head <= items.Length
+    requires head < items.Length || items.Length == 0usize
+    ensures result == (old(count) < items.Length)
+{
+    return Bytes.Enqueue(ref items, head, ref count, value);
+}
+
+/// Return a setting when its key is present. A miss leaves value unchanged after count comparisons.
+public bool ReadSetting(in Span<byte> keys, in Span<byte> values, usize count, byte key, ref byte value)
+    ~> reads(keys, values), writes(value)
+    requires keys.CanRead && values.CanRead && count <= keys.Length && keys.Length == values.Length
+    ensures result == (Bytes.Position(in keys, count, key) < count)
+    ensures !result ==> value == old(value)
+{
+    return Bytes.Lookup(in keys, in values, count, key, ref value);
+}
+
+/// Record the key of a setting. Exhaustion affects only absent keys. Scan at most count keys.
+public bool Register(ref Span<byte> keys, ref usize count, byte key)
+    ~> writes(keys, count)
+    requires keys.CanRead && keys.CanWrite && count <= keys.Length
+    ensures result == (Bytes.Position(in old(keys), old(count), key) < old(count) || old(count) < old(keys).Length)
+{
+    return Bytes.Insert(ref keys, ref count, key);
+}
+
+/// Bind or replace a setting in at most count comparisons. A full table admits existing keys.
+public bool SaveSetting(ref Span<byte> keys, ref Span<byte> values, ref usize count, byte key, byte value, ref byte prior)
+    ~> writes(keys, values, count, prior)
+    requires keys.CanRead && keys.CanWrite && values.CanRead && values.CanWrite
+    requires keys.Disjoint(values) && count <= keys.Length && keys.Length == values.Length
+    ensures result == (Bytes.Position(in old(keys), old(count), key) < old(count) || old(count) < old(keys).Length)
+{
+    return Bytes.Put(ref keys, ref values, ref count, key, value, ref prior);
+}
