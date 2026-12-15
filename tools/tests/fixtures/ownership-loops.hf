@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+module OwnershipLoops;
+
+public Job Work(owned Job initial, usize limit)
+{
+    let job = loop (Job current = move initial, usize left = limit)
+        invariant left <= limit
+        decreases left
+    {
+        if (left == 0 || Done(in current))
+        {
+            break move current;
+        }
+        let next = Advance(move current);
+        recur(move next, left - 1);
+    };
+    return move job;
+}
+
+public PublishResult<id> Publish<ghost Identity id>(ref PublicationSlot<id> slot, tracked PublishPermit<id, Populated> permit, usize attempts)
+    ~> writes(slot)
+    requires attempts > 0usize
+{
+    return loop (tracked PublishPermit<id, Populated> current = move permit, usize left = attempts)
+        invariant 0usize < left && left <= attempts
+        decreases left
+    {
+        match (TryPublish(ref slot, move current))
+        {
+            Success(done) =>
+            {
+                break Success(move done);
+            }, Retry(error, restored) =>
+            {
+                if (left == 1usize)
+                {
+                    break Retry(error, move restored);
+                }
+                recur(move restored, left - 1usize);
+            },
+        }
+    };
+}

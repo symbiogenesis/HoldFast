@@ -1438,6 +1438,12 @@ def _run_check_frontend_correspondence(root: Path, args: argparse.Namespace) -> 
     )
 
 
+def _run_check_ownership_loops(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import ownership_trial
+
+    return ownership_trial.qualify(root, args.source)
+
+
 def _run_check_lending_loops(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import lending_loop_lowering
 
@@ -2205,6 +2211,12 @@ def main(argv: list[str] | None = None) -> int:
     c_frontend_corr.set_defaults(report=_run_check_frontend_correspondence)
     c_frontend_corr.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable")
     c_frontend_corr.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_ownership_loops = commands.add_parser(
+        "check-ownership-loops",
+        help="check bounded worker and publication transfers against Rocq and C11 call traces",
+    )
+    c_ownership_loops.set_defaults(report=_run_check_ownership_loops)
+    c_ownership_loops.add_argument("source", nargs="?", type=Path, help="source with Work and Publish clients")
     c_lending_loops = commands.add_parser(
         "check-lending-loops",
         help="qualify Q25fa carried-loan and lending-loop lowering with Rocq and C11/CompCert",

@@ -11,6 +11,7 @@ from toolchain.parser_checked import _strip_comments_and_actions
 ASSETS = "tools/editor"
 TREE_SITTER_CONFLICTS = [
     ["s_identifier", "s_value_identifier"],
+    ["s_value_identifier", "s_nonparen_atom"],
     ["s_postfix(s_parameter_open)", "s_prefix(s_parameter_open)"],
     ["s_prefix(LPAREN)", "s_postfix(LPAREN)"],
     ["s_type_modifier", "s_annotation_type"],
@@ -111,10 +112,11 @@ def tree_sitter_grammar(root: Path) -> str:
                             [part.strip() for part in rhs.split("|")])
     terminals = {token: json.dumps(word) for word, token in lexer_keywords(root).items()}
     terminals.update({name: json.dumps(value) for name, value in PUNCTUATION.items()})
-    # The compiler reserves `shared` only before `ref`. Alias its literal in
-    # name positions so the editor's identifier query also colors it there.
+    # Project [contextual loop syntax](../../docs/language/surface-grammar.md#ownership-loops)
+    # and shared references while keeping both words available as identifiers.
     terminals.update({"IDENT": "$.identifier",
-                      "ANNOTATION_NAME": 'choice($.identifier, "Nat", "bool", alias("shared", $.identifier))',
+                      "OWNERSHIP_LOOP": '"loop"',
+                      "ANNOTATION_NAME": 'choice($.identifier, "Nat", "bool", alias("shared", $.identifier), alias("loop", $.identifier))',
                       "DECIMAL": "$.number", "NUMBER": "$.number", "STRING": "$.string",
                       "INTERPOLATED_STRING": "$.interpolated_string", "CHARACTER": "$.character",
                       "LIFETIME": "$.lifetime", "HOLE": "$.hole", "SHARED": '"shared"', "EOF": ""})

@@ -21,8 +21,8 @@ let opening state lexbuf token =
     refuse "limit" lexbuf (Printf.sprintf "delimiter nesting exceeds %d" Ast.max_delimiter_depth);
   token
 let closing state token = state.delimiters <- max 0 (state.delimiters - 1); token
-(* Probe generic-arg syntax on copied state/pos; nested probes share buffer, cache, and token budget. *)
-let generic_application next state lexbuf =
+(* Both contextual prefixes share one budget and cache. Each begins at a distinct token. *)
+let syntax_probe prefix next state lexbuf =
   let offset = Lexing.lexeme_start lexbuf in
   match Hashtbl.find_opt state.generic_probes offset with
   | Some decision -> decision
@@ -38,7 +38,7 @@ let generic_application next state lexbuf =
         next probe_state input
       in
       let decision =
-        try Parser.generic_application_prefix inspect probe; true with
+        try prefix inspect probe; true with
         | Parser.Error -> false
         | Ast.Refusal ("syntax", _, _) -> false
       in
@@ -569,6 +569,8 @@ rule token state = parse
   | "//" [^ '\r' '\n']* { token state lexbuf }
   | "/*" { if not state.surface then refuse "syntax" lexbuf "unexpected character";
              comment state 1 (Lexing.lexeme_start lexbuf) lexbuf; token state lexbuf }
+  | "loop" { if state.surface && syntax_probe Parser.ownership_loop_prefix token state lexbuf
+             then OWNERSHIP_LOOP else identifier state lexbuf }
   | identifier { identifier state lexbuf }
   | decimal identifier? { if state.surface then numeric state lexbuf else pure_decimal lexbuf }
   | '"' '"' '"' '"'* { raw_string state lexbuf }
@@ -611,7 +613,7 @@ rule token state = parse
   | "/=" { SLASH_ASSIGN } | "%=" { MOD_ASSIGN }
   | '=' { EQUAL } | '+' { PLUS } | '*' { STAR } | '-' { MINUS }
   | '/' { SLASH } | '%' { PERCENT }
-  | '<' { if state.surface && generic_application token state lexbuf then ANGLE_GENERIC_OPEN else LT }
+  | '<' { if state.surface && syntax_probe Parser.generic_application_prefix token state lexbuf then ANGLE_GENERIC_OPEN else LT }
   | '>' { GT }
   | eof { EOF }
   | _ { refuse "syntax" lexbuf "unexpected character" }

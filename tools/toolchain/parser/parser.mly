@@ -63,17 +63,36 @@ let name_text = function
   | _ -> ""
 
 (* Only a complete, unqualified call in the relevant clause is contextual. *)
-let plain_call target value =
-  match value.syntax with
+let plain_call_syntax target = function
   | Object (("kind", String "call") :: ("span", span) :: fields) ->
       (match List.assoc_opt "callee" fields, List.assoc_opt "arguments" fields with
        | Some (Object (("kind", String "name") :: callee)), Some (Array args)
            when name_text (optional_json (List.assoc_opt "name" callee)) = target -> Some (span, args)
        | _ -> None)
   | _ -> None
+let plain_call target value = plain_call_syntax target value.syntax
 let unlabeled = function
   | Object fields when List.assoc_opt "label" fields = Some Null -> List.assoc_opt "value" fields
   | _ -> None
+(* Keep ordinary and qualified calls outside the [repeat step](../../../docs/language/surface-grammar.md#ownership-loops).
+   Jump targets are checked later, including an intervening ordinary loop. *)
+let rec repeat_steps = function
+  | Object (("kind", String "ownership_loop") :: _) as loop -> loop
+  | Object [("kind", String "expression_statement"); ("span", span); ("value", value)] as statement ->
+      (match plain_call_syntax "recur" value with
+       | None -> statement
+       | Some (_, args) ->
+           let invalid () =
+             let offset = match span with Array (Number i :: _) -> i | _ -> assert false in
+             raise (Refusal ("syntax", offset, "recur requires positional expressions")) in
+           let argument arg = match unlabeled arg with
+             | Some (Object (("kind", String "out_variable") :: _)) | None -> invalid ()
+             | Some value -> value in
+           if args = [] then invalid ();
+           Object [("kind", String "recur"); ("span", span); ("arguments", Array (List.map argument args))])
+  | Object fields -> Object (List.map (fun (k, v) -> k, repeat_steps v) fields)
+  | Array items -> Array (List.map repeat_steps items)
+  | other -> other
 let ensures_predicate first value =
   match plain_call "unchanged" value with
   | None -> value
@@ -184,6 +203,7 @@ let rec is_range = function
 %token MINUS SLASH PERCENT LT GT GE NE AND OR NOT AMP BAR CARET TILDE
 %token PLUS_ASSIGN MINUS_ASSIGN STAR_ASSIGN SLASH_ASSIGN MOD_ASSIGN
 %token ANGLE_GENERIC_OPEN
+%token OWNERSHIP_LOOP
 %token ANNOTATION_OPEN LAMBDA_OPEN
 %token <string * string> NUMBER
 %token <string> LIFETIME STRING CHARACTER HOLE ANNOTATION_NAME
@@ -192,6 +212,7 @@ let rec is_range = function
 %start <Ast.node> file
 %start <Ast.node> surface_file
 %start <unit> generic_application_prefix
+%start <unit> ownership_loop_prefix
 
 %%
 
@@ -203,6 +224,9 @@ format_expression:
 /* The lexer supplies tokens after '<' to classify a possible generic application. */
 generic_application_prefix:
   comma_nonempty_list(s_type_argument) GT s_generic_follower { () }
+
+ownership_loop_prefix:
+  s_open_paren s_annotation_type s_identifier EQUAL { () }
 
 /* See [generic disambiguation](../../../docs/language/surface-grammar.md#bindings-match-arms-and-generic-calls). */
 s_generic_follower:
@@ -718,7 +742,9 @@ s_obligation:
   role=s_contract_role value=s_contract_expression
     { let value = if role = "ensures" then ensures_predicate $startpos(value) value else value in
       make "contract" $startpos $endpos [("role", String role); ("value", value.syntax)] [value] }
-| INVARIANT value=s_contract_expression
+| value=s_invariant { value }
+s_invariant:
+  INVARIANT value=s_contract_expression
     { make "contract" $startpos $endpos [("role", String "invariant"); ("value", value.syntax)] [value] }
 | INVARIANT clause=s_identifier COLON value=s_contract_expression
     { make "contract" $startpos $endpos [("role", String "invariant"); ("name", clause); ("value", value.syntax)] [value] }
@@ -785,6 +811,8 @@ s_nonempty_simple_statement:
 | RETURN value=option(s_expression) SEMICOLON
     { make "return" $startpos $endpos [("value", optional value)] (children value) }
 | BREAK SEMICOLON { make "break" $startpos $endpos [] [] }
+| BREAK value=s_expression SEMICOLON
+    { make "value_break" $startpos $endpos [("value", value.syntax)] [value] }
 | CONTINUE SEMICOLON { make "continue" $startpos $endpos [] [] }
 | PROOF body=s_block { make "proof" $startpos $endpos [("body", body.syntax)] [body] }
 | ASSERT value=s_expression justification=s_assert_tail
@@ -821,6 +849,13 @@ s_annotation_type_atom:
 | value=s_parenthesized_type(ANNOTATION_OPEN) { value }
 s_loop_tail:
   contracts=list(s_contract) body=s_block { contracts, body }
+s_ownership_binding:
+  annotation=s_annotation_type binder=s_identifier EQUAL initial=s_expression
+    { make "loop_binding" $startpos $endpos
+        [("type", annotation.syntax); ("name", binder); ("value", initial.syntax)] [annotation; initial] }
+s_measure:
+  DECREASES value=s_contract_expression
+    { make "contract" $startpos $endpos [("role", String "decreases"); ("value", value.syntax)] [value] }
 s_iteration_mode:
   LET { "value" } | IN { "in" } | REF { "ref" }
 s_iteration_binding:
@@ -1120,6 +1155,12 @@ s_argument_value:
     { make "out_variable" $startpos $endpos [("name", binder); ("immutable", Boolean true)] [] }
 s_nonparen_atom:
   value=s_literal { value }
+| OWNERSHIP_LOOP s_open_paren bindings=separated_nonempty_list(COMMA, s_ownership_binding) RPAREN
+  invariants=nonempty_list(s_invariant) measure=s_measure body=s_block
+    { let contracts = invariants @ [measure] in
+      make "ownership_loop" $startpos $endpos
+        [("bindings", array bindings); ("contracts", array contracts); ("body", repeat_steps body.syntax)]
+        (body :: bindings @ contracts) }
 | value=INTERPOLATED_STRING
     { let spelling, holes = value in
       make "interpolated_string" $startpos $endpos [("value", String spelling); ("holes", array holes)] holes }

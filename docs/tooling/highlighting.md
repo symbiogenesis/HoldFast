@@ -65,6 +65,9 @@ nested comments, raw delimiters, escaped characters, dependent generic syntax,
 Unicode, nested interpolation braces and lifetime apostrophes. Edit fixtures compare
 complete incremental and fresh Tree-sitter trees, including byte ranges, for
 valid changes, incomplete comments/generics/raw strings and repairs.
+The [ownership loop](ownership-loops.md) fixture combines an ordinary
+`loop(x)` call with a typed loop header. Removing the measure expression
+causes recovery. Restoring it reproduces the original tree and byte ranges.
 Nine [concise syntax fixtures](../language/surface-grammar.md#concise-syntax-refinements)
 each remove a required token. Menhir refuses the incomplete source and
 Tree-sitter exposes a recovery node. Reversing the edit on the same incremental
