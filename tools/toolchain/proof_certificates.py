@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, cast
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_types import (
     _BOOL,
+    _CHAR,
     _INT_SPECS,
     _NAT,
     _SORT,
@@ -2589,6 +2590,71 @@ class FixedWidthIntOrderProver:
                         eq_uv = _apps(_constant("holdfast_int_le_antisym"), tag, u, v, p_uv, p_vu)
                         return _apps(_constant("holdfast_int_eq_contra"), goal, tag, u, v, eq_uv, hne)
         return None
+
+
+def compose_equalities(value_type: _Term, operands: list[_Term], proofs: list[_Term]) -> _Term:
+    """Keep proof depth logarithmic even for a long flat list of steps."""
+    def path(start: int, stop: int) -> _Term:
+        if stop == start + 1:
+            return proofs[start]
+        mid = (start + stop) // 2
+        return _apps(_constant("Trans"), value_type, operands[start], operands[mid], operands[stop],
+                     path(start, mid), path(mid, stop))
+
+    return path(0, len(proofs))
+
+
+def compose_order_chain(
+    value_type: _Term, operands: list[_Term], operators: list[str], proofs: list[_Term],
+) -> _Term:
+    """Compose checked links in source order, reversing a descending path as a whole."""
+    spec = _INT_SPECS.get(value_type.value) if value_type.kind == "const" and isinstance(value_type.value, str) else None
+    tag = _term("nat", value=spec.tag) if spec is not None else None
+    descending = any(op in {">", ">="} for op in operators)
+
+    def link(index: int) -> _IntOrderEdge:
+        a, b = operands[index], operands[index + 1]
+        op, proof = operators[index], proofs[index]
+        if descending:
+            if op == "==":
+                proof = _apps(_constant("Symm"), value_type, a, b, proof)
+            a, b = b, a
+        if value_type == _CHAR:
+            code = _constant("char_to_nat")
+            if op == "==":
+                proof = _apps(_constant("Congr"), _CHAR, _NAT, a, b, code, proof)
+            a, b = _app(code, a), _app(code, b)
+        if op == "==":
+            if tag is None:
+                proof = _apps(_constant("holdfast_nat_leb_of_eq"), a, b, proof)
+            else:
+                eq = _apps(_constant("holdfast_int_eq_of_eq"), tag, a, b, proof)
+                proof = _apps(_constant("holdfast_int_eq_imp_le"), tag, a, b, eq)
+        return _IntOrderEdge(a, b, op in {"<", ">"}, proof)
+
+    def path(start: int, stop: int) -> _IntOrderEdge:
+        if stop == start + 1:
+            return link(start)
+        mid = (start + stop) // 2
+        left, right = path(start, mid), path(mid, stop)
+        if descending:
+            left, right = right, left
+        if tag is not None:
+            return FixedWidthIntOrderProver._compose(tag, left, right)
+
+        # Nat.ltb a b reduces to Nat.leb (S a) b. If only the second
+        # link is strict, lifting both ends of the first reduces back to it.
+        strict = left.strict or right.strict
+        a = _app(_constant("Succ"), left.src) if strict else left.src
+        b = _app(_constant("Succ"), right.src) if right.strict else right.src
+        trans = _constant("holdfast_nat_leb_trans")
+        first = left.proof
+        if left.strict and right.strict:
+            first = _apps(trans, a, left.dst, b, first, _app(_constant("holdfast_nat_leb_succ_self"), left.dst))
+        proof = _apps(trans, a, b, right.dst, first, right.proof)
+        return _IntOrderEdge(left.src, right.dst, strict, proof)
+
+    return path(0, len(operators)).proof
 
 
 type _Poly = dict[tuple[int, ...], int]

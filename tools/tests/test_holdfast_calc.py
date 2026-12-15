@@ -23,7 +23,7 @@ def _protocol() -> None:
 
     def check(program: bytes, *steps: Node) -> None:
         block = {"kind": "calc", "span": [0, len(program)], "start": variable(7), "steps": list(steps)}
-        _SurfaceSyntaxDecoder(program).visit(block, (0, len(program)))
+        _SurfaceSyntaxDecoder(program).visit(block, (0, len(program)), in_proof=True)
 
     check(source, first, last)
     for invalid in ((), (last,), (last, first), (first, {**last, "by": None}),
@@ -70,6 +70,11 @@ public Nat Inline(Nat a)
     proof { calc { a; == a + 0; == a; } }
     return a;
 }
+
+public lemma Literals(u32 n)
+    requires 1 <= n
+    ensures 0 < n
+proof { calc { 0; < 1; <= n; } }
 """
     for domain in ("Nat", "u32", "i32", "char"):
         source += f"""
@@ -89,7 +94,7 @@ proof {{ calc {{ a; > b; > c; >= d; == e; }} }}
     entries = solver_ledger.ledger(gallina)
     exports = solver_ledger.math_exports(gallina)
     ensure(not entries, "calculation used a solver assumption")
-    ensure(any("_assert_" in name for name in exports), "inline calculation emitted no proof witness")
+    ensure(sum("_assert_" in name for name in exports) == 3, "expected two inline steps and their composition")
     ensure(sum("_assert_" not in name for name in exports) == source.count(b"public "),
            f"calculation replay lost a declaration: {exports}")
     module = elaborate.gallina_module_name("Calculations")
@@ -118,6 +123,12 @@ def _refusals() -> None:
         with raises(HoldFastError, msg="calculation accepted as an executable statement") as error:
             elaborate.elaborate(bare, syntax)
         ensure(error.exception.kind == "type" and "proof" in error.exception.message, str(error.exception))
+        weak = (b"module Bad; lemma L(Nat a, Nat b, Nat c) requires a <= b requires b <= c "
+                b"ensures a < c proof { calc { a; <= b; <= c; } }")
+        syntax = parser.parse_source(compiled, weak, surface=True)
+        with raises(HoldFastError, msg="nonstrict links proved a strict conclusion") as error:
+            elaborate.elaborate(weak, syntax)
+        ensure(error.exception.kind == "type", str(error.exception))
 
 
 def _scope() -> None:
@@ -136,6 +147,7 @@ lemma Scope(Nat a, Nat b, Nat c) ensures a == c proof {
     ensure([(goal.name, goal.expected) for goal in goals] == [
         ("?left", "Eq(Nat, a, b)"), ("?right", "Eq(Nat, b, c)"), ("?after", "Eq(Nat, a, c)")],
         f"named justifications lost the adjacent goal: {goals}")
+    ensure("hypothesis Eq(Nat, a, b)" in goals[1].context, "later step lost the preceding link")
     context = goals[-1].context
     ensure("hypothesis Eq(Nat, a, c)" in context and "Eq(Nat, a, b)" not in context
            and "Eq(Nat, b, c)" not in context, f"calculation exported the wrong facts: {context}")
