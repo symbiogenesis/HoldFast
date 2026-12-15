@@ -55,7 +55,9 @@ def _publish() -> None:
             "git_revision": revision, "manifest_sha256": "manifest", "protected_entry": {"report_sha256": "entry"},
             "local_producers": {"Q25ba": {"live_check": {"accepted": False}}, "Q25bb": producer},
         }
-        portable = {**manifest, "packet_replay": {"receipt_sha256": "receipt"}, "deployed_claims": {}}
+        portable: dict[str, object] = {
+            **manifest, "packet_replay": {"receipt_sha256": "receipt"}, "deployed_claims": {},
+        }
         decision = {
             "producer_revision": revision, "source_closure_sha256": json_digest(closure),
             "receipt_sha256": "receipt", "ccomp_sha256": file_sha256(compiler), "proof_replayed": True,
