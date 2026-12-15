@@ -132,12 +132,12 @@ _PRIMITIVES: Final = {
 }
 
 
-def observed_operations(manifest: Record) -> tuple[list[Record], str]:
-    """Translate the Q39 operation records used by the [caller and reader](PacketClightCaller.v)."""
+def operation_terms(manifest: Record, groups: tuple[tuple[int, range], ...]) -> tuple[list[Record], str]:
+    """Translate selected Q39 operations into the [dispatch table](PacketClightCaller.v)."""
     operations = packet_clight_dump._records(manifest, "operations")
     selected: list[Record] = []
     terms = []
-    for owner, numbers in ((50, range(1, 8)), (81, range(5, 9))):
+    for owner, numbers in groups:
         for number in numbers:
             token = f"__vos_typed_{owner}_{number}"
             row, = (item for item in operations if item.get("token") == token)
@@ -155,8 +155,13 @@ def observed_operations(manifest: Record) -> tuple[list[Record], str]:
             checked = packet_clight_dump._producer(row, role, kind)
             selected.append({"token": token, "operation": checked, "primitive": primitive})
             terms.append(f'(typed_builtin "{token}" {primitive}, {primitive})')
+    return selected, ";\n    ".join(terms)
+
+
+def observed_operations(manifest: Record) -> tuple[list[Record], str]:
+    selected, terms = operation_terms(manifest, ((50, range(1, 8)), (81, range(5, 9))))
     return selected, """
 Theorem observed_operations :
-  packet_operations = [""" + ";\n    ".join(terms) + """].
+  packet_operations = [""" + terms + """].
 Proof. reflexivity. Qed.
 """

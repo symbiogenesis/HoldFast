@@ -108,7 +108,8 @@ def _closure() -> None:
         root = Path(temp)
         (root / "tools/toolchain").mkdir(parents=True)
         for name in ("PacketObserver.ml", "PacketClightMemory.v", "PacketReader.ml", "PacketClightRead.v",
-                     "PacketCaller.ml", "PacketClightLink.v", "PacketClightCaller.v"):
+                     "PacketCaller.ml", "PacketClightLink.v", "PacketClightCaller.v",
+                     "PacketLoop.ml", "PacketClightLoop.v"):
             path = f"tools/toolchain/{name}"
             (root / path).write_bytes(b"unit")
             for closure in ({}, {path: sha256_bytes(b"other")}):

@@ -519,7 +519,13 @@ def _check_refusals(work: Path, rocq: list[str], proof: str) -> None:
         _run(work, [*rocq, "-q", *_ROOTS, "Changed.v"], refusal=refusal)
 
 
-def _replay(work: Path, compiler: Path, units: list[tuple[str, bytes]], proof: str) -> Record:
+def _context(work: Path, modules: list[str]) -> list[str]:
+    """Recursively check every named root and its imports in a single kernel run."""
+    context = _run(work, [*proofenv.rocqchk_command(), "-silent", "-o", *_ROOTS, *modules])
+    return solver_ledger.audit_rocqchk_context(context, allowed_axioms=_LOADED)
+
+
+def _compile(work: Path, compiler: Path, units: list[tuple[str, bytes]], proof: str) -> Record:
     sources = _stage_sources(compiler, work)
     rocq = proofenv.rocq_command()
     checker = proofenv.rocqchk_command()
@@ -548,13 +554,11 @@ def _replay(work: Path, compiler: Path, units: list[tuple[str, bytes]], proof: s
             raise ValueError(f"missing Clight statement for {theorem}")
         assumptions[theorem] = solver_ledger.audit_linked([(reading, 1)], _USED)
         statements[theorem] = sha256_bytes(statement.encode())
-    context = _run(work, [*checker, "-silent", "-o", *_ROOTS, "PacketClight"])
     return {
         "rocq_version": version.strip(), "rocq_sha256": file_sha256(Path(rocq[0])),
         "rocqchk_sha256": file_sha256(Path(checker[0])),
         "compiler_sources_sha256": sources, "unit_sha256": {**unit_digests, "PacketClight.v": sha256_bytes(proof.encode())},
         "statement_sha256": statements, "theorem_assumptions": assumptions,
-        "context_axioms": solver_ledger.audit_rocqchk_context(context, allowed_axioms=_LOADED),
         "changed_packet_offset_refused": True,
         "reversed_payload_limit_refused": True,
         "changed_read_stride_refused": True,
@@ -634,7 +638,8 @@ def qualify(root: Path, receipt: Path, ccomp: Path) -> Record:
             Path(tmp), compiler, _CCOMP, preprocessed, dump, cast("str", target["asm_sha256"]))
         temporaries = packet_clight_dump.typed_temporaries(dump, manifest)
         joined, proof = _bind_sites(core, cast("Record", report["lowering_provenance"]), emitted, dump, temporaries)
-        replay = _replay(Path(tmp), compiler.parent, units, proof)
+        replay = _compile(Path(tmp), compiler.parent, units, proof)
+        replay["context_axioms"] = _context(Path(tmp), ["PacketClight"])
     if (file_sha256(compiler) != _CCOMP or file_sha256(report_path) != digest
             or file_sha256(directory / "first_slice/first_slice.light.c") != target["clight_sha256"]
             or first_slice._revision(root) != revision or corpus.committed_source_closure(root, revision) != closure):
