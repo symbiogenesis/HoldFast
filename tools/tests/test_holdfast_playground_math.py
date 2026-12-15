@@ -670,15 +670,55 @@ const tupleSource = [
   "module Tuples;",
   "public (Nat, Unit, (Nat, Nat,),) Parts() => (10, (), (20, 12,),);",
   "public (Nat) Sum((Nat, Unit, (Nat, Nat,),) parts) {",
-  "    let (x, (), rest,) = parts;",
+  "    let (x, (), rest) = parts;",
   "    let (Nat, Nat,) pair = rest;",
-  "    return match (pair) { ((y, (z),)) => (x + y + z) };",
+  "    return match (pair) { ((y, (z))) => (x + y + z) };",
   "}",
 ].join("\n");
-for (const source of [tupleSource, tupleSource.replaceAll(",)", ")")]) {
+for (const source of [
+  tupleSource,
+  tupleSource.replaceAll(",)", ")"),
+  tupleSource.replace("(x, (), rest)", "(x, (), rest,\n    )")
+    .replace("((y, (z)))", "((y, /* split\r\n */ (z),))"),
+]) {
   const result = await mod.browserApi("/api/evaluate", { source, expression: "Sum(Parts())", valueType: "Nat" });
   if (!result.ok || result.value !== "42") {
     throw new Error(`Browser changed tuple arity or grouping: ${JSON.stringify(result)}`);
+  }
+}
+const nestedTuple = [
+  "module Tuples;",
+  "public Nat Total() {",
+  "    let (",
+  "        x, (y, z), // inner pattern stays on one line",
+  "    ) = (10, (20, 12));",
+  "    return match (Some((y, z,))) { Some((a, b),) => x + a + b, _ => 0 };",
+  "}",
+].join("\r\n");
+const total = await mod.browserApi("/api/evaluate", { source: nestedTuple, expression: "Total()", valueType: "Nat" });
+if (!total.ok || total.value !== "42") {
+  throw new Error(`Browser failed to distinguish nested tuple layouts: ${JSON.stringify(total)}`);
+}
+const mutableTuple = await mod.browserApi("/api/compile", { source: nestedTuple.replace("let (", "var (") });
+if (mutableTuple.ok || mutableTuple.error?.kind !== "unsupported" || !mutableTuple.error.message.includes("native compiler")) {
+  throw new Error(`Browser failed to direct mutable destructuring to the native compiler: ${JSON.stringify(mutableTuple)}`);
+}
+for (const [statement, shape] of [
+  ["let (a, b|,) = (1, 2);", "single-line"],
+  ["var (a, b\n|) = (1, 2);", "multiline"],
+  ["let (a, (b, c|,),\n) = (1, (2, 3));", "single-line"],
+  ["let (a, (b,\nc|),) = (1, (2, 3));", "multiline"],
+  ["let (a, (b,\nc,)|) = (1, (2, 3));", "multiline"],
+  ["return match ((1, 2)) { (a, b|,) => a };", "single-line"],
+  ["return (1, 2) is (a, /*\r\n*/ b|);", "multiline"],
+]) {
+  const [before, after] = statement.split("|");
+  const prefix = "module Tuples; public Nat F() { " + before;
+  const lines = prefix.split(/\r?\n/);
+  const result = await mod.browserApi("/api/compile", { source: prefix + after + " }" });
+  if (result.ok || result.error?.kind !== "syntax" || !result.error.message.includes(shape) ||
+      result.error.line !== lines.length || result.error.column !== lines.at(-1).length + 1) {
+    throw new Error(`Browser misplaced the tuple diagnostic for ${statement}: ${JSON.stringify(result)}`);
   }
 }
 for (const declaration of [
@@ -697,7 +737,7 @@ for (const declaration of [
   }
 }
 const duplicateTuple = await mod.browserApi("/api/compile", {
-  source: "module Tuples; public Nat F() { let (x, x,) = (1, 2,); return x; }",
+  source: "module Tuples; public Nat F() { let (x, x) = (1, 2,); return x; }",
 });
 if (duplicateTuple.ok || duplicateTuple.error?.kind !== "name") {
   throw new Error(`Browser lost a duplicate tuple binding: ${JSON.stringify(duplicateTuple)}`);

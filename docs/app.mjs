@@ -3520,10 +3520,25 @@ class MathParser {
     if (this.match("symbol", ")")) return first;
     this.expect("symbol", ",");
     const items = [first, parseItem()];
+    let trailingComma = null;
     while (!this.match("symbol", ")")) {
-      this.expect("symbol", ",");
-      if (this.match("symbol", ")")) break;
+      const comma = this.expect("symbol", ",");
+      if (this.match("symbol", ")")) {
+        trailingComma = comma.site;
+        break;
+      }
       items.push(parseItem());
+    }
+    if (kind === "tuple_pat") {
+      const close = this.tokens[this.index - 1].site;
+      if (site.line === close.line && trailingComma) {
+        throw new HoldFastError("syntax", trailingComma.line, trailingComma.column,
+          "single-line tuple patterns cannot have a trailing comma");
+      }
+      if (site.line !== close.line && !trailingComma) {
+        throw new HoldFastError("syntax", close.line, close.column,
+          "multiline tuple patterns require a trailing comma");
+      }
     }
     return { kind, items, site };
   }
@@ -4126,9 +4141,14 @@ class MathParser {
       const savedIdx = this.index;
       const constructorPattern = this.current.kind === "word" && /^[A-Z]/.test(this.current.text) &&
         (this.peek().text === "(" || this.peek().text === "=");
-      if (kw.text === "let" && (constructorPattern || this.parenthesizedBefore("="))) {
+      if ((kw.text === "let" && constructorPattern) ||
+          (kw.text !== "const" && this.parenthesizedBefore("="))) {
         const pattern = this.parsePattern();
         if (this.match("symbol", "=")) {
+          if (kw.text === "var") {
+            throw new HoldFastError("unsupported", kw.site.line, kw.site.column,
+              "mutable destructuring requires the native compiler");
+          }
           const value = this.parseExpression();
           let elseBlock = null;
           if (this.match("word", "else")) {
