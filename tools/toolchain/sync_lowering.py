@@ -2601,6 +2601,24 @@ class _FunctionLowerer:
         prefix.append(f"{tmp} = {expr_c};")
         return tmp
 
+    def _slot_symbol(
+        self, node: dict[str, object], elem: _TypeRef, operation: str,
+        pending_ops: list[tuple[dict[str, object], str, str | None]] | None,
+    ) -> str:
+        """Use the same specialized symbol for the call and its operation receipt."""
+        suffix = {
+            "AllocVacant": "init_out",
+            "Read": "read_out" if elem.is_composite_return(self.owner.unions) else "read",
+            "Push": "push",
+            "Disjoint": "disjoint",
+            "CopyRepresentation": "copy_representation",
+            "TransferType": "transfer_type",
+        }[operation]
+        symbol = f"holdfast_slots_{elem.mangle}_{suffix}"
+        if pending_ops is not None:
+            pending_ops.append((node, f"Slots.{operation}", symbol))
+        return symbol
+
     def _lower_expr(self, expr: object, prefix: list[str], *, pending_ops: list[tuple[dict[str, object], str, str | None]] | None = None) -> str:
         node = _unwrap_group(_unwrap_arg(expr))
         ekind = str(node.get("kind", ""))
@@ -2841,13 +2859,12 @@ class _FunctionLowerer:
                 s_ptr = self._ptr_expr(recv_n)
                 elem = recv_t.args[0] if recv_t.args else _TypeRef("u32")
                 self.owner._c_type(recv_t)
-                if pending_ops is not None:
-                    pending_ops.append((node, "Slots.Read", None))
+                symbol = self._slot_symbol(node, elem, "Read", pending_ops)
                 if elem.is_composite_return(self.owner.unions):
                     tmp = self._new_temp(elem)
-                    prefix.append(f"holdfast_slots_{elem.mangle}_read_out({s_ptr}, {idx_c}, &{tmp});")
+                    prefix.append(f"{symbol}({s_ptr}, {idx_c}, &{tmp});")
                     return tmp
-                return f"holdfast_slots_{elem.mangle}_read({s_ptr}, {idx_c})"
+                return f"{symbol}({s_ptr}, {idx_c})"
             raise self._refuse(f"unsupported indexing on {recv_t.canonical}", node)
 
         if ekind == "tuple":
@@ -3059,9 +3076,8 @@ class _FunctionLowerer:
                 tmp = self._new_temp(tref)
                 c_elem = self.owner._c_field_type(elem)
                 self.slots_buffers.append((c_elem, tmp, max(cap, 1)))
-                if pending_ops is not None:
-                    pending_ops.append((node, "Slots.AllocVacant", None))
-                prefix.append(f"holdfast_slots_{elem.mangle}_init_out(&{tmp}, {base_c}, {cap}UL, {tmp}_data, {tmp}_rep);")
+                symbol = self._slot_symbol(node, elem, "AllocVacant", pending_ops)
+                prefix.append(f"{symbol}(&{tmp}, {base_c}, {cap}UL, {tmp}_data, {tmp}_rep);")
                 return tmp
 
             if rpath == "Slots" and mname == "Disjoint":
@@ -3070,9 +3086,7 @@ class _FunctionLowerer:
                 st = self._expr_type(args[0])
                 elem = st.args[0] if st.args else _TypeRef("u32")
                 self.owner._c_type(st)
-                symbol = f"holdfast_slots_{elem.mangle}_disjoint"
-                if pending_ops is not None:
-                    pending_ops.append((node, "Slots.Disjoint", symbol))
+                symbol = self._slot_symbol(node, elem, "Disjoint", pending_ops)
                 return f"{symbol}({s0}, {s1})"
 
             if rpath == "Slots" and mname == "Read":
@@ -3081,13 +3095,12 @@ class _FunctionLowerer:
                 st = self._expr_type(args[0])
                 elem = st.args[0] if st.args else _TypeRef("u32")
                 self.owner._c_type(st)
-                if pending_ops is not None:
-                    pending_ops.append((node, "Slots.Read", None))
+                symbol = self._slot_symbol(node, elem, "Read", pending_ops)
                 if elem.is_composite_return(self.owner.unions):
                     tmp = self._new_temp(elem)
-                    prefix.append(f"holdfast_slots_{elem.mangle}_read_out({s_ptr}, {idx_c}, &{tmp});")
+                    prefix.append(f"{symbol}({s_ptr}, {idx_c}, &{tmp});")
                     return tmp
-                return f"holdfast_slots_{elem.mangle}_read({s_ptr}, {idx_c})"
+                return f"{symbol}({s_ptr}, {idx_c})"
 
             # char.From / char.TryFrom
             if rpath == "char":
@@ -3145,17 +3158,14 @@ class _FunctionLowerer:
                 self.owner._c_type(recv_t)
                 if mname == "Read":
                     idx_c = self._lower_expr(args[0], prefix)
-                    if pending_ops is not None:
-                        pending_ops.append((node, "Slots.Read", None))
+                    symbol = self._slot_symbol(node, elem, "Read", pending_ops)
                     if elem.is_composite_return(self.owner.unions):
                         tmp = self._new_temp(elem)
-                        prefix.append(f"holdfast_slots_{elem.mangle}_read_out({s_ptr}, {idx_c}, &{tmp});")
+                        prefix.append(f"{symbol}({s_ptr}, {idx_c}, &{tmp});")
                         return tmp
-                    return f"holdfast_slots_{elem.mangle}_read({s_ptr}, {idx_c})"
+                    return f"{symbol}({s_ptr}, {idx_c})"
                 if mname == "Disjoint":
-                    symbol = f"holdfast_slots_{elem.mangle}_disjoint"
-                    if pending_ops is not None:
-                        pending_ops.append((node, "Slots.Disjoint", symbol))
+                    symbol = self._slot_symbol(node, elem, "Disjoint", pending_ops)
                     return f"{symbol}({s_ptr}, {self._ptr_expr(args[0])})"
             im = self._resolve_impl_method_for_call(recv_t, mname, len(args))
             if im is not None:
@@ -3892,8 +3902,8 @@ class _FunctionLowerer:
                             base_c = self._lower_expr(alloc_args[0], prefix) if alloc_args else "0UL"
                             cap = vtype.capacity if vtype.capacity is not None else 1
                             elem = vtype.args[0] if vtype.args else _TypeRef("u32")
-                            pending_ops.append((val, "Slots.AllocVacant", None))
-                            out.append(f"{indent}holdfast_slots_{elem.mangle}_init_out(&{vname}, {base_c}, {cap}UL, {vname}_data, {vname}_rep);")
+                            symbol = self._slot_symbol(val, elem, "AllocVacant", pending_ops)
+                            out.append(f"{indent}{symbol}(&{vname}, {base_c}, {cap}UL, {vname}_data, {vname}_rep);")
                         else:
                             vc = self._lower_expr(val, prefix, pending_ops=pending_ops)
                             if vc != vname:
@@ -4232,8 +4242,8 @@ class _FunctionLowerer:
                     elem = st.args[0] if st.args else _TypeRef("u32")
                     self.owner._c_type(st)
                     vc = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
-                    pending_ops.append((val, "Slots.Push", None))
-                    out.append(f"{indent}(void)holdfast_slots_{elem.mangle}_push({s_ptr}, {vc});")
+                    symbol = self._slot_symbol(val, elem, "Push", pending_ops)
+                    out.append(f"{indent}(void){symbol}({s_ptr}, {vc});")
                     return True
                 if mname == "CopyRepresentation":
                     s_ptr = self._ptr_expr(args[0])
@@ -4242,8 +4252,8 @@ class _FunctionLowerer:
                     elem = st.args[0] if st.args else _TypeRef("u32")
                     self.owner._c_type(st)
                     cnt = self._lower_expr(args[2], prefix, pending_ops=pending_ops)
-                    pending_ops.append((val, "Slots.CopyRepresentation", None))
-                    out.append(f"{indent}(void)holdfast_slots_{elem.mangle}_copy_representation({s_ptr}, {d_ptr}, {cnt});")
+                    symbol = self._slot_symbol(val, elem, "CopyRepresentation", pending_ops)
+                    out.append(f"{indent}(void){symbol}({s_ptr}, {d_ptr}, {cnt});")
                     return True
                 if mname == "TransferType":
                     s_ptr = self._ptr_expr(args[0])
@@ -4252,8 +4262,8 @@ class _FunctionLowerer:
                     elem = st.args[0] if st.args else _TypeRef("u32")
                     self.owner._c_type(st)
                     cnt = self._lower_expr(args[2], prefix, pending_ops=pending_ops)
-                    pending_ops.append((val, "Slots.TransferType", None))
-                    out.append(f"{indent}(void)holdfast_slots_{elem.mangle}_transfer_type({s_ptr}, {d_ptr}, {cnt});")
+                    symbol = self._slot_symbol(val, elem, "TransferType", pending_ops)
+                    out.append(f"{indent}(void){symbol}({s_ptr}, {d_ptr}, {cnt});")
                     return True
                 if mname == "Write":
                     s_ptr = self._ptr_expr(args[0])
@@ -4262,8 +4272,8 @@ class _FunctionLowerer:
                     self.owner._c_type(st)
                     _ = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
                     vc = self._lower_expr(args[2], prefix, pending_ops=pending_ops)
-                    pending_ops.append((val, "Slots.Push", None))
-                    out.append(f"{indent}(void)holdfast_slots_{elem.mangle}_push({s_ptr}, {vc});")
+                    symbol = self._slot_symbol(val, elem, "Push", pending_ops)
+                    out.append(f"{indent}(void){symbol}({s_ptr}, {vc});")
                     return True
                 if mname == "Clear":
                     s_ptr = self._ptr_expr(args[0])
@@ -4305,14 +4315,14 @@ class _FunctionLowerer:
                 self.owner._c_type(recv_t)
                 if mname == "Push":
                     vc = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
-                    pending_ops.append((val, "Slots.Push", None))
-                    out.append(f"{indent}(void)holdfast_slots_{elem.mangle}_push({s_ptr}, {vc});")
+                    symbol = self._slot_symbol(val, elem, "Push", pending_ops)
+                    out.append(f"{indent}(void){symbol}({s_ptr}, {vc});")
                     return True
                 if mname == "Write":
                     _ = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
                     vc = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
-                    pending_ops.append((val, "Slots.Push", None))
-                    out.append(f"{indent}(void)holdfast_slots_{elem.mangle}_push({s_ptr}, {vc});")
+                    symbol = self._slot_symbol(val, elem, "Push", pending_ops)
+                    out.append(f"{indent}(void){symbol}({s_ptr}, {vc});")
                     return True
                 if mname == "Clear":
                     out.append(f"{indent}{s_ptr}->live_count = 0UL; {s_ptr}->has_rep_copy = 0;")
@@ -4333,8 +4343,8 @@ class _FunctionLowerer:
                 elem = st.args[0] if st.args else _TypeRef("u32")
                 self.owner._c_type(st)
                 cnt = self._lower_expr(args[2], prefix, pending_ops=pending_ops)
-                pending_ops.append((val, "Slots.CopyRepresentation", None))
-                out.append(f"{indent}(void)holdfast_slots_{elem.mangle}_copy_representation({s_ptr}, {d_ptr}, {cnt});")
+                symbol = self._slot_symbol(val, elem, "CopyRepresentation", pending_ops)
+                out.append(f"{indent}(void){symbol}({s_ptr}, {d_ptr}, {cnt});")
                 return True
             if cname == "TransferType":
                 s_ptr = self._ptr_expr(args[0])
@@ -4343,8 +4353,8 @@ class _FunctionLowerer:
                 elem = st.args[0] if st.args else _TypeRef("u32")
                 self.owner._c_type(st)
                 cnt = self._lower_expr(args[2], prefix, pending_ops=pending_ops)
-                pending_ops.append((val, "Slots.TransferType", None))
-                out.append(f"{indent}(void)holdfast_slots_{elem.mangle}_transfer_type({s_ptr}, {d_ptr}, {cnt});")
+                symbol = self._slot_symbol(val, elem, "TransferType", pending_ops)
+                out.append(f"{indent}(void){symbol}({s_ptr}, {d_ptr}, {cnt});")
                 return True
         return False
 
