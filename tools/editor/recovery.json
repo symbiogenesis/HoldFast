@@ -3,6 +3,10 @@
   "positive_recovery": {},
   "negative_parse_groups": [
     {
+      "reason": "The compiler compares tuple pattern delimiters by line. Highlighting retains the pattern while the author edits its final comma.",
+      "cases": ["inline-product-comma", "multiline-product-no-comma"]
+    },
+    {
       "reason": "Tree-sitter's contextual lexer can recover reserved and retired words as names, including a retired named effect set as a field.",
       "cases": ["by-remains-reserved", "lifts-remains-reserved", "open-is-reserved", "handle-keyword-parameter-refused", "void-retired", "when-as-identifier", "retired-plural-effect-set", "retired-plural-effect-identifier"]
     },

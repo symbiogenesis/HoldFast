@@ -464,15 +464,17 @@ let raw_string state lexbuf =
          if not (is_space (at index)) then
            raise (Ast.Refusal ("syntax", start, "multi-line raw string opening line must end with a newline"))
        done;
-       let rec last_line_start index current =
-         if index >= close_start then current
+       let rec last_line_start index current line =
+         if index >= close_start then current, line
          else if is_newline (at index) then
            let next = line_break_end source close_start index in
-           last_line_start next next
-         else last_line_start (index + 1) current
+           last_line_start next next (line + 1)
+         else last_line_start (index + 1) current line
        in
        let body_start = line_break_end source close_start open_nl in
-       let close_line = last_line_start body_start body_start in
+       let position = lexbuf.Lexing.lex_curr_p in
+       let close_line, line = last_line_start body_start body_start (position.pos_lnum + 1) in
+       lexbuf.Lexing.lex_curr_p <- { position with pos_lnum = line; pos_bol = close_line };
        for index = close_line to close_start - 1 do
          if not (is_space (at index)) then
            raise (Ast.Refusal ("syntax", start, "multi-line raw string closing delimiter must be on its own line"))
