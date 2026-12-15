@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bounded LSP navigation through the checked mathematical package resolver."""
 
+import json
 import sys
 from collections.abc import Callable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from os.path import normpath
 from pathlib import Path
 from types import MappingProxyType
-from typing import cast
+from typing import Literal, cast
 
 from toolchain._isolated_worker import IsolatedBatchWorker, write_batch_reply
-from toolchain.ast import HoldFastError
+from toolchain.ast import HoldFastError, trivia_end
+from toolchain.elaborate_types import CheckedElaboration, Node
 from toolchain.lsp_services import InspectionError, Position
 from toolchain.package_navigation import (
     Declaration,
@@ -20,14 +22,19 @@ from toolchain.package_navigation import (
 )
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message, encode_body
 from toolchain.source import SourceSnapshot
+from toolchain.surface_syntax import nodes
 
 type Result = dict[str, object] | list[dict[str, object]] | None
+# False means the document is outside this closure. Null is a checked miss within it.
+type Answer = Result | Literal[False]
 type Lookup = Callable[
-    [SourceSnapshot, Position, Mapping[str, SourceSnapshot], Set[str], bool | None], Result,
+    [str, SourceSnapshot, Position | None, Mapping[str, SourceSnapshot], Set[str], bool], Answer,
 ]
-type Symbols = Callable[[str, Mapping[str, SourceSnapshot], Set[str]], Result]
+type Symbols = Callable[[str, Mapping[str, SourceSnapshot], Set[str]], Answer]
 
 SYMBOL_METHOD = "workspace/symbol"
+METHODS = frozenset({"textDocument/definition", "textDocument/references", "textDocument/hover",
+                     "textDocument/signatureHelp", "textDocument/documentSymbol"})
 _WORKER = IsolatedBatchWorker()
 _TIMEOUT_SECONDS = 15
 _MAX_REFERENCE_LOCATIONS = 256
@@ -44,24 +51,24 @@ def _local_path(uri: str) -> Path | None:
         return None
 
 
-def lookup(workspace: Path, lock: Path, snapshot: SourceSnapshot, position: Position,
+def lookup(workspace: Path, lock: Path, method: str, snapshot: SourceSnapshot, position: Position | None,
            documents: Mapping[str, SourceSnapshot], desynchronized: Set[str],
-           include_declaration: bool | None) -> Result:
+           include_declaration: bool) -> Answer:
     path = _local_path(snapshot.uri)
     if path is None or workspace not in path.parents:
-        return None
-    request = {"uri": snapshot.uri, "offset": snapshot.position_byte_offset(*position),
-               "include_declaration": include_declaration}
+        return False
+    request = {"uri": snapshot.uri, "method": method, "include_declaration": include_declaration,
+               "offset": None if position is None else snapshot.position_byte_offset(*position)}
     return _request(workspace, lock, request, documents, desynchronized)
 
 
 def symbols(workspace: Path, lock: Path, query: str, documents: Mapping[str, SourceSnapshot],
-            desynchronized: Set[str]) -> Result:
+            desynchronized: Set[str]) -> Answer:
     return _request(workspace, lock, {"query": query}, documents, desynchronized)
 
 
 def _request(workspace: Path, lock: Path, payload: Mapping[str, object], documents: Mapping[str, SourceSnapshot],
-             desynchronized: Set[str]) -> Result:
+             desynchronized: Set[str]) -> Answer:
     overlays = {
         uri: None if uri in desynchronized else document.source_sha256
         for uri, document in documents.items()
@@ -77,9 +84,61 @@ def _request(workspace: Path, lock: Path, payload: Mapping[str, object], documen
             timeout_seconds=_TIMEOUT_SECONDS, max_body_bytes=MAX_BODY_BYTES,
             error_message="Locked package navigation unavailable",
         )
-        return cast("Result", decode_message(response)["result"])
+        return cast("Answer", decode_message(response)["result"])
     except ValueError as error:
         raise InspectionError("Locked package navigation unavailable") from error
+
+
+@dataclass(frozen=True)
+class _Signature:
+    label: str
+    parameters: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Call:
+    start: int
+    end: int
+    commas: tuple[int, ...]
+    target: Site | None
+
+
+def _scalar_discovery(module: str, output: CheckedElaboration, source: bytes, targets: Mapping[Site, Site],
+                      signatures: dict[Site, _Signature]) -> tuple[_Call, ...]:
+    """Join the checked scalar syntax to elaborator identities without resolving spellings again."""
+    ast = json.loads(output.syntax)["ast"]
+    for declaration in ast["declarations"]:
+        if declaration["kind"] != "definition":
+            continue
+        name = declaration["name"]
+        result = declaration["result"]["name"]["text"]
+        labels: list[str] = []
+        for parameter in declaration["parameters"]:
+            label = ("const " if parameter.get("const") else "") + parameter["type"]["name"]["text"]
+            if binder := parameter["name"]:
+                label += " " + binder["text"]
+                signatures[Site.at(module, binder)] = _Signature(label)
+            labels.append(label)
+        header = f"definition {result} {name['text']}({', '.join(labels)})"
+        signatures[Site.at(module, name)] = _Signature(header, tuple(labels))
+
+    calls: list[_Call] = []
+    for node in nodes(ast):
+        if node["kind"] != "call":
+            continue
+        callee = cast("Node", node["callee"])
+        while callee["kind"] == "group":
+            callee = cast("Node", callee["value"])
+        target = targets.get(Site.at(module, cast("Node", callee["name"]))) if "name" in callee else None
+        opening = trivia_end(source, Site.at(module, cast("Node", node["callee"])).end, block_comments=True)
+        closing = Site.at(module, node).end - 1
+        arguments = cast("list[Node]", node["arguments"])
+        commas = tuple(trivia_end(source, Site.at(module, arg).end, block_comments=True) for arg in arguments[:-1])
+        if (not source.startswith(b"(", opening) or not source.startswith(b")", closing)
+                or any(not source.startswith(b",", comma) for comma in commas)):
+            raise InspectionError("Call delimiters differ from the checked syntax")
+        calls.append(_Call(opening + 1, closing, commas, target))
+    return tuple(calls)
 
 
 @dataclass(frozen=True)
@@ -93,6 +152,8 @@ class _NavigationSnapshot:
     declarations: Mapping[Site, Declaration]
     references: frozenset[tuple[Site, Site]]
     complete_references: bool
+    signatures: Mapping[Site, _Signature]
+    calls: Mapping[str, tuple[_Call, ...]]
 
 
 def _build_snapshot(root: Path, workspace: Path, lock: Path) -> _NavigationSnapshot:
@@ -107,9 +168,16 @@ def _build_snapshot(root: Path, workspace: Path, lock: Path) -> _NavigationSnaps
             paths[module] = workspace / name / str(package["revision"]) / str(filename)
     complete = all(has_complete_reference_coverage(module, output, nav, qualified_imports=True)
                    for module, output in outputs.items())
+    signatures: dict[Site, _Signature] = {}
+    calls: dict[str, tuple[_Call, ...]] = {}
+    if complete:
+        targets = dict(nav.references)
+        for module, output in outputs.items():
+            calls[module] = _scalar_discovery(module, output, closure.sources[module], targets, signatures)
     return _NavigationSnapshot(lock_bytes, MappingProxyType(paths), MappingProxyType(closure.sources.copy()),
                                MappingProxyType({module: output.source_sha256 for module, output in outputs.items()}),
-                               MappingProxyType(nav.declarations.copy()), frozenset(nav.references), complete)
+                               MappingProxyType(nav.declarations.copy()), frozenset(nav.references), complete,
+                               MappingProxyType(signatures), MappingProxyType(calls))
 
 
 class _WorkspaceSession:
@@ -120,7 +188,7 @@ class _WorkspaceSession:
         self.lock = lock
         self._snapshot: _NavigationSnapshot | None = None
 
-    def lookup(self, request: dict[str, object]) -> Result:
+    def lookup(self, request: dict[str, object]) -> Answer:
         from toolchain import packages
 
         root = Path(__file__).resolve().parents[2]
@@ -148,10 +216,11 @@ def _locations(snapshot: _NavigationSnapshot, sites: Sequence[tuple[Site, str]])
     return locations
 
 
-def _symbols(snapshot: _NavigationSnapshot, query: str) -> list[dict[str, object]]:
+def _symbols(snapshot: _NavigationSnapshot, query: str, module: str | None = None) -> list[dict[str, object]]:
     folded = query.casefold()
     matches = [(site, declaration) for site, declaration in sorted(snapshot.declarations.items())
-               if declaration.emitted is not None and declaration.kind in _SYMBOL_KINDS
+               if (module is None or site.module == module)
+               and declaration.emitted is not None and declaration.kind in _SYMBOL_KINDS
                and folded in declaration.name.casefold()]
     if len(matches) > _MAX_SYMBOL_LOCATIONS:
         raise InspectionError("Package symbol result exceeds its location budget")
@@ -161,14 +230,30 @@ def _symbols(snapshot: _NavigationSnapshot, query: str) -> list[dict[str, object
             for (site, declaration), location in zip(matches, locations, strict=True)]
 
 
-def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object]) -> Result:
+def _signature_help(snapshot: _NavigationSnapshot, module: str, offset: int) -> Result:
+    call = min((item for item in snapshot.calls.get(module, ()) if item.start <= offset <= item.end),
+               key=lambda item: item.end - item.start, default=None)
+    if call is None or call.target is None or call.target not in snapshot.signatures:
+        return None
+    signature = snapshot.signatures[call.target]
+    result: dict[str, object] = {
+        "signatures": [{"label": signature.label, "documentation": f"Module {call.target.module}",
+                        "parameters": [{"label": label} for label in signature.parameters]}],
+        "activeSignature": 0,
+    }
+    if signature.parameters:
+        result["activeParameter"] = sum(comma < offset for comma in call.commas)
+    return result
+
+
+def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object]) -> Answer:
     from toolchain import packages
 
     modules = {path: module for module, path in snapshot.paths.items()}
     query = cast("str | None", request.get("query"))
     primary = modules.get(_local_path(cast("str", request["uri"]))) if query is None else None
     if query is None and primary is None:
-        return None
+        return False
 
     for uri, digest in packages._object(request["overlays"], "open overlays").items():
         module = modules.get(_local_path(uri))
@@ -178,23 +263,33 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object]) -> Result
     if query is not None:
         return _symbols(snapshot, query)
 
-    include_declaration = request["include_declaration"]
-    if include_declaration is not None and not snapshot.complete_references:
+    method = request["method"]
+    if method == "textDocument/documentSymbol":
+        return _symbols(snapshot, "", primary)
+    if method == "textDocument/references" and not snapshot.complete_references:
         raise InspectionError("Incomplete package value-reference coverage")
 
     offset = cast("int", request["offset"])
-    targets = {target for use, target in snapshot.references if use.module == primary and use.start <= offset < use.end}
-    targets.update(site for site in snapshot.declarations if site.module == primary and site.start <= offset < site.end)
-    if not targets:
-        return None if include_declaration is None else []
-    if len(targets) != 1:
+    if method == "textDocument/signatureHelp":
+        return _signature_help(snapshot, cast("str", primary), offset)
+    hits = {(use, target) for use, target in snapshot.references if use.module == primary and use.start <= offset < use.end}
+    hits.update((site, site) for site in snapshot.declarations if site.module == primary and site.start <= offset < site.end)
+    if not hits:
+        return [] if method == "textDocument/references" else None
+    if len(hits) != 1:
         raise InspectionError("Ambiguous package navigation")
-    target, = targets
+    (selected, target), = hits
     name = snapshot.declarations[target].name
-    if include_declaration is None:
+    if method == "textDocument/definition":
         return _locations(snapshot, [(target, name)])[0]
+    if method == "textDocument/hover":
+        signature = snapshot.signatures.get(target)
+        if signature is None:
+            return None
+        return {"contents": {"kind": "plaintext", "value": f"{signature.label}\nModule {target.module}"},
+                "range": _locations(snapshot, [(selected, name)])[0]["range"]}
     sites = {use for use, destination in snapshot.references if destination == target}
-    if include_declaration:
+    if request["include_declaration"]:
         sites.add(target)
     if len(sites) > _MAX_REFERENCE_LOCATIONS:
         raise InspectionError("Package reference result exceeds its location budget")

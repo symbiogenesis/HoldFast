@@ -346,14 +346,18 @@ class Server:
                     result = verification_hover(snapshot.source, snapshot.position_byte_offset(*position))
                 except (RuntimeError, ValueError) as error:
                     raise InspectionError("Verification evidence unavailable") from error
-            elif (method in {"textDocument/definition", "textDocument/references"} and workspace_lookup is not None
-                  and position is not None):
+            elif method in lsp_workspace.METHODS and workspace_lookup is not None:
                 documents = self.documents.copy()
                 desynchronized = self.desynchronized.copy()
-                include = include_declaration if method == "textDocument/references" else None
-                result = workspace_lookup(snapshot, position, documents, desynchronized, include)
-                if result is None and include is not None:
-                    result = project_inspection(snapshot, self._inspect_snapshot(snapshot), method, position, include)
+                result = workspace_lookup(method, snapshot, position, documents, desynchronized, include_declaration)
+                if result is False:
+                    if method == "textDocument/definition":
+                        result = None
+                    elif method in lsp_discovery.METHODS:
+                        result = lsp_discovery.project_discovery(snapshot, self._inspect_snapshot(snapshot), method, position)
+                    else:
+                        result = project_inspection(snapshot, self._inspect_snapshot(snapshot), method, position,
+                                                    include_declaration)
                 if (self.documents != documents or self.desynchronized != desynchronized
                         or self.workspace_lookup is not workspace_lookup):
                     _modified()

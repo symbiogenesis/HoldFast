@@ -38,9 +38,17 @@ def _column(line: str, spelling: str) -> int:
     return len(line[:line.index(spelling)].encode("utf-16-le")) // 2
 
 
+def _at(method: str, identity: int, path: Path, line: int, character: int) -> dict[str, object]:
+    return _request(f"textDocument/{method}", {"textDocument": {"uri": path.as_uri()},
+                                              "position": {"line": line, "character": character}}, identity)
+
+
 def _definition(identity: int, path: Path, line: int, character: int) -> dict[str, object]:
-    return _request("textDocument/definition", {"textDocument": {"uri": path.as_uri()},
-                                               "position": {"line": line, "character": character}}, identity)
+    return _at("definition", identity, path, line, character)
+
+
+def _outline(identity: int, path: Path) -> dict[str, object]:
+    return _request("textDocument/documentSymbol", {"textDocument": {"uri": path.as_uri()}}, identity)
 
 
 def _references(identity: int, path: Path, line: int, character: int, *,
@@ -82,9 +90,9 @@ def _expected(path: Path, source: str, line: int) -> dict[str, object]:
     return _location(path, line, start)
 
 
-def _location(path: Path, line: int, start: int) -> dict[str, object]:
+def _location(path: Path, line: int, start: int, spelling: str = "Count") -> dict[str, object]:
     return {"uri": path.as_uri(), "range": {"start": {"line": line, "character": start},
-                                           "end": {"line": line, "character": start + len("Count")}}}
+                                           "end": {"line": line, "character": start + len(spelling)}}}
 
 
 def _locked_workspace() -> None:
@@ -155,9 +163,10 @@ def _locked_workspace() -> None:
 
         provider.write_bytes(dirty.encode())
         navigation = [_open(client, _CLIENT), _definition(2, client, 4, left), _references(3, client, 4, left),
-                      _symbols(4, "count")]
+                      _symbols(4, "count"), _at("hover", 5, client, 4, left),
+                      _at("signatureHelp", 6, client, 4, left + 6), _outline(7, client)]
         replies = _session(workspace, lock, navigation)
-        for identity in (2, 3, 4):
+        for identity in (2, 3, 4, 5, 6, 7):
             ensure(cast("dict[str, object]", replies[identity].get("error", {})).get("code") == -32803,
                    f"navigation used a stale lock: {replies[identity]}")
         packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
@@ -167,6 +176,8 @@ def _locked_workspace() -> None:
         ensure(replies[3].get("result") == [_location(client, 4, left)],
                f"references unavailable after relocking: {replies[3]}")
         ensure(replies[4].get("result") == expected_symbols, "workspace symbols unavailable after relocking")
+        ensure(replies[5].get("result") and replies[6].get("result") and replies[7].get("result") == all_symbols[-2:],
+               "scalar discovery unavailable after relocking")
 
         unsupported = _CLIENT.replace("Other.Core as O", "Other.Core {Count as Extra}").replace("O.Count", "Extra")
         client.write_bytes(unsupported.encode())
@@ -175,6 +186,53 @@ def _locked_workspace() -> None:
         ensure(replies[2].get("result") == _expected(provider, dirty, 1), "incomplete scope broke definitions")
         ensure(cast("dict[str, object]", replies[3].get("error", {})).get("code") == -32803,
                f"incomplete reference coverage passed: {replies[3]}")
+        ensure(replies[5]["result"] is None and replies[6]["result"] is None and replies[7]["result"] == all_symbols[-2:],
+               "uncovered closure projected a scalar signature or lost its document symbols")
+
+
+def _scalar_discovery() -> None:
+    with TemporaryDirectory(prefix="holdfast-discovery-") as tmp:
+        workspace = Path(tmp)
+        provider_text = "module Measure.Core;\npublic definition Nat Count(Nat base, Nat step) => base + step;\n"
+        provider = _module(workspace, "measure", "Measure.Core", provider_text)
+        line = "public definition Nat Total(Nat n) => /* 🚀 */ M.Count /* ( */ (Count(n) /* , */, Zero());"
+        source = ("module Scale.App;\r\nimport Measure.Core as M;\r\npublic definition Nat Count(Nat value) => value;\r\n"
+                  f"public definition Nat Zero() => 0;\r\n{line}\r\n")
+        client = _module(workspace, "scale", "Scale.App", source, 'measure = "v1"\n')
+        lock = workspace / "lock.json"
+        packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
+        outer, inner = _column(line, "M.Count") + 2, _column(line, "Count(n)")
+        second = _column(line, "Zero()")
+        replies = _session(workspace, lock, [
+            _open(client, source), _at("hover", 2, client, 4, outer + 1), _at("hover", 3, client, 4, inner),
+            _at("hover", 4, client, 4, inner + 6), _at("hover", 5, client, 4, outer + 5),
+            _at("signatureHelp", 6, client, 4, inner + 6), _at("signatureHelp", 7, client, 4, second),
+            _at("signatureHelp", 8, client, 4, second + 5), _at("signatureHelp", 9, client, 4, outer + 9),
+            _at("signatureHelp", 10, client, 4, second - 3), _outline(11, client),
+            _open(provider, provider_text + "// changed"), _at("hover", 12, client, 4, outer),
+            _at("signatureHelp", 13, client, 4, second), _outline(14, client),
+            _change(provider, 2, provider_text), _at("hover", 15, client, 4, outer), _outline(16, client),
+        ])
+        imported = "definition Nat Count(Nat base, Nat step)"
+        local = "definition Nat Count(Nat value)"
+        for identity, start, width, detail in ((2, outer, 5, imported + "\nModule Measure.Core"),
+                                                (3, inner, 5, local + "\nModule Scale.App"),
+                                                (4, inner + 6, 1, "Nat n\nModule Scale.App")):
+            expected = {"contents": {"kind": "plaintext", "value": detail},
+                        "range": {"start": {"line": 4, "character": start}, "end": {"line": 4, "character": start + width}}}
+            ensure(replies[identity]["result"] == expected, f"wrong locked hover: {replies[identity]}")
+        ensure(replies[5]["result"] is None and replies[9]["result"] is None, "comment or whitespace selected")
+        for identity, label, active in ((6, local, 0), (7, imported, 1), (8, "definition Nat Zero()", None),
+                                        (10, imported, 0)):
+            reply = cast("dict[str, object]", replies[identity]["result"])
+            signature, = cast("list[dict[str, object]]", reply["signatures"])
+            ensure(signature["label"] == label and reply.get("activeParameter") == active
+                   and ("activeParameter" in reply) == (active is not None), f"incorrect nested call: {reply}")
+        for identity in (12, 13, 14):
+            ensure(cast("dict[str, object]", replies[identity]["error"])["code"] == -32803,
+                   f"workspace projected stale discovery facts: {replies[identity]}")
+        ensure(replies[2]["result"] == replies[15]["result"] and replies[11]["result"] == replies[16]["result"],
+               "locked discovery did not recover after restoring a dependency")
 
 
 def _navigation_reuse() -> None:
@@ -187,13 +245,16 @@ def _navigation_reuse() -> None:
         packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
         session = lsp_workspace._WorkspaceSession(workspace, lock)
         definition: dict[str, object] = {"uri": client.as_uri(), "offset": source.index("Count"),
-                                         "include_declaration": None, "overlays": {}}
+                                         "method": "textDocument/definition", "overlays": {}}
         overlay = {provider.as_uri(): hashlib.sha256(_PROVIDER.encode()).hexdigest()}
         expected = _expected(provider, _PROVIDER, 1)
         with patch.object(packages, "checked_modules", wraps=packages.checked_modules) as build:
             ensure(session.lookup(definition) == expected, "missing initial definition")
-            ensure(session.lookup({**definition, "include_declaration": False})
+            ensure(session.lookup({**definition, "method": "textDocument/references", "include_declaration": False})
                    == [_location(client, 0, source.index("Count"))], "wrong cached reference")
+            for method in ("hover", "signatureHelp", "documentSymbol"):
+                ensure(session.lookup({**definition, "method": "textDocument/" + method, "offset": source.index("Count")
+                                       + (6 if method == "signatureHelp" else 0)}), f"missing cached {method}")
             symbols = session.lookup({"query": "Count", "overlays": overlay})
             ensure(symbols == [_count_symbol("Measure.Core", expected)], "wrong cached workspace symbols")
             with raises(InspectionError, msg="desynchronized overlay reused cached facts"):
@@ -261,8 +322,20 @@ def _qualification_transcript() -> None:
         use = _location(client, 2, column)
         symbols = [_count_symbol("Editor.Client", _expected(client, trial.DISK, 3)),
                    _count_symbol("Editor.Provider", opened)]
+        line = trial.DISK.splitlines()[2]
+        argument = _column(line, "1)")
+        hover = {"contents": {"kind": "plaintext",
+                              "value": "definition Nat Count(Nat n, Nat step)\nModule Editor.Provider"},
+                 "range": use["range"]}
+        signature = {"signatures": [{"label": "definition Nat Count(Nat n, Nat step)", "documentation": "Module Editor.Provider",
+                                     "parameters": [{"label": "Nat n"}, {"label": "Nat step"}]}],
+                     "activeSignature": 0, "activeParameter": 1}
+        outline = [{"name": "Pick", "kind": 12, "containerName": "Editor.Client",
+                    "location": _location(client, 2, _column(line, "Pick"), "Pick")}, symbols[0]]
+        discovery = {"hover": hover, "signature": signature, "outline": outline}
         capabilities = {"positionEncoding": "utf-16", "definitionProvider": True, "referencesProvider": True,
-                        "workspaceSymbolProvider": True}
+                        "workspaceSymbolProvider": True, "hoverProvider": True, "documentSymbolProvider": True,
+                        "signatureHelpProvider": {"triggerCharacters": ["(", ","]}}
         from_client = "client_to_server"
         from_server = "server_to_client"
         frames: list[tuple[str, dict[str, object]]] = [
@@ -275,6 +348,12 @@ def _qualification_transcript() -> None:
             (from_server, {"id": 3, "result": [use]}),
             (from_client, _symbols(20, "count")),
             (from_server, {"id": 20, "result": symbols}),
+            (from_client, _at("hover", 30, client, 2, column)),
+            (from_server, {"id": 30, "result": hover}),
+            (from_client, _at("signatureHelp", 31, client, 2, argument)),
+            (from_server, {"id": 31, "result": signature}),
+            (from_client, _outline(32, client)),
+            (from_server, {"id": 32, "result": outline}),
             (from_client, _change(client, 2, trial.DIRTY)),
             (from_client, _definition(4, client, 2, column)),
             (from_server, {"id": 4, "error": {"code": -32803}}),
@@ -282,6 +361,12 @@ def _qualification_transcript() -> None:
             (from_server, {"id": 5, "error": {"code": -32803}}),
             (from_client, _symbols(21, "count")),
             (from_server, {"id": 21, "error": {"code": -32803}}),
+            (from_client, _at("hover", 33, client, 2, column)),
+            (from_server, {"id": 33, "error": {"code": -32803}}),
+            (from_client, _at("signatureHelp", 34, client, 2, argument)),
+            (from_server, {"id": 34, "error": {"code": -32803}}),
+            (from_client, _outline(35, client)),
+            (from_server, {"id": 35, "error": {"code": -32803}}),
             (from_client, _change(client, 3, trial.DISK)),
             (from_client, _definition(6, client, 2, column)),
             (from_server, {"id": 6, "result": opened}),
@@ -289,10 +374,18 @@ def _qualification_transcript() -> None:
             (from_server, {"id": 7, "result": [use, opened]}),
             (from_client, _symbols(22, "count")),
             (from_server, {"id": 22, "result": symbols}),
+            (from_client, _at("hover", 36, client, 2, column)),
+            (from_server, {"id": 36, "result": hover}),
+            (from_client, _at("signatureHelp", 37, client, 2, argument)),
+            (from_server, {"id": 37, "result": signature}),
+            (from_client, _outline(38, client)),
+            (from_server, {"id": 38, "result": outline}),
         ]
         observation: dict[str, object] = {"fresh": opened, "dirty": -32803, "restored": opened, "source": trial.DISK,
                                          "references": [use], "dirty_references": -32803,
                                          "restored_references": [use, opened], "symbols": symbols,
+                                         "discovery": discovery, "dirty_discovery": dict.fromkeys(discovery, -32803),
+                                         "restored_discovery": discovery,
                                          "dirty_symbols": -32803, "restored_symbols": symbols}
 
         def verify(records: list[tuple[str, dict[str, object]]]) -> None:
@@ -306,15 +399,24 @@ def _qualification_transcript() -> None:
              "server did not advertise UTF-16 navigation"),
             (5, (from_client, _notice("textDocument/didClose", {"textDocument": {"uri": client.as_uri()}})),
              "client closed the definition overlay early"),
-            (10, (from_client, _definition(2, client, 2, column)), "concurrent or reused definition request id"),
-            (13, (from_server, {"id": 5, "error": {"code": -32803}, "result": [use, opened]}),
+            (10, (from_server, {"id": 30, "result": {**hover, "range": opened["range"]}}),
+             "navigation locations differ on the wire"),
+            (11, (from_client, _at("signatureHelp", 31, client, 2, column)),
+             "wrong UTF-16 position or reference context"),
+            (12, (from_server, {"id": 31, "result": {**signature, "activeParameter": 0}}),
+             "navigation locations differ on the wire"),
+            (13, (from_client, _outline(32, provider)), "wrong document outline"),
+            (16, (from_client, _definition(2, client, 2, column)), "concurrent or reused definition request id"),
+            (19, (from_server, {"id": 5, "error": {"code": -32803}, "result": [use, opened]}),
              "dirty overlay retained a navigation result"),
-            (15, (from_server, {"id": 21, "error": {"code": -32803}, "result": symbols}),
+            (21, (from_server, {"id": 21, "error": {"code": -32803}, "result": symbols}),
              "dirty overlay retained a navigation result"),
-            (19, (from_client, _references(7, client, 2, column)), "wrong UTF-16 position or reference context"),
-            (20, (from_server, {"id": 7, "result": [use]}), "navigation locations differ on the wire"),
-            (21, (from_client, _symbols(22, "different")), "wrong workspace symbol query"),
-            (22, (from_server, {"id": 22, "result": symbols[:1]}), "navigation locations differ on the wire"),
+            (25, (from_server, {"id": 34, "result": signature}), "dirty overlay retained a navigation result"),
+            (31, (from_client, _references(7, client, 2, column)), "wrong UTF-16 position or reference context"),
+            (32, (from_server, {"id": 7, "result": [use]}), "navigation locations differ on the wire"),
+            (33, (from_client, _symbols(22, "different")), "wrong workspace symbol query"),
+            (34, (from_server, {"id": 22, "result": symbols[:1]}), "navigation locations differ on the wire"),
+            (40, (from_server, {"id": 38, "result": symbols}), "navigation locations differ on the wire"),
         )
         for index, replacement, expected in controls:
             changed = frames.copy()
@@ -329,6 +431,7 @@ def cases() -> list[Case]:
         Case("LSP locked workspace resolves definitions, references and symbols and refuses stale inputs",
              _locked_workspace, lane="toolchain"),
         Case("LSP navigation shares one checked closure and revalidates inputs", _navigation_reuse, lane="toolchain"),
+        Case("LSP locked workspace projects scalar signatures and document symbols", _scalar_discovery, lane="toolchain"),
         Case("LSP locked workspace symbol search refuses oversized results", _workspace_symbol_budget, lane="toolchain"),
         Case("LSP locked workspace qualification binds the editor transcript", _qualification_transcript),
     ]

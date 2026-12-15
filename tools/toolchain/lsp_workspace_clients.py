@@ -13,13 +13,16 @@ from toolchain.lsp_rename_clients import (
 )
 
 DISK = ("module Editor.Client;\nimport Editor.Provider as P;\n"
-        "public definition Nat Pick(Nat n) => /* 🚀 */ P.Count(n);\n"
+        "public definition Nat Pick(Nat n) => /* 🚀 */ P.Count(n, 1);\n"
         "public definition Nat Count(Nat n) => n;\n")
 DIRTY = DISK + "// unsaved\n"
-PROVIDER = "module Editor.Provider;\npublic definition Nat /* 🚀 */ Count(Nat n) => n + 1;\n"
+PROVIDER = "module Editor.Provider;\npublic definition Nat /* 🚀 */ Count(Nat n, Nat step) => n + step;\n"
 METHOD = "textDocument/definition"
 REFERENCES = "textDocument/references"
 SYMBOLS = "workspace/symbol"
+HOVER = "textDocument/hover"
+SIGNATURE = "textDocument/signatureHelp"
+OUTLINE = "textDocument/documentSymbol"
 
 NEOVIM = NEOVIM_CONNECT + r"""
 local function request(method, params)
@@ -28,7 +31,8 @@ local function request(method, params)
 end
 local function lookup(method, include)
   local line = vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1]
-  vim.api.nvim_win_set_cursor(0, {3, assert(line:find("Count", 1, true)) - 1})
+  local site = method == "textDocument/signatureHelp" and "1)" or "Count"
+  vim.api.nvim_win_set_cursor(0, {3, assert(line:find(site, 1, true)) - 1})
   local params = vim.lsp.util.make_position_params(0, client.offset_encoding)
   if include ~= nil then params.context = {includeDeclaration=include} end
   return request(method, params)
@@ -36,20 +40,30 @@ end
 local function find_symbols()
   return request("workspace/symbol", {query="count"})
 end
+local function discover()
+  local hover = lookup("textDocument/hover")
+  local signature = lookup("textDocument/signatureHelp")
+  local outline = request("textDocument/documentSymbol", {textDocument=doc})
+  return {hover=hover, signature=signature, outline=outline}
+end
 local fresh = lookup("textDocument/definition")
 local references = lookup("textDocument/references", false)
 local symbols = find_symbols()
+local discovery = discover()
 vim.api.nvim_buf_set_lines(buf, -1, -1, false, {"// unsaved"})
 local dirty = lookup("textDocument/definition")
 local dirty_references = lookup("textDocument/references", true)
 local dirty_symbols = find_symbols()
+local dirty_discovery = discover()
 vim.api.nvim_buf_set_lines(buf, -2, -1, false, {})
 local restored = lookup("textDocument/definition")
 local restored_references = lookup("textDocument/references", true)
 local restored_symbols = find_symbols()
+local restored_discovery = discover()
 local output = assert(io.open(vim.env.HOLDFAST_OBSERVATION, "wb"))
 output:write(vim.json.encode({fresh=fresh, dirty=dirty, restored=restored, source=contents(),
   references=references, dirty_references=dirty_references, restored_references=restored_references,
+  discovery=discovery, dirty_discovery=dirty_discovery, restored_discovery=restored_discovery,
   symbols=symbols, dirty_symbols=dirty_symbols, restored_symbols=restored_symbols}))
 output:close()
 """ + NEOVIM_SHUTDOWN
@@ -63,44 +77,55 @@ ELISP = ELISP_CONNECT + r"""
               (lookup (method &optional include)
                 (goto-char (point-min))
                 (forward-line 2)
-                (search-forward "Count" (line-end-position))
+                (search-forward (if (eq method :textDocument/signatureHelp) "1)" "Count") (line-end-position))
                 (goto-char (match-beginning 0))
                 (request method (append (eglot--TextDocumentPositionParams)
-                                        (when include (list :context (list :includeDeclaration include)))))))
+                                        (when include (list :context (list :includeDeclaration include))))))
+              (discover ()
+                (list :hover (lookup :textDocument/hover)
+                      :signature (lookup :textDocument/signatureHelp)
+                      :outline (request :textDocument/documentSymbol
+                                        (list :textDocument (eglot--TextDocumentIdentifier))))))
     (let ((fresh (lookup :textDocument/definition))
           (references (lookup :textDocument/references :json-false))
           (symbols (find-symbols))
-          dirty dirty-references dirty-symbols restored restored-references restored-symbols)
+          (discovery (discover))
+          dirty dirty-references dirty-symbols dirty-discovery
+          restored restored-references restored-symbols restored-discovery)
       (goto-char (point-max))
       (insert "// unsaved\n")
       (eglot--signal-textDocument/didChange)
       (setq dirty (lookup :textDocument/definition)
             dirty-references (lookup :textDocument/references t)
-            dirty-symbols (find-symbols))
+            dirty-symbols (find-symbols)
+            dirty-discovery (discover))
       (goto-char (point-max))
       (forward-line -1)
       (delete-region (point) (point-max))
       (eglot--signal-textDocument/didChange)
       (setq restored (lookup :textDocument/definition)
             restored-references (lookup :textDocument/references t)
-            restored-symbols (find-symbols))
+            restored-symbols (find-symbols)
+            restored-discovery (discover))
       (let ((source (buffer-string)) (coding-system-for-write 'utf-8-unix))
         (with-temp-file (getenv "HOLDFAST_OBSERVATION")
           (insert (json-serialize (list :fresh fresh :dirty dirty :restored restored :source source
                                        :references references :dirty_references dirty-references
                                        :restored_references restored-references :symbols symbols
+                                       :discovery discovery :dirty_discovery dirty-discovery
+                                       :restored_discovery restored-discovery
                                        :dirty_symbols dirty-symbols :restored_symbols restored-symbols)))))))
 """ + ELISP_SHUTDOWN
 
 
-def _column(source: str, row: int) -> int:
-    return len(source.splitlines()[row].split("Count", 1)[0].encode("utf-16-le")) // 2
+def _column(source: str, row: int, spelling: str = "Count") -> int:
+    return len(source.splitlines()[row].split(spelling, 1)[0].encode("utf-16-le")) // 2
 
 
-def _location(uri: str, source: str, row: int) -> dict[str, object]:
-    start = _column(source, row)
+def _location(uri: str, source: str, row: int, spelling: str = "Count") -> dict[str, object]:
+    start = _column(source, row, spelling)
     return {"uri": uri, "range": {"start": {"line": row, "character": start},
-                                  "end": {"line": row, "character": start + len("Count")}}}
+                                  "end": {"line": row, "character": start + len(spelling)}}}
 
 
 def _setup(workspace: Path) -> tuple[Path, tuple[str, ...]]:
@@ -132,16 +157,29 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
     use = _location(uri, DISK, 2)
     symbols = [{"name": "Count", "kind": 12, "containerName": "Editor.Client", "location": _location(uri, DISK, 3)},
                {"name": "Count", "kind": 12, "containerName": "Editor.Provider", "location": location}]
+    label = "definition Nat Count(Nat n, Nat step)"
+    hover = {"contents": {"kind": "plaintext", "value": label + "\nModule Editor.Provider"}, "range": use["range"]}
+    signature = {"signatures": [{"label": label, "documentation": "Module Editor.Provider",
+                                 "parameters": [{"label": "Nat n"}, {"label": "Nat step"}]}],
+                 "activeSignature": 0, "activeParameter": 1}
+    outline = [{"name": "Pick", "kind": 12, "containerName": "Editor.Client",
+                "location": _location(uri, DISK, 2, "Pick")}, symbols[0]]
+    discovery = {"hover": hover, "signature": signature, "outline": outline}
     require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0, "unclean editor exit")
     require(client.read_bytes() == DISK.encode("utf-8") and provider.read_bytes() == PROVIDER.encode("utf-8"),
             "workspace navigation changed locked source bytes")
     require(observation == {"fresh": location, "dirty": -32803, "restored": location, "source": DISK,
                             "references": [use], "dirty_references": -32803, "restored_references": [use, location],
+                            "discovery": discovery, "dirty_discovery": dict.fromkeys(discovery, -32803),
+                            "restored_discovery": discovery,
                             "symbols": symbols, "dirty_symbols": -32803, "restored_symbols": symbols},
             f"workspace navigation observations differ from the fixture: {observation}")
     expected = ((METHOD, DISK, None, location), (REFERENCES, DISK, False, [use]), (SYMBOLS, DISK, None, symbols),
+                (HOVER, DISK, None, hover), (SIGNATURE, DISK, None, signature), (OUTLINE, DISK, None, outline),
                 (METHOD, DIRTY, None, None), (REFERENCES, DIRTY, True, None), (SYMBOLS, DIRTY, None, None),
-                (METHOD, DISK, None, location), (REFERENCES, DISK, True, [use, location]), (SYMBOLS, DISK, None, symbols))
+                (HOVER, DIRTY, None, None), (SIGNATURE, DIRTY, None, None), (OUTLINE, DIRTY, None, None),
+                (METHOD, DISK, None, location), (REFERENCES, DISK, True, [use, location]), (SYMBOLS, DISK, None, symbols),
+                (HOVER, DISK, None, hover), (SIGNATURE, DISK, None, signature), (OUTLINE, DISK, None, outline))
     source, version = "", -1
     completed = 0
     initialized = False
@@ -161,7 +199,9 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                     caps = obj(obj(message.get("result")).get("capabilities"))
                     require("error" not in message and caps.get("positionEncoding") == "utf-16"
                             and caps.get("definitionProvider") is True and caps.get("referencesProvider") is True
-                            and caps.get("workspaceSymbolProvider") is True,
+                            and caps.get("workspaceSymbolProvider") is True and caps.get("hoverProvider") is True
+                            and caps.get("documentSymbolProvider") is True
+                            and obj(caps.get("signatureHelpProvider")).get("triggerCharacters") == ["(", ","],
                             "server did not advertise UTF-16 navigation")
                     initialized = True
                 else:
@@ -193,7 +233,7 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 require(source != "", "client changed an unopened definition overlay")
                 for change in clients._array(params.get("contentChanges")):
                     source = clients._wire_source_edit(source, obj(change))
-        if method in ("initialize", METHOD, REFERENCES, SYMBOLS):
+        if method in ("initialize", METHOD, REFERENCES, SYMBOLS, HOVER, SIGNATURE, OUTLINE):
             if not isinstance(identity, (int, str)) or isinstance(identity, bool):
                 raise ValueError("invalid definition request id")
             require(pending is None and identity not in request_ids, "concurrent or reused definition request id")
@@ -204,9 +244,12 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                         "navigation used an unexpected overlay or method")
                 if method == SYMBOLS:
                     require(params == {"query": "count"}, "client sent the wrong workspace symbol query")
+                elif method == OUTLINE:
+                    require(params == {"textDocument": {"uri": uri}}, "client requested the wrong document outline")
                 else:
+                    column = _column(DISK, 2, "1)") if method == SIGNATURE else use_start
                     expected_params: dict[str, object] = {"textDocument": {"uri": uri},
-                                                          "position": {"line": 2, "character": use_start}}
+                                                          "position": {"line": 2, "character": column}}
                     if include is not None:
                         expected_params["context"] = {"includeDeclaration": include}
                     require(params == expected_params, "client sent the wrong UTF-16 position or reference context")
