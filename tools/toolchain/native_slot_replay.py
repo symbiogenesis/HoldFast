@@ -311,6 +311,9 @@ def _client_writes(fn: Row) -> list[str]:
     name = fn["name"]
     frame = fn["frame"]
     slots = {slot["name"]: slot["slot"] for slot in frame["spill_slots"]}
+    _require(len(slots) == len(frame["spill_slots"])
+             and all(type(index) is int and index == position for position, index in enumerate(slots.values())),
+             "metadata caller needs distinct names and contiguous slots")
     if name == "Submit":
         begin, end, offset, ring_field = 18, 24, 11, "ring.Produced"
         inputs = {"requestId": 4, "op": 5, "length": 8, "stWriting": 15}
@@ -338,7 +341,8 @@ def _client_writes(fn: Row) -> list[str]:
     for stmt in body[begin:end]:
         call = stmt["expr"]
         if stmt["op"] == "val_assign":
-            _require(stmt["slot_kind"] == "int" and stmt["slot"] == slots[stmt["dst"]], "wrong transition slot")
+            _require(stmt["slot_kind"] == "int" and stmt["dst"] not in inputs
+                     and stmt["dst"] in slots and stmt["slot"] == slots[stmt["dst"]], "wrong transition slot")
             current, target, readers = static(call, "StepSlotTransition")
             instructions.extend([
                 f"(IRValAssign 20 {_expr(target, slots)})", f"(IRValAssign 21 {_expr(readers, slots)})",

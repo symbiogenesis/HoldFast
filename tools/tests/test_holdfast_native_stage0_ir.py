@@ -239,6 +239,21 @@ def _projected_slot_case() -> None:
     with raises(ValueError) as boundary:
         native_slot_replay.project(moved)
     ensure("wrong metadata commit boundary" in str(boundary.exception), "lost the Submit fragment boundary")
+    for alias in ("spill", "destination"):
+        changed_frame = copy.deepcopy(service)
+        frame, = [fn["frame"] for fn in changed_frame["functions"] if fn["name"] == "Submit"]
+        transition = frame["body"]["stmts"][22]
+        transition["slot"] = 11
+        if alias == "spill":
+            accepted, = [slot for slot in frame["spill_slots"] if slot["name"] == "stAccepted"]
+            accepted["slot"] = 11
+            expected = "contiguous slots"
+        else:
+            transition["dst"] = "metaOff"
+            expected = "wrong transition slot"
+        with raises(ValueError) as collision:
+            native_slot_replay.project(changed_frame)
+        ensure(expected in str(collision.exception), f"metadata offset collision: {collision.exception}")
     for control in ("wrong ReadU32 parameter modes", "unsupported u32 byte shift"):
         bad_word = copy.deepcopy(service)
         reader, = [fn for fn in bad_word["functions"] if fn["name"] == "ReadU32"]
