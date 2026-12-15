@@ -3515,6 +3515,19 @@ class MathParser {
     return params;
   }
 
+  parseGroupOrTuple(kind, site, parseItem) {
+    const first = parseItem();
+    if (this.match("symbol", ")")) return first;
+    this.expect("symbol", ",");
+    const items = [first, parseItem()];
+    while (!this.match("symbol", ")")) {
+      this.expect("symbol", ",");
+      if (this.match("symbol", ")")) break;
+      items.push(parseItem());
+    }
+    return { kind, items, site };
+  }
+
   parseType(depth = 0) {
     const site = this.current.site;
     if (this.genericProbeDepth && depth + this.genericProbeDepth > MAX_MATH_GENERIC_PROBE_DEPTH) {
@@ -3562,16 +3575,7 @@ class MathParser {
       return { kind: "fn_type", fnKind, params, result: { kind: "named_type", name: "Unit", args: [], site }, site };
     }
     if (this.match("symbol", "(")) {
-      if (this.match("symbol", ")")) {
-        return { kind: "named_type", name: "Unit", args: [], site };
-      }
-      const items = [this.parseType(depth + 1)];
-      while (this.match("symbol", ",")) {
-        if (this.current.text === ")") break;
-        items.push(this.parseType(depth + 1));
-      }
-      this.expect("symbol", ")");
-      return items.length === 1 ? items[0] : { kind: "tuple_type", items, site };
+      return this.parseGroupOrTuple("tuple_type", site, () => this.parseType(depth + 1));
     }
     const nameTok = this.expect("word", null, "type name");
     let name = nameTok.text;
@@ -3655,16 +3659,8 @@ class MathParser {
       return { kind: "bool_pat", value: tok.text === "true", site: tok.site };
     }
     if (this.match("symbol", "(")) {
-      const items = [];
-      if (!this.match("symbol", ")")) {
-        while (true) {
-          items.push(this.parsePattern());
-          if (this.match("symbol", ")")) break;
-          this.expect("symbol", ",");
-          if (this.match("symbol", ")")) break;
-        }
-      }
-      return { kind: "tuple_pat", items, site: tok.site };
+      if (this.match("symbol", ")")) return { kind: "unit_pat", site: tok.site };
+      return this.parseGroupOrTuple("tuple_pat", tok.site, () => this.parsePattern());
     }
     const nameTok = this.expect("word", null, "pattern");
     const isCtor = /^[A-Z]/.test(nameTok.text);
@@ -4123,12 +4119,9 @@ class MathParser {
     ) {
       const kw = this.advance();
       const savedIdx = this.index;
-      if (
-        kw.text === "let" &&
-        this.current.kind === "word" &&
-        /^[A-Z]/.test(this.current.text) &&
-        (this.peek().text === "(" || this.peek().text === "=")
-      ) {
+      const constructorPattern = this.current.kind === "word" && /^[A-Z]/.test(this.current.text) &&
+        (this.peek().text === "(" || this.peek().text === "=");
+      if (kw.text === "let" && (this.current.text === "(" || constructorPattern)) {
         const pattern = this.parsePattern();
         if (this.match("symbol", "=")) {
           const value = this.parseExpression();
@@ -4560,18 +4553,7 @@ class MathParser {
       if (this.match("symbol", ")")) {
         return { kind: "unit", site: tok.site };
       }
-      const first = this.parseExpression();
-      if (this.match("symbol", ",")) {
-        const items = [first];
-        while (this.current.text !== ")" && this.current.kind !== "eof") {
-          items.push(this.parseExpression());
-          if (!this.match("symbol", ",")) break;
-        }
-        this.expect("symbol", ")");
-        return { kind: "tuple", items, site: tok.site };
-      }
-      this.expect("symbol", ")");
-      return first;
+      return this.parseGroupOrTuple("tuple", tok.site, () => this.parseExpression());
     }
     if (tok.kind === "word") {
       this.advance();
@@ -5665,6 +5647,26 @@ class MathElaborator {
   }
 
   matchPattern(pattern, value) {
+    if (pattern.kind === "unit_pat") {
+      return { matched: value?.__kind === "unit", bindings: new Map() };
+    }
+    if (pattern.kind === "tuple_pat") {
+      if (value?.__kind !== "tuple" || value.items.length !== pattern.items.length) {
+        return { matched: false, bindings: new Map() };
+      }
+      const bindings = new Map();
+      for (const [i, item] of pattern.items.entries()) {
+        const sub = this.matchPattern(item, value.items[i]);
+        if (!sub.matched) return { matched: false, bindings: new Map() };
+        for (const [name, binding] of sub.bindings) {
+          if (bindings.has(name)) {
+            throw new HoldFastError("name", item.site.line, item.site.column, `duplicate pattern binding '${name}'`);
+          }
+          bindings.set(name, binding);
+        }
+      }
+      return { matched: true, bindings };
+    }
     if (pattern.kind === "wildcard") {
       return { matched: true, bindings: new Map() };
     }
@@ -6625,6 +6627,9 @@ class MathElaborator {
 
   sampleValueForType(typeNode, env) {
     if (!typeNode) return 0n;
+    if (typeNode.kind === "tuple_type") {
+      return { __kind: "tuple", items: typeNode.items.map((item) => this.sampleValueForType(item, env)) };
+    }
     if (typeNode.kind === "mode_type") {
       return this.sampleValueForType(typeNode.inner, env);
     }
@@ -6645,6 +6650,7 @@ class MathElaborator {
       };
     }
     if (typeNode.kind === "named_type") {
+      if (typeNode.name === "Unit") return { __kind: "unit" };
       if (typeNode.name === "Nat" || typeNode.name === "usize" || typeNode.name === "u32") return 0n;
       if (typeNode.name === "bool") return false;
       if (typeNode.name === "String") return "";

@@ -666,6 +666,40 @@ if (!read.ok || read.value !== "42") {
   throw new Error(`Dependent builtins failed in an ordinary function: ${JSON.stringify(read)}`);
 }
 const ordinarySource = "module Ordinary; public Nat Value() => 42;";
+const tupleSource = [
+  "module Tuples;",
+  "public (Nat, Unit, (Nat, Nat,),) Parts() => (10, (), (20, 12,),);",
+  "public (Nat) Sum((Nat, Unit, (Nat, Nat,),) parts) {",
+  "    let (x, (), rest,) = parts;",
+  "    return match (rest) { ((y, (z),)) => (x + y + z) };",
+  "}",
+].join("\n");
+for (const source of [tupleSource, tupleSource.replaceAll(",)", ")")]) {
+  const result = await mod.browserApi("/api/evaluate", { source, expression: "Sum(Parts())", valueType: "Nat" });
+  if (!result.ok || result.value !== "42") {
+    throw new Error(`Browser changed tuple arity or grouping: ${JSON.stringify(result)}`);
+  }
+}
+for (const declaration of [
+  "(Nat,) F() => 1;",
+  "() F() => ();",
+  "Nat F() => (1,);",
+  "Nat F() => match (1) { (x,) => x };",
+  "Nat F() { let (x,,) = 1; return x; }",
+  "(Nat, Nat,,) F() => (1, 2);",
+  "(Nat, Nat) F() => (1, 2,,);",
+]) {
+  const result = await mod.browserApi("/api/compile", { source: `module Tuples; public ${declaration}` });
+  if (result.ok || result.error?.kind !== "syntax") {
+    throw new Error(`Browser did not refuse malformed tuple ${declaration}: ${JSON.stringify(result)}`);
+  }
+}
+const duplicateTuple = await mod.browserApi("/api/compile", {
+  source: "module Tuples; public Nat F() { let (x, x,) = (1, 2,); return x; }",
+});
+if (duplicateTuple.ok || duplicateTuple.error?.kind !== "name") {
+  throw new Error(`Browser lost a duplicate tuple binding: ${JSON.stringify(duplicateTuple)}`);
+}
 const exactDecimal = "9007199254740993";
 for (const [prefix, digits] of [
   ["", exactDecimal],
