@@ -628,9 +628,9 @@ styles inside one language over a single minimal-CIC kernel: **Track A**
 provides imperative `requires`/`ensures`/`invariant`/`decreases` contracts,
 bounded-range quantifier lemmas, and refinement automation backed by saved
 kernel-checkable certificates (immune to solver-version rot), while
-**Track B** provides explicit `theorem`/`lemma`/`proof` blocks and `calc`
-chains for language meta-theory and hardware refinement without porting
-formalizations across tools.
+**Track B** provides explicit `theorem` and `lemma` declarations with
+`proof` blocks. A [`calc` block](../tooling/elaboration-prototype.md#calculational-proofs)
+requires evidence for every step and a checked proof that composes them.
 
 The [SMT trial's Farkas checker](../../tools/rocq/smt_reflect.v#check_farkas_cert_sound)
 combines the premises and the integer negation of the goal with nonnegative

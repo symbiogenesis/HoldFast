@@ -555,6 +555,7 @@ public record Buffer<ghost Nat capacity>
 | `assert exists (T x) => P(x) by witness(e);` | Check the witness type and prove `P(e)`. Supply several witnesses in order with `witness((a, b))`. | M |
 | `let (x, h) = evidence;` | In a proof of a proposition, [open existential evidence](surface-grammar.md#concise-syntax-refinements) as a local witness and a proof of its property. | M |
 | `assert P;`, `assert P by e;`, `assert P by (h1, h2, ...);`, `assert P by { ... }` | Intermediate fact, optionally justified by a lemma call, a multi-fact tuple of justifications, or a nested proof block | M |
+| `calc { a; == b by Lemma(); < c; }` | [Prove a relation between two endpoints](#calculational-proofs) by checking each step in order. | M |
 | `forall (T x) [when G] => P`, `exists (T x) [when G] => P` | The optional [quantifier guard](surface-grammar.md#quantifier-guards) selects the values for which the body is checked. Parenthesize a quantifier at the root of an ordinary contract clause. Theorem and lemma clauses accept it without parentheses. | M |
 | Named hole `?name` | Each occurrence reports its available expected type or proposition and local context. An open goal blocks the build. [Mathematical diagnostics](../tooling/elaboration-prototype.md#named-goals) | M |
 
@@ -573,18 +574,46 @@ Timeouts and unsupported formulas leave open goals.
 [Refinement rules](core-design.md#refinement-effects-and-staging) ·
 [Typed holes and invalidation](core-design.md#typed-holes-and-invalidation)
 
-**Parsed example** (a lemma with an explicit proof):
+### Calculational proofs
+
+`calc` is a proof statement. Use it inside a lemma or theorem proof, an
+inline `proof` block or a `by` block. Write the starting value once. Each
+step compares the previous value to the next one and can take the same
+justification as an assertion.
+
+**Parsed example** (an index bounded by the table's capacity)
 
 ```hf
 module Reference.Proofs;
 
-public lemma AddZero(Nat n)
-    ensures n + 0 == n
-    proof
+public lemma IndexBound(Nat index, Nat length, Nat capacity)
+    requires index < length
+    requires length <= capacity
+    ensures index < capacity
+proof
+{
+    calc
     {
-        assert n + 0 == n;
+        index;
+        < length;
+        <= capacity;
     }
+}
 ```
+
+The first step proves `index < length`. The second proves
+`length <= capacity`. Only the conclusion `index < capacity` enters
+the surrounding proof. The [slice example](../../examples/math-packages/slices/v1/Slices.hf)
+uses this pattern with an imported lemma. To test both bounds as a
+[Boolean expression](#expressions-and-operators), write `index < length <= capacity`.
+
+Equality steps use ordinary propositional equality at a common type.
+Order steps work on `Nat`, fixed-width integers and `char` (by Unicode
+scalar value). Keep one direction throughout, either `<` and `<=` or
+`>` and `>=`. Equality can appear anywhere. An all-equality calculation
+proves equality. Otherwise, the conclusion is strict if any step is strict.
+[Syntax](surface-grammar.md#assertions-and-calculations) ·
+[Checking each step](../tooling/elaboration-prototype.md#calculational-proofs)
 
 ## Errors and failure
 

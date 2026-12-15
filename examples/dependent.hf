@@ -97,11 +97,11 @@ public lemma Composed(Nat value)
     ensures value == value
     proof
     {
-        assert value == value by
+        calc
         {
-            let step = Identity(value);
-            assert value == step;
-            assert step == value;
+            value;
+            == Identity(value);
+            == value;
         }
     }
 
@@ -271,12 +271,13 @@ public theorem AddComm(Nat left, Nat right)
         {
             0 =>
                 assert 0 + right == right + 0 by AddZeroRight(right);
-            Succ(previous) =>
-                assert Succ(previous) + right == right + Succ(previous) by
-                {
-                    assert Succ(previous + right) == Succ(right + previous) by AddComm(previous, right);
-                    assert right + Succ(previous) == Succ(right + previous) by AddSuccRight(right, previous);
-                }
+            Succ(previous) => calc
+            {
+                Succ(previous) + right;
+                == Succ(previous + right);
+                == Succ(right + previous) by AddComm(previous, right);
+                == right + Succ(previous) by AddSuccRight(right, previous);
+            }
         }
     }
 
@@ -384,10 +385,11 @@ public lemma TransitiveChainCheck(Nat a, Nat b, Nat c)
     ensures a == c
     proof
     {
-        assert a == c by
+        calc
         {
-            assert a == b;
-            assert b == c;
+            a;
+            == b;
+            == c;
         }
     }
 

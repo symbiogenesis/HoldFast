@@ -21,6 +21,9 @@ require a complete supported syntax tree.
   literals where the [checked context](../language/first-release.md#contextual-inference)
   uniquely determines their type. Keep explicit widths where they resolve
   ambiguity or communicate a chosen representation.
+- In a [calculation](../language/surface-grammar.md#assertions-and-calculations),
+  put the starting operand and each step on separate lines. Indent them
+  equally and put a space after each leading comparison operator.
 - Use PascalCase for public functions, constants and user-defined types and
   camelCase for parameters and locals. Naming is a suppressible lint. Formatters
   preserve all names, including primitive, lifetime, grade and foreign names.

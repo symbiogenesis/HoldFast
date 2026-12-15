@@ -15,14 +15,13 @@ proof
     match (n)
     {
         0 => assert 2 * SumTo(0) == 0;
-        Succ(k) => {
-            assert 2 * SumTo(k) == k * (k + 1) by Triangle(k);
-            assert 2 * SumTo(Succ(k)) == Succ(k) * (Succ(k) + 1) by {
-                assert 2 * SumTo(Succ(k)) == 2 * (SumTo(k) + Succ(k));
-                assert 2 * (SumTo(k) + Succ(k)) == 2 * SumTo(k) + 2 * Succ(k);
-                assert 2 * SumTo(k) + 2 * Succ(k) == k * (k + 1) + 2 * Succ(k);
-                assert k * (k + 1) + 2 * Succ(k) == Succ(k) * (Succ(k) + 1);
-            }
+        Succ(k) => calc
+        {
+            2 * SumTo(Succ(k));
+            == 2 * (SumTo(k) + Succ(k));
+            == 2 * SumTo(k) + 2 * Succ(k);
+            == k * (k + 1) + 2 * Succ(k) by Triangle(k);
+            == Succ(k) * (Succ(k) + 1);
         }
     }
 }
@@ -46,14 +45,14 @@ proof
             assert k + right == right + k;
             assert SumTo(k + right) == SumTo(right + k);
             assert SumTo(Succ(k)) == SumTo(k) + Succ(k);
-            assert SumTo(Succ(k) + right) == SumTo(Succ(k)) + SumTo(right) + Succ(k) * right by {
-                assert SumTo(Succ(k) + right) == SumTo(k + right) + Succ(k + right);
-                assert SumTo(k + right) + Succ(k + right) == SumTo(right + k) + Succ(k + right);
-                assert SumTo(right + k) + Succ(k + right) == SumTo(right) + SumTo(k) + right * k + Succ(k + right);
-                assert SumTo(right) + SumTo(k) + right * k + Succ(k + right) ==
-                    (SumTo(k) + Succ(k)) + SumTo(right) + Succ(k) * right;
-                assert (SumTo(k) + Succ(k)) + SumTo(right) + Succ(k) * right ==
-                    SumTo(Succ(k)) + SumTo(right) + Succ(k) * right;
+            calc
+            {
+                SumTo(Succ(k) + right);
+                == SumTo(k + right) + Succ(k + right);
+                == SumTo(right + k) + Succ(k + right);
+                == SumTo(right) + SumTo(k) + right * k + Succ(k + right);
+                == (SumTo(k) + Succ(k)) + SumTo(right) + Succ(k) * right;
+                == SumTo(Succ(k)) + SumTo(right) + Succ(k) * right;
             }
         }
     }
