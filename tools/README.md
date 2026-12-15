@@ -131,6 +131,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-packet-clight RECEIPT --ccomp FILE` | guest | Check the [typed packet operands, sums, guards and checksum read offset](#packet-clight-additions) using the contained compiler's Clight semantics |
 | `python tools/run.py holdfast-parser check-packet-representation RECEIPT --ccomp FILE` | guest | Check the [internal Clight expressions and packet memory proofs](#packet-clight-representation) against the same compiler-backed packet receipt |
 | `python tools/run.py holdfast-parser check-packet-read RECEIPT --ccomp FILE` | guest | Replay the [checksum call and byte return](#packet-clight-call) in Clight under explicit external operation laws |
+| `python tools/run.py holdfast-parser check-packet-caller RECEIPT --ccomp FILE` | guest | Replay both paths of the [checksum payload test](#packet-clight-caller) and the selected read through the byte cast |
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
 | `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
 | `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena and model-check the device-grant lifecycle. [Driver and target qualification](../PLAN.md#q25bs) |
@@ -687,6 +688,47 @@ establishes an execution under this premise. It stops before the caller's
 next move. The installed caller still owes the memory mapping, descriptor,
 symbol resolution, 64-bit target and argument values.
 
+### Packet Clight caller
+
+Use the same pinned compiler and receipt or portable packet bundle as the
+[call replay](#packet-clight-call). Keep the earlier reports for FreeHold's
+existing readers. This command produces a separate `holdfast-packet-clight-caller`
+report with the extended observer and two additional proof units.
+
+```sh
+python3 tools/run.py holdfast-parser check-packet-caller \
+    /path/to/holdfast-first-slice/qualification.json \
+    --ccomp /path/to/qualified/compiler/ccomp > /path/to/evidence/packet-caller.json
+```
+
+The [observer](toolchain/PacketCaller.ml) records the checksum declarations,
+the payload test and the six statements through the byte cast. The
+[caller check](toolchain/packet_clight_caller.py) matches the declarations
+to the printed function and the Q39 manifest. It requires unique definitions
+of both functions and a caller with no local variables. The reader and
+caller observations come from the same rebuild.
+
+| Report field | What the proof checks |
+| --- | --- |
+| [`linkage`](toolchain/PacketClightLink.v) | The last definition of symbol 50 resolves to the reader and no local shadows it. All six stores to a fresh 40-byte descriptor can succeed. Successful stores in a separate block establish the field values and preserve the arena bytes and permissions. |
+| [`caller.operations`](toolchain/packet_clight_binding.py#observed_operations) | The seven reader operations and four caller moves match the proof's dispatch table. Every modeled operation takes and returns values of its declared types. The I32 move at the return site accepts only an unsigned byte. |
+| [`caller`](toolchain/PacketClightCaller.v#checksum_caller) | After the eight-byte clear, an index below the payload length leads to the three argument moves, the call, the result move and the byte cast into temporary 80. Otherwise the branch skips the read and preserves all temporaries. Both executions preserve memory and have an empty trace. |
+
+The replay rejects storing the length as the cursor or passing the payload
+length in place of the loop index. The observed statement and operation
+equalities have no assumptions. The execution uses the same seven external
+assumptions and fifteen recursive context assumptions as the call replay.
+The proof checks how Q39 dispatches the eleven tokens to its abstract
+`external_functions_sem`. Their silent execution with the specified effects
+remains a premise.
+
+The proof checks function entry separately. At the payload test it assumes
+the original pointers, a counter below four and the correct comparison
+operands. It also requires successful framing and length checks, initialized
+spans, complete packet bytes and successful descriptor stores. It stops
+before the XOR. The [deployed claims](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+require evidence about the actual caller, machine and installed executable.
+
 ### Copy-service trial replay
 
 Run `python tools/run.py holdfast-parser qualify-copy-service` to check the
@@ -740,7 +782,8 @@ Positional `bindings` record the integer slot of a successful unsigned
 unsupported payloads and nonliteral constants fail export.
 
 `check-native-ir` retains the reviewed schema 1 reports and abstract
-evaluator proof. Schema 2 requires a matching consumer. The
+evaluator proof. FreeHold's [schema 2 replay](../docs/assurance/completion-log.md#q25dd-define-and-admit-the-native-compiler-interpretations)
+interprets both clients against retained observations. The
 [client controls](tests/test_holdfast_native_stage0_ir.py) check both
 exports, the six slot transitions and the conversion branches.
 The [native compiler contract](../docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)
