@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Bind the [strict fold](../../docs/extensions/graded-foundation.md#dependent-data-and-elimination)
-to its checked source, counted reads and erased core result.
+to its checked source, counted reads, erased core and represented loops.
 """
 
 import re
 from pathlib import Path
 
-from toolchain import elaborate, parser, rocq_cache
+from toolchain import elaborate, elaborate_types, parser, rocq_cache, solver_ledger, sync_lowering
 from toolchain.hashing import sha256_bytes
 
 SUPPORT = (
@@ -16,6 +16,30 @@ SUPPORT = (
 )
 FIXTURE = Path("tools/tests/fixtures/graded-fold-source.hf")
 THEOREMS = ("source_value", "exact_reads", "bounded_reads", "observed_demand", "represented_value")
+BYTE_FIXTURE = Path("tools/tests/fixtures/graded-fold-byte.hf")
+BYTE_THEOREMS = ("instrumentation_preserves_value", "projected_result", "exact_result", "represented_demand")
+
+# The closed form avoids replaying the loop under test. At depth eight
+# the product vanishes modulo 256. The bias keeps subtraction nonnegative.
+_DRIVER = """\
+int main(void) {
+    unsigned int depth, seed;
+    for (depth = 0; depth < 256; ++depth) {
+        unsigned int power = depth < 8 ? (1U << depth) : 0U;
+        for (seed = 0; seed < 256; ++seed) {
+            struct holdfast_Observation observed;
+            unsigned char expected = (unsigned char)((2U * seed + 1U) * power + 512U - seed - depth - 1U);
+            MeasureFold(&observed, (unsigned char)depth, (unsigned char)seed);
+            if (observed.Value != expected) return 1;
+            if (FoldByte((unsigned char)depth, (unsigned char)seed) != expected) return 2;
+            if (observed.Seeds != depth + 1U) return 3;
+            if (observed.Previous != depth) return 4;
+            if (observed.Accumulators != 2U * depth) return 5;
+        }
+    }
+    return 0;
+}
+"""
 
 
 def _index(expr: object, names: dict[str, int]) -> str:
@@ -76,7 +100,9 @@ def _project(decl: object) -> tuple[str, str]:
     return _index(base, {seed: 4}), _index(body, {seed: 4, pred: 1, acc: 2})
 
 
-def qualify(root: Path, compiled: parser.Build, source: bytes, *, replay: bool = True) -> dict[str, object]:
+def qualify(
+    root: Path, compiled: parser.Build, source: bytes, *, replay: bool = True, ccomp_path: Path | None = None,
+) -> dict[str, object]:
     parsed = parser.parse_source(compiled, source, surface=True)
     checked = elaborate.elaborate(source, parsed)
     folds = []
@@ -100,6 +126,7 @@ Import ListNotations HoldFast_{checked.module} GradedPure GradedDomains GradedCb
 Module {module}.
 Definition base := {base}.
 Definition step := {step}.
+Definition authored := {emitted}.
 
 Theorem source_value : forall depth seed, {emitted} depth seed =
   fst (evaluate_fold trial_binders (fun _ => seed) base step depth).
@@ -146,13 +173,27 @@ Proof.
 Qed.
 End {module}.
 """.encode()
+    runtime = (root / BYTE_FIXTURE).read_bytes()
+    byte_parsed = parser.parse_source(compiled, runtime, surface=True)
+    byte_checked = elaborate.elaborate(runtime, byte_parsed)
+    words = ("Require Import ByteEmission.\nImport HoldFast_GradedFoldByte.\n"
+             + elaborate_types._EXTENT_PRELUDE + elaborate_types._WORD_REPLAY_PRELUDE)
+    proof = Path(__file__).with_name("GradedFoldByte.v").read_bytes()
+    for unit in (checked.gallina, byte_checked.gallina, words, proof.decode()):
+        solver_ledger.check_kernel_profile(unit)
+        if solver_ledger.ledger(unit):
+            raise ValueError("strict fold qualification requires axiom-free units")
     if replay:
         rocq_cache.verify_gallina_units(
             [*((f"{n}.v", (root / "tools" / "rocq" / f"{n}.v").read_bytes()) for n in SUPPORT),
-             ("FoldEmission.v", checked.gallina.encode()), (f"{module}.v", binding)],
-            audit_imports=(module,), theorem_refs=[f"{module}.{t}" for t in THEOREMS],
+             ("FoldEmission.v", checked.gallina.encode()), (f"{module}.v", binding),
+             ("ByteEmission.v", byte_checked.gallina.encode()), ("ByteWords.v", words.encode()),
+             ("ByteBinding.v", proof)],
+            audit_imports=(module, "ByteBinding"),
+            theorem_refs=[*(f"{module}.{t}" for t in THEOREMS), *(f"GradedFoldByte.{t}" for t in BYTE_THEOREMS)],
             module_name=module,
         )
+    lowered = sync_lowering.lower_module(runtime, byte_parsed, checked=byte_checked)
     return {
         "declaration": "ReuseAccumulator",
         "source_sha256": checked.source_sha256,
@@ -161,4 +202,15 @@ End {module}.
         "step": step,
         "theorems": list(THEOREMS),
         "rocq_verified": replay,
+        "byte_loop": {
+            "theorems": list(BYTE_THEOREMS),
+            "proof_sha256": sha256_bytes(proof),
+            "word_laws_sha256": sha256_bytes(words.encode()),
+            "driver_sha256": sha256_bytes(_DRIVER.encode()),
+            "cases": 256 * 256,
+            "execution": sync_lowering.verify_lowered_c(
+                lowered, _DRIVER, ccomp_path=ccomp_path, ccomp_driver_c=_DRIVER,
+            ),
+            "receipt": lowered.receipt,
+        },
     }

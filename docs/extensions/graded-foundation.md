@@ -299,6 +299,21 @@ the base and once per step.
 [Core evaluator agreement](../../tools/rocq/graded_core_cbv_fold.v) ·
 [Authored fold replay](../../tools/tests/test_holdfast_graded_fold_source.py)
 
+The [byte implementation](../../tools/tests/fixtures/graded-fold-byte.hf)
+uses a forward loop. One version counts each operand read in a separate
+16-bit counter for its binder. The other carries only the accumulator.
+For any byte depth and seed, [Rocq](../../tools/toolchain/GradedFoldByte.v)
+checks both elaborated loops against the structural fold. The counters
+equal the occurrences in its read trace without wrapping. Both loops return
+the natural result modulo 256, so they return it exactly when it fits.
+
+Run `holdfast-parser check-graded-erasure` to check the proof and all 65,536
+input pairs in [lowered C](../../tools/toolchain/graded_fold_source.py) at
+`-O0` and `-O2`. The independent oracle uses the closed form
+`(2 * seed + 1) * 2^depth - seed - depth - 1` reduced to a byte. These counts
+describe source operands. Optimized instruction counts and machine costs
+require the [target interpretation](#proof-and-qualification-obligations).
+
 ## Resource and computation interface
 
 ```text

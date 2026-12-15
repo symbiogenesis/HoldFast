@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+module GradedFoldByte;
+
+public record Observation(byte Value, u16 Seeds, u16 Previous, u16 Accumulators);
+
+private byte ReadOperand(ref u16 count, byte value)
+{
+    count = count.WrappingAdd(1u16);
+    return value;
+}
+
+public Observation MeasureFold(byte depth, byte seed)
+{
+    var u16 seeds = 0u16;
+    var u16 predecessors = 0u16;
+    var u16 accumulators = 0u16;
+    var byte acc = ReadOperand(ref seeds, seed);
+    foreach (let previous in 0u8..depth)
+    {
+        let first = ReadOperand(ref accumulators, acc);
+        let second = ReadOperand(ref accumulators, acc);
+        let captured = ReadOperand(ref seeds, seed);
+        let index = ReadOperand(ref predecessors, previous);
+        acc = first.WrappingAdd(second).WrappingAdd(captured.WrappingAdd(index));
+    }
+    return Observation(acc, seeds, predecessors, accumulators);
+}
+
+public byte FoldByte(byte depth, byte seed)
+{
+    var byte acc = seed;
+    foreach (let previous in 0u8..depth)
+    {
+        acc = acc.WrappingAdd(acc).WrappingAdd(seed.WrappingAdd(previous));
+    }
+    return acc;
+}

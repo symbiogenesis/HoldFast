@@ -3,10 +3,11 @@
 
 import hashlib
 import re
+from typing import cast
 
-from tests.harness import TOOLS, Case, ensure
+from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_graded import _elaborate_command
-from toolchain import graded_fold_source, parser, rocq_cache
+from toolchain import graded_fold_source, parser, rocq_cache, sync_lowering
 
 
 def _fold_source() -> None:
@@ -84,6 +85,17 @@ def _strict_fold() -> None:
     with parser.cached_build(root) as compiled:
         report = graded_fold_source.qualify(root, compiled, source)
         ensure(report["rocq_verified"] is True, "source and erased fold replay")
+        loop = cast("dict[str, object]", report["byte_loop"])
+        ensure(loop["theorems"] == [
+            "instrumentation_preserves_value", "projected_result", "exact_result", "represented_demand",
+        ], "missing represented fold obligation")
+        receipt = cast("dict[str, object]", loop["receipt"])
+        expected = hashlib.sha256((root / graded_fold_source.BYTE_FIXTURE).read_bytes()).hexdigest()
+        ensure(receipt["source_sha256"] == expected, "represented fold lowered from different bytes")
+        execution = cast("dict[str, object]", loop["execution"])
+        opts = cast("dict[str, dict[str, object]]", execution["optimizations"])
+        ensure(loop["cases"] == 65536 and opts["-O0"]["returncode"] == opts["-O2"]["returncode"] == 0,
+               "incomplete byte fold execution")
         duplicate = source.replace(
             b"(accumulator + accumulator)", b"(ReuseAccumulator(previous, seed) + accumulator)"
         )
@@ -102,8 +114,27 @@ def _strict_fold() -> None:
             raise AssertionError("a changed capture and predecessor row passed the original demand check")
 
 
+def _represented_controls() -> None:
+    root = TOOLS.parent
+    source = (root / graded_fold_source.BYTE_FIXTURE).read_bytes()
+    with parser.cached_build(root) as compiled:
+        for site, changed, code in (
+            (b"let second = ReadOperand(ref accumulators, acc);", b"let second = first;", 5),
+            (b"ReadOperand(ref predecessors, previous)", b"ReadOperand(ref seeds, previous)", 3),
+            (b"seed.WrappingAdd(previous)", b"seed.WrappingAdd(seed)", 2),
+        ):
+            mutant = source.replace(site, changed)
+            parsed = parser.parse_source(compiled, mutant, surface=True)
+            lowered = sync_lowering.lower_module(mutant, parsed)
+            with raises(RuntimeError) as refused:
+                sync_lowering.verify_lowered_c(lowered, graded_fold_source._DRIVER)
+            ensure(f"C11 execution exited {code} at -O0:" in str(refused.exception),
+                   f"fold control failed at the wrong observation: {refused.exception}")
+
+
 def cases() -> list[Case]:
     return [
         Case("authored structural folds agree with the counted model", _fold_source, lane="toolchain"),
         Case("strict fold source binds checked demand and erased evaluation", _strict_fold, lane="toolchain"),
+        Case("byte fold refuses missing or displaced reads and changed values", _represented_controls, lane="toolchain"),
     ]
