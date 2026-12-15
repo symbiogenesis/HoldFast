@@ -11,8 +11,12 @@ public theorem SliceIndex(Nat size, Nat start, Nat limit, Nat offset)
     ensures start + offset < size
 proof
 {
-    assert start + offset < limit by Common.OffsetBound(start, limit, offset);
-    assert start + offset < size;
+    calc
+    {
+        start + offset;
+        < limit by Common.OffsetBound(start, limit, offset);
+        <= size;
+    }
 }
 
 /// A sorted prefix below the pivot stays below the query.

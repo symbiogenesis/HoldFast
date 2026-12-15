@@ -12,10 +12,11 @@ public theorem OtherShiftsUnchanged(Maps.Map<Nat> roster, Nat start, Nat morning
 proof
 {
     let early = Maps.Fill(roster, start, start + 4, morning);
-    assert Maps.Read(AssignDay(roster, start, morning, afternoon), hour) == Maps.Read(roster, hour) by
+    calc
     {
-        assert Maps.Read(AssignDay(roster, start, morning, afternoon), hour) == Maps.Read(early, hour) by Maps.ReadOutside(early, start + 5, start + 9, afternoon, hour);
-        assert Maps.Read(early, hour) == Maps.Read(roster, hour) by Maps.ReadOutside(roster, start, start + 4, morning, hour);
+        Maps.Read(AssignDay(roster, start, morning, afternoon), hour);
+        == Maps.Read(early, hour) by Maps.ReadOutside(early, start + 5, start + 9, afternoon, hour);
+        == Maps.Read(roster, hour) by Maps.ReadOutside(roster, start, start + 4, morning, hour);
     }
 }
 
