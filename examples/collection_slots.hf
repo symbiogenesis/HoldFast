@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: Apache-2.0
+module CollectionSlots;
+
+/// Move the entire initialized backing, including inactive bytes and any wrapped tail.
+public bool MoveBacking(ref Slots<byte, 256> src, ref Slots<byte, 256> dst, usize extent)
+    requires Slots.Disjoint(src, dst)
+    requires extent <= 256usize
+    requires src.CanWrite && dst.CanRead
+    requires LivePrefix(src, extent)
+    requires VacantSuffix(src, extent)
+    requires VacantRange(dst, 0usize, 256usize)
+    ensures result
+    ensures LivePrefix(dst, extent)
+    ensures VacantSuffix(dst, extent)
+    ensures VacantRange(src, 0usize, 256usize)
+    ensures PrefixModel(dst, extent) == old(PrefixModel(src, extent))
+{
+    CopyRepresentation(src, ref dst, extent);
+    TransferType<byte>(ref src, ref dst, extent);
+    return true;
+}
+
+private byte Observe(in byte saved, bool moved)
+    ensures moved ==> result == saved
+{
+    return if (moved) saved else 0u8;
+}
+
+/// End the element loan before transferring the backing store.
+public byte SaveAndMove(ref Slots<byte, 256> src, ref Slots<byte, 256> dst, usize extent)
+    requires Slots.Disjoint(src, dst)
+    requires 0usize < extent && extent <= 256usize
+    requires src.CanRead && src.CanWrite && dst.CanRead
+    requires 0usize < src.LiveCount
+    requires LivePrefix(src, extent)
+    requires VacantSuffix(src, extent)
+    requires VacantRange(dst, 0usize, 256usize)
+    ensures result == old(src[0usize])
+{
+    let saved = src[0usize];
+    return Observe(in saved,
+        MoveBacking(ref src, ref dst, extent));
+}

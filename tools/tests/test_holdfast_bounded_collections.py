@@ -26,6 +26,7 @@ _ROOT = TOOLS.parent
 _PACKAGES = _ROOT / "examples/math-packages"
 _PROVIDER = Path("collections/v1/Bytes.hf")
 _CLIENT = Path("containers/v1/Client.hf")
+_SLOTS = _ROOT / "examples/collection_slots.hf"
 _OPERATIONS = {"VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "Position",
                "Lookup", "Put", "Remove", "Contains", "Insert", "Erase"}
 
@@ -113,12 +114,16 @@ def _model() -> None:
     solver_ledger.check_kernel_profile(laws)
     fifo = (rocq / "bounded_fifo.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(fifo)
+    slots = (rocq / "bounded_collection_slots.v").read_text(encoding="utf-8")
+    solver_ledger.check_kernel_profile(slots)
     audit = ("append_frame", "enqueue_transfer", "dequeue_transfer", "enqueue_order", "dequeue_order",
              "position_first", "map_replace", "set_reinsert", "insert_binding", "remove_pair",
              "map_set_membership", "full_refusal")
     snapshot, = [name for name in solver_ledger.math_exports(generated) if name.endswith("_Snapshot_ensures_0")]
     fifo_laws = ("contents_length", "contents_index", "slot_position", "live_slot_location", "enqueue_fifo",
                  "dequeue_fifo", "enqueue_slot", "dequeue_slot", "drain_fifo", "enqueue_drain")
+    slot_laws = ("physical_byte", "iteration_step", "walk_prefix", "relocate_backing",
+                 "generated_transfer", "prefix_byte", "paired_walk")
     axioms, _, _ = rocq_cache.verify_gallina_units(
         [
             ("quotient_transfer.v", (rocq / "quotient_transfer.v").read_bytes()),
@@ -127,10 +132,13 @@ def _model() -> None:
             ("bounded_collections.v", laws.encode()),
             ("bounded_words.v", graded_core_closure.bounded_words_gallina()),
             ("bounded_fifo.v", fifo.encode()),
+            ("runtime_ownership.v", (rocq / "runtime_ownership.v").read_bytes()),
+            ("bounded_collection_slots.v", slots.encode()),
         ],
-        audit_imports=("bounded_bytes", "bounded_collections", "bounded_fifo"),
+        audit_imports=("bounded_bytes", "bounded_collections", "bounded_fifo", "bounded_collection_slots"),
         theorem_refs=([f"BoundedCollections.{name}" for name in audit]
                       + [f"BoundedFifo.{name}" for name in fifo_laws]
+                      + [f"CollectionSlots.{name}" for name in slot_laws]
                       + [f"HoldFast_Collections_Bytes.{snapshot}"]),
         module_name="BoundedCollections",
     )
@@ -155,6 +163,21 @@ def _bounds(unit: sync_lowering.LoweredModule) -> None:
 
     operations = cast("list[dict[str, object]]", unit.receipt["operation_receipts"])
     lines = source.splitlines()
+    loop, = [row for row in operations if row["holdfast_op"] == "IBoundedIterable.Step"]
+    start, end = cast("int", loop["c_start_line"]), cast("int", loop["c_end_line"])
+    ensure(loop["declaration"] == "Position" and loop["c_symbol"] == "for"
+           and loop["rocq_theorem"] == "RuntimeOwnership.bounded_iter_step_laws"
+           and any("for (i =" in line for line in lines[start - 1:end]), f"wrong scan receipt: {loop}")
+    provider = (_PACKAGES / _PROVIDER).read_bytes()
+    for site in unit.source_map:
+        left, right = cast("list[int]", site["source_span"])
+        if provider[left:right].strip() == b"return i;":
+            ensure(site["c_start_line"] == site["c_end_line"]
+                   and lines[cast("int", site["c_start_line"]) - 1].strip() == "return i;",
+                   f"range or branch evaluation shifted the nested return: {site}")
+            break
+    else:
+        raise AssertionError("missing successful key lookup")
     first = len(lines) - len(runtime.splitlines()) + 1
     for symbol in ("holdfast_span_read", "holdfast_span_write"):
         entries = [entry for entry in operations if entry["c_symbol"] == symbol]
@@ -182,15 +205,76 @@ def _instrumented(unit: sync_lowering.LoweredModule) -> sync_lowering.LoweredMod
     return replace(unit, c_source=code)
 
 
+def _backing() -> None:
+    source = _SLOTS.read_bytes()
+    conflict = source.replace(b"    let saved = src[0usize];\n", b"").replace(b"in saved,", b"in src[0usize],")
+    with parser.cached_build(_ROOT) as compiled:
+        checked = elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
+        with raises(HoldFastError) as failed:
+            elaborate.elaborate(conflict, parser.parse_source(compiled, conflict, surface=True))
+    lines = conflict.splitlines()
+    error = failed.exception
+    ensure(error.line == len(lines) - 1 and error.column == lines[-2].index(b"ref src") + 1
+           and "competing-loans" in error.message and "live shared loan" in error.message,
+           f"wrong backing conflict {error.line}:{error.column} {error.message}")
+    refs = [name for name in solver_ledger.math_exports(checked.gallina) if "_ensures_" in name]
+    ensure(len(refs) == 7 and not solver_ledger.ledger(checked.gallina), f"incomplete relocation proof: {refs}")
+    axioms, _, _ = rocq_cache.verify_gallina_units(
+        [("collection_slots.v", checked.gallina.encode())],
+        audit_imports=("collection_slots",),
+        theorem_refs=[f"HoldFast_CollectionSlots.{name}" for name in refs],
+        module_name="CollectionSlots",
+    )
+    ensure(not axioms, f"assumptions in byte relocation proof: {axioms}")
+
+
+def _backing_receipts(unit: sync_lowering.LoweredModule) -> None:
+    expected = (
+        ("MoveBacking", b"CopyRepresentation(", "Slots.CopyRepresentation",
+         "copy_representation", "copy_representation_preserves_vacant_and_establishes_rep_eq"),
+        ("MoveBacking", b"TransferType<byte>(", "Slots.TransferType",
+         "transfer_type", "transfer_type_moves_ownership_and_vacates_source"),
+        ("SaveAndMove", b"src[0usize]", "Slots.Read", "read", "slots_read_live_prefix"),
+    )
+    rows = cast("list[dict[str, object]]", unit.receipt["operation_receipts"])
+    lines = unit.c_source.splitlines()
+    source = _SLOTS.read_bytes()
+    for (owner, authored, op, helper, law), row in zip(expected, rows, strict=True):
+        start, end = cast("list[int]", row["span"])
+        first, last = cast("int", row["c_start_line"]), cast("int", row["c_end_line"])
+        symbol = f"holdfast_slots_u8_{helper}"
+        ensure(row["declaration"] == owner and source[start:end].startswith(authored) and row["holdfast_op"] == op
+               and row["c_symbol"] == symbol and symbol + "(" in "\n".join(lines[first - 1:last])
+               and row["rocq_theorem"] == f"RuntimeOwnership.{law}", f"wrong byte backing receipt: {row}")
+
+
 def _native() -> None:
     source = (_PACKAGES / _PROVIDER).read_bytes()
     lowered = _lower(source)
     _bounds(lowered)
     unit = _instrumented(lowered)
     code = unit.c_source
-    driver = (TOOLS / "tests/fixtures/bounded_collections.c").read_text(encoding="utf-8")
+    slots = _lower(_SLOTS.read_bytes())
+    _backing_receipts(slots)
+    rows = cast("list[dict[str, object]]", slots.receipt["operation_receipts"])
+    for field in ("holdfast_op", "c_symbol", "rocq_theorem", "span"):
+        changed = [{**rows[0], field: rows[1][field]}, *rows[1:]]
+        with raises(AssertionError, msg=f"mismatched {field} accepted"):
+            _backing_receipts(replace(slots, receipt={**slots.receipt, "operation_receipts": changed}))
+    driver = slots.c_source + "\n" + (TOOLS / "tests/fixtures/bounded_collections.c").read_text(encoding="utf-8")
     result = sync_lowering.verify_lowered_c(unit, driver)
     ensure(result["stdout"] == "257 capacities, every ring head and every byte key\n", str(result["stdout"]))
+    for site, wrong, symptom in (
+        ("holdfast_slots_u8_transfer_type(src, dst, extent);",
+         "holdfast_slots_u8_transfer_type(src, dst, extent + !!extent);", "src.live_count == 0"),
+        ("dst->rep_staging[i] = src->data[i];", "dst->rep_staging[i] = src->data[0];", "memcmp(saved, to, cap)"),
+    ):
+        prefix, separator, suffix = driver.rpartition(site)
+        ensure(bool(separator), f"missing relocation mutation: {site}")
+        with raises(RuntimeError) as fault:
+            sync_lowering.verify_lowered_c(unit, prefix + wrong + suffix)
+        ensure("C11 execution exited 1 at -O0" in str(fault.exception) and symptom in str(fault.exception),
+               str(fault.exception))
     for site, wrong in (
         ("holdfast_span_write(backing, items, start, value);", "holdfast_span_write(backing, items, head, value);"),
         ("holdfast_span_write(backing, values, pos, lastValue);", "holdfast_span_write(backing, values, pos, lastKey); (void)lastValue;"),
@@ -218,5 +302,6 @@ def cases() -> list[Case]:
         Case("bounded byte collections through a locked importing client", _client, lane="toolchain"),
         Case("stale provider and lost capacity or separation facts", _refusals, lane="toolchain"),
         Case("post-state models, ring transfer and live element conflict", _model, lane="toolchain"),
-        Case("all byte keys, all ring heads, exact access counts and four mutants", _native, lane="toolchain"),
+        Case("byte backing transfer, copied element and live loan refusal", _backing, lane="toolchain"),
+        Case("all byte keys and ring heads, relocation, exact access counts and six mutants", _native, lane="toolchain"),
     ]

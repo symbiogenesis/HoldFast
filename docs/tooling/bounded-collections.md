@@ -37,6 +37,33 @@ afterward. A shared element loan still in use blocks that update.
 [Public library contract](../language/first-release.md#public-standard-library) ·
 [Relocation rules](../language/first-release.md#relocation-and-storage-reuse)
 
+## Moving the backing store
+
+The [slot client](../../examples/collection_slots.hf) uses two disjoint
+`Slots<byte, 256>` buffers. If the span has capacity `c`, initialize the
+first `c` source slots and leave the destination vacant. Move all `c`
+bytes, including inactive entries. Moving just the live count could lose
+the tail of a wrapped FIFO. Keep the head and count unchanged and use the
+new storage for subsequent operations. Move the map's key and value
+buffers separately before using the map again.
+
+`SaveAndMove` copies the first physical byte into a local before calling
+`MoveBacking`. Passing that element by shared loan across the move is a
+source error. At capacity zero, call `MoveBacking` directly. The C11
+implementation stages `c` bytes and copies them to the vacant destination
+before clearing the source live count. Each move needs two passes and
+room for `c` staged bytes. Ordinary collection operations have no staging
+cost.
+
+The [slot proofs](../../tools/rocq/bounded_collection_slots.v) relate each
+represented read to the generated span model and prove the processed
+prefix and remaining suffix at each logical step. A zero head visits the
+vector and set in index order. The map pairs matching indices. The same
+step follows the FIFO across wraparound. The proofs cover any fitting
+capacity. They show that no element of the destination is readable
+between copy and transfer, and no element of the source is readable
+afterward. Reusing the vacated storage requires fresh initialization.
+
 ## Cost and replay
 
 At capacity `c`, the caller supplies `c` bytes for the vector, ring or set,
@@ -72,7 +99,10 @@ reinsertion, exhaustion, removal and agreement between the map and set.
 The [C11 checks](../../tools/tests/fixtures/bounded_collections.c)
 run instrumented operations at capacities zero through 256. They cover
 every starting head and every byte key, including full replacement and
-wraparound. A fault that changes the wrapped byte when four entries are
+wraparound. They move each collection and reuse its old storage before
+reading the new one. The FIFO also moves back after its first removal
+without replacement. The driver detects a stale transfer count and
+repeated copies of the first byte. A fault that changes the wrapped byte when four entries are
 live first fails at capacity five. The source proofs and C checks concern
 initialized byte spans.
 The [executable assurance rules](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
