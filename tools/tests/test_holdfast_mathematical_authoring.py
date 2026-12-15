@@ -149,6 +149,47 @@ def _native() -> None:
                "guarded quantifier formatting changed the contract, bounds or body")
 
 
+def _tuple_pattern_layout() -> None:
+    prefix = b"module Layout; Unit F() { "
+    with parser.cached_build(ROOT) as compiled:
+        source = prefix + b"var(\n(x,y),// pair\n(\nz,w,\n),\n)=values; }"
+        expected = (b"module Layout;\n\nUnit F()\n{\n    var (\n        (x, y), // pair\n"
+                    b"        (\n            z, w,\n        ),\n    ) = values;\n}\n")
+        formatted = mathematical_authoring.format_syntax(compiled, source)
+        ensure(formatted == expected and mathematical_authoring.format_syntax(compiled, formatted) == expected,
+               f"formatting lost the nested tuple layouts: {formatted!r}")
+        for statement in (
+            b"let (x, y) =\n(1, 2,);",
+            b"let Some((x, y),) = value;",
+            b"let (x, y, /* split\r\n */) = value;",
+            b"let (x, /*\r*/ y,) = value;",
+            b"let (x, y,\n) = value;",
+            b'let ("""\ntext\n""", y,) = value;',
+            b"match (pair) { (x,\n y,) => return; }",
+            b"let ok = pair is (x, y);",
+        ):
+            mathematical_authoring.format_syntax(compiled, prefix + statement + b" }")
+
+        for marked, shape in (
+            (b"let (x, y /* last */|,) =\nvalue;", "single-line"),
+            (b"var (x, y\r\n|) = value;", "multiline"),
+            (b"let (x, /*\r*/ y|) = value;", "multiline"),
+            (b"let (x, (y, z|,),\n) = value;", "single-line"),
+            (b"let (x, (y,\nz,)|) = value;", "multiline"),
+            (b'let ("""\ntext\n""", y|) = value;', "multiline"),
+            (b"match (pair) { (x, y|,) => return; }", "single-line"),
+            (b"let ok = pair is (x,\n y|);", "multiline"),
+        ):
+            before, after = (prefix + marked + b" }").split(b"|")
+            lines = before.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n")
+            with raises(HoldFastError, msg=f"accepted invalid tuple pattern: {marked!r}") as failure:
+                parser.parse_source(compiled, before + after, surface=True)
+            error = failure.exception
+            ensure(error.kind == "syntax" and shape in error.message
+                   and (error.line, error.column) == (len(lines), len(lines[-1]) + 1),
+                   f"misplaced tuple pattern diagnostic for {marked!r}: {error}")
+
+
 def _effect_layout() -> None:
     cases = (
         (b"public Nat Peek(Nat n)\n ~> reads(n)\n => n;",
@@ -298,6 +339,7 @@ def cases() -> list[Case]:
     return [Case("reject detached mathematical lexical ranges", _protocol),
             Case("mathematical source rewrite refuses concurrent edit", _edit_race),
             Case("mathematical canonical bytes, diagnostics and preview lifecycle", _native, lane="toolchain"),
+            Case("tuple pattern commas follow each pair of parentheses", _tuple_pattern_layout, lane="toolchain"),
             Case("compact and wrapped effect bounds preserve syntax and comments", _effect_layout, lane="toolchain"),
             Case("concise syntax retains spelling on repair and refuses incomplete edits", _concise_editor_formatting,
                  lane="toolchain"),

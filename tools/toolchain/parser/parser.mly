@@ -988,8 +988,20 @@ s_product_pattern:
   s_parameter_open RPAREN { make "unit_pattern" $startpos $endpos [] [] }
 | s_parameter_open value=s_pattern RPAREN
     { make "group_pattern" $startpos $endpos [("pattern", value.syntax)] [value] }
-| s_parameter_open first=s_pattern COMMA rest=comma_nonempty_list(s_pattern) RPAREN
-    { let patterns = first :: rest in make "tuple_pattern" $startpos $endpos [("patterns", array patterns)] patterns }
+| s_parameter_open first=s_pattern COMMA rest=s_tuple_pattern_tail _close=RPAREN
+    { let tail, trailing = rest in
+      let opening = $startpos and closing = $startpos(_close) in
+      (match opening.Lexing.pos_lnum = closing.Lexing.pos_lnum, trailing with
+       | true, Some comma -> refuse_syntax comma "single-line tuple patterns cannot have a trailing comma"
+       | false, None -> refuse_syntax closing "multiline tuple patterns require a trailing comma"
+       | _ -> ());
+      let patterns = first :: tail in
+      make "tuple_pattern" opening $endpos [("patterns", array patterns)] patterns }
+s_tuple_pattern_tail:
+  value=s_pattern { [value], None }
+| value=s_pattern _comma=COMMA { [value], Some $startpos(_comma) }
+| value=s_pattern COMMA rest=s_tuple_pattern_tail
+    { let tail, trailing = rest in value :: tail, trailing }
 
 s_expression:
   value=s_statement_expression { value }

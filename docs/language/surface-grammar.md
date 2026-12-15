@@ -691,12 +691,24 @@ overlapping/shared-mutation attempts. Their acceptance is no semantic verdict.
   `requires items.Model.All(x => x > 0)` need no extra parentheses.
   Theorem and lemma clauses accept outer quantifiers directly.
 - **Trailing commas.** Nonempty parameter, argument, generic, callable,
-  constructor and pattern lists permit one trailing comma. The same rule
-  applies to tuple types, values and patterns, [ownership loop](#ownership-loops)
-  bindings and local `effect (...)` lists. For example,
-  `let (count, ready,) = (3, true,);` binds two values.
-  A tuple still needs at least two elements. `(x)` groups one
-  expression and `(x,)` cannot stand for a tuple.
+  constructor and constructor pattern lists permit one trailing comma.
+  The same rule applies to tuple types and values, [ownership loop](#ownership-loops)
+  bindings and local `effect (...)` lists. A tuple needs at least two
+  elements. `(x)` groups one expression and `(x,)` is invalid.
+- **Tuple destructuring.** Omit the trailing comma when the pattern's
+  parentheses share a line. Include it when they are on different lines.
+  The parser checks each pair independently in bindings, `match` arms and
+  `is` tests. A line break inside a comment or literal counts. Wrapping
+  the expression after `=` has no effect on the pattern.
+
+  ```hf
+  let (count, ready) = status;
+  let (
+      owner,
+      (receipt, token),
+  ) = package;
+  ```
+
 - **Pattern bindings.** Token shape separates
   [bindings and constructors](#shared-operators-and-local-elimination).
   `== EXPR` makes a `pin_pattern` whose expression has bitwise-or precedence.

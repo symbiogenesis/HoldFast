@@ -342,7 +342,12 @@ class _SurfaceSyntaxDecoder:
             cursor = self._child(node, span, cursor, value)
         if raw:
             after = trivia_end(self.source, cursor, block_comments=True)
-            if self.source[after:after + 1] == b",":
+            trailing = self.source[after:after + 1] == b","
+            if node["kind"] == "tuple_pattern":
+                multiline = self.sites.at(span[0]).line != self.sites.at(span[1]).line
+                if trailing != multiline:
+                    raise self.error("protocol", "tuple pattern trailing comma differs from its line layout", node)
+            if trailing:
                 cursor = after + 1
         return self._token(node, cursor, closing)
 

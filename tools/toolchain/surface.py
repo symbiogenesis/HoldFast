@@ -1010,7 +1010,10 @@ public (owned Buffer, (tracked Permit, Unit)) Package(owned Buffer buffer, track
 }
 public Unit Consume((owned Buffer, (tracked Permit, Unit)) package) {
     let (owner, (receipt, ())) = package;
-    var (left, right,) = (1, 2,);
+    var (
+        left,
+        right,
+    ) = (1, 2,);
     match ((move owner, (move receipt, ()))) {
         (live, (token, ())) =>
             Finish(move live, move token);
@@ -1914,6 +1917,8 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("singleton-product-type", b"module M; alias P = (Nat,);", "syntax"),
     ("singleton-product-value", b"module M; public Unit F() { let p = (1,); }", "syntax"),
     ("singleton-product-pattern", b"module M; public Unit F() { let (x,) = p; }", "syntax"),
+    ("inline-product-comma", b"module M; Unit F() { let (x, y,) = p; }", "syntax"),
+    ("multiline-product-no-comma", b"module M; Unit F() { var (x,\n y) = p; }", "syntax"),
     ("incomplete-product-binding", b"module M; public Unit F() { let (x, let) = p; }", "syntax"),
     ("missing-product-value", b"module M; public Unit F() { let (x, y) = ; }", "syntax"),
     ("product-type-depth", b"module M; alias P = " + b"(Nat," * 257

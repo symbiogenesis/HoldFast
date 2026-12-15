@@ -2018,6 +2018,16 @@ def _pattern_matching_and_destructuring() -> None:
 
 
 def _pattern_matching_refusals_and_protocol() -> None:
+    for ending in (b",)", b" /*\r\n*/)", b" // last\r)"):
+        forged = _Fixture("Layout")
+        node = _pat_tuple(_pat_bind("x"), _pat_bind("y"))(forged)
+        spelling = forged.text.encode()[:-1] + ending
+        cast("list[int]", node["span"])[1] = len(spelling)
+        with raises(HoldFastError, msg="accepted a forged tuple pattern layout") as failure:
+            _SurfaceSyntaxDecoder(spelling).visit(node, (0, len(spelling)))
+        ensure(failure.exception.kind == "protocol" and "trailing comma" in failure.exception.message,
+               "tuple pattern escaped the layout check")
+
     for singleton in (_tuple(_NAT, types=True), _tuple(_natural(1)), _pat_tuple(_pat_bind("x"))):
         forged = _Fixture("Singleton")
         node = singleton(forged)

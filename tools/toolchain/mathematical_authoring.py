@@ -75,12 +75,15 @@ class Document:
         effect_rows: dict[int, Node] = {}
         callable_rows: dict[int, Sequence[Node]] = {}
         expression_ends: dict[int, int] = {}
+        tuple_patterns: dict[int, int] = {}
         for item in nodes(self.ast):
             kind = item["kind"]
             if kind in ("binary", "unary", "assignment"):
                 roles[_start(cast("Node", item["operator"]))] = str(kind)
             elif kind == "ownership_loop":
                 roles[_start(item)] = "ownership_loop"
+            elif kind == "tuple_pattern":
+                tuple_patterns[_start(item)] = _end(item) - 1
             elif kind == "comparison_chain":
                 for op in cast("Sequence[Node]", item["operators"]):
                     roles[_start(op)] = "binary"
@@ -135,6 +138,7 @@ class Document:
 
         result = bytearray()
         depth = 0
+        pattern_closings: list[int] = []
         continuations: dict[int, int] = {}
         effect_end = 0
         for index, token in enumerate(self.layout_tokens):
@@ -179,6 +183,12 @@ class Document:
                     indent = depth + continuations[token.start]
                 if index in sections:
                     breaks = 2
+                if pattern_closings:
+                    # Line breaks govern [tuple pattern commas](../../docs/language/surface-grammar.md#concise-authoring-syntax).
+                    if token.start == pattern_closings[-1]:
+                        pattern_closings.pop()
+                    breaks = token.line_breaks_before
+                    indent = depth + len(pattern_closings)
                 if breaks:
                     result.extend(b"\n" * breaks + b"    " * indent)
                 elif _needs_space(previous, token, roles):
@@ -188,6 +198,8 @@ class Document:
                 raise HoldFastError("limit", 1, 1, "formatted mathematical source exceeds the byte budget")
             if value == b"{":
                 depth += 1
+            if token.start in tuple_patterns:
+                pattern_closings.append(tuple_patterns[token.start])
         result.extend(b"\n")
         return bytes(result)
 
@@ -226,7 +238,7 @@ def _needs_space(left: _LayoutToken, right: _LayoutToken, roles: dict[int, str])
     if after == b"(":
         return (roles.get(left.start) in ("binary", "assignment", "contract", "ownership_loop") or before in
                 (b"if", b"while", b"match", b"when", b"foreach", b"forall", b"exists", b"let", b"in", b"return",
-                 b"open", b"using", b"effect", b"assert", b"definition", b"public", b"private", b"internal", b"const",
+                 b"var", b"is", b"open", b"using", b"effect", b"assert", b"definition", b"public", b"private", b"internal", b"const",
                  b"=", b"==", b"=>", b"->", b"~>", b"|>", b",", b":"))
     return after != b"["
 
