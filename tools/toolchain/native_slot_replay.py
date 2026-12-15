@@ -470,14 +470,20 @@ def project_source(root: Path) -> tuple[dict[str, object], bytes]:
     return service, project(cast("Row", service["erased_ir"]))
 
 
-def qualify(root: Path) -> dict[str, object]:
+def qualify_with_inputs(root: Path) -> tuple[dict[str, object], bytes, dict[str, object]]:
+    """Return the actual schema 2 export and Rocq input alongside their proof report."""
     service, projection = project_source(root)
     ir = cast("Row", service["erased_ir"])
     axioms = verify_projection(root, projection)
-    return {
+    return service, projection, {
         "accepted": True, "scope": "stage0-schema2-copy-slot-replay",
         "source_sha256": service["source_sha256"], "erased_ir_sha256": sha256_bytes(canonical_bytes(ir)),
         "projection_sha256": sha256_bytes(projection), "functions": list(_SIGNATURES),
         "fragment": "Take reclamation guard and the Submit and Take metadata commits after payload copy",
         "theorems": list(THEOREMS), "axioms": axioms, "production_admission": False,
     }
+
+
+def qualify(root: Path) -> dict[str, object]:
+    _, _, report = qualify_with_inputs(root)
+    return report

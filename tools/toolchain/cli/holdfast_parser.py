@@ -1809,6 +1809,12 @@ def _run_first_slice_bindings(root: Path, args: argparse.Namespace) -> dict[str,
     return output
 
 
+def _run_prepare_freehold(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import freehold_pilot
+
+    return freehold_pilot.prepare(root, args.output, args.ccomp, base=args.base)
+
+
 def _run_freehold_handoff(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import freehold_handoff as handoff
 
@@ -2421,6 +2427,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     c_maint_reh.set_defaults(report=_run_rehearse_maintenance)
     c_maint_reh.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    pilot = commands.add_parser(
+        "prepare-freehold", help="replay the FreeHold pilot and publish a portable handoff with review evidence",
+    )
+    pilot.set_defaults(report=_run_prepare_freehold)
+    pilot.add_argument("--ccomp", type=Path, required=True, help="reviewed Q39 compiler")
+    pilot.add_argument("--output", type=Path, required=True, help="new directory for the verified bundle and reports")
+    pilot.add_argument("--base", help="list changed inputs since this full HoldFast commit ID")
     c_handoff = commands.add_parser(
         "freehold-handoff",
         help="build or strictly verify a Q25ar schema-1 FreeHold readiness handoff manifest",
