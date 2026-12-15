@@ -325,6 +325,8 @@ public Unit Append(ref TextBuilder<9> tb, bool value)
     tb.Write($"B{value}\\0\\u{E9}");
     return ();
 }
+
+public TextBuilder<9> WithSuffix(TextBuilder<9> tb, bool value) => tb.Write($"B{value}\\0\\u{E9}");
 """
     parsed, checked = _parse_and_elaborate(source)
     lowered = sync_lowering.lower_module(source, parsed, checked=checked)
@@ -340,6 +342,13 @@ int main(void) {
     const unsigned char expected[] = {'A', 'B', 't', 'r', 'u', 'e', 0U, 0xc3U, 0xa9U};
     printf("initial %d %lu %d\n", exact.fits, exact.written,
            memcmp(exact.bytes, prefix, sizeof prefix) == 0);
+    struct holdfast_text_builder copy;
+    WithSuffix(&copy, &exact, 1);
+    if (!copy.fits || copy.written != sizeof expected || memcmp(copy.bytes, expected, sizeof expected)) return 1;
+    if (!exact.fits || exact.written != 1 || memcmp(exact.bytes, overflow.bytes, sizeof exact.bytes)) return 2;
+    WithSuffix(&copy, &exact, 0);
+    if (copy.fits || copy.written != 1 || memcmp(copy.bytes, overflow.bytes, sizeof copy.bytes)) return 3;
+    if (!exact.fits || exact.written != 1 || memcmp(exact.bytes, overflow.bytes, sizeof exact.bytes)) return 4;
     Append(&exact, 1);
     printf("exact %d %lu %d\n", exact.fits, exact.written,
            memcmp(exact.bytes, expected, sizeof expected) == 0);

@@ -2628,7 +2628,7 @@ class _FunctionLowerer:
                 return self._lower_expr(c_val, prefix)
             if self._is_pointer_var(vname):
                 pt = self._lookup_type(vname, node)
-                if pt.canonical in {"Span", "Slots", "TextBuilder"}:
+                if pt.canonical in {"Span", "Slots"}:
                     return vname
                 return f"(*{vname})"
             return vname
