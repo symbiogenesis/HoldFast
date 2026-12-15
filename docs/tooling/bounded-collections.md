@@ -107,3 +107,20 @@ live first fails at capacity five. The source proofs and C checks concern
 initialized byte spans.
 The [executable assurance rules](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 govern deployment claims.
+
+## Counting words in borrowed storage
+
+The [span counter](../../examples/word_count_spans.hf) implements the
+[mathematical example](../../examples/word_count.hf) with two entries
+and a caller-owned, three-byte key buffer. Start with zeroed metadata
+and supply a disjoint span of validated UTF-8 for each call. Reuse the
+input as soon as the call returns. Only a new word needs key storage.
+A hit in either entry succeeds with no byte copies even when the key
+buffer is full. An exhausted `usize` counter returns `CountOverflow`.
+On refusal the table, including its key bytes, stays unchanged.
+
+The [native comparison](../../tools/tests/test_holdfast_word_count_spans.py)
+checks each call against a dictionary, including the offsets, bytes copied
+and unused capacity. It overwrites the input after every operation.
+Run it in Linux or WSL with
+`python3 tools/run.py test --only holdfast_word_count_spans --require-toolchain`.
