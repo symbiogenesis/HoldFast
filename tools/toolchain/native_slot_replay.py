@@ -51,6 +51,7 @@ THEOREMS = (
     "payload_limit_total", "low_byte_total", "usize_conversion_total",
     "read_word_execution", "write_word_execution", "packed_little_endian", "stored_bytes",
     "metadata_word_roundtrip", "short_word_refused", "scan_read_agrees", "denied_word_access",
+    "publish_execution", "clear_execution", "record_layout", "record_readback", "disjoint_records",
 )
 
 
@@ -305,6 +306,79 @@ def _take_guard(fn: Row) -> str:
     return _sequence(instructions, result)
 
 
+def _client_writes(fn: Row) -> list[str]:
+    """Project the contiguous metadata commit after the payload copy."""
+    name = fn["name"]
+    frame = fn["frame"]
+    slots = {slot["name"]: slot["slot"] for slot in frame["spill_slots"]}
+    if name == "Submit":
+        begin, end, offset, ring_field = 18, 24, 11, "ring.Produced"
+        inputs = {"requestId": 4, "op": 5, "length": 8, "stWriting": 15}
+    else:
+        begin, end, offset, ring_field = 16, 21, 8, "ring.Consumed"
+        inputs = {"readers": 13, "stReclaimed": 15}
+    inputs.update(meta=1, metaOff=offset)
+    _require(len(frame["spill_slots"]) <= 20 and all(slots.get(key) == idx for key, idx in inputs.items())
+             and fn["parameters"][1] == {"mode": "ref", "name": "meta", "slot": 1, "slot_kind": "cap", "type": "Span"},
+             "wrong metadata caller frame")
+    body = frame["body"]["stmts"]
+    before, after = body[begin - 1], body[end]
+    copy = before["expr"]
+    _require(before["op"] == "eval_stmt" and (copy["op"] == "mem_copyprefix" if name == "Submit"
+             else copy["op"] == "call_static" and copy["callee"] == "CopyStagedPrefix")
+             and after["op"] == "place_write" and after["place"] == ring_field, "wrong metadata commit boundary")
+    instructions: list[str] = []
+    writers: list[str] = []
+
+    def static(call: Row, target: str) -> list[Row]:
+        _require(call["op"] == "call_static" and call["callee"] == target
+                 and call["preserves_caller_frame"] is True, f"wrong {name} call to {target}")
+        return cast("list[Row]", call["args"])
+
+    for stmt in body[begin:end]:
+        call = stmt["expr"]
+        if stmt["op"] == "val_assign":
+            _require(stmt["slot_kind"] == "int" and stmt["slot"] == slots[stmt["dst"]], "wrong transition slot")
+            current, target, readers = static(call, "StepSlotTransition")
+            instructions.extend([
+                f"(IRValAssign 20 {_expr(target, slots)})", f"(IRValAssign 21 {_expr(readers, slots)})",
+                f"(IRCall 1 [{_register(current, slots)}%nat; 20%nat; 21%nat] {stmt['slot']})",
+            ])
+            continue
+        callee = call["callee"]
+        _require(stmt["op"] == "eval_stmt" and callee in ("WriteU32", "WriteSlotStateBytes"), "wrong metadata write")
+        cap, off, value, *rest = static(call, callee)
+        _require(cap["op"] == "cap_borrow" and cap["mode"] == "ref"
+                 and _register(cap["expr"], slots) == 1, "wrong metadata borrow")
+        delta = 0
+        if off["op"] == "scalar_binary":
+            _require(off["operator"] == "+", "wrong offset operator")
+            delta, off = _literal(off["right"]), off["left"]
+        _require(_register(off, slots) == offset, "wrong offset base")
+        instructions.append(f"(IRValAssign 20 (EBin BAdd (EVar {offset}) (EConst {delta})))")
+        if callee == "WriteSlotStateBytes":
+            state, = static(value, "SlotStateCode")
+            readers, = rest
+            instructions.extend([f"(IRCall 6 [{_register(state, slots)}%nat] 21)", f"(IRValAssign 22 {_expr(readers, slots)})"])
+            args = "1%nat; 20%nat; 21%nat; 22%nat"
+        else:
+            _require(not rest, "extra word arguments")
+            if value["op"] == "call_static":
+                length, = static(value, "UsizeToU32")
+                instructions.append(f"(IRCall 5 [{_register(length, slots)}%nat] 21)")
+            else:
+                instructions.append(f"(IRValAssign 21 {_expr(value, slots)})")
+            args = "1%nat; 20%nat; 21%nat"
+        instructions.append(f"(IRCall {7 + len(writers)} [{args}] 23)")
+        specialized = f"(off + {delta})%nat" if delta else "off"
+        writers.append(f"emitted_{callee} {specialized}")
+    _require(len(writers) == 4, "incomplete metadata commit")
+    return [
+        f"Definition emitted_{name}_writers (off : nat) : list IRStmt := [{'; '.join(writers)}].",
+        f"Definition emitted_{name}_commit : IRStmt := {_sequence(instructions, 'IRNop')}.",
+    ]
+
+
 def project(ir: Row) -> bytes:
     """Translate the erased client frames into the existing capability interpreter."""
     _require(ir["schema"] == 2 and ir["module"] == "Examples.CopyService", "expected schema 2 copy service")
@@ -358,6 +432,9 @@ def project(ir: Row) -> bytes:
         lines.append(f"Definition emitted_{name}{parameter} : IRStmt := IRFrame [{kinds}] {term}.")
     take, = [f for f in ir["functions"] if f["name"] == "Take"]
     lines.append(f"Definition emitted_take_guard : IRStmt := {_take_guard(take)}.")
+    submit, = [f for f in ir["functions"] if f["name"] == "Submit"]
+    lines.extend(_client_writes(submit))
+    lines.extend(_client_writes(take))
     return ("\n".join(lines) + "\n").encode()
 
 
@@ -397,6 +474,6 @@ def qualify(root: Path) -> dict[str, object]:
         "accepted": True, "scope": "stage0-schema2-copy-slot-replay",
         "source_sha256": service["source_sha256"], "erased_ir_sha256": sha256_bytes(canonical_bytes(ir)),
         "projection_sha256": sha256_bytes(projection), "functions": list(_SIGNATURES),
-        "fragment": "Take: metadata reads through the reclamation guard",
+        "fragment": "Take reclamation guard and the Submit and Take metadata commits after payload copy",
         "theorems": list(THEOREMS), "axioms": axioms, "production_admission": False,
     }

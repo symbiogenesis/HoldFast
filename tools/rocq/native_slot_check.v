@@ -445,4 +445,182 @@ Proof.
   intro H. apply Nat.leb_le in H. cbn. rewrite H. cbn. rewrite mask_byte. repeat split.
 Qed.
 
+(* Each writer in the contiguous client fragment has the slice offset
+   specialized from that call site's argument. The caller still executes
+   the offset addition, argument moves, transitions and four static calls. *)
+Definition client_calls (writers : list IRStmt) : FuncEnv := fun id =>
+  match id with
+  | 5 => ([], emitted_UsizeToU32, 6)
+  | 6 => ([], emitted_SlotStateCode, 6)
+  | S (S (S (S (S (S (S i)))))) => ([], nth i writers (IRUnknownOp id), 6)
+  | _ => calls id
+  end.
+
+Definition observe fuel env fragment (st : Stage0State) :=
+  match eval_stage0 fuel env fragment st with
+  | Some (ResOk final) => Some (st_mem final, st_slots final, st_loans final)
+  | _ => None
+  end.
+
+Definition commit_run (st : Stage0State) writers fragment :=
+  observe 48 (client_calls writers) fragment st.
+
+Lemma observe_next fuel env first rest st mid expected :
+  eval_stage0 fuel env first st = Some (ResOk mid) ->
+  observe fuel env rest mid = expected ->
+  observe (S fuel) env (IRSeq first rest) st = expected.
+Proof.
+  intros step finish. unfold observe. cbn [eval_stage0]. now rewrite step.
+Qed.
+
+Ltac pure_steps :=
+  repeat match goal with
+  | |- observe (S _) _ (IRSeq (IRValAssign _ _) _) _ = _ =>
+    eapply observe_next; [cbn; reflexivity |]
+  | |- observe (S _) _ (IRSeq (IRCall 1 _ _) _) _ = _ =>
+    eapply observe_next; [cbn; reflexivity |]
+  | |- observe (S _) _ (IRSeq (IRCall 6 _ _) _) _ = _ =>
+    eapply observe_next; [cbn; reflexivity |]
+  end.
+
+Definition publish st base len off request op size :=
+  let regs := fun r => match r with
+    | 1 => VCap (mkCapVal true base len base true true)
+    | 4 => VInt request | 5 => VInt op | 8 => VInt size
+    | 11 => VInt (N.of_nat off) | 15 => VInt (wire Writing)
+    | _ => st_regs st r end in
+  commit_run (mkState (st_mem st) regs (st_slots st) (st_loans st))
+    (emitted_Submit_writers off) emitted_Submit_commit.
+
+Definition clear_slot st base len off :=
+  let regs := fun r => match r with
+    | 1 => VCap (mkCapVal true base len base true true)
+    | 8 => VInt (N.of_nat off) | 13 => VInt 0 | 15 => VInt (wire Reclaimed)
+    | _ => st_regs st r end in
+  commit_run (mkState (st_mem st) regs (st_slots st) (st_loans st))
+    (emitted_Take_writers off) emitted_Take_commit.
+
+Definition record_mem m p request op size state :=
+  let words := stored (stored (stored m p request) (p + 4) op) (p + 8) size in
+  upd_mem (upd_mem words (p + 12) (wire state)) (p + 13) 0.
+
+Ltac write_four base len off :=
+  let H := fresh "extent" in
+  assert (H : Nat.leb (off + 4) len = true) by (apply Nat.leb_le; lia);
+  cbn; rewrite H; cbn;
+  try (rewrite mask_byte; cbn); access_byte (base + off) 0;
+  try (rewrite mask_byte; cbn); access_byte (base + off) 1;
+  try (rewrite mask_byte; cbn); access_byte (base + off) 2;
+  try (rewrite mask_byte; cbn); access_byte (base + off) 3; reflexivity.
+
+Ltac write_status base off Hlen :=
+  apply Nat.leb_le in Hlen;
+  assert (H12 : Nat.leb (base + off) (base + off + 12) = true) by (apply Nat.leb_le; lia);
+  assert (H13 : Nat.leb (base + off) (base + off + 13) = true) by (apply Nat.leb_le; lia);
+  assert (B12 : Nat.ltb (base + off + 12) (base + off + 16) = true) by (apply Nat.ltb_lt; lia);
+  assert (B13 : Nat.ltb (base + off + 13) (base + off + 16) = true) by (apply Nat.ltb_lt; lia);
+  cbn in B12, B13; cbn; rewrite Hlen; cbn;
+  change (PosDef.Pos.to_nat 12) with 12; rewrite H12, B12; cbn;
+  change (PosDef.Pos.to_nat 13) with 13; rewrite H13, B13; cbn; reflexivity.
+
+Theorem publish_execution st base len off request op size :
+  off + 16 <= len -> (size < 2^32)%N ->
+  publish st base len off request op size =
+  Some (record_mem (st_mem st) (base + off) request op size Accepted, st_slots st, st_loans st).
+Proof.
+  intros extent fits. apply N.ltb_lt in fits. change (2^32)%N with 4294967296%N in fits.
+  unfold publish, commit_run, emitted_Submit_commit.
+  pure_steps. eapply observe_next; [write_four base len off |].
+  pure_steps. eapply observe_next; [write_four base len (off + 4) |].
+  pure_steps. eapply observe_next; [cbn; rewrite fits; cbn; reflexivity |].
+  eapply observe_next; [write_four base len (off + 8) |].
+  pure_steps. eapply observe_next; [write_status base off extent |].
+  unfold observe. cbn. rewrite (Nat.add_assoc base off 4), (Nat.add_assoc base off 8).
+  change 255%N with (N.ones 8). rewrite !N.land_ones. reflexivity.
+Qed.
+
+Theorem clear_execution st base len off :
+  off + 16 <= len ->
+  clear_slot st base len off =
+  Some (record_mem (st_mem st) (base + off) 0 0 0 Free, st_slots st, st_loans st).
+Proof.
+  intro extent. unfold clear_slot, commit_run, emitted_Take_commit.
+  pure_steps. eapply observe_next; [write_four base len off |].
+  pure_steps. eapply observe_next; [write_four base len (off + 4) |].
+  pure_steps. eapply observe_next; [write_four base len (off + 8) |].
+  pure_steps. eapply observe_next; [write_status base off extent |].
+  unfold observe. cbn. rewrite (Nat.add_assoc base off 4), (Nat.add_assoc base off 8). reflexivity.
+Qed.
+
+Lemma packed_agrees m n p :
+  (forall k, p <= k < p + 4 -> m k = n k) -> packed m p = packed n p.
+Proof.
+  intro same. unfold packed.
+  rewrite (same (p + 0)), (same (p + 1)), (same (p + 2)), (same (p + 3)) by lia.
+  reflexivity.
+Qed.
+
+Theorem record_layout m p request op size state :
+  (request < 2^32)%N -> (op < 2^32)%N -> (size < 2^32)%N ->
+  let final := record_mem m p request op size state in
+  packed final p = request /\ packed final (p + 4) = op /\ packed final (p + 8) = size /\
+  final (p + 12) = wire state /\ final (p + 13) = 0%N /\
+  (forall k, k < p \/ p + 14 <= k -> final k = m k).
+Proof.
+  intros rid opcode count. unfold record_mem. cbv zeta.
+  repeat split.
+  - rewrite <- (word_roundtrip m p request rid) at 2.
+    apply packed_agrees. intros k range. unfold upd_mem at 1 2.
+    rewrite (proj2 (Nat.eqb_neq k (p + 13)) ltac:(lia)).
+    rewrite (proj2 (Nat.eqb_neq k (p + 12)) ltac:(lia)).
+    rewrite (proj2 (stored_bytes _ (p + 8) _) k) by lia.
+    apply stored_bytes. lia.
+  - etransitivity; [|apply word_roundtrip; exact opcode].
+    apply packed_agrees. intros k range. unfold upd_mem at 1 2.
+    rewrite (proj2 (Nat.eqb_neq k (p + 13)) ltac:(lia)).
+    rewrite (proj2 (Nat.eqb_neq k (p + 12)) ltac:(lia)).
+    apply stored_bytes. lia.
+  - etransitivity; [|apply word_roundtrip; exact count].
+    apply packed_agrees. intros k range. unfold upd_mem at 1 2.
+    rewrite (proj2 (Nat.eqb_neq k (p + 13)) ltac:(lia)).
+    rewrite (proj2 (Nat.eqb_neq k (p + 12)) ltac:(lia)). reflexivity.
+  - unfold upd_mem at 1 2. rewrite (proj2 (Nat.eqb_neq (p + 12) (p + 13)) ltac:(lia)).
+    now rewrite Nat.eqb_refl.
+  - unfold upd_mem at 1. now rewrite Nat.eqb_refl.
+  - intros k outside. unfold upd_mem at 1 2.
+    rewrite (proj2 (Nat.eqb_neq k (p + 13)) ltac:(lia)).
+    rewrite (proj2 (Nat.eqb_neq k (p + 12)) ltac:(lia)).
+    rewrite (proj2 (stored_bytes _ (p + 8) _) k) by lia.
+    rewrite (proj2 (stored_bytes _ (p + 4) _) k) by lia.
+    apply stored_bytes. lia.
+Qed.
+
+Theorem record_readback st m base len off request op size state :
+  off + 16 <= len ->
+  (request < 2^32)%N -> (op < 2^32)%N -> (size < 2^32)%N ->
+  st_mem st = record_mem m (base + off) request op size state ->
+  read_word st base len off = returned st request /\
+  read_word st base len (off + 4) = returned st op /\
+  read_word st base len (off + 8) = returned st size.
+Proof.
+  intros extent rid opcode count memory.
+  destruct (record_layout m (base + off) request op size state rid opcode count)
+    as [request_read [op_read [size_read _]]].
+  rewrite !read_word_execution by lia.
+  rewrite memory, (Nat.add_assoc base off 4), (Nat.add_assoc base off 8).
+  now rewrite request_read, op_read, size_read.
+Qed.
+
+Theorem disjoint_records m base index other i request op size state :
+  (request < 2^32)%N -> (op < 2^32)%N -> (size < 2^32)%N ->
+  index <> other -> i < 16 ->
+  record_mem m (base + index * 16) request op size state (base + other * 16 + i) =
+  m (base + other * 16 + i).
+Proof.
+  intros rid opcode count different byte.
+  destruct (record_layout m (base + index * 16) request op size state rid opcode count)
+    as [_ [_ [_ [_ [_ outside]]]]].
+  apply outside. lia.
+Qed.
+
 End NativeSlots.
