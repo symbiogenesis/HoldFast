@@ -1680,7 +1680,8 @@ def _run_check_packet_representation(root: Path, args: argparse.Namespace) -> di
     from toolchain import packet_clight_representation
 
     return packet_clight_representation.qualify(root, args.receipt, args.ccomp,
-                                                 read=args.command == "check-packet-read")
+                                                 read=args.command == "check-packet-read",
+                                                 caller=args.command == "check-packet-caller")
 
 
 def _run_audit_packet_entry(root: Path, args: argparse.Namespace) -> dict[str, object]:
@@ -2309,6 +2310,8 @@ def main(argv: list[str] | None = None) -> int:
          "compare internal Q39 Clight annotations and replay the packet memory proofs"),
         ("check-packet-read", _run_check_packet_representation,
          "bind the Q39 checksum call and replay its conditional Clight execution"),
+        ("check-packet-caller", _run_check_packet_representation,
+         "replay the guarded Q39 checksum read from descriptor stores through the caller's byte cast"),
     ):
         c_clight = commands.add_parser(name, help=description)
         c_clight.set_defaults(report=run)

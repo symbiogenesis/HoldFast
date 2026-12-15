@@ -25,6 +25,9 @@ type Record = dict[str, object]
 
 _MEMORY: Final = "PacketClightMemory.v"
 _READ: Final = "PacketClightRead.v"
+_LINK: Final = "PacketClightLink.v"
+_CALLER: Final = "PacketClightCaller.v"
+_POINTER: Final = ("compcert.riscV.Archi.ptr64",)
 _CALL_ASSUMPTIONS: Final = (
     *packet_clight._USED,
     "compcert.common.Events.external_functions_sem",
@@ -102,8 +105,40 @@ def _read(work: Path, source: bytes, observation: Record) -> Record:
     }
 
 
-def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False) -> Record:
-    """Keep the original representation report stable for consumers that have not reviewed the call proof."""
+def _link(work: Path, source: bytes) -> Record:
+    audit = _unit(work, _LINK, source, {
+        "reader_symbol": _POINTER, "reader_unshadowed": _POINTER,
+        "descriptor_reads": packet_clight._USED, "descriptor_fresh": packet_clight._USED,
+        "descriptor_cursor": packet_clight._USED, "descriptor_frame": packet_clight._USED,
+    }, ("Layout.CursorField => Vlong (word (N.to_nat (Layout.cursor span)))",
+        "Layout.CursorField => Vlong (word (N.to_nat (Layout.length span)))", "Layout.length span"))
+    return {**audit, "length_as_cursor_refused": True}
+
+
+def _caller(work: Path, source: bytes, observation: Record, manifest: Record) -> Record:
+    from toolchain import packet_clight_caller
+
+    nodes = cast("list[str]", observation["nodes"])
+    branch = packet_clight_caller.observed_equality(nodes)
+    if sha256_bytes(("\n".join(nodes) + "\n").encode("ascii")) != observation["nodes_sha256"]:
+        raise ValueError("checksum caller digest differs from the checked nodes")
+    operations, dispatch = packet_clight_binding.observed_operations(manifest)
+    binding = (branch + dispatch).encode()
+    audit = _unit(work, _CALLER, source + binding, {
+        "observed_caller": (), "observed_operations": (), "checksum_entry": _POINTER,
+        "operation_types": packet_clight._USED, "reader_operations": _CALL_ASSUMPTIONS,
+        "checksum_caller": _CALL_ASSUMPTIONS,
+    }, ("Etempvar 45%positive (Tlong Unsigned noattr)", "Etempvar 74%positive (Tlong Unsigned noattr)",
+        "Etempvar 74%positive"))
+    return {
+        **audit, "proof_source_sha256": sha256_bytes(source), "binding_sha256": sha256_bytes(binding),
+        "nodes_sha256": observation["nodes_sha256"], "operations": operations, "length_as_index_refused": True,
+        "external_call_laws_proved": False, "whole_loop_proved": False,
+    }
+
+
+def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False, caller: bool = False) -> Record:
+    """Keep the existing observer and report formats for each earlier consumer."""
     compiler = ccomp.resolve(strict=True)
     if file_sha256(compiler) != packet_clight._CCOMP:
         raise ValueError("packet representation requires the reviewed Q39 compiler")
@@ -122,9 +157,13 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False) -> Re
         raise ValueError("packet representation receipt has uncommitted inputs")
     observer = _committed(root, closure, _OBSERVER)
     memory = _committed(root, closure, _MEMORY)
-    if read:
+    if read or caller:
         observer += b"\n" + _committed(root, closure, "PacketReader.ml")
+    if caller:
+        observer += b"\n" + _committed(root, closure, "PacketCaller.ml")
     execution = None
+    branch = None
+    linkage = None
     directory = path.parent / "artifacts" if portable else Path(cast("str", report["directory"]))
     dump = packet_clight._retained_dump(directory, target)
     sites = packet_clight_dump.addition_sites(dump)
@@ -139,7 +178,12 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False) -> Re
             work, compiler, packet_clight._CCOMP, preprocessed, dump, cast("str", target["asm_sha256"]))
         temps = packet_clight_dump.typed_temporaries(dump, manifest)
         joined, proof = packet_clight._bind_sites(core, cast("Record", report["lowering_provenance"]), sites, dump, temps)
-        if read:
+        if caller:
+            from toolchain import packet_clight_caller
+
+            internal = packet_clight_caller.observe(work, compiler, observer, sites, dump, temps, evidence,
+                                                     manifest=manifest)
+        elif read:
             from toolchain import packet_clight_reader
 
             internal = packet_clight_reader.observe(work, compiler, observer, sites, dump, temps, evidence,
@@ -148,8 +192,11 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False) -> Re
             internal = packet_clight_nodes.observe(work, compiler, observer, sites, dump, temps, evidence)
         replay = packet_clight._replay(work, compiler.parent, units, proof)
         memory_replay = _memory(work, memory)
-        if read:
+        if read or caller:
             execution = _read(work, _committed(root, closure, _READ), cast("Record", internal["reader"]))
+        if caller:
+            linkage = _link(work, _committed(root, closure, _LINK))
+            branch = _caller(work, _committed(root, closure, _CALLER), cast("Record", internal["caller"]), manifest)
     if (file_sha256(compiler) != packet_clight._CCOMP or file_sha256(path) != digest
             or packet_clight._retained_dump(directory, target) != dump
             or first_slice._revision(root) != revision or corpus.committed_source_closure(root, revision) != closure):
@@ -169,7 +216,17 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False) -> Re
         "compiler_replayed": True, "proof_replayed": True, "production_admission": False,
         "full_machine_refinement_closed": False, "missing_deployed_evidence": binding["missing_deployed_evidence"],
     }
-    if execution is not None:
+    if branch is not None:
+        result.update(scope="holdfast-packet-clight-caller", execution=execution, linkage=linkage, caller=branch,
+                      premises=[
+            "The private rebuild faithfully observes the Q39 functions and the guarded checksum fragment.",
+            "The 64-bit program defines the reader in the caller compartment without a later redefinition.",
+            "The initialized spans fit the bounded arena and all six packet descriptor stores succeed separately.",
+            "Framing and length checks pass and the initialized packet prefix covers its declared extent.",
+            "The loop preserves its pointer parameters and supplies the counter below four and both guard operands.",
+            "Q39 external functions implement the eleven recorded operations silently without changing memory.",
+        ])
+    elif execution is not None:
         result.update(scope="holdfast-packet-clight-read", execution=execution, premises=[
             "The private rebuild faithfully observes the Q39 helper and checksum call.",
             "The 64-bit caller and reader share a compartment and the global symbol resolves to this reader.",
