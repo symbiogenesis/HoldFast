@@ -11,8 +11,10 @@ require a complete supported syntax tree.
 ## Common style
 
 - Indent four spaces. Use LF and one terminal newline. Put each block brace
-  and `else` on its own line. Separate top-level declarations by one blank
-  line and attach documentation directly above its declaration.
+  and `else` on its own line, except for a comment-free empty
+  [lemma or theorem proof](../language/reference.md#proof-mode), which
+  stays on one line as `proof {}`. Separate top-level declarations by one
+  blank line and attach documentation directly above its declaration.
 - Use one statement per line, with spaces around binary operators and after
   commas and control keywords. Omit space before call parentheses and inside groups.
   Preserve return blocks and expression bodies as authored. Prefer unsuffixed

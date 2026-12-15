@@ -93,6 +93,10 @@ class Document:
                     roles[_start(cast("Node", item["parameter"]))] = "constraint_parameter"
             elif kind == "impl":
                 impl_target_ends.add(cast("Sequence[int]", cast("Node", item["target"])["span"])[1])
+            elif kind in ("lemma", "theorem"):
+                body = item["body"]
+                if isinstance(body, dict) and body.get("statements") == []:
+                    roles[_start(body)] = "empty_proof"
             elif kind == "function_type":
                 entries = cast("Sequence[Node]", item["effects"])
                 if len(entries) > 1:
@@ -116,7 +120,12 @@ class Document:
                     roles[token.start] = "impl_target_end"
         top_level = {_start(item) for item in cast("Sequence[Node]", self.ast["declarations"])}
         sections = set()
+        compact_braces: dict[int, bytes] = {}
         for index, token in enumerate(self.layout_tokens):
+            if (roles.get(token.start) == "empty_proof" and self.layout_tokens[index - 1].spelling == b"proof"
+                    and self.layout_tokens[index + 1].spelling == b"}"):
+                compact_braces[index] = b" "
+                compact_braces[index + 1] = b""
             if token.start in top_level:
                 first = index
                 while (first and self.layout_tokens[first - 1].is_comment
@@ -132,7 +141,9 @@ class Document:
             value = token.spelling
             if value == b"}":
                 depth -= 1
-            if index:
+            if index in compact_braces:
+                result.extend(compact_braces[index])
+            elif index:
                 previous = self.layout_tokens[index - 1]
                 left = previous.spelling
                 breaks = int(value in (b"{", b"}", b"else") or left in (b"{", b"}", b";"))

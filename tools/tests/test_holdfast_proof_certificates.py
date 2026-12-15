@@ -476,7 +476,8 @@ public Nat UseResidue(Nat a, Nat b, Nat d)
             if old == b"requires size != 0":
                 ensure(error.kind == "type" and b"% size" in line, f"wrong divisor refusal: {error}")
             else:
-                ensure(b"assert " in line and error.kind in {"type", "limit"}, f"wrong refusal for {new!r}: {error}")
+                site = b"ensures " if program == source else b"assert "
+                ensure(site in line and error.kind in {"type", "limit"}, f"wrong refusal for {new!r}: {error}")
 
     for name, text in (("NumberTheory", gallina), ("ModScope", local)):
         module = elaborate.gallina_module_name(name)

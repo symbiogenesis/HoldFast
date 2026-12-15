@@ -662,9 +662,23 @@ share one set of laws.
 
 For a nonzero `size`, adding any number of complete turns to a circular
 buffer index leaves the slot unchanged. The [number theory example](../../examples/number_theory.hf)
-proves `(start + size * turns) % size == start % size`. It also shows
-how to reduce an intermediate product in a checksum and how to preserve
-the column when wrapping at a whole number of rows.
+proves this property without repeating the formula in the proof.
+
+```hf
+module CircularBuffer;
+
+public theorem FullTurns(Nat start, Nat turns, Nat size)
+    requires size != 0
+    ensures (start + size * turns) % size == start % size
+proof {}
+```
+
+The [empty proof block](../language/reference.md#proof-mode) asks the
+checker to prove the sole postcondition just as it would an `assert`.
+Adding one more step to `start + size * turns` makes the claim false.
+The checker reports the failure at `ensures`. The example also shows
+how to reduce an intermediate product in a checksum and preserve the
+column when wrapping at a whole number of rows.
 
 The [modular prover](../../tools/toolchain/proof_certificates.py#NatModularProver)
 uses equal remainders in scope under addition, multiplication and

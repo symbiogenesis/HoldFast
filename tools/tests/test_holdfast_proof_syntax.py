@@ -190,8 +190,68 @@ def _graded_replay() -> None:
             graded_source.check(ROOT, path, "Repeat")
 
 
+def _empty_proof() -> None:
+    source = b"""module Compact;
+public lemma Bound(Nat x, Nat limit)
+    requires x < limit
+    ensures x + 1 <= limit
+proof {}
+public theorem Reflexive()
+    ensures forall (Nat n) => n == n
+proof { /* no intermediate facts */ }
+"""
+    explicit = source.replace(b"proof {}", b"proof { assert x + 1 <= limit; }").replace(
+        b"/* no intermediate facts */", b"assert forall (Nat n) => n == n;",
+    )
+    with parser.cached_build(ROOT) as compiled:
+        syntax = parser.parse_source(compiled, source, surface=True)
+        expanded = parser.parse_source(compiled, explicit, surface=True)
+        concise = elaborate.elaborate(source, syntax)
+        plain = elaborate.elaborate(explicit, expanded)
+        ensure(concise.gallina.replace(hashlib.sha256(source).hexdigest(), "") ==
+               plain.gallina.replace(hashlib.sha256(explicit).hexdigest(), ""),
+               "empty proof changed the emitted proof term")
+        tree = _SurfaceSyntaxDecoder(source).decode(syntax)
+        for declaration in cast("list[Node]", tree["declarations"]):
+            body = cast("Node", declaration["body"])
+            ensure(body["kind"] == "block" and body["statements"] == [], "empty proof lost its authored syntax")
+        formatted, _, _ = mathematical_authoring.format_checked(compiled, source.replace(b"proof {}", b"proof\n{\n}"))
+        ensure(formatted.count(b"proof {}") == 1 and b"assert" not in formatted
+               and b"/* no intermediate facts */" in formatted, "formatter changed an empty proof or its comment")
+        nested = b"module Nested; Unit F() { proof {} }"
+        ensure(b"proof\n    {\n    }" in mathematical_authoring.format_syntax(compiled, nested),
+               "formatter treated an inline proof as a declaration")
+
+        forged = cast("Node", cast("object", expanded["ast"]))
+        first = cast("list[Node]", forged["declarations"])[0]
+        cast("Node", first["body"])["statements"] = []
+        with raises(HoldFastError, msg="decoder silently dropped an explicit proof step"):
+            _SurfaceSyntaxDecoder(explicit).decode(expanded)
+
+        false_claim = source.replace(b"x + 1 <=", b"x + 2 <=")
+        parsed = parser.parse_source(compiled, false_claim, surface=True)
+        with raises(HoldFastError, msg="empty proof established a false bound") as failure:
+            elaborate.elaborate(false_claim, parsed)
+        error = failure.exception
+        ensure((error.kind, error.line, error.column) == ("type", 4, 5),
+               f"expected the failed proof to point at the ensures clause: {error}")
+
+        for text in (
+            "lemma Missing() ensures 0 == 0;",
+            "theorem Multiple() ensures 0 == 0 ensures 1 == 1 proof {}",
+            "lemma Nested() ensures 0 == 0 proof { assert 0 == 0 by {} }",
+            "lemma Unfinished() ensures 0 == ?value proof {}",
+            "theorem NoPremise(Nat n) ensures n / n == 1 proof {}",
+        ):
+            bad = ("module Bad; " + text).encode()
+            parsed = parser.parse_source(compiled, bad, surface=True)
+            with raises(HoldFastError, msg=f"elaborator accepted invalid proof: {text}"):
+                elaborate.elaborate(bad, parsed)
+
+
 def cases() -> list[Case]:
     return [
+        Case("empty declaration proof checks its sole postcondition", _empty_proof, lane="toolchain"),
         Case("concise definition and proof syntax, exact-source roles and refusals", _source_and_semantics, lane="toolchain"),
         Case("concise proof and immutable definition kernel replay", _kernel_replay, lane="toolchain", slow=True),
         Case("graded definition block preserves checked demand", _graded_replay, lane="toolchain", slow=True),
