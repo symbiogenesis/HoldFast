@@ -5,7 +5,7 @@ module Math.Values;
 public union Option<T>
 {
     None;
-    Some(T Value);
+    Some(T value);
 }
 
 /// Transform a present value once. Leave absence unchanged.
