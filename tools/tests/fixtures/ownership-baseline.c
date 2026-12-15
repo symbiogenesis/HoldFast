@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+/* SPDX-License-Identifier: Apache-2.0 */
 // Independent bounded-call oracle for the [worker](../../../docs/language/reference.md#ownership-loops)
 // and [publication](../../../docs/assurance/verification-strategy.md#bounded-publication-retries).
 #include <stdio.h>
