@@ -148,16 +148,18 @@ class _NatInduction:
 class _DeclarationsMixin:
     def _proof_body(self: _Elaborator, declaration: Node) -> Node:
         body = self.node(declaration["body"])
-        if body["kind"] != "proof_by":
+        empty = body["kind"] == "block" and body["statements"] == []
+        if not empty and body["kind"] != "proof_by":
             return body
         ensures = [c for c in self.nodes(declaration["contracts"]) if c.get("role") == "ensures"]
         if len(ensures) != 1:
-            raise self.fail("type", "proof by requires exactly one ensures clause", body)
+            form = "proof {}" if empty else "proof by"
+            raise self.fail("type", f"{form} requires exactly one ensures clause", body)
         assertion = {
             "kind": "assert",
-            "span": body["span"],
+            "span": ensures[0]["span"] if empty else body["span"],
             "value": ensures[0]["value"],
-            "by": body["value"],
+            "by": None if empty else body["value"],
         }
         return {"kind": "block", "span": body["span"], "statements": [assertion]}
 
