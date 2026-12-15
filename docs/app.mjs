@@ -3074,6 +3074,9 @@ export const HOLDFAST_GRAMMAR = Object.freeze({
     "*=",
     "/=",
     "%=",
+    "&=",
+    "|=",
+    "^=",
   ]),
   singleOperators: Object.freeze([
     "=",
@@ -3512,6 +3515,19 @@ class MathParser {
     return params;
   }
 
+  parseGroupOrTuple(kind, site, parseItem) {
+    const first = parseItem();
+    if (this.match("symbol", ")")) return first;
+    this.expect("symbol", ",");
+    const items = [first, parseItem()];
+    while (!this.match("symbol", ")")) {
+      this.expect("symbol", ",");
+      if (this.match("symbol", ")")) break;
+      items.push(parseItem());
+    }
+    return { kind, items, site };
+  }
+
   parseType(depth = 0) {
     const site = this.current.site;
     if (this.genericProbeDepth && depth + this.genericProbeDepth > MAX_MATH_GENERIC_PROBE_DEPTH) {
@@ -3559,16 +3575,7 @@ class MathParser {
       return { kind: "fn_type", fnKind, params, result: { kind: "named_type", name: "Unit", args: [], site }, site };
     }
     if (this.match("symbol", "(")) {
-      if (this.match("symbol", ")")) {
-        return { kind: "named_type", name: "Unit", args: [], site };
-      }
-      const items = [this.parseType(depth + 1)];
-      while (this.match("symbol", ",")) {
-        if (this.current.text === ")") break;
-        items.push(this.parseType(depth + 1));
-      }
-      this.expect("symbol", ")");
-      return items.length === 1 ? items[0] : { kind: "tuple_type", items, site };
+      return this.parseGroupOrTuple("tuple_type", site, () => this.parseType(depth + 1));
     }
     const nameTok = this.expect("word", null, "type name");
     let name = nameTok.text;
@@ -3652,16 +3659,8 @@ class MathParser {
       return { kind: "bool_pat", value: tok.text === "true", site: tok.site };
     }
     if (this.match("symbol", "(")) {
-      const items = [];
-      if (!this.match("symbol", ")")) {
-        while (true) {
-          items.push(this.parsePattern());
-          if (this.match("symbol", ")")) break;
-          this.expect("symbol", ",");
-          if (this.match("symbol", ")")) break;
-        }
-      }
-      return { kind: "tuple_pat", items, site: tok.site };
+      if (this.match("symbol", ")")) return { kind: "unit_pat", site: tok.site };
+      return this.parseGroupOrTuple("tuple_pat", tok.site, () => this.parsePattern());
     }
     const nameTok = this.expect("word", null, "pattern");
     const isCtor = /^[A-Z]/.test(nameTok.text);
@@ -3716,12 +3715,12 @@ class MathParser {
     return pattern;
   }
 
-  parseProofBlock() {
+  parseProofBlock(postconditions = []) {
     const site = this.expect("word", "proof").site;
     this.expect("symbol", "{");
     const steps = [];
-    while (this.current.kind !== "eof" && !this.match("symbol", "}")) {
-      const assertSite = this.expect("word", "assert").site;
+    while (this.current.kind === "word" && this.current.text === "assert") {
+      const assertSite = this.advance().site;
       const prop = this.parseExpression();
       if (this.match("word", "by")) {
         if (this.current.text === "{") {
@@ -3732,6 +3731,11 @@ class MathParser {
       }
       this.expect("symbol", ";");
       steps.push({ kind: "assert", prop, site: assertSite });
+    }
+    this.expect("symbol", "}");
+    if (!steps.length && (postconditions.length !== 1 || postconditions[0].role !== "ensures")) {
+      const kind = postconditions.length > 1 ? "type" : "syntax";
+      throw new HoldFastError(kind, site.line, site.column, "proof {} requires exactly one ensures clause");
     }
     return { kind: "proof", steps, site };
   }
@@ -3769,7 +3773,7 @@ class MathParser {
       } else if (kw.text === "requires") {
         requires.push({ expr: this.parseExpression(), site: kw.site });
       } else if (kw.text === "ensures" || kw.text === "restores") {
-        ensures.push({ expr: this.parseExpression(), site: kw.site });
+        ensures.push({ role: kw.text, expr: this.parseExpression(), site: kw.site });
       } else if (kw.text === "decreases") {
         decreases = this.parseExpression();
       }
@@ -3942,7 +3946,7 @@ class MathParser {
         const generics = this.parseGenericParameters();
         const parameters = this.parseParameters();
         const contracts = this.parseContractClauses();
-        const proof = this.current.text === "proof" ? this.parseProofBlock() : null;
+        const proof = this.current.text === "proof" ? this.parseProofBlock(contracts.ensures) : null;
         declarations.push({
           kind: "lemma",
           role,
@@ -4120,12 +4124,9 @@ class MathParser {
     ) {
       const kw = this.advance();
       const savedIdx = this.index;
-      if (
-        kw.text === "let" &&
-        this.current.kind === "word" &&
-        /^[A-Z]/.test(this.current.text) &&
-        (this.peek().text === "(" || this.peek().text === "=")
-      ) {
+      const constructorPattern = this.current.kind === "word" && /^[A-Z]/.test(this.current.text) &&
+        (this.peek().text === "(" || this.peek().text === "=");
+      if (kw.text === "let" && (constructorPattern || this.parenthesizedBefore("="))) {
         const pattern = this.parsePattern();
         if (this.match("symbol", "=")) {
           const value = this.parseExpression();
@@ -4152,10 +4153,8 @@ class MathParser {
         this.expect("symbol", ";");
         return { kind: "local", role: kw.text, annotation: null, name: "_", value, site: kw.site };
       }
-      if (
-        this.current.kind === "word" &&
-        (this.peek().kind === "word" || this.peek().text === "<")
-      ) {
+      if (this.current.text === "(" ||
+          (this.current.kind === "word" && (this.peek().kind === "word" || this.peek().text === "<"))) {
         annotation = this.parseType();
       }
       const nameTok = this.expect("word", null, "local variable name");
@@ -4186,6 +4185,11 @@ class MathParser {
       );
     }
     const lhs = this.parseExpression();
+    if (this.current.kind === "symbol" && ["&=", "|=", "^="].includes(this.current.text)) {
+      const op = this.current;
+      throw new HoldFastError("unsupported", op.site.line, op.site.column,
+        "bitwise assignments on fixed-width integers require the native compiler");
+    }
     if (
       this.current.kind === "symbol" &&
       ["=", "+=", "-="].includes(this.current.text)
@@ -4225,17 +4229,19 @@ class MathParser {
   }
 
   isLambdaStart() {
-    if (this.current.kind === "word" && this.peek().text === "=>") {
-      return true;
-    }
+    return (this.current.kind === "word" && this.peek().text === "=>") || this.parenthesizedBefore("=>");
+  }
+
+  parenthesizedBefore(symbol) {
     if (this.current.text !== "(") return false;
     let depth = 0;
     for (let i = this.index; i < this.tokens.length; i += 1) {
+      if (this.tokens[i].kind !== "symbol") continue;
       if (this.tokens[i].text === "(") depth += 1;
       else if (this.tokens[i].text === ")") {
         depth -= 1;
         if (depth === 0) {
-          return this.tokens[i + 1] && this.tokens[i + 1].text === "=>";
+          return this.tokens[i + 1]?.text === symbol;
         }
       }
     }
@@ -4552,18 +4558,7 @@ class MathParser {
       if (this.match("symbol", ")")) {
         return { kind: "unit", site: tok.site };
       }
-      const first = this.parseExpression();
-      if (this.match("symbol", ",")) {
-        const items = [first];
-        while (this.current.text !== ")" && this.current.kind !== "eof") {
-          items.push(this.parseExpression());
-          if (!this.match("symbol", ",")) break;
-        }
-        this.expect("symbol", ")");
-        return { kind: "tuple", items, site: tok.site };
-      }
-      this.expect("symbol", ")");
-      return first;
+      return this.parseGroupOrTuple("tuple", tok.site, () => this.parseExpression());
     }
     if (tok.kind === "word") {
       this.advance();
@@ -5123,7 +5118,7 @@ const HOLDFAST_GENERIC_ANGLE_SOURCE =
 const HOLDFAST_CALL_SUFFIX_SOURCE = `\\s*(?:${HOLDFAST_GENERIC_ANGLE_SOURCE}(?:[-~]>|[-~](?!>)|[^<>=\\r\\n;{}&|~-]|<[^<>=\\r\\n;{}&|]*>)*>\\s*\\(|\\()`;
 const HOLDFAST_NUM_SUFFIX_SOURCE = "(?:u8|u16|u32|u64|usize|byte|i8|i16|i32|i64)?\\b";
 const HOLDFAST_OPERATOR_SOURCE =
-  "<==>|==>|\\.\\.|=>|->|~>|\\|>|==|!=|<=|>=|&&|\\|\\||\\+=|-=|\\*=|\\/=|%=|[+*\\/%!=<>~^&|?$-]";
+  "<==>|==>|\\.\\.|=>|->|~>|\\|>|==|!=|<=|>=|&&|\\|\\||[+*/%&|^-]=|[+*\\/%!=<>~^&|?$-]";
 
 export const HOLDFAST_LEXICAL_PATTERNS = Object.freeze({
   regionParam: /'[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/,
@@ -5657,6 +5652,26 @@ class MathElaborator {
   }
 
   matchPattern(pattern, value) {
+    if (pattern.kind === "unit_pat") {
+      return { matched: value?.__kind === "unit", bindings: new Map() };
+    }
+    if (pattern.kind === "tuple_pat") {
+      if (value?.__kind !== "tuple" || value.items.length !== pattern.items.length) {
+        return { matched: false, bindings: new Map() };
+      }
+      const bindings = new Map();
+      for (const [i, item] of pattern.items.entries()) {
+        const sub = this.matchPattern(item, value.items[i]);
+        if (!sub.matched) return { matched: false, bindings: new Map() };
+        for (const [name, binding] of sub.bindings) {
+          if (bindings.has(name)) {
+            throw new HoldFastError("name", item.site.line, item.site.column, `duplicate pattern binding '${name}'`);
+          }
+          bindings.set(name, binding);
+        }
+      }
+      return { matched: true, bindings };
+    }
     if (pattern.kind === "wildcard") {
       return { matched: true, bindings: new Map() };
     }
@@ -6617,6 +6632,9 @@ class MathElaborator {
 
   sampleValueForType(typeNode, env) {
     if (!typeNode) return 0n;
+    if (typeNode.kind === "tuple_type") {
+      return { __kind: "tuple", items: typeNode.items.map((item) => this.sampleValueForType(item, env)) };
+    }
     if (typeNode.kind === "mode_type") {
       return this.sampleValueForType(typeNode.inner, env);
     }
@@ -6637,6 +6655,7 @@ class MathElaborator {
       };
     }
     if (typeNode.kind === "named_type") {
+      if (typeNode.name === "Unit") return { __kind: "unit" };
       if (typeNode.name === "Nat" || typeNode.name === "usize" || typeNode.name === "u32") return 0n;
       if (typeNode.name === "bool") return false;
       if (typeNode.name === "String") return "";

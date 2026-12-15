@@ -639,6 +639,17 @@ for (const [stateName, rules] of Object.entries(monarch.tokenizer)) {
 if (!Object.isFrozen(mod.HOLDFAST_LEXICAL_PATTERNS) || !(mod.HOLDFAST_LEXICAL_PATTERNS.callableWord instanceof RegExp)) {
   throw new Error("Expected frozen HOLDFAST_LEXICAL_PATTERNS export with shared RegExp patterns");
 }
+for (const op of ["&=", "|=", "^="]) {
+  if (mod.HOLDFAST_LEXICAL_PATTERNS.operatorPrefix.exec(op + "1u8")?.[0] !== op) {
+    throw new Error(`Browser highlighting split ${op}`);
+  }
+  const source = `module Bits; public u8 Mask() { var bits = 0u8; bits${op}1u8; return bits; }`;
+  const result = await mod.browserApi("/api/compile", { source });
+  if (result.ok || result.error?.kind !== "unsupported" || result.error.column !== source.indexOf(op) + 1 ||
+      !result.error.message.includes("native compiler")) {
+    throw new Error(`Browser did not direct ${op} to native checking: ${JSON.stringify(result)}`);
+  }
+}
 const tracker = mod.createTicketTracker((snap) => snap.ok);
 const t1 = tracker.next("compile");
 if (!tracker.isCurrent("compile", t1, { ok: true }) || tracker.isCurrent("compile", t1, { ok: false })) {
@@ -655,6 +666,42 @@ if (!read.ok || read.value !== "42") {
   throw new Error(`Dependent builtins failed in an ordinary function: ${JSON.stringify(read)}`);
 }
 const ordinarySource = "module Ordinary; public Nat Value() => 42;";
+const tupleSource = [
+  "module Tuples;",
+  "public (Nat, Unit, (Nat, Nat,),) Parts() => (10, (), (20, 12,),);",
+  "public (Nat) Sum((Nat, Unit, (Nat, Nat,),) parts) {",
+  "    let (x, (), rest,) = parts;",
+  "    let (Nat, Nat,) pair = rest;",
+  "    return match (pair) { ((y, (z),)) => (x + y + z) };",
+  "}",
+].join("\n");
+for (const source of [tupleSource, tupleSource.replaceAll(",)", ")")]) {
+  const result = await mod.browserApi("/api/evaluate", { source, expression: "Sum(Parts())", valueType: "Nat" });
+  if (!result.ok || result.value !== "42") {
+    throw new Error(`Browser changed tuple arity or grouping: ${JSON.stringify(result)}`);
+  }
+}
+for (const declaration of [
+  "(Nat,) F() => 1;",
+  "() F() => ();",
+  "Nat F() => (1,);",
+  "Nat F() => match (1) { (x,) => x };",
+  "Nat F() { let (Nat,) x = 1; return x; }",
+  "Nat F() { let (x,,) = 1; return x; }",
+  "(Nat, Nat,,) F() => (1, 2);",
+  "(Nat, Nat) F() => (1, 2,,);",
+]) {
+  const result = await mod.browserApi("/api/compile", { source: `module Tuples; public ${declaration}` });
+  if (result.ok || result.error?.kind !== "syntax") {
+    throw new Error(`Browser did not refuse malformed tuple ${declaration}: ${JSON.stringify(result)}`);
+  }
+}
+const duplicateTuple = await mod.browserApi("/api/compile", {
+  source: "module Tuples; public Nat F() { let (x, x,) = (1, 2,); return x; }",
+});
+if (duplicateTuple.ok || duplicateTuple.error?.kind !== "name") {
+  throw new Error(`Browser lost a duplicate tuple binding: ${JSON.stringify(duplicateTuple)}`);
+}
 const exactDecimal = "9007199254740993";
 for (const [prefix, digits] of [
   ["", exactDecimal],
@@ -808,6 +855,33 @@ const unchecked = await mod.browserApi("/api/compile", {
 if (!unchecked.ok || unchecked.sourceStatus !== "evaluation-preview" || unchecked.gallina !== null ||
     unchecked.uncheckedClaims?.[0]?.name !== "EveryNatIsZero") {
   throw new Error("A browser sample was presented as a proof");
+}
+for (const declaration of ["lemma Identity(Nat n) ensures n == n", "theorem Identity() ensures 1 == 1"]) {
+  const result = await mod.browserApi("/api/compile", { source: `module Claims; public ${declaration} proof {}` });
+  if (!result.ok || result.sourceStatus !== "evaluation-preview" || result.gallina !== null ||
+      result.uncheckedClaims?.[0]?.name !== "Identity") {
+    throw new Error(`Empty proof lost its unchecked obligation: ${JSON.stringify(result)}`);
+  }
+}
+const closedFalse = await mod.browserApi("/api/compile", {
+  source: "module Claims; public theorem Wrong()\n    ensures 1 == 2\n    proof {}",
+});
+if (closedFalse.ok || closedFalse.error?.kind !== "type" || closedFalse.error.line !== 2 || closedFalse.error.column !== 5) {
+  throw new Error(`Closed false claim lost its ensures location: ${JSON.stringify(closedFalse)}`);
+}
+for (const [tail, kind] of [
+  ["proof {}", "syntax"],
+  ["restores true proof {}", "syntax"],
+  ["ensures true ensures true proof {}", "type"],
+  ["ensures true proof {", "syntax"],
+  ["ensures true proof { assert true;", "syntax"],
+]) {
+  const source = `module Claims; public lemma Bad() ${tail}`;
+  const result = await mod.browserApi("/api/compile", { source });
+  if (result.ok || result.error?.kind !== kind ||
+      (kind === "type" && result.error.column !== source.indexOf("proof") + 1)) {
+    throw new Error(`Browser accepted malformed proof ${tail}: ${JSON.stringify(result)}`);
+  }
 }
 for (const expression of [
   "forall (Nat n) => n == 0",
