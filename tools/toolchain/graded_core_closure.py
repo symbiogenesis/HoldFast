@@ -25,7 +25,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Sequence
 from pathlib import Path
 from typing import cast
 
@@ -35,6 +34,7 @@ from toolchain import (
     elaborate_types,
     first_slice,
     lower_bound,
+    native_slot_replay,
     proofenv,
     rocq_audit_shadow,
     rocq_cache,
@@ -140,19 +140,19 @@ def _unit_imports(gallina: str) -> list[str]:
     return imports
 
 
-def _toposort_rocq_units(root: Path, tracked: Sequence[str]) -> list[str]:
-    """Topologically sort tracked ``tools/rocq/*.v`` paths by local ``Require`` edges."""
+def _toposort_rocq_units(sources: dict[str, bytes]) -> list[str]:
+    """Order generated and tracked units together by local ``Require`` edges."""
     stem_to_rel: dict[str, str] = {}
-    for rel in tracked:
+    for rel in sources:
         stem = Path(rel).stem
         if stem in stem_to_rel:
             raise ValueError(f"duplicate Rocq unit stem {stem!r}: {stem_to_rel[stem]} vs {rel}")
         stem_to_rel[stem] = rel
 
     deps: dict[str, list[str]] = {}
-    for rel in tracked:
+    for rel, data in sources.items():
         stem = Path(rel).stem
-        text = (root / rel).read_text(encoding="utf-8")
+        text = data.decode("utf-8")
         deps[stem] = [
             imp
             for imp in _unit_imports(text)
@@ -174,7 +174,7 @@ def _toposort_rocq_units(root: Path, tracked: Sequence[str]) -> list[str]:
         state[stem] = 2
         ordered.append(stem_to_rel[stem])
 
-    for rel in sorted(tracked):
+    for rel in sorted(sources):
         visit(Path(rel).stem)
     return ordered
 
@@ -191,19 +191,40 @@ def bounded_bytes_gallina(root: Path) -> bytes:
     return generated.encode("utf-8")
 
 
+def bounded_words_gallina() -> bytes:
+    """Replay word arithmetic in the [FIFO proof](../rocq/bounded_fifo.v) using the provider's types."""
+    return ("Require Import bounded_bytes.\nImport HoldFast_Collections_Bytes.\n"
+            + elaborate_types._EXTENT_PRELUDE + elaborate_types._WORD_REPLAY_PRELUDE).encode()
+
+
 def replay_full_rocq_tree(root: Path) -> dict[str, object]:
     """Compile every tracked ``tools/rocq/*.v`` unit from a clean temp dir and audit via ``rocqchk``."""
     t_start = time.perf_counter()
     tracked = _tracked_rocq_files(root)
     if not tracked:
         raise RuntimeError(f"no tools/rocq/*.v files found under {root}")
-    ordered_rels = _toposort_rocq_units(root, tracked)
 
     expected_sha256 = carrier_sha256()
     carrier_src = carrier_bytes()
     packet_src = first_slice.packet_gallina(root)
     search_src = lower_bound.word_prelude()
     collection_src = bounded_bytes_gallina(root)
+    words_src = bounded_words_gallina()
+    _, slots_src = native_slot_replay.project_source(root)
+    generated = {
+        f"{CARRIER_UNIT}.v": carrier_src,
+        "FirstSlice.v": packet_src,
+        "WordSearchPrelude.v": search_src,
+        "bounded_bytes.v": collection_src,
+        "bounded_words.v": words_src,
+        "emitted_slots.v": slots_src,
+    }
+    for name, data in generated.items():
+        solver_ledger.check_kernel_profile(data.decode())
+        if solver_ledger.ledger(data.decode()):
+            raise ValueError(f"{name} introduces solver assumptions")
+    sources = generated | {rel: (root / rel).read_bytes() for rel in tracked}
+    ordered_rels = _toposort_rocq_units(sources)
     compiler = [*proofenv.rocq_command(), "-q"]
     solver_ledger.check_prover_flags(compiler)
 
@@ -217,13 +238,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
                 f"{CARRIER_UNIT} SHA-256 mismatch: expected {expected_sha256}, got {verified_sha256}"
             )
 
-        units = [
-            (f"{CARRIER_UNIT}.v", carrier_src),
-            ("FirstSlice.v", packet_src),
-            ("WordSearchPrelude.v", search_src),
-            ("bounded_bytes.v", collection_src),
-        ]
-        units.extend((Path(rel).name, (root / rel).read_bytes()) for rel in ordered_rels)
+        units = [(Path(rel).name, sources[rel]) for rel in ordered_rels]
 
         rocq_cache.materialize_units(tmp_dir, units, compiler=compiler)
         unit_names = [Path(name).stem for name, _ in units]
@@ -240,12 +255,14 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
     elapsed_s = round(time.perf_counter() - t_start, 3)
     return {
         "unit_count": len(unit_names),
-        "tracked_count": len(ordered_rels),
+        "tracked_count": len(tracked),
         "unit_names": unit_names,
         "carrier_sha256": expected_sha256,
         "first_slice_gallina_sha256": sha256_bytes(packet_src),
         "word_search_prelude_sha256": sha256_bytes(search_src),
         "bounded_bytes_gallina_sha256": sha256_bytes(collection_src),
+        "bounded_words_gallina_sha256": sha256_bytes(words_src),
+        "emitted_slots_sha256": sha256_bytes(slots_src),
         "rocqchk_axioms": rocqchk_axioms,
         "elapsed_s": elapsed_s,
     }
@@ -270,6 +287,8 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
     packet_importers: list[str] = []
     search_importers: list[str] = []
     collection_importers: list[str] = []
+    fifo_importers: list[str] = []
+    slot_importers: list[str] = []
     for rel, data in sources.items():
         text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         solver_ledger.check_kernel_profile(text)
@@ -285,7 +304,13 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
             search_importers.append(rel)
         if "bounded_bytes" in imports:
             collection_importers.append(rel)
-    importers = set(carrier_importers).union(packet_importers, search_importers, collection_importers)
+        if "bounded_words" in imports:
+            fifo_importers.append(rel)
+        if "emitted_slots" in imports:
+            slot_importers.append(rel)
+    importers = set(carrier_importers).union(
+        packet_importers, search_importers, collection_importers, fifo_importers, slot_importers,
+    )
     return {
         "tracked_count": len(sources),
         "tracked_files": list(sources),
@@ -293,6 +318,8 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
         "first_slice_importers": packet_importers,
         "word_search_importers": search_importers,
         "bounded_bytes_importers": collection_importers,
+        "bounded_words_importers": fifo_importers,
+        "emitted_slots_importers": slot_importers,
         "self_contained_count": len(sources) - len(importers),
         "kernel_profile": "minimal-cic-clean",
         "solver_trust_axioms": 0,

@@ -13,7 +13,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import first_slice, lower_bound
+from toolchain import first_slice, lower_bound, native_slot_replay
 from toolchain import graded_core_closure as gcc
 from toolchain.hashing import sha256_bytes
 
@@ -42,8 +42,12 @@ def _static_audit_and_carrier_digest() -> None:
     ensure("tools/rocq/graded_core_closure.v" in tracked, "graded_core_closure.v missing from tracked files")
     ensure(tree_audit["word_search_importers"] == ["tools/rocq/lower_bound_words.v"],
            f"unexpected word search dependencies: {tree_audit['word_search_importers']!r}")
-    ensure(tree_audit["bounded_bytes_importers"] == ["tools/rocq/bounded_collections.v"],
+    ensure(tree_audit["bounded_bytes_importers"] == ["tools/rocq/bounded_collections.v", "tools/rocq/bounded_fifo.v"],
            f"unexpected byte collection dependencies: {tree_audit['bounded_bytes_importers']!r}")
+    ensure(tree_audit["bounded_words_importers"] == ["tools/rocq/bounded_fifo.v"],
+           f"unexpected FIFO word dependencies: {tree_audit['bounded_words_importers']!r}")
+    ensure(tree_audit["emitted_slots_importers"] == ["tools/rocq/native_slot_check.v"],
+           f"unexpected slot dependencies: {tree_audit['emitted_slots_importers']!r}")
     ensure(tree_audit["first_slice_importers"] == [
         "tools/rocq/packet_auxiliary.v",
         "tools/rocq/packet_laws.v",
@@ -78,17 +82,11 @@ def _static_audit_and_carrier_digest() -> None:
         with raises(ValueError):
             gcc.verify_carrier_digest(carrier_file)
 
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25fd-cycle-test-") as tmp:
-        cycle_root = Path(tmp)
-        rocq_dir = cycle_root / "tools" / "rocq"
-        rocq_dir.mkdir(parents=True)
-        (rocq_dir / "cycle_a.v").write_text("Require Import cycle_b.\n", encoding="utf-8")
-        (rocq_dir / "cycle_b.v").write_text("Require Import cycle_a.\n", encoding="utf-8")
-        with raises(ValueError):
-            gcc._toposort_rocq_units(
-                cycle_root,
-                ["tools/rocq/cycle_a.v", "tools/rocq/cycle_b.v"],
-            )
+    with raises(ValueError):
+        gcc._toposort_rocq_units({
+            "generated.v": b"Require Import tracked.",
+            "tools/rocq/tracked.v": b"Require Import generated.",
+        })
 
 
 def _prior_work_and_cli() -> None:
@@ -167,7 +165,7 @@ def _native_rocq_closure_replay() -> None:
     tracked_files = cast("list[str]", tree_audit["tracked_files"])
     unit_names = cast("list[str]", full_tree["unit_names"])
     expected_units = {Path(rel).stem for rel in tracked_files} | {
-        gcc.CARRIER_UNIT, "FirstSlice", "WordSearchPrelude", "bounded_bytes",
+        gcc.CARRIER_UNIT, "FirstSlice", "WordSearchPrelude", "bounded_bytes", "bounded_words", "emitted_slots",
     }
     ensure(set(unit_names) == expected_units, f"unexpected full-tree unit set: {unit_names!r}")
     ensure(full_tree["first_slice_gallina_sha256"] == sha256_bytes(first_slice.packet_gallina(root)),
@@ -176,6 +174,10 @@ def _native_rocq_closure_replay() -> None:
            "full-tree replay checked different word definitions from the search proof")
     ensure(full_tree["bounded_bytes_gallina_sha256"] == sha256_bytes(gcc.bounded_bytes_gallina(root)),
            "full-tree replay checked different byte definitions from the public provider")
+    ensure(full_tree["bounded_words_gallina_sha256"] == sha256_bytes(gcc.bounded_words_gallina()),
+           "full-tree replay checked different word definitions from the FIFO proof")
+    ensure(full_tree["emitted_slots_sha256"] == sha256_bytes(native_slot_replay.project_source(root)[1]),
+           "full-tree replay checked different slot commands from the copy service")
     ensure(full_tree["unit_count"] == len(unit_names), f"unit_count mismatch: {full_tree!r}")
     ensure(full_tree["tracked_count"] == len(tracked_files), f"tracked_count mismatch: {full_tree!r}")
     elapsed_s = full_tree["elapsed_s"]

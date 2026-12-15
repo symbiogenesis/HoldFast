@@ -12,7 +12,7 @@ from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     assurance_presets,
     elaborate,
-    elaborate_types,
+    graded_core_closure,
     packages,
     parser,
     rocq_cache,
@@ -111,8 +111,6 @@ def _model() -> None:
     rocq = TOOLS / "rocq"
     laws = (rocq / "bounded_collections.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(laws)
-    words = ("Require Import bounded_bytes.\nImport HoldFast_Collections_Bytes.\n"
-             + elaborate_types._EXTENT_PRELUDE + elaborate_types._WORD_REPLAY_PRELUDE)
     fifo = (rocq / "bounded_fifo.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(fifo)
     audit = ("append_frame", "enqueue_transfer", "dequeue_transfer", "enqueue_order", "dequeue_order",
@@ -127,7 +125,7 @@ def _model() -> None:
             ("proof_transfer_trial.v", (rocq / "proof_transfer_trial.v").read_bytes()),
             ("bounded_bytes.v", generated.encode()),
             ("bounded_collections.v", laws.encode()),
-            ("bounded_words.v", words.encode()),
+            ("bounded_words.v", graded_core_closure.bounded_words_gallina()),
             ("bounded_fifo.v", fifo.encode()),
         ],
         audit_imports=("bounded_bytes", "bounded_collections", "bounded_fifo"),

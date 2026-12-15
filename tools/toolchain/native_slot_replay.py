@@ -245,10 +245,15 @@ def verify_projection(root: Path, projection: bytes) -> list[str]:
     return axioms
 
 
-def qualify(root: Path) -> dict[str, object]:
+def project_source(root: Path) -> tuple[dict[str, object], bytes]:
+    """Generate the slot unit from the checked copy service for both replay paths."""
     service = native_stage0_ir.lower_source_to_stage0_ir(root, Path("examples/copy_service.hf"), schema=2)
+    return service, project(cast("Row", service["erased_ir"]))
+
+
+def qualify(root: Path) -> dict[str, object]:
+    service, projection = project_source(root)
     ir = cast("Row", service["erased_ir"])
-    projection = project(ir)
     axioms = verify_projection(root, projection)
     return {
         "accepted": True, "scope": "stage0-schema2-copy-slot-replay",
