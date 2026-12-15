@@ -700,15 +700,6 @@ overlapping/shared-mutation attempts. Their acceptance is no semantic verdict.
   The parser checks each pair independently in bindings, `match` arms and
   `is` tests. A line break inside a comment or literal counts. Wrapping
   the expression after `=` has no effect on the pattern.
-
-  ```hf
-  let (count, ready) = status;
-  let (
-      owner,
-      (receipt, token),
-  ) = package;
-  ```
-
 - **Pattern bindings.** Token shape separates
   [bindings and constructors](#shared-operators-and-local-elimination).
   `== EXPR` makes a `pin_pattern` whose expression has bitwise-or precedence.
@@ -750,6 +741,17 @@ Local bindings use `let [T] name = value;` or `var [T] name = value;`.
 Both pure routes accept typed immutable `Nat` and `bool` locals, whose
 schema-1 `type` field is null when omitted. An annotation must match the
 initializer. The formatter preserves the authored form.
+
+In these [tuple bindings](#concise-authoring-syntax), only the outer
+pattern in the second binding spans multiple lines.
+
+```hf
+let (count, ready) = status;
+let (
+    owner,
+    (receipt, token),
+) = package;
+```
 
 Match arms begin with `Pattern [when EXPR] =>`. In an expression match,
 separate the arm values with commas and optionally add a trailing comma.
