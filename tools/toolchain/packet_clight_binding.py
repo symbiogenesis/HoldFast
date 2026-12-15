@@ -4,10 +4,6 @@
 import re
 from typing import Final
 
-from toolchain import packet_clight_dump
-
-type Record = dict[str, object]
-
 _TYPES: Final = {
     "u8": "(Tint I8 Unsigned noattr)",
     "u64": "(Tlong Unsigned noattr)",
@@ -81,40 +77,4 @@ Theorem observed_read (cp : compartment) :
     {_declarations(params)} [] {_declarations(temps)} {code} /\\
   read_site = Scall (Some {_variable(output)[0]}) {function} {_arguments(args)}.
 Proof. split; reflexivity. Qed.
-"""
-
-
-_PRIMITIVES: Final = {
-    ("move", "Cap"): "MoveCap", ("move", "I64"): "Move64", ("move", "I32"): "Move32",
-    ("advance", "Cap"): "Advance", ("load", "I64"): "Load64", ("load", "I32"): "Load8",
-}
-
-
-def observed_operations(manifest: Record) -> tuple[list[Record], str]:
-    """Translate the Q39 operation records used by the [caller and reader](PacketClightCaller.v)."""
-    operations = packet_clight_dump._records(manifest, "operations")
-    selected: list[Record] = []
-    terms = []
-    for owner, numbers in ((50, range(1, 8)), (81, range(5, 9))):
-        for number in numbers:
-            token = f"__vos_typed_{owner}_{number}"
-            row, = (item for item in operations if item.get("token") == token)
-            if (packet_clight_dump._identifier(row, "function_id") != owner
-                    or packet_clight_dump._identifier(row, "operation_id") != number):
-                raise ValueError(f"wrong owner or operation number for {token}")
-            operation = row.get("operation")
-            result = row.get("result_kind")
-            if not isinstance(operation, dict) or not isinstance(result, list) or len(result) != 1:
-                raise ValueError(f"invalid typed operation for {token}")
-            role, kind = str(operation.get("name")), str(result[0])
-            primitive = _PRIMITIVES.get((role, kind))
-            if primitive is None:
-                raise ValueError(f"unsupported typed operation for {token}")
-            checked = packet_clight_dump._producer(row, role, kind)
-            selected.append({"token": token, "operation": checked, "primitive": primitive})
-            terms.append(f'(typed_builtin "{token}" {primitive}, {primitive})')
-    return selected, """
-Theorem observed_operations :
-  packet_operations = [""" + ";\n    ".join(terms) + """].
-Proof. reflexivity. Qed.
 """

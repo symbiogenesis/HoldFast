@@ -12,6 +12,7 @@ from tests.test_holdfast_packet_clight_dump import _typed_input
 from tests.test_holdfast_packet_clight_reader import _input
 from toolchain import (
     packet_clight_binding,
+    packet_clight_caller,
     packet_clight_dump,
     packet_clight_nodes,
     packet_clight_representation,
@@ -152,7 +153,7 @@ def _read_binding() -> None:
 
 def _operation_binding() -> None:
     _, manifest = _input()
-    operations, binding = packet_clight_binding.observed_operations(manifest)
+    operations, binding = packet_clight_caller.observed_operations(manifest)
     ensure([row["primitive"] for row in operations] == [
         "MoveCap", "MoveCap", "Advance", "Load64", "Move64", "Advance", "Load8",
         "MoveCap", "MoveCap", "Move64", "Move32",
@@ -171,7 +172,7 @@ def _operation_binding() -> None:
         changed = deepcopy(manifest)
         cast("list[dict[str, object]]", changed["operations"])[index].update(fields)
         with raises(ValueError, msg=f"unexpected operation {fields}"):
-            packet_clight_binding.observed_operations(changed)
+            packet_clight_caller.observed_operations(changed)
 
 
 def cases() -> list[Case]:

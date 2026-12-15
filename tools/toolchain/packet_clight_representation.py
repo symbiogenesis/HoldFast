@@ -122,7 +122,7 @@ def _caller(work: Path, source: bytes, observation: Record, manifest: Record) ->
     branch = packet_clight_caller.observed_equality(nodes)
     if sha256_bytes(("\n".join(nodes) + "\n").encode("ascii")) != observation["nodes_sha256"]:
         raise ValueError("checksum caller digest differs from the checked nodes")
-    operations, dispatch = packet_clight_binding.observed_operations(manifest)
+    operations, dispatch = packet_clight_caller.observed_operations(manifest)
     binding = (branch + dispatch).encode()
     audit = _unit(work, _CALLER, source + binding, {
         "observed_caller": (), "observed_operations": (), "checksum_entry": _POINTER,

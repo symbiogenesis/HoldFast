@@ -711,7 +711,7 @@ caller observations come from the same rebuild.
 | Report field | What the proof checks |
 | --- | --- |
 | [`linkage`](toolchain/PacketClightLink.v) | The last definition of symbol 50 resolves to the reader and no local shadows it. All six stores to a fresh 40-byte descriptor can succeed. Successful stores in a separate block establish the field values and preserve the arena bytes and permissions. |
-| [`caller.operations`](toolchain/packet_clight_binding.py#observed_operations) | The seven reader operations and four caller moves match the proof's dispatch table. Every modeled operation takes and returns values of its declared types. The I32 move at the return site accepts only an unsigned byte. |
+| [`caller.operations`](toolchain/packet_clight_caller.py#observed_operations) | The seven reader operations and four caller moves match the proof's dispatch table. Every modeled operation takes and returns values of its declared types. The I32 move at the return site accepts only an unsigned byte. |
 | [`caller`](toolchain/PacketClightCaller.v#checksum_caller) | After the eight-byte clear, an index below the payload length leads to the three argument moves, the call, the result move and the byte cast into temporary 80. Otherwise the branch skips the read and preserves all temporaries. Both executions preserve memory and have an empty trace. |
 
 The replay rejects storing the length as the cursor or passing the payload
