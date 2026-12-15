@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Compare the [represented word counter](../../examples/word_count_spans.hf) with an ordered dictionary."""
+
+from collections.abc import Iterator
+from dataclasses import replace
+from typing import cast
+
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import (
+    elaborate,
+    gallina_module_name,
+    parser,
+    rocq_cache,
+    solver_ledger,
+    sync_lowering,
+)
+from toolchain.ast import HoldFastError
+
+INDEPENDENT_CASES = True
+_ROOT = TOOLS.parent
+_SOURCE = _ROOT / "examples/word_count_spans.hf"
+_WORDS = (b"", b"a", b"b", b"c", b"ab", b"red", b"rex", b"blue", "é".encode(), b"\0")
+
+
+def _source_proofs() -> None:
+    units: list[tuple[str, bytes]] = []
+    refs: list[str] = []
+    with parser.cached_build(_ROOT) as compiled:
+        for path, name in ((_SOURCE.with_name("word_count.hf"), "Examples.WordCount"),
+                           (_SOURCE, "Examples.WordCountSpans")):
+            source = path.read_bytes()
+            checked = elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
+            ensure(not solver_ledger.ledger(checked.gallina), "solver trust in word counter")
+            exports = solver_ledger.math_exports(checked.gallina)
+            if path == _SOURCE:
+                obligations = [item for item in exports if "_restores_" in item]
+                ensure(len(obligations) == 10, f"missing span descriptor guarantees: {obligations}")
+            else:
+                lemmas = ("_ScratchKeysSurviveAndSlotsDoNotOverflow", "_ExhaustionPreservesTable",
+                          "_ExhaustionPreservesTable_ensures_1")
+                obligations = [item for item in exports if item.endswith(lemmas)]
+                ensure(len(obligations) == 3, f"missing mathematical word-count guarantees: {exports}")
+            refs.extend(f"{gallina_module_name(name)}.{item}" for item in obligations)
+            units.append((path.stem + ".v", checked.gallina.encode()))
+        overlap = _SOURCE.read_bytes().replace(b"keys.Disjoint(word) && ", b"")
+        with raises(HoldFastError) as rejected:
+            elaborate.elaborate(overlap, parser.parse_source(compiled, overlap, surface=True))
+        error = rejected.exception
+        ensure(error.kind == "type" and "call precondition" in error.message
+               and overlap.splitlines()[error.line - 1].strip().startswith(b"SaveWord("),
+               f"unexpected alias refusal at {error.line}: {error.message}")
+    axioms, _, _ = rocq_cache.verify_gallina_units(
+        units, audit_imports=("word_count", "word_count_spans"), theorem_refs=refs, module_name="WordCount",
+    )
+    ensure(not axioms, f"word-count replay declared assumptions: {axioms}")
+
+
+def _reference() -> Iterator[tuple[int, ...]]:
+    for path in range(len(_WORDS) ** 4):
+        counts: dict[bytes, int] = {}
+        for _ in range(4):
+            path, index = divmod(path, len(_WORDS))
+            word = _WORDS[index]
+            copied = 0
+            outcome = 1
+            if word in counts:
+                counts[word] += 1
+            elif len(counts) == 2:
+                outcome = 3
+            elif sum(map(len, counts)) + len(word) > 3:
+                outcome = 2
+            else:
+                counts[word] = 1
+                copied = len(word)
+            written = b"".join(counts)
+            metadata: list[int] = []
+            offset = 0
+            for key, count in counts.items():
+                metadata.extend((offset, len(key), count))
+                offset += len(key)
+            yield (outcome, copied, len(written), *written.ljust(3, b"\xee"), *metadata, *([0] * (6 - len(metadata))))
+    maximum = 2**64 - 1
+    for _ in range(2):
+        yield (4, 0, 3, *b"abc", 0, 2, maximum, 2, 1, maximum)
+
+
+def _native() -> None:
+    source = _SOURCE.read_bytes()
+    with parser.cached_build(_ROOT) as compiled:
+        unit = sync_lowering.lower_module(source, parser.parse_source(compiled, source, surface=True))
+    site = "backing[dst->cursor + i] = backing[src->cursor + i];"
+    ensure(unit.c_source.count(site) == 1, "cannot instrument key byte stores")
+    code = "static unsigned long copied;\n" + unit.c_source.replace(site, "++copied; " + site)
+    rows = ", ".join("{" + (", ".join(map(str, word)) or "0") + "}" for word in _WORDS)
+    sizes = ", ".join(str(len(word)) for word in _WORDS)
+    driver = (f"#define WORDS {len(_WORDS)}UL\n"
+              f"static const unsigned char words[WORDS][4] = {{{rows}}};\n"
+              f"static const unsigned long sizes[WORDS] = {{{sizes}}};\n"
+              + (TOOLS / "tests/fixtures/word_count_spans.c").read_text(encoding="utf-8"))
+
+    def compare(program: str) -> None:
+        report = sync_lowering.verify_lowered_c(replace(unit, c_source=program), driver)
+        output = cast("str", report["stdout"]).splitlines()
+        for index, (line, expected) in enumerate(zip(output, _reference(), strict=True)):
+            actual = tuple(map(int, line.split()))
+            ensure(actual == expected, f"word step {index}: observed {actual}, expected {expected}")
+
+    compare(code)
+    for good, bad in (
+        ("holdfast_span_read(backing, word, i)", "holdfast_span_read(backing, word, 0UL)"),
+        ("return HF_TAG_Update_EntriesFull;", "return HF_TAG_Update_KeyBytesFull;"),
+        ("return HF_TAG_Update_KeyBytesFull;", "tbl->Written = 0; return HF_TAG_Update_KeyBytesFull;"),
+    ):
+        ensure(code.count(good) == 1, f"lost word-count mutation site: {good}")
+        with raises(AssertionError) as rejected:
+            compare(code.replace(good, bad))
+        ensure("word step " in str(rejected.exception), str(rejected.exception))
+
+
+def cases() -> list[Case]:
+    return [
+        Case("mathematical word-count and represented descriptor proofs, alias refusal", _source_proofs, lane="toolchain"),
+        Case("word-count paths, full keys, scratch reuse, overflow and three mutants", _native, lane="toolchain"),
+    ]

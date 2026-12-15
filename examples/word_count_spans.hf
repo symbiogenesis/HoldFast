@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0
+// Represented byte storage for the [bounded word counter](word_count.hf).
+module Examples.WordCountSpans;
+
+public record Entry(usize Offset, usize Length, usize Count);
+public record WordTable(usize Written, Entry First, Entry Second);
+
+public union Update
+{
+    Counted;
+    KeyBytesFull;
+    EntriesFull;
+    CountOverflow;
+}
+
+private bool Matches(in Span<byte> keys, Entry entry, in Span<byte> word)
+    requires keys.CanRead && word.CanRead
+{
+    if (entry.Count == 0usize || entry.Length != word.Length || entry.Offset > keys.Length)
+    {
+        return false;
+    }
+    if (word.Length > keys.Length - entry.Offset)
+    {
+        return false;
+    }
+    foreach (let i in 0usize .. word.Length)
+    {
+        let pos = entry.Offset.WrappingAdd(i);
+        if (pos >= keys.Length || keys[pos] != word[i])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+private Unit SaveWord(ref Span<byte> keys, usize offset, in Span<byte> word)
+    requires keys.CanRead && keys.CanWrite && word.CanRead
+    requires keys.Disjoint(word)
+    requires offset <= keys.Length && word.Length <= keys.Length - offset
+{
+    var dst = keys.Slice(offset, word.Length);
+    let src = word.Slice(0usize, word.Length);
+    dst.CopyPrefix(src, word.Length);
+}
+
+private Update UpdateEntries(ref WordTable tbl, in Span<byte> keys, in Span<byte> word)
+    requires keys.CanRead && word.CanRead && tbl.Written <= keys.Length
+{
+    if (Matches(in keys, tbl.First, in word))
+    {
+        if (tbl.First.Count == usize.Max)
+        {
+            return CountOverflow;
+        }
+        tbl.First = tbl.First with { Count = tbl.First.Count.WrappingAdd(1usize) };
+        return Counted;
+    }
+    if (Matches(in keys, tbl.Second, in word))
+    {
+        if (tbl.Second.Count == usize.Max)
+        {
+            return CountOverflow;
+        }
+        tbl.Second = tbl.Second with { Count = tbl.Second.Count.WrappingAdd(1usize) };
+        return Counted;
+    }
+    if (tbl.First.Count != 0usize && tbl.Second.Count != 0usize)
+    {
+        return EntriesFull;
+    }
+    if (word.Length > keys.Length - tbl.Written)
+    {
+        return KeyBytesFull;
+    }
+    let added = Entry(tbl.Written, word.Length, 1usize);
+    tbl.Written = tbl.Written.WrappingAdd(word.Length);
+    if (tbl.First.Count == 0usize)
+    {
+        tbl.First = added;
+    }
+    else
+    {
+        tbl.Second = added;
+    }
+    return Counted;
+}
+
+/// Start with zero metadata. The caller validates UTF-8 and owns both buffers.
+public Update CountWord(ref WordTable tbl, ref Span<byte> keys, in Span<byte> word)
+    requires keys.CanRead && keys.CanWrite && word.CanRead
+    requires keys.Disjoint(word) && keys.Length == 3usize && tbl.Written <= keys.Length
+{
+    let start = tbl.Written;
+    let outcome = UpdateEntries(ref tbl, in keys, in word);
+    if (start < tbl.Written && word.Length <= keys.Length - start)
+    {
+        SaveWord(ref keys, start, in word);
+    }
+    return outcome;
+}

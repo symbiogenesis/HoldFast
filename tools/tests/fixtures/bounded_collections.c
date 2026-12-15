@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include <stdio.h>
+#include <stdint.h>
 #include <string.h>
 
 typedef unsigned char byte;
@@ -28,9 +29,42 @@ static int intact(Span s, index_t offset, index_t n) {
     CHECK(reads == (expected_reads) && writes == (expected_writes)); \
 } while (0)
 
+/* The span owns cap initialized bytes, even if fewer are logical entries.
+   The two arrays provide disjoint 256-slot allocations and separate guards. */
+static int relocate(byte *from, byte *to, index_t cap) {
+    byte staging[256], saved[256];
+    memcpy(saved, from, cap);
+    memset(staging, 0x28, sizeof staging);
+    memset(to, 9, 256);
+    struct holdfast_slots_u8 src = holdfast_slots_u8_init((uintptr_t)from, 256, from, from);
+    struct holdfast_slots_u8 dst = holdfast_slots_u8_init((uintptr_t)to, 256, to, staging);
+    src.live_count = cap;
+    CHECK(holdfast_slots_u8_disjoint(&src, &dst));
+    if (cap) {
+        CHECK(SaveAndMove(&src, &dst, cap) == saved[0]);
+    } else {
+        CHECK(MoveBacking(&src, &dst, cap));
+    }
+    CHECK(src.live_count == 0 && !src.has_rep_copy);
+    CHECK(dst.live_count == cap && !dst.has_rep_copy);
+    CHECK(!memcmp(saved, to, cap) && !memcmp(saved, staging, cap));
+    for (index_t i = cap; i < 256; ++i) {
+        CHECK(to[i] == 9 && staging[i] == 0x28);
+    }
+    byte replacement = cap ? (byte)(saved[0] ^ 0xff) : 73;
+    CHECK(!holdfast_slots_u8_push(&src, replacement));
+    CHECK(src.live_count == 1 && from[0] == replacement);
+    for (index_t i = 0; i < cap; ++i) {
+        CHECK(holdfast_slots_u8_read(&dst, i) == saved[i]);
+    }
+    return 0;
+}
+
 static int vector(index_t cap) {
-    byte a[258], before[258], v = 73;
-    memset(a, 9, sizeof a);
+    byte initial[258], moved[258], before[258], v = 73;
+    byte *a = initial;
+    memset(initial, 9, sizeof initial);
+    memset(moved, 9, sizeof moved);
     Span s = storage(1, cap);
     index_t n = 0;
     for (index_t i = 0; i < cap; ++i) {
@@ -39,9 +73,11 @@ static int vector(index_t cap) {
         PROBE(VectorAt(a, &s, n, i, &v), 1, 0);
         CHECK(v == i);
     }
-    memcpy(before, a, sizeof a);
+    memcpy(before, a, sizeof before);
     PROBE(!Append(a, &s, &n, 0), 0, 0);
     CHECK(n == cap);
+    CHECK(!relocate(initial + 1, moved + 1, cap));
+    a = moved;
     v = 73;
     PROBE(!VectorAt(a, &s, n, n, &v), 0, 0);
     CHECK(v == 73);
@@ -52,22 +88,26 @@ static int vector(index_t cap) {
     v = 73;
     PROBE(!Pop(a, &s, &n, &v), 0, 0);
     CHECK(n == 0 && v == 73 && intact(s, 1, cap));
-    CHECK(!memcmp(a, before, sizeof a) && a[0] == 9 && a[cap + 1] == 9);
+    CHECK(!memcmp(a, before, sizeof before) && a[0] == 9 && a[cap + 1] == 9);
     return 0;
 }
 
 static int fifo(index_t cap, index_t start) {
-    byte a[258], before[258], v = 73;
-    memset(a, 9, sizeof a);
+    byte initial[258], moved[258], before[258], v = 73;
+    byte *a = initial;
+    memset(initial, 9, sizeof initial);
+    memset(moved, 9, sizeof moved);
     Span s = storage(1, cap);
     index_t h = start, n = 0;
     for (index_t i = 0; i < cap; ++i) {
         PROBE(Enqueue(a, &s, h, &n, (byte)i), 0, 1);
         CHECK(n == i + 1);
     }
-    memcpy(before, a, sizeof a);
+    memcpy(before, a, sizeof before);
     PROBE(!Enqueue(a, &s, h, &n, 255), 0, 0);
-    CHECK(n == cap && !memcmp(a, before, sizeof a));
+    CHECK(n == cap && !memcmp(a, before, sizeof before));
+    CHECK(!relocate(initial + 1, moved + 1, cap));
+    a = moved;
     for (index_t i = 0; i < 2 * cap; ++i) {
         PROBE(Front(a, &s, h, n, &v), 1, 0);
         CHECK(v == (byte)i);
@@ -77,6 +117,9 @@ static int fifo(index_t cap, index_t start) {
             CHECK(n + 1 == cap);
             PROBE(Enqueue(a, &s, h, &n, (byte)(i + cap)), 0, 1);
             CHECK(n == cap);
+        } else if (i == cap) {
+            CHECK(!relocate(moved + 1, initial + 1, cap));
+            a = initial;
         }
     }
     v = 73;
@@ -89,9 +132,13 @@ static int fifo(index_t cap, index_t start) {
 }
 
 static int bindings(index_t cap) {
-    byte table[515], set[258], saved[515], members[258], present[256] = {0}, model[256] = {0};
-    memset(table, 9, sizeof table);
-    memset(set, 9, sizeof set);
+    byte old_table[515], old_set[258], new_table[515], new_set[258];
+    byte *table = old_table, *set = old_set;
+    byte saved[515], members[258], present[256] = {0}, model[256] = {0};
+    memset(old_table, 9, sizeof old_table);
+    memset(old_set, 9, sizeof old_set);
+    memset(new_table, 9, sizeof new_table);
+    memset(new_set, 9, sizeof new_set);
     Span keys = storage(1, cap), values = storage(258, cap), items = storage(1, cap);
     index_t n = 0, m = 0;
     byte prior = 97;
@@ -103,7 +150,7 @@ static int bindings(index_t cap) {
         PROBE(Insert(set, &items, &m, k), i, 1);
         CHECK(n == i + 1 && m == n && prior == 97);
     }
-    memcpy(members, set, sizeof set);
+    memcpy(members, set, sizeof members);
     for (index_t i = 0; i < 256; ++i) {
         byte k = (byte)(i * 73 + 11);
         prior = 97;
@@ -113,13 +160,18 @@ static int bindings(index_t cap) {
             model[k] = (byte)(k ^ 170);
             PROBE(Insert(set, &items, &m, k), i + 1, 0);
         } else {
-            memcpy(saved, table, sizeof table);
+            memcpy(saved, table, sizeof saved);
             PROBE(!Put(table, &keys, &values, &n, k, k, &prior), cap, 0);
             PROBE(!Insert(set, &items, &m, k), cap, 0);
-            CHECK(prior == 97 && !memcmp(saved, table, sizeof table));
+            CHECK(prior == 97 && !memcmp(saved, table, sizeof saved));
         }
-        CHECK(n == cap && m == cap && !memcmp(set, members, sizeof set));
+        CHECK(n == cap && m == cap && !memcmp(set, members, sizeof members));
     }
+    CHECK(!relocate(old_table + 1, new_table + 1, cap));
+    CHECK(!relocate(old_table + 258, new_table + 258, cap));
+    CHECK(!relocate(old_set + 1, new_set + 1, cap));
+    table = new_table;
+    set = new_set;
     for (index_t i = 0; i < 256; ++i) {
         byte k = (byte)(i * 113);
         byte found = 97;

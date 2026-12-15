@@ -60,6 +60,48 @@ def _capacity_invariance_and_negative_control() -> None:
     ensure("proof structure" in str(raised.exception), f"unexpected mismatch message: {raised.exception}")
 
 
+def _slot_receipt_symbols() -> None:
+    source = b"""module SlotSpecializations;
+public record Pair(byte A, byte B);
+public byte ByteClient() {
+    var src = Slots.AllocVacant<byte, 4>(0usize);
+    var dst = Slots.AllocVacant<byte, 4>(4usize);
+    src.Push(71u8);
+    CopyRepresentation(src, ref dst, 1usize);
+    TransferType<byte>(ref src, ref dst, 1usize);
+    return dst.Read(0usize);
+}
+public Pair First(in Slots<Pair, 4> pairs)
+    requires pairs.CanRead && 0usize < pairs.LiveCount
+{
+    return pairs[0usize];
+}
+"""
+    with parser.cached_build(ROOT) as compiled:
+        tree = parser.parse_source(compiled, source, surface=True)
+    unit = sync_lowering.lower_module(source, tree)
+    rows = unit.receipt["operation_receipts"]
+    if not isinstance(rows, list):
+        raise TypeError("missing operation receipts")
+    expected = (
+        ("Slots.AllocVacant", "u8_init_out"),
+        ("Slots.AllocVacant", "u8_init_out"),
+        ("Slots.Push", "u8_push"),
+        ("Slots.CopyRepresentation", "u8_copy_representation"),
+        ("Slots.TransferType", "u8_transfer_type"),
+        ("Slots.Read", "u8_read"),
+        ("Slots.Read", "Pair_read_out"),
+    )
+    actual = [row for row in rows if row["holdfast_op"].startswith("Slots.")]
+    lines = unit.c_source.splitlines()
+    for (op, suffix), row in zip(expected, actual, strict=True):
+        symbol = f"holdfast_slots_{suffix}"
+        statement = "\n".join(lines[row["c_start_line"] - 1:row["c_end_line"]])
+        ensure(row["holdfast_op"] == op and row["c_symbol"] == symbol and symbol + "(" in statement
+               and row["rocq_theorem"] == runtime_ownership.OWNERSHIP_REPRESENTATIONS[op].rocq_theorem,
+               f"incorrect slot receipt for {statement}: {row}")
+
+
 def _lowered_extent_decisions() -> None:
     source = b"""module ExtentDecisions;
 public bool Words(in Slots<u32, 2> a, in Slots<u32, 4> b) { return Slots.Disjoint(a, b); }
@@ -137,6 +179,7 @@ def cases() -> list[Case]:
         Case("ownership representation catalog, freestanding preamble, and Rocq profile", _host_catalog_and_preamble_check),
         Case("Rocq RuntimeOwnership proofs under minimal CIC and rocqchk", _rocq_runtime_ownership_proofs, lane="toolchain"),
         Case("lowered slot and span disjointness across empty, touching and top extents", _lowered_extent_decisions, lane="toolchain"),
+        Case("slot operation receipts name the emitted scalar and record specializations", _slot_receipt_symbols, lane="toolchain"),
         Case("Q25ay Slots capacity-invariance structural check and mismatch refusal", _capacity_invariance_and_negative_control, lane="toolchain"),
         Case("Q25ay Slots relocation pair, capacity gate, C11 oracle, and fault controls", _qualify_ownership_and_faults, lane="toolchain"),
     ]
