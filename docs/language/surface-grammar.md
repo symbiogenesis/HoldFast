@@ -973,8 +973,15 @@ termination checks. It is not an imperative function body: assignment,
 admitted. The expression-body form remains available.
 [Expression-local bindings](#expression-local-bindings)
 
-**Concise proofs.** A sole theorem or lemma postcondition can be discharged
-with its ordinary checked justification:
+**Concise proofs.** When a theorem or lemma has one `ensures P`,
+`proof {}` asks the checker to prove `P` with no intermediate steps.
+It elaborates to `proof { assert P; }` and reports failure at the
+`ensures` clause. Comments inside the braces leave that meaning intact.
+Ending the declaration with `;` supplies no proof. This shorthand applies
+only to the declaration body. An empty `by {}` supplies no evidence.
+[Number theory examples](../../examples/number_theory.hf)
+
+Use `proof by` to supply a justification directly.
 
 ```hf
 lemma AddZero(Nat n)

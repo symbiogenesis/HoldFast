@@ -8505,6 +8505,16 @@ in lemma names. The paired-sort source also passes its 18,225 native cases.
 [Packet correspondence](../../tools/tests/test_holdfast_packet_outcome.py) ·
 [Paired sort](../../tools/tests/test_holdfast_paired_sort.py)
 
+The [bitwise assignment controls](../../tools/tests/test_holdfast_concise.py)
+compare checked terms with explicit assignments, check that an index call
+occurs once and exercise all 65,536 byte and mask pairs at `-O0` and `-O2`.
+The [proof controls](../../tools/tests/test_holdfast_proof_syntax.py) compare
+empty declaration proofs with explicit assertions and reject false or
+unresolved goals. All seven [number theory theorems](../../examples/number_theory.hf)
+replay without axioms or holes. Trailing commas preserve tuple arity,
+[loop bindings](../../tools/tests/test_holdfast_ownership_loops.py) and
+[local effect bounds](../../tools/tests/test_holdfast_flow_effects.py).
+
 [Output and elaboration controls](../../tools/tests/test_holdfast_elaborate.py) ·
 [Synchronous lowering controls](../../tools/tests/test_holdfast_sync_lowering.py) ·
 [Cleanup controls](../../tools/tests/test_holdfast_zena_concepts.py) ·

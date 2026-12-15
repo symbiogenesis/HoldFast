@@ -550,6 +550,7 @@ public record Buffer<ghost Nat capacity>
 | Construct | Meaning | Status |
 | --- | --- | --- |
 | `proof { ... }` | Proof block whose steps elaborate to checked obligations and erase from runtime code | M |
+| `proof {}` | For a lemma or theorem with one `ensures P`, ask the checker to prove `P` exactly as in `proof { assert P; }`. An unresolved goal fails at the clause. | M |
 | `proof by e;` | Single-postcondition theorem or lemma proof, equivalent to asserting the sole postcondition with justification `e` | M |
 | `assert exists (T x) => P(x) by witness(e);` | Check the witness type and prove `P(e)`. Supply several witnesses in order with `witness((a, b))`. | M |
 | `let (x, h) = evidence;` | In a proof of a proposition, [open existential evidence](surface-grammar.md#concise-syntax-refinements) as a local witness and a proof of its property. | M |
