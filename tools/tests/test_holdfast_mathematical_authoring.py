@@ -312,11 +312,38 @@ def _accepted_corpus() -> None:
                     raise AssertionError(f"{fixture.name}: {error}") from error
 
 
+def _calc_layout() -> None:
+    source = (b"module M;lemma Bound(Nat calc) ensures calc<5 proof{calc{calc;==calc by Refl(calc);"
+              b"<(3+1) by{assert calc<4;}<=5;}}")
+    expected = b"""module M;
+
+lemma Bound(Nat calc)
+    ensures calc < 5
+proof
+{
+    calc
+    {
+        calc;
+        == calc by Refl(calc);
+        < (3 + 1) by
+        {
+            assert calc < 4;
+        }
+        <= 5;
+    }
+}
+"""
+    with parser.cached_build(ROOT) as compiled:
+        formatted = mathematical_authoring.format_syntax(compiled, source)
+        ensure(formatted == expected, f"calculation steps lost operator spacing or indentation: {formatted!r}")
+
+
 def _concise_editor_formatting() -> None:
     fixtures = json.loads((ROOT / "tools/editor/fixtures.json").read_text(encoding="utf-8"))
     repairs = [case for case in fixtures["edits"] if case.get("restore")]
     expected = {"negated-pattern", "alternative-pattern", "immutable-output", "unchanged-postcondition",
-                "definition-block", "short-proof", "explicit-witness", "nested-record-update", "scoped-disposal"}
+                "definition-block", "short-proof", "calculation-step", "explicit-witness", "nested-record-update",
+                "scoped-disposal"}
     ensure(expected <= {case["name"] for case in repairs}, "concise edit and repair coverage is incomplete")
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / "edit.hf"
@@ -341,6 +368,7 @@ def cases() -> list[Case]:
             Case("mathematical canonical bytes, diagnostics and preview lifecycle", _native, lane="toolchain"),
             Case("tuple pattern commas follow each pair of parentheses", _tuple_pattern_layout, lane="toolchain"),
             Case("compact and wrapped effect bounds preserve syntax and comments", _effect_layout, lane="toolchain"),
+            Case("calculation links and nested justifications use binary spacing", _calc_layout, lane="toolchain"),
             Case("concise syntax retains spelling on repair and refuses incomplete edits", _concise_editor_formatting,
                  lane="toolchain"),
             Case("ref descriptor redundancy reports only implied conjuncts", _ref_contract_redundancy, lane="guest"),

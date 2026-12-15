@@ -29,6 +29,8 @@ def _proof_overlay() -> None:
     changed = _OPEN.replace("4", "5")
     repaired = changed.replace(" by ?bound", "")
     weakened = repaired.replace("if (n == 5)", "if (n == 6)")
+    calculation = ("module Steps;\r\npublic Nat Bound(Nat n) { proof { calc { n;\r\n"
+                   "    /* \U0001f680 */ == n; < n + 1; } } return n; }\r\n")
     messages = [
         _request("initialize"), _notice("initialized"),
         _notice("textDocument/didOpen", {"textDocument": {**_DOCUMENT, "version": 1,
@@ -36,8 +38,10 @@ def _proof_overlay() -> None:
         _hover(2, 32), _change(2, changed), _hover(3, 32),
         _change(3, repaired), _hover(4, 14), _hover(5, 29), _hover(6, 7),
         _change(4, weakened), _hover(7, 14),
-        _notice("textDocument/didClose", {"textDocument": _DOCUMENT}), _hover(8, 14),
-        _request("shutdown", identity=9), _notice("exit"),
+        _change(5, calculation), _hover(8, 19), _hover(9, 20),
+        _change(6, calculation.replace("== n", "== 0")), _hover(10, 14),
+        _notice("textDocument/didClose", {"textDocument": _DOCUMENT}), _hover(11, 14),
+        _request("shutdown", identity=12), _notice("exit"),
     ]
     process = subprocess.run([*server_command(), "--proof-hover"], input=b"".join(map(frame, messages)),
                              capture_output=True, timeout=180, check=False)
@@ -66,7 +70,14 @@ def _proof_overlay() -> None:
     contents = cast("dict[str, str]", pending["contents"])
     ensure(contents["value"].startswith("Assertion unresolved\nExpected Eq(Nat, n, 5)\n")
            and "branch fact eq_nat(n, 6)" in contents["value"], f"stale branch fact: {pending}")
-    ensure(cast("dict[str, object]", replies[8]["error"])["code"] == -32602, "closed buffer retained a proof result")
+    for identity, start, width, status in ((8, 19, 1, "reconstructed"), (10, 13, 2, "unresolved")):
+        step = cast("dict[str, object]", replies[identity]["result"])
+        ensure(isinstance(step, dict) and step.get("range") == {
+            "start": {"line": 2, "character": start}, "end": {"line": 2, "character": start + width},
+        } and cast("dict[str, str]", step["contents"])["value"].startswith(f"Assertion {status}"),
+               f"calculation hover lost its operator or status: {step}")
+    ensure(replies[9]["result"] is None, "calculation hover extended beyond its operator")
+    ensure(cast("dict[str, object]", replies[11]["error"])["code"] == -32602, "closed buffer retained a proof result")
 
 
 def cases() -> list[Case]:

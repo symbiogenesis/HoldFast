@@ -3732,27 +3732,66 @@ class MathParser {
 
   parseProofBlock(postconditions = []) {
     const site = this.expect("word", "proof").site;
-    this.expect("symbol", "{");
     const steps = [];
-    while (this.current.kind === "word" && this.current.text === "assert") {
-      const assertSite = this.advance().site;
-      const prop = this.parseExpression();
-      if (this.match("word", "by")) {
-        if (this.current.text === "{") {
-          this.skipBalancedBraces();
-        } else {
-          this.parseExpression();
-        }
-      }
-      this.expect("symbol", ";");
-      steps.push({ kind: "assert", prop, site: assertSite });
-    }
-    this.expect("symbol", "}");
+    this.parseProofSteps(steps);
     if (!steps.length && (postconditions.length !== 1 || postconditions[0].role !== "ensures")) {
       const kind = postconditions.length > 1 ? "type" : "syntax";
       throw new HoldFastError(kind, site.line, site.column, "proof {} requires exactly one ensures clause");
     }
     return { kind: "proof", steps, site };
+  }
+
+  parseProofSteps(steps) {
+    this.expect("symbol", "{");
+    while (!this.match("symbol", "}")) {
+      if (this.match("word", "calc")) {
+        this.parseCalculation(steps);
+      } else {
+        const site = this.expect("word", "assert").site;
+        const prop = this.parseExpression();
+        this.parseAssertionTail(steps);
+        steps.push({ kind: "assert", prop, site });
+      }
+    }
+  }
+
+  parseCalculation(steps) {
+    this.expect("symbol", "{");
+    let left = this.parseRange();
+    this.expect("symbol", ";");
+    let direction = null;
+    do {
+      const { kind, text: op, site } = this.current;
+      if (kind !== "symbol" || !PURE_COMPARISON_OPERATORS.has(op) || op === "!=") {
+        throw new HoldFastError("syntax", site.line, site.column, "expected a calculation step");
+      }
+      if (op !== "==") {
+        if (direction && direction !== op[0]) {
+          throw new HoldFastError("syntax", site.line, site.column, "calculation changes direction");
+        }
+        direction = op[0];
+      }
+      this.advance();
+      const right = this.parseRange();
+      this.parseAssertionTail(steps);
+      steps.push({ kind: "assert", prop: { kind: "binary", op, left, right, site }, site });
+      left = right;
+    } while (!this.match("symbol", "}"));
+  }
+
+  parseAssertionTail(steps) {
+    if (this.match("word", "by")) {
+      if (this.current.text === "{") {
+        if (this.peek().text === "}") {
+          const { line, column } = this.current.site;
+          throw new HoldFastError("type", line, column, "empty justification block");
+        }
+        this.parseProofSteps(steps);
+        return;
+      }
+      this.parseExpression();
+    }
+    this.expect("symbol", ";");
   }
 
   skipBalancedBraces() {
@@ -5141,6 +5180,7 @@ const HOLDFAST_OPERATOR_SOURCE =
   "<==>|==>|\\.\\.|=>|->|~>|\\|>|==|!=|<=|>=|&&|\\|\\||[+*/%&|^-]=|[+*\\/%!=<>~^&|?$-]";
 
 export const HOLDFAST_LEXICAL_PATTERNS = Object.freeze({
+  calculation: /\bcalc(?=\s*(?:\{|$))/,
   regionParam: /'[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/,
   unificationVar: /\?[A-Za-z_][A-Za-z0-9_]*/,
   regionOrVarPrefix:
@@ -5183,6 +5223,7 @@ export function buildHoldFastMonarchLanguage() {
         [HOLDFAST_LEXICAL_PATTERNS.hexNumber, "number"],
         [HOLDFAST_LEXICAL_PATTERNS.binNumber, "number"],
         [HOLDFAST_LEXICAL_PATTERNS.decNumber, "number"],
+        [HOLDFAST_LEXICAL_PATTERNS.calculation, "keyword"],
         [HOLDFAST_LEXICAL_PATTERNS.genericOpen, { token: "delimiter.angle", next: "@genericArgs" }],
         [
           /\b(?:record|union|inductive|coinductive|interface|type|alias)\b(?=\s+[A-Za-z_][A-Za-z0-9_]*)/,
@@ -5454,7 +5495,8 @@ export function highlightHoldFastCodeHtml(sourceText) {
         const sem = semanticByPos.get(`${lineIdx}:${col}`);
         const afterWord = rest.slice(word.length);
         let cls = null;
-        if (HOLDFAST_GRAMMAR_KEYWORD_SET.has(word)) {
+        if (HOLDFAST_GRAMMAR_KEYWORD_SET.has(word) ||
+            (word === "calc" && HOLDFAST_LEXICAL_PATTERNS.calculation.exec(rest)?.index === 0)) {
           cls = "keyword";
         } else if (sem) {
           cls = sem.type;
@@ -7298,8 +7340,10 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       }));
       if (result.assertionGoal) {
         const goal = result.assertionGoal;
+        const line = captured.text.split(/\r\n|\n|\r/)[position.line];
+        const token = /^(?:assert|==|[<>]=?)/.exec(line.slice(position.character))?.[0];
         diagnostics.unshift({
-          range: { start: position, end: compilerPositionToLsp(error.line, error.column + "assert".length) },
+          range: { start: position, end: { ...position, character: position.character + (token?.length ?? 0) } },
           severity: 1,
           message: `Assertion (${goal.status}): ${goal.expected}. ${goal.context}\n${error.message}`,
           source: "HoldFast elaborator",
