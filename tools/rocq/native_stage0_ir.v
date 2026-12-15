@@ -181,7 +181,7 @@ Definition reload_slot_cap (k : SlotKind) (v : IRVal) : CapVal :=
   end.
 
 Inductive BinOp : Type :=
-| BAdd | BSub | BMul | BEq | BLt | BLe | BAnd | BOr | BXor.
+| BAdd | BSub | BMul | BEq | BLt | BLe | BAnd | BOr | BXor | BShiftLeft | BShiftRight.
 
 Inductive UnOp : Type :=
 | UNeg | UNot.
@@ -217,6 +217,8 @@ Definition eval_binop (op : BinOp) (l r : N) : N :=
   | BAnd => N.land l r
   | BOr => N.lor l r
   | BXor => N.lxor l r
+  | BShiftLeft => N.shiftl l r
+  | BShiftRight => N.shiftr l r
   end.
 
 Fixpoint eval_expr (regs : nat -> IRVal) (e : IRExpr) : option N :=

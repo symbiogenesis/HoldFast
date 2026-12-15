@@ -579,7 +579,8 @@ def qualify_graded_lowering_erasure(
 
     with parser.cached_build(root) as compiled:
         fold_report = graded_fold_source.qualify(
-            root, compiled, (root / graded_fold_source.FIXTURE).read_bytes(), replay=replay_rocq
+            root, compiled, (root / graded_fold_source.FIXTURE).read_bytes(), replay=replay_rocq,
+            ccomp_path=resolved_ccomp,
         )
         exact_report = _replay_graded_fixture(
             root,
