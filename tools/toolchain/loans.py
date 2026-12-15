@@ -4786,11 +4786,12 @@ class _FunctionLowerer:
                 if place is not None:
                     tname = ".".join((place.owner, *place.fields))
                 paths = self._visible_result_paths(tname)
-                current, _ = self._lower_expr(current, val, handles_result=bool(paths))
-                current = self._result_event(current, "new", paths)
-                current = self._eval_index_subexpressions(current, target)
                 if op != "=":
                     current, _ = self._lower_expr(current, target)
+                current, _ = self._lower_expr(current, val, handles_result=bool(paths))
+                current = self._result_event(current, "new", paths)
+                if op == "=":
+                    current = self._eval_index_subexpressions(current, target)
                 if _is_ident(target):
                     tname = _id_text(target["name"])
                     if tname in self.handles and tname in self.handle_places:
