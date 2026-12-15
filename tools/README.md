@@ -114,6 +114,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-extension-clients [--ccomp FILE] [--no-rocq]` | guest | Qualify [Q25bg](../PLAN.md#q25bg) handler embedding, [Q25bi](../PLAN.md#q25bi) scalar-counter `MUT-CLIENT`, and [Q25bl](../PLAN.md#q25bl) cell protocols locally |
 | `python tools/run.py holdfast-parser qualify-release-closure [--output DIR \| --verify DIR] [--no-rocq]` | guest | Qualify the [offline release closure](#offline-release-closure) or verify a retained bundle and cold-replay its locked package claims |
 | `python tools/run.py holdfast-parser rehearse-maintenance [--no-rocq]` | guest | Rehearse [Q25bd](../PLAN.md#q25bd) supported-release upgrade, semantic cache invalidation, Rocq advisory triage, package diff, and rollback |
+| `python tools/run.py holdfast-parser prepare-freehold --output DIR --ccomp FILE [--base COMMIT]` | guest | Replay the [FreeHold pilot](#freehold-packet-pilot-replay), verify the portable handoff and retain the Clight and Stage 0 reports for pin review |
 | `python tools/run.py holdfast-parser freehold-handoff [--output FILE] [--verify FILE] [--packet-receipt FILE] [--protected-entry-report FILE] [--ccomp FILE] [--simulator FILE] [--profile FILE] [--live] [--no-rocq]` | guest | Build or verify a [FreeHold readiness handoff](#freehold-packet-pilot-replay) with the tracked source closure, local producer statuses, external blockers and optional packet evidence |
 | `python tools/run.py holdfast-parser emit-dwarf --control CONTROL --output DIR` | guest | Emit and verify an exact-image DWARF v4 debug sidecar and bound manifest for a packet control ([DWARF contract](../docs/tooling/tooling-protocols.md#dwarf-native-debug-information)) |
 | `python tools/run.py holdfast-parser verify-dwarf SIDECAR MANIFEST EXECUTABLE` | guest | Verify an exact-image DWARF v4 sidecar, build-id, `SHF_ALLOC == 0`, and optional `readelf` output against an ELF |
@@ -337,7 +338,39 @@ Set `HOLDFAST_TARGET` to the absolute path of the settings file for other layout
 Compiler replay and verification of compiler receipts require the same settings.
 Set `VOS_BUILD_DIR` to the matching Sail build directory and `VOS_MODEL` to
 the FreeHold model source. Run the replay from the committed HoldFast
-checkout. Use absolute guest paths and an existing directory for the report.
+checkout. Use absolute guest paths.
+
+To prepare a pin review, choose a new directory and set `base` to the full
+HoldFast revision in [FreeHold's pin](https://github.com/symbiogenesis/FreeHold/blob/main/tools/holdfast-pin.json).
+Omit `--base` to skip the source comparison. Use the
+[Q39 observer prerequisites](#packet-clight-representation).
+
+```sh
+python3 tools/run.py holdfast-parser prepare-freehold --ccomp "$ccomp" --output "$review" --base "$base"
+python3 tools/run.py holdfast-parser freehold-handoff --verify "$review/handoff" --ccomp "$ccomp"
+```
+
+The [producer](toolchain/freehold_pilot.py) runs the compiler-backed first
+slice and protected entry, runs the live checks with Rocq, verifies the
+exported bundle and replays the [checksum decision](#packet-clight-decision)
+against its packet receipt. It publishes the directory only after all checks
+pass. Keep these files together for review.
+
+| Output | What to check |
+| --- | --- |
+| `review.json` | Producer commit, manifest and report digests, pending claims and, with `--base`, the new SHA-256 of each changed path. A deletion has value `null`. Renames list both paths. |
+| `handoff/` | Portable schema 1 manifest, packet receipt and artifacts, protected report, compiler logs, ELFs and Sail traces. The second command above verifies this directory. |
+| `packet-decision.json` | Q39 observations, typed operations, seven proof units, per-theorem assumptions and controls. Check the revision, source closure and receipt against the handoff. |
+| `packet-ir.json`, `copy-ir.json` | [Schema 2 exports](#stage-0-client-exports) for both clients, including the proof-erased modules. |
+| `emitted_slots.v`, `copy-slots.json` | Exact Rocq projection, source and erased-module digests, functions and theorems for the [copy-service slot replay](../docs/extensions/unified-source-contract.md#stage-0-copy-service-slots). |
+
+The review index and adjacent reports are separate from the schema 1
+verification result. FreeHold independently checks changed producer inputs,
+proof inventories and target observations before selecting a pin.
+The [deployed claims](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+remain open.
+
+To run individual checks, use an existing directory for redirected reports.
 
 ```sh
 python3 tools/run.py holdfast-parser first-slice --ccomp /path/to/ccomp
@@ -799,6 +832,14 @@ byte into the validator's register and selects the rejection block exactly
 when the extracted source exits with `ChecksumRejected`. On a match the
 validator skips that block. Both paths preserve the scrubbed memory and
 emit an empty trace up to the decision.
+
+With represented source spans, [checksum rejection](toolchain/PacketClightDecision.v#checksum_rejection)
+identifies the memory at entry to the rejection block with the erased
+validator's final arena. The first eight destination bytes are zero.
+The destination suffix, packet bytes and disjoint loads retain their values.
+The modeled caller regains write access. Changing the cleared extent to
+seven bytes breaks the proof. The report records `rejection_entry_memory_proved`
+and `shortened_scrub_refused` under `decision`.
 
 The two observed equalities are closed. Symbol lookup uses the pointer
 width assumption. Operation typing uses five assumptions and execution
