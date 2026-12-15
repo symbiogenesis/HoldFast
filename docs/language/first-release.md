@@ -1065,8 +1065,15 @@ preserved pointers, counter and comparison operands at the payload test,
 it follows both branches. A selected byte reaches the unsigned cast before
 the XOR. A skipped index leaves the temporaries unchanged. The proof
 assumes the external semantics of the seven reader operations and four
-caller moves. The builtin implementation, full loop execution and
-correspondence to the deployed image remain open.
+caller moves.
+
+The [loop replay](../../tools/README.md#packet-clight-loop) derives those
+inputs from the checksum function's arguments. It follows the accumulator
+through all four iterations and the return, assuming the same operations
+and eight more typed moves. The returned byte agrees with the extracted
+checksum and with the elaborated helper on a span containing the same bytes.
+The validator still needs to establish the call arguments. The external
+operation laws and correspondence to the deployed image also remain open.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with

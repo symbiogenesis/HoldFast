@@ -183,6 +183,14 @@ carry no completed hours.
 | Q25ik | X | 112 | 64–160 | n/a | n/a |
 | Q25in | I | 144 | 88–200 | n/a | n/a |
 | Q25io | I | 16 | 8–24 | n/a | n/a |
+| Q25ip | I | 10 | 6–14 | n/a | n/a |
+| Q25iq | I | 20 | 12–28 | n/a | n/a |
+| Q25ir | X | 16 | 9–23 | n/a | n/a |
+| Q25is | I | 12 | 8–16 | n/a | n/a |
+| Q25it | I | 8 | 4–12 | n/a | n/a |
+| Q25iu | I | 16 | 8–24 | n/a | n/a |
+| Q25iv | X | 32 | 18–46 | n/a | n/a |
+| Q25iw | I | 16 | 8–24 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9147,3 +9155,147 @@ bytes. A fresh lock exposed the missing `Search.LowerBound` at the
 member in the caller. Restoring the original provider in another directory
 reproduced the native observations and proof report. The exercise used
 the development tools and carries no developer timing verdict.
+
+<a id="q25ip-prove-the-complete-packet-checksum-loop-in-clight"></a>
+
+## Q25ip · Prove the complete packet checksum loop in Clight
+
+This part of [Q25at](../../PLAN.md#q25at) carries 10 h (6–14).
+Q25at retains 14 h (9–19).
+
+The [loop replay](../../tools/README.md#packet-clight-loop) reconstructs
+all 43 statements from the Q39 observer. From the internal call with the
+represented arguments, [Rocq](../../tools/toolchain/PacketClightLoop.v#checksum_loop)
+checks the seed, four iterations, exit and return. Each selected byte
+comes from the packet after the destination scrub. The result agrees with
+the extracted checksum and the elaborated helper on matching span contents.
+The [controls](../../tools/tests/test_holdfast_packet_clight_loop.py) reject
+seven changed observations. A changed seed also breaks the Rocq equality.
+
+The two generated equalities are closed. The operation types use five
+assumptions and execution uses seven. One recursive check covers all six
+units with fifteen context assumptions. The validator call site, external
+semantics of the nineteen operations and image refinement remain open.
+
+<a id="q25iq-prove-byte-fifo-order-and-draining-at-every-usize-capacity"></a>
+
+## Q25iq · Prove byte FIFO order and draining at every usize capacity
+
+This part of [Q25hk](../../PLAN.md#q25hk) carries 20 h (12–28).
+Q25hk retains 44 h (28–60).
+
+Ten [FIFO theorems](../../tools/rocq/bounded_fifo.v) replay with no
+added assumptions. They relate generated post-states to the logical
+sequence for every representable capacity, including zero. Enqueue
+preserves the prefix and writes only the free slot. Repeated dequeue
+drains in order, including across wraparound. The
+[locked client](../../examples/math-packages/containers/v1/Client.hf)
+checks dispatch status and refusal. A changed wrapped byte first fails
+the [native comparison](../../tools/tests/test_holdfast_bounded_collections.py)
+at capacity five. Represented ownership, relocation, iteration and
+release lowering still need their own evidence.
+
+<a id="q25ir-check-scoped-byte-cell-callbacks-and-guard-identity"></a>
+
+## Q25ir · Check scoped byte-cell callbacks and guard identity
+
+This part of [Q25bl](../../PLAN.md#q25bl) carries 16 h (9–23).
+Q25bl retains 24 h (13–35).
+
+The [scoped byte-cell replay](../extensions/interior-mutability.md#scoped-byte-cell-replay)
+checks a closed client with aliased readers and a writer. A third
+reader exhausts capacity. A writer conflicts while readers are live.
+After both releases the writer changes the byte from 5 to 9 and a
+later alias reads 9. The [Rocq laws](../../tools/rocq/mutation_cell_laws.v)
+check the projected acquisitions, values, refusals and releases.
+Controls reject duplicate live identities, escaped views, suspension
+and incorrect assertions. The source projection runs in the tool.
+General callback elaboration, task transfer and target storage remain open.
+
+<a id="q25is-qualify-locked-package-hover-signatures-and-document-symbols"></a>
+
+## Q25is · Qualify locked package hover, signatures and document symbols
+
+This part of [Q25dv](../../PLAN.md#q25dv) carries 12 h (8–16).
+Q25dv retains 48 h (28–68).
+
+Neovim and Emacs Eglot exercised the
+[locked workspace](../tooling/lsp-prototype.md#locked-mathematical-package-navigation)
+on imported and local scalar definitions. Hover reports the declaring
+module and the selected definition or parameter. Signature help uses
+checked argument spans to distinguish nested calls and ignores commas
+in comments. Document symbols stay within one module and preserve
+source order. [Workspace tests](../../tools/tests/test_holdfast_lsp_workspace.py)
+check stale inputs, missing coverage and recovery after restoration.
+
+<a id="q25it-restore-unfinished-imported-calls-in-two-editors"></a>
+
+## Q25it · Restore unfinished imported calls in two editors
+
+This part of [Q25dv](../../PLAN.md#q25dv) carries 8 h (4–12).
+Q25dv retains 40 h (24–56).
+
+Both [editors](../tooling/lsp-prototype.md#locked-mathematical-package-navigation)
+restored a missing name suffix at an imported call in an unsaved buffer
+and navigated to the resolved declaration. Disk bytes stayed unchanged.
+The [worker](../../tools/toolchain/lsp_workspace.py) requires the edit
+to restore the exact locked source. A wrong prefix, a second edit or
+a stale dependency blocks the repair. General incomplete-source analysis
+and broader workspace edits remain open.
+
+<a id="q25iu-recheck-synchronous-dwarf-maps-and-proof-scopes"></a>
+
+## Q25iu · Recheck synchronous DWARF maps and proof scopes
+
+This part of [Q25cq](../../PLAN.md#q25cq) carries 16 h (8–24).
+Q25cq retains 128 h (72–184).
+
+The [sidecar verifier](../../tools/toolchain/sync_dwarf.py) repeats
+checked lowering and compares the retained C, ordered source map,
+ELF and DWARF bytes. An independent `readelf` pass checks which
+declarations own the entries. Unit proofs stay outside function scopes.
+The [controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+reject wrong C ranges, source positions, owners and edited line tables
+or ELF bytes even when their digests are updated.
+The [control executable](../tooling/tooling-protocols.md#synchronous-mapping-control)
+uses no-op markers. Optimized locations and final instruction maps
+remain outside this result.
+
+<a id="q25iv-prove-stage-0-copy-service-slot-transitions-and-reclamation-checks"></a>
+
+## Q25iv · Prove Stage 0 copy-service slot transitions and reclamation checks
+
+This part of [Q25dd](../../PLAN.md#q25dd) carries 32 h (18–46).
+Q25dd retains 168 h (92–244).
+
+Eleven [Rocq theorems](../../tools/rocq/native_slot_check.v)
+check five [schema 2 helper frames](../extensions/unified-source-contract.md#stage-0-copy-service-slots)
+and the reclamation test in `Take` without added assumptions. They cover
+every pair of the six states and every natural reader count. The stores
+change only offsets 12 and 13 and preserve caller slots and loans.
+Short spans and missing read permission trap. For an accepted slot
+the guard permits reclamation exactly when no readers remain.
+
+[Controls](../../tools/tests/test_holdfast_native_stage0_ir.py) change
+a reader guard, a store operand and a load offset. Each breaks a consumer
+proof. The result trusts the projection, assumes the metadata view at
+the guard and leaves whole-client execution and concrete machine
+correspondence open.
+
+<a id="q25iw-check-bounded-pool-peaks-and-reservation-budgets"></a>
+
+## Q25iw · Check bounded pool peaks and reservation budgets
+
+This part of [Q25bx](../../PLAN.md#q25bx) carries 16 h (8–24).
+Q25bx retains 112 h (56–168).
+
+The [accounting model](../language/first-release.md#bounded-pool-accounting)
+charges payload until release and backing until reclamation. The
+owned-copy trace peaks at six payload bytes and four occupied backing
+bytes with 187 bytes reserved. Delayed reclamation raises the second
+trace's peak occupied backing to eight bytes for four payload bytes.
+[Controls](../../tools/tests/test_holdfast_bounded_pool.py) cover exact
+fit, a budget one byte short and a forged peak rejected by Rocq.
+Thirteen general theorems and five traces replay without added
+assumptions. The model charges eight bytes per metadata field.
+Concrete layout, service integration and admission remain open.
