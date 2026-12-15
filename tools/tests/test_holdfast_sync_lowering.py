@@ -813,6 +813,14 @@ public u32 CallAdd(u32 x)
         Err(_) => { return 0u32; }
     }
 }
+
+public u8 ConvertOrWrap(u32 x, u8 fallback)
+{
+    return match (u8.TryFrom(x)) {
+        Ok(value) => value,
+        Err(_) => fallback.WrappingAdd(1u8)
+    };
+}
 """
     with tempfile.TemporaryDirectory(prefix="holdfast-sync-file-") as tmp:
         tmp_dir = Path(tmp)
@@ -851,7 +859,10 @@ public u32 CallAdd(u32 x)
     ensure(
         isinstance(ops, list)
         and any(op["rocq_theorem"] == "RuntimePrimitives.checked_add_sound" for op in ops)
-        and any(op["rocq_theorem"] == "RuntimePrimitives.wrapping_in_range" for op in ops),
+        and any(op["declaration"] == "AddAndDouble" and op["rocq_theorem"] == "RuntimePrimitives.wrapping_in_range"
+                for op in ops)
+        and {op["holdfast_op"] for op in ops if op["declaration"] == "ConvertOrWrap"}
+        == {"u8.TryFrom(u32)", "u8.WrappingAdd"},
         f"operation_receipts missing primitive laws: {ops!r}",
     )
 
