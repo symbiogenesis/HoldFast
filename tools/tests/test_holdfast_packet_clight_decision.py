@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import patch
 
-from tests.harness import Case, ensure, raises
+from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import packet_clight, packet_clight_decision, packet_clight_representation
 from toolchain.hashing import sha256_bytes
 
@@ -73,16 +73,20 @@ def _binding() -> None:
             with raises(ValueError, msg="unbound decision"):
                 packet_clight_representation._decision(work, b"proof", {"nodes": lines, "nodes_sha256": sha}, manifest)
         replay.assert_not_called()
-        report = packet_clight_representation._decision(work, b"proof", {"nodes": nodes, "nodes_sha256": _DIGEST},
-                                                       manifest)
-        _, name, unit, axioms, control = replay.call_args.args
-        ensure(name == "PacketClightDecision.v" and unit == b"proof" + binding.encode(), "wrong decision replay")
+        proof = (TOOLS / "toolchain/PacketClightDecision.v").read_bytes()
+        report = packet_clight_representation._decision(work, proof, {"nodes": nodes, "nodes_sha256": _DIGEST}, manifest)
+        _, name, unit, axioms, control, scrub = replay.call_args.args
+        ensure(name == "PacketClightDecision.v" and unit == proof + binding.encode(), "wrong decision replay")
         ensure(binding.count(control[0]) == 1 and control[1] not in binding and "Oeq" in control[1],
                "invalid comparison reversal")
+        ensure(proof.count(scrub[0].encode()) == 1 and scrub[0] == "if i <? 8 then 0 else before i"
+               and scrub[1] == scrub[2] == "if i <? 7 then 0 else before i", "wrong rejection scrub control")
         ensure({key: len(value) for key, value in axioms.items()} == {
             "observed_decision": 0, "observed_validator_moves": 0, "checksum_symbol": 1,
-            "decision_operation_types": 5, "guard_arguments": 7, "checksum_decision": 7,
+            "decision_operation_types": 5, "guard_arguments": 7, "checksum_decision": 7, "checksum_rejection": 7,
         }, "unexpected decision theorem inventory")
+        ensure(report["rejection_entry_memory_proved"] is True and report["shortened_scrub_refused"] is True,
+               "missing rejection memory evidence")
         ensure(report["source_decision_proved"] is True and report["guard_execution_proved"] is False
                and report["exit_blocks_proved"] is False and report["external_call_laws_proved"] is False,
                "conditional execution lost its remaining premises")
@@ -93,8 +97,25 @@ def _binding() -> None:
             ensure(report["context_axioms"] == ["a"], "missing aggregate audit")
 
 
+def _controls() -> None:
+    seen: list[tuple[bytes, str | None]] = []
+
+    def run(work: Path, command: list[str], *, refusal: str | None = None) -> str:
+        seen.append(((work / command[-1]).read_bytes(), refusal))
+        return ""
+
+    with (tempfile.TemporaryDirectory() as temp,
+          patch.object(packet_clight_representation.proofenv, "rocq_command", return_value=["rocq", "compile"]),
+          patch.object(packet_clight, "_run", side_effect=run)):
+        packet_clight_representation._unit(Path(temp), "Control.v", b"ne 8", {},
+                                           ("ne", "eq", "comparison"), ("8", "7", "scrub"))
+        ensure(seen == [(b"ne 8", None), (b"eq 8", "comparison"), (b"ne 7", "scrub")],
+               "each refusal must start from the original proof")
+
+
 def cases() -> list[Case]:
     return [
         Case("Clight validator rejects changed guard operands, call and checksum comparison", _observations),
         Case("Clight validator binds the decision to typed moves and the complete loop audit", _binding),
+        Case("Clight validator checks the comparison and rejection scrub mutations independently", _controls),
     ]
