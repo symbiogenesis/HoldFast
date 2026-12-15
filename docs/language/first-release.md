@@ -32,7 +32,7 @@ argument evaluation to read the receiver before exclusive access.
 Iteration-local loans end at each iteration boundary. Ordinary checking
 supports lending and spatial separation. The release uses `while` and
 `foreach`. The [ownership loop](reference.md#ownership-loops) is a bounded
-extension with a separate [qualification trial](../../PLAN.md#q25ik).
+extension with a separate [qualification trial](../tooling/ownership-loops.md).
 [Loop resources](core-design.md#loans-and-control-flow) · [Loan checking](#default-borrow-checking)
 
 Specifications and proofs use kernel-admitted mathematical definitions and
@@ -436,6 +436,11 @@ exhaustiveness and proof obligations exercised by those clients. Release
 qualification also requires its kernel, ABI and target-specific evidence.
 
 ## Public standard library
+
+The [offline reference](../tooling/authoring-tools.md#offline-library-reference)
+indexes the candidate packages and their importing examples, including
+[bounded byte collections](../tooling/bounded-collections.md).
+It reports the source proof status of the selected lock.
 
 The first systems release must ship the following operations and their public
 laws in versioned packages. A caller must be able to use them with explicit

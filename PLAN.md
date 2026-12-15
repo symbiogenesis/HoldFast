@@ -165,8 +165,8 @@ inventory, including exports neither client uses.
 | Core loan derivations, locked package graph | Qualify implicit `ref` receiver reservations ([Q25cd](#q25cd)). Use [checked package effect inference](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages) for release exports and internal helpers. |
 | Natural grade derivations, checked source and resource interpretations | Qualify [default graded checking](docs/language/first-release.md#default-graded-checking) through [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and the [graded client replay](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment). |
 | Checked loan derivations, concrete resource laws and frozen comparison inputs | Qualify [default borrow checking](docs/language/first-release.md#default-borrow-checking) through the [held-out comparison](#q25cc) and [loop borrowing](#q25cf). |
-| Public package interfaces and represented operations | Reuse the [range and order laws](docs/assurance/completion-log.md#q25hj-package-common-values-arithmetic-bytes-and-text-helpers) and [bounded algorithms](docs/assurance/completion-log.md#q25hl-publish-reusable-algorithms-and-proofs-for-bounded-sequences) in [collections](#q25hk). Continue the [remaining helpers](#q25hj) alongside the eligible copy trial. |
-| Candidate exports from all three library families | Generate the [offline reference](#q25hm) from the lock and checked importing examples. Run the [first-hour trial](#q25hn) concurrently with separate new developers on Windows and Linux. Require both hosts to pass on the same candidate. |
+| Public package interfaces and represented operations | Join the [common helpers](docs/assurance/completion-log.md#q25hj-package-common-values-arithmetic-bytes-and-text-helpers), [byte collections](docs/tooling/bounded-collections.md) and [bounded algorithms](docs/assurance/completion-log.md#q25hl-publish-reusable-algorithms-and-proofs-for-bounded-sequences) to their release representations. Finish the [collection ownership and lowering proofs](#q25hk). |
+| Installed candidate with all three library families | Use the [offline reference](docs/tooling/authoring-tools.md#offline-library-reference) and [lookup exercise](examples/lookup.md) for the [first-hour trial](#q25hn). Run separate new developers concurrently on Windows and Linux. Require both hosts to pass on the same candidate. |
 | Both clients admitted, required language checks and first-hour trial passed | Close shared evidence coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
 | Independent hosted application and pinned host | Freeze the application, ABI and baseline ([Q25eh](#q25eh)). Use the common language rules and qualify the hosted runtime and bindings through their own evidence endpoint. Exercise the actual application workflow and recovery once those interfaces qualify ([Q25ei](#q25ei)). |
 
@@ -192,8 +192,9 @@ For the [Blood design comparisons](docs/language/language-landscape.md#blood),
 reuse the [verification view](docs/assurance/completion-log.md#q25ij-explain-successful-verification-and-surviving-checks),
 [package selection](docs/assurance/completion-log.md#q25im-explain-and-rerun-affected-package-checks-proofs-and-tests)
 and [static providers](docs/assurance/completion-log.md#q25il-bind-services-statically-for-deterministic-tests).
-Run [ownership loops](#q25ik) alongside the lending work and keep hosted
-recovery on its own application and binding.
+Use the [bounded worker and publication loops](docs/tooling/ownership-loops.md)
+to compare owner transfer with [carried loans](#q25cf). Keep hosted recovery
+on its own application and binding.
 
 ### Feedback while implementing a slice
 
@@ -501,7 +502,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - **Owner** `holdfast-release`
   - **Start** Use the [accepted validator](#q25ba), [independent package trial](#q25bb), qualified [receiver borrowing](#q25cd) and [package effect inference](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages), and all required [producer receipts](#q25ar). Use the selected default grading evidence from [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and [Q25by](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment), and default borrowing evidence from [Q25cc](#q25cc) and [Q25cf](#q25cf).
   - **Check** Publish the versioned language and libraries, conformance and refusal corpus, compatibility policy, installation guide, tutorial, reference, dependency notices and reproducible Windows and Linux artifacts. Verify cold installation, build and proof replay, and obtain independent release review. Name each published guarantee's endpoint. Assess feasibility, recurring developer value and adoption separately, including setup, maintenance and per-case target tradeoffs within hard limits. [Adoption protocol](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption).
-  - Include the [public library and its checked examples](#q25hm) in the candidate bundle. Require the [installed developer trial](#q25hn) to pass on those exact contents before publication.
+  - Include the [public library and its checked examples](docs/tooling/authoring-tools.md#offline-library-reference) in the candidate bundle. Require the [installed developer trial](#q25hn) to pass on those exact contents before publication.
   - Run the [packet walkthrough](docs/tooling/packet-walkthrough.md) from the release installation. Check the three published byte traces and the diagnostic for each edited program.
   - Publish the [replayable claim inventory](docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) for each locked package at its evidenced endpoint. Check coverage from the locked declarations, including exports unused by the acceptance clients.
   - The offline mathematical bundle publishes and cold-replays source claim inventories for both example packages. Apply the release coverage check to the admitted client closures when they are available. [Package claim evidence](docs/assurance/completion-log.md#q25fh-publish-and-replay-locked-release-package-claims)
@@ -533,32 +534,19 @@ for order, count and refusal at capacity. Keep the explicit Rocq relation
 as the comparison baseline. Each layout still needs its own slot ownership,
 loan, wraparound, cost and lowering proofs.
 
-<a id="q25hj"></a>
-
-- [ ] **Q25hj · Package common values, arithmetic, bytes and text helpers** · 64 h, range 40–88 · I
-  - **Owner** `runtime-primitives`
-  - **Start** Reuse the [checked half-open ranges and total order](docs/assurance/completion-log.md#q25hj-package-common-values-arithmetic-bytes-and-text-helpers). Freeze the remaining public imports, signatures and error cases using the [primitive laws](#q25aw) and [package interface rules](docs/language/first-release.md#modules-and-packages). Use one naming and argument-order convention across related operations.
-  - **Check** From a locked importing package, compose optional lookup with a fallible conversion, read a little-endian integer and write its big-endian encoding, slice validated UTF-8 and append formatted output to a bounded builder. Check missing values, overflow, truncated input, a split scalar and exact-fit and one-byte-short destinations. Verify the documented result, error and state of caller storage on each exit. Reuse the primitive operation receipts for each executable claim.
-
 <a id="q25hk"></a>
 
-- [ ] **Q25hk · Ship bounded collections with public model and ownership laws** · 208 h, range 128–288 · I
+- [ ] **Q25hk · Ship bounded collections with public model and ownership laws** · 64 h, range 40–88 · I
   - **Owner** `runtime-ownership`
+  - The [byte collection trial](docs/assurance/completion-log.md#q25in-qualify-bounded-byte-collections-and-locked-callers) covers initialized spans. Extend FIFO order beyond the four-slot proof and compose the public models with represented slot ownership, iteration and relocation at the release capacities.
   - **Start** Use [represented slots, spans and iteration](#q25ay), the core comparison contracts and the [standard-library catalog](docs/language/first-release.md#public-standard-library). The systems caller supplies the backing storage.
   - **Check** Qualify a bounded vector, ring FIFO, map and set. Use their public interfaces to append and remove elements, drain a wrapped queue in order, update an existing key in a full map and reinsert a member in a full set. A new key at capacity must report exhaustion and preserve contents and ownership. Exercise empty and zero-capacity instances, a live element loan that blocks relocation, and reuse after the loan ends. Replay the public model laws, check the documented operation and storage bounds and join the [lowering receipts](#q25az).
 
-<a id="q25hm"></a>
-
-- [ ] **Q25hm · Publish a searchable offline API and proof reference** · 64 h, range 40–88 · I
-  - **Owner** `authoring-tools`
-  - **Start** Use the candidate package exports from [common helpers](#q25hj), [collections](#q25hk) and [algorithms](docs/assurance/completion-log.md#q25hl-publish-reusable-algorithms-and-proofs-for-bounded-sequences), plus [attached documentation and checked examples](docs/tooling/authoring-tools.md#documentation-comments).
-  - **Check** Index every public declaration by qualified name and module. Provide task entries for looking up a key, filling a buffer, decoding bytes and finding a proof. Show import, signature, profile, failure and mutation behavior, applicable cost bounds and links between an operation and its laws. Build the reference for the exact lock. Run its examples as importing packages with the documented success or refusal. Fail the documentation build on a missing export, stale law link or mismatched example verdict. Search and open the reference with the installed bundle offline.
-
 <a id="q25hn"></a>
 
-- [ ] **Q25hn · Qualify the first hour with the installed developer tools** · 80 h, range 48–112 · I
+- [ ] **Q25hn · Qualify the first hour with the installed developer tools** · 64 h, range 40–88 · I
   - **Owner** `holdfast-release`
-  - **Start** Assemble an unpublished candidate with the [offline reference](#q25hm), a starter package and its locked dependencies. Use the [package case runner](docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) and the qualified [editor features](docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) advertised for this task.
+  - **Start** Install an unpublished candidate with the [offline reference](docs/tooling/authoring-tools.md#offline-library-reference), [locked starter](docs/assurance/completion-log.md#q25io-replay-the-locked-lookup-exercise-and-recover-after-a-breaking-change), [package case runner](docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) and the qualified [editor features](docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) advertised for this task. The development exercise currently uses the checkout's tools.
   - **Check** On each supported host (Windows and Linux), give a developer familiar with C# or Rust but new to HoldFast an empty directory and the candidate. Using only the shipped guide, install it, create a package, find and import the lookup operation and its law, build, run a native test and replay a caller proof. Remove the evidence that the input is sorted, locate the failing call in the editor and CLI, repair it and rerun the selected case. Exercise a [breaking dependency change](#q25eg), restore the working lock and rebuild offline in a fresh directory. Compare the recovered test and proof results.
   - Allow 60 minutes per developer from opening the guide through the first passing native test, proof and repair on a declared host configuration. Record setup time, time to each result, diagnostic locations, commands and requests for help. Require both hosts to pass without maintainer intervention or a source checkout. Feed any failure back to its owning milestone and rerun on the revised candidate. The [coordinated release upgrade](#q25bd) follows publication.
 
@@ -812,14 +800,6 @@ observation model and executable at its declared endpoint.
 - [ ] **Q25ce · Trial a selected local borrowing-alias extension** · 96 h, range 48–144 · X
   - **Owner:** `borrow-alias`. **Start:** Measured alias need and borrow-comparison selection. **Check:** Qualify one selected local-alias rule with explicit identity/lifetime, restoration, interference and escape controls under the [borrowing promotion contract](docs/language/core-design.md#borrow-analysis-promotion). No general alias facility follows from this envelope.
   - The abstract movable-handle trial checks a unique release duty and fixed backing while a child loan stays live. A source client still needs checked capture, cleanup and represented lowering. [Resource replay](docs/assurance/completion-log.md#q25ce-trial-a-selected-local-borrowing-alias-extension)
-
-<a id="q25ik"></a>
-
-- [ ] **Q25ik · Check and lower bounded ownership loops** · 112 h, range 64–160 · X
-  - **Owner** `loop-borrow`
-  - **Start** Use the [worker](docs/language/reference.md#ownership-loops) and [bounded publication retries](docs/assurance/verification-strategy.md#bounded-publication-retries) with the synchronous resource and exit rules. Freeze independent call traces and results. Run beside [Q25cf](#q25cf). Moving an owner does not qualify a carried loan.
-  - **Check** Parse and format the [contextual forms](docs/language/surface-grammar.md#ownership-loops). Check every [transfer](docs/language/loan-analysis.md#ownership-loop-transfers), invariant, decreasing measure, effect and exit against the [core rules](docs/language/core-design.md#ownership-loops). Replay a worker with zero budget, early completion, repeated publication attempts and exhaustion. Reject fallthrough, wrong arity, stalled progress, lost or duplicated permits, escaping reborrows and failure after a partial transfer with an unaccounted resource.
-  - Compare represented lowering with a bounded baseline for results, writes, cleanup, stack use and code size. Require direct transfers and a single result. Eliminate duplicate owner slots, live flags, vacancy sentinels and mirrored counters from source and lowering. Retain genuine data, result tags and restoration evidence. Require erasure of the tracked permit and no stack growth with iteration count.
 
 <a id="q25cf"></a>
 
@@ -1210,7 +1190,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 74 open leaves total **14,104 engineering hours**. This example schedules
+The 71 open leaves total **13,704 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1219,15 +1199,15 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25cc, Q25fa, Q25dt and Q25dv | 3,818 |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25cc, Q25fa, Q25dt and Q25dv | 3,530 |
 | Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 3,188 |
 | Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 3,296 |
-| Applications and extensions team | Remaining [language extensions](#language-extensions), including ownership loops, metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 3,402 |
+| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 3,290 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`3,818 + max(3,188, 3,296, 3,402) + 400 = 7,620` elapsed working hours,
-**46% shorter than fully serial execution**. The serial allowance counts
+`3,530 + max(3,188, 3,296, 3,290) + 400 = 7,226` elapsed working hours,
+**47% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
 

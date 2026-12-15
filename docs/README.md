@@ -48,6 +48,9 @@ function in the browser, test an edge case, and fix a division guard.
 | [Playground contract](tooling/playground.md) | Playground architecture, local loopback transport, and the in-browser runtime on GitHub Pages |
 | [Language server](tooling/lsp-prototype.md) | Pure diagnostics and editing. Choose proof hover for standalone mathematical source or navigation for a locked package. |
 | [Authoring tools](tooling/authoring-tools.md) | Formatting, lints, documentation, and checked edit previews |
+| [Offline library reference](tooling/authoring-tools.md#offline-library-reference) | Search package exports and proofs, then run the [lookup exercise](../examples/lookup.md) |
+| [Bounded collections](tooling/bounded-collections.md) | Byte vector, ring FIFO, map and set with caller-supplied storage |
+| [Ownership loops](tooling/ownership-loops.md) | Worker and publication retry checks, erasure and native comparisons |
 | [Syntax highlighting](tooling/highlighting.md) | Syntax-only editor assets and independent consumers |
 | [Tooling protocols](tooling/tooling-protocols.md) | Compiler inspection API, LSP, Tree-sitter/TextMate, SARIF, SCIP, BSP, remarks/traces, DWARF, and DAP |
 
