@@ -29,7 +29,7 @@ typedef struct {
 
 typedef struct {
     enum {
-        alloc, borrow_reader, end_reader, release, reclaim, add_surviving_ref, drop_surviving_ref,
+        alloc, write, borrow_reader, end_reader, release, reclaim, add_surviving_ref, drop_surviving_ref,
         checkpoint, restore_checkpoint, copy_to_owned, overwrite_scratch
     } kind;
     Word pool, owner, index, generation, epoch;
@@ -39,6 +39,13 @@ typedef struct {
 
 static void recycle(Slot *slot) {
     *slot = (Slot){.generation = slot->generation + 1};
+}
+
+static int pinned(Pool p, Word index) {
+    for (Word i = 0; i < p.header->references; ++i) {
+        if (p.refs[i].index == index) return 1;
+    }
+    return 0;
 }
 
 static const char *execute(Pool p, Copy *owned, Op op) {
@@ -63,6 +70,18 @@ static const char *execute(Pool p, Copy *owned, Op op) {
         return NULL;
     }
     Word index = op.index;
+    if (op.kind == drop_surviving_ref) {
+        for (Word i = 0; i < h->references; ++i) {
+            Ref r = p.refs[i];
+            if (r.index == index && r.generation == op.generation && r.epoch == op.epoch) {
+                Word tail = h->references - i - 1;
+                if (tail) memmove(p.refs + i, p.refs + i + 1, tail * sizeof(Ref));
+                --h->references;
+                return NULL;
+            }
+        }
+        return "ErrMissingReference";
+    }
     if (op.kind == alloc) {
         index = 0;
         while (index < h->capacity && p.slots[index].state != Free) ++index;
@@ -80,16 +99,19 @@ static const char *execute(Pool p, Copy *owned, Op op) {
     }
     if (op.kind == reclaim) {
         if (s->state == Free) return "ErrInvalidSlot";
-        if (s->state != Quarantined || s->readers) return "ErrNotQuiescent";
-        for (Word i = 0; i < h->references; ++i) {
-            if (p.refs[i].index == index) return "ErrNotQuiescent";
-        }
+        if (s->state != Quarantined || s->readers || pinned(p, index)) return "ErrNotQuiescent";
         recycle(s);
         return NULL;
     }
     if (s->generation != op.generation) return "ErrStaleGeneration";
-    if (s->state != Live) return "ErrInvalidSlot";
+    if (s->state != Live && !(s->state == Quarantined && op.kind == end_reader)) return "ErrInvalidSlot";
     switch (op.kind) {
+    case write:
+        if (s->readers || pinned(p, index)) return "ErrNotQuiescent";
+        if (op.length > p.width || op.length > sizeof op.data) return "ErrManifestViolation";
+        memcpy(payload, op.data, op.length);
+        s->length = op.length;
+        break;
     case borrow_reader:
         ++s->readers;
         break;
@@ -102,23 +124,12 @@ static const char *execute(Pool p, Copy *owned, Op op) {
         s->length = 0;
         break;
     case add_surviving_ref:
-        if (s->epoch != op.epoch) return "ErrInvalidSlot";
+        if (s->epoch != op.epoch) return "ErrInvalidEpoch";
         if (h->references == h->capacity) return "ErrManifestViolation";
         memmove(p.refs + 1, p.refs, h->references * sizeof(Ref));
         p.refs[0] = (Ref){h->id, index, s->generation, s->epoch};
         ++h->references;
         break;
-    case drop_surviving_ref: {
-        Word kept = 0;
-        for (Word i = 0; i < h->references; ++i) {
-            Ref r = p.refs[i];
-            if (r.index != index || r.generation != op.generation || r.epoch != op.epoch) {
-                p.refs[kept++] = r;
-            }
-        }
-        h->references = kept;
-        break;
-    }
     case copy_to_owned:
         if (s->length > owned->capacity) return "ErrManifestViolation";
         memcpy(owned->data, payload, s->length);

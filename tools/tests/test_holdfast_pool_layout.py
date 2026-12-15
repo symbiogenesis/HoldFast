@@ -8,15 +8,19 @@ from tempfile import TemporaryDirectory
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
+from tests.test_holdfast_pool_quiescence import _traces as _quiescence_traces
 from toolchain.bounded_pool import BoundedPoolChecker, PoolOpSpec, PoolTraceSpec, PoolVerdict
 
 _FIXTURE = TOOLS / "tests/fixtures/pool_layout.c"
 _TRACES = (
     "ZeroCSharpRestoreHazard", "OwnedCopySurvivesOverwrite", "CapacityExhaustion",
     "CrossPoolBorrowRefused", "QuarantineAndReuse",
+    "DrainAndReuse", "OneOutstanding", "OneReference", "CheckpointAlias", "ForgedEpoch",
+    "WrongGeneration", "NoBacking", "StaleClose", "ExtraClose", "LateBorrow", "LateReference",
+    "UnmatchedDrop", "ReaderWrite", "PinnedWrite", "QuiescentWrite",
 )
 _KINDS = frozenset({
-    "alloc", "borrow_reader", "end_reader", "release", "reclaim", "add_surviving_ref",
+    "alloc", "write", "borrow_reader", "end_reader", "release", "reclaim", "add_surviving_ref",
     "drop_surviving_ref", "checkpoint", "restore_checkpoint", "copy_to_owned", "overwrite_scratch",
 })
 
@@ -89,15 +93,19 @@ def _snapshot(verdict: PoolVerdict) -> str:
 
 def _replay() -> None:
     checker = BoundedPoolChecker()
-    builtins = {spec.name: spec for spec in checker.builtin_qualification_specs()}
+    traces = (*checker.builtin_qualification_specs(), *_quiescence_traces())
+    by_name = {spec.name: spec for spec in traces}
+    ensure(len(by_name) == len(traces), "duplicate pool trace")
+    missing = set(_TRACES) - by_name.keys()
+    ensure(not missing, f"missing pool traces: {missing}")
     expected: list[tuple[str, str]] = []
     cases_c: list[str] = []
     for name in _TRACES:
-        spec = builtins[name]
+        spec = by_name[name]
         verdict = checker.verify_trace(spec)
         memory = verdict.memory
         if memory is None or not verdict.matches(spec):
-            raise AssertionError(f"invalid built-in trace {name}: {verdict.errors}")
+            raise AssertionError(f"invalid pool trace {name}: {verdict.errors}")
         layout = (f"layout 32 40 32 {memory.metadata_bytes} {memory.pool_backing_bytes} "
                   f"{memory.owned_capacity_bytes} {memory.reservation_bytes}")
         cases_c.append(_scenario(spec))
@@ -136,6 +144,11 @@ def _replay() -> None:
             ("p.refs[i].epoch >= op.epoch", "p.refs[i].epoch > op.epoch", "ZeroCSharpRestoreHazard.restore_hazard"),
             ("s.state != Free", "s.state == Live", "QuarantineAndReuse.retire"),
             ("slot->generation + 1", "slot->generation", "OwnedCopySurvivesOverwrite.reclaim_to_checkpoint"),
+            ("--h->references;", "h->references = 0;", "DrainAndReuse.drop"),
+            ("--s->readers;", "s->readers = 0;", "DrainAndReuse.close"),
+            ("s->epoch != op.epoch", "s->epoch < op.epoch", "ForgedEpoch.retain"),
+            ("if (s->readers || pinned(p, index))", "if (pinned(p, index))", "ReaderWrite.write"),
+            ("if (s->readers || pinned(p, index))", "if (s->readers)", "PinnedWrite.write"),
         ):
             ensure(source.count(site) == 1, f"lost pool mutation site: {site}")
             with raises(AssertionError) as rejected:
@@ -144,4 +157,4 @@ def _replay() -> None:
 
 
 def cases() -> list[Case]:
-    return [Case("fixed C11 pool storage, five traces, short budgets and six mutants", _replay, lane="guest")]
+    return [Case("fixed C11 pool storage, twenty traces, short budgets and eleven mutants", _replay, lane="guest")]
