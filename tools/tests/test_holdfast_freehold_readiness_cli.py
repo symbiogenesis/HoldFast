@@ -17,6 +17,7 @@ from toolchain import (
     diagnostic_session,
     extension_clients,
     first_slice,
+    freehold_pilot,
     frontend_correspondence,
     graded_core_closure,
     graded_lowering_erasure,
@@ -69,6 +70,7 @@ def _help_and_dispatch_controls() -> None:
         ("derive-codec", ("--qualify", "--ccomp", "--no-rocq")),
         ("qualify-release-closure", ("--output", "--no-rocq")),
         ("rehearse-maintenance", ("--no-rocq",)),
+        ("prepare-freehold", ("--output", "--ccomp", "--base")),
         ("freehold-handoff", (
             "--output", "--verify", "--export-bundle", "--packet-receipt", "--protected-entry-report", "--ccomp",
             "--simulator", "--profile", "--live", "--no-rocq",
@@ -87,6 +89,13 @@ def _help_and_dispatch_controls() -> None:
         src_path.write_text("module Sample;\npublic u32 Id(u32 x) => x;\n", encoding="utf-8")
         out_dir = temp_dir / "dwarf_out"
         snap_out = temp_dir / "snap.json"
+
+        with patch.object(freehold_pilot, "prepare", return_value={"production_admission": False}) as pilot:
+            code, out, err = _invoke([
+                "prepare-freehold", "--output", str(out_dir), "--ccomp", str(fake_ccomp), "--base", "a" * 40,
+            ])
+            ensure(code == 0 and not err and json.loads(out) == pilot.return_value, "pilot dispatch failed")
+            pilot.assert_called_once_with(ROOT, out_dir, fake_ccomp, base="a" * 40)
 
         copy_rep: dict[str, object] = {"schema": 1, "item": "Q25bb", "accepted": True}
         with patch.object(copy_service_trial, "qualify_copy_service", return_value=copy_rep) as mock_copy:
