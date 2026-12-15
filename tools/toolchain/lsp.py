@@ -273,6 +273,14 @@ class Server:
             return _error(request_id, -32803, "Inspection failed or exceeded bounds")
         return reply
 
+    def _discover(self, snapshot: SourceSnapshot, method: str, position: Position | None,
+                  completer: Completer | None) -> object:
+        facts = self._inspect_snapshot(snapshot)
+        if method == "textDocument/completion" and facts is None and completer is not None and position is not None:
+            cursor = snapshot.position_byte_offset(*position)
+            return project_recovery(snapshot, position, completer(snapshot.source, cursor))
+        return lsp_discovery.project_discovery(snapshot, facts, method, position)
+
     def _handle_document_request(self, request_id: object, method: str,
                                  params: dict[str, object]) -> dict[str, object]:
         if not self.ready:
@@ -354,7 +362,7 @@ class Server:
                     if method == "textDocument/definition":
                         result = None
                     elif method in lsp_discovery.METHODS:
-                        result = lsp_discovery.project_discovery(snapshot, self._inspect_snapshot(snapshot), method, position)
+                        result = self._discover(snapshot, method, position, completer)
                     else:
                         result = project_inspection(snapshot, self._inspect_snapshot(snapshot), method, position,
                                                     include_declaration)
@@ -362,13 +370,7 @@ class Server:
                         or self.workspace_lookup is not workspace_lookup):
                     _modified()
             elif method in lsp_discovery.METHODS:
-                facts = self._inspect_snapshot(snapshot)
-                if (method == "textDocument/completion" and facts is None
-                        and completer is not None and position is not None):
-                    cursor = snapshot.position_byte_offset(*position)
-                    result = project_recovery(snapshot, position, completer(snapshot.source, cursor))
-                else:
-                    result = lsp_discovery.project_discovery(snapshot, facts, method, position)
+                result = self._discover(snapshot, method, position, completer)
             else:
                 result = project_inspection(snapshot, self._inspect_snapshot(snapshot), method,
                                             position, include_declaration, requested_range)

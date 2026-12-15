@@ -278,8 +278,9 @@ identities, both wire transcripts and both editor observations.
 ## Locked mathematical package navigation
 
 Run `python3 tools/run.py holdfast-lsp --package-definition WORKSPACE LOCK`
-in the native guest for definitions, references, hover, signature help and
-document and workspace symbols in one mathematical package closure. The
+in the native guest for definitions, references, hover, signature help,
+imported call completion and document and workspace symbols in one
+mathematical package closure. The
 server uses the ordinary locked builder's navigation facts and returns file
 URIs with half-open UTF-16 ranges. Imported aliases and local declarations keep
 their compiler identities even when their names agree.
@@ -306,6 +307,15 @@ The server uses the checked argument spans to skip commas in comments and
 nested calls. A call without arguments has no active parameter. Both services
 return null outside covered sites or when scalar coverage is incomplete.
 
+If you shorten `P.Count(n, 1)` to `P.Co(n, 1)`, request completion after
+`Co` to restore the imported name. The edit replaces just `Co`. You can also
+remove the whole name and request completion after the dot. The worker checks
+the cursor against a resolved call and compares the current overlay digest
+with the locked bytes minus exactly the missing suffix. It offers the checked
+name only when applying that one edit would restore the entire locked source.
+Another unsaved change, a different prefix or a changed dependency prevents
+the repair. An unchanged locked module needs no repair and gets an empty list.
+
 Workspace symbol search covers authored top-level functions, definitions,
 constants, theorems and lemmas in the checked closure. A query matches a
 case-insensitive name substring. The empty query lists all covered declarations.
@@ -316,21 +326,22 @@ workspace symbol capability. More than 256 matches return `RequestFailed`.
 requested module alone, in source order, with the same limit.
 
 The [workspace worker](../../tools/toolchain/lsp_workspace.py) retains one
-immutable navigation snapshot. All six queries share the same source bytes,
-declaration identities, resolved uses and
-reference coverage check. Each lookup has 15 seconds. Before reuse, the
+immutable navigation snapshot. The queries share the same source bytes,
+declaration identities, resolved uses and reference coverage check.
+Each lookup has 15 seconds. Before reuse, the
 worker rechecks the exact lock bytes, parser, compiler, manifests and all
 declared files against the lock. A new lock requires a successful package
 build before it can replace the snapshot. Worker exit releases the snapshot.
 
-Every open member of the closure must match its locked bytes on each query.
+Except for the single completion repair, every open member of the closure
+must match its locked bytes on each query.
 A changed overlay, out-of-sync dependency, stale lock, failed build or worker
 timeout returns `RequestFailed`. An out-of-sync requested document returns
 `ContentModified`. Restore the overlay or save the changes and refresh the
 lock to resume navigation. Definition queries outside the configured closure
 and unresolved definition locations in a current closure return null. References,
-hover, signature help and document symbols outside the closure use the pure
-prototype. Stdio checks exercise
+hover, completion, signature help and document symbols outside the closure
+use the pure prototype. Stdio checks exercise
 dependencies, Unicode coordinates and line endings, same-named definitions,
 incomplete reference coverage and recovery after refreshing the lock.
 [Workspace controls](../../tools/tests/test_holdfast_lsp_workspace.py)
@@ -341,7 +352,8 @@ independently convert editor cursor positions and request the imported definitio
 and its references. They also check the imported signature, active parameter
 and hover range, and compare the local outline with a search for a name
 exported by two modules. Both clients receive the same UTF-16 ranges,
-see refusals after an unsaved edit and recover after restoring the source. The
+see refusals after an unsaved edit and recover after restoring the source.
+They apply the completion edit and navigate to the imported declaration again. The
 report binds the observations to both client identities, the advertised
 capabilities and each request and reply in its wire transcript. It checks that
 both locked files retain their original bytes. Controls refuse changed position

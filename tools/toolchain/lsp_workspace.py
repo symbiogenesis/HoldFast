@@ -13,6 +13,7 @@ from typing import Literal, cast
 from toolchain._isolated_worker import IsolatedBatchWorker, write_batch_reply
 from toolchain.ast import HoldFastError, trivia_end
 from toolchain.elaborate_types import CheckedElaboration, Node
+from toolchain.hashing import sha256_bytes
 from toolchain.lsp_services import InspectionError, Position
 from toolchain.package_navigation import (
     Declaration,
@@ -34,7 +35,7 @@ type Symbols = Callable[[str, Mapping[str, SourceSnapshot], Set[str]], Answer]
 
 SYMBOL_METHOD = "workspace/symbol"
 METHODS = frozenset({"textDocument/definition", "textDocument/references", "textDocument/hover",
-                     "textDocument/signatureHelp", "textDocument/documentSymbol"})
+                     "textDocument/signatureHelp", "textDocument/documentSymbol", "textDocument/completion"})
 _WORKER = IsolatedBatchWorker()
 _TIMEOUT_SECONDS = 15
 _MAX_REFERENCE_LOCATIONS = 256
@@ -100,6 +101,7 @@ class _Call:
     start: int
     end: int
     commas: tuple[int, ...]
+    name: Site | None
     target: Site | None
 
 
@@ -129,7 +131,7 @@ def _scalar_discovery(module: str, output: CheckedElaboration, source: bytes, ta
         callee = cast("Node", node["callee"])
         while callee["kind"] == "group":
             callee = cast("Node", callee["value"])
-        target = targets.get(Site.at(module, cast("Node", callee["name"]))) if "name" in callee else None
+        use = Site.at(module, cast("Node", callee["name"])) if "name" in callee else None
         opening = trivia_end(source, Site.at(module, cast("Node", node["callee"])).end, block_comments=True)
         closing = Site.at(module, node).end - 1
         arguments = cast("list[Node]", node["arguments"])
@@ -137,7 +139,7 @@ def _scalar_discovery(module: str, output: CheckedElaboration, source: bytes, ta
         if (not source.startswith(b"(", opening) or not source.startswith(b")", closing)
                 or any(not source.startswith(b",", comma) for comma in commas)):
             raise InspectionError("Call delimiters differ from the checked syntax")
-        calls.append(_Call(opening + 1, closing, commas, target))
+        calls.append(_Call(opening + 1, closing, commas, use, targets.get(use) if use else None))
     return tuple(calls)
 
 
@@ -246,6 +248,27 @@ def _signature_help(snapshot: _NavigationSnapshot, module: str, offset: int) -> 
     return result
 
 
+def _recover_call(snapshot: _NavigationSnapshot, module: str, offset: int, digest: str) -> dict[str, object]:
+    """Require that restoring one missing callee suffix yields the exact checked caller."""
+    for call in snapshot.calls.get(module, ()):
+        use, target = call.name, call.target
+        if (use is None or target is None or target.module == module or not use.start <= offset < use.end
+                or target not in snapshot.signatures):
+            continue
+        source = snapshot.sources[module]
+        if sha256_bytes(source[:offset] + source[use.end:]) != digest:
+            break
+        name = snapshot.declarations[target].name
+        if source[use.start:use.end] != name.encode("utf-8"):
+            raise InspectionError("Completion differs from the resolved imported name")
+        document = SourceSnapshot(snapshot.paths[module].as_uri(), 0, source.decode("utf-8"), 1)
+        span = {"start": document.byte_position(use.start), "end": document.byte_position(offset)}
+        return {"isIncomplete": True, "items": [{"label": name, "kind": 3,
+                "detail": f"{snapshot.signatures[target].label}\nModule {target.module}",
+                "textEdit": {"range": span, "newText": name}}]}
+    raise InspectionError("Open module differs beyond the selected imported call")
+
+
 def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object]) -> Answer:
     from toolchain import packages
 
@@ -255,15 +278,21 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object]) -> Answer
     if query is None and primary is None:
         return False
 
+    completion = None
     for uri, digest in packages._object(request["overlays"], "open overlays").items():
         module = modules.get(_local_path(uri))
         if module is not None and digest != snapshot.source_sha256[module]:
-            raise InspectionError("Open module differs from the locked package source")
+            if (query is not None or request["method"] != "textDocument/completion"
+                    or uri != request["uri"] or not isinstance(digest, str)):
+                raise InspectionError("Open module differs from the locked package source")
+            completion = _recover_call(snapshot, module, cast("int", request["offset"]), digest)
 
     if query is not None:
         return _symbols(snapshot, query)
 
     method = request["method"]
+    if method == "textDocument/completion":
+        return completion or {"isIncomplete": True, "items": []}
     if method == "textDocument/documentSymbol":
         return _symbols(snapshot, "", primary)
     if method == "textDocument/references" and not snapshot.complete_references:

@@ -16,6 +16,7 @@ DISK = ("module Editor.Client;\nimport Editor.Provider as P;\n"
         "public definition Nat Pick(Nat n) => /* 🚀 */ P.Count(n, 1);\n"
         "public definition Nat Count(Nat n) => n;\n")
 DIRTY = DISK + "// unsaved\n"
+PREFIX = DISK.replace("P.Count", "P.Co")
 PROVIDER = "module Editor.Provider;\npublic definition Nat /* 🚀 */ Count(Nat n, Nat step) => n + step;\n"
 METHOD = "textDocument/definition"
 REFERENCES = "textDocument/references"
@@ -23,6 +24,7 @@ SYMBOLS = "workspace/symbol"
 HOVER = "textDocument/hover"
 SIGNATURE = "textDocument/signatureHelp"
 OUTLINE = "textDocument/documentSymbol"
+COMPLETION = "textDocument/completion"
 
 NEOVIM = NEOVIM_CONNECT + r"""
 local function request(method, params)
@@ -60,8 +62,22 @@ local restored = lookup("textDocument/definition")
 local restored_references = lookup("textDocument/references", true)
 local restored_symbols = find_symbols()
 local restored_discovery = discover()
+local line = vim.api.nvim_buf_get_lines(buf, 2, 3, false)[1]
+local cursor = assert(line:find("unt(", 1, true)) - 1
+vim.api.nvim_buf_set_text(buf, 2, cursor, 2, cursor + 3, {})
+local function complete()
+  vim.api.nvim_win_set_cursor(0, {3, cursor})
+  return request("textDocument/completion", vim.lsp.util.make_position_params(0, client.offset_encoding))
+end
+vim.api.nvim_buf_set_lines(buf, -1, -1, false, {"// unsaved"})
+local refused = complete()
+vim.api.nvim_buf_set_lines(buf, -2, -1, false, {})
+local proposal = complete()
+vim.lsp.util.apply_text_edits({vim.deepcopy(proposal.items[1].textEdit)}, buf, client.offset_encoding)
+local repaired = lookup("textDocument/definition")
 local output = assert(io.open(vim.env.HOLDFAST_OBSERVATION, "wb"))
 output:write(vim.json.encode({fresh=fresh, dirty=dirty, restored=restored, source=contents(),
+  refused=refused, proposal=proposal, repaired=repaired,
   references=references, dirty_references=dirty_references, restored_references=restored_references,
   discovery=discovery, dirty_discovery=dirty_discovery, restored_discovery=restored_discovery,
   symbols=symbols, dirty_symbols=dirty_symbols, restored_symbols=restored_symbols}))
@@ -91,7 +107,7 @@ ELISP = ELISP_CONNECT + r"""
           (symbols (find-symbols))
           (discovery (discover))
           dirty dirty-references dirty-symbols dirty-discovery
-          restored restored-references restored-symbols restored-discovery)
+          restored restored-references restored-symbols restored-discovery refused proposal repaired)
       (goto-char (point-max))
       (insert "// unsaved\n")
       (eglot--signal-textDocument/didChange)
@@ -107,9 +123,23 @@ ELISP = ELISP_CONNECT + r"""
             restored-references (lookup :textDocument/references t)
             restored-symbols (find-symbols)
             restored-discovery (discover))
+      (goto-char (point-min))
+      (forward-line 2)
+      (search-forward "P.Co" (line-end-position))
+      (delete-char 3)
+      (save-excursion (goto-char (point-max)) (insert "// unsaved\n"))
+      (eglot--signal-textDocument/didChange)
+      (setq refused (request :textDocument/completion (eglot--TextDocumentPositionParams)))
+      (save-excursion (goto-char (point-max)) (forward-line -1) (delete-region (point) (point-max)))
+      (eglot--signal-textDocument/didChange)
+      (setq proposal (request :textDocument/completion (eglot--TextDocumentPositionParams)))
+      (eglot--apply-text-edits (vector (plist-get (aref (plist-get proposal :items) 0) :textEdit)))
+      (eglot--signal-textDocument/didChange)
+      (setq repaired (lookup :textDocument/definition))
       (let ((source (buffer-string)) (coding-system-for-write 'utf-8-unix))
         (with-temp-file (getenv "HOLDFAST_OBSERVATION")
           (insert (json-serialize (list :fresh fresh :dirty dirty :restored restored :source source
+                                       :refused refused :proposal proposal :repaired repaired
                                        :references references :dirty_references dirty-references
                                        :restored_references restored-references :symbols symbols
                                        :discovery discovery :dirty_discovery dirty-discovery
@@ -165,10 +195,14 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
     outline = [{"name": "Pick", "kind": 12, "containerName": "Editor.Client",
                 "location": _location(uri, DISK, 2, "Pick")}, symbols[0]]
     discovery = {"hover": hover, "signature": signature, "outline": outline}
+    prefix = {"start": {"line": 2, "character": use_start}, "end": {"line": 2, "character": use_start + 2}}
+    proposal = {"isIncomplete": True, "items": [{"label": "Count", "kind": 3,
+                "detail": label + "\nModule Editor.Provider", "textEdit": {"range": prefix, "newText": "Count"}}]}
     require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0, "unclean editor exit")
     require(client.read_bytes() == DISK.encode("utf-8") and provider.read_bytes() == PROVIDER.encode("utf-8"),
             "workspace navigation changed locked source bytes")
     require(observation == {"fresh": location, "dirty": -32803, "restored": location, "source": DISK,
+                            "refused": -32803, "proposal": proposal, "repaired": location,
                             "references": [use], "dirty_references": -32803, "restored_references": [use, location],
                             "discovery": discovery, "dirty_discovery": dict.fromkeys(discovery, -32803),
                             "restored_discovery": discovery,
@@ -179,7 +213,9 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 (METHOD, DIRTY, None, None), (REFERENCES, DIRTY, True, None), (SYMBOLS, DIRTY, None, None),
                 (HOVER, DIRTY, None, None), (SIGNATURE, DIRTY, None, None), (OUTLINE, DIRTY, None, None),
                 (METHOD, DISK, None, location), (REFERENCES, DISK, True, [use, location]), (SYMBOLS, DISK, None, symbols),
-                (HOVER, DISK, None, hover), (SIGNATURE, DISK, None, signature), (OUTLINE, DISK, None, outline))
+                (HOVER, DISK, None, hover), (SIGNATURE, DISK, None, signature), (OUTLINE, DISK, None, outline),
+                (COMPLETION, PREFIX + "// unsaved\n", None, None), (COMPLETION, PREFIX, None, proposal),
+                (METHOD, DISK, None, location))
     source, version = "", -1
     completed = 0
     initialized = False
@@ -201,6 +237,7 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                             and caps.get("definitionProvider") is True and caps.get("referencesProvider") is True
                             and caps.get("workspaceSymbolProvider") is True and caps.get("hoverProvider") is True
                             and caps.get("documentSymbolProvider") is True
+                            and isinstance(caps.get("completionProvider"), dict)
                             and obj(caps.get("signatureHelpProvider")).get("triggerCharacters") == ["(", ","],
                             "server did not advertise UTF-16 navigation")
                     initialized = True
@@ -221,6 +258,7 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
         if method == "textDocument/didClose":
             require(pending is None and completed == len(expected), "client closed the definition overlay early")
         if method in ("textDocument/didOpen", "textDocument/didChange"):
+            require(pending is None, "client changed the overlay while awaiting a navigation result")
             document = obj(params.get("textDocument"))
             next_version = document.get("version")
             if document.get("uri") != uri or type(next_version) is not int or next_version <= version:
@@ -233,7 +271,7 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 require(source != "", "client changed an unopened definition overlay")
                 for change in clients._array(params.get("contentChanges")):
                     source = clients._wire_source_edit(source, obj(change))
-        if method in ("initialize", METHOD, REFERENCES, SYMBOLS, HOVER, SIGNATURE, OUTLINE):
+        if method in ("initialize", METHOD, REFERENCES, SYMBOLS, HOVER, SIGNATURE, OUTLINE, COMPLETION):
             if not isinstance(identity, (int, str)) or isinstance(identity, bool):
                 raise ValueError("invalid definition request id")
             require(pending is None and identity not in request_ids, "concurrent or reused definition request id")
@@ -248,6 +286,8 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                     require(params == {"textDocument": {"uri": uri}}, "client requested the wrong document outline")
                 else:
                     column = _column(DISK, 2, "1)") if method == SIGNATURE else use_start
+                    if method == COMPLETION:
+                        column += 2
                     expected_params: dict[str, object] = {"textDocument": {"uri": uri},
                                                           "position": {"line": 2, "character": column}}
                     if include is not None:

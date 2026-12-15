@@ -235,6 +235,48 @@ def _scalar_discovery() -> None:
                "locked discovery did not recover after restoring a dependency")
 
 
+def _recover_imported_call() -> None:
+    with TemporaryDirectory(prefix="holdfast-call-completion-") as tmp:
+        workspace = Path(tmp)
+        provider = _module(workspace, "measure", "Measure.Core", _PROVIDER)
+        _module(workspace, "other", "Other.Core", _OTHER)
+        client = _module(workspace, "scale", "Scale.App", _CLIENT, 'measure = "v1"\nother = "v1"\n')
+        lock = workspace / "lock.json"
+        packages.lock_package(TOOLS.parent, workspace, "scale", "v1", lock)
+        line = _CLIENT.splitlines()[4]
+        left = _column(line, "M.Count") + 2
+        right = _column(line, "O.Count") + 2
+        prefix = _CLIENT.replace("M.Count", "M.Co")
+        messages = [
+            _open(client, prefix), _at("completion", 2, client, 4, left + 2),
+            _at("completion", 3, client, 4, left + 1), _at("hover", 4, client, 4, left),
+            _change(client, 2, prefix.replace("M.Co", "M.Cx")), _at("completion", 5, client, 4, left + 2),
+            _change(client, 3, prefix.replace("O.Count", "M.Count")), _at("completion", 6, client, 4, left + 2),
+            _change(client, 4, _CLIENT.replace("O.Count", "O.")), _at("completion", 7, client, 4, right),
+            _open(provider, _PROVIDER + "// unsaved"), _at("completion", 8, client, 4, right),
+            _change(provider, 2, _PROVIDER), _at("completion", 9, client, 4, right),
+            _change(client, 5, _CLIENT), _at("completion", 10, client, 4, right),
+            _definition(11, client, 4, left),
+        ]
+        replies = _session(workspace, lock, messages)
+        for identity, start, width, module in ((2, left, 2, "Measure.Core"), (7, right, 0, "Other.Core"),
+                                               (9, right, 0, "Other.Core")):
+            span = {"start": {"line": 4, "character": start}, "end": {"line": 4, "character": start + width}}
+            item = {"label": "Count", "kind": 3, "detail": f"definition Nat Count(Nat n)\nModule {module}",
+                    "textEdit": {"range": span, "newText": "Count"}}
+            ensure(replies[identity]["result"] == {"isIncomplete": True, "items": [item]},
+                   f"wrong locked completion: {replies[identity]}")
+        for identity in (3, 4, 5, 6, 8):
+            ensure(cast("dict[str, object]", replies[identity]["error"])["code"] == -32803,
+                   f"unsupported repair bypassed a stale overlay: {replies[identity]}")
+        ensure(replies[10]["result"] == {"isIncomplete": True, "items": []}
+               and replies[11]["result"] == _expected(provider, _PROVIDER, 1), "completed call retained repair state")
+        provider.write_bytes((_PROVIDER + "// changed").encode())
+        stale = _session(workspace, lock, messages[:2])
+        ensure(cast("dict[str, object]", stale[2]["error"])["code"] == -32803,
+               "stale locked dependency supplied a completion")
+
+
 def _navigation_reuse() -> None:
     with TemporaryDirectory(prefix="holdfast-navigation-") as tmp:
         workspace = Path(tmp)
@@ -333,8 +375,13 @@ def _qualification_transcript() -> None:
         outline = [{"name": "Pick", "kind": 12, "containerName": "Editor.Client",
                     "location": _location(client, 2, _column(line, "Pick"), "Pick")}, symbols[0]]
         discovery = {"hover": hover, "signature": signature, "outline": outline}
+        span = {"start": {"line": 2, "character": column}, "end": {"line": 2, "character": column + 2}}
+        item = {"label": "Count", "kind": 3, "detail": "definition Nat Count(Nat n, Nat step)\nModule Editor.Provider",
+                "textEdit": {"range": span, "newText": "Count"}}
+        proposal = {"isIncomplete": True, "items": [item]}
         capabilities = {"positionEncoding": "utf-16", "definitionProvider": True, "referencesProvider": True,
                         "workspaceSymbolProvider": True, "hoverProvider": True, "documentSymbolProvider": True,
+                        "completionProvider": {"resolveProvider": False},
                         "signatureHelpProvider": {"triggerCharacters": ["(", ","]}}
         from_client = "client_to_server"
         from_server = "server_to_client"
@@ -380,8 +427,18 @@ def _qualification_transcript() -> None:
             (from_server, {"id": 37, "result": signature}),
             (from_client, _outline(38, client)),
             (from_server, {"id": 38, "result": outline}),
+            (from_client, _change(client, 4, trial.PREFIX + "// unsaved\n")),
+            (from_client, _at("completion", 39, client, 2, column + 2)),
+            (from_server, {"id": 39, "error": {"code": -32803}}),
+            (from_client, _change(client, 5, trial.PREFIX)),
+            (from_client, _at("completion", 40, client, 2, column + 2)),
+            (from_server, {"id": 40, "result": proposal}),
+            (from_client, _change(client, 6, trial.DISK)),
+            (from_client, _definition(41, client, 2, column)),
+            (from_server, {"id": 41, "result": opened}),
         ]
         observation: dict[str, object] = {"fresh": opened, "dirty": -32803, "restored": opened, "source": trial.DISK,
+                                         "refused": -32803, "proposal": proposal, "repaired": opened,
                                          "references": [use], "dirty_references": -32803,
                                          "restored_references": [use, opened], "symbols": symbols,
                                          "discovery": discovery, "dirty_discovery": dict.fromkeys(discovery, -32803),
@@ -417,6 +474,10 @@ def _qualification_transcript() -> None:
             (33, (from_client, _symbols(22, "different")), "wrong workspace symbol query"),
             (34, (from_server, {"id": 22, "result": symbols[:1]}), "navigation locations differ on the wire"),
             (40, (from_server, {"id": 38, "result": symbols}), "navigation locations differ on the wire"),
+            (43, (from_server, {"id": 39, "result": proposal}), "dirty overlay retained a navigation result"),
+            (45, (from_client, _at("completion", 40, client, 2, column)), "wrong UTF-16 position"),
+            (46, (from_server, {"id": 40, "result": {**proposal, "items": []}}), "navigation locations differ"),
+            (47, (from_client, _change(client, 6, trial.PREFIX)), "navigation used an unexpected overlay"),
         )
         for index, replacement, expected in controls:
             changed = frames.copy()
@@ -432,6 +493,8 @@ def cases() -> list[Case]:
              _locked_workspace, lane="toolchain"),
         Case("LSP navigation shares one checked closure and revalidates inputs", _navigation_reuse, lane="toolchain"),
         Case("LSP locked workspace projects scalar signatures and document symbols", _scalar_discovery, lane="toolchain"),
+        Case("LSP locked workspace repairs only the missing imported callee suffix", _recover_imported_call,
+             lane="toolchain"),
         Case("LSP locked workspace symbol search refuses oversized results", _workspace_symbol_budget, lane="toolchain"),
         Case("LSP locked workspace qualification binds the editor transcript", _qualification_transcript),
     ]
