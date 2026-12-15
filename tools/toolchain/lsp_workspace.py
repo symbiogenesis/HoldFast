@@ -12,7 +12,7 @@ from typing import Literal, cast
 
 from toolchain._isolated_worker import IsolatedBatchWorker, write_batch_reply
 from toolchain.ast import HoldFastError, trivia_end
-from toolchain.elaborate_types import CheckedElaboration, Node
+from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
 from toolchain.lsp_services import InspectionError, Position
 from toolchain.package_navigation import (
@@ -128,13 +128,13 @@ def _scalar_discovery(module: str, output: CheckedElaboration, source: bytes, ta
     for node in nodes(ast):
         if node["kind"] != "call":
             continue
-        callee = cast("Node", node["callee"])
+        callee = cast("Mapping[str, object]", node["callee"])
+        opening = trivia_end(source, Site.at(module, callee).end, block_comments=True)
         while callee["kind"] == "group":
-            callee = cast("Node", callee["value"])
-        use = Site.at(module, cast("Node", callee["name"])) if "name" in callee else None
-        opening = trivia_end(source, Site.at(module, cast("Node", node["callee"])).end, block_comments=True)
+            callee = cast("Mapping[str, object]", callee["value"])
+        use = Site.at(module, cast("Mapping[str, object]", callee["name"])) if "name" in callee else None
         closing = Site.at(module, node).end - 1
-        arguments = cast("list[Node]", node["arguments"])
+        arguments = cast("Sequence[Mapping[str, object]]", node["arguments"])
         commas = tuple(trivia_end(source, Site.at(module, arg).end, block_comments=True) for arg in arguments[:-1])
         if (not source.startswith(b"(", opening) or not source.startswith(b")", closing)
                 or any(not source.startswith(b",", comma) for comma in commas)):

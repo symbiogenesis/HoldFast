@@ -9216,7 +9216,7 @@ General callback elaboration, task transfer and target storage remain open.
 
 ## Q25is · Qualify locked package hover, signatures and document symbols
 
-This part of [Q25dv](../../PLAN.md#q25dv) carries 12 h (8–16).
+This part of [Q25dv](../../PLAN.md#q25ci) carries 12 h (8–16).
 Q25dv retains 48 h (28–68).
 
 Neovim and Emacs Eglot exercised the
@@ -9232,7 +9232,7 @@ check stale inputs, missing coverage and recovery after restoration.
 
 ## Q25it · Restore unfinished imported calls in two editors
 
-This part of [Q25dv](../../PLAN.md#q25dv) carries 8 h (4–12).
+This part of [Q25dv](../../PLAN.md#q25ci) carries 8 h (4–12).
 Q25dv retains 40 h (24–56).
 
 Both [editors](../tooling/lsp-prototype.md#locked-mathematical-package-navigation)

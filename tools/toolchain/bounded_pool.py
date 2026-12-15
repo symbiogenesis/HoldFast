@@ -151,7 +151,9 @@ class PoolVerdict:
     memory: PoolMemory | None = None
 
     def memory_report(self) -> dict[str, object] | None:
-        return asdict(self.memory) if self.memory is not None else None
+        if self.memory is None:
+            return None
+        return dict[str, object](asdict(self.memory))
 
     def matches(self, spec: PoolTraceSpec) -> bool:
         return (

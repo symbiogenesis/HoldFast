@@ -176,7 +176,8 @@ def _locked_workspace() -> None:
         ensure(replies[3].get("result") == [_location(client, 4, left)],
                f"references unavailable after relocking: {replies[3]}")
         ensure(replies[4].get("result") == expected_symbols, "workspace symbols unavailable after relocking")
-        ensure(replies[5].get("result") and replies[6].get("result") and replies[7].get("result") == all_symbols[-2:],
+        ensure(bool(replies[5].get("result")) and bool(replies[6].get("result"))
+               and replies[7].get("result") == all_symbols[-2:],
                "scalar discovery unavailable after relocking")
 
         unsupported = _CLIENT.replace("Other.Core as O", "Other.Core {Count as Extra}").replace("O.Count", "Extra")
@@ -295,8 +296,9 @@ def _navigation_reuse() -> None:
             ensure(session.lookup({**definition, "method": "textDocument/references", "include_declaration": False})
                    == [_location(client, 0, source.index("Count"))], "wrong cached reference")
             for method in ("hover", "signatureHelp", "documentSymbol"):
-                ensure(session.lookup({**definition, "method": "textDocument/" + method, "offset": source.index("Count")
-                                       + (6 if method == "signatureHelp" else 0)}), f"missing cached {method}")
+                offset = source.index("Count") + (6 if method == "signatureHelp" else 0)
+                result = session.lookup({**definition, "method": "textDocument/" + method, "offset": offset})
+                ensure(bool(result), f"missing cached {method}")
             symbols = session.lookup({"query": "Count", "overlays": overlay})
             ensure(symbols == [_count_symbol("Measure.Core", expected)], "wrong cached workspace symbols")
             with raises(InspectionError, msg="desynchronized overlay reused cached facts"):

@@ -793,9 +793,9 @@ def _verify_sidecar(
     if len(by_name) != len(variables) or len(variables) != len(erased_manifest):
         raise ValueError("DWARF erased variable inventory differs from manifest")
     for item in erased_manifest:
-        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+        if not isinstance(item, dict) or not isinstance(name := item.get("name"), str) or not name:
             raise ValueError("invalid erased variable in manifest")
-        variable = by_name.get(item["name"])
+        variable = by_name.get(name)
         if (variable is None or variable.type_name != "holdfast_ghost_proof" or variable.byte_size != 0
                 or (variable.scope, variable.decl_line, variable.decl_col)
                 != (item.get("scope"), item.get("decl_line"), item.get("decl_col"))):
