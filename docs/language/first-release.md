@@ -665,6 +665,39 @@ storage.
 [R-08-046](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-08-046) ·
 [Arena rollback comparison](https://onurgumus.github.io/zero-csharp/concepts/memory.html#the-restore-hazard)
 
+### Bounded pool accounting
+
+Run `python tools/run.py holdfast-parser check-pool --rocq` to replay the
+[pool traces](../../tools/toolchain/bounded_pool.py) and check their
+[memory reports](../../tools/rocq/bounded_pool.v) in Rocq. For a JSON
+trace supplied with `--spec`, set a positive `slot_bytes` in each pool
+manifest to request accounting. Set `owned_capacity_bytes` on the trace
+for a retained copy. It defaults to zero. Without these fields or a budget,
+the checker tests slot counts and reports `memory` as `null`.
+
+The report gives both `peak_bytes` and `final_bytes`. At each successful
+step, the checker sums live bytes across pools and adds the retained copy
+to get the client's live payload. Occupied backing counts whole slots,
+including unused space in live slots and slots awaiting reclamation.
+Releasing a slot ends its payload charge. Reclamation ends its backing
+charge. A refusal stops the trace at the preceding state.
+
+The model reserves every pool slot, the full copy capacity and space for
+metadata throughout the trace. It charges 32 bytes per pool for identity,
+capacity, epoch and reference count. Each slot adds 40 bytes for state,
+generation, length, readers and epoch, plus 32 bytes for one entry in a
+shared reference table. The model uses eight bytes per field. A payload,
+reference table or copy that exceeds its reservation invalidates the
+manifest. An optional `memory_budget_bytes` limits the total reservation.
+
+In `OwnedCopySurvivesOverwrite`, three live scratch bytes and their copy
+give six live payload bytes. One four-byte slot is occupied. Two slots,
+176 metadata bytes and three copy bytes reserve 187 bytes. In
+`QuarantineAndReuse`, a second allocation before the first slot is
+reclaimed brings occupied backing to eight bytes while peak payload
+stays at four. The [deployment budget](../extensions/assurance-profiles.md#what-complete-coverage-must-mean)
+also requires the actual layout, stack, frames and other retained storage.
+
 ### Scoped cleanup and receiver calls
 
 `using let h = init;` keeps `h` in scope for the rest of the enclosing block.
