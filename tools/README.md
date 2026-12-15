@@ -135,6 +135,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-packet-read RECEIPT --ccomp FILE` | guest | Replay the [checksum call and byte return](#packet-clight-call) in Clight under explicit external operation laws |
 | `python tools/run.py holdfast-parser check-packet-caller RECEIPT --ccomp FILE` | guest | Replay both paths of the [checksum payload test](#packet-clight-caller) and the selected read through the byte cast |
 | `python tools/run.py holdfast-parser check-packet-loop RECEIPT --ccomp FILE` | guest | Replay the [complete checksum function](#packet-clight-loop) from entry through the fourth iteration and return |
+| `python tools/run.py holdfast-parser check-packet-decision RECEIPT --ccomp FILE` | guest | Check the [validator's checksum decision](#packet-clight-decision) against its source exit |
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
 | `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
 | `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena and model-check the device-grant lifecycle. [Driver and target qualification](../PLAN.md#q25bs) |
@@ -768,6 +769,44 @@ The result requires the caller's memory, descriptor and linkage premises,
 the actual call with the represented arguments, and silent implementations
 of all nineteen operations. It does not establish the validator's call site
 or the [deployed result](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
+
+### Packet Clight decision
+
+Use the [loop replay](#packet-clight-loop) inputs to check the validator
+around the checksum call. One recursive kernel pass checks all seven units.
+Earlier commands keep their standalone reports.
+
+```sh
+python3 tools/run.py holdfast-parser check-packet-decision \
+    /path/to/holdfast-first-slice/qualification.json \
+    --ccomp /path/to/qualified/compiler/ccomp > /path/to/evidence/packet-decision.json
+```
+
+The [observer](toolchain/PacketDecision.ml) records the length conversion
+and the call through the checksum comparison. It checks that the six
+intervening statements have no assignments to the five required registers.
+The [reader](toolchain/packet_clight_decision.py) reconstructs the statements
+and binds eight more moves to the Q39 operation record. The
+`holdfast-packet-clight-decision` report lists nine changed observations
+under `internal_clight.decision`. Reversing the comparison also breaks the
+Rocq equality.
+
+[Rocq](toolchain/PacketClightDecision.v#checksum_decision) checks widening
+separately. Given the two pointers, length byte, widened length and expected
+checksum after successful guards, it resolves symbol 81, prepares all four
+arguments and runs the [loop](#packet-clight-loop). It casts the returned
+byte into the validator's register and selects the rejection block exactly
+when the extracted source exits with `ChecksumRejected`. On a match the
+validator skips that block. Both paths preserve the scrubbed memory and
+emit an empty trace up to the decision.
+
+The two observed equalities are closed. Symbol lookup uses the pointer
+width assumption. Operation typing uses five assumptions and execution
+uses the seven [call assumptions](#packet-clight-call). The decision still
+requires the external semantics of all 27 operations, the initial memory
+and successful guard execution. The proof stops before executing either
+exit block. See `decision.checked_modules`, `decision.context_axioms` and
+the per-theorem assumption lists.
 
 ### Copy-service trial replay
 

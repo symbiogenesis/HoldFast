@@ -233,7 +233,7 @@ Definition write_slot (p : Pool) (h : Handle) (new_bytes : list nat) : option Po
   if Nat.eqb (h_pool h) (p_id p) then
     match nth_error (p_slots p) (h_idx h) with
     | Some (SlotLive g _ readers ep) =>
-        if Nat.eqb (h_gen h) g then
+        if Nat.eqb (h_gen h) g && slot_quiescent p (h_idx h) readers then
           let slots' := update_nth (h_idx h) (fun _ => SlotLive g new_bytes readers ep) (p_slots p) in
           Some (mkPool (p_id p) (p_cap p) (p_epoch p) slots' (p_refs p))
         else None
@@ -259,6 +259,11 @@ Definition end_reader (p : Pool) (h : Handle) : option Pool :=
     | Some (SlotLive g bytes (S readers') ep) =>
         if Nat.eqb (h_gen h) g then
           let slots' := update_nth (h_idx h) (fun _ => SlotLive g bytes readers' ep) (p_slots p) in
+          Some (mkPool (p_id p) (p_cap p) (p_epoch p) slots' (p_refs p))
+        else None
+    | Some (SlotQuarantined g (S readers')) =>
+        if Nat.eqb (h_gen h) g then
+          let slots' := update_nth (h_idx h) (fun _ => SlotQuarantined g readers') (p_slots p) in
           Some (mkPool (p_id p) (p_cap p) (p_epoch p) slots' (p_refs p))
         else None
     | _ => None
@@ -363,7 +368,7 @@ Proof.
       split; [reflexivity |].
       split; [destruct rs; reflexivity |].
       reflexivity.
-    + repeat split; auto.
+    + destruct rs; cbn; try rewrite Hfalse; repeat split; auto.
   - repeat split; auto.
 Qed.
 
@@ -605,6 +610,8 @@ Inductive RefusalReason : Type :=
 | ErrRestoreHazard
 | ErrInvalidSlot
 | ErrNoActiveReader
+| ErrInvalidEpoch
+| ErrMissingReference
 | ErrPoolNotFound.
 
 Inductive StepOutcome : Type :=
@@ -645,6 +652,16 @@ Definition same_surviving_ref (a b : SurvivingRef) : bool :=
   Nat.eqb (sr_gen a) (sr_gen b) &&
   Nat.eqb (sr_epoch a) (sr_epoch b).
 
+(* Each registration is a distinct obligation even if all four fields
+   coincide. A release may precede the corresponding close. *)
+Fixpoint drop_one (r : SurvivingRef) (refs : list SurvivingRef) : option (list SurvivingRef) :=
+  match refs with
+  | [] => None
+  | x :: rest =>
+      if same_surviving_ref x r then Some rest
+      else option_map (cons x) (drop_one r rest)
+  end.
+
 Definition step_pool (p : Pool) (op : PoolOp) : StepOutcome :=
   match op with
   | OpAlloc _ init_bytes =>
@@ -656,8 +673,10 @@ Definition step_pool (p : Pool) (op : PoolOp) : StepOutcome :=
       match check_live_handle p h with
       | inr err => StepRefused err
       | inl (g, _, readers, ep) =>
-          let slots' := update_nth (h_idx h) (fun _ => SlotLive g new_bytes readers ep) (p_slots p) in
-          StepOk (mkPool (p_id p) (p_cap p) (p_epoch p) slots' (p_refs p))
+          if slot_quiescent p (h_idx h) readers then
+            let slots' := update_nth (h_idx h) (fun _ => SlotLive g new_bytes readers ep) (p_slots p) in
+            StepOk (mkPool (p_id p) (p_cap p) (p_epoch p) slots' (p_refs p))
+          else StepRefused ErrNotQuiescent
       end
   | OpRead _ h =>
       match check_live_handle p h with
@@ -672,12 +691,17 @@ Definition step_pool (p : Pool) (op : PoolOp) : StepOutcome :=
           StepOk (mkPool (p_id p) (p_cap p) (p_epoch p) slots' (p_refs p))
       end
   | OpEndReader _ h =>
-      match check_live_handle p h with
-      | inr err => StepRefused err
-      | inl (_, _, 0, _) => StepRefused ErrNoActiveReader
-      | inl (g, bytes, S r', ep) =>
-          let slots' := update_nth (h_idx h) (fun _ => SlotLive g bytes r' ep) (p_slots p) in
-          StepOk (mkPool (p_id p) (p_cap p) (p_epoch p) slots' (p_refs p))
+      match end_reader p h with
+      | Some next => StepOk next
+      | None =>
+          if negb (Nat.eqb (h_pool h) (p_id p)) then StepRefused ErrCrossPool
+          else match nth_error (p_slots p) (h_idx h) with
+               | None => StepRefused ErrInvalidSlot
+               | Some s =>
+                   if negb (Nat.eqb (h_gen h) (slot_gen s)) then StepRefused ErrStaleGeneration
+                   else match s with SlotFree _ => StepRefused ErrInvalidSlot
+                         | _ => StepRefused ErrNoActiveReader end
+               end
       end
   | OpRelease _ h =>
       match check_release_handle p h with
@@ -698,13 +722,19 @@ Definition step_pool (p : Pool) (op : PoolOp) : StepOutcome :=
           else StepRefused ErrNotQuiescent
       end
   | OpAddSurvivingRef _ r =>
-      if negb (Nat.eqb (sr_pool r) (p_id p)) then StepRefused ErrCrossPool
-      else StepOk (mkPool (p_id p) (p_cap p) (p_epoch p) (p_slots p) (r :: p_refs p))
+      match check_live_handle p (mkHandle (sr_pool r) (sr_idx r) (sr_gen r)) with
+      | inr err => StepRefused err
+      | inl (_, _, _, ep) =>
+          if Nat.eqb (sr_epoch r) ep then
+            StepOk (mkPool (p_id p) (p_cap p) (p_epoch p) (p_slots p) (r :: p_refs p))
+          else StepRefused ErrInvalidEpoch
+      end
   | OpDropSurvivingRef _ r =>
       if negb (Nat.eqb (sr_pool r) (p_id p)) then StepRefused ErrCrossPool
-      else
-        let refs' := filter (fun x => negb (same_surviving_ref x r)) (p_refs p) in
-        StepOk (mkPool (p_id p) (p_cap p) (p_epoch p) (p_slots p) refs')
+      else match drop_one r (p_refs p) with
+           | None => StepRefused ErrMissingReference
+           | Some refs' => StepOk (mkPool (p_id p) (p_cap p) (p_epoch p) (p_slots p) refs')
+           end
   | OpCheckpoint _ =>
       StepOk (mkPool (p_id p) (p_cap p) (S (p_epoch p)) (p_slots p) (p_refs p))
   | OpRestoreCheckpoint _ checkpoint =>
@@ -724,6 +754,101 @@ Definition step_pool (p : Pool) (op : PoolOp) : StepOutcome :=
       end
   end.
 
+Theorem registration_has_live_origin p r next :
+  step_pool p (OpAddSurvivingRef (p_id p) r) = StepOk next ->
+  sr_pool r = p_id p /\ p_refs next = r :: p_refs p /\
+  exists bytes readers, nth_error (p_slots p) (sr_idx r) =
+    Some (SlotLive (sr_gen r) bytes readers (sr_epoch r)).
+Proof.
+  unfold step_pool, check_live_handle. cbn [h_pool h_idx h_gen].
+  destruct (sr_pool r =? p_id p) eqn:pid; [|discriminate].
+  destruct (nth_error (p_slots p) (sr_idx r)) as [[g|g bs rs ep|g rs]|]; cbn; try discriminate;
+    destruct (sr_gen r =? g) eqn:gen; try discriminate.
+  destruct (sr_epoch r =? ep) eqn:epoch; [|discriminate].
+  intro ok. inversion ok; subst next. apply Nat.eqb_eq in pid, gen, epoch.
+  split; [assumption |]. split; [reflexivity |]. exists bs, rs. now rewrite gen, epoch.
+Qed.
+
+Theorem drop_one_exact r refs remaining :
+  drop_one r refs = Some remaining ->
+  exists prefix suffix, refs = prefix ++ r :: suffix /\ remaining = prefix ++ suffix.
+Proof.
+  revert remaining. induction refs as [|x rest IH]; intros remaining ok; cbn in ok; [discriminate |].
+  destruct (same_surviving_ref x r) eqn:same.
+  - unfold same_surviving_ref in same. rewrite !andb_true_iff, !Nat.eqb_eq in same.
+    assert (x = r) by (destruct x, r; cbn in same; intuition congruence).
+    injection ok as <-. subst x. exists [], rest. auto.
+  - destruct (drop_one r rest) as [tail|] eqn:drop; [|discriminate].
+    injection ok as <-. destruct (IH tail eq_refl) as (pre & post & -> & ->).
+    exists (x :: pre), post. auto.
+Qed.
+
+Theorem write_requires_quiescence p h data next :
+  step_pool p (OpWrite (p_id p) h data) = StepOk next ->
+  (exists old ep, nth_error (p_slots p) (h_idx h) = Some (SlotLive (h_gen h) old 0 ep)) /\
+  has_surviving_ref_for_slot (p_id p) (h_idx h) (p_refs p) = false.
+Proof.
+  unfold step_pool, check_live_handle.
+  destruct (negb (h_pool h =? p_id p)); [discriminate |].
+  destruct (nth_error (p_slots p) (h_idx h)) as [[g|g bs rs ep|g rs]|]; try discriminate;
+    destruct (h_gen h =? g) eqn:gen; try discriminate.
+  destruct rs; [|discriminate]. unfold slot_quiescent. cbn.
+  destruct (has_surviving_ref_for_slot _ _ _); [discriminate |].
+  intro. split; [exists bs, ep; apply Nat.eqb_eq in gen; now rewrite gen |reflexivity].
+Qed.
+
+(* After cancellation the owner has released its slot. End the outstanding
+   reads one at a time without granting fresh access or changing other slots. *)
+Fixpoint drain_readers p h n : option Pool :=
+  match n with
+  | 0 => Some p
+  | S rest =>
+      match step_pool p (OpEndReader (p_id p) h) with
+      | StepOk next => drain_readers next h rest
+      | StepRefused _ => None
+      end
+  end.
+
+Theorem drain_quarantined p h count :
+  h_pool h = p_id p ->
+  nth_error (p_slots p) (h_idx h) = Some (SlotQuarantined (h_gen h) count) ->
+  exists last, drain_readers p h count = Some last /\
+    p_refs last = p_refs p /\ p_id last = p_id p /\
+    nth_error (p_slots last) (h_idx h) = Some (SlotQuarantined (h_gen h) 0) /\
+    (forall other, other <> h_idx h -> nth_error (p_slots last) other = nth_error (p_slots p) other).
+Proof.
+  revert p. induction count as [|count IH]; intros p pid slot.
+  - exists p. repeat split; auto.
+  - set (slots := update_nth (h_idx h) (fun _ => SlotQuarantined (h_gen h) count) (p_slots p)).
+    set (next := mkPool (p_id p) (p_cap p) (p_epoch p) slots (p_refs p)).
+    assert (one : end_reader p h = Some next).
+    { unfold end_reader. now rewrite pid, Nat.eqb_refl, slot, Nat.eqb_refl. }
+    assert (target : nth_error (p_slots next) (h_idx h) = Some (SlotQuarantined (h_gen h) count)).
+    { exact (nth_error_update_nth_same _ _ (fun _ => SlotQuarantined (h_gen h) count) _ _ slot). }
+    destruct (IH next pid target) as (last & run & refs & id & result & frame).
+    exists last. split; [cbn [drain_readers step_pool]; now rewrite one |].
+    split; [exact refs |]. split; [exact id |]. split; [exact result |].
+    intros other apart. rewrite frame by assumption. unfold next, slots. cbn [p_slots].
+    apply nth_error_update_nth_other. congruence.
+Qed.
+
+Theorem drained_reuse p h count :
+  h_pool h = p_id p ->
+  nth_error (p_slots p) (h_idx h) = Some (SlotQuarantined (h_gen h) count) ->
+  has_surviving_ref_for_slot (p_id p) (h_idx h) (p_refs p) = false ->
+  exists last ready, drain_readers p h count = Some last /\
+    reclaim_slot last (h_idx h) = Some ready /\
+    nth_error (p_slots ready) (h_idx h) = Some (SlotFree (S (h_gen h))) /\
+    read_slot ready h = None.
+Proof.
+  intros pid slot clear.
+  destruct (drain_quarantined p h count pid slot) as (last & run & refs & id & result & _).
+  exists last. unfold reclaim_slot. rewrite result. unfold slot_quiescent. rewrite id, refs, clear.
+  eexists. split; [exact run |]. split; [reflexivity |].
+  assert (free := nth_error_update_nth_same _ _ (fun _ => SlotFree (S (h_gen h))) _ _ result).
+  split; [exact free |]. unfold read_slot. cbn [p_slots p_id]. now rewrite pid, Nat.eqb_refl, free.
+Qed.
+
 Theorem pool_capacity_invariant : forall p op p',
   pool_wf p ->
   step_pool p op = StepOk p' ->
@@ -737,6 +862,7 @@ Proof.
     inversion Hstep; subst; cbn.
     split; [rewrite update_nth_length; exact Hwf | reflexivity].
   - destruct (check_live_handle p h) as [[[[g bs] rs] ep] | err]; [| discriminate].
+    destruct (slot_quiescent p (h_idx h) rs); [|discriminate].
     inversion Hstep; subst; cbn.
     split; [rewrite update_nth_length; exact Hwf | reflexivity].
   - destruct (check_live_handle p h) as [[[[g bs] rs] ep] | err]; [| discriminate].
@@ -744,9 +870,11 @@ Proof.
   - destruct (check_live_handle p h) as [[[[g bs] rs] ep] | err]; [| discriminate].
     inversion Hstep; subst; cbn.
     split; [rewrite update_nth_length; exact Hwf | reflexivity].
-  - destruct (check_live_handle p h) as [[[[g bs] [| r']] ep] | err]; try discriminate.
-    inversion Hstep; subst; cbn.
-    split; [rewrite update_nth_length; exact Hwf | reflexivity].
+  - unfold end_reader in Hstep.
+    destruct (h_pool h =? p_id p); cbn in Hstep; [|discriminate].
+    destruct (nth_error (p_slots p) (h_idx h)) as [[g|g bs [|rs] ep|g [|rs]]|];
+      cbn in Hstep; try discriminate; destruct (h_gen h =? g); cbn in Hstep; try discriminate;
+      inversion Hstep; subst; cbn; rewrite update_nth_length; auto.
   - destruct (check_release_handle p h) as [[g rs] | err]; [| discriminate].
     inversion Hstep; subst; cbn.
     split; [rewrite update_nth_length; exact Hwf | reflexivity].
@@ -754,9 +882,12 @@ Proof.
     destruct (slot_quiescent p idx rs); [| discriminate].
     inversion Hstep; subst; cbn.
     split; [rewrite update_nth_length; exact Hwf | reflexivity].
-  - destruct (negb (Nat.eqb (sr_pool r) (p_id p))); [discriminate |].
+  - destruct (check_live_handle p (mkHandle (sr_pool r) (sr_idx r) (sr_gen r)))
+      as [[[[g bs] rs] ep]|err]; [|discriminate].
+    destruct (sr_epoch r =? ep); [|discriminate].
     inversion Hstep; subst; cbn; split; [exact Hwf | reflexivity].
   - destruct (negb (Nat.eqb (sr_pool r) (p_id p))); [discriminate |].
+    destruct (drop_one r (p_refs p)); [|discriminate].
     inversion Hstep; subst; cbn; split; [exact Hwf | reflexivity].
   - inversion Hstep; subst; cbn; split; [exact Hwf | reflexivity].
   - unfold restore_checkpoint in Hstep.

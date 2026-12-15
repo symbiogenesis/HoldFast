@@ -191,6 +191,18 @@ carry no completed hours.
 | Q25iu | I | 16 | 8–24 | n/a | n/a |
 | Q25iv | X | 32 | 18–46 | n/a | n/a |
 | Q25iw | I | 16 | 8–24 | n/a | n/a |
+| Q25ix | I | 6 | 4–8 | n/a | n/a |
+| Q25iy | X | 24 | 14–34 | n/a | n/a |
+| Q25iz | X | 24 | 14–34 | n/a | n/a |
+| Q25ja | X | 16 | 9–23 | n/a | n/a |
+| Q25jb | I | 30 | 18–42 | n/a | n/a |
+| Q25jc | I | 8 | 5–11 | n/a | n/a |
+| Q25jd | I | 20 | 12–28 | n/a | n/a |
+| Q25je | I | 8 | 4–12 | n/a | n/a |
+| Q25jf | I | 6 | 4–8 | n/a | n/a |
+| Q25jg | I | 24 | 12–36 | n/a | n/a |
+| Q25jh | I | 16 | 8–24 | n/a | n/a |
+| Q25ji | X | 20 | 11–29 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9311,3 +9323,206 @@ fit, a budget one byte short and a forged peak rejected by Rocq.
 Thirteen general theorems and five traces replay without added
 assumptions. The model charges eight bytes per metadata field.
 Concrete layout, service integration and admission remain open.
+
+<a id="q25ix-prove-the-clight-checksum-call-and-validator-decision"></a>
+
+## Q25ix · Prove the Clight checksum call and validator decision
+
+This part of [Q25at](../../PLAN.md#q25at) carries 6 h (4–8).
+Q25at retains 8 h (5–11).
+
+The [validator proof](../../tools/README.md#packet-clight-decision)
+binds the length conversion and eight more typed moves. Given the
+registers after successful guards, it resolves the helper, executes its
+four-iteration loop and follows the result through the cast and comparison.
+It reaches the rejection block exactly on the source checksum error.
+Either decision preserves the scrubbed memory and emits an empty trace.
+
+The [observer](../../tools/toolchain/PacketDecision.ml) checks that the
+intervening statements leave the five inputs intact. Nine altered
+observations fail and reversing the comparison breaks the Rocq equality.
+The six new results use at most the seven audited call assumptions.
+Guard execution, the external semantics of 27 operations, exit blocks
+and machine correspondence remain open.
+
+<a id="q25iy-check-strict-fold-demand-through-represented-byte-execution"></a>
+
+## Q25iy · Check strict fold demand through represented byte execution
+
+This part of [Q25be](../../PLAN.md#q25be) carries 24 h (14–34).
+Q25be retains 152 h (90–214).
+
+Four [Rocq results](../../tools/toolchain/GradedFoldByte.v) relate the
+measured and erased byte loops to the strict structural fold. They
+preserve the number of recursive reads and the result modulo 256,
+with exact agreement when the value fits.
+The [source controls](../../tools/tests/test_holdfast_graded_fold_source.py)
+exercise a missing read, a wrong binder and a changed result. The
+lowered [fixture](../../tools/tests/fixtures/graded-fold-byte.hf)
+covers all 65,536 input pairs in C11 at both optimization levels
+and checks CHERI-CompCert assembly emission. Machine cost and
+execution on the admitted target remain open.
+
+<a id="q25iz-check-stage-0-ring-indexing-and-scalar-copy-limits"></a>
+
+## Q25iz · Check Stage 0 ring indexing and scalar copy limits
+
+This part of [Q25dd](../../PLAN.md#q25dd) carries 24 h (14–34).
+Q25dd retains 144 h (78–210).
+
+The [slot proofs](../../tools/rocq/native_slot_check.v) execute six
+additional [helper frames](../extensions/unified-source-contract.md#stage-0-copy-service-slots)
+at depth 12. They cover occupancy across wraparound, view validity,
+slot indexing, low-byte extraction, conversion to a 32-bit word and
+the payload limit. The [controls](../../tools/tests/test_holdfast_native_stage0_ir.py)
+exercise the projected operations. Whole-client interpretation and
+machine correspondence remain open.
+
+<a id="q25ja-prove-stage-0-little-endian-metadata-round-trips"></a>
+
+## Q25ja · Prove Stage 0 little-endian metadata round trips
+
+This part of [Q25dd](../../PLAN.md#q25dd) carries 16 h (9–23).
+Q25dd retains 128 h (69–187).
+
+The [Stage 0 replay](../extensions/unified-source-contract.md#stage-0-copy-service-slots)
+executes the four-byte reader and writer at depth 24. For any 32-bit
+word and any offset with enough space and permission, reading after
+the write returns the word. The [controls](../../tools/tests/test_holdfast_native_stage0_ir.py)
+check byte order, frame preservation and permissions independently.
+The result trusts the projection and concerns the abstract byte store.
+
+<a id="q25jb-connect-collection-models-to-slot-moves-and-iteration"></a>
+
+## Q25jb · Connect collection models to slot moves and iteration
+
+This part of [Q25hk](../../PLAN.md#q25hk) carries 30 h (18–42).
+Q25hk retains 14 h (10–18).
+
+Seven Rocq laws and seven authored guarantees cover the
+[slot client](../../examples/collection_slots.hf). A live element loan
+prevents a move. The [C11 comparisons](../../tools/tests/test_holdfast_bounded_collections.py)
+exercise every capacity from zero to 256, all byte keys, each FIFO
+head and reuse after [relocation](../tooling/bounded-collections.md#moving-the-backing-store).
+The lowering receipts now name the emitted byte operations and use the
+correct source lines inside loops. Four altered receipt fields and six
+executable faults fail. General release lowering remains open.
+
+<a id="q25jc-check-a-span-backed-word-counter-against-an-ordered-dictionary"></a>
+
+## Q25jc · Check a span-backed word counter against an ordered dictionary
+
+This part of [Q25aw](../../PLAN.md#q25aw) carries 8 h (5–11).
+Q25aw retains 26 h (20–32).
+
+The [represented counter](../../examples/word_count_spans.hf)
+copies a new key to caller storage and updates an existing key without
+copying. The [comparison](../../tools/tests/test_holdfast_word_count_spans.py)
+checks 40,002 calls at each of two C11 optimization levels, including
+overwriting the input, full storage and count overflow. Refusals
+preserve the contents. Three executable faults fail. Three mathematical
+claims and ten descriptor guarantees replay without added assumptions.
+The caller supplies valid UTF-8. General text qualification remains open.
+
+<a id="q25jd-qualify-versioned-rename-across-locked-modules"></a>
+
+## Q25jd · Qualify versioned rename across locked modules
+
+This part of [Q25dv](../../PLAN.md#q25ci) carries 20 h (12–28).
+Q25dv retains 20 h (12–28).
+
+Neovim and Eglot applied a [workspace rename](../tooling/lsp-prototype.md#locked-package-rename)
+to the open provider and caller. The worker rechecks candidate bindings
+in memory, counts changed sites and versions each edited file separately.
+The [workspace tests](../../tools/tests/test_holdfast_lsp_workspace.py)
+cover capture and incomplete reference coverage. Both clients refused
+a closed provider, a conflicting name and reuse against a stale lock.
+Disk bytes remained unchanged. The scope is the locked scalar closure.
+
+<a id="q25je-repair-missing-call-arguments-in-two-editors"></a>
+
+## Q25je · Repair missing call arguments in two editors
+
+This part of [Q25dv](../../PLAN.md#q25ci) carries 8 h (4–12).
+Q25dv retains 12 h (8–16).
+
+Both [clients](../tooling/lsp-prototype.md#locked-package-client-qualification)
+requested completion, applied a versioned quick fix for a missing
+argument and checked that no second edit was offered.
+The [worker](../../tools/toolchain/lsp_workspace.py) selects the
+innermost matching argument. Restoring the argument or its suffix
+must recover the exact locked bytes. A changed prefix or dependency,
+or a second unsaved change, prevents the repair. General recovery
+on incomplete programs remains open.
+
+<a id="q25jf-verify-and-filter-solver-assumptions-against-generated-proofs"></a>
+
+## Q25jf · Verify and filter solver assumptions against generated proofs
+
+This part of [Q25dt](../../PLAN.md#q25ch) carries 6 h (4–8).
+Q25dt retains 6 h (4–8).
+
+With the generated Gallina, the [offline reader](../tooling/tooling-protocols.md#mathematical-solver-assumptions)
+reconstructs the solver ledger for bulk inspection and individual
+queries. Declaration and obligation handles restrict results to the
+intersection of their source spans. The [controls](../../tools/tests/test_holdfast_math_inspection.py)
+refuse missing, reordered, edited, overlapping and misattributed records.
+A query without generated text can still list the published assumptions.
+Checking the transitive proof closure belongs to the kernel audit.
+
+<a id="q25jg-prove-pool-cleanup-and-reuse-after-outstanding-loans-drain"></a>
+
+## Q25jg · Prove pool cleanup and reuse after outstanding loans drain
+
+This part of [Q25bx](../../PLAN.md#q25bx) carries 24 h (12–36).
+Q25bx retains 88 h (44–132).
+
+Five [Rocq laws](../../tools/rocq/bounded_pool.v) establish live
+registration, removal of one matching reference, exclusive access for
+writes, draining any number of readers after release and reuse at the
+next generation when no references survive. The earlier model could
+drop equal references together and blocked reader cleanup after release.
+
+Fifteen [cleanup traces](../../tools/tests/test_holdfast_pool_quiescence.py)
+cover these cases, stale handles, forged epochs and checkpoint hazards.
+Omitting one close breaks the successful replay. The [model](../language/first-release.md#bounded-pool-accounting)
+counts readers by slot and generation. Individual permission to close
+and delivery of cancellation remain client obligations.
+
+<a id="q25jh-measure-fixed-c11-pool-storage-and-replay-usage-at-each-step"></a>
+
+## Q25jh · Measure fixed C11 pool storage and replay usage at each step
+
+This part of [Q25bx](../../PLAN.md#q25bx) carries 16 h (8–24).
+Q25bx retains 72 h (36–108).
+
+The [C11 driver](../../tools/tests/fixtures/pool_layout.c) uses
+fixed arrays with 32-byte headers, 40-byte slots and 32-byte reference
+entries. The [layout tests](../../tools/tests/test_holdfast_pool_layout.py)
+compare 114 transitions across 20 traces at `-O0` and `-O2`. Each
+prefix agrees with the model on the refusal, slot and
+reference contents, retained bytes, occupancy and peaks. The five
+baseline traces reserve 184, 187, 108, 220 and 184 bytes. A budget
+one byte below each of the 20 reservations fails. The comparisons
+detect eleven faults, including a changed alignment and an owned copy
+that aliases scratch. Caller views, stack, target layout and
+release-client admission remain open.
+
+<a id="q25ji-prove-stage-0-metadata-publication-clearing-and-record-isolation"></a>
+
+## Q25ji · Prove Stage 0 metadata publication, clearing and record isolation
+
+This part of [Q25dd](../../PLAN.md#q25dd) carries 20 h (11–29).
+Q25dd retains 108 h (58–158).
+
+Five further [Rocq results](../../tools/rocq/native_slot_check.v)
+check the [client fragments](../extensions/unified-source-contract.md#stage-0-copy-service-slots)
+between copying the payload and updating the ring. Given a writable
+metadata view and the entry state, `Submit` publishes three words,
+Accepted and zero readers. `Take` clears the fields and frees the slot.
+Readback recovers the words. Both executions preserve padding, separate
+records, caller slots and loans. The [controls](../../tools/tests/test_holdfast_native_stage0_ir.py)
+reject aliased offsets, the wrong state, a nonzero cleared field and
+a changed fragment boundary. The projection specializes writer offsets
+at each call. Payload copying, ring updates and machine execution remain
+open.

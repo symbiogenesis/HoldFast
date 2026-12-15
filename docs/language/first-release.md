@@ -667,6 +667,23 @@ storage.
 
 ### Bounded pool accounting
 
+The [pool model](../../tools/rocq/bounded_pool.v) separates releasing a
+slot from reusing its backing. A live slot accepts a surviving reference
+only at the allocation's pool, index, generation and epoch. The epoch
+check prevents a new reference from passing as one created before a
+checkpoint. Each registration needs its own matching drop. A write
+requires zero readers and zero references to that slot.
+
+Release puts the slot in quarantine. A caller can still end an
+outstanding reader there, including during cancellation cleanup. It
+cannot borrow again, register a new reference or read the old payload.
+Reclamation requires all readers and references to be gone. It advances
+the generation so an old close cannot consume a reader of the next
+allocation. The [cleanup cases](../../tools/tests/test_holdfast_pool_quiescence.py)
+exercise these transitions and a missing close. The model counts readers
+by slot and generation. A client must still account for each reader's
+individual authority to close.
+
 Run `python tools/run.py holdfast-parser check-pool --rocq` to replay the
 [pool traces](../../tools/toolchain/bounded_pool.py) and check their
 [memory reports](../../tools/rocq/bounded_pool.v) in Rocq. For a JSON
@@ -695,8 +712,16 @@ give six live payload bytes. One four-byte slot is occupied. Two slots,
 176 metadata bytes and three copy bytes reserve 187 bytes. In
 `QuarantineAndReuse`, a second allocation before the first slot is
 reclaimed brings occupied backing to eight bytes while peak payload
-stays at four. The [deployment budget](../extensions/assurance-profiles.md#what-complete-coverage-must-mean)
-also requires the actual layout, stack, frames and other retained storage.
+stays at four.
+
+The [C11 replay](../../tools/tests/test_holdfast_pool_layout.py) measures
+the separate header, slot, reference and byte arrays in the
+[fixed storage example](../../tools/tests/fixtures/pool_layout.c).
+It compares the contents, refusal and memory counters with the model
+after each step. The total covers those arrays. The caller's views,
+driver stack and other retained storage need separate entries in the
+[deployment budget](../extensions/assurance-profiles.md#what-complete-coverage-must-mean)
+using the actual target layout.
 
 ### Scoped cleanup and receiver calls
 
@@ -1072,8 +1097,11 @@ inputs from the checksum function's arguments. It follows the accumulator
 through all four iterations and the return, assuming the same operations
 and eight more typed moves. The returned byte agrees with the extracted
 checksum and with the elaborated helper on a span containing the same bytes.
-The validator still needs to establish the call arguments. The external
-operation laws and correspondence to the deployed image also remain open.
+The [validator replay](../../tools/README.md#packet-clight-decision) checks
+the length conversion and, given the preserved registers after the guards,
+the four argument moves, call and result comparison. The decision agrees
+with the extracted source exit. The preceding guards, the two exit blocks,
+the external operation laws and correspondence to the deployed image remain open.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with

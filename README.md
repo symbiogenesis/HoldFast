@@ -134,6 +134,8 @@ and [types](tools/README.md#packet-clight-representation) in the compiler's
 internal form of C. A [checksum proof](tools/README.md#packet-clight-loop)
 follows the function from entry through all four iterations. It reads only
 the declared payload and returns the same checksum as the source helper.
+The [validator proof](tools/README.md#packet-clight-decision) follows the
+call and checks that the comparison selects the same branch as the source.
 This assumes the stated memory layout, call arguments and compiler operations.
 
 Three properties still need proof for the [deployed executable](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
