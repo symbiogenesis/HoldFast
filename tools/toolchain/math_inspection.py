@@ -1609,9 +1609,13 @@ def _verify_snapshot_handles(
     declarations = cast("list[dict[str, object]]", resolved["declarations"])
     primary_module = cast("str | None", resolved["module"])
     dependencies = cast("Mapping[str, str]", binding["dependencies"])
-    sources: Mapping[str, bytes] = {primary_module: source} if primary_module is not None else {}
+    sources: Mapping[str, bytes]
     if locked_inputs is not None:
         sources = locked_inputs.sources
+    elif primary_module is not None:
+        sources = {primary_module: source}
+    else:
+        sources = dict[str, bytes]()
     declaration_sites: dict[str, tuple[str, int, int]] = {}
     for idx, decl in enumerate(declarations):
         expected_id = f"{snapshot_id}:decl:{idx}"
