@@ -52,6 +52,7 @@ EXTENSION_CLIENT_THEOREMS: Final[tuple[str, ...]] = (
     "mut_client_linearization_sound",
     "mut_client_double_add_refused",
     "mut_client_pre_join_reuse_refused",
+    "mut_client_allowance_at_u64_limit",
     "mut_generation_successor_increases_without_wrap",
     "mut_generation_exhaustion_refused",
     "snapshot_valid_before_write",
@@ -1242,6 +1243,111 @@ int main(void) {
 }
 """,
         8,  # HF_ERR_GENERATION_EXHAUSTED
+    ),
+    (
+        "allowance_overflow",
+        """\
+#include <string.h>
+int main(void) {
+    hf_count_cell_t cc = {0};
+    hf_count_handle_t h;
+    hf_add_once_t first, cancelled, replacement;
+    hf_add_once_t refused = {9U, 4U, 50U, 12ULL, 1};
+    unsigned char cell_before[sizeof cc];
+    unsigned char token_before[sizeof refused];
+    hf_u64 old = 0ULL;
+    int refusal;
+
+    hf_cell_init(&cc, 1U, 1U, HF_U64_MAX - 5ULL);
+    hf_issue_handle(&cc, 0U, &h);
+    if (hf_issue_allowance(&cc, 1U, 11U, 3ULL, &first) != HF_OK ||
+        hf_issue_allowance(&cc, 2U, 12U, 2ULL, &cancelled) != HF_OK) return 90;
+    memcpy(cell_before, &cc, sizeof cc);
+    memcpy(token_before, &refused, sizeof refused);
+    if (hf_issue_allowance(&cc, 3U, 13U, 1ULL, &refused) != HF_ERR_OVERFLOW ||
+        memcmp(cell_before, &cc, sizeof cc) || memcmp(token_before, &refused, sizeof refused)) return 91;
+
+    if (hf_cancel_child(&cc, &h, 12U, &cancelled) != HF_CTRL_CANCELLED ||
+        cancelled.live || cc.committed != HF_U64_MAX - 5ULL || cc.outstanding_total != 3ULL) return 92;
+    memcpy(cell_before, &cc, sizeof cc);
+    if (hf_issue_allowance(&cc, 3U, 13U, 3ULL, &refused) != HF_ERR_OVERFLOW ||
+        memcmp(cell_before, &cc, sizeof cc) || memcmp(token_before, &refused, sizeof refused)) return 93;
+    if (hf_issue_allowance(&cc, 3U, 13U, 2ULL, &replacement) != HF_OK) return 94;
+    if (hf_commit_add(&cc, &h, &first, &old) != HF_OK || old != HF_U64_MAX - 5ULL ||
+        hf_commit_add(&cc, &h, &replacement, &old) != HF_OK || old != HF_U64_MAX - 2ULL ||
+        first.live || replacement.live || cc.committed != HF_U64_MAX || cc.outstanding_total != 0ULL) return 95;
+
+    memcpy(cell_before, &cc, sizeof cc);
+    refusal = hf_issue_allowance(&cc, 4U, 14U, 1ULL, &refused);
+    if (refusal != HF_ERR_OVERFLOW || memcmp(cell_before, &cc, sizeof cc) ||
+        memcmp(token_before, &refused, sizeof refused)) return 96;
+    return refusal;
+}
+""",
+        2,  # HF_ERR_OVERFLOW
+    ),
+    (
+        "request_ledger_capacity",
+        """\
+#include <string.h>
+int main(void) {
+    hf_count_cell_t cc = {0};
+    hf_count_handle_t old_handle, new_handle;
+    hf_add_once_t tokens[8];
+    hf_add_once_t next = {9U, 4U, 50U, 12ULL, 1};
+    unsigned char cell_before[sizeof cc];
+    unsigned char token_before[sizeof next];
+    hf_u32 i;
+    hf_u64 old = 0ULL;
+    int refusal;
+
+    hf_cell_init(&cc, 1U, 1U, 0ULL);
+    hf_issue_handle(&cc, 0U, &old_handle);
+    for (i = 0U; i < 8U; i++) {
+        if (hf_issue_allowance(&cc, i, 11U + i, i % 2U, &tokens[i]) != HF_OK) return 90;
+    }
+    if (cc.child_count != 8U || cc.outstanding_total != 4ULL) return 91;
+
+    memcpy(cell_before, &cc, sizeof cc);
+    memcpy(token_before, &next, sizeof next);
+    if (hf_issue_allowance(&cc, 8U, 19U, 0ULL, &next) != HF_ERR_INVALID_ARG ||
+        memcmp(cell_before, &cc, sizeof cc) || memcmp(token_before, &next, sizeof next)) return 92;
+
+    for (i = 0U; i < 8U; i++) {
+        if (i % 2U == 0U) {
+            if (hf_cancel_child(&cc, &old_handle, 11U + i, &tokens[i]) != HF_CTRL_CANCELLED) return 93;
+        } else if (hf_commit_add(&cc, &old_handle, &tokens[i], &old) != HF_OK || old != i / 2U) {
+            return 94;
+        }
+        if (tokens[i].live) return 95;
+    }
+    if (cc.committed != 4ULL || cc.outstanding_total != 0ULL) return 96;
+    memcpy(cell_before, &cc, sizeof cc);
+    if (hf_retire_generation(&cc) != HF_ERR_PRE_JOIN_REUSE ||
+        memcmp(cell_before, &cc, sizeof cc)) return 97;
+    for (i = 0U; i < 8U; i++) {
+        if (hf_join_child(&cc, 11U + i) != HF_OK) return 98;
+    }
+
+    memcpy(cell_before, &cc, sizeof cc);
+    refusal = hf_issue_allowance(&cc, 8U, 19U, 0ULL, &next);
+    if (refusal != HF_ERR_INVALID_ARG || memcmp(cell_before, &cc, sizeof cc) ||
+        memcmp(token_before, &next, sizeof next)) return 99;
+    if (hf_retire_generation(&cc) != HF_OK || cc.gen != 2U || cc.child_count != 0U ||
+        cc.committed != 0ULL || cc.outstanding_total != 0ULL) return 100;
+
+    hf_issue_handle(&cc, 0U, &new_handle);
+    if (hf_issue_allowance(&cc, 0U, 11U, 1ULL, &next) != HF_OK) return 101;
+    memcpy(cell_before, &cc, sizeof cc);
+    memcpy(token_before, &next, sizeof next);
+    if (hf_commit_add(&cc, &old_handle, &next, &old) != HF_ERR_STALE_GEN || old != 3ULL ||
+        memcmp(cell_before, &cc, sizeof cc) || memcmp(token_before, &next, sizeof next)) return 102;
+    if (hf_commit_add(&cc, &new_handle, &next, &old) != HF_OK || old != 0ULL || next.live ||
+        cc.committed != 1ULL || cc.outstanding_total != 0ULL) return 103;
+    return refusal;
+}
+""",
+        7,  # HF_ERR_INVALID_ARG
     ),
 )
 

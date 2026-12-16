@@ -739,6 +739,29 @@ Proof.
   split; reflexivity.
 Qed.
 
+Theorem mut_client_allowance_at_u64_limit :
+  let old := (MutationCellLaws.U64_MAX - 5)%N in
+  let initial := MutationCellLaws.mkCountCellState 1 1 old [] true in
+  let handle := MutationCellLaws.mkCountHandle 1 1 0 in
+  let first := MutationCellLaws.mkAddOnce 1 1 11 3 in
+  let cancelled := MutationCellLaws.mkAddOnce 1 1 12 2 in
+  let replacement := MutationCellLaws.mkAddOnce 1 1 13 2 in
+  let reserved := MutationCellLaws.mkCountCellState 1 1 old [first] true in
+  let full := MutationCellLaws.mkCountCellState 1 1 old [cancelled; first] true in
+  let reissued := MutationCellLaws.mkCountCellState 1 1 old [replacement; first] true in
+  let intermediate := MutationCellLaws.mkCountCellState 1 1 (old + 3)%N [replacement] true in
+  let committed := MutationCellLaws.mkCountCellState 1 1 MutationCellLaws.U64_MAX [] true in
+  MutationCellLaws.cc_issue_allowance initial 11 3 = Some reserved /\
+  MutationCellLaws.cc_issue_allowance reserved 12 2 = Some full /\
+  MutationCellLaws.cc_issue_allowance full 13 1 = None /\
+  MutationCellLaws.cc_cancel_precommit full 12 = Some reserved /\
+  MutationCellLaws.cc_issue_allowance reserved 13 3 = None /\
+  MutationCellLaws.cc_issue_allowance reserved 13 2 = Some reissued /\
+  MutationCellLaws.cc_commit_add reissued handle 11 = Some intermediate /\
+  MutationCellLaws.cc_commit_add intermediate handle 13 = Some committed /\
+  MutationCellLaws.cc_issue_allowance committed 14 1 = None.
+Proof. repeat split; reflexivity. Qed.
+
 Definition mut_generation_max : N := 4294967295.
 
 Definition mut_generation_successor (generation : N) : option N :=
