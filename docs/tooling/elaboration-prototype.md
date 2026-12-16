@@ -455,6 +455,11 @@ yield located refusals.
   `:x4`, `:x8`, `:d` and `:b`. A symbolic `byte` or `u8` with the
   default or `:d` format contributes one to three decimal digits. The `:b`
   format emits one to eight binary digits. Both formats spell zero as `0`.
+  For a symbolic byte, `:x` or `:X` emits one or two hexadecimal digits.
+  The `2`, `4` and `8` suffixes set the minimum width and pad with leading
+  zeroes. The letter in the specifier selects the case. The
+  [lowering tests](../../tools/tests/test_holdfast_sync_lowering.py) check
+  all byte values, exact fits and preservation of prior bytes on exhaustion.
   When used with a byte
   vector, the caller proves `ValidUtf8(bytes.Model)`. Interpolation holes
   evaluate once from left to right under the builder loan before the capacity
