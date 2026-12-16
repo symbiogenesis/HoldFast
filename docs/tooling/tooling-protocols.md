@@ -323,6 +323,12 @@ uses published origins without a parser, compiler or kernel.
 [Schema](../../tools/toolchain/math_inspection.schema.json) ·
 [Controls](../../tools/tests/test_holdfast_math_inspection.py)
 
+For resolved references, the offline reader checks module membership and
+requires exactly one reference at each declaration's published name span.
+It rejects duplicate references and checks the selected module's ranges
+against the supplied UTF-8 bytes. References in other locked modules use
+their published ranges, with those modules identified by the lock.
+
 Use `inspect-expansion` to look up generated chunks by authored declaration
 handle, source byte offset or both. Each snapshot publishes expansions for its
 selected module. A handle from an imported module has an empty expansion in
