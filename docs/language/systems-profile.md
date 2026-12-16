@@ -75,6 +75,16 @@ stale completion preserves the entire state. At the final represented
 generation, a grant can complete and release its backing. A later
 submission refuses with generation exhaustion and leaves the arena unchanged.
 
+The [local report](../../tools/toolchain/arena_systems_trial.py) records
+allocator peaks of four live payload bytes and nine backing bytes. For the
+device workload it counts both ordinary allocations and live grants as
+payload. Backing consumed counts each byte in the bump prefix or the grant
+once. The cancelled left-hand grant raises the payload peak to nine bytes
+while backing stays at nine. The right-boundary control consumes all 16
+backing bytes with eight live payload bytes. Refused overlap and stale
+completion leave the counted footprints unchanged. Matching completion
+stops charging the grant. Both workloads reserve the full 16-byte arena.
+
 Record peak live payload bytes and peak backing consumed over the workload.
 Backing consumed includes alignment padding and ended allocations that occupy
 space until reset, including buffers superseded by growth. Charge the full
