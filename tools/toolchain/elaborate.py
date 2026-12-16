@@ -49,7 +49,6 @@ from toolchain.elaborate_types import (
     _PRELUDE,
     _PROP,
     _SORT,
-    _SYMBOLIC_SIGNED_DECIMAL,
     _U8,
     _UNIT,
     _USIZE,
@@ -969,9 +968,6 @@ class _Elaborator(
             self.constants[hex_bytes] = _Binding(
                 _constant(hex_bytes), self.pi(_NAT, self.pi(_BOOL, self.pi(t, byte_sequence)))
             )
-            if spec.name in _SYMBOLIC_SIGNED_DECIMAL:
-                decimal_bytes = f"int_decimal_bytes_{spec.name}"
-                self.constants[decimal_bytes] = _Binding(_constant(decimal_bytes), self.pi(t, byte_sequence))
             cname_nat = f"int_to_nat_{spec.name}"
             self.constants[cname_nat] = _Binding(_constant(cname_nat), self.pi(t, _NAT))
             cname_tf_nat = f"int_try_from_Nat_{spec.name}"
