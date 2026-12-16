@@ -311,6 +311,35 @@ public Unit Exercise() {
             f"zero capacity trace mismatch: {receipt!r}",
         )
 
+        record_source = TOOLS / "tests/fixtures/borrow_cell_record.hf"
+        source_bytes = record_source.read_bytes()
+        code, output, diagnostics = invoke("--source", str(record_source), "--max-readers", "1")
+        ensure(code == 0 and not diagnostics, f"record cell replay failed: {diagnostics}")
+        receipt = json.loads(output)
+        trace = receipt["trace"]
+        ensure(
+            receipt["accepted"] and receipt["rocq_verified"]
+            and receipt["source_sha256"] == sha256_bytes(source_bytes)
+            and [(step["field"], step["value"]) for step in trace if step["op"] == "release_write"]
+            == [("val", 9), ("aux", 11)]
+            and [(step.get("val"), step.get("aux")) for step in trace if step["op"] == "observe_read"]
+            == [(9, None), (None, 7), (9, None), (None, 11)],
+            f"record cell trace mismatch: {receipt!r}",
+        )
+        for original, replacement, reason in (
+            (b"afterData.Status == 7u8", b"afterData.Status == 9u8", "borrow-observation-mismatch"),
+            (b"afterStatus.Data == 9u8", b"afterStatus.Data == 11u8", "borrow-observation-mismatch"),
+            (b"first.Data = 9u8", b"first.Missing = 9u8", "assignment requires the current scoped write view"),
+            (b"return ();\n    });\n    assert firstRead", b"return afterData;\n    });\n    assert firstRead",
+             "a scoped view cannot escape"),
+            (b"byte Status", b"Nat Status", "requires named, ungraded byte fields"),
+        ):
+            mutated = source_bytes.replace(original, replacement)
+            ensure(mutated != source_bytes, f"record cell control did not change {original!r}")
+            path.write_bytes(mutated)
+            code, output, diagnostics = invoke("--source", str(path), "--max-readers", "1")
+            ensure(code == 1 and not output and reason in diagnostics, f"missing record cell refusal: {diagnostics}")
+
 
 def _end_to_end_extension_clients_case() -> None:
     ccomp = (

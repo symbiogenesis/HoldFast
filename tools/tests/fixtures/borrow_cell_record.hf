@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: Apache-2.0
+module BorrowCellRecord;
+
+public record BytePair(byte Data, byte Status);
+
+public Unit Exercise() {
+    var cell = BorrowCell.New(BytePair(5u8, 7u8));
+    let aliasCell = shared ref cell;
+    let firstWrite = aliasCell.WithTryWrite((scoped ref BytePair first) => {
+        first.Data = 9u8;
+        return ();
+    });
+    assert firstWrite is Updated(());
+    let firstRead = cell.WithTryRead((scoped in BytePair afterData) => {
+        assert afterData.Data == 9u8;
+        assert afterData.Status == 7u8;
+        return ();
+    });
+    assert firstRead is Updated(());
+    let secondWrite = cell.WithTryWrite((scoped ref BytePair second) => {
+        second.Status = 11u8;
+        return ();
+    });
+    assert secondWrite is Updated(());
+    let secondRead = aliasCell.WithTryRead((scoped in BytePair afterStatus) => {
+        assert afterStatus.Data == 9u8;
+        assert afterStatus.Status == 11u8;
+        return ();
+    });
+    assert secondRead is Updated(());
+    return ();
+}

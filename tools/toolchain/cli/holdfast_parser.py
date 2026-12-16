@@ -2163,7 +2163,7 @@ def main(argv: list[str] | None = None) -> int:
     c_cells.set_defaults(report=_run_check_cells)
     cells_input = c_cells.add_mutually_exclusive_group()
     cells_input.add_argument("--spec", type=Path, help="optional JSON input specification")
-    cells_input.add_argument("--source", type=Path, help="check a closed scoped byte-cell client in Rocq")
+    cells_input.add_argument("--source", type=Path, help="check a closed scoped byte or two-byte record cell client in Rocq")
     c_cells.add_argument("--max-readers", type=int, help="reader capacity for --source (0 through 32)")
     c_pool = commands.add_parser(
         "check-pool", help="check explicit bounded-pool allocation, quiescence, and checkpoint reclamation",

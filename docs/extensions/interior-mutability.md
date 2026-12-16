@@ -120,11 +120,18 @@ the checker reject the second reader's success assertion.
 The supported source is one closed public `Unit` function with a fresh
 `BorrowCell.New`, local `shared ref` aliases and up to 32 nested or sequential
 `WithTryRead` and `WithTryWrite` calls. Declare a reader capacity from 0 to 32.
-Use one `scoped in byte` or `scoped ref byte` parameter, a unit return and an
-immediate assertion of each call's outcome. A reader can assert its byte,
-and a writer can assign one literal replacement. No view may escape to a
-result or nested callback. The checker also checks skipped callbacks for
-forbidden operations, including suspension and explicit release.
+Use one `scoped in` or `scoped ref` parameter of the payload type, a unit
+return and an immediate assertion of each call's outcome. The payload may
+be a byte or a plain record of two named byte fields initialized with
+positional literals. A reader can assert the byte or individual record
+fields. A writer can assign one literal replacement to the byte or a
+declared field. No view may escape to a result or nested callback. The
+checker also checks skipped callbacks for forbidden operations, including
+suspension and explicit release.
+
+The [record fixture](../../tools/tests/fixtures/borrow_cell_record.hf) writes
+each field in a separate callback, then reads both fields through a cell
+alias. Rocq checks each projected write and its preserved companion field.
 
 The [protocol checker](../../tools/toolchain/mutation_laws.py) derives each
 outcome independently from the active guards. The receipt binds source and
