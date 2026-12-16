@@ -435,6 +435,44 @@ Proof.
   rewrite Hhaz. reflexivity.
 Qed.
 
+Theorem checkpoint_reclaim_refused_with_live_reader p checkpoint idx g bytes readers epoch :
+  nth_error (p_slots p) idx = Some (SlotLive g bytes (S readers) epoch) ->
+  checkpoint <= epoch ->
+  restore_checkpoint p checkpoint = None.
+Proof.
+  intros Hslot Hepoch.
+  unfold restore_checkpoint.
+  destruct (has_hazard_ref (p_id p) checkpoint (p_refs p)); [reflexivity |].
+  assert (Hblock : existsb (slot_blocks_checkpoint checkpoint) (p_slots p) = true).
+  { apply existsb_exists.
+    exists (SlotLive g bytes (S readers) epoch). split.
+    - eapply nth_error_In. exact Hslot.
+    - apply Nat.leb_le in Hepoch. cbn. rewrite Hepoch. reflexivity. }
+  rewrite Hblock. reflexivity.
+Qed.
+
+Theorem checkpoint_reclaim_preserves_frame p checkpoint next :
+  restore_checkpoint p checkpoint = Some next ->
+  p_id next = p_id p /\ p_cap next = p_cap p /\
+  p_epoch next = p_epoch p /\ p_refs next = p_refs p /\
+  forall idx slot,
+    nth_error (p_slots p) idx = Some slot ->
+    nth_error (p_slots next) idx =
+      Some (match slot with
+            | SlotLive g bytes readers epoch =>
+                if Nat.leb checkpoint epoch then SlotFree (S g)
+                else SlotLive g bytes readers epoch
+            | _ => slot
+            end).
+Proof.
+  unfold restore_checkpoint.
+  destruct (has_hazard_ref (p_id p) checkpoint (p_refs p)); [discriminate |].
+  destruct (existsb (slot_blocks_checkpoint checkpoint) (p_slots p)); [discriminate |].
+  intros Hnext. inversion Hnext; subst; clear Hnext.
+  repeat split. intros idx slot Hslot.
+  cbn. rewrite nth_error_map, Hslot. destruct slot; reflexivity.
+Qed.
+
 Record ArenaSystem : Type := mkSystem {
   sys_pool : Pool;
   sys_owned : list nat;
