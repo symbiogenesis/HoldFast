@@ -324,18 +324,20 @@ def _run_walkthrough_qualification(root: Path, artifacts: Path) -> JsonObject:
     }
 
 
-def _verify_rocq_and_tcb(root: Path, library_proofs: Sequence[str], *, replay_rocq: bool) -> JsonObject:
-    lock_text = (root / "tools/opam/rocq.lock").read_text(encoding="utf-8")
+def _verify_rocq_and_tcb(
+    root: Path, artifacts: Path, library_proofs: Sequence[str], *, replay_rocq: bool,
+) -> JsonObject:
+    lock_text = (artifacts / "tools/opam/rocq.lock").read_text(encoding="utf-8")
     tcb = solver_ledger.locked_runtime_tcb(lock_text)
     if findings := solver_ledger.verify_critical_bug_register(lock_text):
         raise ValueError("critical-bug register check failed: " + "; ".join(findings))
 
     for rel in library_proofs:
-        text = (root / rel).read_text(encoding="utf-8")
+        text = (artifacts / rel).read_text(encoding="utf-8")
         if entries := solver_ledger.ledger(text):
             raise ValueError(f"release Rocq proof {rel} declares solver-trust axioms: {entries}")
 
-    source_path = root / first_slice.EXAMPLE
+    source_path = artifacts / first_slice.EXAMPLE
     source_bytes = source_path.read_bytes()
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source_bytes, surface=True)
@@ -369,7 +371,7 @@ def _verify_rocq_and_tcb(root: Path, library_proofs: Sequence[str], *, replay_ro
         )
         replayed_units.append("ReleaseFirstSlice")
 
-        layout_bytes = (root / first_slice.PACKET_LAYOUT).read_bytes()
+        layout_bytes = (artifacts / first_slice.PACKET_LAYOUT).read_bytes()
         layout_axioms, _, _ = rocq_cache.verify_gallina_units(
             [("packet_span_layout.v", layout_bytes)],
             audit_imports=("packet_span_layout",),
@@ -382,7 +384,7 @@ def _verify_rocq_and_tcb(root: Path, library_proofs: Sequence[str], *, replay_ro
             raise ValueError(f"packet_span_layout.v reported axioms: {layout_axioms}")
         replayed_units.append("packet_span_layout")
 
-        effects_report = release_effects.verify_release_effects_rocq()
+        effects_report = release_effects.verify_release_effects_rocq(artifacts / "tools/rocq/release_effects.v")
         if effects_report.get("axioms") != []:
             raise ValueError(f"release_effects.v reported axioms: {effects_report}")
         replayed_units.append("release_effects")
@@ -453,6 +455,18 @@ def _publish_package_claims(
     return claims, locks
 
 
+def _guarantee_endpoints(*, replay_rocq: bool) -> dict[str, dict[str, object]]:
+    if replay_rocq:
+        return GUARANTEE_ENDPOINTS
+    return GUARANTEE_ENDPOINTS | {
+        "source-language-and-proofs": {
+            "endpoint": "diagnostic-only",
+            "admitted_locally": False,
+            "claim": "HoldFast parsing, dependent elaboration and solver-ledger checks with Rocq replay skipped",
+        },
+    }
+
+
 def build_release_closure(
     root: Path,
     output_dir: Path,
@@ -493,7 +507,7 @@ def build_release_closure(
     artifact_sha256.update({rel: file_sha256(artifacts_root / rel) for rel in offline_reference.FILES})
 
     rocq_and_tcb = _verify_rocq_and_tcb(
-        resolved_root, categories["library_proofs"], replay_rocq=replay_rocq,
+        resolved_root, artifacts_root, categories["library_proofs"], replay_rocq=replay_rocq,
     )
     walkthrough = _run_walkthrough_qualification(resolved_root, artifacts_root)
 
@@ -502,7 +516,7 @@ def build_release_closure(
         "schema": CLOSURE_SCHEMA,
         "exact_image_admitted": PENDING_ENDPOINT,
         "pending_external_blockers": dict(sorted(EXTERNAL_FREEHOLD_BLOCKERS.items())),
-        "guarantee_endpoints": GUARANTEE_ENDPOINTS,
+        "guarantee_endpoints": _guarantee_endpoints(replay_rocq=replay_rocq),
         "notices": list(REQUIRED_NOTICES),
         "categories": categories,
         "artifact_sha256": dict(sorted(artifact_sha256.items())),
@@ -534,7 +548,7 @@ def build_release_closure(
     }
 
 
-def _check_claim_boundary(manifest: Mapping[str, object]) -> dict[str, str]:
+def _check_claim_boundary(manifest: Mapping[str, object], *, replay_rocq: bool) -> dict[str, str]:
     exact_flag = manifest.get("exact_image_admitted")
     if exact_flag != PENDING_ENDPOINT:
         raise ValueError(
@@ -556,20 +570,10 @@ def _check_claim_boundary(manifest: Mapping[str, object]) -> dict[str, str]:
             f"release closure omitted open external FreeHold blockers: {sorted(missing_blockers)}"
         )
 
-    endpoints = _as_object(manifest.get("guarantee_endpoints"), "guarantee_endpoints")
-    exact_entry = _as_object(endpoints.get("exact-image-admitted"), "guarantee_endpoints.exact-image-admitted")
-    if exact_entry.get("endpoint") != PENDING_ENDPOINT or exact_entry.get("admitted_locally") is not False:
-        raise ValueError(
-            "refusing release closure: guarantee_endpoints['exact-image-admitted'] must remain "
-            f"{PENDING_ENDPOINT!r} with admitted_locally=False"
-        )
-    for key, entry_obj in endpoints.items():
-        entry = _as_object(entry_obj, f"guarantee_endpoints.{key}")
-        endpoint = entry.get("endpoint")
-        if not isinstance(endpoint, str) or not endpoint:
-            raise ValueError(f"guarantee_endpoints.{key} missing endpoint string")
-        if key != "exact-image-admitted" and endpoint == "exact-image-admitted":
-            raise ValueError(f"refusing over-claimed endpoint on {key!r}: {endpoint!r}")
+    expected_endpoints = _guarantee_endpoints(replay_rocq=replay_rocq)
+    if canonical_bytes(manifest.get("guarantee_endpoints")) != canonical_bytes(expected_endpoints):
+        mode = "Rocq" if replay_rocq else "diagnostic"
+        raise ValueError(f"release guarantee endpoints differ from the declared {mode} replay policy")
 
     return blockers
 
@@ -623,7 +627,7 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
             f"{manifest.get('format')!r} / {manifest.get('schema')!r}"
         )
 
-    pending_blockers = _check_claim_boundary(manifest)
+    pending_blockers = _check_claim_boundary(manifest, replay_rocq=replay_rocq)
 
     recorded_sha = manifest.get("closure_sha256")
     if not isinstance(recorded_sha, str) or len(recorded_sha) != 64:
@@ -692,25 +696,17 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
         if root_file is not None and root_digests[root_file] != actual_digest:
             raise ValueError(f"release artifact {rel} differs from repository checkout")
 
-    rocq_lock_path = artifacts_root / "tools/opam/rocq.lock"
-    if not rocq_lock_path.is_file():
-        raise ValueError("missing bundled tools/opam/rocq.lock")
-    lock_text = rocq_lock_path.read_text(encoding="utf-8")
-    solver_ledger.locked_runtime_tcb(lock_text)
-    if findings := solver_ledger.verify_critical_bug_register(lock_text):
-        raise ValueError("bundled rocq.lock failed critical-bug register: " + "; ".join(findings))
-
-    for proof_rel in categories["library_proofs"]:
-        proof_text = (artifacts_root / proof_rel).read_text(encoding="utf-8")
-        if entries := solver_ledger.ledger(proof_text):
-            raise ValueError(f"bundled proof {proof_rel} contains solver-trust axioms: {entries}")
-
     if manifest.get("negative_control_fixtures") != _negative_control_inventory():
         raise ValueError("release conformance fixture inventory differs from the producer checkout")
 
     claims = _verify_package_claims(
         resolved_root, artifacts_root, manifest, artifact_sha256, selections, replay_rocq=replay_rocq,
     )
+    rocq_and_tcb = _verify_rocq_and_tcb(
+        resolved_root, artifacts_root, categories["library_proofs"], replay_rocq=replay_rocq,
+    )
+    if canonical_bytes(manifest.get("rocq_and_tcb")) != canonical_bytes(rocq_and_tcb):
+        raise ValueError("release Rocq and TCB evidence differs from bundled replay")
     walkthrough = _run_walkthrough_qualification(resolved_root, artifacts_root)
     if canonical_bytes(manifest.get("walkthrough")) != canonical_bytes(walkthrough):
         raise ValueError("release walkthrough evidence differs from bundled replay")
@@ -724,7 +720,9 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
         "verified_artifacts": len(artifact_sha256),
         "exact_image_admitted": PENDING_ENDPOINT,
         "pending_external_blockers": pending_blockers,
+        "guarantee_endpoints": _guarantee_endpoints(replay_rocq=replay_rocq),
         "walkthrough": walkthrough,
+        "rocq_and_tcb": rocq_and_tcb,
         "package_claims": claims,
         "package_claim_replay": replay_rocq,
     }
@@ -892,7 +890,7 @@ def qualify_release_closure(
         "schema": CLOSURE_SCHEMA,
         "item": "Q25bc",
         "format": CLOSURE_FORMAT,
-        "accepted_locally": True,
+        "accepted_locally": replay_rocq,
         "cold_reproducible": True,
         "manifest_sha256": sha256_bytes(manifest_bytes_a),
         "closure_sha256": built_a["closure_sha256"],
@@ -900,7 +898,7 @@ def qualify_release_closure(
         "replay_rocq": replay_rocq,
         "exact_image_admitted": PENDING_ENDPOINT,
         "pending_external_blockers": dict(sorted(EXTERNAL_FREEHOLD_BLOCKERS.items())),
-        "guarantee_endpoints": GUARANTEE_ENDPOINTS,
+        "guarantee_endpoints": verified_a["guarantee_endpoints"],
         "walkthrough": manifest_a["walkthrough"],
         "package_claims": verified_a["package_claims"],
         "package_claim_replay": replay_rocq,
