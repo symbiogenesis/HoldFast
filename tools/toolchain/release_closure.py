@@ -455,6 +455,18 @@ def _publish_package_claims(
     return claims, locks
 
 
+def _guarantee_endpoints(*, replay_rocq: bool) -> dict[str, dict[str, object]]:
+    if replay_rocq:
+        return GUARANTEE_ENDPOINTS
+    return GUARANTEE_ENDPOINTS | {
+        "source-language-and-proofs": {
+            "endpoint": "diagnostic-only",
+            "admitted_locally": False,
+            "claim": "HoldFast parsing, dependent elaboration and solver-ledger checks with Rocq replay skipped",
+        },
+    }
+
+
 def build_release_closure(
     root: Path,
     output_dir: Path,
@@ -504,7 +516,7 @@ def build_release_closure(
         "schema": CLOSURE_SCHEMA,
         "exact_image_admitted": PENDING_ENDPOINT,
         "pending_external_blockers": dict(sorted(EXTERNAL_FREEHOLD_BLOCKERS.items())),
-        "guarantee_endpoints": GUARANTEE_ENDPOINTS,
+        "guarantee_endpoints": _guarantee_endpoints(replay_rocq=replay_rocq),
         "notices": list(REQUIRED_NOTICES),
         "categories": categories,
         "artifact_sha256": dict(sorted(artifact_sha256.items())),
@@ -536,7 +548,7 @@ def build_release_closure(
     }
 
 
-def _check_claim_boundary(manifest: Mapping[str, object]) -> dict[str, str]:
+def _check_claim_boundary(manifest: Mapping[str, object], *, replay_rocq: bool) -> dict[str, str]:
     exact_flag = manifest.get("exact_image_admitted")
     if exact_flag != PENDING_ENDPOINT:
         raise ValueError(
@@ -558,20 +570,10 @@ def _check_claim_boundary(manifest: Mapping[str, object]) -> dict[str, str]:
             f"release closure omitted open external FreeHold blockers: {sorted(missing_blockers)}"
         )
 
-    endpoints = _as_object(manifest.get("guarantee_endpoints"), "guarantee_endpoints")
-    exact_entry = _as_object(endpoints.get("exact-image-admitted"), "guarantee_endpoints.exact-image-admitted")
-    if exact_entry.get("endpoint") != PENDING_ENDPOINT or exact_entry.get("admitted_locally") is not False:
-        raise ValueError(
-            "refusing release closure: guarantee_endpoints['exact-image-admitted'] must remain "
-            f"{PENDING_ENDPOINT!r} with admitted_locally=False"
-        )
-    for key, entry_obj in endpoints.items():
-        entry = _as_object(entry_obj, f"guarantee_endpoints.{key}")
-        endpoint = entry.get("endpoint")
-        if not isinstance(endpoint, str) or not endpoint:
-            raise ValueError(f"guarantee_endpoints.{key} missing endpoint string")
-        if key != "exact-image-admitted" and endpoint == "exact-image-admitted":
-            raise ValueError(f"refusing over-claimed endpoint on {key!r}: {endpoint!r}")
+    expected_endpoints = _guarantee_endpoints(replay_rocq=replay_rocq)
+    if canonical_bytes(manifest.get("guarantee_endpoints")) != canonical_bytes(expected_endpoints):
+        mode = "Rocq" if replay_rocq else "diagnostic"
+        raise ValueError(f"release guarantee endpoints differ from the declared {mode} replay policy")
 
     return blockers
 
@@ -625,7 +627,7 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
             f"{manifest.get('format')!r} / {manifest.get('schema')!r}"
         )
 
-    pending_blockers = _check_claim_boundary(manifest)
+    pending_blockers = _check_claim_boundary(manifest, replay_rocq=replay_rocq)
 
     recorded_sha = manifest.get("closure_sha256")
     if not isinstance(recorded_sha, str) or len(recorded_sha) != 64:
@@ -718,6 +720,7 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
         "verified_artifacts": len(artifact_sha256),
         "exact_image_admitted": PENDING_ENDPOINT,
         "pending_external_blockers": pending_blockers,
+        "guarantee_endpoints": _guarantee_endpoints(replay_rocq=replay_rocq),
         "walkthrough": walkthrough,
         "rocq_and_tcb": rocq_and_tcb,
         "package_claims": claims,
@@ -887,7 +890,7 @@ def qualify_release_closure(
         "schema": CLOSURE_SCHEMA,
         "item": "Q25bc",
         "format": CLOSURE_FORMAT,
-        "accepted_locally": True,
+        "accepted_locally": replay_rocq,
         "cold_reproducible": True,
         "manifest_sha256": sha256_bytes(manifest_bytes_a),
         "closure_sha256": built_a["closure_sha256"],
@@ -895,7 +898,7 @@ def qualify_release_closure(
         "replay_rocq": replay_rocq,
         "exact_image_admitted": PENDING_ENDPOINT,
         "pending_external_blockers": dict(sorted(EXTERNAL_FREEHOLD_BLOCKERS.items())),
-        "guarantee_endpoints": GUARANTEE_ENDPOINTS,
+        "guarantee_endpoints": verified_a["guarantee_endpoints"],
         "walkthrough": manifest_a["walkthrough"],
         "package_claims": verified_a["package_claims"],
         "package_claim_replay": replay_rocq,

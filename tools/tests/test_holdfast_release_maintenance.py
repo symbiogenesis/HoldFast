@@ -70,13 +70,18 @@ def _claim_boundary_and_triage_host_controls() -> None:
         f"unexpected semantic cache invalidation report: {cache_rep}",
     )
 
+    endpoints = copy.deepcopy(release_closure.GUARANTEE_ENDPOINTS)
     valid_boundary = {
         "exact_image_admitted": release_closure.PENDING_ENDPOINT,
         "pending_external_blockers": dict(release_closure.EXTERNAL_FREEHOLD_BLOCKERS),
-        "guarantee_endpoints": copy.deepcopy(release_closure.GUARANTEE_ENDPOINTS),
+        "guarantee_endpoints": endpoints,
     }
-    blockers = release_closure._check_claim_boundary(valid_boundary)
+    blockers = release_closure._check_claim_boundary(valid_boundary, replay_rocq=True)
     ensure("Q35*" in blockers and "Q39" in blockers and "M7.1" in blockers, f"missing blockers: {blockers}")
+    endpoints["first-slice-c11-compcert-lowered"]["admitted_locally"] = False
+    with raises(ValueError) as forged:
+        release_closure._check_claim_boundary(valid_boundary, replay_rocq=True)
+    ensure("endpoints differ from the declared Rocq replay policy" in str(forged.exception), str(forged.exception))
 
 
 def _release_closure_qualification() -> None:
@@ -157,10 +162,24 @@ def _release_closure_verifier_refusals() -> None:
         ensure(verified["status"] == "verified", f"clean bundle failed verification: {verified}")
         ensure(verified["package_claims"] == {"scale@v1": None, "weights@v1": None}
                and verified["package_claim_replay"] is False, "skipped replay claimed source evidence")
+        endpoints = _as_dict(verified["guarantee_endpoints"], "guarantee_endpoints")
+        source_endpoint = _as_dict(endpoints["source-language-and-proofs"], "source-language-and-proofs")
+        ensure(source_endpoint["endpoint"] == "diagnostic-only" and source_endpoint["admitted_locally"] is False,
+               f"skipped Rocq replay claimed a source proof verdict: {source_endpoint}")
         clean_manifest_path = clean / "manifest.json"
         clean_manifest = clean_manifest_path.read_bytes()
         ensure(verified["walkthrough"] == json.loads(clean_manifest)["walkthrough"],
                "verified packet replay differs from the published walkthrough")
+
+        manifest = json.loads(clean_manifest)
+        manifest["guarantee_endpoints"] = release_closure.GUARANTEE_ENDPOINTS
+        del manifest["closure_sha256"]
+        manifest["closure_sha256"] = sha256_bytes(canonical_bytes(manifest))
+        clean_manifest_path.write_bytes(canonical_bytes(manifest))
+        with raises(ValueError) as altered_endpoints:
+            release_closure.verify_release_closure(ROOT, clean, replay_rocq=False)
+        ensure("endpoints differ from the declared diagnostic replay policy" in str(altered_endpoints.exception),
+               f"unexpected refusal for changed endpoints: {altered_endpoints.exception}")
 
         manifest = json.loads(clean_manifest)
         manifest["rocq_and_tcb"]["replay_rocq"] = True
@@ -210,7 +229,7 @@ def _release_closure_verifier_refusals() -> None:
         clean_manifest_path.write_bytes(clean_manifest)
         with raises(ValueError) as skipped_replay:
             release_closure.verify_release_closure(ROOT, clean)
-        ensure("missing replayed release package claims" in str(skipped_replay.exception),
+        ensure("endpoints differ from the declared Rocq replay policy" in str(skipped_replay.exception),
                f"unexpected refusal for skipped replay: {skipped_replay.exception}")
 
         # Tampered artifact
