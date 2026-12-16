@@ -323,11 +323,12 @@ uses published origins without a parser, compiler or kernel.
 [Schema](../../tools/toolchain/math_inspection.schema.json) ·
 [Controls](../../tools/tests/test_holdfast_math_inspection.py)
 
-For resolved references, the offline reader checks module membership and
-requires exactly one reference at each declaration's published name span.
-It rejects duplicate references and checks the selected module's ranges
-against the supplied UTF-8 bytes. References in other locked modules use
-their published ranges, with those modules identified by the lock.
+The offline reader checks module membership for declarations, references and
+specializations. It requires exactly one reference at each declaration's
+published name span and rejects duplicate references. It checks the selected
+module's ranges against the supplied UTF-8 bytes. When a locked workspace is
+available, it also checks the ranges in each dependency against that module's
+locked bytes, including UTF-8 character and CRLF boundaries.
 
 Use `inspect-expansion` to look up generated chunks by authored declaration
 handle, source byte offset or both. Each snapshot publishes expansions for its
@@ -349,10 +350,11 @@ return empty. The offline reader uses the same records as the bulk export.
 For a locked snapshot, add `--workspace WORKSPACE --lock LOCK` to the offline
 command to recheck package inputs and compare the resulting dependency digests
 with the publication. The workspace must contain `SOURCE` at its declared
-module path. A changed dependency refuses under the old lock. A revised lock
-requires a fresh snapshot and fresh query handles. With just `--snapshot`,
-the reader checks the retained publication against the supplied source and
-optional Gallina bytes. Refused offline queries exit nonzero.
+module path, and that module must be the snapshot's selected module. A changed
+dependency refuses under the old lock. A revised lock requires a fresh snapshot
+and fresh query handles. With just `--snapshot`, the reader checks the retained
+publication against the supplied source and optional Gallina bytes. Refused
+offline queries exit nonzero.
 
 ### Mathematical solver assumptions
 

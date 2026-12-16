@@ -231,6 +231,7 @@ def _locked_package_cross_module_and_impl() -> None:
             "public definition Nat ProviderOnlyIdentity(Nat independentlyNamedValue) => independentlyNamedValue;\n"
             "public definition T Keep<T>(T value) => value;\n"
             "public definition bool Kept() => Keep(true);\n"
+            "/* Provider coordinates\r\n   include 😀. */\n"
             "public interface IMeasured {\n"
             "    Nat Measure(This value);\n"
             "}\n"
@@ -251,7 +252,8 @@ def _locked_package_cross_module_and_impl() -> None:
             "public definition T LocalIdentity<T>(T value) => value;\n"
             "public definition (Nat, bool) Chosen() => (Core.Keep(LocalIdentity(17)), LocalIdentity<bool>(true));\n"
         )
-        (provider_dir / "Core.hf").write_text(provider_src, encoding="utf-8")
+        provider_path = provider_dir / "Core.hf"
+        provider_path.write_bytes(provider_src.encode())
         (client_dir / "App.hf").write_text(client_src, encoding="utf-8")
         (provider_dir / packages.MANIFEST).write_text(
             'name = "measure"\nrevision = "v1"\nedition = "math-2"\ntarget = "rocq-gallina"\n'
@@ -327,22 +329,27 @@ def _locked_package_cross_module_and_impl() -> None:
         query_path.write_text(json.dumps(_req(exported, "references", symbol=iface_method["id"])), encoding="utf-8")
         client_path = client_dir / "App.hf"
 
-        def invoke(source_path: Path) -> tuple[int, dict[str, object], str]:
+        def invoke(source_path: Path, *, query: bool = True) -> tuple[int, dict[str, object], str]:
             no_compiler = AssertionError("retained package inspection invoked a compiler stage")
+            args = [
+                "inspect-math", str(source_path), "--snapshot", str(snapshot_path),
+                "--workspace", str(workspace), "--lock", str(lock_path),
+            ]
+            if query:
+                args.extend(("--query", str(query_path)))
             with (
                 patch.object(parser, "cached_build", side_effect=no_compiler),
                 patch.object(elaborate, "_elaborate_module", side_effect=no_compiler),
                 redirect_stdout(StringIO()) as stdout,
                 redirect_stderr(StringIO()) as stderr,
             ):
-                code = holdfast_parser.main([
-                    "inspect-math", str(source_path), "--snapshot", str(snapshot_path),
-                    "--workspace", str(workspace), "--lock", str(lock_path), "--query", str(query_path),
-                ])
+                code = holdfast_parser.main(args)
             return code, cast("dict[str, object]", json.loads(stdout.getvalue() or "{}")), stderr.getvalue()
 
         status, checked, _ = invoke(client_path)
         ensure(status == 0 and checked == refs_resp, f"offline locked query changed references: {checked}")
+        status, checked, _ = invoke(client_path, query=False)
+        ensure(status == 0 and checked == exported, "offline verification changed the checked publication")
 
         for records_key, ident_key, module, reason in (
             ("references", "symbol", "Unknown.Module", "invalid-reference-module"),
@@ -363,6 +370,37 @@ def _locked_package_cross_module_and_impl() -> None:
 
         keep = next(d for d in decls if d["module"] == "Measure.Core" and d["name"] == "Keep")
         local = next(d for d in decls if d["module"] == "Scale.App" and d["name"] == "LocalIdentity")
+        provider_bytes = provider_path.read_bytes()
+        keep_start = cast("list[int]", keep["span"])[0]
+        inside_character = provider_bytes.index("😀".encode()) + 1
+        inside_crlf = provider_bytes.index(b"\r\n") + 1
+        for view_key, records_key, ident_key, field, value, reason in (
+            ("resolved", "declarations", "id", "span", [keep_start, len(provider_bytes) + 1], "invalid-declaration-span"),
+            ("resolved", "references", "symbol", "span", [inside_character, inside_character + 3], "invalid-reference-span"),
+            ("elaboration", "specializations", "target", "span", [inside_crlf, inside_crlf + 1], "invalid-specialization-span"),
+            ("elaboration", "specializations", "target", "module", "Unknown.Module", "invalid-specialization-module"),
+        ):
+            changed = snap.export()
+            view = cast("dict[str, object]", changed[view_key])
+            records = cast("list[dict[str, object]]", view[records_key])
+            site = next(record for record in records
+                        if record[ident_key] == keep["id"] and record["module"] == "Measure.Core"
+                        and not record.get("declaration"))
+            site[field] = value
+            snapshot_path.write_text(json.dumps(changed), encoding="utf-8")
+            for query in (False, True):
+                status, refusal, _ = invoke(client_path, query=query)
+                ensure(status == 1 and refusal["reason"] == reason,
+                       f"offline locked inspection accepted or misdiagnosed {records_key}: {refusal}")
+
+        changed = snap.export()
+        cast("dict[str, object]", changed["resolved"])["module"] = "Measure.Core"
+        snapshot_path.write_text(json.dumps(changed), encoding="utf-8")
+        status, refusal, _ = invoke(client_path)
+        ensure(status == 1 and refusal["reason"] == "stale-module",
+               f"offline locked query accepted the wrong selected module: {refusal}")
+        snapshot_path.write_bytes(snap.publication)
+
         outer = b"Core.Keep(LocalIdentity(17))"
         inner = b"LocalIdentity(17)"
         explicit = b"LocalIdentity<bool>(true)"
@@ -380,7 +418,7 @@ def _locked_package_cross_module_and_impl() -> None:
                 "module": "Scale.App", "span": [first, first + len(call)], "target": target["id"],
                 "target_name": target["name"], "type_arguments": [argument],
             }], f"unexpected specialization at {offset}: {result}")
-        dependency_call = (provider_dir / "Core.hf").read_bytes().index(b"Keep(true)")
+        dependency_call = provider_bytes.index(b"Keep(true)")
         ensure(dependency_call < client_bytes.index(outer), "fixture needs overlapping module offsets")
         for offset in (dependency_call, client_bytes.index(explicit) + len(explicit), len(client_bytes)):
             query_path.write_text(json.dumps(_req(exported, "specialization-at", offset=offset)), encoding="utf-8")
@@ -434,7 +472,6 @@ def _locked_package_cross_module_and_impl() -> None:
         ensure(status == 1 and "not a module of the locked package closure" in error,
                f"accepted an unrelated source path: {error}")
 
-        provider_path = provider_dir / "Core.hf"
         provider_path.write_bytes(provider_path.read_bytes() + b"\n")
         status, _, error = invoke(client_path)
         ensure(status == 1 and "stale package lock: inputs for measure@v1 changed" in error,

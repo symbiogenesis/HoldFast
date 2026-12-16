@@ -617,14 +617,14 @@ def _run_inspect_math(root: Path, args: argparse.Namespace) -> dict[str, object]
         with args.snapshot.open("rb") as stream:
             publication = stream.read(math_inspection.MAX_EXPORT_BYTES + 1)
         uri = None
-        dependencies = None
+        locked_inputs = None
         if args.workspace is not None:
             uri = args.source.resolve().as_uri()
-            dependencies = math_inspection.locked_snapshot_dependencies(
+            locked_inputs = math_inspection.locked_snapshot_inputs(
                 args.workspace, args.lock, uri, module=args.module,
             )
         return math_inspection.verify_and_query_snapshot(
-            publication, source, expected_uri=uri, expected_dependencies=dependencies,
+            publication, source, expected_uri=uri, locked_inputs=locked_inputs,
             request=query_req, gallina=gallina,
         )
     if args.workspace is not None and args.lock is not None:
