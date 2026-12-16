@@ -163,6 +163,17 @@ def _release_closure_verifier_refusals() -> None:
                "verified packet replay differs from the published walkthrough")
 
         manifest = json.loads(clean_manifest)
+        manifest["rocq_and_tcb"]["replay_rocq"] = True
+        manifest["rocq_and_tcb"]["replayed_units"] = ["ReleaseFirstSlice", "packet_span_layout", "release_effects"]
+        del manifest["closure_sha256"]
+        manifest["closure_sha256"] = sha256_bytes(canonical_bytes(manifest))
+        clean_manifest_path.write_bytes(canonical_bytes(manifest))
+        with raises(ValueError) as altered_tcb:
+            release_closure.verify_release_closure(ROOT, clean, replay_rocq=False)
+        ensure("Rocq and TCB evidence differs from bundled replay" in str(altered_tcb.exception),
+               f"unexpected refusal for changed proof report: {altered_tcb.exception}")
+
+        manifest = json.loads(clean_manifest)
         page = clean / "artifacts" / offline_reference.PAGE
         original = page.read_bytes()
         page.write_bytes(original.replace(b"Math.Common.OffsetBound", b"Math.Common.Missing"))

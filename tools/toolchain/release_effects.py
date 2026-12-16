@@ -587,9 +587,9 @@ def check_locked_release_effects(
     return receipt
 
 
-def verify_release_effects_rocq() -> dict[str, object]:
+def verify_release_effects_rocq(proof_path: Path = RELEASE_EFFECTS_V) -> dict[str, object]:
     """Compile and kernel-audit `tools/rocq/release_effects.v` under Rocq 9.3.0 + `rocqchk`."""
-    rocq_text = RELEASE_EFFECTS_V.read_text(encoding="utf-8")
+    rocq_text = proof_path.read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_text)
     if ledger := solver_ledger.ledger(rocq_text):
         raise ValueError(f"release_effects.v must declare zero axioms, found {ledger}")

@@ -324,18 +324,20 @@ def _run_walkthrough_qualification(root: Path, artifacts: Path) -> JsonObject:
     }
 
 
-def _verify_rocq_and_tcb(root: Path, library_proofs: Sequence[str], *, replay_rocq: bool) -> JsonObject:
-    lock_text = (root / "tools/opam/rocq.lock").read_text(encoding="utf-8")
+def _verify_rocq_and_tcb(
+    root: Path, artifacts: Path, library_proofs: Sequence[str], *, replay_rocq: bool,
+) -> JsonObject:
+    lock_text = (artifacts / "tools/opam/rocq.lock").read_text(encoding="utf-8")
     tcb = solver_ledger.locked_runtime_tcb(lock_text)
     if findings := solver_ledger.verify_critical_bug_register(lock_text):
         raise ValueError("critical-bug register check failed: " + "; ".join(findings))
 
     for rel in library_proofs:
-        text = (root / rel).read_text(encoding="utf-8")
+        text = (artifacts / rel).read_text(encoding="utf-8")
         if entries := solver_ledger.ledger(text):
             raise ValueError(f"release Rocq proof {rel} declares solver-trust axioms: {entries}")
 
-    source_path = root / first_slice.EXAMPLE
+    source_path = artifacts / first_slice.EXAMPLE
     source_bytes = source_path.read_bytes()
     with parser.cached_build(root) as compiled:
         parsed = parser.parse_source(compiled, source_bytes, surface=True)
@@ -369,7 +371,7 @@ def _verify_rocq_and_tcb(root: Path, library_proofs: Sequence[str], *, replay_ro
         )
         replayed_units.append("ReleaseFirstSlice")
 
-        layout_bytes = (root / first_slice.PACKET_LAYOUT).read_bytes()
+        layout_bytes = (artifacts / first_slice.PACKET_LAYOUT).read_bytes()
         layout_axioms, _, _ = rocq_cache.verify_gallina_units(
             [("packet_span_layout.v", layout_bytes)],
             audit_imports=("packet_span_layout",),
@@ -382,7 +384,7 @@ def _verify_rocq_and_tcb(root: Path, library_proofs: Sequence[str], *, replay_ro
             raise ValueError(f"packet_span_layout.v reported axioms: {layout_axioms}")
         replayed_units.append("packet_span_layout")
 
-        effects_report = release_effects.verify_release_effects_rocq()
+        effects_report = release_effects.verify_release_effects_rocq(artifacts / "tools/rocq/release_effects.v")
         if effects_report.get("axioms") != []:
             raise ValueError(f"release_effects.v reported axioms: {effects_report}")
         replayed_units.append("release_effects")
@@ -493,7 +495,7 @@ def build_release_closure(
     artifact_sha256.update({rel: file_sha256(artifacts_root / rel) for rel in offline_reference.FILES})
 
     rocq_and_tcb = _verify_rocq_and_tcb(
-        resolved_root, categories["library_proofs"], replay_rocq=replay_rocq,
+        resolved_root, artifacts_root, categories["library_proofs"], replay_rocq=replay_rocq,
     )
     walkthrough = _run_walkthrough_qualification(resolved_root, artifacts_root)
 
@@ -692,25 +694,17 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
         if root_file is not None and root_digests[root_file] != actual_digest:
             raise ValueError(f"release artifact {rel} differs from repository checkout")
 
-    rocq_lock_path = artifacts_root / "tools/opam/rocq.lock"
-    if not rocq_lock_path.is_file():
-        raise ValueError("missing bundled tools/opam/rocq.lock")
-    lock_text = rocq_lock_path.read_text(encoding="utf-8")
-    solver_ledger.locked_runtime_tcb(lock_text)
-    if findings := solver_ledger.verify_critical_bug_register(lock_text):
-        raise ValueError("bundled rocq.lock failed critical-bug register: " + "; ".join(findings))
-
-    for proof_rel in categories["library_proofs"]:
-        proof_text = (artifacts_root / proof_rel).read_text(encoding="utf-8")
-        if entries := solver_ledger.ledger(proof_text):
-            raise ValueError(f"bundled proof {proof_rel} contains solver-trust axioms: {entries}")
-
     if manifest.get("negative_control_fixtures") != _negative_control_inventory():
         raise ValueError("release conformance fixture inventory differs from the producer checkout")
 
     claims = _verify_package_claims(
         resolved_root, artifacts_root, manifest, artifact_sha256, selections, replay_rocq=replay_rocq,
     )
+    rocq_and_tcb = _verify_rocq_and_tcb(
+        resolved_root, artifacts_root, categories["library_proofs"], replay_rocq=replay_rocq,
+    )
+    if canonical_bytes(manifest.get("rocq_and_tcb")) != canonical_bytes(rocq_and_tcb):
+        raise ValueError("release Rocq and TCB evidence differs from bundled replay")
     walkthrough = _run_walkthrough_qualification(resolved_root, artifacts_root)
     if canonical_bytes(manifest.get("walkthrough")) != canonical_bytes(walkthrough):
         raise ValueError("release walkthrough evidence differs from bundled replay")
@@ -725,6 +719,7 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
         "exact_image_admitted": PENDING_ENDPOINT,
         "pending_external_blockers": pending_blockers,
         "walkthrough": walkthrough,
+        "rocq_and_tcb": rocq_and_tcb,
         "package_claims": claims,
         "package_claim_replay": replay_rocq,
     }

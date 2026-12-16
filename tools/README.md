@@ -320,7 +320,9 @@ assumptions and declaration bindings. Run
 check the artifact and conformance inventories and cold-replay the package
 claims from the bundled sources. Verification also reruns the three packet
 walkthrough cases and the three edited-program refusals against the bundled
-validator and C driver.
+validator and C driver. It recomputes the locked trusted computing base and
+first-slice Gallina digest from the bundled inputs and compares the proof
+report, including which units it replays in Rocq.
 Diagnostic bundles built with `--no-rocq` carry locks and empty claim records.
 Verify those bundles with `--no-rocq`.
 [Claim inventory contract](../docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) ·
