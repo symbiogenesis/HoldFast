@@ -203,6 +203,11 @@ carry no completed hours.
 | Q25jg | I | 24 | 12–36 | n/a | n/a |
 | Q25jh | I | 16 | 8–24 | n/a | n/a |
 | Q25ji | X | 20 | 11–29 | n/a | n/a |
+| Q25jj | I | 12 | 8–16 | n/a | n/a |
+| Q25jk | I | 4 | 3–5 | n/a | n/a |
+| Q25jl | I | 3 | 2–4 | n/a | n/a |
+| Q25jm | I | 4 | 2–6 | n/a | n/a |
+| Q25jn | I | 4 | 2–6 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9559,3 +9564,81 @@ reject aliased offsets, the wrong state, a nonzero cleared field and
 a changed fragment boundary. The projection specializes writer offsets
 at each call. Payload copying, ring updates and machine execution remain
 open.
+
+<a id="q25jj-qualify-mixed-epoch-pool-restore-and-refusal"></a>
+
+## Q25jj · Qualify mixed-epoch pool restore and refusal
+
+This part of [Q25bx](../../PLAN.md#q25bx) carries 12 h (8–16).
+Q25bx retains 60 h (28–92).
+
+Two [Rocq laws](../../tools/rocq/bounded_pool.v) check selective reclamation,
+generation changes and refusal when a live scratch reader remains. Three
+[traces](../../tools/tests/test_holdfast_pool_quiescence.py) replay in Rocq
+and at both C11 optimization levels. They cover older live loans and
+references, quarantined backing, a second pool, an independent retained
+copy and a stale write after reuse. The refusal preserves the entire
+pre-operation state and its memory accounting. The checks reject reclaiming
+older live slots and ignoring the last slot's reader. Target layout,
+cancellation in the actual client and admission remain open.
+
+<a id="q25jk-qualify-symbolic-byte-hexadecimal-interpolation"></a>
+
+## Q25jk · Qualify symbolic byte hexadecimal interpolation
+
+This part of [Q25aw](../../PLAN.md#q25aw) carries 4 h (3–5).
+Q25aw retains 22 h (17–27).
+
+The [lowering tests](../../tools/tests/test_holdfast_sync_lowering.py)
+compare 4,096 observations at each of `-O0` and `-O2` against an independent
+formatter. They cover all bytes, eight case and width specifiers, both prefix
+states, exact fit and backing preservation on refusal. Rocq and `rocqchk`
+check 144 boundary equalities with zero axioms. The checks catch faults in
+uppercasing and padding. The frontend refuses an invalid width and a
+symbolic signed operand at the authored hole. Release representation and
+target qualification remain open.
+
+<a id="q25jl-check-offline-mathematical-reference-spans-and-ownership"></a>
+
+## Q25jl · Check offline mathematical reference spans and ownership
+
+This part of [Q25dt](../../PLAN.md#q25ch) carries 3 h (2–4).
+Q25dt retains 3 h (2–4).
+
+The [offline reader](../../tools/toolchain/math_inspection.py) rejects
+duplicate references, undeclared modules and missing or mismatched
+declaration references. It checks that each reference in the selected
+source spans whole UTF-8 characters and respects CRLF boundaries. The
+[controls](../../tools/tests/test_holdfast_math_inspection.py) check both
+standalone and locked snapshots, including corrupted provider references.
+Byte validation uses the selected module's source. Target-image inspection
+and wider producers remain open.
+
+<a id="q25jm-qualify-the-local-counter-allowance-at-the-u64-limit"></a>
+
+## Q25jm · Qualify the local counter allowance at the u64 limit
+
+This part of [Q25bi](../../PLAN.md#q25bi) carries 4 h (2–6).
+Q25bi retains 16 h (8–24).
+
+The [C11 counter](../../tools/toolchain/extension_clients.py) reaches the
+exact `u64` limit after cancellation refunds allowance capacity. Three
+overflow refusals preserve the cell and output token bytes, including at
+the committed limit. The independent [Rocq replay](../../tools/rocq/extension_clients.v)
+checks the numeric boundary with zero axioms. CHERI/Ztso transport remains
+open.
+
+<a id="q25jn-qualify-local-counter-request-ledger-exhaustion-and-reuse"></a>
+
+## Q25jn · Qualify local counter request ledger exhaustion and reuse
+
+This part of [Q25bi](../../PLAN.md#q25bi) carries 4 h (2–6).
+Q25bi retains 12 h (6–18).
+
+The [C11 control](../../tools/tests/test_holdfast_extension_clients.py)
+fills the eight request slots, commits four requests and cancels four
+zero allowances. It checks ninth-request refusal before and after joins,
+with preservation of cell and output bytes. Retirement refuses before
+joins. After retirement a new handle can reuse a request ID, and the old
+handle refuses with the cell, token and result preserved. Target
+qualification remains open.

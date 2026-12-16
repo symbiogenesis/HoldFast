@@ -442,7 +442,7 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 <a id="q25aw"></a>
 
-- [ ] **Q25aw · Qualify represented scalar and text library behavior** · 26 h, range 20–32 · I
+- [ ] **Q25aw · Qualify represented scalar and text library behavior** · 22 h, range 17–27 · I
   - **Owner** `runtime-primitives`
   - **Start** Use the [accepted validator](#q25ba), [checked frontend](#q25at), [concrete resource interfaces](#q25an) and fixed target and ABI.
   - **Check** Publish representations and laws for the existing integer, UTF-8, raw-string, `TextBuilder` and `Format` definitions for [general lowering](#q25az). Join its per-operation receipts for runtime acceptance. Verify alias identity, arithmetic and conversions, malformed text, exact fit and exhaustion, instance selection, receiver-loan conflicts and static/runtime agreement. [Primitive semantics](docs/language/first-release.md#primitive-semantics) and [bytes and text](docs/language/first-release.md#bytes-and-text).
@@ -455,6 +455,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - C11 interpolation follows checked resolution when a local scalar shadows a module string constant. The replay checks the raw UTF-8 prefix, exact fit and capacity refusal. [Binding evidence](docs/assurance/completion-log.md#q25gt-qualify-checked-name-resolution-in-lowered-text-interpolation)
   - Symbolic bytes use default or explicit decimal formatting. Checked terms and compiled output agree at digit-count and capacity boundaries. [Decimal interpolation evidence](docs/assurance/completion-log.md#q25hb-qualify-symbolic-byte-decimal-interpolation-across-proof-and-c11)
   - Binary byte formatting preserves the builder on exhaustion and agrees with the checked text at every digit-count boundary. [Binary interpolation evidence](docs/assurance/completion-log.md#q25hi-qualify-symbolic-binary-byte-interpolation-across-proof-and-c11)
+  - Lowercase and uppercase hexadecimal byte interpolation agree with independent output at every `u8` value, including padding, exact fit and capacity refusal. [Q25jk](docs/assurance/completion-log.md#q25jk-qualify-symbolic-byte-hexadecimal-interpolation)
 
 <a id="q25ay"></a>
 
@@ -721,11 +722,12 @@ observation model and executable at its declared endpoint.
 
 <a id="q25bi"></a>
 
-- [ ] **Q25bi · Qualify the combined mutation client** · 20 h, range 10–30 · I
+- [ ] **Q25bi · Qualify the combined mutation client** · 12 h, range 6–18 · I
   - **Owner:** `mutation-client`. **Start:** mutation-laws and its actual frontend/runtime support. **Check:** Run the existing MUT-CLIENT predicate with independent scalar-counter behavior, interference, commit/reuse and negative neighbors; source syntax alone earns no verdict.
   - `tools/rocq/extension_clients.v` (`mut_client_linearization_sound`, `mut_client_double_add_refused`, `mut_client_pre_join_reuse_refused`, 0 axioms under `rocqchk`) and `tools/toolchain/extension_clients.py` (`holdfast-parser check-extension-clients`, [Extension client controls](tools/tests/test_holdfast_extension_clients.py)) execute the freestanding C11 (`-O0`/`-O2`) and FreeHold CompCert 3.17 scalar-counter `MUT-CLIENT` oracle with 3 caught fault controls locally; CHERI/Ztso target transport ([Q25bt](#q25bt)) remains open. [Partial evidence](docs/assurance/completion-log.md#q25bi-qualify-the-combined-mutation-client).
   - The local C11 counter now checks exact `AddOnce` allowance identity and preserves the cell and token on refusal. [Allowance replay](docs/assurance/completion-log.md#q25fw-qualify-exact-addonce-allowance-consumption-in-the-local-counter)
   - The local counter refuses retirement at the generation limit and checks that the preceding generation's handle expires after successful retirement. [Generation boundary replay](docs/assurance/completion-log.md#q25gb-qualify-generation-exhaustion-in-the-local-counter)
+  - The local counter commits an allowance that reaches the exact `u64` limit and preserves the cell and output on overflow. The bounded request ledger checks exhaustion, joined retirement and reuse under a new generation. [Q25jm](docs/assurance/completion-log.md#q25jm-qualify-the-local-counter-allowance-at-the-u64-limit) · [Q25jn](docs/assurance/completion-log.md#q25jn-qualify-local-counter-request-ledger-exhaustion-and-reuse)
 
 <a id="q25bk"></a>
 
@@ -788,12 +790,13 @@ observation model and executable at its declared endpoint.
 
 <a id="q25bx"></a>
 
-- [ ] **Q25bx · Qualify an explicit bounded-pool library** · 72 h, range 36–108 · I
+- [ ] **Q25bx · Qualify an explicit bounded-pool library** · 60 h, range 28–92 · I
   - **Owner:** `bounded-pool`. **Start:** Concrete ownership laws and the release or service client needing allocation. **Check:** Supply allocator/free-list representation, manifests, capacity/exhaustion, initialization, cancellation/quiescence and reuse proofs under the [bounded-pool boundary](docs/language/first-release.md#release-boundary). Reuse shared backing laws; no implicit allocation, retry or new OS allocator is assumed.
   - Reject reclamation while a surviving list points to backing acquired after the checkpoint. Accept the [owned-copy case](docs/language/first-release.md#ownership-libraries) and verify its retained bytes after the reclaimed storage is reused.
   - For the named client, record peak live payload and peak pool backing occupied or awaiting reclamation. Account for the pool reservation and metadata in its [admitted memory budget](docs/extensions/assurance-profiles.md#what-complete-coverage-must-mean).
-  - `tools/rocq/bounded_pool.v` (`BoundedPool`, 18 zero-axiom theorems under `rocqchk`), `tools/toolchain/bounded_pool.py` (`holdfast-parser check-pool`) with compiled restore-hazard and owned-copy Rocq trace replay, and [Bounded pool controls](tools/tests/test_holdfast_bounded_pool.py) pass locally; concrete CHERI memory lowering and release-client integration remain open. [Partial evidence](docs/assurance/completion-log.md#q25bx-qualify-an-explicit-bounded-pool-library).
+  - `tools/rocq/bounded_pool.v` (`BoundedPool`, 20 zero-axiom theorems under `rocqchk`), `tools/toolchain/bounded_pool.py` (`holdfast-parser check-pool`) with compiled restore-hazard and owned-copy Rocq trace replay, and [Bounded pool controls](tools/tests/test_holdfast_bounded_pool.py) pass locally. Concrete CHERI memory lowering and release-client integration remain open. [Partial evidence](docs/assurance/completion-log.md#q25bx-qualify-an-explicit-bounded-pool-library).
   - The modeled pool now distinguishes peak payload from backing awaiting reclamation and checks the full reservation. Reader cleanup and reuse replay after release. The fixed C11 arrays match the modeled reservation. Carry these checks through actual client cancellation, stack usage and target layout. [Q25jg](docs/assurance/completion-log.md#q25jg-prove-pool-cleanup-and-reuse-after-outstanding-loans-drain) [Q25jh](docs/assurance/completion-log.md#q25jh-measure-fixed-c11-pool-storage-and-replay-usage-at-each-step) [Q25iw](docs/assurance/completion-log.md#q25iw-check-bounded-pool-peaks-and-reservation-budgets)
+  - Mixed-epoch restoration preserves older and quarantined slots, accounts for the backing released, and refuses atomically when a scratch reader blocks restoration. [Q25jj](docs/assurance/completion-log.md#q25jj-qualify-mixed-epoch-pool-restore-and-refusal)
 
 <a id="q25ea"></a>
 
@@ -920,11 +923,12 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - **Owner:** `holdfast-compiler-services`. **Start:** Qualified frontend/diagnostic producers; backend for lowering views. **Check:** Meet the [inspection contract](docs/tooling/tooling-protocols.md#compiler-inspection-api) with versioned schemas, bounded snapshots/queries, origins, source reconstruction and stale-handle/input refusal in an independent consumer. Shared identities and producer semantics are charged once here and at their existing producers.
   - The pure producer supplies schema-7 source, token, trivia and syntax-tree snapshots bound to the interpreter identity. It records lexical scopes, memberships and structured identifier and expression types for bounded queries. [Partial evidence](docs/assurance/completion-log.md#q25ch-publish-qualified-compiler-inspection-services) retains wider views and their producer prerequisites.
   - The standalone reader consumes the existing pure producer. Wider views require their own qualified producers.
-  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 6 h, range 4–8 · I
+  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 3 h, range 2–4 · I
     - Retain qualified wider-language/import/generated/proof/lowering producers and all Q25ch acceptance duties beyond the independently consumed pure snapshots.
     - `holdfast-parser inspect-math` exports bounded mathematical snapshots with locked multi-module resolution and `open-goals` obligation views. Its offline reader finds a generated proof's source operation and declaration from the exact standalone or locked-module Gallina output. [Generated-origin evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - The offline mathematical reader rechecks workspace and lock identities against the retained package snapshot. Stale imports, mismatched locks, unrelated source paths and foreign handles refuse. [Locked query evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - Given the generated proof text, the reader rechecks the solver ledger and restricts it to an authored declaration or obligation. [Q25jf](docs/assurance/completion-log.md#q25jf-verify-and-filter-solver-assumptions-against-generated-proofs)
+    - Offline symbol queries check declared modules, unique declaration references and byte boundaries in the selected source. [Q25jl](docs/assurance/completion-log.md#q25jl-check-offline-mathematical-reference-spans-and-ownership)
     - `holdfast-parser inspect-lowering` publishes schema-2 snapshots and resolves bounded queries offline against exact retained HoldFast and C bytes. The offline checks refuse stale inputs and inconsistent receipts. Target-image views and the remaining wider producers are pending. [Lowering inspection evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - The offline lowering reader checks authored lines and Unicode columns against byte spans for source maps, erased proofs and operation receipts. [Coordinate controls](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - An authored byte offset selects its enclosing C mapping or erased proof, even when the two share a source line. [Offline byte lookup](docs/assurance/completion-log.md#q25fv-qualify-byte-precise-offline-source-to-c-inspection)
@@ -1214,7 +1218,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 71 open leaves total **13,372 engineering hours**. This example schedules
+The 71 open leaves total **13,345 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1223,14 +1227,14 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25cc, Q25fa, Q25dt and Q25dv | 3,378 |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25cc, Q25fa, Q25dt and Q25dv | 3,371 |
 | Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 3,080 |
 | Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 3,296 |
-| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 3,218 |
+| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 3,198 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`3,378 + max(3,080, 3,296, 3,218) + 400 = 7,074` elapsed working hours,
+`3,371 + max(3,080, 3,296, 3,198) + 400 = 7,067` elapsed working hours,
 **47% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
