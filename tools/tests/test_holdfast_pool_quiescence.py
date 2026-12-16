@@ -131,7 +131,7 @@ def _check_restore_frame() -> None:
     first = before.final_pools[0]
     slots = first["slots"]
     if not isinstance(slots, list):
-        raise AssertionError("missing pre-restore slot states")
+        raise TypeError("missing pre-restore slot states")
     free = {"state": "free", "gen": 1, "bytes": [], "readers": 0, "epoch": 0}
     ensure(after.matches(success) and after.owned_bytes == before.owned_bytes
            and after.final_pools == ({**first, "slots": [*slots[:2], free, free]}, before.final_pools[1]),
