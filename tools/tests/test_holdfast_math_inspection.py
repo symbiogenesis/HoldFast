@@ -344,6 +344,23 @@ def _locked_package_cross_module_and_impl() -> None:
         status, checked, _ = invoke(client_path)
         ensure(status == 0 and checked == refs_resp, f"offline locked query changed references: {checked}")
 
+        for records_key, ident_key, module, reason in (
+            ("references", "symbol", "Unknown.Module", "invalid-reference-module"),
+            ("references", "symbol", "Scale.App", "invalid-declaration-reference"),
+            ("declarations", "id", "Unknown.Module", "invalid-declaration-module"),
+        ):
+            tampered = snap.export()
+            tampered_resolved = cast("dict[str, object]", tampered["resolved"])
+            records = cast("list[dict[str, object]]", tampered_resolved[records_key])
+            provider = next(record for record in records
+                            if record[ident_key] == iface_method["id"] and record["module"] == "Measure.Core")
+            provider["module"] = module
+            snapshot_path.write_text(json.dumps(tampered), encoding="utf-8")
+            status, refusal, _ = invoke(client_path)
+            ensure(status == 1 and refusal["reason"] == reason,
+                   f"offline locked query accepted or misdiagnosed altered provider module: {refusal}")
+        snapshot_path.write_bytes(snap.publication)
+
         keep = next(d for d in decls if d["module"] == "Measure.Core" and d["name"] == "Keep")
         local = next(d for d in decls if d["module"] == "Scale.App" and d["name"] == "LocalIdentity")
         outer = b"Core.Keep(LocalIdentity(17))"
@@ -709,6 +726,43 @@ def _offline_reader_and_negative_controls() -> None:
             )
             validate(math_inspection.SCHEMA_PATH, offline)
             ensure(offline == online, f"offline query {req['operation']} disagreed with online snapshot")
+
+        resolved = cast("dict[str, object]", exported["resolved"])
+        references = cast("list[dict[str, object]]", resolved["references"])
+        symbol = by_name["AddOne"]["id"]
+        call_offset = STANDALONE_SOURCE.index(b"AddOne(v + 1)")
+        call_span = [call_offset, call_offset + len(b"AddOne")]
+        call_index = next(i for i, ref in enumerate(references) if ref["symbol"] == symbol and ref["span"] == call_span)
+        declaration_index = next(i for i, ref in enumerate(references) if ref["symbol"] == symbol and ref["declaration"])
+        after_unicode_lead = STANDALONE_SOURCE.index("é".encode()) + 1
+        inside_crlf = STANDALONE_SOURCE.index(b"\r\n") + 1
+        controls: tuple[tuple[int, dict[str, object] | None, str], ...] = (
+            (call_index, {"span": [call_offset, call_offset]}, "invalid-reference-span"),
+            (call_index, {"span": [call_offset, len(STANDALONE_SOURCE) + 1]}, "invalid-reference-span"),
+            (call_index, {"span": [after_unicode_lead, call_offset]}, "invalid-reference-span"),
+            (call_index, {"span": [inside_crlf, call_offset]}, "invalid-reference-span"),
+            (call_index, {"module": "Unknown.Module"}, "invalid-reference-module"),
+            (call_index, {"declaration": True}, "invalid-declaration-reference"),
+            (declaration_index, {"declaration": False}, "missing-declaration-reference"),
+            (declaration_index, None, "missing-declaration-reference"),
+            (len(references), references[call_index], "duplicate-reference-site"),
+        )
+        for index, edits, reason in controls:
+            tampered = copy.deepcopy(exported)
+            tampered_resolved = cast("dict[str, object]", tampered["resolved"])
+            tampered_refs = cast("list[dict[str, object]]", tampered_resolved["references"])
+            if edits is None:
+                del tampered_refs[index]
+            elif index == len(tampered_refs):
+                tampered_refs.append(edits)
+            else:
+                tampered_refs[index].update(edits)
+            bad_export = json.dumps(tampered).encode("utf-8")
+            for request in (None, _req(exported, "references", symbol=symbol)):
+                refusal = math_inspection.verify_and_query_snapshot(bad_export, STANDALONE_SOURCE, request=request)
+                validate(math_inspection.SCHEMA_PATH, refusal)
+                ensure(refusal["status"] == "refused" and refusal["reason"] == reason,
+                       f"malformed reference was accepted or misdiagnosed: {refusal}")
 
         # Limit truncation -> partial, complete: False
         truncated = math_inspection.verify_and_query_snapshot(

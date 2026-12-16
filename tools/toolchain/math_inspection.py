@@ -1597,36 +1597,60 @@ def _verify_snapshot_handles(data: Mapping[str, object], source: bytes) -> str |
     resolved = cast("Mapping[str, object]", data["resolved"])
     declarations = cast("list[dict[str, object]]", resolved["declarations"])
     primary_module = cast("str | None", resolved["module"])
-    decl_ids: set[str] = set()
+    dependencies = cast("Mapping[str, str]", binding["dependencies"])
+    declaration_sites: dict[str, tuple[str, int, int]] = {}
     for idx, decl in enumerate(declarations):
         expected_id = f"{snapshot_id}:decl:{idx}"
         if decl["id"] != expected_id:
             return "foreign-or-reordered-handle"
-        if decl["module"] == primary_module:
-            start, end = cast("list[int]", decl["span"])
-            first, last = cast("list[int]", decl["name_span"])
-            if not start <= first < last <= end or not all(
-                valid_source_offset(offset, source) for offset in (start, end, first, last)
-            ):
-                return "invalid-declaration-span"
-        decl_ids.add(expected_id)
+        module = cast("str", decl["module"])
+        start, end = cast("list[int]", decl["span"])
+        first, last = cast("list[int]", decl["name_span"])
+        if not start <= first < last <= end or (module == primary_module and not all(
+            valid_source_offset(offset, source) for offset in (start, end, first, last)
+        )):
+            return "invalid-declaration-span"
+        if module != primary_module and f"module:{module}" not in dependencies:
+            return "invalid-declaration-module"
+        declaration_sites[expected_id] = (module, first, last)
     for decl in declarations:
         impl = decl["implements"]
-        if impl is not None and impl not in decl_ids:
+        if impl is not None and impl not in declaration_sites:
             return "foreign-or-unknown-handle"
+    reference_sites: set[tuple[str, str, int, int]] = set()
+    declaration_refs: set[str] = set()
     for ref in cast("list[dict[str, object]]", resolved["references"]):
-        if ref["symbol"] not in decl_ids:
+        symbol = cast("str", ref["symbol"])
+        if symbol not in declaration_sites:
             return "foreign-or-unknown-handle"
+        module = cast("str", ref["module"])
+        first, last = cast("list[int]", ref["span"])
+        if first >= last or (module == primary_module and not all(
+            valid_source_offset(offset, source) for offset in (first, last)
+        )):
+            return "invalid-reference-span"
+        if module != primary_module and f"module:{module}" not in dependencies:
+            return "invalid-reference-module"
+        site = (symbol, module, first, last)
+        if site in reference_sites:
+            return "duplicate-reference-site"
+        reference_sites.add(site)
+        if ref["declaration"]:
+            if (module, first, last) != declaration_sites[symbol]:
+                return "invalid-declaration-reference"
+            declaration_refs.add(symbol)
+    if declaration_refs != declaration_sites.keys():
+        return "missing-declaration-reference"
     for imp in cast("list[dict[str, object]]", resolved["imports"]):
         for item in cast("list[dict[str, object]]", imp["items"]):
             sym = item["symbol"]
-            if sym is not None and sym not in decl_ids:
+            if sym is not None and sym not in declaration_sites:
                 return "foreign-or-unknown-handle"
     elaboration = cast("Mapping[str, object]", data["elaboration"])
     owners: dict[tuple[int, int], str | None] = {}
     for origin in cast("list[dict[str, object]]", elaboration["origins"]):
         decl_ref = origin["declaration"]
-        if decl_ref is not None and decl_ref not in decl_ids:
+        if decl_ref is not None and decl_ref not in declaration_sites:
             return "foreign-or-unknown-handle"
         start, end = cast("list[int]", origin["declaration_span"])
         first, last = cast("list[int]", origin["source_span"])
@@ -1642,7 +1666,7 @@ def _verify_snapshot_handles(data: Mapping[str, object], source: bytes) -> str |
             return "invalid-origin-owner"
     specialization_sites: set[tuple[str, int, int]] = set()
     for spec in cast("list[dict[str, object]]", elaboration["specializations"]):
-        if spec["target"] not in decl_ids:
+        if spec["target"] not in declaration_sites:
             return "foreign-or-unknown-handle"
         module = cast("str", spec["module"])
         first, last = cast("list[int]", spec["span"])
@@ -1654,13 +1678,13 @@ def _verify_snapshot_handles(data: Mapping[str, object], source: bytes) -> str |
         specialization_sites.add((module, first, last))
     analysis = cast("Mapping[str, object]", data["analysis"])
     for eff in cast("list[dict[str, object]]", analysis["effects"]):
-        if eff["declaration"] not in decl_ids:
+        if eff["declaration"] not in declaration_sites:
             return "foreign-or-unknown-handle"
     for idx, obl in enumerate(cast("list[dict[str, object]]", analysis["obligations"])):
         if obl["id"] != f"{snapshot_id}:obl:{idx}":
             return "foreign-or-reordered-handle"
         decl_ref = obl["declaration"]
-        if decl_ref is not None and decl_ref not in decl_ids:
+        if decl_ref is not None and decl_ref not in declaration_sites:
             return "foreign-or-unknown-handle"
         first, last = cast("list[int]", obl["span"])
         if primary_module is None or obl["module"] != primary_module:
