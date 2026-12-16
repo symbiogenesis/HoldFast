@@ -1410,13 +1410,22 @@ def _module_source_uri(workspace: Path, closure: packages.Closure, module_name: 
     return f"holdfast-module://{module_name}"
 
 
-def locked_snapshot_dependencies(
+@dataclass(frozen=True)
+class LockedSnapshotInputs:
+    """The selected module, source bytes and identities resolved from one lock."""
+
+    module: str
+    sources: Mapping[str, bytes]
+    dependencies: Mapping[str, str]
+
+
+def locked_snapshot_inputs(
     workspace: Path,
     lock_path: Path,
     source_uri: str,
     *,
     module: str | None = None,
-) -> dict[str, str]:
+) -> LockedSnapshotInputs:
     """Recheck a retained lock and its workspace against an inspection source URI."""
     raw_lock, lock, name, revision = packages.read_lock(lock_path)
     producer = lock.get("producer")
@@ -1433,7 +1442,7 @@ def locked_snapshot_dependencies(
         raise ValueError(f"inspection source belongs to {primary}, expected {module}")
     if raw_lock != packages.read_lock(lock_path)[0]:
         raise ValueError("package lock changed during inspection")
-    return _locked_dependencies(raw_lock, closure, primary)
+    return LockedSnapshotInputs(primary, closure.sources, _locked_dependencies(raw_lock, closure, primary))
 
 
 def inspect_locked_package(
@@ -1591,23 +1600,29 @@ def _refusal_response(
     }
 
 
-def _verify_snapshot_handles(data: Mapping[str, object], source: bytes) -> str | None:
+def _verify_snapshot_handles(
+    data: Mapping[str, object], source: bytes, locked_inputs: LockedSnapshotInputs | None,
+) -> str | None:
     binding = cast("Mapping[str, object]", data["binding"])
     snapshot_id = cast("str", binding["snapshot_sha256"])
     resolved = cast("Mapping[str, object]", data["resolved"])
     declarations = cast("list[dict[str, object]]", resolved["declarations"])
     primary_module = cast("str | None", resolved["module"])
     dependencies = cast("Mapping[str, str]", binding["dependencies"])
+    sources: Mapping[str, bytes] = {primary_module: source} if primary_module is not None else {}
+    if locked_inputs is not None:
+        sources = locked_inputs.sources
     declaration_sites: dict[str, tuple[str, int, int]] = {}
     for idx, decl in enumerate(declarations):
         expected_id = f"{snapshot_id}:decl:{idx}"
         if decl["id"] != expected_id:
             return "foreign-or-reordered-handle"
         module = cast("str", decl["module"])
+        module_source = sources.get(module)
         start, end = cast("list[int]", decl["span"])
         first, last = cast("list[int]", decl["name_span"])
-        if not start <= first < last <= end or (module == primary_module and not all(
-            valid_source_offset(offset, source) for offset in (start, end, first, last)
+        if not start <= first < last <= end or (module_source is not None and not all(
+            valid_source_offset(offset, module_source) for offset in (start, end, first, last)
         )):
             return "invalid-declaration-span"
         if module != primary_module and f"module:{module}" not in dependencies:
@@ -1624,9 +1639,10 @@ def _verify_snapshot_handles(data: Mapping[str, object], source: bytes) -> str |
         if symbol not in declaration_sites:
             return "foreign-or-unknown-handle"
         module = cast("str", ref["module"])
+        module_source = sources.get(module)
         first, last = cast("list[int]", ref["span"])
-        if first >= last or (module == primary_module and not all(
-            valid_source_offset(offset, source) for offset in (first, last)
+        if first >= last or (module_source is not None and not all(
+            valid_source_offset(offset, module_source) for offset in (first, last)
         )):
             return "invalid-reference-span"
         if module != primary_module and f"module:{module}" not in dependencies:
@@ -1669,10 +1685,13 @@ def _verify_snapshot_handles(data: Mapping[str, object], source: bytes) -> str |
         if spec["target"] not in declaration_sites:
             return "foreign-or-unknown-handle"
         module = cast("str", spec["module"])
+        module_source = sources.get(module)
         first, last = cast("list[int]", spec["span"])
-        if first >= last or (module == primary_module and
-                             not all(valid_source_offset(offset, source) for offset in (first, last))):
+        if first >= last or (module_source is not None and
+                             not all(valid_source_offset(offset, module_source) for offset in (first, last))):
             return "invalid-specialization-span"
+        if module != primary_module and f"module:{module}" not in dependencies:
+            return "invalid-specialization-module"
         if (module, first, last) in specialization_sites:
             return "duplicate-specialization-site"
         specialization_sites.add((module, first, last))
@@ -1706,6 +1725,7 @@ def verify_and_query_snapshot(
     *,
     expected_uri: str | None = None,
     expected_dependencies: Mapping[str, str] | None = None,
+    locked_inputs: LockedSnapshotInputs | None = None,
     expected_configuration: str = CONFIGURATION,
     expected_target: str = TARGET,
     expected_producer: Mapping[str, object] | None = None,
@@ -1713,6 +1733,8 @@ def verify_and_query_snapshot(
     request: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Verify a serialized mathematical snapshot and optionally answer a query offline."""
+    if locked_inputs is not None:
+        expected_dependencies = locked_inputs.dependencies
     fallback = _fallback_binding(
         source,
         uri=expected_uri,
@@ -1802,6 +1824,22 @@ def verify_and_query_snapshot(
             message="snapshot dependencies differ from expected dependency digests",
             request=request,
         )
+    if locked_inputs is not None:
+        resolved = cast("Mapping[str, object]", data["resolved"])
+        if resolved["module"] != locked_inputs.module:
+            return _refusal_response(
+                binding=binding,
+                reason="stale-module",
+                message="snapshot selected module differs from the locked source module",
+                request=request,
+            )
+        if source != locked_inputs.sources[locked_inputs.module]:
+            return _refusal_response(
+                binding=binding,
+                reason="stale-source",
+                message="source bytes differ from the locked source module",
+                request=request,
+            )
     if binding["configuration"] != expected_configuration:
         return _refusal_response(
             binding=binding,
@@ -1865,7 +1903,7 @@ def verify_and_query_snapshot(
             source.decode("utf-8")
         except UnicodeDecodeError as error:
             source = source[:error.start]
-    handle_err = _verify_snapshot_handles(data, source)
+    handle_err = _verify_snapshot_handles(data, source, locked_inputs)
     if handle_err is not None:
         return _refusal_response(
             binding=binding,
