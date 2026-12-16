@@ -33,6 +33,8 @@ _POOL_PROOFS = (
     "stale_generation_handle_rejected",
     "cross_pool_handle_rejected",
     "checkpoint_reclaim_refused_with_surviving_ref",
+    "checkpoint_reclaim_refused_with_live_reader",
+    "checkpoint_reclaim_preserves_frame",
     "owned_copy_survives_reclaim_and_overwrite",
     "registration_has_live_origin",
     "drop_one_exact",

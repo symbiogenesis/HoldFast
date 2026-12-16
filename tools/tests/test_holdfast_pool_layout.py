@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
+from tests.test_holdfast_pool_quiescence import _restore_traces
 from tests.test_holdfast_pool_quiescence import _traces as _quiescence_traces
 from toolchain.bounded_pool import BoundedPoolChecker, PoolOpSpec, PoolTraceSpec, PoolVerdict
 
@@ -18,6 +19,7 @@ _TRACES = (
     "DrainAndReuse", "OneOutstanding", "OneReference", "CheckpointAlias", "ForgedEpoch",
     "WrongGeneration", "NoBacking", "StaleClose", "ExtraClose", "LateBorrow", "LateReference",
     "UnmatchedDrop", "ReaderWrite", "PinnedWrite", "QuiescentWrite",
+    "MixedEpochRestore", "LateRestoreReader", "StaleCheckpointWrite",
 )
 _KINDS = frozenset({
     "alloc", "write", "borrow_reader", "end_reader", "release", "reclaim", "add_surviving_ref",
@@ -93,7 +95,7 @@ def _snapshot(verdict: PoolVerdict) -> str:
 
 def _replay() -> None:
     checker = BoundedPoolChecker()
-    traces = (*checker.builtin_qualification_specs(), *_quiescence_traces())
+    traces = (*checker.builtin_qualification_specs(), *_quiescence_traces(), *_restore_traces())
     by_name = {spec.name: spec for spec in traces}
     ensure(len(by_name) == len(traces), "duplicate pool trace")
     missing = set(_TRACES) - by_name.keys()
@@ -149,6 +151,10 @@ def _replay() -> None:
             ("s->epoch != op.epoch", "s->epoch < op.epoch", "ForgedEpoch.retain"),
             ("if (s->readers || pinned(p, index))", "if (pinned(p, index))", "ReaderWrite.write"),
             ("if (s->readers || pinned(p, index))", "if (s->readers)", "PinnedWrite.write"),
+            ("s->state == Live && s->epoch >= op.epoch) recycle(s);",
+             "s->state == Live) recycle(s);", "MixedEpochRestore.restore"),
+            ("s->epoch >= op.epoch && s->readers)", "s->epoch >= op.epoch && s->readers > 1)",
+             "LateRestoreReader.restore"),
         ):
             ensure(source.count(site) == 1, f"lost pool mutation site: {site}")
             with raises(AssertionError) as rejected:
@@ -157,4 +163,4 @@ def _replay() -> None:
 
 
 def cases() -> list[Case]:
-    return [Case("fixed C11 pool storage, twenty traces, short budgets and eleven mutants", _replay, lane="guest")]
+    return [Case("fixed C11 pool storage, mixed epochs, short budgets and mutation controls", _replay, lane="guest")]

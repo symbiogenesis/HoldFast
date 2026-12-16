@@ -684,6 +684,13 @@ exercise these transitions and a missing close. The model counts readers
 by slot and generation. A client must still account for each reader's
 individual authority to close.
 
+A checkpoint restore reclaims live slots allocated at or after its epoch
+and advances their generations. Older live slots, quarantined slots and
+other pools keep their contents and outstanding loans. A reader on a live
+scratch slot or a surviving reference at or after the checkpoint blocks
+restoration before any slot changes. The [mixed-epoch cases](../../tools/tests/test_holdfast_pool_quiescence.py)
+also check the independent retained copy and a stale handle after reuse.
+
 Run `python tools/run.py holdfast-parser check-pool --rocq` to replay the
 [pool traces](../../tools/toolchain/bounded_pool.py) and check their
 [memory reports](../../tools/rocq/bounded_pool.v) in Rocq. For a JSON
