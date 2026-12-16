@@ -72,6 +72,21 @@ def _arena_lifecycle_model_check_case() -> None:
     ensure(report["source_sha256"] == expected_sha, f"source_sha256 mismatch: {report!r}")
 
 
+def _device_usage_byte_union_case() -> None:
+    capacity = 16
+    for cursor in range(capacity + 1):
+        live_bytes = cursor // 2
+        for start in range(capacity + 1):
+            for end in range(start, capacity + 1):
+                observation = f"{cursor}:{live_bytes}:{start}:{end - start}"
+                expected = {
+                    "live_payload_bytes": live_bytes + end - start,
+                    "backing_consumed_bytes": sum(i < cursor or start <= i < end for i in range(capacity)),
+                }
+                actual = arena_systems_trial._device_usage(observation)
+                ensure(actual == expected, f"incorrect arena footprint for {observation}: {actual!r}")
+
+
 def _c11_oracle_and_fault_controls_case() -> None:
     ccomp = (
         arena_systems_trial.FREEHOLD_CCOMP_PATH
@@ -107,6 +122,24 @@ def _c11_oracle_and_fault_controls_case() -> None:
     ensure(workload["admitted_memory_budget_bytes"] == 16, f"unexpected admitted_memory_budget_bytes: {workload!r}")
     ensure(workload["reissued_generation"] == 2, f"unexpected reissued_generation: {workload!r}")
     ensure(workload["reissued_grant_live_after_late_completion"] is True, f"unexpected grant state: {workload!r}")
+
+    def usage(live: int, backing: int) -> dict[str, int]:
+        return {"live_payload_bytes": live, "backing_consumed_bytes": backing}
+
+    device = report["device_workload"]
+    ensure(device == {
+        "peak_live_payload_bytes": 9,
+        "peak_backing_consumed_bytes": 9,
+        "state_usage": {
+            "before_submission": usage(1, 9),
+            "overlap_refused": usage(1, 9),
+            "cancelled": usage(9, 9),
+            "completed": usage(1, 9),
+            "reissued": usage(8, 8),
+            "stale_completion": usage(8, 8),
+        },
+        "right_boundary_usage": usage(8, 16),
+    }, f"unexpected device footprint: {device!r}")
 
     c11 = cast("dict[str, object]", report["c11_oracle"])
     ensure(c11["freestanding_c11_checked"] is True, "expected freestanding C11 check")
@@ -144,12 +177,13 @@ def _c11_oracle_and_fault_controls_case() -> None:
         "refused_submission_mutates_backing",
         "accepts_overlapping_submission",
         "wraps_device_generation",
+        "omits_cancelled_grant",
     ]
     ensure([str(f["name"]) for f in faults] == expected_faults, f"unexpected fault list: {faults!r}")
     ensure(all(f.get("caught") is True for f in faults), f"uncaught fault control: {faults!r}")
     exit_codes = [int(cast("int", f["exit_code"])) for f in faults]
     ensure(
-        exit_codes == [11, 12, 13, 14, 15, 16, 17],
+        exit_codes == [11, 12, 13, 14, 15, 16, 17, 18],
         f"fault controls must reach their specific nonzero exits: {faults!r}",
     )
 
@@ -196,7 +230,11 @@ def cases() -> list[Case]:
             lane="toolchain",
         ),
         Case(
-            "Q25bs freestanding C11 -O0/-O2, CompCert 3.17, and 7 fault controls",
+            "Q25bs charged backing agrees with a byte-by-byte union",
+            _device_usage_byte_union_case,
+        ),
+        Case(
+            "Q25bs freestanding C11 -O0/-O2, CompCert 3.17, and 8 fault controls",
             _c11_oracle_and_fault_controls_case,
             lane="toolchain",
         ),

@@ -15,7 +15,7 @@ import json
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from toolchain import (
     compiler_diff,
@@ -59,7 +59,11 @@ _ARENA_EXPECTED_STDOUT: Final[str] = (
     "sub_fail=6 sub_misaligned=2 sub_out_of_bounds=2 gen1=1 cancel=1 sub_busy=3 "
     "reset_ref=3 comp1=0 reset_unquiesced=4 gate=1 gen2=2 late=7 grant2_live=1 "
     "sub_overlap=8 left_grant=0:8:8 right_grant=9:7:1 "
-    "max_gen=4294967295 sub_generation_exhausted=9\n"
+    "max_gen=4294967295 sub_generation_exhausted=9 "
+    "usage_before_submission=9:1:0:0 usage_overlap_refused=9:1:0:0 "
+    "usage_cancelled=9:1:0:8 usage_completed=9:1:0:0 "
+    "usage_reissued=0:0:0:8 usage_stale_completion=0:0:0:8 "
+    "usage_right_boundary=9:1:9:7\n"
 )
 
 _ARENA_ORACLE_C: Final[str] = """\
@@ -84,6 +88,7 @@ _ARENA_ORACLE_C: Final[str] = """\
 #define HF_FAULT_REFUSED_SUBMISSION_MUTATES_BACKING 15
 #define HF_FAULT_ACCEPTS_OVERLAPPING_SUBMISSION 16
 #define HF_FAULT_WRAP_DEVICE_GENERATION 17
+#define HF_FAULT_OMITS_CANCELLED_GRANT 18
 
 typedef struct {
     unsigned int offset;
@@ -110,6 +115,13 @@ typedef struct {
     int cancelled;
     int release_gate_passed;
 } hf_arena_t;
+
+typedef struct {
+    unsigned int cursor;
+    unsigned int live_bytes;
+    unsigned int grant_offset;
+    unsigned int grant_size;
+} hf_usage_t;
 
 typedef struct {
     unsigned int off1;
@@ -146,7 +158,22 @@ typedef struct {
     hf_alloc_view_t right_grant;
     unsigned int max_gen;
     int sub_generation_exhausted_rc;
+    hf_usage_t usage_before_submission;
+    hf_usage_t usage_overlap_refused;
+    hf_usage_t usage_cancelled;
+    hf_usage_t usage_completed;
+    hf_usage_t usage_reissued;
+    hf_usage_t usage_stale_completion;
+    hf_usage_t usage_right_boundary;
 } hf_arena_obs_t;
+
+static void hf_capture_arena_usage(const hf_arena_t *a, int fault_mode, hf_usage_t *usage) {
+    *usage = (hf_usage_t){a->cursor, a->live_bytes, 0U, 0U};
+    if (a->device_grant.live && !(a->cancelled && fault_mode == HF_FAULT_OMITS_CANCELLED_GRANT)) {
+        usage->grant_offset = a->device_grant.offset;
+        usage->grant_size = a->device_grant.size;
+    }
+}
 
 static unsigned int hf_align_up_u32(unsigned int cursor, unsigned int align) {
     unsigned int rem = cursor % align;
@@ -488,6 +515,7 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
     obs->budget = a.admitted_budget;
 
     before = a;
+    hf_capture_arena_usage(&a, fault_mode, &obs->usage_before_submission);
     rc = hf_arena_submit_device(&a, 0U, 8U, 8U, 0, fault_mode);
     if (rc != HF_ARENA_ERR_SUBMIT_FAILED) {
         return 97;
@@ -510,6 +538,7 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
         return HF_FAULT_ACCEPTS_OVERLAPPING_SUBMISSION;
     }
     obs->sub_overlap_rc = rc;
+    hf_capture_arena_usage(&a, fault_mode, &obs->usage_overlap_refused);
     right_boundary = a;
     rc = hf_arena_submit_device(&right_boundary, 9U, 7U, 1U, 1, HF_FAULT_NONE);
     if (rc != HF_ARENA_OK || !right_boundary.device_grant.live ||
@@ -518,6 +547,7 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
         return 111;
     }
     obs->right_grant = right_boundary.device_grant;
+    hf_capture_arena_usage(&right_boundary, fault_mode, &obs->usage_right_boundary);
 
     /* 6. Submit the extent immediately before the live allocation, then cancel. */
     rc = hf_arena_submit_device(&a, 0U, 8U, 8U, 1, HF_FAULT_NONE);
@@ -533,6 +563,10 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
         return 99;
     }
     obs->cancelled = a.cancelled;
+    hf_capture_arena_usage(&a, fault_mode, &obs->usage_cancelled);
+    if (obs->usage_cancelled.grant_size != obs->left_grant.size) {
+        return HF_FAULT_OMITS_CANCELLED_GRANT;
+    }
 
     before = a;
     rc = hf_arena_submit_device(&a, 0U, 8U, 8U, 1, HF_FAULT_NONE);
@@ -552,6 +586,7 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
         return 100;
     }
     obs->comp1_grant_live = a.device_grant.live;
+    hf_capture_arena_usage(&a, fault_mode, &obs->usage_completed);
 
     before = a;
     rc = hf_arena_try_reset(&a, HF_FAULT_NONE);
@@ -582,6 +617,7 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
         return 105;
     }
     obs->gen2 = a.generation;
+    hf_capture_arena_usage(&a, fault_mode, &obs->usage_reissued);
 
     /* 8. late_completion(gen 1) ignored -> gen 2 grant stays live */
     before = a;
@@ -594,12 +630,17 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
     }
     obs->late_rc = rc;
     obs->grant2_live = a.device_grant.live;
+    hf_capture_arena_usage(&a, fault_mode, &obs->usage_stale_completion);
     return hf_check_arena_generation(fault_mode, obs);
 }
 """
 
 _ARENA_POS_DRIVER_C: Final[str] = """\
 #include <stdio.h>
+static void hf_print_usage(const char *stage, hf_usage_t usage) {
+    printf(" usage_%s=%u:%u:%u:%u", stage, usage.cursor, usage.live_bytes, usage.grant_offset, usage.grant_size);
+}
+
 int main(void) {
     hf_arena_obs_t obs;
     int rc = hf_run_arena_trial(HF_FAULT_NONE, &obs);
@@ -612,7 +653,7 @@ int main(void) {
         "sub_fail=%d sub_misaligned=%d sub_out_of_bounds=%d gen1=%u cancel=%d sub_busy=%d "
         "reset_ref=%d comp1=%d reset_unquiesced=%d gate=%d gen2=%u late=%d grant2_live=%d "
         "sub_overlap=%d left_grant=%u:%u:%u right_grant=%u:%u:%u "
-        "max_gen=%u sub_generation_exhausted=%d\\n",
+        "max_gen=%u sub_generation_exhausted=%d",
         obs.off1, obs.cur1, obs.live1, obs.back1,
         obs.off2, obs.cur2, obs.live2, obs.back2,
         obs.exh_rc, obs.cur_exh,
@@ -624,6 +665,14 @@ int main(void) {
         obs.right_grant.offset, obs.right_grant.size, obs.right_grant.align,
         obs.max_gen, obs.sub_generation_exhausted_rc
     );
+    hf_print_usage("before_submission", obs.usage_before_submission);
+    hf_print_usage("overlap_refused", obs.usage_overlap_refused);
+    hf_print_usage("cancelled", obs.usage_cancelled);
+    hf_print_usage("completed", obs.usage_completed);
+    hf_print_usage("reissued", obs.usage_reissued);
+    hf_print_usage("stale_completion", obs.usage_stale_completion);
+    hf_print_usage("right_boundary", obs.usage_right_boundary);
+    putchar('\\n');
     return 0;
 }
 """
@@ -662,6 +711,7 @@ _ARENA_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
     ("refused_submission_mutates_backing", "HF_FAULT_REFUSED_SUBMISSION_MUTATES_BACKING", 15),
     ("accepts_overlapping_submission", "HF_FAULT_ACCEPTS_OVERLAPPING_SUBMISSION", 16),
     ("wraps_device_generation", "HF_FAULT_WRAP_DEVICE_GENERATION", 17),
+    ("omits_cancelled_grant", "HF_FAULT_OMITS_CANCELLED_GRANT", 18),
 )
 
 
@@ -891,6 +941,15 @@ def _run_c_arena_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
     }
 
 
+def _device_usage(observation: str) -> dict[str, int]:
+    cursor, live_bytes, grant_offset, grant_size = map(int, observation.split(":"))
+    grant_outside_bump = max(0, grant_offset + grant_size - max(cursor, grant_offset))
+    return {
+        "live_payload_bytes": live_bytes + grant_size,
+        "backing_consumed_bytes": cursor + grant_outside_bump,
+    }
+
+
 def qualify_arena_trial(
     root: Path,
     *,
@@ -902,6 +961,14 @@ def qualify_arena_trial(
     model_report = _run_model_check(resolved_root)
     rocq_report = _run_rocq_replay(resolved_root, replay_rocq=replay_rocq)
     c11_report = _run_c_arena_oracle(ccomp_path=ccomp_path)
+    observed = {name: value for name, _, value in
+                (field.partition("=") for field in cast("str", c11_report["stdout"]).split())}
+    peak_live = int(observed["peak_live"])
+    peak_backing = int(observed["peak_back"])
+    device_usage = {
+        stage: _device_usage(observed[f"usage_{stage}"])
+        for stage in ("before_submission", "overlap_refused", "cancelled", "completed", "reissued", "stale_completion")
+    }
     return {
         "schema": 1,
         "item": "Q25bs",
@@ -914,21 +981,27 @@ def qualify_arena_trial(
         "model_check": model_report,
         "rocq": rocq_report,
         "workload": {
-            "first_alloc_offset": 0,
+            "first_alloc_offset": int(observed["off1"]),
             "first_alloc_size": 3,
             "first_alloc_align": 1,
-            "second_alloc_offset": 8,
+            "second_alloc_offset": int(observed["off2"]),
             "second_alloc_size": 1,
             "second_alloc_align": 8,
-            "padding_bytes": 5,
+            "padding_bytes": int(observed["off2"]) - int(observed["cur1"]),
             "exhausted_attempted_end": 17,
-            "cursor_after_workload": 9,
-            "live_bytes_after_end_first": 1,
-            "peak_live_payload_bytes": 4,
-            "peak_backing_consumed_bytes": 9,
-            "admitted_memory_budget_bytes": 16,
-            "reissued_generation": 2,
-            "reissued_grant_live_after_late_completion": True,
+            "cursor_after_workload": int(observed["cur_end1"]),
+            "live_bytes_after_end_first": int(observed["end1_live"]),
+            "peak_live_payload_bytes": peak_live,
+            "peak_backing_consumed_bytes": peak_backing,
+            "admitted_memory_budget_bytes": int(observed["budget"]),
+            "reissued_generation": int(observed["gen2"]),
+            "reissued_grant_live_after_late_completion": observed["grant2_live"] == "1",
+        },
+        "device_workload": {
+            "peak_live_payload_bytes": max(peak_live, *(state["live_payload_bytes"] for state in device_usage.values())),
+            "peak_backing_consumed_bytes": max(peak_backing, *(state["backing_consumed_bytes"] for state in device_usage.values())),
+            "state_usage": device_usage,
+            "right_boundary_usage": _device_usage(observed["usage_right_boundary"]),
         },
         "c11_oracle": c11_report,
     }
