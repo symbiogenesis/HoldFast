@@ -758,12 +758,13 @@ observation model and executable at its declared endpoint.
 
 <a id="q25bs"></a>
 
-- [ ] **Q25bs · Qualify the asynchronous systems-resource boundary** · 10 h, range 4–16 · I
+- [ ] **Q25bs · Qualify the asynchronous systems-resource boundary** · 6 h, range 2–10 · I
   - **Owner:** `systems-extension-trial`. **Start:** handler-laws, mutation-laws, selected runtime and concrete resources. **Check:** Run the [fixed-capacity arena trial](docs/language/systems-profile.md#fixed-capacity-arena-trial) with an asynchronous operation. Exercise alignment-induced exhaustion with state preserved, cancellation with a live grant, reset refusal, quiescence, release-gate backing reuse and a late completion. Record peak live payload and peak backing consumed, and account for the reservation in the admitted memory budget.
   - [Bounded HoldFast machine model checking](docs/assurance/completion-log.md#bounded-holdfast-machine-model-checking) provides a finite lifecycle model and trace controls the trial can use for implementation replay. Evaluate GPU expansion if a representative workload makes frontier exploration a bottleneck. Compare it with the exact CPU search on the same model, including setup time, memory and trace replay.
   - The [local arena lifecycle replay](docs/assurance/completion-log.md#q25fs-qualify-local-arena-grant-and-refusal-replay) checks the modeled submission, refusal and reuse cases. Qualify the selected device binding, extent and DMA ownership with [Q25ej](#q25ej), and bind the full backing reservation to the target admission receipt.
   - The modeled device grant records its exact extent and refuses overlap with a live allocation, while allowing touching intervals. [Grant extent replay](docs/assurance/completion-log.md#q25fy-qualify-disjoint-extents-for-local-arena-grants)
   - The local arena reaches the final grant generation, preserves the new grant on a stale completion and refuses generation exhaustion after release-gated reset. [Generation replay](docs/assurance/completion-log.md#q25gf-qualify-generation-exhaustion-for-local-arena-device-grants)
+  - Local accounting charges live grants to payload and to the union of occupied backing. It measures the full reservation separately and preserves usage on overlap and stale-completion refusals. [Q25jo](docs/assurance/completion-log.md#q25jo-measure-live-grant-footprints-in-the-local-arena)
 
 <a id="q25bt"></a>
 
@@ -1218,7 +1219,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 71 open leaves total **13,345 engineering hours**. This example schedules
+The 71 open leaves total **13,341 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1230,11 +1231,11 @@ savings from automation.
 | Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25cc, Q25fa, Q25dt and Q25dv | 3,371 |
 | Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 3,080 |
 | Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 3,296 |
-| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 3,198 |
+| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 3,194 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`3,371 + max(3,080, 3,296, 3,198) + 400 = 7,067` elapsed working hours,
+`3,371 + max(3,080, 3,296, 3,194) + 400 = 7,067` elapsed working hours,
 **47% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.

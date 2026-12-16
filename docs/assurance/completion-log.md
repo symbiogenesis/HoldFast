@@ -208,6 +208,7 @@ carry no completed hours.
 | Q25jl | I | 3 | 2–4 | n/a | n/a |
 | Q25jm | I | 4 | 2–6 | n/a | n/a |
 | Q25jn | I | 4 | 2–6 | n/a | n/a |
+| Q25jo | I | 4 | 2–6 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9642,3 +9643,19 @@ with preservation of cell and output bytes. Retirement refuses before
 joins. After retirement a new handle can reuse a request ID, and the old
 handle refuses with the cell, token and result preserved. Target
 qualification remains open.
+
+<a id="q25jo-measure-live-grant-footprints-in-the-local-arena"></a>
+
+## Q25jo · Measure live grant footprints in the local arena
+
+This part of [Q25bs](../../PLAN.md#q25bs) carries 4 h (2–6).
+Q25bs retains 6 h (2–10).
+
+The [C11 trial](../../tools/toolchain/arena_systems_trial.py) measures four
+live payload bytes and nine backing bytes for the bump allocator. The
+cancelled live grant brings the main device trace to nine live bytes, and
+the right-boundary case occupies all 16 backing bytes. Both reserve the
+full arena. Overlap refusal and stale completion preserve the footprint.
+Matching completion removes the grant charge. The [controls](../../tools/tests/test_holdfast_arena_systems_trial.py)
+catch omitted grant bytes and check backing as a byte-by-byte union in
+2,601 bounded combinations. Actual DMA and target admission remain open.
