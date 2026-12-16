@@ -250,6 +250,7 @@ _INT_SPECS: dict[str, _IntSpec] = {
 }
 _U8 = _INT_SPECS["u8"].const
 _USIZE = _INT_SPECS["usize"].const
+_SYMBOLIC_SIGNED_DECIMAL = ("i32", "i64")
 _WORD_SPAN_ELEMENTS = frozenset((_USIZE, _INT_SPECS["i64"].const))
 _INT_INTRINSICS = {
     "ShiftLeft",
@@ -956,6 +957,10 @@ _GALLINA = {
             "chk_rem", "chk_neg", "chk_shl", "chk_shr",
             "to_nat", "try_from_Nat", "hex_bytes",
         )
+    },
+    **{
+        f"int_decimal_bytes_{name}": f"(holdfast_int_decimal_bytes ({_INT_SPECS[name].tag} : Corelib.Init.Datatypes.nat))"
+        for name in _SYMBOLIC_SIGNED_DECIMAL
     },
     **{
         f"int_from_{src.name}_{dst.name}": (
@@ -2451,6 +2456,25 @@ Definition holdfast_nat_hex_bytes (minimum : nat) (upper : bool) (value : nat) :
 Definition holdfast_int_hex_bytes (tag minimum : nat) (upper : bool) (value : holdfast_int tag) :=
   let n := holdfast_int_hex_width tag minimum value in
   holdfast_hex_digits n upper (holdfast_bits_resize (Nat.mul 4 n) false (holdfast_int_bits tag value)).
+
+Fixpoint holdfast_decimal_digits (fuel : nat) (divisor magnitude : holdfast_bits) (digits : holdfast_Seq nat)
+    : holdfast_Seq nat :=
+  match fuel with
+  | O => digits
+  | S remaining =>
+      let '(quotient, remainder) := holdfast_bits_udivmod magnitude divisor in
+      let digit := Nat.add 48 (holdfast_bits_to_nat_acc remainder O) in
+      let digits := holdfast_Seq_Cons nat digit digits in
+      if holdfast_bits_is_zero quotient then digits
+      else holdfast_decimal_digits remaining divisor quotient digits
+  end.
+Definition holdfast_int_decimal_bytes (tag : nat) (value : holdfast_int tag) :=
+  let bits := holdfast_int_bits tag value in
+  let magnitude := holdfast_int_magnitude tag bits in
+  let divisor := holdfast_nat_to_bits (holdfast_tag_bits tag) 10 in
+  (* The supported representations have at most 20 decimal digits. *)
+  let digits := holdfast_decimal_digits 20 divisor magnitude (holdfast_Seq_Empty nat) in
+  if holdfast_int_negative tag bits then holdfast_Seq_Cons nat 45 digits else digits.
 
 Fixpoint holdfast_Seq_Take (A : Type@{holdfast_u0}) (s : holdfast_Seq A) (n : nat) {struct n} : holdfast_Seq A :=
   match n with

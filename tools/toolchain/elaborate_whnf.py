@@ -749,6 +749,13 @@ class _WhnfMixin:
         if spec is None:
             return None
         op = prefix[4:]  # strip "int_"
+        if len(arguments) == 1 and op == "decimal_bytes":
+            value = self.whnf(arguments[0])
+            if value.kind == "int":
+                self.tick(True)
+                data = str(cast("int", value.value)).encode("ascii")
+                return self._build_seq_term(_NAT, [_term("nat", value=b) for b in data])
+            return None
         if len(arguments) == 1 and op in {"neg", "not", "wrap_neg", "sat_neg", "chk_neg"}:
             arg = self.whnf(arguments[0])
             if arg.kind != "int":

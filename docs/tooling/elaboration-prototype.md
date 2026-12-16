@@ -460,10 +460,12 @@ yield located refusals.
   zeroes. The letter in the specifier selects the case. The
   [lowering tests](../../tools/tests/test_holdfast_sync_lowering.py) check
   all byte values, exact fits and preservation of prior bytes on exhaustion.
-  When used with a byte
-  vector, the caller proves `ValidUtf8(bytes.Model)`. Interpolation holes
-  evaluate once from left to right under the builder loan before the capacity
-  check. Exhaustion sets `Fits` false and preserves prior bytes.
+  Symbolic `i32` and `i64` also support the default and `:d` formats.
+  Negative values emit a minus sign followed by their decimal magnitude,
+  including each type's minimum value.
+  When used with a byte vector, the caller proves `ValidUtf8(bytes.Model)`.
+  Interpolation holes evaluate once from left to right under the builder loan
+  before the capacity check. Exhaustion sets `Fits` false and preserves prior bytes.
   [Bytes and text](../language/first-release.md#bytes-and-text)
 - Typed required-static constants use earlier constants and pure calls on
   static arguments or parameters. Their dependencies must qualify before
