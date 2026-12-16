@@ -538,6 +538,108 @@ public TextBuilder<4> Show(u8 value) {
         ensure(error.kind == "type" and error.line == 4 and message in error.message, str(error))
 
 
+def _text_builder_signed_decimal() -> None:
+    definitions = ["module SignedDecimal;\n"]
+    driver = [r"""
+#include <stdio.h>
+static void observe(const struct holdfast_text_builder *tb) {
+    printf("%d %lu ", tb->fits, tb->written);
+    for (unsigned long i = 0; i < tb->capacity; ++i) printf("%02x", (unsigned int)tb->bytes[i]);
+    putchar('\n');
+}
+int main(void) {
+    struct holdfast_text_builder tb;
+"""]
+    cases_by_width: dict[int, tuple[int, int, list[int]]] = {}
+    for width, c_type, suffix, tag in ((32, "int", "", 7), (64, "long", "L", 8)):
+        minimum = -(1 << (width - 1))
+        maximum = -minimum - 1
+        capacity = len(str(minimum))
+        values = {minimum, minimum + 1, maximum - 1, maximum, -1, 0, 1}
+        for power in (10**n for n in range(1, len(str(maximum)))):
+            for value in (power - 1, power, power + 1):
+                values.update((-value, value))
+        ordered = sorted(values)
+        cases_by_width[width] = (capacity, tag, ordered)
+        definitions.append(f"""
+public TextBuilder<{capacity}> Render{width}(i{width} value, bool prefix)
+{{
+    var TextBuilder<{capacity}> tb = TextBuilder.Empty();
+    if (prefix) {{
+        tb.Write($"!");
+        return tb.Write($"{{value:d}}");
+    }}
+    return tb.Write($"{{value}}");
+}}
+""")
+        items = [f"({minimum + 1}{suffix} - 1{suffix})", *(f"{value}{suffix}" for value in ordered[1:])]
+        driver.append(f"""
+    static const {c_type} values{width}[] = {{{", ".join(items)}}};
+    for (unsigned long i = 0; i < sizeof(values{width}) / sizeof(values{width}[0]); ++i) {{
+        for (int prefix = 0; prefix <= 1; ++prefix) {{
+            Render{width}(&tb, values{width}[i], prefix);
+            observe(&tb);
+        }}
+    }}
+""")
+    driver.append("    return 0;\n}\n")
+    source = "".join(definitions).encode("ascii")
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    exports = solver_ledger.math_exports(checked.gallina)
+    module = elaborate.gallina_module_name("SignedDecimal")
+    expected = []
+    proofs = []
+    for width, (capacity, tag, values) in cases_by_width.items():
+        [render] = [name for name in exports if name.endswith(f"_Render{width}")]
+        proof_values = set(values[:2] + values[-2:] + [-101, -100, -99, -10, -9, -1, 0, 1, 9, 10, 99, 100, 101])
+        for index, value in enumerate(values):
+            for prefixed in (False, True):
+                prefix = b"!" if prefixed else b""
+                text = prefix + str(value).encode("ascii")
+                fits = len(text) <= capacity
+                written = text if fits else prefix
+                expected.append(f"{int(fits)} {len(written)} {written.hex().ljust(2 * capacity, '0')}\n")
+                if value not in proof_values:
+                    continue
+                bits = "holdfast_bnil"
+                for bit in reversed(f"{value % (1 << width):0{width}b}"):
+                    bits = f"(holdfast_bcons {'true' if bit == '1' else 'false'} {bits})"
+                sequence = "(holdfast_Seq_Empty nat)"
+                for byte in reversed(written):
+                    sequence = f"(holdfast_Seq_Cons nat {byte} {sequence})"
+                name = f"signed_{width}_{index}_{int(prefixed)}"
+                proofs.append(f"""
+Example {name} : {module}.{render} (holdfast_mk_int {tag} {bits}) {str(prefixed).lower()}
+    = holdfast_text_builder {capacity} {str(fits).lower()} {sequence}.
+Proof. vm_compute. reflexivity. Qed.
+Print Assumptions {name}.
+""")
+    witness = "".join(expected)
+    program = "".join(driver)
+    ensure(sync_lowering.verify_lowered_c(lowered, program)["stdout"] == witness,
+           "signed decimal interpolation disagrees with the decimal oracle")
+    prelude, c_function, formatters = lowered.c_source.partition("static inline int holdfast_sync_tb_write_i32(")
+    ensure(bool(c_function), "missing signed decimal lowering helper")
+    for correct, fault in (
+        ("mag = (0UL - (unsigned long)(unsigned int)val) & 0xFFFFFFFFUL;",
+         "mag = (0UL - (unsigned long)(unsigned int)val) & 0x7FFFFFFFUL;"),
+        ("mag = 0UL - (unsigned long)val;",
+         "mag = (0UL - (unsigned long)val) & 0x7FFFFFFFFFFFFFFFUL;"),
+    ):
+        ensure(formatters.count(correct) == 1, f"could not isolate signed magnitude: {correct}")
+        mutated = replace(lowered, c_source=prelude + c_function + formatters.replace(correct, fault))
+        ensure(sync_lowering.verify_lowered_c(mutated, program)["stdout"] != witness,
+               f"decimal oracle missed signed minimum mutation: {fault}")
+    rocq_cache.replay_gallina("SignedDecimalReplay", checked.gallina, "".join(proofs), expected_reports=len(proofs))
+    for spec in (b"x", b"b"):
+        invalid = source.replace(b"{value:d}", b"{value:" + spec + b"}")
+        with raises(HoldFastError, msg="symbolic signed nondecimal formatting was accepted") as rejected:
+            _parse_and_elaborate(invalid)
+        ensure(f"format '{spec.decode()}' needs a concrete value for a i32 hole" in rejected.exception.message,
+               str(rejected.exception))
+
+
 def _text_builder_interpolation_shadowing() -> None:
     source = r'''module TextShadowing;
 
@@ -1015,6 +1117,7 @@ def cases() -> list[Case]:
         Case("checked and lowered symbolic byte decimals agree on digits and capacity", _text_builder_decimal_bytes, lane="toolchain"),
         Case("checked and lowered symbolic byte binaries agree on digits and capacity", _text_builder_binary_bytes, lane="toolchain"),
         Case("checked and lowered symbolic byte hex agrees on case, padding and capacity", _text_builder_hexadecimal_bytes, lane="toolchain"),
+        Case("symbolic signed decimal preserves exact values and rolls back on exhaustion", _text_builder_signed_decimal, lane="toolchain"),
         Case("lowered interpolation preserves checked bindings around shadowing", _text_builder_interpolation_shadowing, lane="toolchain"),
         Case("Q25az represented WordCount TextBuilder<3> client", _wordcount_client_case, lane="toolchain"),
         Case("Q25az represented Slots<u32, 4> relocation client", _slots_relocation_client_case, lane="toolchain"),
