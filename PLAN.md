@@ -442,7 +442,7 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 <a id="q25aw"></a>
 
-- [ ] **Q25aw · Qualify represented scalar and text library behavior** · 22 h, range 17–27 · I
+- [ ] **Q25aw · Qualify represented scalar and text library behavior** · 18 h, range 14–22 · I
   - **Owner** `runtime-primitives`
   - **Start** Use the [accepted validator](#q25ba), [checked frontend](#q25at), [concrete resource interfaces](#q25an) and fixed target and ABI.
   - **Check** Publish representations and laws for the existing integer, UTF-8, raw-string, `TextBuilder` and `Format` definitions for [general lowering](#q25az). Join its per-operation receipts for runtime acceptance. Verify alias identity, arithmetic and conversions, malformed text, exact fit and exhaustion, instance selection, receiver-loan conflicts and static/runtime agreement. [Primitive semantics](docs/language/first-release.md#primitive-semantics) and [bytes and text](docs/language/first-release.md#bytes-and-text).
@@ -456,6 +456,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Symbolic bytes use default or explicit decimal formatting. Checked terms and compiled output agree at digit-count and capacity boundaries. [Decimal interpolation evidence](docs/assurance/completion-log.md#q25hb-qualify-symbolic-byte-decimal-interpolation-across-proof-and-c11)
   - Binary byte formatting preserves the builder on exhaustion and agrees with the checked text at every digit-count boundary. [Binary interpolation evidence](docs/assurance/completion-log.md#q25hi-qualify-symbolic-binary-byte-interpolation-across-proof-and-c11)
   - Lowercase and uppercase hexadecimal byte interpolation agree with independent output at every `u8` value, including padding, exact fit and capacity refusal. [Q25jk](docs/assurance/completion-log.md#q25jk-qualify-symbolic-byte-hexadecimal-interpolation)
+  - Symbolic `i32` and `i64` interpolate in decimal, including both signed minima. The checked text and C11 agree at digit boundaries and on exact fit and backing preservation. [Q25jq](docs/assurance/completion-log.md#q25jq-qualify-symbolic-signed-decimal-interpolation)
 
 <a id="q25ay"></a>
 
@@ -519,7 +520,7 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 <a id="q25bc"></a>
 
-- [ ] **Q25bc · Publish a supported and reproducible release closure** · 50 h, range 34–66 · I
+- [ ] **Q25bc · Publish a supported and reproducible release closure** · 43 h, range 29–57 · I
   - **Owner** `holdfast-release`
   - **Start** Use the [accepted validator](#q25ba), [independent package trial](#q25bb), qualified [receiver borrowing](#q25cd) and [package effect inference](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages), and all required [producer receipts](#q25ar). Use the selected default grading evidence from [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and [Q25by](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment), and default borrowing evidence from [Q25cc](#q25cc) and [Q25cf](#q25cf).
   - **Check** Publish the versioned language and libraries, conformance and refusal corpus, compatibility policy, installation guide, tutorial, reference, dependency notices and reproducible Windows and Linux artifacts. Verify cold installation, build and proof replay, and obtain independent release review. Name each published guarantee's endpoint. Assess feasibility, recurring developer value and adoption separately, including setup, maintenance and per-case target tradeoffs within hard limits. [Adoption protocol](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption).
@@ -528,6 +529,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Publish the [replayable claim inventory](docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) for each locked package at its evidenced endpoint. Check coverage from the locked declarations, including exports unused by the acceptance clients.
   - The offline mathematical bundle publishes and cold-replays source claim inventories for both example packages. Apply the release coverage check to the admitted client closures when they are available. [Package claim evidence](docs/assurance/completion-log.md#q25fh-publish-and-replay-locked-release-package-claims)
   - The offline verifier checks the full artifact and conformance inventories and replays the packet walkthrough from the bundled inputs. Cold installation of the supported release remains due. [Bundle replay evidence](docs/assurance/completion-log.md#q25fl-verify-the-offline-release-artifact-inventory-and-packet-walkthrough)
+  - The offline verifier recomputes the locked Rocq identities and packet proof report. Diagnostic bundles record a diagnostic-only source endpoint and refuse a forged proof verdict. [Q25js](docs/assurance/completion-log.md#q25js-replay-the-offline-release-proof-and-tcb-report) · [Q25jt](docs/assurance/completion-log.md#q25jt-bind-offline-release-endpoints-to-the-replay-mode)
   - `tools/toolchain/release_closure.py` (`holdfast-parser qualify-release-closure`, [Release closure tests](tools/tests/test_holdfast_release_maintenance.py)) builds and verifies a deterministic offline release closure (`manifest.json`, cold reproducibility across clean builds, packet walkthrough C11 traces, explicit guarantee endpoints, and negative verifier controls); external FreeHold exact-image admission and independent release review remain open. [Partial evidence](docs/assurance/completion-log.md#q25bc-publish-a-supported-and-reproducible-release-closure)
 
 <a id="q25bd"></a>
@@ -736,12 +738,12 @@ observation model and executable at its declared endpoint.
 
 <a id="q25bl"></a>
 
-- [ ] **Q25bl · Check selected cell protocols and snapshot invalidation** · 24 h, range 13–35 · X
+- [ ] **Q25bl · Check selected cell protocols and snapshot invalidation** · 18 h, range 10–26 · X
   - **Owner:** `cell-frontend`. **Start:** mutation-laws and core-frontend. **Check:** Complete the existing reviewed cell frontend row, preserving ownership/interference identities, fresh snapshots and invalidation at writes; source-bound positives and well-formed negatives reach the intended rules.
   - `tools/rocq/extension_clients.v` (`snapshot_valid_before_write`, `snapshot_invalidated_by_write`, `reentrant_open_invariant_refused`, `escaped_guard_refused`, 0 axioms under `rocqchk`) and `tools/toolchain/extension_clients.py` (`holdfast-parser check-extension-clients`, [Extension client controls](tools/tests/test_holdfast_extension_clients.py)) check source-bound HoldFast cell protocols, Rocq positive replay, and 4 intended negative rules locally; CHERI target lowering ([Q25bu](#q25bu)) remains open. [Partial evidence](docs/assurance/completion-log.md#q25bl-check-selected-cell-protocols-and-snapshot-invalidation).
   - Rocq replay checks the source fixture's historical and current field values, unchanged frame, restored window invariant and updates through two cell aliases. A type-correct change to the alias write refuses the original expected value. [Observation replay](docs/assurance/completion-log.md#q25bl-check-selected-cell-protocols-and-snapshot-invalidation)
   - Cell value operations check authority-free payloads through instantiated wrappers, and call receivers contribute loan accesses. Rocq checks nested immutable payloads. Source controls refuse wrapped authority, read-only receivers and writes under a live shared loan. [Cell payload and receiver checks](docs/assurance/completion-log.md#q25bl-check-selected-cell-protocols-and-snapshot-invalidation)
-  - Scoped byte cells check guard identity, capacity, conflict and release through aliases. Extend the checked callbacks to general payloads and qualify structural crossing into tasks and continuations. [Q25ir](docs/assurance/completion-log.md#q25ir-check-scoped-byte-cell-callbacks-and-guard-identity)
+  - Scoped byte cells check guard identity, capacity, conflict and release through aliases. The two-byte record trial covers a write to either field and confirms that the companion field survives. Extend the checked callbacks to general payloads and qualify structural crossing into tasks and continuations. [Q25ir](docs/assurance/completion-log.md#q25ir-check-scoped-byte-cell-callbacks-and-guard-identity) · [Q25jr](docs/assurance/completion-log.md#q25jr-qualify-scoped-writes-to-two-byte-cell-records)
 
 <a id="q25bm"></a>
 
@@ -924,12 +926,13 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - **Owner:** `holdfast-compiler-services`. **Start:** Qualified frontend/diagnostic producers; backend for lowering views. **Check:** Meet the [inspection contract](docs/tooling/tooling-protocols.md#compiler-inspection-api) with versioned schemas, bounded snapshots/queries, origins, source reconstruction and stale-handle/input refusal in an independent consumer. Shared identities and producer semantics are charged once here and at their existing producers.
   - The pure producer supplies schema-7 source, token, trivia and syntax-tree snapshots bound to the interpreter identity. It records lexical scopes, memberships and structured identifier and expression types for bounded queries. [Partial evidence](docs/assurance/completion-log.md#q25ch-publish-qualified-compiler-inspection-services) retains wider views and their producer prerequisites.
   - The standalone reader consumes the existing pure producer. Wider views require their own qualified producers.
-  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 3 h, range 2–4 · I
+  - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 2 h, range 1–2 · I
     - Retain qualified wider-language/import/generated/proof/lowering producers and all Q25ch acceptance duties beyond the independently consumed pure snapshots.
     - `holdfast-parser inspect-math` exports bounded mathematical snapshots with locked multi-module resolution and `open-goals` obligation views. Its offline reader finds a generated proof's source operation and declaration from the exact standalone or locked-module Gallina output. [Generated-origin evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - The offline mathematical reader rechecks workspace and lock identities against the retained package snapshot. Stale imports, mismatched locks, unrelated source paths and foreign handles refuse. [Locked query evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - Given the generated proof text, the reader rechecks the solver ledger and restricts it to an authored declaration or obligation. [Q25jf](docs/assurance/completion-log.md#q25jf-verify-and-filter-solver-assumptions-against-generated-proofs)
     - Offline symbol queries check declared modules, unique declaration references and byte boundaries in the selected source. [Q25jl](docs/assurance/completion-log.md#q25jl-check-offline-mathematical-reference-spans-and-ownership)
+    - With the workspace and lock supplied, the reader binds the selected module and checks ranges for declarations, references and specializations against each module's locked bytes. [Q25jp](docs/assurance/completion-log.md#q25jp-check-locked-dependency-spans-in-offline-mathematical-inspection)
     - `holdfast-parser inspect-lowering` publishes schema-2 snapshots and resolves bounded queries offline against exact retained HoldFast and C bytes. The offline checks refuse stale inputs and inconsistent receipts. Target-image views and the remaining wider producers are pending. [Lowering inspection evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - The offline lowering reader checks authored lines and Unicode columns against byte spans for source maps, erased proofs and operation receipts. [Coordinate controls](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - An authored byte offset selects its enclosing C mapping or erased proof, even when the two share a source line. [Offline byte lookup](docs/assurance/completion-log.md#q25fv-qualify-byte-precise-offline-source-to-c-inspection)
@@ -1219,7 +1222,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 71 open leaves total **13,341 engineering hours**. This example schedules
+The 71 open leaves total **13,323 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1228,14 +1231,14 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25cc, Q25fa, Q25dt and Q25dv | 3,371 |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25cc, Q25fa, Q25dt and Q25dv | 3,359 |
 | Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 3,080 |
 | Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 3,296 |
-| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 3,194 |
+| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 3,188 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`3,371 + max(3,080, 3,296, 3,194) + 400 = 7,067` elapsed working hours,
+`3,359 + max(3,080, 3,296, 3,188) + 400 = 7,055` elapsed working hours,
 **47% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
@@ -1266,14 +1269,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 18,625.9 |
-| Total estimate range h | 12,520.9–24,730.9 |
-| Completed scope h | 5,284.9 |
-| Complete by estimate % | 28.4 |
-| Remaining h | 13,341 |
-| Open class I h | 953 |
-| Open class X h | 12,388 |
-| Retained completion estimate h | 5,281.5 |
-| Unmeasured completed items | 185 |
+| Total estimate range h | 12,526.9–24,723.9 |
+| Completed scope h | 5,302.9 |
+| Complete by estimate % | 28.5 |
+| Remaining h | 13,323 |
+| Open class I h | 941 |
+| Open class X h | 12,382 |
+| Retained completion estimate h | 5,299.5 |
+| Unmeasured completed items | 190 |
 <!-- estimate-summary:end -->
 
 The table combines the [open checklist estimates](#calibration-record-q25-series) with the

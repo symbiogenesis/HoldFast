@@ -209,6 +209,11 @@ carry no completed hours.
 | Q25jm | I | 4 | 2–6 | n/a | n/a |
 | Q25jn | I | 4 | 2–6 | n/a | n/a |
 | Q25jo | I | 4 | 2–6 | n/a | n/a |
+| Q25jp | I | 1 | 1–2 | n/a | n/a |
+| Q25jq | I | 4 | 3–5 | n/a | n/a |
+| Q25jr | X | 6 | 3–9 | n/a | n/a |
+| Q25js | I | 4 | 3–5 | n/a | n/a |
+| Q25jt | I | 3 | 2–4 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9659,3 +9664,82 @@ full arena. Overlap refusal and stale completion preserve the footprint.
 Matching completion removes the grant charge. The [controls](../../tools/tests/test_holdfast_arena_systems_trial.py)
 catch omitted grant bytes and check backing as a byte-by-byte union in
 2,601 bounded combinations. Actual DMA and target admission remain open.
+
+<a id="q25jp-check-locked-dependency-spans-in-offline-mathematical-inspection"></a>
+
+## Q25jp · Check locked dependency spans in offline mathematical inspection
+
+This part of [Q25dt](../../PLAN.md#q25ch) carries 1 h (1–2).
+Q25dt retains 2 h (1–2).
+
+Bulk verification and offline queries check declaration, reference and
+specialization ranges against the exact locked bytes of their own modules.
+The verifier binds the selected module to the invoked source. Seven WSL
+cases pass, including refusals for a dependency declaration outside its
+source, a reference inside a UTF-8 character, a specialization inside a
+CRLF pair, an undeclared module and an incorrect selected module.
+Target-image inspection and wider producers remain open.
+[Inspection contract](../tooling/tooling-protocols.md#mathematical-generated-origins) ·
+[Controls](../../tools/tests/test_holdfast_math_inspection.py)
+
+<a id="q25jq-qualify-symbolic-signed-decimal-interpolation"></a>
+
+## Q25jq · Qualify symbolic signed decimal interpolation
+
+This part of [Q25aw](../../PLAN.md#q25aw) carries 4 h (3–5).
+Q25aw retains 18 h (14–22).
+
+Default and explicit decimal formatting accept symbolic `i32` and `i64`.
+The C11 oracle checks 352 observations at each of `-O0` and `-O2`, covering
+zero, signed minima and maxima, digit-count transitions, prefix bytes,
+exact fit and full backing preservation on refusal. The oracle catches
+magnitude truncation at each signed minimum. Rocq and `rocqchk` replay 68
+boundary equations with zero axioms. Symbolic signed hexadecimal and
+binary formats still refuse. Release target qualification remains open.
+[Lowering controls](../../tools/tests/test_holdfast_sync_lowering.py)
+
+<a id="q25jr-qualify-scoped-writes-to-two-byte-cell-records"></a>
+
+## Q25jr · Qualify scoped writes to two-byte cell records
+
+This part of [Q25bl](../../PLAN.md#q25bl) carries 6 h (3–9).
+Q25bl retains 18 h (10–26).
+
+The source checker projects a closed two-byte record into the existing
+guard model. Rocq replays separate writes to each field. Alias readers see
+the updated byte and the preserved companion byte. The controls refuse
+wrong companion expectations for either write, an unknown field, an
+escaped callback result and a non-byte payload field. General payloads,
+task and continuation crossing, and target storage remain open.
+[Authored client](../../tools/tests/fixtures/borrow_cell_record.hf) ·
+[Controls](../../tools/tests/test_holdfast_extension_clients.py)
+
+<a id="q25js-replay-the-offline-release-proof-and-tcb-report"></a>
+
+## Q25js · Replay the offline release proof and TCB report
+
+This part of [Q25bc](../../PLAN.md#q25bc) carries 4 h (3–5).
+
+Offline verification recomputes the locked trusted computing base,
+first-slice Gallina digest, library proof count and solver ledger from
+the bundled inputs. With Rocq enabled, it replays the first-slice,
+packet layout and release effects units and checks the reported version
+and replay inventory. A diagnostic manifest with a recomputed checksum
+still refuses when it reports units as replayed.
+[Bundle contract](../../tools/README.md#offline-release-closure) ·
+[Controls](../../tools/tests/test_holdfast_release_maintenance.py)
+
+<a id="q25jt-bind-offline-release-endpoints-to-the-replay-mode"></a>
+
+## Q25jt · Bind offline release endpoints to the replay mode
+
+This part of [Q25bc](../../PLAN.md#q25bc) carries 3 h (2–4).
+Q25bc retains 43 h (29–57) after both offline release increments.
+
+The verifier requires the guarantee inventory for the selected replay
+mode. Diagnostic bundles retain C11 walkthrough checks and publish a
+diagnostic-only source endpoint. Rehashing one with a source-verified
+endpoint still refuses. Older diagnostic bundles with the former
+endpoint need regeneration. Installed release and exact-image admission
+remain open. [Bundle contract](../../tools/README.md#offline-release-closure) ·
+[Controls](../../tools/tests/test_holdfast_release_maintenance.py)
