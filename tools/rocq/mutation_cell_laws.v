@@ -367,6 +367,17 @@ Definition borrow_release_write (clauses : list Clause) (bc : BorrowCell) (g : n
   | _ => BInvalidGuard
   end.
 
+Definition borrow_release_write_field (clauses : list Clause) (bc : BorrowCell) (g : nat)
+    (aux : bool) (value : nat) : BorrowOutcome :=
+  match bc_state bc with
+  | BWriter old _ =>
+      let next :=
+        if aux then mkCellRecord (cr_val old) value (cr_owner_id old) (cr_has_owner old)
+        else mkCellRecord value (cr_aux old) (cr_owner_id old) (cr_has_owner old) in
+      if value <=? 255 then borrow_release_write clauses bc g next else BInvalidGuard
+  | _ => BInvalidGuard
+  end.
+
 Definition borrow_wf (bc : BorrowCell) : Prop :=
   match bc_state bc with
   | BIdle _ => True

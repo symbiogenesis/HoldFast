@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Check closed byte-cell clients with [scoped callbacks](../../docs/extensions/interior-mutability.md#checked-dynamic-borrows).
+"""Check closed cell clients with [scoped callbacks](../../docs/extensions/interior-mutability.md#checked-dynamic-borrows).
 
 Only the bracket operations can manufacture or release a guard. The source
 asserts the outcome of each call. The [protocol checker](mutation_laws.py)
@@ -30,6 +30,8 @@ class _Client:
         self.source = source
         self.capacity = capacity
         self.calls = 0
+        self.payload_type = "byte"
+        self.fields: dict[str, str] = {}
 
     def error(self, node: Node, message: str) -> HoldFastError:
         start = cast("list[int]", node["span"])[0]
@@ -46,7 +48,7 @@ class _Client:
 
     def binding(self, stmt: Node, names: set[str]) -> str:
         name = _node(stmt["name"])["text"]
-        if not isinstance(name, str) or name in names or name == "BorrowCell":
+        if not isinstance(name, str) or name in names or name == "BorrowCell" or (self.fields and name == self.payload_type):
             raise self.error(stmt, "a cell, guard or result name cannot shadow another binding")
         if stmt.get("grade") is not None:
             raise self.error(stmt, "expected an ungraded cell binding")
@@ -61,6 +63,45 @@ class _Client:
                 return receiver, method, _node(arg)
             case _:
                 raise self.error(stmt, "expected a sealed cell operation with one positional argument")
+
+    def declare_payload(self, declaration: Node) -> None:
+        match declaration:
+            case {"name": {"text": str(name)}, "modifiers": [] | ["public"],
+                  "generics": [], "parameters": [dict(first), dict(second)], "contracts": [], "declarations": []}:
+                if name not in {"BorrowCell", "byte", "Unit", "Nat", "Type", "bool", "_", "this"}:
+                    fields: list[str] = []
+                    for field in (first, second):
+                        match field:
+                            case {"kind": "parameter", "name": {"text": str(field_name)}, "grade": None,
+                                  "type": {"kind": "type", "arguments": [], "name": {"text": "byte"}}} if not field.get("const") and field_name not in {"_", "this", "Type"}:
+                                fields.append(field_name)
+                            case _:
+                                raise self.error(field, "a scoped cell record requires named, ungraded byte fields")
+                    if fields[0] != fields[1]:
+                        self.payload_type = name
+                        self.fields = dict(zip(fields, ("val", "aux"), strict=True))
+                        return
+        raise self.error(declaration, "expected a plain record with two distinct byte fields for the scoped cell payload")
+
+    def initial_payload(self, node: Node) -> dict[str, int]:
+        if not self.fields:
+            return {"val": self.byte(node)}
+        match node:
+            case {"kind": "call", "callee": {"kind": "name", "name": {"text": name}},
+                  "arguments": [{"kind": "argument", "label": None, "value": dict(first)},
+                                {"kind": "argument", "label": None, "value": dict(second)}]} if name == self.payload_type:
+                return {"val": self.byte(first), "aux": self.byte(second)}
+        raise self.error(node, f"expected {self.payload_type} constructed with two positional byte literals")
+
+    def view_field(self, node: Node, view: str) -> str | None:
+        match node:
+            case {"kind": "name", "name": {"text": name}} if name == view and not self.fields:
+                return "val"
+            case {"kind": "member", "name": {"text": str(field)},
+                  "value": {"kind": "name", "name": {"text": name}}} if name == view:
+                return self.fields.get(field)
+            case _:
+                return None
 
     def outcome(self, stmt: Node, name: str) -> str:
         match stmt:
@@ -91,10 +132,10 @@ class _Client:
                   "parameters": [{"kind": "lambda_parameter",
                                   "type": {"kind": "modified_type", "modifier": "scoped", "lifetime": None,
                                            "type": {"kind": "modified_type", "modifier": modifier, "lifetime": None,
-                                                    "type": {"kind": "type", "arguments": [], "name": {"text": "byte"}}}}} as param]} if modifier == ("in" if mode == "read" else "ref"):
+                                                    "type": {"kind": "type", "arguments": [], "name": {"text": payload_type}}}}} as param]} if payload_type == self.payload_type and modifier == ("in" if mode == "read" else "ref"):
                 view = self.binding(_node(param), names)
             case _:
-                raise self.error(callback, f"expected a scoped byte {mode} callback with the matching parameter mode")
+                raise self.error(callback, f"expected a scoped {self.payload_type} {mode} callback with the matching parameter mode")
 
         # Check skipped bodies for forbidden captures and writes, but only a
         # successful acquisition executes the body or acquires a release duty.
@@ -107,21 +148,25 @@ class _Client:
         trace.extend(inner)
         args: dict[str, object] = {"guard": guard}
         if replacement is not None:
-            args["val"] = replacement
+            field, value = replacement
+            if self.fields:
+                args.update(field=field, value=value)
+            else:
+                args["val"] = value
         trace.append((MutationStep(f"release_{mode}", args), callback))
         return trace
 
     def block(
         self, statements: list[Node], owner: Node, cells: set[str], names: set[str],
         mode: str = "", view: str = "", guard: str = "",
-    ) -> tuple[Trace, int | None]:
+    ) -> tuple[Trace, tuple[str, int] | None]:
         if not statements or statements[-1]["kind"] != "return":
             raise self.error(owner, "guard scope must end with a unit return")
         terminal = statements[-1]
         if not isinstance(terminal.get("value"), dict) or _node(terminal["value"])["kind"] != "unit":
             raise self.error(terminal, "a scoped view cannot escape in a callback result")
         trace: Trace = []
-        replacement: int | None = None
+        replacement: tuple[str, int] | None = None
         remaining = iter(statements[:-1])
         for stmt in remaining:
             match stmt:
@@ -135,35 +180,42 @@ class _Client:
                     names.add(result)
                     trace.extend(self.bracket(stmt, next(remaining, terminal), result, cells, names))
                 case {"kind": "assert", "by": None, "value": {"kind": "binary", "operator": {"text": "=="},
-                      "left": {"kind": "name", "name": {"text": observed}}, "right": dict(value)}}:
-                    if mode != "read" or observed != view:
+                      "left": dict(observed), "right": dict(value)}}:
+                    field = self.view_field(observed, view)
+                    if mode != "read" or field is None:
                         raise self.error(stmt, "an observation requires the current scoped read view")
-                    trace.append((MutationStep("observe_read", {"guard": guard, "val": self.byte(value)}), stmt))
+                    trace.append((MutationStep("observe_read", {"guard": guard, field: self.byte(value)}), stmt))
                 case {"kind": "assignment", "operator": {"text": "="},
-                      "target": {"kind": "name", "name": {"text": target}}, "value": dict(value)}:
-                    if mode != "write" or target != view:
+                      "target": dict(target), "value": dict(value)}:
+                    field = self.view_field(target, view)
+                    if mode != "write" or field is None:
                         raise self.error(stmt, "assignment requires the current scoped write view")
                     if replacement is not None:
                         raise self.error(stmt, "one replacement per scoped write is supported")
-                    replacement = self.byte(value)
+                    replacement = field, self.byte(value)
                 case _:
                     raise self.error(stmt, "a guard scope excludes suspension, capture, early exit and unsealed calls")
         return trace, replacement
 
     def compile(self, root: Node) -> Trace:
-        match root:
-            case {"kind": "surface_file", "declarations": [{"kind": "function", "modifiers": ["public"],
+        declarations = root["declarations"]
+        match declarations:
+            case [{"kind": "record"} as record, function]:
+                self.declare_payload(_node(record))
+                declarations = [function]
+        match declarations:
+            case [{"kind": "function", "modifiers": ["public"],
                   "result": {"kind": "type", "arguments": [], "name": {"text": "Unit"}},
                   "generics": [], "parameters": [], "contracts": [], "cancel": None,
-                  "body": {"kind": "block", "statements": [{"kind": "var"} as declaration, *rest]}}]}:
+                  "body": {"kind": "block", "statements": [{"kind": "var"} as declaration, *rest]}}]:
                 initial = _node(declaration)
                 name = self.binding(initial, set())
                 constructor, method, value = self.call(initial)
                 if (constructor, method) != ("BorrowCell", "New"):
                     raise self.error(initial, "expected a fresh BorrowCell")
             case _:
-                raise self.error(root, "expected one closed public Unit function beginning with a fresh byte cell")
-        init = MutationStep("init_borrow_cell", {"max_readers": self.capacity, "val": self.byte(value)})
+                raise self.error(root, "expected one closed public Unit function beginning with a fresh cell")
+        init = MutationStep("init_borrow_cell", {"max_readers": self.capacity, **self.initial_payload(value)})
         body, _ = self.block([_node(s) for s in rest], root, {name}, {name})
         if not self.calls:
             raise self.error(initial, "a cell client must exercise at least one scoped call")
