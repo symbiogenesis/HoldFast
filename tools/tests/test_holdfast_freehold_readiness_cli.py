@@ -631,6 +631,8 @@ def _phase2_release_and_handoff_cli_end_to_end() -> None:
         ensure(
             rc_payload.get("item") == "Q25bc"
             and rc_payload.get("accepted_locally") is True
+            and rc_payload.get("package_claim_replay") is False
+            and rc_payload["guarantee_endpoints"]["source-language-and-proofs"]["endpoint"] == "diagnostic-only"
             and (closure_dir / "manifest.json").is_file(),
             f"bad rc: {rc_payload!r}",
         )

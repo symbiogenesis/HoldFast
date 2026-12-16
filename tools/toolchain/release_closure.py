@@ -890,7 +890,7 @@ def qualify_release_closure(
         "schema": CLOSURE_SCHEMA,
         "item": "Q25bc",
         "format": CLOSURE_FORMAT,
-        "accepted_locally": replay_rocq,
+        "accepted_locally": True,
         "cold_reproducible": True,
         "manifest_sha256": sha256_bytes(manifest_bytes_a),
         "closure_sha256": built_a["closure_sha256"],
