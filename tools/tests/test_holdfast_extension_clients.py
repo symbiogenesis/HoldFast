@@ -169,6 +169,7 @@ def _q25bi_mut_client_c11_compcert_case() -> None:
             "wrong_cancel_allowance",
             "generation_exhaustion",
             "allowance_overflow",
+            "request_ledger_capacity",
         ]
         and all(f.get("caught") is True for f in faults),
         f"unexpected Q25bi fault controls: {faults!r}",
