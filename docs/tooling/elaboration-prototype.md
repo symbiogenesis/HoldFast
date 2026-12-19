@@ -460,12 +460,15 @@ yield located refusals.
   zeroes. The letter in the specifier selects the case. The
   [lowering tests](../../tools/tests/test_holdfast_sync_lowering.py) check
   all byte values, exact fits and preservation of prior bytes on exhaustion.
-  Symbolic `i32` and `i64` also support the default and `:d` formats.
-  Negative values emit a minus sign followed by their decimal magnitude,
-  including each type's minimum value.
+  Symbolic `i8`, `i16`, `i32` and `i64` also support the default and `:d`
+  formats. Negative values emit a minus sign followed by their decimal
+  magnitude, including each type's minimum value.
   Symbolic `u16`, `u32`, `u64`, and `usize` also support the default and `:d`
-  decimal formats, including `0`, digit-count transitions, and each width's
-  maximum value.
+  decimal formats, `:b` binary formatting (without leading zeroes, spelling
+  zero as `0`), and `:x`/`:X` hexadecimal formatting (including minimum-width
+  zero-padded suffixes `2`, `4`, and `8`), including `0`, digit-count
+  transitions, and each width's maximum value. Non-decimal symbolic formats
+  (`:b`, `:x`, `:X`) are refused for signed integer types.
   When used with a byte vector, the caller proves `ValidUtf8(bytes.Model)`.
   Interpolation holes evaluate once from left to right under the builder loan
   before the capacity check. Exhaustion sets `Fits` false and preserves prior bytes.

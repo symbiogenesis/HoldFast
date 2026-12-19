@@ -250,7 +250,8 @@ _INT_SPECS: dict[str, _IntSpec] = {
 }
 _U8 = _INT_SPECS["u8"].const
 _USIZE = _INT_SPECS["usize"].const
-_SYMBOLIC_DECIMAL = ("u16", "u32", "u64", "usize", "i32", "i64")
+_SYMBOLIC_DECIMAL = ("u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64")
+_SYMBOLIC_BINARY = ("u16", "u32", "u64", "usize")
 _WORD_SPAN_ELEMENTS = frozenset((_USIZE, _INT_SPECS["i64"].const))
 _INT_INTRINSICS = {
     "ShiftLeft",
@@ -961,6 +962,10 @@ _GALLINA = {
     **{
         f"int_decimal_bytes_{name}": f"(holdfast_int_decimal_bytes ({_INT_SPECS[name].tag} : Corelib.Init.Datatypes.nat))"
         for name in _SYMBOLIC_DECIMAL
+    },
+    **{
+        f"int_binary_bytes_{name}": f"(holdfast_int_binary_bytes ({_INT_SPECS[name].tag} : Corelib.Init.Datatypes.nat))"
+        for name in _SYMBOLIC_BINARY
     },
     **{
         f"int_from_{src.name}_{dst.name}": (
@@ -3426,6 +3431,21 @@ Definition holdfast_int_decimal_bytes (tag : nat) (value : holdfast_int tag) :=
   (* The supported representations have at most 20 decimal digits. *)
   let digits := holdfast_decimal_digits 20 divisor magnitude (holdfast_Seq_Empty nat) in
   if holdfast_int_negative tag bits then holdfast_Seq_Cons nat 45 digits else digits."""
+
+_BINARY_PRELUDE = """Fixpoint holdfast_binary_digits_nz (bs : holdfast_bits) : holdfast_Seq nat :=
+  match bs with
+  | holdfast_bnil => holdfast_Seq_Empty nat
+  | holdfast_bcons b tail =>
+      holdfast_Seq_Cons nat (if b then 49 else 48) (holdfast_binary_digits_nz tail)
+  end.
+Fixpoint holdfast_binary_digits (bs : holdfast_bits) : holdfast_Seq nat :=
+  match bs with
+  | holdfast_bnil => holdfast_Seq_Cons nat 48 (holdfast_Seq_Empty nat)
+  | holdfast_bcons false tail => holdfast_binary_digits tail
+  | holdfast_bcons true tail => holdfast_Seq_Cons nat 49 (holdfast_binary_digits_nz tail)
+  end.
+Definition holdfast_int_binary_bytes (tag : nat) (value : holdfast_int tag) : holdfast_Seq nat :=
+  holdfast_binary_digits (holdfast_int_bits tag value)."""
 
 # A typed observer keeps all element bits. The descriptor supplies only
 # the element count, tag and permission, never the contents of a word.

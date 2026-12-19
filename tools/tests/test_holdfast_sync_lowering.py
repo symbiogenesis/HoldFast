@@ -743,18 +743,329 @@ Print Assumptions {name}.
         ensure(sync_lowering.verify_lowered_c(mutated, program)["stdout"] != witness,
                f"decimal oracle missed unsigned mutation: {fault}")
     rocq_cache.replay_gallina("UnsignedDecimalReplay", checked.gallina, "".join(proofs), expected_reports=len(proofs))
-    for _label, hf_type, _bits, _c_type, _suffix, _tag in widths:
-        invalid = f"""module UnsignedBinaryRefusal;
+    for hf_type in ("i8", "i16"):
+        for spec in ("b", "x"):
+            invalid = f"""module SignedNonDecimalRefusal;
 public TextBuilder<64> Render({hf_type} value)
 {{
     var TextBuilder<64> tb = TextBuilder.Empty();
-    return tb.Write($"{{value:b}}");
+    return tb.Write($"{{value:{spec}}}");
 }}
 """.encode("ascii")
-        with raises(HoldFastError, msg=f"symbolic {hf_type} binary formatting was accepted") as rejected:
-            _parse_and_elaborate(invalid)
-        ensure(f"format 'b' needs a concrete value for a {hf_type} hole" in rejected.exception.message,
-               str(rejected.exception))
+            with raises(HoldFastError, msg=f"symbolic {hf_type} {spec} formatting was accepted") as rejected:
+                _parse_and_elaborate(invalid)
+            ensure(f"format '{spec}' needs a concrete value for a {hf_type} hole" in rejected.exception.message,
+                   str(rejected.exception))
+
+
+def _text_builder_small_signed_and_unsigned_radix() -> None:
+    def bits_literal(value: int, width: int) -> str:
+        bits = "holdfast_bnil"
+        for bit in reversed(f"{value % (1 << width):0{width}b}"):
+            bits = f"(holdfast_bcons {'true' if bit == '1' else 'false'} {bits})"
+        return bits
+
+    def seq_literal(data: bytes) -> str:
+        seq = "(holdfast_Seq_Empty nat)"
+        for byte in reversed(data):
+            seq = f"(holdfast_Seq_Cons nat {byte} {seq})"
+        return seq
+
+    # Part A: symbolic i8 and i16 default and :d decimal formatting
+    signed_defs = ["module SmallSignedDecimal;\n"]
+    signed_driver = [r"""
+#include <stdio.h>
+static void observe(const struct holdfast_text_builder *tb) {
+    printf("%d %lu ", tb->fits, tb->written);
+    for (unsigned long i = 0; i < tb->capacity; ++i) printf("%02x", (unsigned int)tb->bytes[i]);
+    putchar('\n');
+}
+int main(void) {
+    struct holdfast_text_builder tb;
+"""]
+    signed_specs: tuple[tuple[int, str, int, list[int]], ...] = (
+        (8, "signed char", 5, [-128, -100, -99, -10, -9, -1, 0, 1, 9, 10, 99, 100, 127]),
+        (
+            16,
+            "short",
+            6,
+            [
+                -32768, -10000, -9999, -1000, -999, -100, -99, -10, -9, -1,
+                0, 1, 9, 10, 99, 100, 999, 1000, 9999, 10000, 32767,
+            ],
+        ),
+    )
+    signed_expected: list[str] = []
+    signed_proofs: list[str] = []
+    for width, c_type, _tag, values in signed_specs:
+        capacity = len(str(-(1 << (width - 1))))
+        signed_defs.append(f"""
+public TextBuilder<{capacity}> Render{width}(i{width} value, bool prefix)
+{{
+    var TextBuilder<{capacity}> tb = TextBuilder.Empty();
+    if (prefix) {{
+        tb.Write($"!");
+        return tb.Write($"{{value:d}}");
+    }}
+    return tb.Write($"{{value}}");
+}}
+""")
+        items = [f"({values[0] + 1} - 1)", *(str(v) for v in values[1:])]
+        signed_driver.append(f"""
+    static const {c_type} values{width}[] = {{{", ".join(items)}}};
+    for (unsigned long i = 0; i < sizeof(values{width}) / sizeof(values{width}[0]); ++i) {{
+        for (int prefix = 0; prefix <= 1; ++prefix) {{
+            Render{width}(&tb, values{width}[i], prefix);
+            observe(&tb);
+        }}
+    }}
+""")
+    signed_driver.append("    return 0;\n}\n")
+    signed_source = "".join(signed_defs).encode("ascii")
+    signed_parsed, signed_checked = _parse_and_elaborate(signed_source)
+    signed_lowered = sync_lowering.lower_module(signed_source, signed_parsed, checked=signed_checked)
+    signed_exports = solver_ledger.math_exports(signed_checked.gallina)
+    signed_module = elaborate.gallina_module_name("SmallSignedDecimal")
+    for width, _c_type, tag, values in signed_specs:
+        capacity = len(str(-(1 << (width - 1))))
+        [render] = [name for name in signed_exports if name.endswith(f"_Render{width}")]
+        for index, value in enumerate(values):
+            for prefixed in (False, True):
+                prefix = b"!" if prefixed else b""
+                text = prefix + str(value).encode("ascii")
+                fits = len(text) <= capacity
+                written = text if fits else prefix
+                signed_expected.append(f"{int(fits)} {len(written)} {written.hex().ljust(2 * capacity, '0')}\n")
+                name = f"small_signed_{width}_{index}_{int(prefixed)}"
+                signed_proofs.append(f"""
+Example {name} : {signed_module}.{render} (holdfast_mk_int {tag} {bits_literal(value, width)}) {str(prefixed).lower()}
+    = holdfast_text_builder {capacity} {str(fits).lower()} {seq_literal(written)}.
+Proof. vm_compute. reflexivity. Qed.
+Print Assumptions {name}.
+""")
+    signed_witness = "".join(signed_expected)
+    signed_program = "".join(signed_driver)
+    ensure(sync_lowering.verify_lowered_c(signed_lowered, signed_program)["stdout"] == signed_witness,
+           "small signed decimal interpolation disagrees with the decimal oracle")
+    signed_marker = "static inline int holdfast_sync_tb_write_i64("
+    s_pre, s_fn, s_rest = signed_lowered.c_source.partition(signed_marker)
+    ensure(bool(s_fn), "missing holdfast_sync_tb_write_i64 helper")
+    s_end = "static inline int holdfast_sync_tb_write_hex("
+    s_body, s_next, s_tail = s_rest.partition(s_end)
+    ensure(bool(s_next), "could not bound holdfast_sync_tb_write_i64 helper")
+    s_correct = "mag = 0UL - (unsigned long)val;"
+    s_fault = "mag = (0UL - (unsigned long)val) & 0x7FUL;"
+    ensure(s_body.count(s_correct) == 1, f"could not isolate signed magnitude: {s_correct}")
+    s_mutated = replace(signed_lowered, c_source=s_pre + s_fn + s_body.replace(s_correct, s_fault) + s_next + s_tail)
+    ensure(sync_lowering.verify_lowered_c(s_mutated, signed_program)["stdout"] != signed_witness,
+           "decimal oracle missed small signed magnitude mutation")
+    rocq_cache.replay_gallina(
+        "SmallSignedDecimalReplay", signed_checked.gallina, "".join(signed_proofs), expected_reports=len(signed_proofs)
+    )
+
+    # Part B: symbolic u16, u32, u64, usize :b binary formatting
+    widths = (
+        ("16", "u16", 16, "unsigned short", "U", 1),
+        ("32", "u32", 32, "unsigned int", "U", 2),
+        ("64", "u64", 64, "unsigned long", "UL", 3),
+        ("Usize", "usize", 64, "unsigned long", "UL", 4),
+    )
+    bin_defs = ["module UnsignedBinary;\n"]
+    bin_driver = [r"""
+#include <stdio.h>
+static void observe(const struct holdfast_text_builder *tb) {
+    printf("%d %lu ", tb->fits, tb->written);
+    for (unsigned long i = 0; i < tb->capacity; ++i) printf("%02x", (unsigned int)tb->bytes[i]);
+    putchar('\n');
+}
+int main(void) {
+    struct holdfast_text_builder tb;
+"""]
+    bin_values_by_label: dict[str, tuple[int, int, list[int]]] = {}
+    for label, hf_type, bits, c_type, suffix, tag in widths:
+        maximum = (1 << bits) - 1
+        vals = {0, 1, maximum}
+        for k in range(1, bits):
+            vals.add((1 << k) - 1)
+            vals.add(1 << k)
+        ordered = sorted(vals)
+        bin_values_by_label[label] = (bits, tag, ordered)
+        bin_defs.append(f"""
+public TextBuilder<{bits}> RenderBin{label}({hf_type} value, bool prefix)
+{{
+    var TextBuilder<{bits}> tb = TextBuilder.Empty();
+    if (prefix) {{
+        tb.Write($"!");
+        return tb.Write($"{{value:b}}");
+    }}
+    return tb.Write($"{{value:b}}");
+}}
+""")
+        items = [f"{v}{suffix}" for v in ordered]
+        bin_driver.append(f"""
+    static const {c_type} bin{label}[] = {{{", ".join(items)}}};
+    for (unsigned long i = 0; i < sizeof(bin{label}) / sizeof(bin{label}[0]); ++i) {{
+        for (int prefix = 0; prefix <= 1; ++prefix) {{
+            RenderBin{label}(&tb, bin{label}[i], prefix);
+            observe(&tb);
+        }}
+    }}
+""")
+    bin_driver.append("    return 0;\n}\n")
+    bin_source = "".join(bin_defs).encode("ascii")
+    bin_parsed, bin_checked = _parse_and_elaborate(bin_source)
+    bin_lowered = sync_lowering.lower_module(bin_source, bin_parsed, checked=bin_checked)
+    bin_exports = solver_ledger.math_exports(bin_checked.gallina)
+    bin_module = elaborate.gallina_module_name("UnsignedBinary")
+    bin_expected: list[str] = []
+    bin_proofs: list[str] = []
+    for label, (bits, tag, ordered) in bin_values_by_label.items():
+        [render] = [name for name in bin_exports if name.endswith(f"_RenderBin{label}")]
+        maximum = (1 << bits) - 1
+        proof_vals = {0, 1, 2, 3, 7, 8, 255, 256, (1 << (bits - 1)) - 1, 1 << (bits - 1), maximum}
+        for index, value in enumerate(ordered):
+            for prefixed in (False, True):
+                prefix = b"!" if prefixed else b""
+                text = prefix + format(value, "b").encode("ascii")
+                fits = len(text) <= bits
+                written = text if fits else prefix
+                bin_expected.append(f"{int(fits)} {len(written)} {written.hex().ljust(2 * bits, '0')}\n")
+                if value not in proof_vals:
+                    continue
+                name = f"ubin_{label.lower()}_{index}_{int(prefixed)}"
+                bin_proofs.append(f"""
+Example {name} : {bin_module}.{render} (holdfast_mk_int {tag} {bits_literal(value, bits)}) {str(prefixed).lower()}
+    = holdfast_text_builder {bits} {str(fits).lower()} {seq_literal(written)}.
+Proof. vm_compute. reflexivity. Qed.
+Print Assumptions {name}.
+""")
+    bin_witness = "".join(bin_expected)
+    bin_program = "".join(bin_driver)
+    ensure(sync_lowering.verify_lowered_c(bin_lowered, bin_program)["stdout"] == bin_witness,
+           "unsigned binary interpolation disagrees with the binary oracle")
+    bin_marker = "static inline int holdfast_sync_tb_write_bin("
+    b_pre, b_fn, b_rest = bin_lowered.c_source.partition(bin_marker)
+    ensure(bool(b_fn), "missing holdfast_sync_tb_write_bin helper")
+    b_end = "static inline void holdfast_sync_char_try_from_u32("
+    b_body, b_next, b_tail = b_rest.partition(b_end)
+    ensure(bool(b_next), "could not bound holdfast_sync_tb_write_bin helper")
+    for correct, fault in (
+        ("rev[n++] = (unsigned char)('0' + (val & 1UL));",
+         "rev[n++] = (unsigned char)('1' - (val & 1UL));"),
+        ("for (i = 0UL; i < n; i += 1UL) buf[i] = rev[n - 1UL - i];",
+         "for (i = 0UL; i < n; i += 1UL) buf[i] = rev[i];"),
+    ):
+        ensure(b_body.count(correct) == 1, f"could not isolate binary helper line: {correct}")
+        b_mutated = replace(bin_lowered, c_source=b_pre + b_fn + b_body.replace(correct, fault) + b_next + b_tail)
+        ensure(sync_lowering.verify_lowered_c(b_mutated, bin_program)["stdout"] != bin_witness,
+               f"binary oracle missed mutation: {fault}")
+    rocq_cache.replay_gallina("UnsignedBinaryReplay", bin_checked.gallina, "".join(bin_proofs), expected_reports=len(bin_proofs))
+
+    # Part C: symbolic u16, u32, u64, usize :x, :x4, :X, :X8 hexadecimal formatting
+    hex_specs = ("x", "x4", "X", "X8")
+    raw_hex_transitions = (0, 0xF, 0x10, 0xFF, 0x100, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFFFFFFFFFF)
+    hex_defs = ["module UnsignedHex;\n"]
+    hex_driver = [r"""
+#include <stdio.h>
+static void observe(const struct holdfast_text_builder *tb) {
+    printf("%d %lu ", tb->fits, tb->written);
+    for (unsigned long i = 0; i < tb->capacity; ++i) printf("%02x", (unsigned int)tb->bytes[i]);
+    putchar('\n');
+}
+int main(void) {
+    struct holdfast_text_builder tb;
+"""]
+    hex_values_by_label: dict[str, tuple[int, int, int, list[int]]] = {}
+    for label, hf_type, bits, c_type, suffix, tag in widths:
+        maximum = (1 << bits) - 1
+        capacity = max(bits // 4, 8)
+        ordered = sorted({v & maximum for v in raw_hex_transitions})
+        hex_values_by_label[label] = (bits, capacity, tag, ordered)
+        for spec in hex_specs:
+            hex_defs.append(f"""
+public TextBuilder<{capacity}> RenderHex{label}_{spec}({hf_type} value, bool prefix)
+{{
+    var TextBuilder<{capacity}> tb = TextBuilder.Empty();
+    if (prefix) {{
+        tb.Write($"!");
+        return tb.Write($"{{value:{spec}}}");
+    }}
+    return tb.Write($"{{value:{spec}}}");
+}}
+""")
+        items = [f"{v}{suffix}" for v in ordered]
+        hex_driver.append(f"""
+    static const {c_type} hex{label}[] = {{{", ".join(items)}}};
+""")
+        for spec in hex_specs:
+            hex_driver.append(f"""
+    for (unsigned long i = 0; i < sizeof(hex{label}) / sizeof(hex{label}[0]); ++i) {{
+        for (int prefix = 0; prefix <= 1; ++prefix) {{
+            RenderHex{label}_{spec}(&tb, hex{label}[i], prefix);
+            observe(&tb);
+        }}
+    }}
+""")
+    hex_driver.append("    return 0;\n}\n")
+    hex_source = "".join(hex_defs).encode("ascii")
+    hex_parsed, hex_checked = _parse_and_elaborate(hex_source)
+    hex_lowered = sync_lowering.lower_module(hex_source, hex_parsed, checked=hex_checked)
+    hex_exports = solver_ledger.math_exports(hex_checked.gallina)
+    hex_module = elaborate.gallina_module_name("UnsignedHex")
+    hex_expected: list[str] = []
+    hex_proofs: list[str] = []
+    for label, (bits, capacity, tag, ordered) in hex_values_by_label.items():
+        for spec in hex_specs:
+            [render] = [name for name in hex_exports if name.endswith(f"_RenderHex{label}_{spec}")]
+            python_spec = spec if len(spec) == 1 else f"0{spec[1:]}{spec[0]}"
+            for index, value in enumerate(ordered):
+                for prefixed in (False, True):
+                    prefix = b"!" if prefixed else b""
+                    text = prefix + format(value, python_spec).encode("ascii")
+                    fits = len(text) <= capacity
+                    written = text if fits else prefix
+                    hex_expected.append(f"{int(fits)} {len(written)} {written.hex().ljust(2 * capacity, '0')}\n")
+                    name = f"uhex_{label.lower()}_{spec}_{index}_{int(prefixed)}"
+                    hex_proofs.append(f"""
+Example {name} : {hex_module}.{render} (holdfast_mk_int {tag} {bits_literal(value, bits)}) {str(prefixed).lower()}
+    = holdfast_text_builder {capacity} {str(fits).lower()} {seq_literal(written)}.
+Proof. vm_compute. reflexivity. Qed.
+Print Assumptions {name}.
+""")
+    hex_witness = "".join(hex_expected)
+    hex_program = "".join(hex_driver)
+    ensure(sync_lowering.verify_lowered_c(hex_lowered, hex_program)["stdout"] == hex_witness,
+           "unsigned hexadecimal interpolation disagrees with the hexadecimal oracle")
+    hex_marker = "static inline int holdfast_sync_tb_write_hex("
+    h_pre, h_fn, h_rest = hex_lowered.c_source.partition(hex_marker)
+    ensure(bool(h_fn), "missing holdfast_sync_tb_write_hex helper")
+    h_end = "static inline int holdfast_sync_tb_write_bin("
+    h_body, h_next, h_tail = h_rest.partition(h_end)
+    ensure(bool(h_next), "could not bound holdfast_sync_tb_write_hex helper")
+    for correct, fault in (
+        ('"0123456789ABCDEF"', '"0123456789abcdef"'),
+        ("rev[n++] = (unsigned char)'0';", "rev[n++] = (unsigned char)'1';"),
+    ):
+        ensure(h_body.count(correct) == 1, f"could not isolate hex helper line: {correct}")
+        h_mutated = replace(hex_lowered, c_source=h_pre + h_fn + h_body.replace(correct, fault) + h_next + h_tail)
+        ensure(sync_lowering.verify_lowered_c(h_mutated, hex_program)["stdout"] != hex_witness,
+               f"hex oracle missed mutation: {fault}")
+    rocq_cache.replay_gallina("UnsignedHexReplay", hex_checked.gallina, "".join(hex_proofs), expected_reports=len(hex_proofs))
+
+    # Part D: negative controls refusing symbolic :b, :x, :X on i8 and i16
+    for hf_type in ("i8", "i16"):
+        for spec in ("b", "x", "X"):
+            invalid = f"""module SignedRadixRefusal;
+public TextBuilder<64> Render({hf_type} value)
+{{
+    var TextBuilder<64> tb = TextBuilder.Empty();
+    return tb.Write($"{{value:{spec}}}");
+}}
+""".encode("ascii")
+            with raises(HoldFastError, msg=f"symbolic {hf_type} {spec} formatting was accepted") as rejected:
+                _parse_and_elaborate(invalid)
+            ensure(f"format '{spec}' needs a concrete value for a {hf_type} hole" in rejected.exception.message,
+                   str(rejected.exception))
 
 
 def _text_builder_interpolation_shadowing() -> None:
@@ -1236,6 +1547,7 @@ def cases() -> list[Case]:
         Case("checked and lowered symbolic byte hex agrees on case, padding and capacity", _text_builder_hexadecimal_bytes, lane="toolchain"),
         Case("symbolic signed decimal preserves exact values and rolls back on exhaustion", _text_builder_signed_decimal, lane="toolchain"),
         Case("symbolic unsigned decimal preserves exact values and rolls back on exhaustion", _text_builder_unsigned_decimal, lane="toolchain"),
+        Case("symbolic small signed decimal and unsigned binary/hex preserve exact values and roll back", _text_builder_small_signed_and_unsigned_radix, lane="toolchain"),
         Case("lowered interpolation preserves checked bindings around shadowing", _text_builder_interpolation_shadowing, lane="toolchain"),
         Case("Q25az represented WordCount TextBuilder<3> client", _wordcount_client_case, lane="toolchain"),
         Case("Q25az represented Slots<u32, 4> relocation client", _slots_relocation_client_case, lane="toolchain"),
