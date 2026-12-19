@@ -1,0 +1,194 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Clean-room Rocq cache bypass controls (`HOLDFAST_NO_CACHE` and `--no-cache`)."""
+
+import io
+import os
+import subprocess
+import tempfile
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.harness import Case, ensure
+from toolchain import proof_harness, rocq_cache
+from toolchain.cli import holdfast, holdfast_parser, validate
+
+INDEPENDENT_CASES = True
+
+
+def _env_and_context_bypass() -> None:
+    sample_gallina = "Module M.\nEnd M.\n"
+    with patch.dict(os.environ, {rocq_cache.NO_CACHE_ENV: "1"}, clear=False):
+        ensure(rocq_cache.cache_disabled(), "HOLDFAST_NO_CACHE=1 must disable Rocq caches")
+        ensure(rocq_cache.support_cache_root() is None, "support_cache_root must be None when bypassed")
+        ensure(rocq_cache.rocqchk_cache_root() is None, "rocqchk_cache_root must be None when bypassed")
+        ensure(rocq_cache.compile_cache_root() is None, "compile_cache_root must be None when bypassed")
+        ensure(rocq_cache.graded_replay_cache_root() is None, "graded_replay_cache_root must be None when bypassed")
+        with tempfile.TemporaryDirectory(prefix="holdfast-bypass-prelude-") as tmp:
+            rewritten, used = rocq_cache.use_cached_prelude(sample_gallina, Path(tmp))
+            ensure(rewritten == sample_gallina and not used, "use_cached_prelude must bypass cache")
+
+    env_without = {k: v for k, v in os.environ.items() if k != rocq_cache.NO_CACHE_ENV}
+    with patch.dict(os.environ, env_without, clear=True):
+        ensure(not rocq_cache.cache_disabled(), "cache should be enabled by default")
+        with rocq_cache.bypass_cache():
+            ensure(rocq_cache.cache_disabled(), "bypass_cache() must disable caches")
+            ensure(os.environ.get(rocq_cache.NO_CACHE_ENV) == "1", "bypass_cache() must export env var")
+            ensure(rocq_cache.support_cache_root() is None, "support_cache_root must be None inside bypass_cache()")
+            with rocq_cache.bypass_cache():
+                ensure(rocq_cache.cache_disabled(), "nested bypass_cache() must stay active")
+            ensure(rocq_cache.cache_disabled(), "exiting inner bypass_cache() must keep outer bypass active")
+        ensure(not rocq_cache.cache_disabled(), "exiting outer bypass_cache() must restore default")
+        ensure(rocq_cache.NO_CACHE_ENV not in os.environ, "exiting bypass_cache() must clear env var")
+
+
+def _explicit_cache_dir_bypassed() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-bypass-dir-") as tmp:
+        root = Path(tmp)
+        work = root / "work"
+        work.mkdir()
+        cache_dir = root / "explicit-cache"
+        cache_dir.mkdir()
+        unit_src = b"Definition ok : nat := 0.\n"
+        (work / "Unit.v").write_bytes(unit_src)
+        (work / "Unit.vo").write_bytes(b"vo")
+
+        calls: list[list[str]] = []
+
+        def fake_compile(compiler: list[str], directory: Path, name: str) -> subprocess.CompletedProcess[str]:
+            calls.append([*compiler, name])
+            (directory / f"{Path(name).stem}.vo").write_bytes(b"vo")
+            return subprocess.CompletedProcess([*compiler, name], 0, "", "")
+
+        def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            calls.append(list(cmd))
+            if cmd and "rocqchk" in cmd[0]:
+                return subprocess.CompletedProcess(
+                    cmd,
+                    0,
+                    (
+                        "CONTEXT SUMMARY\n"
+                        "===============\n\n"
+                        "* Theory: Set is predicative\n"
+                        "* Theory: Rewrite rules are not allowed\n"
+                        "* Constants/Inductives relying on type-in-type: <none>\n"
+                        "* Constants/Inductives relying on unsafe (co)fixpoints: <none>\n"
+                        "* Inductives whose positivity is assumed: <none>\n"
+                        "* Axioms: <none>\n"
+                    ),
+                    "",
+                )
+            if cmd and cmd[-1].endswith(".v"):
+                cwd = Path(str(kwargs.get("cwd", work)))
+                (cwd / f"{Path(cmd[-1]).stem}.vo").write_bytes(b"vo")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with (
+            rocq_cache.bypass_cache(),
+            patch.object(rocq_cache, "compiler_sha256", return_value="a" * 64),
+            patch.object(rocq_cache.proofenv, "rocqchk_command", return_value=["fake-rocqchk"]),
+            patch.object(rocq_cache.subprocess, "run", side_effect=fake_run),
+            patch.object(rocq_cache, "_ORIG_SUBPROCESS_RUN", side_effect=fake_run),
+        ):
+            rocq_cache.materialize_units(
+                work,
+                [("Unit.v", unit_src)],
+                compiler=["fake-rocq"],
+                cache_dir=cache_dir,
+                compiler_digest="a" * 64,
+                compile_fn=fake_compile,
+                use_default_cache=True,
+            )
+            rocq_cache.compile_cached_unit(
+                work,
+                "Unit.v",
+                unit_src,
+                compiler=["fake-rocq"],
+                cache_dir=cache_dir,
+                use_default_cache=True,
+            )
+            rocq_cache.check_kernel(
+                work,
+                ["Unit"],
+                use_cache=True,
+                cache_dir=cache_dir,
+            )
+        ensure(not any(cache_dir.iterdir()), "bypass_cache() must not populate explicit cache_dir")
+        ensure(len(calls) == 3, f"expected 3 live uncached calls, got {len(calls)}: {calls!r}")
+
+
+def _validate_and_cli_flags() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-bypass-validate-") as tmp:
+        seen_envs: list[dict[str, str] | None] = []
+
+        def fake_run(command: tuple[str, ...], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+            env = kwargs.get("env")
+            seen_envs.append(dict(env) if isinstance(env, dict) else None)
+            return subprocess.CompletedProcess(command, 0)
+
+        with patch.object(validate.subprocess, "run", side_effect=fake_run), redirect_stdout(io.StringIO()):
+            code = validate.run(Path(tmp), (validate.Step("step", ("ok",), 5),), "test", no_cache=True)
+        ensure(code == 0 and len(seen_envs) == 1 and seen_envs[0] is not None, "validate.run failed")
+        ensure(seen_envs[0].get(rocq_cache.NO_CACHE_ENV) == "1", "validate --no-cache must export HOLDFAST_NO_CACHE=1")
+        if os.name == "nt":
+            wslenv = seen_envs[0].get("WSLENV", "")
+            ensure(
+                any(entry.split("/", 1)[0] == rocq_cache.NO_CACHE_ENV for entry in wslenv.split(":") if entry),
+                f"Windows validate --no-cache must forward HOLDFAST_NO_CACHE via WSLENV, got {wslenv!r}",
+            )
+
+    observed_parser_bypass: list[bool] = []
+    with (
+        patch("toolchain.packages.build_package", side_effect=lambda *a, **kw: observed_parser_bypass.append(rocq_cache.cache_disabled()) or {}),
+        redirect_stdout(io.StringIO()),
+    ):
+        status = holdfast_parser.main([
+            "--no-cache", "build-package", "ws", "lock", "--output", "out",
+        ])
+    ensure(status == 0 and observed_parser_bypass == [True], f"holdfast-parser --no-cache did not activate bypass: {observed_parser_bypass!r}")
+
+    observed_audit_bypass: list[bool] = []
+
+    def fake_audit(*_args: object, **_kwargs: object) -> int:
+        observed_audit_bypass.append(rocq_cache.cache_disabled())
+        return 0
+
+    with patch("toolchain.contract_audit.run", side_effect=fake_audit):
+        audit_status = holdfast.main(["audit", "--no-cache", "sample.hf"])
+    ensure(audit_status == 0 and observed_audit_bypass == [True], f"holdfast audit --no-cache did not activate bypass: {observed_audit_bypass!r}")
+
+
+def _guest_env_forwarding() -> None:
+    import run as run_mod
+
+    env_without = {k: v for k, v in os.environ.items() if k != rocq_cache.NO_CACHE_ENV}
+    with patch.dict(os.environ, env_without, clear=True):
+        ensure(run_mod._guest_env() is None, "_guest_env should be None when HOLDFAST_NO_CACHE is unset")
+    with patch.dict(os.environ, {rocq_cache.NO_CACHE_ENV: "1", "WSLENV": "FOO/u"}, clear=False):
+        forwarded = run_mod._guest_env()
+        ensure(forwarded is not None, "_guest_env should return env when HOLDFAST_NO_CACHE is set")
+        assert forwarded is not None
+        entries = forwarded.get("WSLENV", "").split(":")
+        ensure("FOO/u" in entries and rocq_cache.NO_CACHE_ENV in entries, f"unexpected WSLENV: {entries!r}")
+
+
+def _proof_harness_reports_bypass() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-bypass-harness-") as tmp:
+        root = Path(tmp)
+        with rocq_cache.bypass_cache():
+            rep_bypassed = proof_harness.query_rocq_cache(root)
+        ensure(rep_bypassed.get("cache_bypassed") is True, f"expected cache_bypassed=True: {rep_bypassed!r}")
+        env_without = {k: v for k, v in os.environ.items() if k != rocq_cache.NO_CACHE_ENV}
+        with patch.dict(os.environ, env_without, clear=True):
+            rep_default = proof_harness.query_rocq_cache(root)
+        ensure(rep_default.get("cache_bypassed") is False, f"expected cache_bypassed=False: {rep_default!r}")
+
+
+def cases() -> list[Case]:
+    return [
+        Case("HOLDFAST_NO_CACHE and bypass_cache disable all Rocq cache roots", _env_and_context_bypass, lane="host"),
+        Case("bypass_cache skips explicit cache_dir on materialize/compile/check_kernel", _explicit_cache_dir_bypassed, lane="host"),
+        Case("validate, holdfast-parser, and holdfast audit propagate --no-cache", _validate_and_cli_flags, lane="host"),
+        Case("tools/run.py forwards HOLDFAST_NO_CACHE through WSLENV", _guest_env_forwarding, lane="host"),
+        Case("proof_harness query_rocq_cache reports cache_bypassed state", _proof_harness_reports_bypass, lane="host"),
+    ]

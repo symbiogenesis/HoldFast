@@ -1859,6 +1859,11 @@ def _run_freehold_handoff(root: Path, args: argparse.Namespace) -> dict[str, obj
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(suggest_on_error=True, description=__doc__)
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="bypass persistent Rocq compile, support, prelude, and rocqchk caches for clean-room replay",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     web = commands.add_parser("emit-web", help="export one exhaustively checked pure Boolean function to JavaScript")
     web.add_argument("source", type=Path)
@@ -2619,6 +2624,22 @@ def main(argv: list[str] | None = None) -> int:
     annotations = "HOLDFAST133" in enabled
     allowed.update(OPT_IN_MATHEMATICAL_LINTS - enabled)
     root = Path(__file__).resolve().parents[3]
+    if args.no_cache:
+        from toolchain import rocq_cache
+
+        with rocq_cache.bypass_cache():
+            return _dispatch_parsed(parser, args, root, allowed, denied, annotations)
+    return _dispatch_parsed(parser, args, root, allowed, denied, annotations)
+
+
+def _dispatch_parsed(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+    root: Path,
+    allowed: set[str],
+    denied: set[str],
+    annotations: bool,
+) -> int:
     try:
         if args.command == "bsp":
             from toolchain import bsp

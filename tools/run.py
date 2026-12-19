@@ -6,6 +6,7 @@ or COMMAND --help for command options.
 """
 
 import io
+import os
 import shlex
 import subprocess
 import sys
@@ -54,12 +55,25 @@ def _usage() -> str:
     return "\n".join(lines)
 
 
+def _guest_env() -> dict[str, str] | None:
+    """Propagate clean-room cache bypass settings across the Windows-to-WSL boundary."""
+    if not os.environ.get("HOLDFAST_NO_CACHE"):
+        return None
+    env = dict(os.environ)
+    existing = [entry for entry in env.get("WSLENV", "").split(":") if entry]
+    if not any(entry.split("/", 1)[0] == "HOLDFAST_NO_CACHE" for entry in existing):
+        existing.append("HOLDFAST_NO_CACHE")
+    env["WSLENV"] = ":".join(existing)
+    return env
+
+
 def _in_guest(root: Path, command: Command, argv: list[str]) -> int:
     """Re-launch a guest command through WSL, from the repository root."""
     print(f"== {command.name} runs in WSL; re-launching there", file=sys.stderr, flush=True)
+    guest_env = _guest_env()
     try:
         return subprocess.run([*GUEST, command.name, *argv],
-                              cwd=root, check=False).returncode
+                              cwd=root, env=guest_env, check=False).returncode
     except OSError as err:
         retry = shlex.join(["python3", "tools/run.py", command.name, *argv])
         print(f"the guest lane could not be reached: {err}\n"

@@ -107,7 +107,8 @@ def _qualification(command: str) -> Step:
     return Step(f"qualify-{args[0]}", (sys.executable, "tools/run.py", *args), 3600)
 
 
-def run(root: Path, steps: tuple[Step, ...], profile: str, *, candidate: bool = False) -> int:
+def run(root: Path, steps: tuple[Step, ...], profile: str, *, candidate: bool = False,
+        no_cache: bool = False) -> int:
     """Run every required step or stop at the first failure, retaining its complete log."""
     if not steps:
         raise ValueError("validation requires at least one step")
@@ -125,11 +126,18 @@ def run(root: Path, steps: tuple[Step, ...], profile: str, *, candidate: bool = 
         if hashing.DIGEST_CACHE_ENV not in os.environ
         else None
     )
-    step_env = (
-        {**os.environ, hashing.DIGEST_CACHE_ENV: str(digest_cache)}
-        if digest_cache is not None
-        else None
-    )
+    step_env: dict[str, str] | None = None
+    if digest_cache is not None or no_cache:
+        step_env = dict(os.environ)
+        if digest_cache is not None:
+            step_env[hashing.DIGEST_CACHE_ENV] = str(digest_cache)
+        if no_cache:
+            step_env["HOLDFAST_NO_CACHE"] = "1"
+            if sys.platform == "win32":
+                existing = [entry for entry in step_env.get("WSLENV", "").split(":") if entry]
+                if not any(entry.split("/", 1)[0] == "HOLDFAST_NO_CACHE" for entry in existing):
+                    existing.append("HOLDFAST_NO_CACHE")
+                step_env["WSLENV"] = ":".join(existing)
     if candidate:
         hashing.flush_persistent_cache()
     prefix = f"{revision[:12]}-{sys.platform}-{profile}" if revision is not None else profile
@@ -200,7 +208,8 @@ def main(argv: list[str] | None = None) -> int:
     name = "full" if args.full else "static" if args.static else "default"
     try:
         steps = plan(sys.platform, args.jobs, full=args.full, static=args.static, no_cache=args.no_cache)
-        return run(corpus.find_root(), steps + tuple(map(_qualification, args.qualify)), name, candidate=args.candidate)
+        return run(corpus.find_root(), steps + tuple(map(_qualification, args.qualify)), name,
+                   candidate=args.candidate, no_cache=args.no_cache)
     except (OSError, RuntimeError, ValueError) as error:
         print(f"FAIL validate: {error}", file=sys.stderr)
         return 1

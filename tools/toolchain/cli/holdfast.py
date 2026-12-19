@@ -362,6 +362,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="protect existing public contracts and require prior obligations from a .hf file")
     audit.add_argument("--ratchet", type=Path, metavar="LEDGER",
                        help="require the tiers of a prior successful audit or module obligations JSON")
+    audit.add_argument("--no-cache", action="store_true",
+                       help="bypass persistent Rocq caches for clean-room kernel replay")
     for name in ("check", "emit", "fmt", "lint"):
         command = commands.add_parser(name)
         command.add_argument("source", type=Path)
@@ -455,8 +457,12 @@ def main(argv: list[str] | None = None) -> int:
     batch_reader.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == "audit":
-        from toolchain import contract_audit
+        from toolchain import contract_audit, rocq_cache
 
+        if args.no_cache:
+            with rocq_cache.bypass_cache():
+                return contract_audit.run(Path(__file__).resolve().parents[3], args.source,
+                                          frozen=args.freeze_contracts, ratchet=args.ratchet)
         return contract_audit.run(Path(__file__).resolve().parents[3], args.source,
                                   frozen=args.freeze_contracts, ratchet=args.ratchet)
     if args.command in {"sarif", "sarif-validate"}:
