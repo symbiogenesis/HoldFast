@@ -5,7 +5,13 @@ from __future__ import annotations
 
 from tests.harness import TOOLS, Case, ensure
 from toolchain import rocq_cache, solver_ledger
-from toolchain.relational_ifc import IfcChecker, IfcExpr, IfcStmt, RelationalContract
+from toolchain.relational_ifc import (
+    IfcChecker,
+    IfcExpr,
+    IfcStmt,
+    RelationalContract,
+    verify_ct_c11_oracle,
+)
 
 INDEPENDENT_CASES = True
 
@@ -19,6 +25,12 @@ _IFC_PROOFS = (
     "product_soundness",
     "declassify_delimited_noninterference",
     "secret_branch_breaks_ct",
+    "secret_load_breaks_ct",
+    "secret_repeat_breaks_ct",
+    "declassify_program_noninterference",
+    "stateful_ct_noninterference_and_leakage",
+    "secret_store_addr_breaks_ct",
+    "secret_to_public_mem_breaks_ni",
 )
 
 
@@ -80,19 +92,48 @@ def _product_program_rocq_replay() -> None:
     )
     verdict2 = checker.check(contract2, ok_body2)
     ensure(verdict2.accepted and verdict1.product_gallina != verdict2.product_gallina, "distinct programs must compile distinctly")
+
+    contract3 = RelationalContract(
+        name="BoundedRepeat",
+        var_labels={"count": "Public", "pub": "Public", "sec": "Secret"},
+        require_constant_time=True,
+    )
+    ok_body3 = IfcStmt(
+        kind="repeat",
+        expr=IfcExpr("var", "count"),
+        body=IfcStmt(
+            kind="seq",
+            stmts=(
+                IfcStmt(
+                    kind="assign",
+                    target="sec",
+                    expr=IfcExpr(
+                        "mask_select",
+                        args=(IfcExpr("var", "sec"), IfcExpr("var", "pub"), IfcExpr("const", value=1)),
+                    ),
+                ),
+                IfcStmt(kind="load", target="pub", expr=IfcExpr("var", "pub")),
+            ),
+        ),
+    )
+    verdict3 = checker.check(contract3, ok_body3)
+    ensure(verdict3.accepted and verdict3.constant_time, "CT bounded repeat should pass")
     solver_ledger.check_kernel_profile(verdict1.product_gallina)
     solver_ledger.check_kernel_profile(verdict2.product_gallina)
+    solver_ledger.check_kernel_profile(verdict3.product_gallina)
 
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [
             *_ifc_rocq_deps(),
             ("ifc_product1.v", verdict1.product_gallina.encode("utf-8")),
             ("ifc_product2.v", verdict2.product_gallina.encode("utf-8")),
+            ("ifc_product3.v", verdict3.product_gallina.encode("utf-8")),
         ],
-        audit_imports=("ifc_product1", "ifc_product2"),
+        audit_imports=("ifc_product1", "ifc_product2", "ifc_product3"),
         theorem_refs=(
             "Product_MaskedKey.product_public_output_and_ct_equal",
             "Product_PublicBranch.product_public_output_and_ct_equal",
+            "Product_BoundedRepeat.product_public_output_and_ct_equal",
         ),
         module_name="Product_Compiled",
         audit_filename="AuditProduct.v",
@@ -108,6 +149,7 @@ def _ifc_and_ct_refusals() -> None:
         var_labels={"pub": "Public", "sec": "Secret"},
         require_constant_time=True,
         allowed_policies=frozenset({"ReleaseDigest"}),
+        mem_labels={"pub_mem": "Public", "sec_mem": "Secret"},
     )
 
     secret_branch = IfcStmt(
@@ -122,6 +164,83 @@ def _ifc_and_ct_refusals() -> None:
     secret_index = IfcStmt(kind="load", target="sec", expr=IfcExpr("var", "sec"))
     v_idx = checker.check(contract, secret_index)
     ensure(not v_idx.accepted and v_idx.diagnostics[0].code == "ifc-ct-secret-index", "secret index allowed")
+
+    secret_repeat = IfcStmt(
+        kind="repeat",
+        expr=IfcExpr("var", "sec"),
+        body=IfcStmt("assign", target="sec", expr=IfcExpr("const", value=1)),
+    )
+    v_rep = checker.check(contract, secret_repeat)
+    ensure(not v_rep.accepted and v_rep.diagnostics[0].code == "ifc-ct-secret-repeat", "secret repeat allowed")
+
+    secret_store_addr = IfcStmt(
+        kind="store",
+        target="sec_mem",
+        index=IfcExpr("var", "sec"),
+        expr=IfcExpr("const", value=1),
+    )
+    v_saddr = checker.check(contract, secret_store_addr)
+    ensure(
+        not v_saddr.accepted and v_saddr.diagnostics[0].code == "ifc-ct-secret-store-addr",
+        "secret store addr allowed",
+    )
+
+    unknown_mem = IfcStmt(
+        kind="store",
+        target="missing_mem",
+        index=IfcExpr("var", "pub"),
+        expr=IfcExpr("var", "pub"),
+    )
+    v_umem = checker.check(contract, unknown_mem)
+    ensure(not v_umem.accepted and v_umem.diagnostics[0].code == "ifc-unknown-mem", "unknown mem allowed")
+
+    secret_to_pub_mem = IfcStmt(
+        kind="store",
+        target="pub_mem",
+        index=IfcExpr("var", "pub"),
+        expr=IfcExpr("var", "sec"),
+    )
+    v_spmem = checker.check(contract, secret_to_pub_mem)
+    ensure(
+        not v_spmem.accepted and v_spmem.diagnostics[0].code == "ifc-secret-to-public-mem",
+        "secret store to public mem allowed",
+    )
+
+    non_ct_contract = RelationalContract(
+        name="NonCTCheck",
+        var_labels={"pub": "Public", "sec": "Secret"},
+        require_constant_time=False,
+        mem_labels={"pub_mem": "Public", "sec_mem": "Secret"},
+    )
+    implicit_pub_mem = IfcStmt(
+        kind="if",
+        expr=IfcExpr("var", "sec"),
+        then_branch=IfcStmt("store", target="pub_mem", index=IfcExpr("var", "pub"), expr=IfcExpr("const", value=1)),
+        else_branch=IfcStmt("skip"),
+    )
+    v_imp_mem = checker.check(non_ct_contract, implicit_pub_mem)
+    ensure(
+        not v_imp_mem.accepted and v_imp_mem.diagnostics[0].code == "ifc-secret-to-public-mem",
+        "implicit secret pc store to public mem allowed",
+    )
+
+    ok_sec_store = IfcStmt(
+        kind="store",
+        target="sec_mem",
+        index=IfcExpr("var", "pub"),
+        expr=IfcExpr("var", "sec"),
+    )
+    v_ok_sec_store = checker.check(contract, ok_sec_store)
+    ensure(v_ok_sec_store.accepted and v_ok_sec_store.constant_time, "public-indexed store to secret mem failed")
+
+    ok_pub_store = IfcStmt(
+        kind="store",
+        target="pub_mem",
+        index=IfcExpr("var", "pub"),
+        expr=IfcExpr("add", args=(IfcExpr("var", "pub"), IfcExpr("const", value=1))),
+    )
+    v_ok_pub_store = checker.check(contract, ok_pub_store)
+    ensure(v_ok_pub_store.accepted and v_ok_pub_store.constant_time, "public store to public mem failed")
 
     direct_leak = IfcStmt(kind="assign", target="pub", expr=IfcExpr("var", "sec"))
     v_leak = checker.check(contract, direct_leak)
@@ -139,9 +258,43 @@ def _ifc_and_ct_refusals() -> None:
     ensure(v_ok_decl.accepted and v_ok_decl.declassifications == ("pub:ReleaseDigest",), "authorized decl failed")
 
 
+def _ct_c11_oracle_replay() -> None:
+    report = verify_ct_c11_oracle()
+    ensure(report.get("freestanding_c11_checked") is True, "freestanding C11 check did not run")
+    opts = report.get("optimizations")
+    ensure(isinstance(opts, dict) and "-O0" in opts and "-O2" in opts, f"missing optimization results: {opts!r}")
+    for opt in ("-O0", "-O2"):
+        entry = opts[opt]
+        ensure(isinstance(entry, dict) and entry.get("returncode") == 0, f"C11 oracle failed at {opt}: {entry!r}")
+    faults = report.get("fault_controls")
+    ensure(isinstance(faults, list) and len(faults) == 4, f"expected 4 fault controls, got {faults!r}")
+    expected_macros = {
+        "HF_IFC_FAULT_SECRET_BRANCH",
+        "HF_IFC_FAULT_SECRET_LOAD_INDEX",
+        "HF_IFC_FAULT_SECRET_STORE_ADDR",
+        "HF_IFC_FAULT_SECRET_PUBLIC_MEM",
+    }
+    seen_macros: set[str] = set()
+    seen_exits: set[int] = set()
+    for fault in faults:
+        ensure(isinstance(fault, dict) and fault.get("caught") is True, f"fault not caught: {fault!r}")
+        macro = fault.get("macro")
+        exit_code = fault.get("exit_code")
+        ensure(isinstance(macro, str) and isinstance(exit_code, int) and exit_code != 0, f"bad fault entry: {fault!r}")
+        seen_macros.add(macro)
+        seen_exits.add(exit_code)
+    ensure(seen_macros == expected_macros, f"unexpected fault macros: {seen_macros!r}")
+    ensure(len(seen_exits) == 4, f"fault exit codes must be distinct: {seen_exits!r}")
+    compcert = report.get("compcert_sail")
+    ensure(isinstance(compcert, dict), f"missing compcert_sail report: {compcert!r}")
+    if compcert.get("available") is True:
+        ensure(compcert.get("exit_code") == 0, f"CompCert 3.17 compile failed: {compcert!r}")
+
+
 def cases() -> list[Case]:
     return [
         Case("Rocq RelationalIFC proofs under minimal CIC and rocqchk", _rocq_relational_ifc_proofs, lane="toolchain"),
         Case("product-program Gallina replay in Rocq and rocqchk", _product_program_rocq_replay, lane="toolchain"),
-        Case("CT secret branch/index, direct leak, and declassify policy checks", _ifc_and_ct_refusals),
+        Case("CT secret branch/index/repeat/store, direct leak, and declassify policy checks", _ifc_and_ct_refusals),
+        Case("freestanding C11 CT/IFC oracle, 4 fault controls, and optional CompCert 3.17", _ct_c11_oracle_replay, lane="toolchain"),
     ]
