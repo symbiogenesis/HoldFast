@@ -262,12 +262,14 @@ def _ct_c11_oracle_replay() -> None:
     report = verify_ct_c11_oracle()
     ensure(report.get("freestanding_c11_checked") is True, "freestanding C11 check did not run")
     opts = report.get("optimizations")
-    ensure(isinstance(opts, dict) and "-O0" in opts and "-O2" in opts, f"missing optimization results: {opts!r}")
+    if not isinstance(opts, dict) or "-O0" not in opts or "-O2" not in opts:
+        raise AssertionError(f"missing optimization results: {opts!r}")
     for opt in ("-O0", "-O2"):
         entry = opts[opt]
         ensure(isinstance(entry, dict) and entry.get("returncode") == 0, f"C11 oracle failed at {opt}: {entry!r}")
     faults = report.get("fault_controls")
-    ensure(isinstance(faults, list) and len(faults) == 4, f"expected 4 fault controls, got {faults!r}")
+    if not isinstance(faults, list) or len(faults) != 4:
+        raise AssertionError(f"expected 4 fault controls, got {faults!r}")
     expected_macros = {
         "HF_IFC_FAULT_SECRET_BRANCH",
         "HF_IFC_FAULT_SECRET_LOAD_INDEX",
@@ -286,7 +288,8 @@ def _ct_c11_oracle_replay() -> None:
     ensure(seen_macros == expected_macros, f"unexpected fault macros: {seen_macros!r}")
     ensure(len(seen_exits) == 4, f"fault exit codes must be distinct: {seen_exits!r}")
     compcert = report.get("compcert_sail")
-    ensure(isinstance(compcert, dict), f"missing compcert_sail report: {compcert!r}")
+    if not isinstance(compcert, dict):
+        raise AssertionError(f"missing compcert_sail report: {report!r}")
     if compcert.get("available") is True:
         ensure(compcert.get("exit_code") == 0, f"CompCert 3.17 compile failed: {compcert!r}")
 

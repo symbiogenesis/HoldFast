@@ -162,8 +162,8 @@ def _replay() -> None:
              "s->state == Live) recycle(s);", "MixedEpochRestore.restore"),
             ("s->epoch >= op.epoch && s->readers)", "s->epoch >= op.epoch && s->readers > 1)",
              "LateRestoreReader.restore"),
-            ("if (op.owner != h->id) return \"ErrCrossPool\";",
-             "if (0 && op.owner != h->id) return \"ErrCrossPool\";",
+            ('if (op.owner != h->id) return "ErrCrossPool";',
+             'if (0 && op.owner != h->id) return "ErrCrossPool";',
              "CrossPoolBorrowRefused.borrow_via_pool_b"),
             ("++h->epoch;", "h->epoch = 1;", "NestedCheckpointRestore.cp2"),
         ):

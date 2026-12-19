@@ -379,7 +379,8 @@ def _c11_oracle_and_fault_controls() -> None:
     report = verify_mutation_c11_oracle()
     ensure(report.get("freestanding_c11_checked") is True, "freestanding C11 check must pass")
     opts = report.get("optimizations")
-    ensure(isinstance(opts, dict) and set(opts) == {"-O0", "-O2"}, f"expected -O0/-O2 results, got {opts!r}")
+    if not isinstance(opts, dict) or set(opts) != {"-O0", "-O2"}:
+        raise AssertionError(f"expected -O0/-O2 results, got {opts!r}")
     for opt, res in opts.items():
         ensure(isinstance(res, dict) and res.get("returncode") == 0, f"C11 oracle failed at {opt}: {res!r}")
     ensure(
@@ -395,7 +396,8 @@ def _c11_oracle_and_fault_controls() -> None:
         "HF_MUT_FAULT_RETIRE_PENDING",
         "HF_MUT_FAULT_AWAIT_WITH_TOKEN",
     }
-    ensure(isinstance(faults, list) and len(faults) == 6, f"expected 6 fault controls, got {faults!r}")
+    if not isinstance(faults, list) or len(faults) != 6:
+        raise AssertionError(f"expected 6 fault controls, got {faults!r}")
     seen_macros: set[str] = set()
     seen_codes: set[int] = set()
     for fault in faults:
@@ -408,7 +410,8 @@ def _c11_oracle_and_fault_controls() -> None:
     ensure(seen_macros == expected_macros, f"fault macro mismatch: {seen_macros!r}")
     ensure(len(seen_codes) == 6, f"expected 6 distinct fault exit codes, got {seen_codes!r}")
     compcert = report.get("compcert_sail")
-    ensure(isinstance(compcert, dict), f"missing compcert_sail report: {report!r}")
+    if not isinstance(compcert, dict):
+        raise AssertionError(f"missing compcert_sail report: {report!r}")
     if compcert.get("available") is True:
         ensure(compcert.get("exit_code") == 0, f"CompCert 3.17 compile failed: {compcert!r}")
 

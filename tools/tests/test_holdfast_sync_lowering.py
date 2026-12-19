@@ -981,8 +981,8 @@ int main(void) {
         capacity = max(bits // 4, 8)
         ordered = sorted({v & maximum for v in raw_hex_transitions})
         hex_values_by_label[label] = (bits, capacity, tag, ordered)
-        for spec in hex_specs:
-            hex_defs.append(f"""
+        hex_defs.extend(
+            f"""
 public TextBuilder<{capacity}> RenderHex{label}_{spec}({hf_type} value, bool prefix)
 {{
     var TextBuilder<{capacity}> tb = TextBuilder.Empty();
@@ -992,20 +992,24 @@ public TextBuilder<{capacity}> RenderHex{label}_{spec}({hf_type} value, bool pre
     }}
     return tb.Write($"{{value:{spec}}}");
 }}
-""")
+"""
+            for spec in hex_specs
+        )
         items = [f"{v}{suffix}" for v in ordered]
         hex_driver.append(f"""
     static const {c_type} hex{label}[] = {{{", ".join(items)}}};
 """)
-        for spec in hex_specs:
-            hex_driver.append(f"""
+        hex_driver.extend(
+            f"""
     for (unsigned long i = 0; i < sizeof(hex{label}) / sizeof(hex{label}[0]); ++i) {{
         for (int prefix = 0; prefix <= 1; ++prefix) {{
             RenderHex{label}_{spec}(&tb, hex{label}[i], prefix);
             observe(&tb);
         }}
     }}
-""")
+"""
+            for spec in hex_specs
+        )
     hex_driver.append("    return 0;\n}\n")
     hex_source = "".join(hex_defs).encode("ascii")
     hex_parsed, hex_checked = _parse_and_elaborate(hex_source)

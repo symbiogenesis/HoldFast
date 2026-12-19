@@ -9,6 +9,7 @@ import json
 import tempfile
 from pathlib import Path
 
+from tests.harness import TOOLS, Case, ensure
 from toolchain import handler_laws, rocq_cache, solver_ledger
 from toolchain.handler_laws import (
     BoundSpec,
@@ -22,8 +23,6 @@ from toolchain.handler_laws import (
     SlotEventSpec,
     compute_bounds,
 )
-
-from tests.harness import TOOLS, Case, ensure
 
 INDEPENDENT_CASES = True
 
@@ -474,14 +473,14 @@ def _handler_c11_oracle_replay() -> None:
     report = handler_laws.verify_handler_c11_oracle()
     ensure(report.get("freestanding_c11_checked") is True, "freestanding C11 check must pass")
     opts = report.get("optimizations")
-    ensure(isinstance(opts, dict) and set(opts.keys()) == {"-O0", "-O2"}, f"unexpected optimizations: {opts!r}")
-    assert isinstance(opts, dict)
+    if not isinstance(opts, dict) or set(opts.keys()) != {"-O0", "-O2"}:
+        raise AssertionError(f"unexpected optimizations: {opts!r}")
     for opt in ("-O0", "-O2"):
         entry = opts[opt]
         ensure(isinstance(entry, dict) and entry.get("returncode") == 0, f"{opt} did not return 0: {entry!r}")
     faults = report.get("fault_controls")
-    ensure(isinstance(faults, list) and len(faults) == 6, f"expected 6 fault controls, got {faults!r}")
-    assert isinstance(faults, list)
+    if not isinstance(faults, list) or len(faults) != 6:
+        raise AssertionError(f"expected 6 fault controls, got {faults!r}")
     expected_macros = {
         "HF_HA_FAULT_DOUBLE_RESUME",
         "HF_HA_FAULT_STALE_INC_OBSERVE",
@@ -493,16 +492,16 @@ def _handler_c11_oracle_replay() -> None:
     seen_macros: set[object] = set()
     seen_codes: set[object] = set()
     for entry in faults:
-        ensure(isinstance(entry, dict), f"fault entry must be dict: {entry!r}")
-        assert isinstance(entry, dict)
+        if not isinstance(entry, dict):
+            raise AssertionError(f"fault entry must be dict: {entry!r}")
         ensure(entry.get("caught") is True and entry.get("exit_code") != 0, f"fault must be caught: {entry!r}")
         seen_macros.add(entry.get("macro"))
         seen_codes.add(entry.get("exit_code"))
     ensure(seen_macros == expected_macros, f"fault macro mismatch: {seen_macros!r}")
     ensure(len(seen_codes) == 6, f"fault exit codes must be distinct: {seen_codes!r}")
     compcert = report.get("compcert_sail")
-    ensure(isinstance(compcert, dict), f"unexpected compcert_sail report: {compcert!r}")
-    assert isinstance(compcert, dict)
+    if not isinstance(compcert, dict):
+        raise AssertionError(f"unexpected compcert_sail report: {compcert!r}")
     if compcert.get("available") is True:
         ensure(compcert.get("exit_code") == 0, f"CompCert compile failed: {compcert!r}")
         line_count = compcert.get("assembly_line_count")
