@@ -896,6 +896,193 @@ def _retained_inline_erasure() -> None:
                 )
 
 
+def _retained_toplevel_erasure() -> None:
+    authored = b"""module ToplevelErasure;
+
+public /* spec def */ definition Nat SpecBase(Nat a, Nat b) => a + b;
+
+public /* main law */ theorem LawComm(Nat a, Nat b)
+    ensures a + b == b + a
+    proof
+    {
+        assert a + b == b + a;
+    }
+
+private /* helper */ lemma LemmaRefl(Nat x)
+    ensures x == x
+    proof
+    {
+        assert x == x;
+    }
+
+public u32 ExecAdd(u32 a, u32 b)
+    requires a <= 100u32 && b <= 100u32
+{
+    return a.WrappingAdd(b);
+}
+"""
+    with tempfile.TemporaryDirectory() as tmp:
+        directory = Path(tmp)
+        source = directory / "toplevel_erasure.hf"
+        c_source = directory / "toplevel_erasure.c"
+        snapshot_path = directory / "toplevel_erasure.json"
+        source.write_bytes(authored)
+        status, _ = _invoke_lowering_cli("lower-sync", str(source), "--output", str(c_source))
+        ensure(status == 0, "lower-sync refused the top-level erasure fixture")
+        status, exported = _invoke_lowering_cli("inspect-lowering", str(source), "--output", str(snapshot_path))
+        ensure(status == 0, "inspect-lowering refused the top-level erasure fixture")
+        c_bytes = c_source.read_bytes()
+        args = ("inspect-lowering", str(source), "--snapshot", str(snapshot_path), "--c-source", str(c_source))
+
+        def query(operation: str, **selectors: object) -> tuple[int, dict[str, object]]:
+            return _invoke_lowering_cli(*args, "--query-json", json.dumps({"operation": operation, **selectors}))
+
+        def rehash(rebound: dict[str, object], new_c: bytes | None = None) -> str:
+            binding = cast("dict[str, object]", rebound["binding"])
+            receipt = cast("dict[str, object]", rebound["receipt"])
+            cast("dict[str, object]", rebound["lowering"])["erased_proof_sites"] = receipt["erased_proof_sites"]
+            source_map = cast("list[dict[str, object]]", rebound["source_map"])
+            for section in (rebound, binding, receipt):
+                section["source_map_sha256"] = json_digest(source_map)
+            if new_c is not None:
+                c_digest = sha256_bytes(new_c)
+                for section in (rebound, binding, receipt):
+                    section["lowered_c_sha256"] = c_digest
+                c_source.write_bytes(new_c)
+            else:
+                c_source.write_bytes(c_bytes)
+            del binding["snapshot_sha256"]
+            digest = json_digest(rebound)
+            binding["snapshot_sha256"] = digest
+            snapshot_path.write_bytes(canonical_bytes(rebound))
+            return digest
+
+        refused_compiler = AssertionError("retained top-level erasure query invoked a compiler stage")
+        with (
+            patch.object(parser, "cached_build", side_effect=refused_compiler),
+            patch.object(elaborate, "elaborate", side_effect=refused_compiler),
+            patch.object(sync_lowering, "lower_module", side_effect=refused_compiler),
+        ):
+            status, result = query("erased-proofs")
+            ensure(status == 0 and result["total"] == 3, f"expected 3 top-level erased proofs: {result}")
+            items = cast("list[dict[str, object]]", result["items"])
+            by_name = {cast("str", item["declaration"]): item for item in items}
+            ensure(
+                by_name["SpecBase"]["kind"] == "definition"
+                and by_name["LawComm"]["kind"] == "theorem"
+                and by_name["LemmaRefl"]["kind"] == "lemma",
+                f"unexpected top-level erased proof kinds: {items}",
+            )
+
+            # A comment mentioning the erased theorem name in lowered C must still be accepted.
+            commented_c = c_bytes + b"\n/* erased theorem LawComm */\n// static inline void LawComm(void);\n"
+            rebound_comment = copy.deepcopy(exported)
+            rebound_comment["c_line_count"] = len(commented_c.decode("utf-8").splitlines())
+            comment_digest = rehash(rebound_comment, commented_c)
+            status, result = query("erased-proofs", snapshot=comment_digest)
+            ensure(
+                status == 0 and result["total"] == 3,
+                f"comment mentioning erased theorem in C was refused: {result}",
+            )
+
+            exec_sig = next(
+                sig
+                for sig in cast("list[dict[str, object]]", cast("dict[str, object]", exported["receipt"])["executable_signatures"])
+                if sig["name"] == "ExecAdd"
+            )
+            exec_span = cast("list[int]", exec_sig["span"])
+            exec_line = authored.count(b"\n", 0, exec_span[0]) + 1
+
+            cases_spec: tuple[tuple[str, Callable[[dict[str, object], list[dict[str, object]]], bytes | None]], ...] = (
+                (
+                    "theorem-wrong-kind",
+                    lambda _r, sites: (
+                        next(s for s in sites if s["declaration"] == "LawComm").__setitem__("kind", "lemma"),
+                        None,
+                    )[1],
+                ),
+                (
+                    "theorem-wrong-declaration",
+                    lambda _r, sites: (
+                        next(s for s in sites if s["declaration"] == "LawComm").__setitem__("declaration", "OtherLaw"),
+                        None,
+                    )[1],
+                ),
+                (
+                    "duplicate-toplevel",
+                    lambda _r, sites: (
+                        sites.append(dict(next(s for s in sites if s["declaration"] == "LawComm"))),
+                        None,
+                    )[1],
+                ),
+                (
+                    "span-points-at-executable",
+                    lambda _r, sites: (
+                        next(s for s in sites if s["declaration"] == "LawComm").update(
+                            {"span": exec_span, "source_line": exec_line, "source_column": 1},
+                        ),
+                        None,
+                    )[1],
+                ),
+                (
+                    "declaration-collides-with-executable",
+                    lambda _r, sites: (
+                        next(s for s in sites if s["declaration"] == "LawComm").__setitem__("declaration", "ExecAdd"),
+                        None,
+                    )[1],
+                ),
+                (
+                    "empty-span",
+                    lambda _r, sites: (
+                        next(s for s in sites if s["declaration"] == "LawComm").__setitem__(
+                            "span",
+                            [
+                                cast("list[int]", next(s for s in sites if s["declaration"] == "LawComm")["span"])[0],
+                                cast("list[int]", next(s for s in sites if s["declaration"] == "LawComm")["span"])[0],
+                            ],
+                        ),
+                        None,
+                    )[1],
+                ),
+                (
+                    "definition-wrong-declaration",
+                    lambda _r, sites: (
+                        next(s for s in sites if s["declaration"] == "SpecBase").__setitem__("declaration", "OtherDef"),
+                        None,
+                    )[1],
+                ),
+                (
+                    "definition-wrong-kind",
+                    lambda _r, sites: (
+                        next(s for s in sites if s["declaration"] == "SpecBase").__setitem__("kind", "theorem"),
+                        None,
+                    )[1],
+                ),
+                (
+                    "tampered-c-header-emits-theorem",
+                    lambda rebound, _sites: (
+                        tampered_c := c_bytes + b"\nstatic inline void LawComm(void);\n",
+                        rebound.__setitem__("c_line_count", len(tampered_c.decode("utf-8").splitlines())),
+                        tampered_c,
+                    )[2],
+                ),
+            )
+
+            for label, mutate in cases_spec:
+                rebound = copy.deepcopy(exported)
+                receipt = cast("dict[str, object]", rebound["receipt"])
+                sites = cast("list[dict[str, object]]", receipt["erased_proof_sites"])
+                new_c = mutate(rebound, sites)
+                digest = rehash(rebound, new_c)
+                status, result = query("erased-proofs", snapshot=digest)
+                ensure(
+                    status == 1
+                    and result["code"] == "malformed-snapshot"
+                    and "erased proof" in cast("str", result["message"]),
+                    f"rehashed {label} snapshot was not refused as malformed erased proof: {result}",
+                )
+
+
 def _retained_source_offset_query() -> None:
     statement = b"let exact_sum = a + b;"
     assertion = b"assert exact_sum == a + b;"
@@ -1473,6 +1660,7 @@ def cases() -> list[Case]:
         Case("lowering-inspection-retained-cli", _retained_lowering_inspection_cli, lane="toolchain"),
         Case("lowering-inspection-retained-operation-origins", _retained_operation_origins, lane="toolchain"),
         Case("lowering-inspection-retained-inline-erasure", _retained_inline_erasure, lane="toolchain"),
+        Case("lowering-inspection-retained-toplevel-erasure", _retained_toplevel_erasure, lane="toolchain"),
         Case("lowering-inspection-retained-source-offset", _retained_source_offset_query, lane="toolchain"),
         Case("lowering-inspection-retained-calls", _retained_lowering_call_queries, lane="toolchain"),
         Case("lowering-inspection-distinct-call-sites", _retained_lowering_distinct_calls, lane="toolchain"),

@@ -431,8 +431,14 @@ and offsets outside the source, refuse.
 The reader checks that each inline `assert` or `proof` receipt has exactly one
 erased source-map site with the same declaration and authored span, and that the
 span starts at the recorded keyword. Missing and duplicate sites refuse.
-Standalone theorems, lemmas and definitions have receipt entries without C map
-sites.
+Standalone `theorem`, `lemma` and `definition` receipt entries have no C map
+sites. The reader checks that each entry has a non-empty unique authored span
+starting with optional visibility (`public`, `internal` or `private`), trivia
+and the matching keyword, with the recorded declaration name matching the
+`theorem` or `lemma` name or appearing as a whole identifier before the
+`definition` body delimiter (`=>`, `{` or `;`). It refuses erased declarations
+that also appear in `executable_signatures`, in non-erased source-map entries
+or in emitted C function headers outside comments and literals.
 
 Call queries include the authored expression and the generated C line range.
 Resolved statement calls include the callee's authored declaration span.
