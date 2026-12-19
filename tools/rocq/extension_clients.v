@@ -791,6 +791,58 @@ Proof.
   now rewrite Hfull.
 Qed.
 
+Theorem mut_client_cross_cell_handle_refused :
+  forall cc h req,
+    MutationCellLaws.ch_cell h <> MutationCellLaws.cc_id cc ->
+    MutationCellLaws.handle_valid cc h = false /\
+    MutationCellLaws.cc_commit_add cc h req = None.
+Proof.
+  intros cc h req Hneq.
+  unfold MutationCellLaws.cc_commit_add, MutationCellLaws.handle_valid.
+  apply Nat.eqb_neq in Hneq.
+  rewrite Hneq, Bool.andb_false_r.
+  cbn.
+  split; reflexivity.
+Qed.
+
+Theorem mut_client_duplicate_req_id_refused :
+  forall cc req amt,
+    In req (map MutationCellLaws.ao_req (MutationCellLaws.cc_tokens cc)) ->
+    MutationCellLaws.cc_issue_allowance cc req amt = None.
+Proof.
+  intros cc req amt Hin.
+  unfold MutationCellLaws.cc_issue_allowance.
+  apply MutationCellLaws.has_req_In in Hin.
+  rewrite Hin, Bool.orb_true_r.
+  reflexivity.
+Qed.
+
+Theorem mut_client_precommit_join_and_postcancel_commit_refused :
+  forall st cid ch st' h,
+    find_child cid (mcs_children st) = Some ch ->
+    mc_phase ch = HandlerAsyncLaws.PhasePreCommit ->
+    mc_join_child st cid = None /\
+    (mc_cancel_child st cid = (HandlerAsyncLaws.CtrlCancelCancelled, st') ->
+     mc_commit_child st' cid h = None /\
+     mc_cancel_child st' cid = (HandlerAsyncLaws.CtrlNotLive, st')).
+Proof.
+  intros st cid ch st' h Hfind Hphase.
+  split.
+  - unfold mc_join_child. rewrite Hfind, Hphase. reflexivity.
+  - intro Hcan.
+    unfold mc_cancel_child in Hcan.
+    rewrite Hfind, Hphase in Hcan.
+    destruct (MutationCellLaws.cc_cancel_precommit (mcs_cell st) (mc_req_id ch)) as [cc' |] eqn:Hcc;
+      [| discriminate].
+    inversion Hcan; subst; clear Hcan.
+    unfold mc_commit_child, mc_cancel_child. cbn.
+    rewrite (find_update_child_same cid
+      (fun _ => mkClientChild (mc_child_id ch) (mc_req_id ch) (mc_amount ch)
+        HandlerAsyncLaws.PhaseTerminal true (mc_joined ch) false)
+      (mcs_children st) ch eq_refl Hfind).
+    cbn. split; reflexivity.
+Qed.
+
 (* ================================================================= *)
 (* Part 3: Q25bl Cell Protocols and Snapshot Invalidation            *)
 (* ================================================================= *)
