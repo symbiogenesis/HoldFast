@@ -243,6 +243,16 @@ construct suggestions from supplied loan modes, effect sets and numeric types.
 Check a suggestion in the source context before relying on it.
 [Authoring helpers](../../tools/toolchain/authoring.py)
 
+Before publishing a checked fix, apply its edits to the exact in-memory source
+snapshot and recheck the candidate with the same compiler, options and dependency
+closure. For a lint, require the selected finding to be addressed and preserve
+checked meaning using a rule-specific equivalence check. For a diagnostic repair,
+require that the intended judgment succeeds and that the candidate passes its
+declared checker endpoint. Such a repair may supply missing information, for
+example a dependent match motive. Bind the preview to its producer, inputs,
+candidate bytes and editor document versions. Stale, ambiguous, incomplete or
+failed rechecks prevent publication of a checked edit.
+
 The mathematical compiler reports both the conflicting read and where the
 exclusive loan starts. For a first formatting hole that reads the built-in
 `builder.Written` count directly with a fixed-width hexadecimal format,

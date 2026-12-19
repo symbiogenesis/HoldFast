@@ -248,6 +248,30 @@ compiler option and target to test stale queries, edits and cross-snapshot handl
 Test malformed versions, unsupported views, incomplete input and truncation
 status. Inspection is read-only. Checked generation retains its own obligations.
 
+### Derived compiler facts
+
+Use a complete, immutable compiler snapshot for declarative package analyses.
+Keep each relation at the visibility of the source facts it reads. Imports
+contribute their published facts. Use derived facts for read-only reports and
+keep proof premises under the existing compiler and kernel checks.
+
+Recursive rules must be monotone over a finite-height lattice with an explicit
+bottom and deterministic join. Each rule binds values from finite input tables
+or declared finite domains. Set union, Boolean disjunction and maximum over a
+bounded domain qualify. A constant-valued cell has an explicit conflict value
+or refuses incompatible contributions. Rules that test for absence need a
+sealed input relation or a completed earlier stratum. Excess work, conflicting
+facts and incomplete producers have distinct refusal or partial outcomes.
+
+Explain derived rows with the originating rule, checked source facts and
+premise rows. Share repeated derivations and give recursive premises their
+finite supporting derivation. A revision comparison requires each side's
+complete result and the same rule, schema and projection identities. Match rows
+by declared semantic keys across revisions. Snapshot handles and source spans
+remain local to each input. Ignore source movement when the derived values
+agree. Report additions, removals and changed values with their respective
+derivations.
+
 ### Pure development snapshot increment
 
 `python tools/run.py holdfast inspect SOURCE` gives the pure worker five seconds
@@ -1110,11 +1134,46 @@ manifest directory. `native` elaborates and lowers `source`, compiles its C11
 `replay` checks `source` or `workspace` and `lock` with cold Rocq and
 `rocqchk`, reporting the emitted Gallina or locked source endpoint. `reject` checks
 `source` or `workspace` and `lock` and requires the expected diagnostic
-`kind`, `line`, and `column`. Use `message_contains` to specify the required
-diagnostic text. Setup errors and unexpected diagnostics fail the case. Each
-result records its own evidence endpoint.
+`kind`, `line`, and `column`. Add `rule` to match a stable checker rule at that
+site without depending on diagnostic wording. Use `message_contains` when the
+diagnostic text is part of the expectation. A locked case can also require a
+`module` to identify which module in the closure raises the diagnostic. Setup
+errors and unexpected diagnostics fail the case. Each result records its own
+evidence endpoint and the requested rule and module when matched.
 [Copy-service manifest](../../examples/copy_service.cases.toml) ·
 [Independent package trial](../../PLAN.md#q25bb)
+
+| Rule ID | Checker condition |
+| --- | --- |
+| `contract.boolean-precondition` | Active facts do not establish an invoked callable's Boolean `requires` clause. |
+| `loan.span-argument-disjointness` | Arguments from a common byte-span owner cannot be proved disjoint at a call that includes an exclusive loan. |
+| `refinement.nat-subtraction-bound` | The checker cannot establish the operand bound for `Nat` subtraction. |
+| `refinement.nonzero-divisor` | The checker cannot establish a nonzero divisor for `Nat` or fixed-width integer division or remainder. |
+
+Unknown rule names fail manifest validation, including `--list`. A rule-qualified
+case fails if checking succeeds or if the error has a different or absent rule,
+even when its kind and location match. The [checker rule inventory](../../tools/toolchain/ast.py)
+defines these stable identifiers.
+
+### Proof-aware mutation checks
+
+Start from a checked baseline and change one well-typed operation at a time
+while freezing the original specification, assumptions and proof policy.
+Bind each mutant to its baseline declaration and source site, checked
+representation and operator or operand substitution. Replay the original
+proofs, refinements or model properties against the mutant at their original
+evidence endpoints. Report the first decisive changed obligation with its
+stable rule or independently replayed counterexample.
+
+Record mutants that fail before the intended check as invalid. A timeout or
+tool failure is inconclusive. A mutant that passes all
+selected checks survives unless a replayed equivalence witness establishes
+the relevant equality. Use an appropriate kernel-checked algebraic law or a
+complete finite case proof. Equivalence includes the properties observed by
+the original endpoint, such as effects and integer overflow conditions when
+applicable. Reserve sampling for finding differences and require checked proofs
+to certify equivalence.
+[Artifact mutation requirements](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 
 ### Selecting affected checks, proofs and tests
 
