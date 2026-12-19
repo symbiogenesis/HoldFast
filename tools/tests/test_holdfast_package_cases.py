@@ -72,13 +72,13 @@ def _rule_manifest() -> None:
     with TemporaryDirectory(prefix="holdfast-rule-case-") as temporary:
         directory = Path(temporary)
         path = directory / "cases.toml"
-        path.write_text('''schema = 1
+        path.write_text("""schema = 1
 [[case]]
 name = "unknown-rule"
 kind = "reject"
 source = "input.hf"
 diagnostic = { kind = "type", line = 2, column = 1, rule = "refinement.unknown" }
-''', encoding="utf-8")
+""", encoding="utf-8")
         (directory / "input.hf").write_text("module M;\n", encoding="utf-8")
         with raises(ValueError) as error:
             package_cases.run_manifest(ROOT, path, list_only=True)
@@ -98,12 +98,12 @@ def _typed_rules() -> None:
         entries = ["schema = 1\n"]
         for name, (body, operator, rule) in sources.items():
             (directory / f"{name}.hf").write_text(f"module M;\n{body}\n", encoding="utf-8")
-            entries.append(f'''[[case]]
+            entries.append(f"""[[case]]
 name = "{name}"
 kind = "reject"
 source = "{name}.hf"
 diagnostic = {{ kind = "type", line = 2, column = {body.index(operator) + 2}, rule = "{rule}" }}
-''')
+""")
         manifest.write_text("\n".join(entries), encoding="utf-8")
         result = package_cases.run_manifest(ROOT, manifest)
         observed = [cast("dict[str, object]", case["diagnostic"])["rule"]
@@ -149,14 +149,14 @@ public definition Nat Guarded(Nat n)
         lock = directory / "scale.lock"
         packages.lock_package(ROOT, workspace, "scale", "v1", lock)
         manifest = directory / "cases.toml"
-        text = f'''schema = 1
+        text = f"""schema = 1
 [[case]]
 name = "unproved-call-condition"
 kind = "reject"
 workspace = "workspace"
 lock = "scale.lock"
 diagnostic = {{ kind = "type", line = 5, column = {call.index("Guarded") + 1}, rule = "contract.boolean-precondition", module = "Scale.Calibration" }}
-'''
+"""
         manifest.write_text(text, encoding="utf-8")
         result = package_cases.run_manifest(ROOT, manifest)
         (case,) = cast("list[dict[str, object]]", result["cases"])

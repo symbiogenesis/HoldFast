@@ -60,14 +60,15 @@ def _inspect_diff(base_path: Path, head_path: Path) -> int:
         before = inspect(base.data, uri=base.path.resolve().as_uri())
         after = inspect(head.data, uri=head.path.resolve().as_uri())
         result = inspection_diff.compare(before, after)
-        encoded = json.dumps(result, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
-        if len(encoded) > MAX_EXPORT_BYTES:
-            raise ValueError("inspection comparison exceeds export limit")
         for source, snapshot in ((base, before), (head, after)):
             _inspection_unchanged(source, cast("dict[str, object]", snapshot.export()["binding"]))
             ensure_unchanged(source)
     except (OSError, ValueError) as error:
         print(f"inspect-diff: {error}", file=sys.stderr)
+        return 1
+    encoded = json.dumps(result, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    if len(encoded) > MAX_EXPORT_BYTES:
+        print("inspect-diff: inspection comparison exceeds export limit", file=sys.stderr)
         return 1
     print(encoded)
     return 0
