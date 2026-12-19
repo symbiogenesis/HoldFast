@@ -250,7 +250,7 @@ _INT_SPECS: dict[str, _IntSpec] = {
 }
 _U8 = _INT_SPECS["u8"].const
 _USIZE = _INT_SPECS["usize"].const
-_SYMBOLIC_SIGNED_DECIMAL = ("i32", "i64")
+_SYMBOLIC_DECIMAL = ("u16", "u32", "u64", "usize", "i32", "i64")
 _WORD_SPAN_ELEMENTS = frozenset((_USIZE, _INT_SPECS["i64"].const))
 _INT_INTRINSICS = {
     "ShiftLeft",
@@ -960,7 +960,7 @@ _GALLINA = {
     },
     **{
         f"int_decimal_bytes_{name}": f"(holdfast_int_decimal_bytes ({_INT_SPECS[name].tag} : Corelib.Init.Datatypes.nat))"
-        for name in _SYMBOLIC_SIGNED_DECIMAL
+        for name in _SYMBOLIC_DECIMAL
     },
     **{
         f"int_from_{src.name}_{dst.name}": (
@@ -3408,7 +3408,7 @@ Proof.
 Qed.
 """
 
-_SIGNED_DECIMAL_PRELUDE = """Fixpoint holdfast_decimal_digits
+_DECIMAL_PRELUDE = """Fixpoint holdfast_decimal_digits
     (fuel : nat) (divisor magnitude : holdfast_bits) (digits : holdfast_Seq nat) : holdfast_Seq nat :=
   match fuel with
   | O => digits

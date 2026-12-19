@@ -10,9 +10,9 @@ from toolchain.ast import (
 from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
+    _DECIMAL_PRELUDE,
     _NAT,
-    _SIGNED_DECIMAL_PRELUDE,
-    _SYMBOLIC_SIGNED_DECIMAL,
+    _SYMBOLIC_DECIMAL,
     _U8,
     MAX_STRING_BYTES,
     Node,
@@ -299,15 +299,15 @@ class _StringsMixin:
                     elif hole_type == _U8 and spec in {"", "d", "b"}:
                         count_bytes(1)
                         chunk_terms.append(self._byte_digits(hole_binding.term, 2 if spec == "b" else 10))
-                    elif hole_int_spec is not None and hole_int_spec.name in _SYMBOLIC_SIGNED_DECIMAL and spec in {"", "d"}:
+                    elif hole_int_spec is not None and hole_int_spec.name in _SYMBOLIC_DECIMAL and spec in {"", "d"}:
                         count_bytes(1)
                         name = f"int_decimal_bytes_{hole_int_spec.name}"
                         formatter = _constant(name)
                         if name not in self.constants:
                             byte_sequence = _app(_constant("Seq"), _NAT)
                             self.constants[name] = _Binding(formatter, self.pi(hole_type, byte_sequence))
-                        if _SIGNED_DECIMAL_PRELUDE not in self.output:
-                            self.output.append(_SIGNED_DECIMAL_PRELUDE)
+                        if _DECIMAL_PRELUDE not in self.output:
+                            self.output.append(_DECIMAL_PRELUDE)
                         chunk_terms.append(_app(formatter, hole_binding.term))
                     elif spec.lower() in {"x", "x2", "x4", "x8"} and (hole_int_spec is None or not hole_int_spec.signed):
                         op = "nat_hex_bytes" if hole_int_spec is None else f"int_hex_bytes_{hole_int_spec.name}"

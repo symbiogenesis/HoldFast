@@ -640,6 +640,123 @@ Print Assumptions {name}.
                str(rejected.exception))
 
 
+def _text_builder_unsigned_decimal() -> None:
+    definitions = ["module UnsignedDecimal;\n"]
+    driver = [r"""
+#include <stdio.h>
+static void observe(const struct holdfast_text_builder *tb) {
+    printf("%d %lu ", tb->fits, tb->written);
+    for (unsigned long i = 0; i < tb->capacity; ++i) printf("%02x", (unsigned int)tb->bytes[i]);
+    putchar('\n');
+}
+int main(void) {
+    struct holdfast_text_builder tb;
+"""]
+    widths = (
+        ("16", "u16", 16, "unsigned short", "U", 1),
+        ("32", "u32", 32, "unsigned int", "U", 2),
+        ("64", "u64", 64, "unsigned long", "UL", 3),
+        ("Usize", "usize", 64, "unsigned long", "UL", 4),
+    )
+    cases_by_label: dict[str, tuple[str, int, int, int, list[int]]] = {}
+    for label, hf_type, bits, c_type, suffix, tag in widths:
+        maximum = (1 << bits) - 1
+        capacity = len(str(maximum))
+        values = {0, 1, maximum - 1, maximum}
+        for power in (10**n for n in range(1, len(str(maximum)))):
+            values.update((power - 1, power, power + 1))
+        ordered = sorted(values)
+        cases_by_label[label] = (hf_type, bits, capacity, tag, ordered)
+        definitions.append(f"""
+public TextBuilder<{capacity}> Render{label}({hf_type} value, bool prefix)
+{{
+    var TextBuilder<{capacity}> tb = TextBuilder.Empty();
+    if (prefix) {{
+        tb.Write($"!");
+        return tb.Write($"{{value:d}}");
+    }}
+    return tb.Write($"{{value}}");
+}}
+""")
+        items = [f"{value}{suffix}" for value in ordered]
+        driver.append(f"""
+    static const {c_type} values{label}[] = {{{", ".join(items)}}};
+    for (unsigned long i = 0; i < sizeof(values{label}) / sizeof(values{label}[0]); ++i) {{
+        for (int prefix = 0; prefix <= 1; ++prefix) {{
+            Render{label}(&tb, values{label}[i], prefix);
+            observe(&tb);
+        }}
+    }}
+""")
+    driver.append("    return 0;\n}\n")
+    source = "".join(definitions).encode("ascii")
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    exports = solver_ledger.math_exports(checked.gallina)
+    module = elaborate.gallina_module_name("UnsignedDecimal")
+    expected = []
+    proofs = []
+    for label, (_hf_type, bits, capacity, tag, values) in cases_by_label.items():
+        [render] = [name for name in exports if name.endswith(f"_Render{label}")]
+        maximum = (1 << bits) - 1
+        proof_values = {0, 1, 9, 10, 99, 100, 999, 1000, 10 ** (capacity - 1) - 1, 10 ** (capacity - 1), maximum - 1, maximum}
+        for index, value in enumerate(values):
+            for prefixed in (False, True):
+                prefix = b"!" if prefixed else b""
+                text = prefix + str(value).encode("ascii")
+                fits = len(text) <= capacity
+                written = text if fits else prefix
+                expected.append(f"{int(fits)} {len(written)} {written.hex().ljust(2 * capacity, '0')}\n")
+                if value not in proof_values:
+                    continue
+                bits_term = "holdfast_bnil"
+                for bit in reversed(f"{value:0{bits}b}"):
+                    bits_term = f"(holdfast_bcons {'true' if bit == '1' else 'false'} {bits_term})"
+                sequence = "(holdfast_Seq_Empty nat)"
+                for byte in reversed(written):
+                    sequence = f"(holdfast_Seq_Cons nat {byte} {sequence})"
+                name = f"unsigned_{label.lower()}_{index}_{int(prefixed)}"
+                proofs.append(f"""
+Example {name} : {module}.{render} (holdfast_mk_int {tag} {bits_term}) {str(prefixed).lower()}
+    = holdfast_text_builder {capacity} {str(fits).lower()} {sequence}.
+Proof. vm_compute. reflexivity. Qed.
+Print Assumptions {name}.
+""")
+    witness = "".join(expected)
+    program = "".join(driver)
+    ensure(sync_lowering.verify_lowered_c(lowered, program)["stdout"] == witness,
+           "unsigned decimal interpolation disagrees with the decimal oracle")
+    marker = "static inline int holdfast_sync_tb_write_usize("
+    prelude, c_function, after_start = lowered.c_source.partition(marker)
+    ensure(bool(c_function), "missing unsigned decimal lowering helper")
+    end_marker = "static inline int holdfast_sync_tb_write_u8("
+    helper_body, next_function, rest = after_start.partition(end_marker)
+    ensure(bool(next_function), "could not bound holdfast_sync_tb_write_usize helper")
+    for correct, fault in (
+        ("if (val == 0UL) { buf[0] = (unsigned char)'0'; return holdfast_sync_tb_write_bytes(tb, buf, 1UL); }",
+         "if (val == 0UL) { buf[0] = (unsigned char)'1'; return holdfast_sync_tb_write_bytes(tb, buf, 1UL); }"),
+        ("for (i = 0UL; i < n; i += 1UL) buf[i] = rev[n - 1UL - i];",
+         "for (i = 0UL; i < n; i += 1UL) buf[i] = rev[i];"),
+    ):
+        ensure(helper_body.count(correct) == 1, f"could not isolate unsigned decimal helper line: {correct}")
+        mutated = replace(lowered, c_source=prelude + c_function + helper_body.replace(correct, fault) + next_function + rest)
+        ensure(sync_lowering.verify_lowered_c(mutated, program)["stdout"] != witness,
+               f"decimal oracle missed unsigned mutation: {fault}")
+    rocq_cache.replay_gallina("UnsignedDecimalReplay", checked.gallina, "".join(proofs), expected_reports=len(proofs))
+    for _label, hf_type, _bits, _c_type, _suffix, _tag in widths:
+        invalid = f"""module UnsignedBinaryRefusal;
+public TextBuilder<64> Render({hf_type} value)
+{{
+    var TextBuilder<64> tb = TextBuilder.Empty();
+    return tb.Write($"{{value:b}}");
+}}
+""".encode("ascii")
+        with raises(HoldFastError, msg=f"symbolic {hf_type} binary formatting was accepted") as rejected:
+            _parse_and_elaborate(invalid)
+        ensure(f"format 'b' needs a concrete value for a {hf_type} hole" in rejected.exception.message,
+               str(rejected.exception))
+
+
 def _text_builder_interpolation_shadowing() -> None:
     source = r'''module TextShadowing;
 
@@ -1118,6 +1235,7 @@ def cases() -> list[Case]:
         Case("checked and lowered symbolic byte binaries agree on digits and capacity", _text_builder_binary_bytes, lane="toolchain"),
         Case("checked and lowered symbolic byte hex agrees on case, padding and capacity", _text_builder_hexadecimal_bytes, lane="toolchain"),
         Case("symbolic signed decimal preserves exact values and rolls back on exhaustion", _text_builder_signed_decimal, lane="toolchain"),
+        Case("symbolic unsigned decimal preserves exact values and rolls back on exhaustion", _text_builder_unsigned_decimal, lane="toolchain"),
         Case("lowered interpolation preserves checked bindings around shadowing", _text_builder_interpolation_shadowing, lane="toolchain"),
         Case("Q25az represented WordCount TextBuilder<3> client", _wordcount_client_case, lane="toolchain"),
         Case("Q25az represented Slots<u32, 4> relocation client", _slots_relocation_client_case, lane="toolchain"),
