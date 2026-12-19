@@ -641,6 +641,16 @@ def _run_inspect_math(root: Path, args: argparse.Namespace) -> dict[str, object]
     return snapshot.export()
 
 
+def _run_analyze_package_facts(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import package_fact_analysis
+
+    against = None if args.against is None else (args.against[0], args.against[1])
+    return package_fact_analysis.analyze(
+        root, args.workspace, args.lock, args.module, args.entry,
+        against=against, rule=args.rule, max_work=args.max_work,
+    )
+
+
 def _run_diagnose_clauses(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import clause_diagnostics, math_inspection, sarif
     from toolchain.source import SourceSnapshot
@@ -2037,6 +2047,18 @@ def main(argv: list[str] | None = None) -> int:
     math_insp.add_argument("--gallina", type=Path, help="verify exact Gallina bytes and enable generated-origin queries")
     math_insp.add_argument("--query", type=Path, help="bounded JSON query request")
     math_insp.add_argument("--output", type=Path, help="atomically export the snapshot JSON")
+    package_facts = commands.add_parser(
+        "analyze-package-facts", help="derive and compare reachable public imports of a locked definition",
+    )
+    package_facts.set_defaults(report=_run_analyze_package_facts)
+    package_facts.add_argument("workspace", type=Path)
+    package_facts.add_argument("lock", type=Path)
+    package_facts.add_argument("module", help="module inside the locked closure")
+    package_facts.add_argument("entry", help="public mathematical definition in the selected module")
+    package_facts.add_argument("--against", nargs=2, type=Path, metavar=("WORKSPACE", "LOCK"),
+                               help="compare with a second locked revision")
+    package_facts.add_argument("--rule", default="reachable-import", help="registered recursive rule")
+    package_facts.add_argument("--max-work", type=int, default=100_000, help="maximum edge visits per revision")
     clauses = commands.add_parser("diagnose-clauses", help="Inspect failed source obligations and untrusted witnesses")
     clauses.set_defaults(report=_run_diagnose_clauses)
     clauses.add_argument("source", type=Path)
