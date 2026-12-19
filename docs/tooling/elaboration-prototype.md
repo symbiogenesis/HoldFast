@@ -463,6 +463,9 @@ yield located refusals.
   Symbolic `i32` and `i64` also support the default and `:d` formats.
   Negative values emit a minus sign followed by their decimal magnitude,
   including each type's minimum value.
+  Symbolic `u16`, `u32`, `u64`, and `usize` also support the default and `:d`
+  decimal formats, including `0`, digit-count transitions, and each width's
+  maximum value.
   When used with a byte vector, the caller proves `ValidUtf8(bytes.Model)`.
   Interpolation holes evaluate once from left to right under the builder loan
   before the capacity check. Exhaustion sets `Fits` false and preserves prior bytes.
