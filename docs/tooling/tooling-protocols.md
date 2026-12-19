@@ -272,6 +272,33 @@ remain local to each input. Ignore source movement when the derived values
 agree. Report additions, removals and changed values with their respective
 derivations.
 
+#### Reachable imports from a locked definition
+
+`holdfast-parser analyze-package-facts WORKSPACE LOCK MODULE ENTRY` derives
+which public imported mathematical definitions a public entry definition
+reaches through definitions in its own module, including private helpers.
+The rule reads resolved references from a complete locked inspection. The
+selected module must have complete reference coverage for scalar expression
+definitions with qualified imports. The rule stops at the imported
+declaration boundary and reports the imported definition's published identity.
+Run the command with `--against WORKSPACE LOCK` to compare two locked revisions
+of the same entry.
+
+The `reachable-import` rule starts with the entry and grows a finite set by
+union. Each scanned edge spends one unit of work, including edges that lead
+back to an already reached definition. `--max-work` sets the limit per
+revision, from 1 to 100,000. Only this positive recursive rule is registered.
+An unsupported rule, exhausted budget, incomplete snapshot or stale locked
+input makes the command exit with a diagnostic.
+
+The schema-1 report binds each revision to its inspected source and lock.
+Each derivation names a definition, its already reached premise and the
+half-open UTF-8 reference span that connects them. The entry roots these
+derivations and shared premises appear once. Revision comparison keys facts
+by imported module and definition name. Changed spans and alternate paths to
+the same import leave the compared set unchanged. The command rechecks both
+locks and their inputs before publication.
+
 ### Pure development snapshot increment
 
 `python tools/run.py holdfast inspect SOURCE` gives the pure worker five seconds

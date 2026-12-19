@@ -15,7 +15,7 @@ from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, position
 from toolchain.elaborate_types import GallinaOrigin, Node
 from toolchain.hashing import file_sha256, sha256_bytes, toolchain_source_hashes
 from toolchain.jsonutil import unique_object
-from toolchain.package_navigation import Navigation, Site
+from toolchain.package_navigation import Navigation, Site, has_complete_reference_coverage
 from toolchain.schema import validate
 from toolchain.source import SourceIndex, valid_source_offset
 from toolchain.surface_syntax import nodes
@@ -1451,6 +1451,7 @@ def inspect_locked_package(
     lock_path: Path,
     *,
     module: str | None = None,
+    require_complete_references: bool = False,
 ) -> MathSnapshot:
     """Inspect a locked mathematical package closure with cross-module navigation and origins."""
     nav = Navigation()
@@ -1460,6 +1461,9 @@ def inspect_locked_package(
             root, workspace, lock_path, navigation=nav, compiled=compiled, inspection=inspection,
         )
         primary_module = next(name for name in reversed(outputs) if name in inspection.origins)
+        if require_complete_references and not has_complete_reference_coverage(
+                primary_module, outputs[primary_module], nav, qualified_imports=True):
+            raise ValueError(f"{primary_module} lacks complete scalar reference coverage")
         primary_source = closure.sources[primary_module]
         uri = _module_source_uri(workspace, closure, primary_module)
         dependencies = _locked_dependencies(raw_lock, closure, primary_module)
