@@ -49,6 +49,9 @@ ARENA_SYSTEMS_THEOREMS: Final[tuple[str, ...]] = (
     "late_completion_preserves_reissued_grant",
     "canonical_16byte_workload_peaks",
     "premature_reset_violates_disjoint_grant",
+    "alloc_refused_while_grant_live",
+    "release_gate_refused_unless_quiescent",
+    "reset_enables_disjoint_backing_reuse_and_preserves_peaks",
 )
 
 _ARENA_EXPECTED_STDOUT: Final[str] = (
@@ -60,6 +63,9 @@ _ARENA_EXPECTED_STDOUT: Final[str] = (
     "reset_ref=3 comp1=0 reset_unquiesced=4 gate=1 gen2=2 late=7 grant2_live=1 "
     "sub_overlap=8 left_grant=0:8:8 right_grant=9:7:1 "
     "max_gen=4294967295 sub_generation_exhausted=9 "
+    "alloc_grant_live=3 gate_grant_live=3 gate_unquiesced=4 double_end=2 "
+    "reuse_off0=0 reuse_slots=4 reuse_cur=12 reuse_peak_live=12 reuse_peak_back=12 "
+    "slot_exh=1 align0=2 align3=2 "
     "usage_before_submission=9:1:0:0 usage_overlap_refused=9:1:0:0 "
     "usage_cancelled=9:1:0:8 usage_completed=9:1:0:0 "
     "usage_reissued=0:0:0:8 usage_stale_completion=0:0:0:8 "
@@ -89,6 +95,8 @@ _ARENA_ORACLE_C: Final[str] = """\
 #define HF_FAULT_ACCEPTS_OVERLAPPING_SUBMISSION 16
 #define HF_FAULT_WRAP_DEVICE_GENERATION 17
 #define HF_FAULT_OMITS_CANCELLED_GRANT 18
+#define HF_FAULT_ALLOC_WHILE_GRANT_LIVE 19
+#define HF_FAULT_RELEASE_GATE_WHILE_ACTIVE 20
 
 typedef struct {
     unsigned int offset;
@@ -158,6 +166,18 @@ typedef struct {
     hf_alloc_view_t right_grant;
     unsigned int max_gen;
     int sub_generation_exhausted_rc;
+    int alloc_grant_live_rc;
+    int gate_grant_live_rc;
+    int gate_unquiesced_rc;
+    int double_end_rc;
+    unsigned int reuse_off0;
+    unsigned int reuse_slots;
+    unsigned int reuse_cur;
+    unsigned int reuse_peak_live;
+    unsigned int reuse_peak_back;
+    int slot_exh_rc;
+    int align0_rc;
+    int align3_rc;
     hf_usage_t usage_before_submission;
     hf_usage_t usage_overlap_refused;
     hf_usage_t usage_cancelled;
@@ -220,7 +240,7 @@ static int hf_arena_alloc(
     if (align == 0U || (align & (align - 1U)) != 0U || align > 8U) {
         return HF_ARENA_ERR_INVALID;
     }
-    if (a->device_grant.live) {
+    if (a->device_grant.live && fault_mode != HF_FAULT_ALLOC_WHILE_GRANT_LIVE) {
         return HF_ARENA_ERR_GRANT_LIVE;
     }
     if (a->slot_count >= 4U) {
@@ -371,11 +391,19 @@ static int hf_arena_complete_device(hf_arena_t *a, unsigned int comp_gen, int fa
     return HF_ARENA_OK;
 }
 
-static int hf_arena_pass_release_gate(hf_arena_t *a) {
+static int hf_arena_pass_release_gate(hf_arena_t *a, int fault_mode) {
     if (a->device_grant.live) {
+        if (fault_mode == HF_FAULT_RELEASE_GATE_WHILE_ACTIVE) {
+            a->release_gate_passed = 1;
+            return HF_ARENA_OK;
+        }
         return HF_ARENA_ERR_GRANT_LIVE;
     }
     if (hf_arena_live_count(a) != 0U) {
+        if (fault_mode == HF_FAULT_RELEASE_GATE_WHILE_ACTIVE) {
+            a->release_gate_passed = 1;
+            return HF_ARENA_OK;
+        }
         return HF_ARENA_ERR_NOT_QUIESCENT;
     }
     a->release_gate_passed = 1;
@@ -428,7 +456,7 @@ static int hf_check_arena_generation(int fault_mode, hf_arena_obs_t *obs) {
         !hf_arena_state_equal(&a, &before)) return 113;
     if (hf_arena_complete_device(&a, HF_ARENA_MAX_GENERATION, HF_FAULT_NONE) != HF_ARENA_OK ||
         a.device_grant.live) return 114;
-    if (hf_arena_pass_release_gate(&a) != HF_ARENA_OK ||
+    if (hf_arena_pass_release_gate(&a, HF_FAULT_NONE) != HF_ARENA_OK ||
         hf_arena_try_reset(&a, HF_FAULT_NONE) != HF_ARENA_OK ||
         a.generation != HF_ARENA_MAX_GENERATION) return 115;
 
@@ -569,6 +597,20 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
     }
 
     before = a;
+    rc = hf_arena_alloc(&a, 1U, 1U, fault_mode, &s_bad, &off_bad);
+    if (rc != HF_ARENA_ERR_GRANT_LIVE || !hf_arena_state_equal(&a, &before)) {
+        return HF_FAULT_ALLOC_WHILE_GRANT_LIVE;
+    }
+    obs->alloc_grant_live_rc = rc;
+
+    before = a;
+    rc = hf_arena_pass_release_gate(&a, fault_mode);
+    if (rc != HF_ARENA_ERR_GRANT_LIVE || !hf_arena_state_equal(&a, &before)) {
+        return HF_FAULT_RELEASE_GATE_WHILE_ACTIVE;
+    }
+    obs->gate_grant_live_rc = rc;
+
+    before = a;
     rc = hf_arena_submit_device(&a, 0U, 8U, 8U, 1, HF_FAULT_NONE);
     if (rc != HF_ARENA_ERR_GRANT_LIVE || !hf_arena_state_equal(&a, &before)) return 109;
     obs->sub_busy_rc = rc;
@@ -589,6 +631,18 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
     hf_capture_arena_usage(&a, fault_mode, &obs->usage_completed);
 
     before = a;
+    rc = hf_arena_pass_release_gate(&a, fault_mode);
+    if (rc != HF_ARENA_ERR_NOT_QUIESCENT || !hf_arena_state_equal(&a, &before)) {
+        return HF_FAULT_RELEASE_GATE_WHILE_ACTIVE;
+    }
+    obs->gate_unquiesced_rc = rc;
+
+    before = a;
+    rc = hf_arena_end_alloc(&a, s1, HF_FAULT_NONE);
+    if (rc != HF_ARENA_ERR_INVALID || !hf_arena_state_equal(&a, &before)) return 117;
+    obs->double_end_rc = rc;
+
+    before = a;
     rc = hf_arena_try_reset(&a, HF_FAULT_NONE);
     if (rc != HF_ARENA_ERR_NOT_QUIESCENT || !hf_arena_state_equal(&a, &before)) return 110;
     obs->reset_unquiesced_rc = rc;
@@ -600,7 +654,7 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
     if (hf_arena_try_reset(&a, HF_FAULT_NONE) != HF_ARENA_ERR_NO_RELEASE_GATE) {
         return 102;
     }
-    rc = hf_arena_pass_release_gate(&a);
+    rc = hf_arena_pass_release_gate(&a, HF_FAULT_NONE);
     if (rc != HF_ARENA_OK || !a.release_gate_passed) {
         return 103;
     }
@@ -631,6 +685,65 @@ int hf_run_arena_trial(int fault_mode, hf_arena_obs_t *obs) {
     obs->late_rc = rc;
     obs->grant2_live = a.device_grant.live;
     hf_capture_arena_usage(&a, fault_mode, &obs->usage_stale_completion);
+
+    /* 9. Complete gen 2, pass release gate, reset, and verify post-reset backing reuse & slot exhaustion. */
+    {
+        unsigned int prev_peak_live;
+        unsigned int prev_peak_back;
+        unsigned int k;
+        if (hf_arena_complete_device(&a, 2U, HF_FAULT_NONE) != HF_ARENA_OK ||
+            a.device_grant.live) {
+            return 118;
+        }
+        if (hf_arena_pass_release_gate(&a, HF_FAULT_NONE) != HF_ARENA_OK ||
+            !a.release_gate_passed) {
+            return 119;
+        }
+        if (hf_arena_try_reset(&a, HF_FAULT_NONE) != HF_ARENA_OK ||
+            a.cursor != 0U || a.live_bytes != 0U || a.slot_count != 0U ||
+            a.peak_live_bytes != 4U || a.peak_backing_bytes != 9U) {
+            return 120;
+        }
+        before = a;
+        rc = hf_arena_alloc(&a, 1U, 0U, HF_FAULT_NONE, &s_bad, &off_bad);
+        if (rc != HF_ARENA_ERR_INVALID || !hf_arena_state_equal(&a, &before)) return 121;
+        obs->align0_rc = rc;
+
+        rc = hf_arena_alloc(&a, 1U, 3U, HF_FAULT_NONE, &s_bad, &off_bad);
+        if (rc != HF_ARENA_ERR_INVALID || !hf_arena_state_equal(&a, &before)) return 122;
+        obs->align3_rc = rc;
+
+        prev_peak_live = a.peak_live_bytes;
+        prev_peak_back = a.peak_backing_bytes;
+        for (k = 0U; k < 4U; k++) {
+            unsigned int sk = 0U;
+            unsigned int offk = 0U;
+            unsigned int j;
+            rc = hf_arena_alloc(&a, 3U, 1U, HF_FAULT_NONE, &sk, &offk);
+            if (rc != HF_ARENA_OK || offk != k * 3U || a.slot_count != k + 1U ||
+                a.peak_live_bytes < prev_peak_live || a.peak_backing_bytes < prev_peak_back) {
+                return 123;
+            }
+            prev_peak_live = a.peak_live_bytes;
+            prev_peak_back = a.peak_backing_bytes;
+            for (j = 0U; j < 3U; j++) {
+                a.backing.bytes[offk + j] = (unsigned char)(0xC0U + k * 3U + j);
+            }
+            if (k == 0U) {
+                obs->reuse_off0 = offk;
+            }
+        }
+        if (a.backing.bytes[0] != 0xC0U || a.backing.bytes[8] != 0xC8U) return 124;
+        obs->reuse_slots = a.slot_count;
+        obs->reuse_cur = a.cursor;
+        obs->reuse_peak_live = a.peak_live_bytes;
+        obs->reuse_peak_back = a.peak_backing_bytes;
+
+        before = a;
+        rc = hf_arena_alloc(&a, 1U, 1U, HF_FAULT_NONE, &s_bad, &off_bad);
+        if (rc != HF_ARENA_EXHAUSTED || !hf_arena_state_equal(&a, &before)) return 125;
+        obs->slot_exh_rc = rc;
+    }
     return hf_check_arena_generation(fault_mode, obs);
 }
 """
@@ -653,7 +766,10 @@ int main(void) {
         "sub_fail=%d sub_misaligned=%d sub_out_of_bounds=%d gen1=%u cancel=%d sub_busy=%d "
         "reset_ref=%d comp1=%d reset_unquiesced=%d gate=%d gen2=%u late=%d grant2_live=%d "
         "sub_overlap=%d left_grant=%u:%u:%u right_grant=%u:%u:%u "
-        "max_gen=%u sub_generation_exhausted=%d",
+        "max_gen=%u sub_generation_exhausted=%d "
+        "alloc_grant_live=%d gate_grant_live=%d gate_unquiesced=%d double_end=%d "
+        "reuse_off0=%u reuse_slots=%u reuse_cur=%u reuse_peak_live=%u reuse_peak_back=%u "
+        "slot_exh=%d align0=%d align3=%d",
         obs.off1, obs.cur1, obs.live1, obs.back1,
         obs.off2, obs.cur2, obs.live2, obs.back2,
         obs.exh_rc, obs.cur_exh,
@@ -663,7 +779,10 @@ int main(void) {
         obs.gen2, obs.late_rc, obs.grant2_live, obs.sub_overlap_rc,
         obs.left_grant.offset, obs.left_grant.size, obs.left_grant.align,
         obs.right_grant.offset, obs.right_grant.size, obs.right_grant.align,
-        obs.max_gen, obs.sub_generation_exhausted_rc
+        obs.max_gen, obs.sub_generation_exhausted_rc,
+        obs.alloc_grant_live_rc, obs.gate_grant_live_rc, obs.gate_unquiesced_rc, obs.double_end_rc,
+        obs.reuse_off0, obs.reuse_slots, obs.reuse_cur, obs.reuse_peak_live, obs.reuse_peak_back,
+        obs.slot_exh_rc, obs.align0_rc, obs.align3_rc
     );
     hf_print_usage("before_submission", obs.usage_before_submission);
     hf_print_usage("overlap_refused", obs.usage_overlap_refused);
@@ -699,6 +818,15 @@ int main(void) {
         obs.right_grant.offset != 9U || obs.right_grant.size != 7U || obs.right_grant.align != 1U) return 210;
     if (obs.max_gen != HF_ARENA_MAX_GENERATION ||
         obs.sub_generation_exhausted_rc != HF_ARENA_ERR_GENERATION_EXHAUSTED) return 211;
+    if (obs.alloc_grant_live_rc != HF_ARENA_ERR_GRANT_LIVE ||
+        obs.gate_grant_live_rc != HF_ARENA_ERR_GRANT_LIVE ||
+        obs.gate_unquiesced_rc != HF_ARENA_ERR_NOT_QUIESCENT ||
+        obs.double_end_rc != HF_ARENA_ERR_INVALID) return 212;
+    if (obs.reuse_off0 != 0U || obs.reuse_slots != 4U || obs.reuse_cur != 12U ||
+        obs.reuse_peak_live != 12U || obs.reuse_peak_back != 12U ||
+        obs.slot_exh_rc != HF_ARENA_EXHAUSTED ||
+        obs.align0_rc != HF_ARENA_ERR_INVALID ||
+        obs.align3_rc != HF_ARENA_ERR_INVALID) return 213;
     return 0;
 }
 """
@@ -712,6 +840,8 @@ _ARENA_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
     ("accepts_overlapping_submission", "HF_FAULT_ACCEPTS_OVERLAPPING_SUBMISSION", 16),
     ("wraps_device_generation", "HF_FAULT_WRAP_DEVICE_GENERATION", 17),
     ("omits_cancelled_grant", "HF_FAULT_OMITS_CANCELLED_GRANT", 18),
+    ("alloc_while_grant_live", "HF_FAULT_ALLOC_WHILE_GRANT_LIVE", 19),
+    ("release_gate_while_active", "HF_FAULT_RELEASE_GATE_WHILE_ACTIVE", 20),
 )
 
 
@@ -996,6 +1126,18 @@ def qualify_arena_trial(
             "admitted_memory_budget_bytes": int(observed["budget"]),
             "reissued_generation": int(observed["gen2"]),
             "reissued_grant_live_after_late_completion": observed["grant2_live"] == "1",
+            "alloc_while_grant_live_rc": int(observed["alloc_grant_live"]),
+            "release_gate_while_grant_live_rc": int(observed["gate_grant_live"]),
+            "release_gate_while_unquiesced_rc": int(observed["gate_unquiesced"]),
+            "double_end_alloc_rc": int(observed["double_end"]),
+            "post_reset_first_offset": int(observed["reuse_off0"]),
+            "post_reset_slots_filled": int(observed["reuse_slots"]),
+            "post_reset_cursor": int(observed["reuse_cur"]),
+            "post_reset_peak_live_bytes": int(observed["reuse_peak_live"]),
+            "post_reset_peak_backing_bytes": int(observed["reuse_peak_back"]),
+            "slot_table_exhausted_rc": int(observed["slot_exh"]),
+            "invalid_align_zero_rc": int(observed["align0"]),
+            "invalid_align_three_rc": int(observed["align3"]),
         },
         "device_workload": {
             "peak_live_payload_bytes": max(peak_live, *(state["live_payload_bytes"] for state in device_usage.values())),

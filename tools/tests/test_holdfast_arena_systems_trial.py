@@ -38,6 +38,9 @@ def _static_rocq_profile_and_theorem_list_case() -> None:
         "late_completion_preserves_reissued_grant",
         "canonical_16byte_workload_peaks",
         "premature_reset_violates_disjoint_grant",
+        "alloc_refused_while_grant_live",
+        "release_gate_refused_unless_quiescent",
+        "reset_enables_disjoint_backing_reuse_and_preserves_peaks",
     )
     ensure(
         expected_theorems == arena_systems_trial.ARENA_SYSTEMS_THEOREMS,
@@ -122,6 +125,18 @@ def _c11_oracle_and_fault_controls_case() -> None:
     ensure(workload["admitted_memory_budget_bytes"] == 16, f"unexpected admitted_memory_budget_bytes: {workload!r}")
     ensure(workload["reissued_generation"] == 2, f"unexpected reissued_generation: {workload!r}")
     ensure(workload["reissued_grant_live_after_late_completion"] is True, f"unexpected grant state: {workload!r}")
+    ensure(workload["alloc_while_grant_live_rc"] == 3, f"unexpected alloc_while_grant_live_rc: {workload!r}")
+    ensure(workload["release_gate_while_grant_live_rc"] == 3, f"unexpected release_gate_while_grant_live_rc: {workload!r}")
+    ensure(workload["release_gate_while_unquiesced_rc"] == 4, f"unexpected release_gate_while_unquiesced_rc: {workload!r}")
+    ensure(workload["double_end_alloc_rc"] == 2, f"unexpected double_end_alloc_rc: {workload!r}")
+    ensure(workload["post_reset_first_offset"] == 0, f"unexpected post_reset_first_offset: {workload!r}")
+    ensure(workload["post_reset_slots_filled"] == 4, f"unexpected post_reset_slots_filled: {workload!r}")
+    ensure(workload["post_reset_cursor"] == 12, f"unexpected post_reset_cursor: {workload!r}")
+    ensure(workload["post_reset_peak_live_bytes"] == 12, f"unexpected post_reset_peak_live_bytes: {workload!r}")
+    ensure(workload["post_reset_peak_backing_bytes"] == 12, f"unexpected post_reset_peak_backing_bytes: {workload!r}")
+    ensure(workload["slot_table_exhausted_rc"] == 1, f"unexpected slot_table_exhausted_rc: {workload!r}")
+    ensure(workload["invalid_align_zero_rc"] == 2, f"unexpected invalid_align_zero_rc: {workload!r}")
+    ensure(workload["invalid_align_three_rc"] == 2, f"unexpected invalid_align_three_rc: {workload!r}")
 
     def usage(live: int, backing: int) -> dict[str, int]:
         return {"live_payload_bytes": live, "backing_consumed_bytes": backing}
@@ -167,6 +182,12 @@ def _c11_oracle_and_fault_controls_case() -> None:
         "max_gen=4294967295 sub_generation_exhausted=9" in str(c11["stdout"]),
         f"missing generation-boundary observations in C11 stdout: {c11['stdout']!r}",
     )
+    ensure(
+        "alloc_grant_live=3 gate_grant_live=3 gate_unquiesced=4 double_end=2 "
+        "reuse_off0=0 reuse_slots=4 reuse_cur=12 reuse_peak_live=12 reuse_peak_back=12 "
+        "slot_exh=1 align0=2 align3=2" in str(c11["stdout"]),
+        f"missing reuse and live-grant guard observations in C11 stdout: {c11['stdout']!r}",
+    )
 
     faults = cast("list[dict[str, object]]", c11["fault_controls"])
     expected_faults = [
@@ -178,12 +199,14 @@ def _c11_oracle_and_fault_controls_case() -> None:
         "accepts_overlapping_submission",
         "wraps_device_generation",
         "omits_cancelled_grant",
+        "alloc_while_grant_live",
+        "release_gate_while_active",
     ]
     ensure([str(f["name"]) for f in faults] == expected_faults, f"unexpected fault list: {faults!r}")
     ensure(all(f.get("caught") is True for f in faults), f"uncaught fault control: {faults!r}")
     exit_codes = [int(cast("int", f["exit_code"])) for f in faults]
     ensure(
-        exit_codes == [11, 12, 13, 14, 15, 16, 17, 18],
+        exit_codes == [11, 12, 13, 14, 15, 16, 17, 18, 19, 20],
         f"fault controls must reach their specific nonzero exits: {faults!r}",
     )
 
@@ -220,7 +243,7 @@ def cases() -> list[Case]:
             lane="any",
         ),
         Case(
-            "Q25bs Rocq ArenaSystemsTrial 16 zero-axiom proofs and rocqchk",
+            "Q25bs Rocq ArenaSystemsTrial 19 zero-axiom proofs and rocqchk",
             _rocq_arena_proofs_case,
             lane="toolchain",
         ),
@@ -234,7 +257,7 @@ def cases() -> list[Case]:
             _device_usage_byte_union_case,
         ),
         Case(
-            "Q25bs freestanding C11 -O0/-O2, CompCert 3.17, and 8 fault controls",
+            "Q25bs freestanding C11 -O0/-O2, CompCert 3.17, and 10 fault controls",
             _c11_oracle_and_fault_controls_case,
             lane="toolchain",
         ),

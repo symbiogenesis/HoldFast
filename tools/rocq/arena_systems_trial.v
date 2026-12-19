@@ -565,6 +565,96 @@ Proof.
   split; [reflexivity | split; [exact Hlive | reflexivity]].
 Qed.
 
+Theorem alloc_refused_while_grant_live :
+  forall st size align,
+    device_grant_live st = true ->
+    arena_alloc st size align = AllocInvalid st.
+Proof.
+  intros st size align Hlive.
+  unfold arena_alloc.
+  destruct align as [| k]; [reflexivity |].
+  rewrite Hlive.
+  reflexivity.
+Qed.
+
+Theorem release_gate_refused_unless_quiescent :
+  forall st,
+    (device_grant_live st = true \/ active_allocs st <> []) ->
+    arena_pass_release_gate st = st.
+Proof.
+  intros st [Hlive | Hactive].
+  - unfold arena_pass_release_gate.
+    rewrite Hlive.
+    reflexivity.
+  - unfold arena_pass_release_gate.
+    destruct (device_grant_live st); [reflexivity |].
+    destruct (active_allocs st); [contradiction | reflexivity].
+Qed.
+
+Theorem reset_enables_disjoint_backing_reuse_and_preserves_peaks :
+  forall st st' size align,
+    arena_wf st ->
+    arena_try_reset st = Some st' ->
+    align > 0 ->
+    (base st) mod align = 0 ->
+    size <= capacity st ->
+    exists view st_reused,
+      arena_wf st' /\
+      arena_alloc st' size align = AllocOk view st_reused /\
+      av_offset view = 0 /\
+      av_size view = size /\
+      cursor st_reused = size /\
+      peak_live_bytes st <= peak_live_bytes st_reused /\
+      peak_backing_bytes st <= peak_backing_bytes st_reused /\
+      arena_wf st_reused.
+Proof.
+  intros st st' size align Hwf Hreset Halign Hmod Hcap.
+  destruct Hwf as [_ [_ [_ [_ [_ [Hpeak_ord [Hpeak_cap _]]]]]]].
+  unfold arena_try_reset in Hreset.
+  destruct (device_grant_live st) eqn:Hlive; [discriminate |].
+  destruct (active_allocs st) eqn:Hact; [| discriminate].
+  destruct (release_gate_passed st) eqn:Hgate; [| discriminate].
+  inversion Hreset; subst; clear Hreset.
+  assert (Hwf' : arena_wf (mkArenaState (base st) (capacity st) 0 0
+    (peak_live_bytes st) (peak_backing_bytes st) [] (generation st) None false false)).
+  { unfold arena_wf; cbn. repeat split; try lia; constructor. }
+  destruct align as [| k]; [lia |].
+  assert (Halign0 : align_up (base st + 0) (S k) = base st).
+  { unfold align_up. rewrite Nat.add_0_r, Hmod. reflexivity. }
+  assert (Hleb : (size <=? capacity st) = true) by (apply Nat.leb_le; exact Hcap).
+  eexists (mkAllocView 0 size (S k)).
+  eexists (mkArenaState (base st) (capacity st) size size
+    (Nat.max (peak_live_bytes st) size) (Nat.max (peak_backing_bytes st) size)
+    [mkAllocView 0 size (S k)] (generation st) None false false).
+  assert (Halloc :
+    arena_alloc (mkArenaState (base st) (capacity st) 0 0
+      (peak_live_bytes st) (peak_backing_bytes st) [] (generation st) None false false)
+      size (S k) =
+    AllocOk (mkAllocView 0 size (S k))
+      (mkArenaState (base st) (capacity st) size size
+        (Nat.max (peak_live_bytes st) size) (Nat.max (peak_backing_bytes st) size)
+        [mkAllocView 0 size (S k)] (generation st) None false false)).
+  { unfold arena_alloc, device_grant_live.
+    cbn [base capacity cursor live_bytes peak_live_bytes peak_backing_bytes
+         active_allocs generation device_grant cancelled release_gate_passed].
+    rewrite Halign0.
+    replace (base st - base st) with 0 by lia.
+    cbn [Nat.add].
+    rewrite Hleb.
+    reflexivity. }
+  split; [exact Hwf' |].
+  split; [exact Halloc |].
+  split; [reflexivity |].
+  split; [reflexivity |].
+  split; [reflexivity |].
+  split; [cbn; lia |].
+  split; [cbn; lia |].
+  unfold arena_wf; cbn.
+  repeat split; try lia.
+  constructor; [| constructor].
+  cbn. repeat split; [lia | rewrite Nat.add_0_r; exact Hmod | lia].
+Qed.
+
 Lemma canonical_mod8_step3 : forall b,
   b mod 8 = 0 ->
   (b + 3) mod 8 = 3.
