@@ -2696,7 +2696,7 @@ def _dispatch_parsed(
             limit = model_check.DEFAULT_MAX_STATES if args.max_states is None else args.max_states
             result = model_check.check(source, parsed, args.machine, max_states=limit)
             print(json.dumps(result, indent=2, sort_keys=True))
-            return {"safe": 0, "counterexample": 1, "incomplete": 2}[str(result["status"])]
+            return {"safe": 0, "counterexample": 1, "unreachable-transitions": 1, "incomplete": 2}[str(result["status"])]
         if args.command in ("fmt", "lint") or (args.command == "elaborate" and args.format != "off"):
             return _authoring(root, args, allowed, denied, annotations)
         if args.command == "elaborate":

@@ -60,7 +60,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-site --output out/site` | host / guest | Build the [GitHub Pages site](../docs/tooling/playground.md#language-guides-and-discovery) into a new directory |
 | `python tools/run.py holdfast-parser` | guest (`[wsl]`) | Menhir parser build/qualification, syntax campaigns, dependent elaboration, first-slice harness, and Rocq kernel replay |
 | `python tools/run.py holdfast-parser parse SOURCE [--surface]` | guest | Emit the development parser's [located JSON syntax](../docs/tooling/parser.md#acceptance-and-commands) using the pure grammar by default or the wider grammar with `--surface` |
-| `python tools/run.py holdfast-parser model-check SOURCE MACHINE [--max-states N]` | guest | Explore an authored [finite-state machine](../docs/language/reference.md#finite-state-model-checking) and report a shortest invariant counterexample or coverage of the reachable states |
+| `python tools/run.py holdfast-parser model-check SOURCE MACHINE [--max-states N]` | guest | Check reachable invariants and transition coverage in a [finite-state machine](../docs/language/reference.md#finite-state-model-checking) |
 | `python tools/run.py holdfast-parser fmt FILE --check` | guest | Check [canonical mathematical layout](../docs/tooling/authoring-tools.md#formatting-and-linting-mathematical-source). Omit `--check` to apply the checked formatting. |
 | `python tools/run.py holdfast-parser fmt FILE --syntax-only` | guest | Apply canonical mathematical layout during semantic or proof repair. Add `--check` to leave the source untouched. |
 | `python tools/run.py holdfast-parser fmt - --syntax-only` | guest | Read a UTF-8 editor buffer from standard input and return its canonical layout on standard output. |
@@ -195,23 +195,28 @@ python tools/run.py holdfast-parser model-check examples/arena_lifecycle.hf Aren
 ```
 
 The command reads a named `machine` declaration through the surface parser and
-explores it on the CPU. It returns a JSON verdict of `safe` (exit 0) after
-complete exploration or `counterexample` (exit 1) with the invariant and a
-shortest trace. The trace starts at the initial state and records the transition
-name and resulting state at each step. The report binds the source digest
-and counts distinct states discovered and enabled transitions evaluated,
-including transitions to states already seen. Use `--max-states N` to limit the
-number of distinct states (default 100,000, maximum 1,000,000). Exhausting the
-state, evaluation work, or trace size budget reports `incomplete` (exit 2)
-with its reason. The checker accepts up to 256 packed state bits. Source and
-evaluation errors exit 1 with located diagnostics.
+explores it on the CPU. It returns a JSON verdict of `safe` (exit 0) once
+every reachable state satisfies the invariants and each transition has been
+enabled in at least one state. A `counterexample` (exit 1) names the invariant
+and gives a shortest trace from the initial state. A complete search with no
+invariant failure reports `unreachable-transitions` (exit 1) if any declared
+transition was never enabled. The `unreachable_transitions` list gives each
+transition's name and one-based line and column in declaration order. The report
+binds the source digest and counts distinct states discovered and enabled
+transitions evaluated, including transitions to states already seen. Use
+`--max-states N` to limit the number of distinct states (default 100,000,
+maximum 1,000,000). Exhausting the state, evaluation work, or trace size
+budget reports `incomplete` (exit 2) with its reason. The checker accepts up
+to 256 packed state bits. Source and evaluation errors exit 1 with located
+diagnostics.
 
 The example starts with a live device grant and explores cancellation,
 completion, release, reissue and a late completion. It models the safety of
 those protocol steps within two generations. The actual device binding, arena
 alignment, and resource accounting belong to the asynchronous systems-resource
 trial. [Model semantics](../docs/language/reference.md#finite-state-model-checking) ·
-[Arena trial](../docs/language/systems-profile.md#fixed-capacity-arena-trial)
+[Arena trial](../docs/language/systems-profile.md#fixed-capacity-arena-trial) ·
+[Model-checking extension contract](../docs/tooling/model-checking.md#extension-contract)
 
 ### Affected test selection
 

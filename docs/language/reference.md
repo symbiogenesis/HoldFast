@@ -154,11 +154,16 @@ The transition body consists of direct assignments to whole state fields.
 The checker explores the reachable states from the initial state, testing every
 declared invariant. Breadth-first search with exact state identity returns a
 shortest counterexample when an invariant fails. The checker replays the
-transitions from the initial state before reporting the trace. Success means
-the reachable set is closed under the transitions and satisfies these invariants.
+transitions from the initial state before reporting the trace. After closing
+the reachable set, the checker refuses any transition whose guard never holds
+in that set. A self-loop or a transition to an already discovered state still
+counts as enabled. Success requires both safety and a reachable enabling state
+for every declared transition. An incomplete search or an invariant failure
+cannot establish that a transition is unreachable.
 The result is a development diagnostic scoped to the authored finite model.
 A proof or a claim about deployed behavior requires its own applicable evidence.
-[Claim status](../extensions/assurance-profiles.md#claim-status-and-what-each-status-licenses)
+[Claim status](../extensions/assurance-profiles.md#claim-status-and-what-each-status-licenses) ·
+[Model-checking extensions](../tooling/model-checking.md#extension-contract)
 
 ## Types
 

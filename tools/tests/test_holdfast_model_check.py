@@ -93,14 +93,13 @@ def _machine(invariant: Form, fields: tuple[Field, ...],
     return source, cast("dict[str, Json]", json.loads(json.dumps(parsed)))
 
 
-def _swap(invariant: Form) -> tuple[bytes, dict[str, Json]]:
+def _swap(invariant: Form, extra: tuple[Transition, ...] = ()) -> tuple[bytes, dict[str, Json]]:
     x, y = _variable("left"), _variable("right")
-    disabled = _binary("&&", _boolean(False), _binary("==", _binary("-", _natural(0), _natural(1)), x))
     fields = (("left", "u8", _natural(1)), ("right", "u8", _natural(2)), ("kept", "bool", _boolean(True)))
     guard = _binary("<", x, y)
     writes = (("left", y), ("right", x))
     return _machine(invariant, fields, (("Swap", guard, writes), ("Alternate", guard, writes),
-                                        ("Idle", None, ()), ("Disabled", disabled, ())))
+                                        ("Idle", None, ()), *extra))
 
 
 def _reachable_states() -> None:
@@ -118,16 +117,36 @@ def _reachable_states() -> None:
         model_check.check(source + b"\n", parsed, "Demo")
 
 
+def _transition_coverage() -> None:
+    left = _variable("left")
+    trap = _binary("==", _binary("-", _natural(0), _natural(1)), left)
+    disabled = _binary("&&", _boolean(False), trap)
+    source, parsed = _swap(_boolean(True), (("NeverThree", _binary("==", left, _natural(3)), ()),
+                                           ("Disabled", disabled, ())))
+    result = model_check.check(source, parsed, "Demo", max_states=2)
+    ensure(result["status"] == "unreachable-transitions" and result["counterexample"] is None
+           and (result["states"], result["transitions"]) == (2, 4),
+           f"unreachable transitions did not decline the complete safe verdict: {result}")
+    ensure(result["unreachable_transitions"] == [{"name": "NeverThree", "line": 10, "column": 16},
+                                                 {"name": "Disabled", "line": 11, "column": 16}],
+           f"coverage missed a disabled guard or blamed a self-loop or repeated target: {result}")
+    capped = model_check.check(source, parsed, "Demo", max_states=1)
+    ensure(capped["status"] == "incomplete" and "unreachable_transitions" not in capped,
+           f"incomplete coverage asserted unreachable transitions: {capped}")
+
+
 def _witnesses() -> None:
     for expected, trace in (
         (1, [{"action": None, "state": {"left": 1, "right": 2, "kept": True}},
              {"action": "Swap", "state": {"left": 2, "right": 1, "kept": True}}]),
         (2, [{"action": None, "state": {"left": 1, "right": 2, "kept": True}}]),
     ):
-        source, parsed = _swap(_binary("==", _variable("left"), _natural(expected)))
+        source, parsed = _swap(_binary("==", _variable("left"), _natural(expected)),
+                               (("Disabled", _boolean(False), ()),))
         result = model_check.check(source, parsed, "Demo")
         ensure(result["status"] == "counterexample" and result["counterexample"] == {"invariant": "Safe", "trace": trace},
                f"shortest declared-order witness changed: {result}")
+        ensure("unreachable_transitions" not in result, f"a safety failure asserted unreachable transitions: {result}")
 
 
 def _search_limits() -> None:
@@ -187,6 +206,12 @@ def _command() -> None:
                    "exhausted CLI search lost its distinct result")
             code, output, diagnostics = _invoke(path, "Other")
             ensure(code == 1 and not output and "Other" in diagnostics, "missing machine lacks a diagnostic")
+            source, parsed = _swap(_boolean(True), (("Disabled", _boolean(False), ()),))
+            parse.return_value = parsed
+            path.write_bytes(source)
+            code, output, diagnostics = _invoke(path, "Demo")
+            ensure(code == 1 and not diagnostics and json.loads(output)["status"] == "unreachable-transitions",
+                   f"unreachable transition lacked a failing verdict: {output} {diagnostics}")
 
 
 def _native_command() -> None:
@@ -203,6 +228,11 @@ def _native_command() -> None:
         path = Path(directory) / "arena.hf"
         path.write_bytes(mutated)
         code, output, diagnostics = _invoke(path, "ArenaLifecycle")
+        unreachable = source.replace(b"when (reissued && deviceGrant && !staleCompletion)",
+                                     b"when (reissued && !releasePassed && deviceGrant && !staleCompletion)")
+        ensure(unreachable != source, "arena example lost the late-completion coverage control")
+        path.write_bytes(unreachable)
+        coverage_code, coverage_output, coverage_diagnostics = _invoke(path, "ArenaLifecycle")
     ensure(code == 1 and not diagnostics, f"late-completion fault did not produce a witness: {diagnostics}")
     result = json.loads(output)
     ensure(result["status"] == "counterexample"
@@ -211,6 +241,11 @@ def _native_command() -> None:
     actions = [step["action"] for step in result["counterexample"]["trace"]]
     ensure(actions == [None, "ObserveTerminal", "Release", "ResetAndReissue", "ObserveLateCompletion"],
            f"late-completion failure lost its shortest trace: {result}")
+    ensure(coverage_code == 1 and not coverage_diagnostics, "disabled late completion did not fail the command")
+    coverage = json.loads(coverage_output)
+    ensure(coverage["status"] == "unreachable-transitions"
+           and [item["name"] for item in coverage["unreachable_transitions"]] == ["ObserveLateCompletion"],
+           f"coverage failed to identify the disabled late completion: {coverage}")
 
 
 def _native_arithmetic() -> None:
@@ -237,6 +272,7 @@ machine Counter
 
 def cases() -> list[Case]:
     return [Case("simultaneous transition writes, closure and exact search limit", _reachable_states),
+            Case("complete reachability refuses never-enabled transitions", _transition_coverage),
             Case("shortest deterministic and initial-state witnesses", _witnesses),
             Case("work and witness output budgets report incomplete search", _search_limits),
             Case("declaration and disabled-transition refusals", _static_refusals),
