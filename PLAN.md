@@ -459,6 +459,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Symbolic `i32` and `i64` interpolate in decimal, including both signed minima. The checked text and C11 agree at digit boundaries and on exact fit and backing preservation. [Q25jq](docs/assurance/completion-log.md#q25jq-qualify-symbolic-signed-decimal-interpolation)
   - Symbolic `u16`, `u32`, `u64` and `usize` interpolate in decimal, including digit transitions and maxima. The checked text and C11 agree on exact fit and backing preservation. [Q25ju](docs/assurance/completion-log.md#q25ju-qualify-symbolic-unsigned-decimal-interpolation)
   - Symbolic `i8` and `i16` interpolate in decimal, and `u16`, `u32`, `u64` and `usize` interpolate in binary (`:b`) and hexadecimal (`:x`/`X`) with exact fit, rollback and signed non-decimal refusals. [Q25jy](docs/assurance/completion-log.md#q25jy-qualify-symbolic-small-signed-decimal-and-unsigned-radix-interpolation)
+  - C11 construction uses the elaborated builder capacity and refuses capacities outside its inline layout. The local replay checks fit, length and the emitted initializer receipt. [Q25kk](docs/assurance/completion-log.md#q25kk-preserve-checked-textbuilder-capacity-in-c11-lowering)
 
 <a id="q25ay"></a>
 
@@ -946,6 +947,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
     - Given the generated proof text, the reader rechecks the solver ledger and restricts it to an authored declaration or obligation. [Q25jf](docs/assurance/completion-log.md#q25jf-verify-and-filter-solver-assumptions-against-generated-proofs)
     - Offline symbol queries check declared modules, unique declaration references and byte boundaries in the selected source. [Q25jl](docs/assurance/completion-log.md#q25jl-check-offline-mathematical-reference-spans-and-ownership)
     - With the workspace and lock supplied, the reader binds the selected module and checks ranges for declarations, references and specializations against each module's locked bytes. [Q25jp](docs/assurance/completion-log.md#q25jp-check-locked-dependency-spans-in-offline-mathematical-inspection)
+    - The offline reader checks each concrete piece's kind against its retained spelling before verification and token lookup. [Q25kj](docs/assurance/completion-log.md#q25kj-check-concrete-piece-kinds-in-offline-mathematical-inspection)
     - `holdfast-parser inspect-lowering` publishes schema-2 snapshots and resolves bounded queries offline against exact retained HoldFast and C bytes. The offline checks refuse stale inputs and inconsistent receipts. Target-image views and the remaining wider producers are pending. [Lowering inspection evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - The offline lowering reader checks authored lines and Unicode columns against byte spans for source maps, erased proofs and operation receipts. [Coordinate controls](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
     - An authored byte offset selects its enclosing C mapping or erased proof, even when the two share a source line. [Offline byte lookup](docs/assurance/completion-log.md#q25fv-qualify-byte-precise-offline-source-to-c-inspection)
@@ -969,12 +971,13 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - Compiler-backed callable/value/literal discovery, signatures, token deltas and bounded single-expression recovery invalidate stale producer generations. Pinned Neovim and Vim qualify discovery, recovery and deltas. Neovim and Emacs/Eglot both apply checked local renames and reject stale versions. [Editor evidence](docs/assurance/completion-log.md#q25ci-extend-semantic-editor-services-beyond-the-pure-prototype).
   - [ ] **Q25dp · Complete the remaining semantic editor qualification**
     - Retain Q25ci's wider-producer, workspace, proof/action, incomplete-source and client acceptance duties. Reuse the qualified pure discovery, deltas and two-client local rename.
-    - [ ] **Q25dv · Complete the wider semantic editor and client qualification** · 12 h, range 8–16 · I
+    - [ ] **Q25dv · Complete the wider semantic editor and client qualification** · 10 h, range 7–13 · I
       - Two independent editors qualify versioned local rename and the checked Boolean comparison edit against an unsaved overlay. Wider producers, workspace services, general incomplete-source support and wider actions remain open. [Semantic-edit evidence](docs/assurance/completion-log.md#q25dv-complete-the-wider-semantic-editor-and-client-qualification)
       - `holdfast-lsp --proof-hover` projects named term-hole goals and scoped inline assertion facts from unsaved standalone mathematical buffers. The stdio trial checks Unicode locations, proof repair and changed guards. [Proof-hover evidence](docs/assurance/completion-log.md#q25dv-complete-the-wider-semantic-editor-and-client-qualification)
       - `holdfast-lsp --qualify-proof-hover` checks the standalone hover flow in pinned Neovim and Eglot, including proof repair, hole removal and unchanged disk bytes. [Client proof-hover evidence](docs/assurance/completion-log.md#q25dv-complete-the-wider-semantic-editor-and-client-qualification)
       - Locked mathematical package [definitions](docs/assurance/completion-log.md#q25fq-qualify-locked-mathematical-package-definitions-in-two-editors), [references](docs/assurance/completion-log.md#q25gp-qualify-locked-mathematical-package-references-in-two-editors) and [workspace symbols](docs/assurance/completion-log.md#q25gr-qualify-locked-mathematical-workspace-symbols-in-two-editors) have two-client qualification in the checked scalar closure. Two editors also check hover, parameter selection and document symbols. [Q25is](docs/assurance/completion-log.md#q25is-qualify-locked-package-hover-signatures-and-document-symbols)
       - The editor can complete an unfinished imported call when that edit alone restores the locked source. Two editors also rename across locked modules and repair missing arguments. Qualify general incomplete-source handling, wider actions and other producers. [Q25jd](docs/assurance/completion-log.md#q25jd-qualify-versioned-rename-across-locked-modules) [Q25je](docs/assurance/completion-log.md#q25je-repair-missing-call-arguments-in-two-editors) [Q25it](docs/assurance/completion-log.md#q25it-restore-unfinished-imported-calls-in-two-editors)
+      - A versioned fix restores a missing call delimiter in the checked scalar closure. Neovim and Emacs/Eglot apply the closing-parenthesis fix before resuming package operations. [Q25ki](docs/assurance/completion-log.md#q25ki-qualify-missing-call-delimiter-repair-in-locked-packages)
 
 <a id="q25cq"></a>
 
@@ -989,13 +992,6 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 - [ ] **Q25cz · Qualify selected cross-feature metaprogramming clients** · 116 h, range 56–176 · X
   - **Owner:** `meta-composition`. **Start:** Selected meta and graded/resource/control laws plus the actual backend endpoint. **Check:** Run the [meta qualification](docs/extensions/metaprogramming.md#qualification) on independently specified clients, well-formed negatives, stale dependency edits and runtime/code-growth controls. This funds client composition, not the other extensions' underlying proofs.
   - Exercise [locked external inputs](docs/extensions/metaprogramming.md#locked-external-inputs-and-replay) on a client that replays with its original input source unavailable. Refuse changed bytes and missing inputs. Include [explicit dictionary selection](docs/extensions/metaprogramming.md#named-dictionaries-and-explicit-selection) when the client uses multiple lawful implementations of one interface. An unrelated import must preserve implicit selection.
-
-<a id="q25kg"></a>
-
-- [ ] **Q25kg · Qualify a bounded package fact analysis** · 40 h, range 20–60 · X
-  - **Owner** `holdfast-compiler-services`
-  - **Start** Use locked inspection on a package with private helpers and one independently specified import boundary rule. Freeze rule inputs, finite domains, limits and the expected reachable facts.
-  - **Check** Follow the [derived compiler facts contract](docs/tooling/tooling-protocols.md#derived-compiler-facts). Exercise a recursive rule, stale import, nonmonotone rule and exhausted budget. Explain one transitive fact from checked premises and compare converged facts after an edit that changes a dependency without changing its spelling.
 
 <a id="q25kh"></a>
 
