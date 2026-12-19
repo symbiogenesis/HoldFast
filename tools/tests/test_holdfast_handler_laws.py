@@ -493,7 +493,7 @@ def _handler_c11_oracle_replay() -> None:
     seen_codes: set[object] = set()
     for entry in faults:
         if not isinstance(entry, dict):
-            raise AssertionError(f"fault entry must be dict: {entry!r}")
+            raise TypeError(f"fault entry must be dict: {entry!r}")
         ensure(entry.get("caught") is True and entry.get("exit_code") != 0, f"fault must be caught: {entry!r}")
         seen_macros.add(entry.get("macro"))
         seen_codes.add(entry.get("exit_code"))
@@ -501,7 +501,7 @@ def _handler_c11_oracle_replay() -> None:
     ensure(len(seen_codes) == 6, f"fault exit codes must be distinct: {seen_codes!r}")
     compcert = report.get("compcert_sail")
     if not isinstance(compcert, dict):
-        raise AssertionError(f"unexpected compcert_sail report: {compcert!r}")
+        raise TypeError(f"unexpected compcert_sail report: {compcert!r}")
     if compcert.get("available") is True:
         ensure(compcert.get("exit_code") == 0, f"CompCert compile failed: {compcert!r}")
         line_count = compcert.get("assembly_line_count")

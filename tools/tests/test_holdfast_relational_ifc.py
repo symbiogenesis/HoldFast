@@ -289,7 +289,7 @@ def _ct_c11_oracle_replay() -> None:
     ensure(len(seen_exits) == 4, f"fault exit codes must be distinct: {seen_exits!r}")
     compcert = report.get("compcert_sail")
     if not isinstance(compcert, dict):
-        raise AssertionError(f"missing compcert_sail report: {report!r}")
+        raise TypeError(f"missing compcert_sail report: {report!r}")
     if compcert.get("available") is True:
         ensure(compcert.get("exit_code") == 0, f"CompCert 3.17 compile failed: {compcert!r}")
 

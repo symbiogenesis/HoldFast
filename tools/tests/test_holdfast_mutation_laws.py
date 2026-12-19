@@ -411,7 +411,7 @@ def _c11_oracle_and_fault_controls() -> None:
     ensure(len(seen_codes) == 6, f"expected 6 distinct fault exit codes, got {seen_codes!r}")
     compcert = report.get("compcert_sail")
     if not isinstance(compcert, dict):
-        raise AssertionError(f"missing compcert_sail report: {report!r}")
+        raise TypeError(f"missing compcert_sail report: {report!r}")
     if compcert.get("available") is True:
         ensure(compcert.get("exit_code") == 0, f"CompCert 3.17 compile failed: {compcert!r}")
 
