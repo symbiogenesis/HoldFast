@@ -9,7 +9,6 @@ import json
 import tempfile
 from pathlib import Path
 
-from tests.harness import TOOLS, Case, ensure
 from toolchain import handler_laws, rocq_cache, solver_ledger
 from toolchain.handler_laws import (
     BoundSpec,
@@ -24,10 +23,14 @@ from toolchain.handler_laws import (
     compute_bounds,
 )
 
+from tests.harness import TOOLS, Case, ensure
+
 INDEPENDENT_CASES = True
 
 _HANDLER_ASYNC_PROOFS = (
     "ha_lexical_non_interception",
+    "ha_capture_segment_reconstructs_stack",
+    "ha_nested_capture_preserves_outer_frame",
     "ha_capture_preserves_separation",
     "ha_oneshot_consumes_once",
     "ha_zero_shot_dispose_clears_duties",
@@ -35,11 +38,15 @@ _HANDLER_ASYNC_PROOFS = (
     "ha_incarnation_exhaustion_preserves_inputs",
     "ha_stale_incarnation_cannot_observe",
     "ha_commit_cancel_arbitration",
+    "ha_commit_then_cancel_completes_normally",
+    "ha_precommit_cancel_never_commits_ok",
     "ha_cleanup_forbids_spawn",
     "ha_spawn_after_latch_zero_effects",
     "ha_completed_err_preserves_siblings",
+    "ha_scope_fail_preserves_committed_and_latches_precommit",
     "ha_direct_await_ready_checkpoint_priority",
     "ha_terminal_bound_sound",
+    "ha_masked_distance_monotonic",
 )
 
 
@@ -463,6 +470,45 @@ def _spec_json_roundtrip() -> None:
         ensure(parsed_neg_out["accepted"] is False, "CLI stdout should report accepted=False")
 
 
+def _handler_c11_oracle_replay() -> None:
+    report = handler_laws.verify_handler_c11_oracle()
+    ensure(report.get("freestanding_c11_checked") is True, "freestanding C11 check must pass")
+    opts = report.get("optimizations")
+    ensure(isinstance(opts, dict) and set(opts.keys()) == {"-O0", "-O2"}, f"unexpected optimizations: {opts!r}")
+    assert isinstance(opts, dict)
+    for opt in ("-O0", "-O2"):
+        entry = opts[opt]
+        ensure(isinstance(entry, dict) and entry.get("returncode") == 0, f"{opt} did not return 0: {entry!r}")
+    faults = report.get("fault_controls")
+    ensure(isinstance(faults, list) and len(faults) == 6, f"expected 6 fault controls, got {faults!r}")
+    assert isinstance(faults, list)
+    expected_macros = {
+        "HF_HA_FAULT_DOUBLE_RESUME",
+        "HF_HA_FAULT_STALE_INC_OBSERVE",
+        "HF_HA_FAULT_COMMITTED_CANCELLED",
+        "HF_HA_FAULT_PRECOMMIT_OK",
+        "HF_HA_FAULT_SPAWN_IN_CLEANUP",
+        "HF_HA_FAULT_BAD_TERMINAL_BOUND",
+    }
+    seen_macros: set[object] = set()
+    seen_codes: set[object] = set()
+    for entry in faults:
+        ensure(isinstance(entry, dict), f"fault entry must be dict: {entry!r}")
+        assert isinstance(entry, dict)
+        ensure(entry.get("caught") is True and entry.get("exit_code") != 0, f"fault must be caught: {entry!r}")
+        seen_macros.add(entry.get("macro"))
+        seen_codes.add(entry.get("exit_code"))
+    ensure(seen_macros == expected_macros, f"fault macro mismatch: {seen_macros!r}")
+    ensure(len(seen_codes) == 6, f"fault exit codes must be distinct: {seen_codes!r}")
+    compcert = report.get("compcert_sail")
+    ensure(isinstance(compcert, dict), f"unexpected compcert_sail report: {compcert!r}")
+    assert isinstance(compcert, dict)
+    if compcert.get("available") is True:
+        ensure(compcert.get("exit_code") == 0, f"CompCert compile failed: {compcert!r}")
+        line_count = compcert.get("assembly_line_count")
+        ensure(isinstance(line_count, int) and line_count > 0, f"expected non-empty CompCert asm: {compcert!r}")
+
+
 def cases() -> list[Case]:
     return [
         Case(
@@ -473,6 +519,11 @@ def cases() -> list[Case]:
         Case(
             "emitted handler/async trace and bound replay in Rocq and rocqchk",
             _emitted_handler_async_rocq_replay,
+            lane="toolchain",
+        ),
+        Case(
+            "freestanding C11 handler/async oracle, fault controls, and optional CompCert",
+            _handler_c11_oracle_replay,
             lane="toolchain",
         ),
         Case(
