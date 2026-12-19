@@ -14,6 +14,7 @@ from toolchain import (
     authoring_preview,
     check_source,
     compiler_trace,
+    inspection_diff,
     inspection_reader,
     packet_trace_reader,
     remarks,
@@ -51,6 +52,25 @@ from toolchain.source_file import (
 def _inspection_unchanged(source: SourceFile, binding: dict[str, object]) -> None:
     if current_binding(source.data, uri=source.path.resolve().as_uri()) != binding:
         raise ValueError("inspection producer changed during export handoff")
+
+
+def _inspect_diff(base_path: Path, head_path: Path) -> int:
+    try:
+        base, head = read_source(base_path), read_source(head_path)
+        before = inspect(base.data, uri=base.path.resolve().as_uri())
+        after = inspect(head.data, uri=head.path.resolve().as_uri())
+        result = inspection_diff.compare(before, after)
+        encoded = json.dumps(result, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+        if len(encoded) > MAX_EXPORT_BYTES:
+            raise ValueError("inspection comparison exceeds export limit")
+        for source, snapshot in ((base, before), (head, after)):
+            _inspection_unchanged(source, cast("dict[str, object]", snapshot.export()["binding"]))
+            ensure_unchanged(source)
+    except (OSError, ValueError) as error:
+        print(f"inspect-diff: {error}", file=sys.stderr)
+        return 1
+    print(encoded)
+    return 0
 
 
 def _preview_unchanged(preview: dict[str, object]) -> None:
@@ -442,6 +462,9 @@ def main(argv: list[str] | None = None) -> int:
                             help="read a bounded inspection query from JSON")
     inspection.add_argument("--snapshot", type=Path,
                             help="read and independently verify an existing export without recompiling")
+    diff = commands.add_parser("inspect-diff", help="compare checked pure signatures and resolved dependencies")
+    diff.add_argument("base", type=Path)
+    diff.add_argument("head", type=Path)
     batch = commands.add_parser("sarif", help="export bounded pure batch diagnostics as SARIF 2.1.0")
     batch.add_argument("sources", nargs="+", type=Path)
     batch.add_argument("--schema", type=Path, required=True, help="exact external OASIS 2.1.0 schema")
@@ -497,6 +520,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0
+    if args.command == "inspect-diff":
+        return _inspect_diff(args.base, args.head)
     allowed = set(getattr(args, "allow", []))
     denied = set(getattr(args, "deny", []))
     if allowed & denied:
