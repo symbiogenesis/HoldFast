@@ -25,7 +25,7 @@ from toolchain import math_inspection, solver_ledger, sync_lowering
 from toolchain import (
     parser as holdfast_parser,
 )
-from toolchain.ast import MAX_SOURCE_BYTES, byte_line_starts
+from toolchain.ast import MAX_SOURCE_BYTES, byte_line_starts, trivia_end
 from toolchain.atomic import atomic_path
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes, exceeds_nesting, json_digest, unique_object
@@ -70,6 +70,9 @@ _C_CALL_OR_NON_CODE: Final = re.compile(
     _C_NON_CODE_PATTERN + r"|(?P<callee>\b[A-Za-z_][A-Za-z_0-9]*)[^\S\n]*\("
 )
 _INLINE_PROOF_KEYWORD: Final = re.compile(rb"(assert|proof)\b")
+_TOPLEVEL_PROOF_KINDS: Final[frozenset[str]] = frozenset({"theorem", "lemma", "definition"})
+_VISIBILITY_MODIFIERS: Final[frozenset[bytes]] = frozenset({b"public", b"internal", b"private"})
+_IDENT_BYTES: Final = re.compile(rb"[A-Za-z_][A-Za-z0-9_]*")
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,10 +302,10 @@ def _verify_snapshot_binding(
             "malformed-snapshot", "operation receipt origins disagree with the source map",
             operation=operation, binding=binding,
         )
-    if not _valid_inline_erasure(source_map, receipt, source):
+    if not _valid_inline_erasure(source_map, receipt, source, c_lines):
         return None, _refuse(
             "malformed-snapshot",
-            "inline erased proof sites disagree with the source map or authored keywords",
+            "erased proof declarations or inline sites disagree with the source map, authored spans, or emitted C",
             operation=operation,
             binding=binding,
         )
@@ -383,10 +386,57 @@ def _valid_operation_origins(
     return True
 
 
+def _valid_toplevel_erasure_header(span_bytes: bytes, kind: str, declaration: str) -> bool:
+    first = _IDENT_BYTES.match(span_bytes, 0)
+    if first is None:
+        return False
+    if first.group() in _VISIBILITY_MODIFIERS:
+        after_vis = trivia_end(span_bytes, first.end(), block_comments=True)
+        if after_vis < 0 or after_vis >= len(span_bytes):
+            return False
+        kw = _IDENT_BYTES.match(span_bytes, after_vis)
+    else:
+        kw = first
+    if kw is None or kw.group() != kind.encode("ascii"):
+        return False
+    after_kw = trivia_end(span_bytes, kw.end(), block_comments=True)
+    if after_kw <= kw.end() or after_kw >= len(span_bytes):
+        return False
+    target = declaration.encode("utf-8")
+    if kind in {"theorem", "lemma"}:
+        name = _IDENT_BYTES.match(span_bytes, after_kw)
+        return name is not None and name.group() == target
+
+    pos = after_kw
+    length = len(span_bytes)
+    found_name = False
+    while pos < length:
+        next_pos = trivia_end(span_bytes, pos, block_comments=True)
+        if next_pos < 0:
+            return False
+        pos = next_pos
+        if pos >= length:
+            break
+        if span_bytes.startswith(b"=>", pos) or span_bytes[pos] in b"{;":
+            return found_name
+        token = _IDENT_BYTES.match(span_bytes, pos)
+        if token is not None:
+            if token.group() == target:
+                found_name = True
+            pos = token.end()
+        else:
+            pos += 1
+    return False
+
+
 def _valid_inline_erasure(
-    source_map: Sequence[Mapping[str, object]], receipt: Mapping[str, object], source: bytes,
+    source_map: Sequence[Mapping[str, object]],
+    receipt: Mapping[str, object],
+    source: bytes,
+    c_lines: Sequence[str],
 ) -> bool:
     mapped: set[tuple[object, int, int]] = set()
+    non_erased_decls: set[str] = set()
     for entry in source_map:
         if entry["rule_family"] == "erased_proof":
             start, end = cast("list[int]", entry["source_span"])
@@ -394,20 +444,53 @@ def _valid_inline_erasure(
             if key in mapped:
                 return False
             mapped.add(key)
+        else:
+            non_erased_decls.add(cast("str", entry["declaration"]))
+
+    exec_names = {
+        cast("str", sig["name"])
+        for sig in cast("list[dict[str, object]]", receipt["executable_signatures"])
+    }
+    seen_toplevel: set[tuple[str, int, int]] = set()
+    toplevel_names: set[str] = set()
 
     for site in cast("list[dict[str, object]]", receipt["erased_proof_sites"]):
         kind = cast("str", site["kind"])
-        if kind in {"theorem", "lemma", "definition"}:
+        declaration = cast("str", site["declaration"])
+        start, end = cast("list[int]", site["span"])
+        if kind in _TOPLEVEL_PROOF_KINDS:
+            top_key = (declaration, start, end)
+            if (
+                start >= end
+                or top_key in seen_toplevel
+                or declaration in exec_names
+                or declaration in non_erased_decls
+                or not _valid_toplevel_erasure_header(source[start:end], kind, declaration)
+            ):
+                return False
+            seen_toplevel.add(top_key)
+            toplevel_names.add(declaration)
             continue
 
-        start, end = cast("list[int]", site["span"])
-        key = (site["declaration"], start, end)
+        key = (declaration, start, end)
         keyword = _INLINE_PROOF_KEYWORD.match(source, start, end)
         if key not in mapped or keyword is None or keyword.end() == end or keyword[0].decode("ascii") != kind:
             return False
         mapped.remove(key)
 
-    return not mapped
+    if mapped:
+        return False
+
+    if toplevel_names:
+        non_code = _c_non_code_lines(c_lines)
+        for number, line in enumerate(c_lines, start=1):
+            if non_code[number]:
+                continue
+            match = _C_FUNCTION_HEADER.search(line)
+            if match is not None and match["name"] in toplevel_names:
+                return False
+
+    return True
 
 
 def _distinct_call_tokens(lines: Sequence[int], ranges: Sequence[tuple[int, int]]) -> bool:
