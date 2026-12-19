@@ -347,12 +347,14 @@ uses published origins without a parser, compiler or kernel.
 [Schema](../../tools/toolchain/math_inspection.schema.json) ·
 [Controls](../../tools/tests/test_holdfast_math_inspection.py)
 
-The offline reader checks module membership for declarations, references and
-specializations. It requires exactly one reference at each declaration's
-published name span and rejects duplicate references. It checks the selected
-module's ranges against the supplied UTF-8 bytes. When a locked workspace is
-available, it also checks the ranges in each dependency against that module's
-locked bytes, including UTF-8 character and CRLF boundaries.
+The offline reader checks that concrete pieces reconstruct the exact source
+bytes and that each piece's kind agrees with its spelling. It checks module
+membership for declarations, references and specializations. It requires
+exactly one reference at each declaration's published name span and rejects
+duplicate references. It checks the selected module's ranges against the
+supplied UTF-8 bytes. When a locked workspace is available, it also checks the
+ranges in each dependency against that module's locked bytes, including UTF-8
+character and CRLF boundaries.
 
 Use `inspect-expansion` to look up generated chunks by authored declaration
 handle, source byte offset or both. Each snapshot publishes expansions for its
