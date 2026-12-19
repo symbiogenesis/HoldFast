@@ -55,6 +55,9 @@ EXTENSION_CLIENT_THEOREMS: Final[tuple[str, ...]] = (
     "mut_client_allowance_at_u64_limit",
     "mut_generation_successor_increases_without_wrap",
     "mut_generation_exhaustion_refused",
+    "mut_client_cross_cell_handle_refused",
+    "mut_client_duplicate_req_id_refused",
+    "mut_client_precommit_join_and_postcancel_commit_refused",
     "snapshot_valid_before_write",
     "snapshot_invalidated_by_write",
     "reentrant_open_invariant_refused",
@@ -1348,6 +1351,139 @@ int main(void) {
 }
 """,
         7,  # HF_ERR_INVALID_ARG
+    ),
+    (
+        "cross_cell_isolation",
+        """\
+#include <string.h>
+int main(void) {
+    hf_count_cell_t cc1 = {0}, cc2 = {0};
+    hf_count_handle_t h1 = {0}, h2 = {0};
+    hf_add_once_t t1 = {0}, t2 = {0};
+    unsigned char cc1_before[sizeof cc1];
+    unsigned char cc2_before[sizeof cc2];
+    unsigned char t1_before[sizeof t1];
+    unsigned char t2_before[sizeof t2];
+    hf_u64 old = 99ULL;
+    int refusal;
+
+    hf_cell_init(&cc1, 1U, 1U, 0ULL);
+    hf_cell_init(&cc2, 2U, 1U, 0ULL);
+    hf_issue_handle(&cc1, 0U, &h1);
+    hf_issue_handle(&cc2, 0U, &h2);
+    if (hf_issue_allowance(&cc1, 1U, 11U, 3ULL, &t1) != HF_OK) return 90;
+    if (hf_issue_allowance(&cc2, 1U, 11U, 5ULL, &t2) != HF_OK) return 91;
+
+    memcpy(cc1_before, &cc1, sizeof cc1);
+    memcpy(cc2_before, &cc2, sizeof cc2);
+    memcpy(t1_before, &t1, sizeof t1);
+    memcpy(t2_before, &t2, sizeof t2);
+
+    refusal = hf_commit_add(&cc1, &h2, &t1, &old);
+    if (refusal != HF_ERR_STALE_GEN || old != 99ULL ||
+        memcmp(cc1_before, &cc1, sizeof cc1) || memcmp(cc2_before, &cc2, sizeof cc2) ||
+        memcmp(t1_before, &t1, sizeof t1) || memcmp(t2_before, &t2, sizeof t2)) return 92;
+
+    if (hf_commit_add(&cc1, &h1, &t2, &old) != HF_ERR_STALE_GEN || old != 99ULL ||
+        memcmp(cc1_before, &cc1, sizeof cc1) || memcmp(cc2_before, &cc2, sizeof cc2) ||
+        memcmp(t1_before, &t1, sizeof t1) || memcmp(t2_before, &t2, sizeof t2)) return 93;
+
+    if (hf_cancel_child(&cc1, &h2, 11U, &t1) != HF_CTRL_NOT_LIVE ||
+        memcmp(cc1_before, &cc1, sizeof cc1) || memcmp(cc2_before, &cc2, sizeof cc2) ||
+        memcmp(t1_before, &t1, sizeof t1) || memcmp(t2_before, &t2, sizeof t2)) return 94;
+
+    if (hf_cancel_child(&cc1, &h1, 11U, &t2) != HF_CTRL_NOT_LIVE ||
+        memcmp(cc1_before, &cc1, sizeof cc1) || memcmp(cc2_before, &cc2, sizeof cc2) ||
+        memcmp(t1_before, &t1, sizeof t1) || memcmp(t2_before, &t2, sizeof t2)) return 95;
+
+    if (hf_commit_add(&cc1, &h1, &t1, &old) != HF_OK || old != 0ULL) return 96;
+    if (hf_commit_add(&cc2, &h2, &t2, &old) != HF_OK || old != 0ULL) return 97;
+    if (t1.live || t2.live || cc1.committed != 3ULL || cc1.outstanding_total != 0ULL ||
+        cc2.committed != 5ULL || cc2.outstanding_total != 0ULL) return 98;
+    return refusal;
+}
+""",
+        3,  # HF_ERR_STALE_GEN
+    ),
+    (
+        "duplicate_req_id",
+        """\
+#include <string.h>
+int main(void) {
+    hf_count_cell_t cc = {0};
+    hf_count_handle_t h = {0};
+    hf_add_once_t first = {0}, second = {0};
+    hf_add_once_t dup = {9U, 4U, 50U, 12ULL, 1};
+    unsigned char cell_before[sizeof cc];
+    unsigned char dup_before[sizeof dup];
+    hf_u64 old = 99ULL;
+    int refusal;
+
+    hf_cell_init(&cc, 1U, 1U, 0ULL);
+    hf_issue_handle(&cc, 0U, &h);
+    if (hf_issue_allowance(&cc, 1U, 11U, 3ULL, &first) != HF_OK) return 90;
+    if (hf_issue_allowance(&cc, 2U, 12U, 2ULL, &second) != HF_OK) return 91;
+
+    memcpy(cell_before, &cc, sizeof cc);
+    memcpy(dup_before, &dup, sizeof dup);
+    refusal = hf_issue_allowance(&cc, 3U, 11U, 1ULL, &dup);
+    if (refusal != HF_ERR_DOUBLE_COMMIT ||
+        memcmp(cell_before, &cc, sizeof cc) || memcmp(dup_before, &dup, sizeof dup)) return 92;
+
+    if (hf_commit_add(&cc, &h, &first, &old) != HF_OK || old != 0ULL) return 93;
+    memcpy(cell_before, &cc, sizeof cc);
+    if (hf_issue_allowance(&cc, 3U, 11U, 1ULL, &dup) != HF_ERR_DOUBLE_COMMIT ||
+        memcmp(cell_before, &cc, sizeof cc) || memcmp(dup_before, &dup, sizeof dup)) return 94;
+
+    if (hf_cancel_child(&cc, &h, 12U, &second) != HF_CTRL_CANCELLED) return 95;
+    memcpy(cell_before, &cc, sizeof cc);
+    if (hf_issue_allowance(&cc, 3U, 12U, 1ULL, &dup) != HF_ERR_DOUBLE_COMMIT ||
+        memcmp(cell_before, &cc, sizeof cc) || memcmp(dup_before, &dup, sizeof dup)) return 96;
+
+    if (first.live || second.live || cc.committed != 3ULL || cc.outstanding_total != 0ULL) return 97;
+    return refusal;
+}
+""",
+        4,  # HF_ERR_DOUBLE_COMMIT
+    ),
+    (
+        "precommit_join_and_postcancel_guards",
+        """\
+#include <string.h>
+int main(void) {
+    hf_count_cell_t cc = {0};
+    hf_count_handle_t h = {0};
+    hf_add_once_t tok = {0};
+    unsigned char cell_before[sizeof cc];
+    unsigned char token_before[sizeof tok];
+    hf_u64 old = 99ULL;
+    int refusal;
+
+    hf_cell_init(&cc, 1U, 1U, 0ULL);
+    hf_issue_handle(&cc, 0U, &h);
+    if (hf_issue_allowance(&cc, 1U, 11U, 3ULL, &tok) != HF_OK) return 90;
+
+    memcpy(cell_before, &cc, sizeof cc);
+    refusal = hf_join_child(&cc, 11U);
+    if (refusal != HF_ERR_PRE_JOIN_REUSE || memcmp(cell_before, &cc, sizeof cc)) return 91;
+
+    if (hf_cancel_child(&cc, &h, 11U, &tok) != HF_CTRL_CANCELLED) return 92;
+
+    memcpy(cell_before, &cc, sizeof cc);
+    memcpy(token_before, &tok, sizeof tok);
+    if (hf_commit_add(&cc, &h, &tok, &old) != HF_ERR_DOUBLE_COMMIT || old != 99ULL ||
+        memcmp(cell_before, &cc, sizeof cc) || memcmp(token_before, &tok, sizeof tok)) return 93;
+
+    if (hf_cancel_child(&cc, &h, 11U, &tok) != HF_CTRL_NOT_LIVE ||
+        memcmp(cell_before, &cc, sizeof cc) || memcmp(token_before, &tok, sizeof tok)) return 94;
+
+    if (hf_join_child(&cc, 11U) != HF_OK) return 95;
+    if (hf_reuse_parent_buffer(&cc) != HF_OK) return 96;
+    if (tok.live || cc.committed != 0ULL || cc.outstanding_total != 0ULL) return 97;
+    return refusal;
+}
+""",
+        6,  # HF_ERR_PRE_JOIN_REUSE
     ),
 )
 
