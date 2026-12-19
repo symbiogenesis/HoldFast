@@ -509,6 +509,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Use the same [scalar purecap adapter and layout](https://github.com/symbiogenesis/FreeHold/blob/498127d6be3d1a70581ba4a9cc025c2d923e66f7/copy-service/README.md#scalar-target-comparison) on both routes. Hold the existing concurrency and notification adapters fixed outside the serialized trial. Apply the [predeclared accounting and decision thresholds](docs/assurance/workflow-contract.md#accounting-and-decision-thresholds) at the matched endpoint. The target campaign gives finite comparison evidence.
   - The [independent caller](tools/tests/fixtures/q25bb-copy-client.c) freezes the public observations and the disjoint and overlapping caller inputs. The native replay at the frozen FreeHold revision passes and rejects changes to the payload boundary, staged prefix, untouched suffix and refusal output. [Partial evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial).
   - The [copy-service acceptance cases](examples/copy_service.cases.toml) group local native observations, cold proof replay and the overlapping-loan refusal. Use the [package case runner](docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) from the same checkout as the package inputs.
+  - Use rule-qualified reject cases for checked loan and contract controls where the producer publishes a stable identifier. Require a wrong-rule neighbor at the same site to fail the case. [Rule matching evidence](docs/assurance/completion-log.md#q25ke-match-package-reject-cases-to-checker-rules)
   - At `1c6dced`, FreeHold reproduced the nine frozen preparation outputs. All 16 development ELFs, normalized Sail traces and five native-to-target exits matched `a7980fc`. Both fixed placements matched the standalone service on 5,436 executable bytes and eight public ABI offsets. [Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-q25bb-pin-1c6dced-20261215/manifest.json) · [Earlier replays](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The local copy-service trial binds the authored live request-ID scan to membership in the represented queue. Native controls reject a live duplicate across wire-index wrap and accept reuse of a consumed ID. The trial also covers the frozen caller at `-O0` and `-O2`, four caller fault controls and five locked package-evolution cases. [Local trial evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The serialized HoldFast trial adapter checks submit eligibility before reading caller bytes and transfers only the accepted payload on submit and take. The footprint control observes staging and caller buffers across success and refusal. [Adapter evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
@@ -649,6 +650,7 @@ observation model and executable at its declared endpoint.
   - **Start** Use the [qualified hosted runtime](#q25eh), the independently chosen app, and the frozen workload, C# or TypeScript baseline and thresholds.
   - **Check** Run and debug the selected application across its qualified foreign boundary. Replay helper extraction and a library upgrade. Evaluate the specified progress assumptions and measure application repair, edit-to-run, binding and runtime costs. [Application acceptance](docs/language/application-profile.md#application-acceptance) · [Progress claims](docs/assurance/verification-strategy.md#progress-at-a-component-boundary)
   - The [hosted replay fixture](docs/language/application-profile.md#cancellation-and-transactions) uses durable operation keys. Reuse the [provider trial](docs/assurance/completion-log.md#q25il-bind-services-statically-for-deterministic-tests) cases through the application's actual binding. Exercise late cancellation, loss of acknowledgement after durable commit, and retry after process restart. [Hosted recovery evidence](docs/assurance/completion-log.md#q25ei-trial-hosted-application-usability-and-recovery)
+  - Bind [foreign result validation](docs/language/application-profile.md#refined-foreign-results) and [blocking calls](docs/language/application-profile.md#blocking-foreign-calls) to the selected host. Exercise a false foreign result, cancellation during blocking work and bounded [typed error context](docs/language/application-profile.md#typed-error-context) on the failure route.
 
 <a id="q25ej"></a>
 
@@ -658,6 +660,7 @@ observation model and executable at its declared endpoint.
   - **Check** Qualify buffer grants through completion, cancellation and reuse. Replay stale completion and stale backing, confirm publication ordering, and exercise device, atomic and vector operations used by the client. Report missing target laws or qualify the selected fallback; retain exact-image cost and rebuild evidence. [Systems profile](docs/language/systems-profile.md)
   - Discharge MMIO/device register contracts and buffer-grant obligations with `Katamaran`, [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness), and [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations).
   - For a selected SIMD operation, use [bounded byte search](docs/language/systems-profile.md#bounded-byte-search) to compare the scalar and vector paths. Reject a widened tail read even when it preserves the returned index.
+  - Force the [portable baseline in the same artifact](docs/language/systems-profile.md#qualified-target-variants). Exercise feature selection and unsupported forced routes. Run the [emitted-code audit](docs/language/systems-profile.md#emitted-code-audits) for the selected cost claims and retain decoded sites and explicit inconclusive outcomes.
 
 <a id="q25ek"></a>
 
@@ -768,6 +771,7 @@ observation model and executable at its declared endpoint.
 - [ ] **Q25bs · Qualify the asynchronous systems-resource boundary** · 4 h, range 1–7 · I
   - **Owner:** `systems-extension-trial`. **Start:** handler-laws, mutation-laws, selected runtime and concrete resources. **Check:** Run the [fixed-capacity arena trial](docs/language/systems-profile.md#fixed-capacity-arena-trial) with an asynchronous operation. Exercise alignment-induced exhaustion with state preserved, cancellation with a live grant, reset refusal, quiescence, release-gate backing reuse and a late completion. Record peak live payload and peak backing consumed, and account for the reservation in the admitted memory budget.
   - [Bounded HoldFast machine model checking](docs/assurance/completion-log.md#bounded-holdfast-machine-model-checking) provides a finite lifecycle model and trace controls the trial can use for implementation replay. Evaluate GPU expansion if a representative workload makes frontier exploration a bottleneck. Compare it with the exact CPU search on the same model, including setup time, memory and trace replay.
+  - Require reachable witnesses for every declared lifecycle transition after a complete search. [Transition reachability evidence](docs/assurance/completion-log.md#q25kd-refuse-unreachable-machine-transitions)
   - The [local arena lifecycle replay](docs/assurance/completion-log.md#q25fs-qualify-local-arena-grant-and-refusal-replay) checks the modeled submission, refusal and reuse cases. Qualify the selected device binding, extent and DMA ownership with [Q25ej](#q25ej), and bind the full backing reservation to the target admission receipt.
   - The modeled device grant records its exact extent and refuses overlap with a live allocation, while allowing touching intervals. [Grant extent replay](docs/assurance/completion-log.md#q25fy-qualify-disjoint-extents-for-local-arena-grants)
   - The local arena reaches the final grant generation, preserves the new grant on a stale completion and refuses generation exhaustion after release-gated reset. [Generation replay](docs/assurance/completion-log.md#q25gf-qualify-generation-exhaustion-for-local-arena-device-grants)
@@ -934,6 +938,7 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - **Owner:** `holdfast-compiler-services`. **Start:** Qualified frontend/diagnostic producers; backend for lowering views. **Check:** Meet the [inspection contract](docs/tooling/tooling-protocols.md#compiler-inspection-api) with versioned schemas, bounded snapshots/queries, origins, source reconstruction and stale-handle/input refusal in an independent consumer. Shared identities and producer semantics are charged once here and at their existing producers.
   - The pure producer supplies schema-7 source, token, trivia and syntax-tree snapshots bound to the interpreter identity. It records lexical scopes, memberships and structured identifier and expression types for bounded queries. [Partial evidence](docs/assurance/completion-log.md#q25ch-publish-qualified-compiler-inspection-services) retains wider views and their producer prerequisites.
   - The standalone reader consumes the existing pure producer. Wider views require their own qualified producers.
+  - `holdfast inspect-diff` compares signatures and resolved module dependencies between two checked revisions. It publishes the source and producer identities and the authored uses supporting changed edges. [Fact comparison evidence](docs/assurance/completion-log.md#q25kf-compare-checked-pure-compiler-facts)
   - [ ] **Q25dt · Complete the remaining compiler inspection qualification** · 1 h, range 1–1 · I
     - Retain qualified wider-language/import/generated/proof/lowering producers and all Q25ch acceptance duties beyond the independently consumed pure snapshots.
     - `holdfast-parser inspect-math` exports bounded mathematical snapshots with locked multi-module resolution and `open-goals` obligation views. Its offline reader finds a generated proof's source operation and declaration from the exact standalone or locked-module Gallina output. [Generated-origin evidence](docs/assurance/completion-log.md#q25dt-complete-the-remaining-compiler-inspection-qualification)
@@ -983,6 +988,21 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
 
 - [ ] **Q25cz · Qualify selected cross-feature metaprogramming clients** · 116 h, range 56–176 · X
   - **Owner:** `meta-composition`. **Start:** Selected meta and graded/resource/control laws plus the actual backend endpoint. **Check:** Run the [meta qualification](docs/extensions/metaprogramming.md#qualification) on independently specified clients, well-formed negatives, stale dependency edits and runtime/code-growth controls. This funds client composition, not the other extensions' underlying proofs.
+  - Exercise [locked external inputs](docs/extensions/metaprogramming.md#locked-external-inputs-and-replay) on a client that replays with its original input source unavailable. Refuse changed bytes and missing inputs. Include [explicit dictionary selection](docs/extensions/metaprogramming.md#named-dictionaries-and-explicit-selection) when the client uses multiple lawful implementations of one interface. An unrelated import must preserve implicit selection.
+
+<a id="q25kg"></a>
+
+- [ ] **Q25kg · Qualify a bounded package fact analysis** · 40 h, range 20–60 · X
+  - **Owner** `holdfast-compiler-services`
+  - **Start** Use locked inspection on a package with private helpers and one independently specified import boundary rule. Freeze rule inputs, finite domains, limits and the expected reachable facts.
+  - **Check** Follow the [derived compiler facts contract](docs/tooling/tooling-protocols.md#derived-compiler-facts). Exercise a recursive rule, stale import, nonmonotone rule and exhausted budget. Explain one transitive fact from checked premises and compare converged facts after an edit that changes a dependency without changing its spelling.
+
+<a id="q25kh"></a>
+
+- [ ] **Q25kh · Trial typed mutations against checked package specifications** · 48 h, range 24–72 · X
+  - **Owner** `holdfast-compiler-services`
+  - **Start** Freeze one checked package with an independent specification and contract, loan and refinement refusal controls. Reuse the checked frontend, proof replay and the existing guard mutation campaign.
+  - **Check** Follow the [proof-aware mutation rules](docs/tooling/tooling-protocols.md#proof-aware-mutation-checks). Replay a killed contract mutation, a surviving behavior change, an independently justified equivalent mutation and an inconclusive run. Refuse stale equivalence evidence and record a mutant that fails before the intended check as invalid.
 
 #### Whole-system delivery
 
@@ -1041,6 +1061,7 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 - [ ] **Q25de · Author the selected native parser and compiler in HoldFast** · 320 h, range 180–460 · X
   - **Owner:** `native-implementation`. **Start:** native-ir and sufficient supported HoldFast implementation/proof facilities. **Check:** Implement the declared compiler/parser closure in HoldFast, preserving grammar/source identities and explicit unsupported diagnostics. Reuse the qualified frontend specification and corpus; seed/development dependency retirement waits for bootstrap.
   - Implement a minimal unoptimized Stage-0 direct CHERI-RISC-V backend and declarative ISLE-style selection rules first; keep optimizations as untrusted heuristics gated by a verified validator.
+  - Use [compiler latency and storage trials](docs/extensions/unified-source-contract.md#compiler-latency-and-storage-trials) to compare bounded dense storage, header indexing, parallel body checking and proof/code generation overlap on the frozen compiler closure.
 
 <a id="q25df"></a>
 
@@ -1054,6 +1075,7 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
   - **Owner:** `native-optimization`. **Start:** native-ir, native-representation and frozen held-out workloads, retained-route baselines, thresholds and hard envelopes. **Check:** Meet the [optimization evidence contract](docs/extensions/unified-source-contract.md#optimization-stages-and-evidence) for selected specialization, inlining, redundant-check elimination and scoped loop/layout/vector families where the target supports them; freeze the chosen list before dispatch. Qualify independent behavior, relational/resource preservation and measured applied/missed cases. No LLVM parity or blanket performance saving is assumed.
   - Replace per-pass simulation proofs with a clean-room Apache-2.0 BTL block symbolic-execution validator, OOPSLA 2026 spatial/temporal TV decomposition, and reflective verified e-graphs.
   - Feed applied and missed check eliminations to [verification at a source site](docs/tooling/tooling-protocols.md#verification-at-a-source-site). Include a bound that permits removal and a reachable failure that requires preservation. Bind each observation to the actual transformed operation and track every specialized copy.
+  - Qualify an [opt-in rewrite lemma](docs/extensions/proof-automation-kernel-diversity.md#opt-in-rewrite-lemmas) for a selected pass. Replay the applied equality and the local guard, hold the rewrite when the guard is absent, and compare applied and missed decisions against the source sites.
 
 <a id="q25dh"></a>
 
@@ -1143,6 +1165,7 @@ platform, general implementation or wider rollout separately.
   - **Start** Alongside [proof authorship](#q25db), freeze a finite map library and an independent client proving that a range update preserves unrelated entries. Use the quantified frame from the [SMT trial](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) for development. Compare lemma discovery, automation and maintenance with [Lean and Mathlib](https://lean-lang.org/learn/) and handwritten Rocq.
   - **Check** Generate reusable proof terms from [locked HoldFast packages](docs/tooling/elaboration-prototype.md#locked-mathematical-packages). Replay the same emitted closure through [both checkers](docs/extensions/proof-automation-kernel-diversity.md#local-gallina-packages) without hand translation, search or added assumptions. Reject a false lemma and a stale import. Report unsupported declarations, goals closed, lemma reuse, review and [repair cost](docs/assurance/workflow-contract.md#proof-search-and-replay-under-change) after changing a representation.
   - The [finite map and roster packages](docs/tooling/elaboration-prototype.md#finite-maps) supply the library and client for the trial. [Rocq replay and controls](docs/assurance/completion-log.md#q25hz-build-and-reuse-a-mathematical-library-with-independently-checked-automation) cover both fills. Independent minimal-CIC replay, the comparison and the representation change remain open.
+  - Use the [packed representation contract](docs/extensions/quotients-relational-sessions.md#packed-representations) if a finite Boolean sequence is selected for the representation change. Replay both inverse laws, transport an operation, and reject a noncanonical tail independently of the public mathematical equality.
 
 <a id="q25ia"></a>
 
@@ -1157,6 +1180,7 @@ platform, general implementation or wider rollout separately.
   - **Owner** `distributed-protocols`
   - **Start** Extend [binary sessions](docs/extensions/quotients-relational-sessions.md#dependent-linear-session-types-and-choreographies) and [hosted recovery](#q25ei) to a client, coordinator and worker with bounded queues. Freeze message versions, authority, durable storage, retry limits and fairness assumptions. Compare an Erlang/OTP service or a [Unison](https://www.unison-lang.org/docs/tour/_big-technical-idea/) deployment on the same protocol.
   - **Check** Generate role implementations from one protocol and check their traces against an independent model. Inject duplicate, reordered and lost messages, queue saturation, partition, restart after commit and a rolling upgrade. Reject a stale worker and incompatible peers. Prove at most one durable effect per key within the [replay window](docs/language/application-profile.md#cancellation-and-transactions). Require reconciliation for unresolved keys after expiry. Prove progress under explicit recovery assumptions. Measure recovery time, backlog, upgrade edits and operator intervention on separate nodes.
+  - Use the [consuming migration contract](docs/extensions/quotients-relational-sessions.md#consuming-state-migration) and replay old and new participants across every selected migration cut point. Bind the implementation transitions and fairness assumptions to the model used for the trial. [Temporal model contract](docs/tooling/model-checking.md#extension-contract)
 
 <a id="q25ic"></a>
 
@@ -1185,6 +1209,7 @@ platform, general implementation or wider rollout separately.
   - **Owner** `compute-comparison`
   - **Start** Select an independent reduction workload with qualified scalar and parallel operations. Freeze [numerical guarantees](docs/extensions/numerical-workloads.md#portability-and-numerical-guarantees), input sizes and two supported configurations. Use a scalar reference and a tuned Rust or C++ implementation on each.
   - **Check** Derive a checked parallel schedule from the same source. Verify disjoint writes, synchronization, partial final blocks and reduction order or error bounds. Reject a missing barrier and a dropped tail. Report crossover sizes, total latency including setup and transfers, throughput, peak storage, code growth and porting effort under the [target cost protocol](docs/language/systems-profile.md#runtime-costs-and-reproducibility).
+  - Exercise the [baseline selector](docs/language/systems-profile.md#qualified-target-variants) and record automatic versus forced routes before comparing throughput.
 
 <a id="q25ig"></a>
 

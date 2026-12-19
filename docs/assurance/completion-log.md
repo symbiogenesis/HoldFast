@@ -223,6 +223,9 @@ carry no completed hours.
 | Q25ka | I | 12 | 6–18 | n/a | n/a |
 | Q25kb | X | 16 | 9–23 | n/a | n/a |
 | Q25kc | X | 16 | 9–23 | n/a | n/a |
+| Q25kd | I | 4 | 2–6 | n/a | n/a |
+| Q25ke | I | 6 | 3–9 | n/a | n/a |
+| Q25kf | I | 6 | 3–9 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9946,3 +9949,42 @@ fault controls at exits 11–16 (`HF_MUT_FAULT_UNLIFTED_WRITE`,
 `HF_MUT_FAULT_AWAIT_WITH_TOKEN`). Ztso/Sail machine atomicity and publication
 transport (`Q25bt`) remain open.
 [Controls](../../tools/tests/test_holdfast_mutation_laws.py)
+
+<a id="q25kd-refuse-unreachable-machine-transitions"></a>
+
+## Q25kd · Refuse unreachable machine transitions
+
+`holdfast-parser model-check` tracks enabled transitions during breadth-first
+exploration. Complete invariant-preserving searches refuse a machine with an
+unreachable transition and report its authored name and position. Self-loops
+and edges to previously discovered states count. The native controls cover a
+dead late completion in the arena model and retain the shortest invariant
+counterexample when safety fails first. Searches that hit a bound report the
+incomplete verdict without a reachability conclusion.
+[Machine command](../../tools/README.md#finite-state-model-checking) ·
+[Reachability controls](../../tools/tests/test_holdfast_model_check.py)
+
+<a id="q25ke-match-package-reject-cases-to-checker-rules"></a>
+
+## Q25ke · Match package reject cases to checker rules
+
+`holdfast-parser test-package` can require an exact checker rule and locked
+module along with the existing diagnostic category, location and optional
+message. The checker publishes identities for Boolean preconditions, span
+argument disjointness, natural subtraction bounds and nonzero divisors. The
+copy-service case requires the disjointness rule. The controls exercise another
+rule and verify refusal for mismatched diagnostic identities.
+[Acceptance-case contract](../tooling/tooling-protocols.md#package-owned-acceptance-cases)
+
+<a id="q25kf-compare-checked-pure-compiler-facts"></a>
+
+## Q25kf · Compare checked pure compiler facts
+
+`holdfast inspect-diff` compares checked module declaration signatures and
+resolved dependency edges. The schema-1 report binds both source revisions and
+the common producer. Added and removed edges include the authored reference
+spans. The controls check name binding under shadowing, Unicode and CRLF span
+accuracy, trivia-neutral comparison, incompatible modules, refused inputs and
+the report size bound. A source change during inspection refuses publication.
+[Comparison contract](../tooling/semantic-inspection.md#compare-checked-sources) ·
+[Controls](../../tools/tests/test_holdfast_inspection_diff.py)
