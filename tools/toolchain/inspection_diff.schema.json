@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "HoldFast pure inspection comparison",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "scope", "status", "module", "producer_version", "configuration", "target", "coordinate_unit", "base", "head", "changes"],
+  "properties": {
+    "schema": {"const": 1},
+    "scope": {"const": "holdfast-pure-inspection-diff"},
+    "status": {"const": "checked"},
+    "module": {"type": "string", "minLength": 1},
+    "producer_version": {"$ref": "#/$defs/digest"},
+    "configuration": {"const": "pure-default-v1"},
+    "target": {"const": "gallina-pure-v1"},
+    "coordinate_unit": {"const": "utf8-byte"},
+    "base": {"$ref": "#/$defs/revision"},
+    "head": {"$ref": "#/$defs/revision"},
+    "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}}
+  },
+  "$defs": {
+    "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$", "minLength": 64, "maxLength": 64},
+    "revision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["snapshot", "uri", "source_sha256"],
+      "properties": {
+        "snapshot": {"$ref": "#/$defs/digest"},
+        "uri": {"type": "string", "format": "uri"},
+        "source_sha256": {"$ref": "#/$defs/digest"}
+      }
+    },
+    "span": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 2, "maxItems": 2},
+    "signature": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["span", "type", "parameter_names"],
+      "properties": {
+        "span": {"$ref": "#/$defs/span"},
+        "type": {"$ref": "#/$defs/type"},
+        "parameter_names": {"type": "array", "items": {"type": "string"}, "uniqueItems": true}
+      }
+    },
+    "type": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "name"],
+          "properties": {"kind": {"const": "scalar"}, "name": {"enum": ["Nat", "bool"]}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "result", "const", "parameters"],
+          "properties": {
+            "kind": {"const": "function"},
+            "result": {"enum": ["Nat", "bool"]},
+            "const": {"type": "boolean"},
+            "parameters": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "required_static"],
+                "properties": {"type": {"enum": ["Nat", "bool"]}, "required_static": {"type": "boolean"}}
+              }
+            }
+          }
+        }
+      ]
+    },
+    "edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "references"],
+      "properties": {
+        "kind": {"enum": ["constant", "function"]},
+        "name": {"type": "string", "minLength": 1},
+        "references": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/span"}}
+      }
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "before", "after", "dependencies_added", "dependencies_removed"],
+      "properties": {
+        "kind": {"enum": ["constant", "function"]},
+        "name": {"type": "string", "minLength": 1},
+        "before": {"$ref": "#/$defs/signature"},
+        "after": {"$ref": "#/$defs/signature"},
+        "dependencies_added": {"type": "array", "items": {"$ref": "#/$defs/edge"}},
+        "dependencies_removed": {"type": "array", "items": {"$ref": "#/$defs/edge"}}
+      },
+      "anyOf": [{"properties": {"before": {"type": "object"}}}, {"properties": {"after": {"type": "object"}}}]
+    }
+  }
+}

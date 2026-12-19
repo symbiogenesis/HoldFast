@@ -54,6 +54,7 @@ function in the browser, test an edge case, and fix a division guard.
 | [Ownership loops](tooling/ownership-loops.md) | Worker and publication retry checks, erasure and native comparisons |
 | [Syntax highlighting](tooling/highlighting.md) | Syntax-only editor assets and independent consumers |
 | [Tooling protocols](tooling/tooling-protocols.md) | Compiler inspection API, LSP, Tree-sitter/TextMate, SARIF, SCIP, BSP, remarks/traces, DWARF, and DAP |
+| [Compiler fact comparison](tooling/semantic-inspection.md) | Compare checked pure signatures and resolved dependencies across source revisions |
 
 <a id="assurance"></a>
 
