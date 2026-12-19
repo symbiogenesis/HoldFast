@@ -12,8 +12,10 @@ from toolchain.elaborate_holes import AssertionGoalError
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
 from toolchain.elaborate_types import _BOOL, _NAT, _apps, _Binding, _constant, _Term, _term
 from toolchain.proof_certificates import (
+    MAX_FINITE_CASE_COMBINATIONS,
     MAX_POLY_DEGREE,
     MAX_POLY_VARS,
+    FiniteDomainCaseProver,
     FixedWidthIntOrderProver,
     NatPolynomialEqualityProver,
     PropositionalPrechecker,
@@ -1246,6 +1248,155 @@ public Nat TooLoose(Nat i, Nat n) {
            f"wrong Rocq refusal for corrupt div-cut certificate: {message}")
 
 
+def _finite_domain_unit_limits() -> None:
+    from toolchain.elaborate_types import _UNIT, _UnionCtor, _UnionInfo
+
+    proto = _SurfaceSyntaxDecoder(b"module FiniteLimits;")
+    elab = _Elaborator(proto)
+    ctors = tuple(
+        _UnionCtor(
+            name=f"C{i}",
+            ctor_const=f"c{i}",
+            ctor_binding=_Binding(_constant(f"c{i}"), _constant("U"), 0),
+            fields=(),
+            payload_type=_UNIT,
+            index=i,
+        )
+        for i in range(4)
+    )
+    uinfo = _UnionInfo(
+        name="U",
+        type_const="U_t",
+        generic_vars=(),
+        constructors=ctors,
+        suffix_types=(_constant("U_t"),),
+    )
+    elab.unions_by_type["U_t"] = uinfo
+    u_ty = _constant("U_t")
+    # 4^4 = 256 > MAX_FINITE_CASE_COMBINATIONS (64) must refuse without exploding.
+    vs = [elab.fresh(u_ty) for _ in range(4)]
+    goal = _apps(_constant("Eq"), _BOOL, _term("bool", value=1), _term("bool", value=1))
+    # Build a goal referencing vs[0] and pull all 4 finite variables via equality facts.
+    goal_4 = _apps(_constant("Eq"), u_ty, vs[0], vs[0])
+    # Use facts to pull all 4 finite variables into the candidate set.
+    facts = tuple(
+        _Binding(_constant(f"h{i}"), _apps(_constant("Eq"), u_ty, vs[i], vs[i + 1]))
+        for i in range(3)
+    )
+    prover = FiniteDomainCaseProver(elab)
+    cands = prover._candidate_vars(goal_4, facts)
+    ensure(len(cands) == 4, f"expected 4 finite candidates, got {len(cands)}")
+    ensure(4 ** 4 > MAX_FINITE_CASE_COMBINATIONS, "test fixture must exceed combination budget")
+    ensure(prover.prove(goal_4, facts) is None, "expected budget refusal for 4^4 finite combinations")
+    ensure(prover.prove(goal, ()) is None, "expected pure non-union goal to defer away from FiniteDomainCaseProver")
+
+
+def _finite_domain_case_replay(*, batch: rocq_cache.BatchChecker | None = None) -> None:
+    source = b"""module FiniteDomainReplay;
+
+public union Light
+{
+    Red;
+    Yellow;
+    Green;
+}
+
+public union Singleton
+{
+    Only;
+}
+
+public union SlotState
+{
+    Free;
+    Writing;
+    Terminal;
+    Reclaimed;
+}
+
+public definition Light Next(Light l)
+    => match (l) {
+        Red => Green,
+        Green => Yellow,
+        Yellow => Red,
+    };
+
+public definition bool IsGo(Light l)
+    => match (l) {
+        Green => true,
+        _ => false,
+    };
+
+public definition Nat Code(SlotState s)
+    => match (s) {
+        Free => 0,
+        Writing => 1,
+        Terminal => 2,
+        Reclaimed => 3,
+    };
+
+public definition bool CanReclaim(SlotState s, Nat readers)
+    => match (s) {
+        Terminal => readers == 0,
+        _ => false,
+    };
+
+public lemma LightCycle(Light l)
+    ensures Next(Next(Next(l))) == l
+    proof {}
+
+public lemma GuardedLightBool(Light l, bool override)
+    requires l != Red
+    requires override == false
+    ensures l == Green || l == Yellow
+    proof {}
+
+public lemma EqualityGuardContradiction(Light l)
+    requires l == Red
+    ensures IsGo(l) == false
+    proof {}
+
+public lemma SingletonTrivial(Singleton s)
+    ensures s == Only
+    proof {}
+
+public lemma SlotCodeBounded(SlotState s)
+    ensures Code(s) < 4
+    proof {}
+
+public lemma ReclaimRequiresNoReaders(SlotState s, Nat readers)
+    requires CanReclaim(s, readers) == true
+    ensures readers == 0
+    proof {}
+"""
+    with parser.cached_build(TOOLS.parent) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+    checked = elaborate.elaborate(source, parsed)
+    ensure(not solver_ledger.ledger(checked.gallina), f"unexpected axioms:\n{checked.gallina}")
+    exports = [e for e in solver_ledger.math_exports(checked.gallina)
+               if any(name in e for name in (
+                   "LightCycle", "GuardedLightBool", "EqualityGuardContradiction",
+                   "SingletonTrivial", "SlotCodeBounded", "ReclaimRequiresNoReaders",
+               ))]
+    ensure(len(exports) == 6, f"expected 6 theorem exports, got {exports!r}")
+    module = elaborate.gallina_module_name("FiniteDomainReplay")
+    consumers = "".join(f"Print Assumptions {module}.{e}.\n" for e in exports)
+    _replay_gallina("FiniteDomainReplay", checked.gallina, consumers, len(exports), batch=batch)
+
+    bad_source = b"""module FiniteDomainBad;
+public union Light { Red; Yellow; Green; }
+public definition Light Next(Light l)
+    => match (l) { Red => Green, Green => Yellow, Yellow => Red, };
+public lemma WrongCycle(Light l)
+    ensures Next(Next(l)) == l
+    proof {}
+"""
+    with parser.cached_build(TOOLS.parent) as compiled:
+        bad_parsed = parser.parse_source(compiled, bad_source, surface=True)
+    with raises(HoldFastError):
+        elaborate.elaborate(bad_source, bad_parsed)
+
+
 def cases() -> list[Case]:
     batch = rocq_cache.BatchChecker()
     return [
@@ -1255,6 +1406,7 @@ def cases() -> list[Case]:
         Case("slotted-egraph-unit", _slotted_egraph_unit_cases),
         Case("int-order-shared-guard", _int_order_shared_guard),
         Case("mizar-equalizer-prechecker-unit-limits", _mizar_unit_limits),
+        Case("finite-domain-unit-limits", _finite_domain_unit_limits),
         Case("egraph-congruence-and-branch-isolation",
              partial(_egraph_congruence_and_branch_isolation, batch=batch), lane="toolchain"),
         Case("slotted-egraph-and-int-congruence",
@@ -1283,5 +1435,7 @@ def cases() -> list[Case]:
              partial(_mizar_prechecker_replay, batch=batch), lane="toolchain"),
         Case("mizar-multi-by-replay",
              partial(_mizar_multi_by_replay, batch=batch), lane="toolchain"),
+        Case("finite-domain-case-replay",
+             partial(_finite_domain_case_replay, batch=batch), lane="toolchain"),
         Case("kernel check proof certificates with rocqchk", batch.verify_all, lane="toolchain"),
     ]

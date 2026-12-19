@@ -22,6 +22,7 @@ from toolchain.elaborate_types import (
     _INT_SPECS,
     _NAT,
     _SORT,
+    _UNIT,
     _app,
     _apps,
     _Binding,
@@ -30,6 +31,7 @@ from toolchain.elaborate_types import (
     _IntSpec,
     _Term,
     _term,
+    _UnionInfo,
 )
 from toolchain.nat_laws import arithmetic_facts, natural_bounds, natural_laws
 
@@ -49,6 +51,9 @@ MAX_MODULAR_NODES = 128
 MAX_AC_LEAVES = 8
 MAX_PRECHECKER_STEPS = 128
 MAX_PRECHECKER_ATOMS = 5
+MAX_FINITE_CASE_VARS = 4
+MAX_FINITE_CASE_COMBINATIONS = 64
+MAX_FINITE_UNION_CTORS = 16
 MAX_NAT_AFFINE_PAIRS = 256
 _MAX_AFFINE_ATOMS = 16
 _MAX_AFFINE_INPUTS = 32
@@ -3700,3 +3705,444 @@ class PropositionalPrechecker:
         if raw_hyps:
             return self._prove_tableau(goal, None, None, raw_hyps)
         return None
+
+
+class FiniteDomainCaseProver:
+    """Stateless, proof-producing case splitter over Booleans and monomorphic nullary unions.
+
+    Inspired by Rattle/AnTT's ``grind_qf``, this prover exhaustively splits a bounded
+    set of finite-domain variables (requiring at least one nullary union so pure-Boolean
+    goals remain on :class:`PropositionalPrechecker`) and discharges every leaf by
+    conversion, contradiction, or HoldFast's existing bounded decision engines.
+    """
+
+    def __init__(self, elaborator: _Elaborator) -> None:
+        self.elab = elaborator
+
+    def _goal_supports_split(self, goal: _Term) -> bool:
+        try:
+            return self.elab._is_prop_type(goal) or self.elab.sort(goal) <= 0
+        except HoldFastError:
+            return False
+
+    def _finite_domain(self, var_type: _Term) -> tuple[str, _UnionInfo | None, int] | None:
+        resolved = self.elab.resolve(var_type)
+        # Check union type constant BEFORE whnf so the nominal carrier is not unfolded.
+        if resolved.kind == "const" and isinstance(resolved.value, str):
+            uinfo = self.elab.unions_by_type.get(resolved.value)
+            if uinfo is not None:
+                if (
+                    not uinfo.generic_vars
+                    and uinfo.index_var is None
+                    and 1 <= len(uinfo.constructors) <= MAX_FINITE_UNION_CTORS
+                    and all(not ctor.fields for ctor in uinfo.constructors)
+                ):
+                    return ("union", uinfo, len(uinfo.constructors))
+                return None
+        if resolved == _BOOL or self.elab.whnf(resolved) == _BOOL:
+            return ("bool", None, 2)
+        return None
+
+    @staticmethod
+    def _union_suffix_inj(uinfo: _UnionInfo, from_idx: int, inner: _Term) -> _Term:
+        acc = inner
+        for j in range(from_idx - 1, -1, -1):
+            acc = _term("inr", uinfo.constructors[j].payload_type, uinfo.suffix_types[j + 1], acc)
+        return acc
+
+    @classmethod
+    def _union_ctor_inj(cls, uinfo: _UnionInfo, ctor_idx: int, payload: _Term) -> _Term:
+        num_ctors = len(uinfo.constructors)
+        base = (
+            _term("inl", uinfo.constructors[ctor_idx].payload_type, uinfo.suffix_types[ctor_idx + 1], payload)
+            if ctor_idx < num_ctors - 1
+            else payload
+        )
+        return cls._union_suffix_inj(uinfo, ctor_idx, base)
+
+    def _union_ctor_tag(self, uinfo: _UnionInfo, term: _Term) -> int | None:
+        cur = self.elab._expand_union_ctor(self.elab.whnf(term))
+        num_ctors = len(uinfo.constructors)
+        if num_ctors == 1:
+            return 0 if cur == _term("unit") or cur.kind == "unit" else None
+        idx = 0
+        while idx < num_ctors - 1:
+            if cur.kind == "inl":
+                return idx
+            if cur.kind == "inr":
+                cur = self.elab._expand_union_ctor(self.elab.whnf(cur.args[2]))
+                idx += 1
+                continue
+            return None
+        return num_ctors - 1 if cur == _term("unit") or cur.kind == "unit" else None
+
+    def _build_union_match(
+        self,
+        uinfo: _UnionInfo,
+        scrutinee: _Term,
+        motive_fn: Callable[[_Term], _Term],
+        leaf_bodies: Sequence[tuple[_Term, _Term]],
+    ) -> _Term:
+        """Build a pure Gallina ``sum_match``/``unit_match`` over a nullary union."""
+        num_ctors = len(uinfo.constructors)
+        u_type = _constant(uinfo.type_const)
+        if num_ctors == 1:
+            pvar, body = leaf_bodies[0]
+            return _term("unit_match", _term("lam", u_type, motive_fn(pvar), value=pvar.value), scrutinee, body)
+
+        sum_vars = [self.elab.fresh(uinfo.suffix_types[i]) for i in range(1, num_ctors - 1)]
+        acc_var, acc_body = leaf_bodies[-1]
+        for i in range(num_ctors - 2, -1, -1):
+            pvar_i, body_i = leaf_bodies[i]
+            left_lam = _term("lam", uinfo.constructors[i].payload_type, body_i, value=pvar_i.value)
+            right_lam = _term("lam", uinfo.suffix_types[i + 1], acc_body, value=acc_var.value)
+            if i == 0:
+                cur_scrut = scrutinee
+                cur_scrut_var = self.elab.fresh(u_type)
+                cur_scrut_type = u_type
+                motive_ret = motive_fn(cur_scrut_var)
+            else:
+                cur_scrut = sum_vars[i - 1]
+                cur_scrut_var = cur_scrut
+                cur_scrut_type = uinfo.suffix_types[i]
+                motive_ret = motive_fn(self._union_suffix_inj(uinfo, i, cur_scrut_var))
+            motive_lam = _term("lam", cur_scrut_type, motive_ret, value=cur_scrut_var.value)
+            acc_body = _term("sum_match", motive_lam, cur_scrut, left_lam, right_lam)
+            if i > 0:
+                acc_var = sum_vars[i - 1]
+        return acc_body
+
+    def _union_eq_contra(self, goal: _Term, eq_type: _Term, lhs: _Term, rhs: _Term, eq_proof: _Term) -> _Term | None:
+        resolved = self.elab.resolve(eq_type)
+        if resolved.kind != "const" or not isinstance(resolved.value, str):
+            return None
+        uinfo = self.elab.unions_by_type.get(resolved.value)
+        if (
+            uinfo is None
+            or uinfo.generic_vars
+            or uinfo.index_var is not None
+            or len(uinfo.constructors) < 2
+            or not all(not ctor.fields for ctor in uinfo.constructors)
+        ):
+            return None
+        tag_l = self._union_ctor_tag(uinfo, lhs)
+        tag_r = self._union_ctor_tag(uinfo, rhs)
+        if tag_l is None or tag_r is None or tag_l == tag_r:
+            return None
+        u_type = _constant(uinfo.type_const)
+        x_var = self.elab.fresh(u_type)
+        disc_leaves = [
+            (self.elab.fresh(_UNIT), _term("bool", value=1 if idx == tag_l else 0))
+            for idx in range(len(uinfo.constructors))
+        ]
+        disc_body = self._build_union_match(uinfo, x_var, lambda _t: _BOOL, disc_leaves)
+        disc_lam = _term("lam", u_type, disc_body, value=x_var.value)
+        congr = _apps(_constant("Congr"), u_type, _BOOL, lhs, rhs, disc_lam, eq_proof)
+        return _apps(_constant("holdfast_false_elim"), goal, congr)
+
+    def _specialize_facts(
+        self,
+        var_id: int,
+        var_term: _Term,
+        var_type: _Term,
+        repl: _Term,
+        eq_proof: _Term,
+        cur_facts: tuple[_Binding, ...],
+    ) -> tuple[_Binding, ...]:
+        specialized: list[_Binding] = []
+        for fact in cur_facts:
+            if var_id not in self.elab.free(fact.type):
+                specialized.append(fact)
+                continue
+            ext = self.elab._extract_equality(fact.type)
+            if ext is None:
+                continue
+            eq_ty, lhs, rhs = ext
+            if var_id in self.elab.free(eq_ty):
+                continue
+            saved = self.elab.snapshot_metas()
+            if not self.elab._try_unify(self.elab.infer(eq_ty), _SORT):
+                self.elab.restore_metas(saved)
+                continue
+            self.elab.restore_metas(saved)
+            new_lhs = self.elab.substitute(lhs, var_id, repl)
+            new_rhs = self.elab.substitute(rhs, var_id, repl)
+            new_type = _apps(_constant("Eq"), eq_ty, new_lhs, new_rhs)
+            proof = fact.term
+            if var_id in self.elab.free(lhs):
+                x_l = self.elab.fresh(var_type)
+                lam_l = _term("lam", var_type, self.elab.substitute(lhs, var_id, x_l), value=x_l.value)
+                c_l = _apps(_constant("Congr"), var_type, eq_ty, var_term, repl, lam_l, eq_proof)
+                sym_l = _apps(_constant("Symm"), eq_ty, lhs, new_lhs, c_l)
+                proof = _apps(_constant("Trans"), eq_ty, new_lhs, lhs, rhs, sym_l, proof)
+            if var_id in self.elab.free(rhs):
+                x_r = self.elab.fresh(var_type)
+                lam_r = _term("lam", var_type, self.elab.substitute(rhs, var_id, x_r), value=x_r.value)
+                c_r = _apps(_constant("Congr"), var_type, eq_ty, var_term, repl, lam_r, eq_proof)
+                proof = _apps(_constant("Trans"), eq_ty, new_lhs, rhs, new_rhs, proof, c_r)
+            specialized.append(_Binding(proof, new_type))
+        return tuple(specialized)
+
+    def _discharge_leaf(self, cur_goal: _Term, cur_facts: tuple[_Binding, ...]) -> _Term | None:
+        truth = _term("bool", value=1)
+        false_t = _term("bool", value=0)
+        derived_facts: list[_Binding] = list(cur_facts)
+        for fact in reversed(cur_facts):
+            if fact.type == cur_goal:
+                return fact.term
+        for fact in reversed(cur_facts):
+            ext = self.elab._extract_equality(fact.type)
+            if ext is None:
+                continue
+            eq_ty, u, v = ext
+            if self.elab.whnf(eq_ty) == _BOOL:
+                uw = self.elab.whnf(u)
+                vw = self.elab.whnf(v)
+                if uw == false_t and vw == truth:
+                    return _apps(_constant("holdfast_false_true_elim"), cur_goal, fact.term)
+                if uw == truth and vw == false_t:
+                    return _apps(_constant("holdfast_false_elim"), cur_goal, fact.term)
+                # Extract reduced boolean equality predicates (eq_nat, eq_bool, int_eq_*) into Eq facts.
+                bool_expr: _Term | None = None
+                bool_proof: _Term | None = None
+                if vw == truth:
+                    bool_expr, bool_proof = uw, fact.term
+                elif uw == truth:
+                    bool_expr = vw
+                    bool_proof = _apps(_constant("Symm"), _BOOL, u, v, fact.term)
+                if bool_expr is not None and bool_proof is not None:
+                    bh, ba = self.elab.spine(bool_expr)
+                    if bh == _constant("eq_nat") and len(ba) == 2:
+                        derived_facts.append(_Binding(
+                            _apps(_constant("holdfast_nat_eq_of_eqb"), ba[0], ba[1], bool_proof),
+                            _apps(_constant("Eq"), _NAT, ba[0], ba[1]),
+                        ))
+                    elif bh in {_constant("eq_bool"), _constant("<==>")} and len(ba) == 2:
+                        derived_facts.append(_Binding(
+                            _apps(_constant("holdfast_eq_bool_true"), ba[0], ba[1], bool_proof),
+                            _apps(_constant("Eq"), _BOOL, ba[0], ba[1]),
+                        ))
+                    elif (
+                        bh.kind == "const"
+                        and isinstance(bh.value, str)
+                        and bh.value.startswith("int_eq_")
+                        and len(ba) == 2
+                        and (spec := _INT_SPECS.get(bh.value[len("int_eq_") :])) is not None
+                    ):
+                        derived_facts.append(_Binding(
+                            _apps(_constant("holdfast_int_eq_true"), _term("nat", value=spec.tag), ba[0], ba[1], bool_proof),
+                            _apps(_constant("Eq"), spec.const, ba[0], ba[1]),
+                        ))
+            elif (contra := self._union_eq_contra(cur_goal, eq_ty, u, v, fact.term)) is not None:
+                return contra
+
+        all_facts = tuple(derived_facts)
+        for fact in reversed(all_facts):
+            if fact.type == cur_goal:
+                return fact.term
+
+        goal_eq = self.elab._extract_equality(cur_goal)
+        if goal_eq is not None:
+            g_ty, lhs, rhs = goal_eq
+            lw = self.elab._expand_union_ctor(self.elab.whnf(lhs))
+            rw = self.elab._expand_union_ctor(self.elab.whnf(rhs))
+            if lw == rw:
+                return _apps(_constant("Refl"), g_ty, lhs)
+            saved = self.elab.snapshot_metas()
+            if self.elab._try_unify(lhs, rhs) or self.elab._try_unify(lw, rw):
+                return _apps(_constant("Refl"), g_ty, lhs)
+            self.elab.restore_metas(saved)
+            for fact in reversed(all_facts):
+                f_ext = self.elab._extract_equality(fact.type)
+                if f_ext is None:
+                    continue
+                f_ty, f_l, f_r = f_ext
+                saved = self.elab.snapshot_metas()
+                if self.elab._try_unify(f_ty, g_ty) and self.elab._try_unify(f_l, lhs) and self.elab._try_unify(f_r, rhs):
+                    return fact.term
+                self.elab.restore_metas(saved)
+                saved = self.elab.snapshot_metas()
+                if self.elab._try_unify(f_ty, g_ty) and self.elab._try_unify(f_r, lhs) and self.elab._try_unify(f_l, rhs):
+                    return _apps(_constant("Symm"), g_ty, f_l, f_r, fact.term)
+                self.elab.restore_metas(saved)
+
+        for fact in reversed(all_facts):
+            saved = self.elab.snapshot_metas()
+            if self.elab._try_unify(fact.type, cur_goal):
+                return fact.term
+            self.elab.restore_metas(saved)
+
+        for prover_call in (
+            lambda: PropositionalPrechecker(self.elab).prove(cur_goal, all_facts),
+            lambda: NatDifferenceLogicProver(self.elab).prove(cur_goal, {}, all_facts, 64),
+            lambda: FixedWidthIntOrderProver(self.elab).prove(cur_goal, {}, all_facts),
+            lambda: NatAffineProver(self.elab).prove(cur_goal, all_facts),
+        ):
+            saved = self.elab.snapshot_metas()
+            try:
+                witness = prover_call()
+            except (HoldFastError, NatAffineSearchLimitError):
+                self.elab.restore_metas(saved)
+                continue
+            if witness is not None:
+                return witness
+            self.elab.restore_metas(saved)
+        return None
+
+    def _candidate_vars(
+        self, goal: _Term, facts: tuple[_Binding, ...],
+    ) -> list[tuple[int, _Term, _Term, str, _UnionInfo | None, int]]:
+        goal_vars = self.elab.free(goal)
+        seen: set[int] = set(goal_vars)
+        ordered: list[int] = sorted(goal_vars)
+        # Include finite variables from equality hypotheses mentioning goal vars (or chained equalities).
+        changed = True
+        while changed:
+            changed = False
+            for fact in facts:
+                ext = self.elab._extract_equality(fact.type)
+                if ext is None:
+                    continue
+                fvars = self.elab.free(fact.type)
+                if fvars & seen:
+                    for vid in sorted(fvars):
+                        if vid not in seen:
+                            seen.add(vid)
+                            ordered.append(vid)
+                            changed = True
+        candidates: list[tuple[int, _Term, _Term, str, _UnionInfo | None, int]] = []
+        for vid in ordered:
+            vtype = self.elab.types.get(vid)
+            if vtype is None:
+                continue
+            dom = self._finite_domain(vtype)
+            if dom is None:
+                continue
+            kind, uinfo, card = dom
+            candidates.append((vid, _term("var", value=vid), vtype, kind, uinfo, card))
+        return candidates
+
+    def _solve(
+        self,
+        candidates: Sequence[tuple[int, _Term, _Term, str, _UnionInfo | None, int]],
+        idx: int,
+        cur_goal: _Term,
+        cur_facts: tuple[_Binding, ...],
+    ) -> _Term | None:
+        if (leaf := self._discharge_leaf(cur_goal, cur_facts)) is not None:
+            return leaf
+        if idx >= len(candidates):
+            return None
+
+        vid, vterm, vtype, kind, uinfo, _card = candidates[idx]
+        if kind == "bool":
+            b_var = self.elab.fresh(_BOOL)
+            truth = _term("bool", value=1)
+            false_t = _term("bool", value=0)
+            eq_t = _apps(_constant("Eq"), _BOOL, vterm, truth)
+            eq_f = _apps(_constant("Eq"), _BOOL, vterm, false_t)
+            h_t = self.elab.fresh(eq_t)
+            h_f = self.elab.fresh(eq_f)
+            h_t_id = cast("int", h_t.value)
+            h_f_id = cast("int", h_f.value)
+
+            yes_proof = self._solve(
+                candidates,
+                idx + 1,
+                self.elab.substitute(cur_goal, vid, truth),
+                self._specialize_facts(vid, vterm, _BOOL, truth, h_t, cur_facts),
+            )
+            if yes_proof is None:
+                return None
+            no_proof = self._solve(
+                candidates,
+                idx + 1,
+                self.elab.substitute(cur_goal, vid, false_t),
+                self._specialize_facts(vid, vterm, _BOOL, false_t, h_f, cur_facts),
+            )
+            if no_proof is None:
+                return None
+
+            goal_b = self.elab.substitute(cur_goal, vid, b_var)
+            if h_t_id not in self.elab.free(yes_proof) and h_f_id not in self.elab.free(no_proof):
+                motive_lam = _term("lam", _BOOL, goal_b, value=b_var.value)
+                return _term("bool_match", motive_lam, vterm, yes_proof, no_proof)
+            eq_b = _apps(_constant("Eq"), _BOOL, vterm, b_var)
+            motive_lam = _term("lam", _BOOL, self.elab.pi(eq_b, goal_b), value=b_var.value)
+            yes_lam = _term("lam", eq_t, yes_proof, value=h_t_id)
+            no_lam = _term("lam", eq_f, no_proof, value=h_f_id)
+            match_t = _term("bool_match", motive_lam, vterm, yes_lam, no_lam)
+            return _app(match_t, _apps(_constant("Refl"), _BOOL, vterm))
+
+        assert uinfo is not None
+        u_type = _constant(uinfo.type_const)
+        branch_proofs: list[_Term] = []
+        branch_eq_vars: list[_Term] = []
+        branch_eq_types: list[_Term] = []
+        branch_repls: list[_Term] = []
+        for ctor_idx in range(len(uinfo.constructors)):
+            repl = self._union_ctor_inj(uinfo, ctor_idx, _term("unit"))
+            eq_ty_c = _apps(_constant("Eq"), u_type, vterm, repl)
+            h_c = self.elab.fresh(eq_ty_c)
+            proof_c = self._solve(
+                candidates,
+                idx + 1,
+                self.elab.substitute(cur_goal, vid, repl),
+                self._specialize_facts(vid, vterm, u_type, repl, h_c, cur_facts),
+            )
+            if proof_c is None:
+                return None
+            branch_proofs.append(proof_c)
+            branch_eq_vars.append(h_c)
+            branch_eq_types.append(eq_ty_c)
+            branch_repls.append(repl)
+
+        needs_convoy = any(
+            cast("int", h_c.value) in self.elab.free(p_c)
+            for h_c, p_c in zip(branch_eq_vars, branch_proofs, strict=True)
+        )
+
+        def motive_fn(expr_val: _Term) -> _Term:
+            goal_val = self.elab.substitute(cur_goal, vid, expr_val)
+            if needs_convoy:
+                return self.elab.pi(_apps(_constant("Eq"), u_type, vterm, expr_val), goal_val)
+            return goal_val
+
+        leaf_bodies: list[tuple[_Term, _Term]] = []
+        for ctor_idx, (p_c, h_c, eq_ty_c) in enumerate(
+            zip(branch_proofs, branch_eq_vars, branch_eq_types, strict=True)
+        ):
+            pvar = self.elab.fresh(_UNIT)
+            inner = (
+                _term("lam", eq_ty_c, p_c, value=h_c.value)
+                if needs_convoy
+                else p_c
+            )
+            if len(uinfo.constructors) == 1:
+                leaf_bodies.append((pvar, inner))
+            else:
+                unit_motive = _term(
+                    "lam", _UNIT, motive_fn(self._union_ctor_inj(uinfo, ctor_idx, pvar)), value=pvar.value,
+                )
+                leaf_bodies.append((pvar, _term("unit_match", unit_motive, pvar, inner)))
+
+        match_t = self._build_union_match(uinfo, vterm, motive_fn, leaf_bodies)
+        if needs_convoy:
+            return _app(match_t, _apps(_constant("Refl"), u_type, vterm))
+        return match_t
+
+    def prove(self, goal: _Term, facts: tuple[_Binding, ...]) -> _Term | None:
+        """Prove ``goal`` by exhaustive bounded case splitting over nullary unions and Booleans."""
+        if not self._goal_supports_split(goal):
+            return None
+        candidates = self._candidate_vars(goal, facts)
+        if not candidates or len(candidates) > MAX_FINITE_CASE_VARS:
+            return None
+        if not any(kind == "union" for _, _, _, kind, _, _ in candidates):
+            return None
+        total = 1
+        for _, _, _, _, _, card in candidates:
+            total *= card
+            if total > MAX_FINITE_CASE_COMBINATIONS:
+                return None
+        return self._solve(candidates, 0, goal, facts)
