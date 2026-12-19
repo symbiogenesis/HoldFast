@@ -132,6 +132,25 @@ preservation obligations. Production parsers follow the
 [required Narcissus lowering](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-043)
 and [independent descriptor review](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-046).
 
+### Named dictionaries and explicit selection
+
+The proposed extension lets a library publish several named dictionaries for
+one interface and implementing type. Each dictionary checks the interface's
+methods, laws, effects and resource contracts under the normal package rules.
+Named dictionaries stay outside [implicit instance resolution](../language/first-release.md#interface-constraints-and-dispatch).
+An explicit witness argument selects a policy for one consumer. For repeated
+selection, the consumer can declare a closed, ordered list of qualified
+dictionary identities and select its first applicable entry. Applicability uses
+decidable head matching and declared static inputs. Reject unknown entries,
+duplicates, an ambiguous match within an entry and lists with no match. A
+selected dictionary that fails checking is an error at that selection site.
+
+Record the policy, selected dictionary, and evidence dependencies in the locked
+consumer. Compare two codecs for one nominal type and check that adding an
+unrelated import or named dictionary leaves existing selections unchanged. A
+change to the list or chosen dictionary must recheck the dependent uses.
+[Cinch signatures and instances](https://cinch.systems/reference/07-modules-and-packages/)
+
 ### Frozen schema-1 description protocol
 
 [meta_descriptors.py](../../tools/toolchain/meta_descriptors.py) freezes the
@@ -259,6 +278,23 @@ generated subject for inspection. Stale editor previews cannot become current
 build evidence. A generator shared with an oracle creates common-mode risk;
 independently reviewed intent, telling negative examples and the independent
 canonical machine subject retain their existing roles.
+
+### Locked external inputs and replay
+
+The [mathematical package lock](../tooling/elaboration-prototype.md#locked-mathematical-packages)
+already hashes declared input files. A proposed snapshot binding gives a
+generator a package-scoped name for one of those inputs and a bounded decoder
+with a declared data type and format revision. Explicit published interfaces
+govern cross-package access. Resolve the name and check the lock before passing
+the retained bytes to generation. Bind the input identity, bytes and decoder to
+the generation receipt and invalidate dependent outputs when any changes.
+
+Acquisition and lock updates are explicit build steps. Strict replay uses
+only the retained inputs under an unchanged lock, including when an upstream
+source is unavailable. Replay refuses missing, changed, undeclared or oversized
+inputs and malformed decoded values before publishing output. Qualify it with an
+offline reproduction followed by a one-byte change, a removed input, and an
+undeclared read attempt. [Cinch staging and data imports](https://cinch.systems/reference/14-staging-and-macros/)
 
 ## Runtime cost
 
