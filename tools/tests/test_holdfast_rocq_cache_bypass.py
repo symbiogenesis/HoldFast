@@ -186,9 +186,9 @@ def _proof_harness_reports_bypass() -> None:
 
 def cases() -> list[Case]:
     return [
-        Case("HOLDFAST_NO_CACHE and bypass_cache disable all Rocq cache roots", _env_and_context_bypass, lane="host"),
-        Case("bypass_cache skips explicit cache_dir on materialize/compile/check_kernel", _explicit_cache_dir_bypassed, lane="host"),
-        Case("validate, holdfast-parser, and holdfast audit propagate --no-cache", _validate_and_cli_flags, lane="host"),
-        Case("tools/run.py forwards HOLDFAST_NO_CACHE through WSLENV", _guest_env_forwarding, lane="host"),
-        Case("proof_harness query_rocq_cache reports cache_bypassed state", _proof_harness_reports_bypass, lane="host"),
+        Case("HOLDFAST_NO_CACHE and bypass_cache disable all Rocq cache roots", _env_and_context_bypass),
+        Case("bypass_cache skips explicit cache_dir on materialize/compile/check_kernel", _explicit_cache_dir_bypassed),
+        Case("validate, holdfast-parser, and holdfast audit propagate --no-cache", _validate_and_cli_flags),
+        Case("tools/run.py forwards HOLDFAST_NO_CACHE through WSLENV", _guest_env_forwarding),
+        Case("proof_harness query_rocq_cache reports cache_bypassed state", _proof_harness_reports_bypass),
     ]
