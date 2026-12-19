@@ -375,4 +375,396 @@ Proof.
   - intro Heq. discriminate.
 Qed.
 
+Theorem secret_load_breaks_ct : exists st1 st2,
+  let lbl := fun x => if Nat.eqb x 0 then Secret else Public in
+  let bad := SLoad 1 (EVar 0) (fun k => k) in
+  low_equiv lbl st1 st2 /\ snd (eval_stmt st1 bad) <> snd (eval_stmt st2 bad).
+Proof.
+  exists (fun x => if Nat.eqb x 0 then 1 else 0), (fun _ => 0).
+  cbn. split.
+  - intros x Hpub. destruct (Nat.eqb x 0) eqn:Hx; [discriminate | reflexivity].
+  - intro Heq. discriminate.
+Qed.
+
+Theorem secret_repeat_breaks_ct : exists st1 st2,
+  let lbl := fun x => if Nat.eqb x 0 then Secret else Public in
+  let bad := SRepeat (EVar 0) (SLoad 1 (EConst 0) (fun k => k)) in
+  low_equiv lbl st1 st2 /\ snd (eval_stmt st1 bad) <> snd (eval_stmt st2 bad).
+Proof.
+  exists (fun x => if Nat.eqb x 0 then 1 else 0), (fun _ => 0).
+  cbn. split.
+  - intros x Hpub. destruct (Nat.eqb x 0) eqn:Hx; [discriminate | reflexivity].
+  - intro Heq. discriminate.
+Qed.
+
+(* ================================================================= *)
+(* Part 4: Whole-Program Release-Agreement Declassification          *)
+(* ================================================================= *)
+
+Fixpoint eval_repeat_agree
+  (n : nat)
+  (eval_body : Store -> Store * LeakTrace)
+  (agree_body : Store -> Store -> Prop)
+  (st1 st2 : Store) : Prop :=
+  match n with
+  | 0 => True
+  | S k =>
+      agree_body st1 st2 /\
+      eval_repeat_agree k eval_body agree_body (fst (eval_body st1)) (fst (eval_body st2))
+  end.
+
+Fixpoint DeclassAgree (lbl : LabelEnv) (s : Stmt) (st1 st2 : Store) : Prop :=
+  match s with
+  | SSkip => True
+  | SAssign _ _ => True
+  | SSeq s1 s2 =>
+      DeclassAgree lbl s1 st1 st2 /\
+      DeclassAgree lbl s2 (fst (eval_stmt st1 s1)) (fst (eval_stmt st2 s1))
+  | SIf c t f =>
+      if Nat.eqb (eval_expr st1 c) 0
+      then DeclassAgree lbl f st1 st2
+      else DeclassAgree lbl t st1 st2
+  | SRepeat count body =>
+      eval_repeat_agree (eval_expr st1 count) (fun st => eval_stmt st body) (DeclassAgree lbl body) st1 st2
+  | SLoad _ _ _ => True
+  | SDeclassify _ _ src => eval_expr st1 src = eval_expr st2 src
+  end.
+
+Lemma repeat_preserves_ct_agree : forall lbl n step agree,
+  (forall st1 st2, low_equiv lbl st1 st2 -> agree st1 st2 ->
+    low_equiv lbl (fst (step st1)) (fst (step st2)) /\ snd (step st1) = snd (step st2)) ->
+  forall st1 st2,
+    low_equiv lbl st1 st2 ->
+    eval_repeat_agree n step agree st1 st2 ->
+    low_equiv lbl (fst (eval_repeat n step st1)) (fst (eval_repeat n step st2)) /\
+    snd (eval_repeat n step st1) = snd (eval_repeat n step st2).
+Proof.
+  intros lbl n step agree Hstep.
+  induction n as [| n IH]; intros st1 st2 Hlow Hagree; cbn in *.
+  - split; [exact Hlow | reflexivity].
+  - destruct Hagree as [Hhead Htail].
+    destruct (step st1) as [st1' t1] eqn:E1.
+    destruct (step st2) as [st2' t2] eqn:E2.
+    destruct (Hstep st1 st2 Hlow Hhead) as [Hlow' Ht12].
+    rewrite E1, E2 in Hlow', Ht12; cbn in Hlow', Ht12.
+    cbn in Htail.
+    destruct (eval_repeat n step st1') as [st1'' tr1] eqn:R1.
+    destruct (eval_repeat n step st2') as [st2'' tr2] eqn:R2.
+    destruct (IH st1' st2' Hlow' Htail) as [Hlow'' Htr12].
+    rewrite R1, R2 in Hlow'', Htr12; cbn in Hlow'', Htr12.
+    split; [exact Hlow'' | cbn; rewrite Ht12, Htr12; reflexivity].
+Qed.
+
+Lemma declassify_program_noninterference_pc : forall lbl pc s st1 st2,
+  DeclassIfcTyped lbl pc s ->
+  low_equiv lbl st1 st2 ->
+  DeclassAgree lbl s st1 st2 ->
+  low_equiv lbl (fst (eval_stmt st1 s)) (fst (eval_stmt st2 s)) /\
+  snd (eval_stmt st1 s) = snd (eval_stmt st2 s).
+Proof.
+  intros lbl pc s st1 st2 HT.
+  revert st1 st2.
+  induction HT; intros st1 st2 Hlow Hagree; cbn in *.
+  - split; [exact Hlow | reflexivity].
+  - split; [| reflexivity].
+    destruct (lbl x) eqn:Hx.
+    + destruct pc; destruct (label_expr lbl e) eqn:He; cbn in H; try discriminate.
+      rewrite (expr_noninterference lbl e st1 st2 Hlow He).
+      apply low_equiv_assign_public. exact Hlow.
+    + apply low_equiv_assign_secret; assumption.
+  - destruct Hagree as [Hagree1 Hagree2].
+    destruct (eval_stmt st1 s1) as [st1' tr1] eqn:E1.
+    destruct (eval_stmt st2 s1) as [st2' tr2] eqn:E2.
+    destruct (IHHT1 st1 st2 Hlow Hagree1) as [Hlow' Htr12].
+    rewrite E1, E2 in Hlow', Htr12. cbn in Hlow', Htr12.
+    cbn in Hagree2.
+    destruct (eval_stmt st1' s2) as [st1'' tr1'] eqn:E1'.
+    destruct (eval_stmt st2' s2) as [st2'' tr2'] eqn:E2'.
+    destruct (IHHT2 st1' st2' Hlow' Hagree2) as [Hlow'' Htr12'].
+    rewrite E1', E2' in Hlow'', Htr12'. cbn in Hlow'', Htr12'.
+    split; [exact Hlow'' | cbn; rewrite Htr12, Htr12'; reflexivity].
+  - rewrite (expr_noninterference lbl c st1 st2 Hlow H) in Hagree |- *.
+    destruct (Nat.eqb (eval_expr st2 c) 0).
+    + destruct (eval_stmt st1 f) as [st1' tr1] eqn:Ef1.
+      destruct (eval_stmt st2 f) as [st2' tr2] eqn:Ef2.
+      destruct (IHHT2 st1 st2 Hlow Hagree) as [Hlow' Htr].
+      rewrite Ef1, Ef2 in Hlow', Htr. cbn in *.
+      split; [exact Hlow' | rewrite Htr; reflexivity].
+    + destruct (eval_stmt st1 t) as [st1' tr1] eqn:Et1.
+      destruct (eval_stmt st2 t) as [st2' tr2] eqn:Et2.
+      destruct (IHHT1 st1 st2 Hlow Hagree) as [Hlow' Htr].
+      rewrite Et1, Et2 in Hlow', Htr. cbn in *.
+      split; [exact Hlow' | rewrite Htr; reflexivity].
+  - rewrite (expr_noninterference lbl count st1 st2 Hlow H) in Hagree |- *.
+    apply (repeat_preserves_ct_agree
+             lbl (eval_expr st2 count)
+             (fun st => eval_stmt st body)
+             (DeclassAgree lbl body)
+             IHHT st1 st2 Hlow Hagree).
+  - rewrite (expr_noninterference lbl idx st1 st2 Hlow H).
+    split; [| reflexivity].
+    destruct (lbl dst) eqn:Hdst.
+    + apply low_equiv_assign_public. exact Hlow.
+    + apply low_equiv_assign_secret; assumption.
+  - split; [| reflexivity].
+    rewrite Hagree. apply low_equiv_assign_public. exact Hlow.
+Qed.
+
+Theorem declassify_program_noninterference : forall lbl s st1 st2,
+  DeclassIfcTyped lbl Public s ->
+  low_equiv lbl st1 st2 ->
+  DeclassAgree lbl s st1 st2 ->
+  low_equiv lbl (fst (eval_stmt st1 s)) (fst (eval_stmt st2 s)) /\
+  snd (eval_stmt st1 s) = snd (eval_stmt st2 s).
+Proof.
+  intros lbl s st1 st2 HT Hlow Hagree.
+  exact (declassify_program_noninterference_pc lbl Public s st1 st2 HT Hlow Hagree).
+Qed.
+
+(* ================================================================= *)
+(* Part 5: Stateful Memory Extension & Constant-Time Leakage         *)
+(* ================================================================= *)
+
+Definition Mem := nat -> nat.
+Definition MemLabelEnv := nat -> SecLabel.
+
+Definition update_mem (m : Mem) (addr : nat) (v : nat) : Mem :=
+  fun a => if Nat.eqb addr a then v else m a.
+
+Definition mem_low_equiv (mlbl : MemLabelEnv) (m1 m2 : Mem) : Prop :=
+  forall a, mlbl a = Public -> m1 a = m2 a.
+
+Lemma mem_low_equiv_update_secret : forall mlbl m1 m2 addr v1 v2,
+  mem_low_equiv mlbl m1 m2 ->
+  mlbl addr = Secret ->
+  mem_low_equiv mlbl (update_mem m1 addr v1) (update_mem m2 addr v2).
+Proof.
+  intros mlbl m1 m2 addr v1 v2 Hmem Hsec a Ha.
+  unfold update_mem.
+  destruct (Nat.eqb addr a) eqn:Heq.
+  - apply Nat.eqb_eq in Heq. subst. rewrite Hsec in Ha. discriminate.
+  - apply Hmem. exact Ha.
+Qed.
+
+Lemma mem_low_equiv_update_public : forall mlbl m1 m2 addr v,
+  mem_low_equiv mlbl m1 m2 ->
+  mem_low_equiv mlbl (update_mem m1 addr v) (update_mem m2 addr v).
+Proof.
+  intros mlbl m1 m2 addr v Hmem a Ha.
+  unfold update_mem.
+  destruct (Nat.eqb addr a); [reflexivity | apply Hmem; exact Ha].
+Qed.
+
+Inductive MLeakEvent : Type :=
+| MEvBranch (taken : bool)
+| MEvLoadAddr (idx : nat)
+| MEvStoreAddr (idx : nat).
+
+Definition MLeakTrace := list MLeakEvent.
+
+Inductive MStmt : Type :=
+| MSSkip
+| MSAssign (x : VarId) (e : Expr)
+| MSSeq (s1 s2 : MStmt)
+| MSIf (cond : Expr) (t f : MStmt)
+| MSRepeat (count : Expr) (body : MStmt)
+| MSLoad (dst : VarId) (idx : Expr)
+| MSStore (idx : Expr) (val : Expr).
+
+Fixpoint eval_mrepeat
+  (n : nat)
+  (eval_body : Store -> Mem -> (Store * Mem) * MLeakTrace)
+  (st : Store) (m : Mem) : (Store * Mem) * MLeakTrace :=
+  match n with
+  | 0 => ((st, m), [])
+  | S k =>
+      let '((st1, m1), t1) := eval_body st m in
+      let '((st2, m2), t2) := eval_mrepeat k eval_body st1 m1 in
+      ((st2, m2), t1 ++ t2)
+  end.
+
+Fixpoint eval_mstmt (st : Store) (m : Mem) (s : MStmt) : (Store * Mem) * MLeakTrace :=
+  match s with
+  | MSSkip => ((st, m), [])
+  | MSAssign x e => ((update_store st x (eval_expr st e), m), [])
+  | MSSeq s1 s2 =>
+      let '((st1, m1), t1) := eval_mstmt st m s1 in
+      let '((st2, m2), t2) := eval_mstmt st1 m1 s2 in
+      ((st2, m2), t1 ++ t2)
+  | MSIf c t f =>
+      if Nat.eqb (eval_expr st c) 0
+      then
+        let '(sm', tr) := eval_mstmt st m f in
+        (sm', MEvBranch false :: tr)
+      else
+        let '(sm', tr) := eval_mstmt st m t in
+        (sm', MEvBranch true :: tr)
+  | MSRepeat count body =>
+      eval_mrepeat (eval_expr st count) (fun st' m' => eval_mstmt st' m' body) st m
+  | MSLoad dst idx =>
+      let addr := eval_expr st idx in
+      ((update_store st dst (m addr), m), [MEvLoadAddr addr])
+  | MSStore idx val =>
+      let addr := eval_expr st idx in
+      ((st, update_mem m addr (eval_expr st val)), [MEvStoreAddr addr])
+  end.
+
+Inductive MCTTyped (lbl : LabelEnv) (mlbl : MemLabelEnv) : SecLabel -> MStmt -> Prop :=
+| MCT_Skip : forall pc, MCTTyped lbl mlbl pc MSSkip
+| MCT_Assign : forall pc x e,
+    sec_le (sec_join pc (label_expr lbl e)) (lbl x) = true ->
+    MCTTyped lbl mlbl pc (MSAssign x e)
+| MCT_Seq : forall pc s1 s2,
+    MCTTyped lbl mlbl pc s1 ->
+    MCTTyped lbl mlbl pc s2 ->
+    MCTTyped lbl mlbl pc (MSSeq s1 s2)
+| MCT_If : forall c t f,
+    label_expr lbl c = Public ->
+    MCTTyped lbl mlbl Public t ->
+    MCTTyped lbl mlbl Public f ->
+    MCTTyped lbl mlbl Public (MSIf c t f)
+| MCT_Repeat : forall count body,
+    label_expr lbl count = Public ->
+    MCTTyped lbl mlbl Public body ->
+    MCTTyped lbl mlbl Public (MSRepeat count body)
+| MCT_Load : forall pc dst idx,
+    label_expr lbl idx = Public ->
+    sec_le pc (lbl dst) = true ->
+    (forall st, sec_le (mlbl (eval_expr st idx)) (lbl dst) = true) ->
+    MCTTyped lbl mlbl pc (MSLoad dst idx)
+| MCT_Store : forall pc idx val,
+    label_expr lbl idx = Public ->
+    (forall st, sec_le (sec_join pc (label_expr lbl val)) (mlbl (eval_expr st idx)) = true) ->
+    MCTTyped lbl mlbl pc (MSStore idx val).
+
+Lemma mrepeat_preserves_ct : forall lbl mlbl n step,
+  (forall st1 m1 st2 m2,
+    low_equiv lbl st1 st2 ->
+    mem_low_equiv mlbl m1 m2 ->
+    let '((st1', m1'), tr1) := step st1 m1 in
+    let '((st2', m2'), tr2) := step st2 m2 in
+    low_equiv lbl st1' st2' /\ mem_low_equiv mlbl m1' m2' /\ tr1 = tr2) ->
+  forall st1 m1 st2 m2,
+    low_equiv lbl st1 st2 ->
+    mem_low_equiv mlbl m1 m2 ->
+    let '((st1', m1'), tr1) := eval_mrepeat n step st1 m1 in
+    let '((st2', m2'), tr2) := eval_mrepeat n step st2 m2 in
+    low_equiv lbl st1' st2' /\ mem_low_equiv mlbl m1' m2' /\ tr1 = tr2.
+Proof.
+  intros lbl mlbl n step Hstep.
+  induction n as [| n IH]; intros st1 m1 st2 m2 Hlow Hmem; cbn in *.
+  - split; [exact Hlow | split; [exact Hmem | reflexivity]].
+  - destruct (step st1 m1) as [[st1' m1'] t1] eqn:E1.
+    destruct (step st2 m2) as [[st2' m2'] t2] eqn:E2.
+    specialize (Hstep st1 m1 st2 m2 Hlow Hmem).
+    rewrite E1, E2 in Hstep.
+    destruct Hstep as [Hlow' [Hmem' Ht12]].
+    destruct (eval_mrepeat n step st1' m1') as [[st1'' m1''] tr1] eqn:R1.
+    destruct (eval_mrepeat n step st2' m2') as [[st2'' m2''] tr2] eqn:R2.
+    specialize (IH st1' m1' st2' m2' Hlow' Hmem').
+    rewrite R1, R2 in IH.
+    destruct IH as [Hlow'' [Hmem'' Htr12]].
+    split; [exact Hlow'' | split; [exact Hmem'' | rewrite Ht12, Htr12; reflexivity]].
+Qed.
+
+Theorem stateful_ct_noninterference_and_leakage : forall lbl mlbl pc s st1 m1 st2 m2,
+  MCTTyped lbl mlbl pc s ->
+  low_equiv lbl st1 st2 ->
+  mem_low_equiv mlbl m1 m2 ->
+  let '((st1', m1'), tr1) := eval_mstmt st1 m1 s in
+  let '((st2', m2'), tr2) := eval_mstmt st2 m2 s in
+  low_equiv lbl st1' st2' /\ mem_low_equiv mlbl m1' m2' /\ tr1 = tr2.
+Proof.
+  intros lbl mlbl pc s st1 m1 st2 m2 HT.
+  revert st1 m1 st2 m2.
+  induction HT; intros st1 m1 st2 m2 Hlow Hmem; cbn in *.
+  - split; [exact Hlow | split; [exact Hmem | reflexivity]].
+  - split; [| split; [exact Hmem | reflexivity]].
+    destruct (lbl x) eqn:Hx.
+    + destruct pc; destruct (label_expr lbl e) eqn:He; cbn in H; try discriminate.
+      rewrite (expr_noninterference lbl e st1 st2 Hlow He).
+      apply low_equiv_assign_public. exact Hlow.
+    + apply low_equiv_assign_secret; assumption.
+  - destruct (eval_mstmt st1 m1 s1) as [[st1' m1'] t1] eqn:E1.
+    destruct (eval_mstmt st2 m2 s1) as [[st2' m2'] t2] eqn:E2.
+    specialize (IHHT1 st1 m1 st2 m2 Hlow Hmem).
+    rewrite E1, E2 in IHHT1.
+    destruct IHHT1 as [Hlow' [Hmem' Ht12]].
+    destruct (eval_mstmt st1' m1' s2) as [[st1'' m1''] t1'] eqn:E1'.
+    destruct (eval_mstmt st2' m2' s2) as [[st2'' m2''] t2'] eqn:E2'.
+    specialize (IHHT2 st1' m1' st2' m2' Hlow' Hmem').
+    rewrite E1', E2' in IHHT2.
+    destruct IHHT2 as [Hlow'' [Hmem'' Ht12']].
+    split; [exact Hlow'' | split; [exact Hmem'' | rewrite Ht12, Ht12'; reflexivity]].
+  - rewrite (expr_noninterference lbl c st1 st2 Hlow H).
+    destruct (Nat.eqb (eval_expr st2 c) 0).
+    + destruct (eval_mstmt st1 m1 f) as [[st1' m1'] tr1] eqn:Ef1.
+      destruct (eval_mstmt st2 m2 f) as [[st2' m2'] tr2] eqn:Ef2.
+      specialize (IHHT2 st1 m1 st2 m2 Hlow Hmem).
+      rewrite Ef1, Ef2 in IHHT2.
+      destruct IHHT2 as [Hlow' [Hmem' Htr]].
+      split; [exact Hlow' | split; [exact Hmem' | rewrite Htr; reflexivity]].
+    + destruct (eval_mstmt st1 m1 t) as [[st1' m1'] tr1] eqn:Et1.
+      destruct (eval_mstmt st2 m2 t) as [[st2' m2'] tr2] eqn:Et2.
+      specialize (IHHT1 st1 m1 st2 m2 Hlow Hmem).
+      rewrite Et1, Et2 in IHHT1.
+      destruct IHHT1 as [Hlow' [Hmem' Htr]].
+      split; [exact Hlow' | split; [exact Hmem' | rewrite Htr; reflexivity]].
+  - rewrite (expr_noninterference lbl count st1 st2 Hlow H).
+    apply (mrepeat_preserves_ct
+             lbl mlbl (eval_expr st2 count)
+             (fun st m => eval_mstmt st m body)
+             IHHT st1 m1 st2 m2 Hlow Hmem).
+  - rewrite (expr_noninterference lbl idx st1 st2 Hlow H).
+    split; [| split; [exact Hmem | reflexivity]].
+    destruct (lbl dst) eqn:Hdst.
+    + specialize (H1 st2).
+      destruct (mlbl (eval_expr st2 idx)) eqn:Hma; cbn in H1; try discriminate.
+      rewrite (Hmem (eval_expr st2 idx) Hma).
+      apply low_equiv_assign_public. exact Hlow.
+    + apply low_equiv_assign_secret; assumption.
+  - rewrite (expr_noninterference lbl idx st1 st2 Hlow H).
+    split; [exact Hlow | split; [| reflexivity]].
+    destruct (mlbl (eval_expr st2 idx)) eqn:Hma.
+    + specialize (H0 st2).
+      rewrite Hma in H0.
+      destruct pc; destruct (label_expr lbl val) eqn:Hv; cbn in H0; try discriminate.
+      rewrite (expr_noninterference lbl val st1 st2 Hlow Hv).
+      apply mem_low_equiv_update_public. exact Hmem.
+    + apply mem_low_equiv_update_secret; assumption.
+Qed.
+
+Theorem secret_store_addr_breaks_ct : exists st1 m1 st2 m2,
+  let lbl := fun x => if Nat.eqb x 0 then Secret else Public in
+  let mlbl := fun _ : nat => Public in
+  let bad := MSStore (EVar 0) (EConst 42) in
+  low_equiv lbl st1 st2 /\
+  mem_low_equiv mlbl m1 m2 /\
+  snd (eval_mstmt st1 m1 bad) <> snd (eval_mstmt st2 m2 bad).
+Proof.
+  exists (fun x => if Nat.eqb x 0 then 1 else 0), (fun _ => 0),
+         (fun _ => 0), (fun _ => 0).
+  cbn. split; [| split].
+  - intros x Hpub. destruct (Nat.eqb x 0) eqn:Hx; [discriminate | reflexivity].
+  - intros a _. reflexivity.
+  - intro Heq. discriminate.
+Qed.
+
+Theorem secret_to_public_mem_breaks_ni : exists st1 m1 st2 m2,
+  let lbl := fun x => if Nat.eqb x 0 then Secret else Public in
+  let mlbl := fun _ : nat => Public in
+  let bad := MSStore (EConst 0) (EVar 0) in
+  low_equiv lbl st1 st2 /\
+  mem_low_equiv mlbl m1 m2 /\
+  ~ mem_low_equiv mlbl (snd (fst (eval_mstmt st1 m1 bad)))
+                       (snd (fst (eval_mstmt st2 m2 bad))).
+Proof.
+  exists (fun x => if Nat.eqb x 0 then 1 else 0), (fun _ => 0),
+         (fun _ => 0), (fun _ => 0).
+  cbn. split; [| split].
+  - intros x Hpub. destruct (Nat.eqb x 0) eqn:Hx; [discriminate | reflexivity].
+  - intros a _. reflexivity.
+  - intro Hmem. specialize (Hmem 0 eq_refl). cbn in Hmem. discriminate.
+Qed.
+
 End RelationalIFC.
