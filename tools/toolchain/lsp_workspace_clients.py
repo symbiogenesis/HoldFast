@@ -18,6 +18,7 @@ DISK = ("module Editor.Client;\nimport Editor.Provider as P;\n"
 DIRTY = DISK + "// unsaved\n"
 PREFIX = DISK.replace("P.Count", "P.Co")
 MISSING = DISK.replace("(n, 1)", "(n, )")
+UNCLOSED = DISK.replace("1);", "1;")
 PROVIDER = "module Editor.Provider;\npublic definition Nat /* 🚀 */ Count(Nat n, Nat step) => n + step;\n"
 RENAMED = DISK.replace("P.Count", "P.Measure")
 RENAMED_PROVIDER = PROVIDER.replace("Count", "Measure")
@@ -91,6 +92,13 @@ local params = {textDocument=doc, range={start=point, ["end"]=point},
 local fixes = request("textDocument/codeAction", params)
 vim.lsp.util.apply_workspace_edit(vim.deepcopy(fixes[1].edit), client.offset_encoding)
 local after = request("textDocument/codeAction", params)
+cursor = assert(line:find("1)", 1, true))
+vim.api.nvim_buf_set_text(buf, 2, cursor, 2, cursor + 1, {})
+vim.api.nvim_win_set_cursor(0, {3, cursor})
+point = vim.lsp.util.make_position_params(0, client.offset_encoding).position
+params.range = {start=point, ["end"]=point}
+local closing_fixes = request("textDocument/codeAction", params)
+vim.lsp.util.apply_workspace_edit(vim.deepcopy(closing_fixes[1].edit), client.offset_encoding)
 local blocked = lookup("textDocument/rename", nil, "Measure")
 local provider = vim.fn.bufadd(vim.fn.getcwd() .. "/provider/v1/editor.hf")
 vim.fn.bufload(provider)
@@ -110,7 +118,7 @@ local stale = lookup("textDocument/rename", nil, "Scale", "Measure")
 local dependency = table.concat(vim.api.nvim_buf_get_lines(provider, 0, -1, false), "\n") .. "\n"
 local output = assert(io.open(vim.env.HOLDFAST_OBSERVATION, "wb"))
 output:write(vim.json.encode({fresh=fresh, dirty=dirty, restored=restored, source=contents(),
-  argument=argument, fixes=fixes, after=after,
+  argument=argument, fixes=fixes, after=after, closing_fixes=closing_fixes,
   blocked=blocked, prepared=prepared, conflict=conflict, preview=preview, stale=stale, dependency=dependency,
   refused=refused, proposal=proposal, repaired=repaired,
   references=references, dirty_references=dirty_references, restored_references=restored_references,
@@ -151,7 +159,7 @@ ELISP = r"""
           (discovery (discover))
           dirty dirty-references dirty-symbols dirty-discovery
           restored restored-references restored-symbols restored-discovery refused proposal repaired
-          argument fixes after blocked prepared conflict preview stale provider)
+          argument fixes after closing-fixes blocked prepared conflict preview stale provider)
       (goto-char (point-max))
       (insert "// unsaved\n")
       (eglot--signal-textDocument/didChange)
@@ -193,6 +201,19 @@ ELISP = r"""
         (eglot--apply-workspace-edit (plist-get (aref fixes 0) :edit) 'eglot-code-action-quickfix)
         (eglot--signal-textDocument/didChange)
         (setq after (request :textDocument/codeAction params)))
+      (goto-char (point-min))
+      (forward-line 2)
+      (search-forward "1)" (line-end-position))
+      (backward-char 1)
+      (delete-char 1)
+      (eglot--signal-textDocument/didChange)
+      (let* ((point (plist-get (eglot--TextDocumentPositionParams) :position))
+             (params (list :textDocument (eglot--TextDocumentIdentifier)
+                           :range (list :start point :end point)
+                           :context '(:diagnostics [] :only ["quickfix"]))))
+        (setq closing-fixes (request :textDocument/codeAction params))
+        (eglot--apply-workspace-edit (plist-get (aref closing-fixes 0) :edit) 'eglot-code-action-quickfix)
+        (eglot--signal-textDocument/didChange))
       (setq blocked (lookup :textDocument/rename nil "Measure")
             provider (find-file-noselect (expand-file-name "provider/v1/editor.hf" holdfast-root)))
       (with-current-buffer provider
@@ -208,7 +229,7 @@ ELISP = r"""
             (coding-system-for-write 'utf-8-unix))
         (with-temp-file (getenv "HOLDFAST_OBSERVATION")
           (insert (json-serialize (list :fresh fresh :dirty dirty :restored restored :source source
-                                       :argument argument :fixes fixes :after after
+                                       :argument argument :fixes fixes :after after :closing_fixes closing-fixes
                                        :blocked blocked :prepared prepared :conflict conflict
                                        :preview preview :stale stale :dependency dependency
                                        :refused refused :proposal proposal :repaired repaired
@@ -278,11 +299,14 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
     argument = {"isIncomplete": True, "items": [{"label": "1", "kind": 12,
                 "detail": label + "\nModule Editor.Provider", "textEdit": insertion}]}
     fixes: list[dict[str, object]] = []
+    closing_point = {"line": 2, "character": point["character"] + 1}
+    closing_gap = {"start": closing_point, "end": closing_point}
+    closing_fixes: list[dict[str, object]] = []
     require(type(wire.get("exit_code")) is int and wire["exit_code"] == 0, "unclean editor exit")
     require(client.read_bytes() == DISK.encode("utf-8") and provider.read_bytes() == PROVIDER.encode("utf-8"),
             "workspace navigation changed locked source bytes")
     expected_observation = {"fresh": location, "dirty": -32803, "restored": location, "source": RENAMED,
-                            "argument": argument, "fixes": fixes, "after": [],
+                            "argument": argument, "fixes": fixes, "after": [], "closing_fixes": closing_fixes,
                             "blocked": -32803, "prepared": prepared, "conflict": -32803, "preview": preview,
                             "stale": -32803, "dependency": RENAMED_PROVIDER,
                             "refused": -32803, "proposal": proposal, "repaired": location,
@@ -298,7 +322,7 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 (HOVER, DISK, None, hover), (SIGNATURE, DISK, None, signature), (OUTLINE, DISK, None, outline),
                 (COMPLETION, PREFIX + "// unsaved\n", None, None), (COMPLETION, PREFIX, None, proposal),
                 (METHOD, DISK, None, location), (COMPLETION, MISSING, None, argument),
-                (ACTION, MISSING, None, fixes), (ACTION, DISK, None, []),
+                (ACTION, MISSING, None, fixes), (ACTION, DISK, None, []), (ACTION, UNCLOSED, None, closing_fixes),
                 (RENAME, DISK, None, None), (PREPARE, DISK, None, prepared),
                 (RENAME, DISK, None, None), (RENAME, DISK, None, preview), (RENAME, RENAMED, None, None))
     source, version = "", -1
@@ -390,13 +414,19 @@ def verify_session(wire: dict[str, object], observation: dict[str, object], uri:
                 elif method == OUTLINE:
                     require(params == {"textDocument": {"uri": uri}}, "client requested the wrong document outline")
                 elif method == ACTION:
-                    require(params == {"textDocument": {"uri": uri}, "range": gap,
+                    action_range = closing_gap if expected_result is closing_fixes else gap
+                    require(params == {"textDocument": {"uri": uri}, "range": action_range,
                                        "context": {"diagnostics": [], "only": ["quickfix"]}},
                             "client requested the wrong locked quick fix")
                     if expected_result is fixes:
                         document = {"uri": uri, "version": version}
                         fixes.append({"title": "Restore argument 2 of Count from locked source", "kind": "quickfix",
                                       "edit": {"documentChanges": [{"textDocument": document, "edits": [insertion]}]}})
+                    if expected_result is closing_fixes:
+                        document = {"uri": uri, "version": version}
+                        edit = {"range": closing_gap, "newText": ")"}
+                        closing_fixes.append({"title": "Restore ')' in the call to Count from locked source", "kind": "quickfix",
+                                              "edit": {"documentChanges": [{"textDocument": document, "edits": [edit]}]}})
                 else:
                     column = _column(DISK, 2, "1)") if method == SIGNATURE else use_start
                     if method == COMPLETION:
