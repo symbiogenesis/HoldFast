@@ -214,6 +214,39 @@ Proof.
   unfold cell_open. cbn. reflexivity.
 Qed.
 
+Theorem mut_cell_write_open_rejects_unlifted_violation :
+  forall clauses c scope lifted r',
+    lc_mask c = MaskOpen scope lifted ->
+    unlifted_hold_b clauses lifted r' = false ->
+    cell_write_open clauses c r' = None.
+Proof.
+  intros clauses [cid se m ct] scope lifted r' Hm Hunlift.
+  cbn in Hm. subst m.
+  unfold cell_write_open. cbn.
+  destruct ct as [| r]; [reflexivity |].
+  rewrite Hunlift. reflexivity.
+Qed.
+
+Theorem mut_cell_close_rejects_wrong_debt_or_broken_lifted :
+  forall clauses c scope lifted debt,
+    lc_mask c = MaskOpen scope lifted ->
+    (cd_cell debt <> lc_id c \/
+     cd_scope debt <> scope \/
+     exists r', lc_content c = CellFull r' /\ lifted_hold_b clauses lifted r' = false) ->
+    cell_close clauses c debt = None.
+Proof.
+  intros clauses [cid se m ct] scope lifted debt Hm Hbad.
+  cbn in Hm. subst m.
+  unfold cell_close. cbn.
+  destruct ct as [| r']; [reflexivity |].
+  destruct Hbad as [Hcell | [Hscope | [r0 [Hct Hlift]]]].
+  - cbn in Hcell.
+    apply Nat.eqb_neq in Hcell. rewrite Hcell. cbn. reflexivity.
+  - apply Nat.eqb_neq in Hscope. rewrite Hscope, Bool.andb_false_r. cbn. reflexivity.
+  - cbn in Hct. inversion Hct; subst r0.
+    rewrite Hlift, Bool.andb_false_r. reflexivity.
+Qed.
+
 Theorem mut_cell_replace_moves_once :
   forall clauses c r_old r_new res,
     lc_content c = CellFull r_old ->
@@ -475,6 +508,53 @@ Proof.
   destruct (Nat.eqb g_other g) eqn:Heq.
   - apply Nat.eqb_eq in Heq. contradiction.
   - reflexivity.
+Qed.
+
+Lemma remove_guard_not_In : forall g gs,
+  ~ In g gs -> remove_guard g gs = None.
+Proof.
+  intros g gs. induction gs as [| x xs IH]; intro Hnin; cbn.
+  - reflexivity.
+  - destruct (Nat.eqb g x) eqn:Heq.
+    + apply Nat.eqb_eq in Heq. subst. exfalso. apply Hnin. left. reflexivity.
+    + rewrite IH; [reflexivity | intro Hin; apply Hnin; right; exact Hin].
+Qed.
+
+Theorem mut_borrow_forged_and_double_release_rejected :
+  forall clauses bc,
+    (forall v gs g,
+      bc_state bc = BReaders v gs ->
+      ~ In g gs ->
+      borrow_release_read bc g = BInvalidGuard) /\
+    (forall v gs g bc',
+      bc_state bc = BReaders v gs ->
+      NoDup gs ->
+      borrow_release_read bc g = BOk bc' None ->
+      borrow_release_read bc' g = BInvalidGuard) /\
+    (forall v g0 g_bad v',
+      bc_state bc = BWriter v g0 ->
+      g_bad <> g0 ->
+      borrow_release_write clauses bc g_bad v' = BInvalidGuard).
+Proof.
+  intros clauses [st cap nid].
+  split; [| split].
+  - intros v gs g Hst Hnin. cbn in Hst. subst st.
+    unfold borrow_release_read. cbn.
+    rewrite (remove_guard_not_In g gs Hnin). reflexivity.
+  - intros v gs g bc' Hst Hnd Hrel. cbn in Hst. subst st.
+    unfold borrow_release_read in Hrel. cbn in Hrel.
+    destruct (remove_guard g gs) as [gs' |] eqn:Hrem; [| discriminate].
+    destruct (remove_guard_In g gs gs' Hrem) as [_ [_ [_ Hnd_fn]]].
+    destruct (Hnd_fn Hnd) as [_ Hnin'].
+    destruct gs' as [| x xs].
+    + inversion Hrel; subst; clear Hrel.
+      unfold borrow_release_read. cbn. reflexivity.
+    + inversion Hrel; subst; clear Hrel.
+      unfold borrow_release_read. cbn [bc_state].
+      rewrite (remove_guard_not_In g (x :: xs) Hnin'). reflexivity.
+  - intros v g0 g_bad v' Hst Hneq. cbn in Hst. subst st.
+    unfold borrow_release_write. cbn.
+    apply Nat.eqb_neq in Hneq. rewrite Hneq. cbn. reflexivity.
 Qed.
 
 (* ================================================================= *)
@@ -1073,6 +1153,36 @@ Proof.
   split; [reflexivity | destruct (negb _); reflexivity].
 Qed.
 
+Theorem mut_count_cell_cancel_releases_budget :
+  forall cc req n cc1,
+    cc_issue_allowance cc req n = Some cc1 ->
+    exists cc2,
+      cc_cancel_precommit cc1 req = Some cc2 /\
+      cc_committed cc2 = cc_committed cc /\
+      outstanding_sum (cc_tokens cc2) = outstanding_sum (cc_tokens cc).
+Proof.
+  intros [cid cgen ccom ctoks cact] req n cc1 Hiss.
+  unfold cc_issue_allowance in Hiss. cbn in Hiss.
+  destruct (negb cact || has_req req ctoks) eqn:Hbad; [discriminate |].
+  destruct (N.leb (ccom + outstanding_sum ctoks + n) U64_MAX) eqn:Hle; [| discriminate].
+  inversion Hiss; subst; clear Hiss.
+  exists (mkCountCellState cid cgen ccom ctoks true).
+  unfold cc_cancel_precommit. cbn.
+  rewrite Nat.eqb_refl.
+  repeat split; reflexivity.
+Qed.
+
+Theorem mut_count_cell_retire_blocked_by_pending :
+  forall cc,
+    cc_tokens cc <> [] ->
+    cc_retire_generation cc = None.
+Proof.
+  intros [cid cgen ccom ctoks cact] Hne.
+  cbn in Hne.
+  unfold cc_retire_generation. cbn.
+  destruct ctoks; [contradiction | reflexivity].
+Qed.
+
 (* ================================================================= *)
 (* Part 6: MUT-EXIT (Exit Closure of Open Debts, Guards, Allowances) *)
 (* ================================================================= *)
@@ -1145,6 +1255,21 @@ Proof.
   destruct toks; [contradiction |].
   destruct Hk as [Hk | [Hk | [Hk | Hk]]]; subst k; cbn;
     rewrite !Bool.andb_false_r; reflexivity.
+Qed.
+
+Theorem mut_exit_return_allows_unretired_token_when_closed :
+  forall env,
+    ee_open_debts env = [] ->
+    ee_read_guards env = [] ->
+    ee_write_guards env = [] ->
+    exit_allowed ExitReturn env = true /\
+    (ee_unconsumed_tokens env <> [] -> exit_allowed ExitAwait env = false).
+Proof.
+  intros [debts rgs wgs toks] Hd Hr Hw.
+  cbn in Hd, Hr, Hw. subst debts rgs wgs.
+  unfold exit_allowed. cbn.
+  split; [reflexivity |].
+  intro Ht. destruct toks; [contradiction | reflexivity].
 Qed.
 
 End MutationCellLaws.

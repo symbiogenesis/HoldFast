@@ -9,11 +9,13 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 U64_MAX = (1 << 64) - 1
 
@@ -2195,6 +2197,982 @@ class MutationCellChecker:
                 )
             )
         return QualificationReport(all_passed=all_ok, entries=tuple(entries))
+
+
+_MUTATION_ORACLE_EXPECTED_STDOUT: Final[str] = (
+    "lc_unlifted_rc=2 lc_reopen_rc=1 lc_wrong_debt_rc=3 lc_broken_lift_rc=2 "
+    "lc_closed_val=25 lc_closed_aux=7 lc_rep_old=25 lc_rep_new=50 lc_move_sum=1 "
+    "lc_double_take_rc=1 lc_put_occ_rc=4 "
+    "bc_wr_conflict_rc=5 bc_cap_rc=6 bc_forged_rc=7 bc_double_rel_rc=7 "
+    "bc_w_rd_conflict_rc=5 bc_wrong_w_rel_rc=7 bc_final_val=6 bc_final_state=0 "
+    "cc_ovf_rc=8 cc_cancel_out=0 cc_comm_a=5 cc_comm_b=5 "
+    "cc_retire_pending_rc=10 cc_retired_gen=2 cc_stale_rc=9 "
+    "ex_closed_debt_denied=8 ex_ret_tok_ok=1 ex_await_tok_denied=4\n"
+)
+
+_MUTATION_ORACLE_C: Final[str] = """\
+#define HF_MUT_OK 0
+#define HF_MUT_ERR_STATE 1
+#define HF_MUT_ERR_INVARIANT 2
+#define HF_MUT_ERR_DEBT 3
+#define HF_MUT_ERR_OCCUPIED 4
+#define HF_MUT_ERR_CONFLICT 5
+#define HF_MUT_ERR_CAPACITY 6
+#define HF_MUT_ERR_GUARD 7
+#define HF_MUT_ERR_OVERFLOW 8
+#define HF_MUT_ERR_STALE_HANDLE 9
+#define HF_MUT_ERR_PENDING 10
+#define HF_MUT_ERR_EXIT_DENIED 20
+
+#define HF_MUT_FAULT_NONE 0
+#define HF_MUT_FAULT_UNLIFTED_WRITE 11
+#define HF_MUT_FAULT_WRONG_DEBT_CLOSE 12
+#define HF_MUT_FAULT_READER_WRAP 13
+#define HF_MUT_FAULT_FORGED_GUARD 14
+#define HF_MUT_FAULT_RETIRE_PENDING 15
+#define HF_MUT_FAULT_AWAIT_WITH_TOKEN 16
+
+#define HF_MUT_U64_MAX 18446744073709551615ULL
+#define HF_MUT_MAX_READERS 4U
+#define HF_MUT_MAX_TOKENS 4U
+
+#define HF_CLAUSE_VAL_MIN 1U
+#define HF_CLAUSE_AUX_EQ 2U
+#define HF_CLAUSES_ALL 3U
+
+#define HF_BC_IDLE 0
+#define HF_BC_READERS 1
+#define HF_BC_WRITER 2
+
+#define HF_EXIT_RETURN 0
+#define HF_EXIT_BREAK 1
+#define HF_EXIT_CONTINUE 2
+#define HF_EXIT_PROPAGATE_ERR 3
+#define HF_EXIT_AWAIT 4
+#define HF_EXIT_CANCEL 5
+#define HF_EXIT_SUSPEND 6
+#define HF_EXIT_DISCARD 7
+
+typedef struct {
+    unsigned int val;
+    unsigned int aux;
+} hf_cell_rec_t;
+
+typedef struct {
+    unsigned int id;
+    int supports_empty;
+    int is_open;
+    unsigned int open_scope;
+    unsigned int lifted_mask;
+    int is_empty;
+    hf_cell_rec_t rec;
+} hf_local_cell_t;
+
+typedef struct {
+    unsigned int cell_id;
+    unsigned int scope;
+    unsigned int lifted_mask;
+} hf_close_debt_t;
+
+typedef struct {
+    hf_cell_rec_t displaced;
+    unsigned int copies_in_cell_old;
+    unsigned int copies_returned_old;
+    unsigned int copies_in_cell_new;
+    unsigned int copies_returned_new;
+} hf_move_result_t;
+
+typedef struct {
+    int state;
+    hf_cell_rec_t val;
+    unsigned int max_readers;
+    unsigned int next_id;
+    unsigned int reader_count;
+    unsigned int readers[HF_MUT_MAX_READERS];
+    unsigned int writer_id;
+} hf_borrow_cell_t;
+
+typedef struct {
+    int in_use;
+    unsigned int cell_id;
+    unsigned int gen;
+    unsigned int req;
+    unsigned long long amount;
+} hf_add_once_t;
+
+typedef struct {
+    unsigned int cell_id;
+    unsigned int gen;
+    unsigned int index;
+} hf_count_handle_t;
+
+typedef struct {
+    unsigned int id;
+    unsigned int gen;
+    unsigned long long committed;
+    int active;
+    hf_add_once_t tokens[HF_MUT_MAX_TOKENS];
+} hf_count_cell_t;
+
+typedef struct {
+    unsigned int open_debts;
+    unsigned int read_guards;
+    unsigned int write_guards;
+    unsigned int unconsumed_tokens;
+} hf_exit_env_t;
+
+typedef struct {
+    int lc_unlifted_rc;
+    int lc_reopen_rc;
+    int lc_wrong_debt_rc;
+    int lc_broken_lift_rc;
+    unsigned int lc_closed_val;
+    unsigned int lc_closed_aux;
+    unsigned int lc_rep_old;
+    unsigned int lc_rep_new;
+    unsigned int lc_move_sum;
+    int lc_double_take_rc;
+    int lc_put_occ_rc;
+    int bc_wr_conflict_rc;
+    int bc_cap_rc;
+    int bc_forged_rc;
+    int bc_double_rel_rc;
+    int bc_w_rd_conflict_rc;
+    int bc_wrong_w_rel_rc;
+    unsigned int bc_final_val;
+    int bc_final_state;
+    int cc_ovf_rc;
+    unsigned long long cc_cancel_out;
+    unsigned long long cc_comm_a;
+    unsigned long long cc_comm_b;
+    int cc_retire_pending_rc;
+    unsigned int cc_retired_gen;
+    int cc_stale_rc;
+    int ex_closed_debt_denied;
+    int ex_ret_tok_ok;
+    int ex_await_tok_denied;
+} hf_mut_obs_t;
+
+static int hf_clause_mask_holds(unsigned int mask, const hf_cell_rec_t *rec) {
+    if ((mask & HF_CLAUSE_VAL_MIN) != 0U && rec->val < 1U) {
+        return 0;
+    }
+    if ((mask & HF_CLAUSE_AUX_EQ) != 0U && rec->aux != 7U) {
+        return 0;
+    }
+    return 1;
+}
+
+static int hf_lc_open(hf_local_cell_t *c, unsigned int scope, unsigned int lifted_mask, hf_close_debt_t *debt) {
+    if (c->is_open || c->is_empty) {
+        return HF_MUT_ERR_STATE;
+    }
+    c->is_open = 1;
+    c->open_scope = scope;
+    c->lifted_mask = lifted_mask;
+    debt->cell_id = c->id;
+    debt->scope = scope;
+    debt->lifted_mask = lifted_mask;
+    return HF_MUT_OK;
+}
+
+static int hf_lc_write_open(hf_local_cell_t *c, const hf_cell_rec_t *rec, int fault_mode) {
+    unsigned int unlifted = HF_CLAUSES_ALL & ~c->lifted_mask;
+    if (!c->is_open || c->is_empty) {
+        return HF_MUT_ERR_STATE;
+    }
+    if (!hf_clause_mask_holds(unlifted, rec) && fault_mode != HF_MUT_FAULT_UNLIFTED_WRITE) {
+        return HF_MUT_ERR_INVARIANT;
+    }
+    c->rec = *rec;
+    return HF_MUT_OK;
+}
+
+static int hf_lc_close(hf_local_cell_t *c, const hf_close_debt_t *debt, int fault_mode) {
+    if (!c->is_open || c->is_empty) {
+        return HF_MUT_ERR_STATE;
+    }
+    if ((debt->cell_id != c->id || debt->scope != c->open_scope || debt->lifted_mask != c->lifted_mask) &&
+        fault_mode != HF_MUT_FAULT_WRONG_DEBT_CLOSE) {
+        return HF_MUT_ERR_DEBT;
+    }
+    if (!hf_clause_mask_holds(HF_CLAUSES_ALL, &c->rec)) {
+        return HF_MUT_ERR_INVARIANT;
+    }
+    c->is_open = 0;
+    c->open_scope = 0U;
+    c->lifted_mask = 0U;
+    return HF_MUT_OK;
+}
+
+static int hf_lc_replace(hf_local_cell_t *c, const hf_cell_rec_t *r_new, hf_move_result_t *res) {
+    if (c->is_open || c->is_empty) {
+        return HF_MUT_ERR_STATE;
+    }
+    if (!hf_clause_mask_holds(HF_CLAUSES_ALL, r_new)) {
+        return HF_MUT_ERR_INVARIANT;
+    }
+    res->displaced = c->rec;
+    res->copies_in_cell_old = 0U;
+    res->copies_returned_old = 1U;
+    res->copies_in_cell_new = 1U;
+    res->copies_returned_new = 0U;
+    c->rec = *r_new;
+    return HF_MUT_OK;
+}
+
+static int hf_lc_take(hf_local_cell_t *c, hf_cell_rec_t *out) {
+    if (c->is_open || !c->supports_empty || c->is_empty) {
+        return HF_MUT_ERR_STATE;
+    }
+    *out = c->rec;
+    c->is_empty = 1;
+    return HF_MUT_OK;
+}
+
+static int hf_lc_put(hf_local_cell_t *c, const hf_cell_rec_t *r_new) {
+    if (c->is_open || !c->supports_empty) {
+        return HF_MUT_ERR_STATE;
+    }
+    if (!c->is_empty) {
+        return HF_MUT_ERR_OCCUPIED;
+    }
+    if (!hf_clause_mask_holds(HF_CLAUSES_ALL, r_new)) {
+        return HF_MUT_ERR_INVARIANT;
+    }
+    c->rec = *r_new;
+    c->is_empty = 0;
+    return HF_MUT_OK;
+}
+
+static void hf_bc_init(hf_borrow_cell_t *bc, unsigned int max_readers, const hf_cell_rec_t *init_val) {
+    unsigned int i;
+    bc->state = HF_BC_IDLE;
+    bc->val = *init_val;
+    bc->max_readers = max_readers > HF_MUT_MAX_READERS ? HF_MUT_MAX_READERS : max_readers;
+    bc->next_id = 1U;
+    bc->reader_count = 0U;
+    bc->writer_id = 0U;
+    for (i = 0U; i < HF_MUT_MAX_READERS; i++) {
+        bc->readers[i] = 0U;
+    }
+}
+
+static int hf_bc_try_read(hf_borrow_cell_t *bc, int fault_mode, unsigned int *out_guard) {
+    unsigned int gid;
+    if (bc->state == HF_BC_WRITER) {
+        return HF_MUT_ERR_CONFLICT;
+    }
+    if (bc->max_readers == 0U) {
+        return HF_MUT_ERR_CAPACITY;
+    }
+    if (bc->reader_count >= bc->max_readers) {
+        if (fault_mode == HF_MUT_FAULT_READER_WRAP) {
+            gid = bc->next_id++;
+            bc->readers[0] = gid;
+            *out_guard = gid;
+            return HF_MUT_OK;
+        }
+        return HF_MUT_ERR_CAPACITY;
+    }
+    gid = bc->next_id++;
+    bc->readers[bc->reader_count++] = gid;
+    bc->state = HF_BC_READERS;
+    *out_guard = gid;
+    return HF_MUT_OK;
+}
+
+static int hf_bc_try_write(hf_borrow_cell_t *bc, unsigned int *out_guard) {
+    unsigned int gid;
+    if (bc->state != HF_BC_IDLE) {
+        return HF_MUT_ERR_CONFLICT;
+    }
+    gid = bc->next_id++;
+    bc->state = HF_BC_WRITER;
+    bc->writer_id = gid;
+    *out_guard = gid;
+    return HF_MUT_OK;
+}
+
+static int hf_bc_release_read(hf_borrow_cell_t *bc, unsigned int guard_id, int fault_mode) {
+    unsigned int i;
+    if (bc->state != HF_BC_READERS) {
+        return HF_MUT_ERR_GUARD;
+    }
+    for (i = 0U; i < bc->reader_count; i++) {
+        if (bc->readers[i] == guard_id) {
+            bc->readers[i] = bc->readers[bc->reader_count - 1U];
+            bc->readers[bc->reader_count - 1U] = 0U;
+            bc->reader_count -= 1U;
+            if (bc->reader_count == 0U) {
+                bc->state = HF_BC_IDLE;
+            }
+            return HF_MUT_OK;
+        }
+    }
+    if (fault_mode == HF_MUT_FAULT_FORGED_GUARD) {
+        return HF_MUT_OK;
+    }
+    return HF_MUT_ERR_GUARD;
+}
+
+static int hf_bc_release_write(hf_borrow_cell_t *bc, unsigned int guard_id, const hf_cell_rec_t *next_val) {
+    if (bc->state != HF_BC_WRITER || bc->writer_id != guard_id) {
+        return HF_MUT_ERR_GUARD;
+    }
+    if (!hf_clause_mask_holds(HF_CLAUSES_ALL, next_val)) {
+        return HF_MUT_ERR_INVARIANT;
+    }
+    bc->val = *next_val;
+    bc->writer_id = 0U;
+    bc->state = HF_BC_IDLE;
+    return HF_MUT_OK;
+}
+
+static void hf_cc_init(hf_count_cell_t *cc, unsigned int id, unsigned int gen) {
+    unsigned int i;
+    cc->id = id;
+    cc->gen = gen;
+    cc->committed = 0ULL;
+    cc->active = 1;
+    for (i = 0U; i < HF_MUT_MAX_TOKENS; i++) {
+        cc->tokens[i].in_use = 0;
+        cc->tokens[i].cell_id = 0U;
+        cc->tokens[i].gen = 0U;
+        cc->tokens[i].req = 0U;
+        cc->tokens[i].amount = 0ULL;
+    }
+}
+
+static unsigned long long hf_cc_outstanding(const hf_count_cell_t *cc) {
+    unsigned int i;
+    unsigned long long sum = 0ULL;
+    for (i = 0U; i < HF_MUT_MAX_TOKENS; i++) {
+        if (cc->tokens[i].in_use) {
+            sum += cc->tokens[i].amount;
+        }
+    }
+    return sum;
+}
+
+static unsigned int hf_cc_pending_count(const hf_count_cell_t *cc) {
+    unsigned int i;
+    unsigned int n = 0U;
+    for (i = 0U; i < HF_MUT_MAX_TOKENS; i++) {
+        if (cc->tokens[i].in_use) {
+            n += 1U;
+        }
+    }
+    return n;
+}
+
+static int hf_cc_issue_allowance(hf_count_cell_t *cc, unsigned int req, unsigned long long amount) {
+    unsigned int i;
+    int free_slot = -1;
+    unsigned long long out;
+    if (!cc->active) {
+        return HF_MUT_ERR_STATE;
+    }
+    for (i = 0U; i < HF_MUT_MAX_TOKENS; i++) {
+        if (cc->tokens[i].in_use) {
+            if (cc->tokens[i].req == req) {
+                return HF_MUT_ERR_STATE;
+            }
+        } else if (free_slot < 0) {
+            free_slot = (int)i;
+        }
+    }
+    if (free_slot < 0) {
+        return HF_MUT_ERR_CAPACITY;
+    }
+    out = hf_cc_outstanding(cc);
+    if (amount > HF_MUT_U64_MAX - cc->committed ||
+        out > HF_MUT_U64_MAX - cc->committed - amount) {
+        return HF_MUT_ERR_OVERFLOW;
+    }
+    cc->tokens[free_slot].in_use = 1;
+    cc->tokens[free_slot].cell_id = cc->id;
+    cc->tokens[free_slot].gen = cc->gen;
+    cc->tokens[free_slot].req = req;
+    cc->tokens[free_slot].amount = amount;
+    return HF_MUT_OK;
+}
+
+static int hf_cc_commit_add(hf_count_cell_t *cc, const hf_count_handle_t *h, unsigned int req) {
+    unsigned int i;
+    if (!cc->active || h->cell_id != cc->id || h->gen != cc->gen) {
+        return HF_MUT_ERR_STALE_HANDLE;
+    }
+    for (i = 0U; i < HF_MUT_MAX_TOKENS; i++) {
+        if (cc->tokens[i].in_use && cc->tokens[i].req == req) {
+            if (cc->tokens[i].cell_id != cc->id || cc->tokens[i].gen != cc->gen) {
+                return HF_MUT_ERR_STALE_HANDLE;
+            }
+            cc->committed += cc->tokens[i].amount;
+            cc->tokens[i].in_use = 0;
+            return HF_MUT_OK;
+        }
+    }
+    return HF_MUT_ERR_STATE;
+}
+
+static int hf_cc_cancel_precommit(hf_count_cell_t *cc, unsigned int req) {
+    unsigned int i;
+    for (i = 0U; i < HF_MUT_MAX_TOKENS; i++) {
+        if (cc->tokens[i].in_use && cc->tokens[i].req == req) {
+            cc->tokens[i].in_use = 0;
+            return HF_MUT_OK;
+        }
+    }
+    return HF_MUT_ERR_STATE;
+}
+
+static int hf_cc_retire_generation(hf_count_cell_t *cc, int fault_mode) {
+    unsigned int i;
+    if (hf_cc_pending_count(cc) != 0U && fault_mode != HF_MUT_FAULT_RETIRE_PENDING) {
+        return HF_MUT_ERR_PENDING;
+    }
+    cc->gen += 1U;
+    cc->committed = 0ULL;
+    for (i = 0U; i < HF_MUT_MAX_TOKENS; i++) {
+        cc->tokens[i].in_use = 0;
+    }
+    return HF_MUT_OK;
+}
+
+static int hf_exit_allowed(int exit_kind, const hf_exit_env_t *env, int fault_mode) {
+    int base_closed = (env->open_debts == 0U && env->read_guards == 0U && env->write_guards == 0U);
+    if (!base_closed) {
+        return 0;
+    }
+    if (exit_kind == HF_EXIT_AWAIT || exit_kind == HF_EXIT_CANCEL ||
+        exit_kind == HF_EXIT_SUSPEND || exit_kind == HF_EXIT_DISCARD) {
+        if (env->unconsumed_tokens != 0U) {
+            if (exit_kind == HF_EXIT_AWAIT && fault_mode == HF_MUT_FAULT_AWAIT_WITH_TOKEN) {
+                return 1;
+            }
+            return 0;
+        }
+    }
+    return 1;
+}
+
+int hf_run_mutation_oracle(int fault_mode, hf_mut_obs_t *obs) {
+    hf_local_cell_t lc;
+    hf_close_debt_t debt;
+    hf_close_debt_t bad_debt;
+    hf_move_result_t mres;
+    hf_cell_rec_t rec;
+    hf_borrow_cell_t bc;
+    unsigned int g1 = 0U, g2 = 0U, g_bad = 0U, gw = 0U;
+    hf_count_cell_t cc, cc_a, cc_b;
+    hf_count_handle_t h1, h2, h_old;
+    hf_exit_env_t env;
+    int rc;
+    int k;
+
+    /* Part 1: LocalCell selective invariant lifting, replace, take/put */
+    lc.id = 1U;
+    lc.supports_empty = 1;
+    lc.is_open = 0;
+    lc.open_scope = 0U;
+    lc.lifted_mask = 0U;
+    lc.is_empty = 0;
+    lc.rec.val = 10U;
+    lc.rec.aux = 7U;
+
+    if (hf_lc_open(&lc, 1U, HF_CLAUSE_VAL_MIN, &debt) != HF_MUT_OK) {
+        return 90;
+    }
+    rc = hf_lc_open(&lc, 2U, HF_CLAUSE_AUX_EQ, &bad_debt);
+    if (rc != HF_MUT_ERR_STATE) {
+        return 91;
+    }
+    obs->lc_reopen_rc = rc;
+
+    /* Unlifted aux clause violation rejected while open */
+    rec.val = 10U;
+    rec.aux = 99U;
+    rc = hf_lc_write_open(&lc, &rec, fault_mode);
+    if (rc != HF_MUT_ERR_INVARIANT || lc.rec.aux != 7U) {
+        return HF_MUT_FAULT_UNLIFTED_WRITE;
+    }
+    obs->lc_unlifted_rc = rc;
+
+    /* Lifted val clause may be temporarily broken while open */
+    rec.val = 0U;
+    rec.aux = 7U;
+    if (hf_lc_write_open(&lc, &rec, HF_MUT_FAULT_NONE) != HF_MUT_OK) {
+        return 92;
+    }
+    /* Close with broken lifted clause fails */
+    rc = hf_lc_close(&lc, &debt, HF_MUT_FAULT_NONE);
+    if (rc != HF_MUT_ERR_INVARIANT || !lc.is_open) {
+        return 93;
+    }
+    obs->lc_broken_lift_rc = rc;
+
+    /* Restore lifted clause, then reject wrong debt */
+    rec.val = 25U;
+    rec.aux = 7U;
+    if (hf_lc_write_open(&lc, &rec, HF_MUT_FAULT_NONE) != HF_MUT_OK) {
+        return 94;
+    }
+    bad_debt = debt;
+    bad_debt.scope = 999U;
+    rc = hf_lc_close(&lc, &bad_debt, fault_mode);
+    if (rc != HF_MUT_ERR_DEBT || !lc.is_open) {
+        return HF_MUT_FAULT_WRONG_DEBT_CLOSE;
+    }
+    obs->lc_wrong_debt_rc = rc;
+
+    if (hf_lc_close(&lc, &debt, HF_MUT_FAULT_NONE) != HF_MUT_OK || lc.is_open) {
+        return 95;
+    }
+    obs->lc_closed_val = lc.rec.val;
+    obs->lc_closed_aux = lc.rec.aux;
+
+    /* Linear single-move replace */
+    rec.val = 50U;
+    rec.aux = 7U;
+    if (hf_lc_replace(&lc, &rec, &mres) != HF_MUT_OK) {
+        return 96;
+    }
+    if (mres.displaced.val != 25U || lc.rec.val != 50U ||
+        mres.copies_in_cell_old != 0U || mres.copies_returned_old != 1U ||
+        mres.copies_in_cell_new != 1U || mres.copies_returned_new != 0U) {
+        return 97;
+    }
+    obs->lc_rep_old = mres.displaced.val;
+    obs->lc_rep_new = lc.rec.val;
+    obs->lc_move_sum = mres.copies_in_cell_old + mres.copies_returned_old;
+
+    /* Take / put roundtrip */
+    if (hf_lc_take(&lc, &rec) != HF_MUT_OK || !lc.is_empty || rec.val != 50U) {
+        return 98;
+    }
+    rc = hf_lc_take(&lc, &rec);
+    if (rc != HF_MUT_ERR_STATE) {
+        return 99;
+    }
+    obs->lc_double_take_rc = rc;
+    rec.val = 12U;
+    rec.aux = 7U;
+    if (hf_lc_put(&lc, &rec) != HF_MUT_OK || lc.is_empty) {
+        return 100;
+    }
+    rc = hf_lc_put(&lc, &rec);
+    if (rc != HF_MUT_ERR_OCCUPIED) {
+        return 101;
+    }
+    obs->lc_put_occ_rc = rc;
+
+    /* Part 2: BorrowCell exclusion, bounded capacity, sealed guard IDs */
+    rec.val = 5U;
+    rec.aux = 7U;
+    hf_bc_init(&bc, 2U, &rec);
+    if (hf_bc_try_read(&bc, HF_MUT_FAULT_NONE, &g1) != HF_MUT_OK ||
+        hf_bc_try_read(&bc, HF_MUT_FAULT_NONE, &g2) != HF_MUT_OK || g1 == g2) {
+        return 102;
+    }
+    rc = hf_bc_try_write(&bc, &g_bad);
+    if (rc != HF_MUT_ERR_CONFLICT) {
+        return 103;
+    }
+    obs->bc_wr_conflict_rc = rc;
+
+    rc = hf_bc_try_read(&bc, fault_mode, &g_bad);
+    if (rc != HF_MUT_ERR_CAPACITY || bc.reader_count != 2U) {
+        return HF_MUT_FAULT_READER_WRAP;
+    }
+    obs->bc_cap_rc = rc;
+
+    rc = hf_bc_release_read(&bc, 999U, fault_mode);
+    if (rc != HF_MUT_ERR_GUARD || bc.reader_count != 2U) {
+        return HF_MUT_FAULT_FORGED_GUARD;
+    }
+    obs->bc_forged_rc = rc;
+
+    if (hf_bc_release_read(&bc, g1, HF_MUT_FAULT_NONE) != HF_MUT_OK) {
+        return 104;
+    }
+    rc = hf_bc_release_read(&bc, g1, HF_MUT_FAULT_NONE);
+    if (rc != HF_MUT_ERR_GUARD) {
+        return 105;
+    }
+    obs->bc_double_rel_rc = rc;
+    if (hf_bc_release_read(&bc, g2, HF_MUT_FAULT_NONE) != HF_MUT_OK || bc.state != HF_BC_IDLE) {
+        return 106;
+    }
+
+    if (hf_bc_try_write(&bc, &gw) != HF_MUT_OK || bc.state != HF_BC_WRITER) {
+        return 107;
+    }
+    rc = hf_bc_try_read(&bc, HF_MUT_FAULT_NONE, &g_bad);
+    if (rc != HF_MUT_ERR_CONFLICT) {
+        return 108;
+    }
+    obs->bc_w_rd_conflict_rc = rc;
+    rec.val = 6U;
+    rec.aux = 7U;
+    rc = hf_bc_release_write(&bc, gw + 100U, &rec);
+    if (rc != HF_MUT_ERR_GUARD || bc.state != HF_BC_WRITER) {
+        return 109;
+    }
+    obs->bc_wrong_w_rel_rc = rc;
+    if (hf_bc_release_write(&bc, gw, &rec) != HF_MUT_OK || bc.state != HF_BC_IDLE) {
+        return 110;
+    }
+    obs->bc_final_val = bc.val.val;
+    obs->bc_final_state = bc.state;
+
+    /* Part 3: CountCell conservation, cancel release, commutativity, retirement */
+    hf_cc_init(&cc, 4U, 1U);
+    if (hf_cc_issue_allowance(&cc, 1U, HF_MUT_U64_MAX - 2ULL) != HF_MUT_OK) {
+        return 111;
+    }
+    rc = hf_cc_issue_allowance(&cc, 2U, 5ULL);
+    if (rc != HF_MUT_ERR_OVERFLOW) {
+        return 112;
+    }
+    obs->cc_ovf_rc = rc;
+    if (hf_cc_cancel_precommit(&cc, 1U) != HF_MUT_OK ||
+        cc.committed != 0ULL || hf_cc_outstanding(&cc) != 0ULL) {
+        return 113;
+    }
+    obs->cc_cancel_out = hf_cc_outstanding(&cc);
+
+    hf_cc_init(&cc_a, 5U, 1U);
+    hf_cc_init(&cc_b, 5U, 1U);
+    h1.cell_id = 5U; h1.gen = 1U; h1.index = 0U;
+    h2.cell_id = 5U; h2.gen = 1U; h2.index = 1U;
+    if (hf_cc_issue_allowance(&cc_a, 1U, 3ULL) != HF_MUT_OK ||
+        hf_cc_issue_allowance(&cc_a, 2U, 2ULL) != HF_MUT_OK ||
+        hf_cc_issue_allowance(&cc_b, 1U, 3ULL) != HF_MUT_OK ||
+        hf_cc_issue_allowance(&cc_b, 2U, 2ULL) != HF_MUT_OK) {
+        return 114;
+    }
+    if (hf_cc_commit_add(&cc_a, &h1, 1U) != HF_MUT_OK ||
+        hf_cc_commit_add(&cc_a, &h2, 2U) != HF_MUT_OK ||
+        hf_cc_commit_add(&cc_b, &h2, 2U) != HF_MUT_OK ||
+        hf_cc_commit_add(&cc_b, &h1, 1U) != HF_MUT_OK ||
+        cc_a.committed != 5ULL || cc_a.committed != cc_b.committed) {
+        return 115;
+    }
+    obs->cc_comm_a = cc_a.committed;
+    obs->cc_comm_b = cc_b.committed;
+
+    if (hf_cc_issue_allowance(&cc, 3U, 4ULL) != HF_MUT_OK) {
+        return 116;
+    }
+    rc = hf_cc_retire_generation(&cc, fault_mode);
+    if (rc != HF_MUT_ERR_PENDING || cc.gen != 1U) {
+        return HF_MUT_FAULT_RETIRE_PENDING;
+    }
+    obs->cc_retire_pending_rc = rc;
+
+    if (hf_cc_cancel_precommit(&cc, 3U) != HF_MUT_OK) {
+        return 117;
+    }
+    if (hf_cc_retire_generation(&cc, HF_MUT_FAULT_NONE) != HF_MUT_OK || cc.gen != 2U) {
+        return 118;
+    }
+    obs->cc_retired_gen = cc.gen;
+    h_old.cell_id = 4U; h_old.gen = 1U; h_old.index = 0U;
+    if (hf_cc_issue_allowance(&cc, 4U, 1ULL) != HF_MUT_OK) {
+        return 119;
+    }
+    rc = hf_cc_commit_add(&cc, &h_old, 4U);
+    if (rc != HF_MUT_ERR_STALE_HANDLE) {
+        return 120;
+    }
+    obs->cc_stale_rc = rc;
+
+    /* Part 4: ExitEnv closure */
+    obs->ex_closed_debt_denied = 0;
+    env.open_debts = 1U; env.read_guards = 0U; env.write_guards = 0U; env.unconsumed_tokens = 0U;
+    for (k = HF_EXIT_RETURN; k <= HF_EXIT_DISCARD; k++) {
+        if (!hf_exit_allowed(k, &env, HF_MUT_FAULT_NONE)) {
+            obs->ex_closed_debt_denied += 1;
+        }
+    }
+    env.open_debts = 0U; env.read_guards = 1U;
+    for (k = HF_EXIT_RETURN; k <= HF_EXIT_DISCARD; k++) {
+        if (hf_exit_allowed(k, &env, HF_MUT_FAULT_NONE)) {
+            return 121;
+        }
+    }
+    env.read_guards = 0U; env.write_guards = 1U;
+    for (k = HF_EXIT_RETURN; k <= HF_EXIT_DISCARD; k++) {
+        if (hf_exit_allowed(k, &env, HF_MUT_FAULT_NONE)) {
+            return 122;
+        }
+    }
+    env.write_guards = 0U; env.unconsumed_tokens = 1U;
+    if (!hf_exit_allowed(HF_EXIT_RETURN, &env, HF_MUT_FAULT_NONE) ||
+        !hf_exit_allowed(HF_EXIT_BREAK, &env, HF_MUT_FAULT_NONE) ||
+        !hf_exit_allowed(HF_EXIT_CONTINUE, &env, HF_MUT_FAULT_NONE) ||
+        !hf_exit_allowed(HF_EXIT_PROPAGATE_ERR, &env, HF_MUT_FAULT_NONE)) {
+        return 123;
+    }
+    obs->ex_ret_tok_ok = 1;
+    obs->ex_await_tok_denied = 0;
+    for (k = HF_EXIT_AWAIT; k <= HF_EXIT_DISCARD; k++) {
+        if (hf_exit_allowed(k, &env, fault_mode)) {
+            return HF_MUT_FAULT_AWAIT_WITH_TOKEN;
+        }
+        obs->ex_await_tok_denied += 1;
+    }
+    return HF_MUT_OK;
+}
+"""
+
+_MUTATION_POS_DRIVER_C: Final[str] = """\
+#include <stdio.h>
+int main(void) {
+    hf_mut_obs_t obs;
+    int rc = hf_run_mutation_oracle(HF_MUT_FAULT_NONE, &obs);
+    if (rc != 0) return rc;
+    printf(
+        "lc_unlifted_rc=%d lc_reopen_rc=%d lc_wrong_debt_rc=%d lc_broken_lift_rc=%d "
+        "lc_closed_val=%u lc_closed_aux=%u lc_rep_old=%u lc_rep_new=%u lc_move_sum=%u "
+        "lc_double_take_rc=%d lc_put_occ_rc=%d "
+        "bc_wr_conflict_rc=%d bc_cap_rc=%d bc_forged_rc=%d bc_double_rel_rc=%d "
+        "bc_w_rd_conflict_rc=%d bc_wrong_w_rel_rc=%d bc_final_val=%u bc_final_state=%d "
+        "cc_ovf_rc=%d cc_cancel_out=%u cc_comm_a=%u cc_comm_b=%u "
+        "cc_retire_pending_rc=%d cc_retired_gen=%u cc_stale_rc=%d "
+        "ex_closed_debt_denied=%d ex_ret_tok_ok=%d ex_await_tok_denied=%d\\n",
+        obs.lc_unlifted_rc, obs.lc_reopen_rc, obs.lc_wrong_debt_rc, obs.lc_broken_lift_rc,
+        obs.lc_closed_val, obs.lc_closed_aux, obs.lc_rep_old, obs.lc_rep_new, obs.lc_move_sum,
+        obs.lc_double_take_rc, obs.lc_put_occ_rc,
+        obs.bc_wr_conflict_rc, obs.bc_cap_rc, obs.bc_forged_rc, obs.bc_double_rel_rc,
+        obs.bc_w_rd_conflict_rc, obs.bc_wrong_w_rel_rc, obs.bc_final_val, obs.bc_final_state,
+        obs.cc_ovf_rc, (unsigned int)obs.cc_cancel_out,
+        (unsigned int)obs.cc_comm_a, (unsigned int)obs.cc_comm_b,
+        obs.cc_retire_pending_rc, obs.cc_retired_gen, obs.cc_stale_rc,
+        obs.ex_closed_debt_denied, obs.ex_ret_tok_ok, obs.ex_await_tok_denied
+    );
+    return 0;
+}
+"""
+
+_MUTATION_CCOMP_DRIVER_C: Final[str] = """\
+int main(void) {
+    hf_mut_obs_t obs;
+    int rc = hf_run_mutation_oracle(HF_MUT_FAULT_NONE, &obs);
+    if (rc != 0) return rc;
+    if (obs.lc_unlifted_rc != HF_MUT_ERR_INVARIANT ||
+        obs.lc_wrong_debt_rc != HF_MUT_ERR_DEBT ||
+        obs.lc_closed_val != 25U || obs.lc_move_sum != 1U) return 201;
+    if (obs.bc_wr_conflict_rc != HF_MUT_ERR_CONFLICT ||
+        obs.bc_cap_rc != HF_MUT_ERR_CAPACITY ||
+        obs.bc_forged_rc != HF_MUT_ERR_GUARD ||
+        obs.bc_final_val != 6U || obs.bc_final_state != HF_BC_IDLE) return 202;
+    if (obs.cc_ovf_rc != HF_MUT_ERR_OVERFLOW ||
+        obs.cc_cancel_out != 0ULL ||
+        obs.cc_comm_a != 5ULL || obs.cc_comm_b != 5ULL ||
+        obs.cc_retire_pending_rc != HF_MUT_ERR_PENDING ||
+        obs.cc_retired_gen != 2U ||
+        obs.cc_stale_rc != HF_MUT_ERR_STALE_HANDLE) return 203;
+    if (obs.ex_closed_debt_denied != 8 || obs.ex_ret_tok_ok != 1 || obs.ex_await_tok_denied != 4) return 204;
+    return 0;
+}
+"""
+
+_MUTATION_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
+    ("unlifted_write", "HF_MUT_FAULT_UNLIFTED_WRITE", 11),
+    ("wrong_debt_close", "HF_MUT_FAULT_WRONG_DEBT_CLOSE", 12),
+    ("reader_wrap", "HF_MUT_FAULT_READER_WRAP", 13),
+    ("forged_guard", "HF_MUT_FAULT_FORGED_GUARD", 14),
+    ("retire_pending", "HF_MUT_FAULT_RETIRE_PENDING", 15),
+    ("await_with_token", "HF_MUT_FAULT_AWAIT_WITH_TOKEN", 16),
+)
+
+
+def verify_mutation_c11_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
+    """Compile and execute the freestanding C11 mutation-laws oracle and fault controls."""
+    from toolchain import compiler_diff, first_slice
+    from toolchain.hashing import sha256_bytes
+
+    resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
+    if resolved_ccomp is None and ccomp_path is None:
+        fallback = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
+        if fallback.is_file():
+            resolved_ccomp = fallback.resolve()
+
+    opt_results: dict[str, dict[str, object]] = {}
+    first_stdout: str | None = None
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-q25kc-c-") as tmp:
+        tmp_dir = Path(tmp)
+
+        freestanding_c = tmp_dir / "mutation_freestanding.c"
+        freestanding_o = tmp_dir / "mutation_freestanding.o"
+        freestanding_c.write_text(f"{_MUTATION_ORACLE_C}\n", encoding="utf-8", newline="\n")
+        free_comp = subprocess.run(
+            [
+                "cc",
+                "-std=c11",
+                "-ffreestanding",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-c",
+                str(freestanding_c),
+                "-o",
+                str(freestanding_o),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        if free_comp.returncode != 0:
+            raise RuntimeError(
+                f"Q25kc freestanding C11 compilation failed:\n{free_comp.stderr.strip()}"
+            )
+
+        pos_c = tmp_dir / "mutation_pos.c"
+        pos_c.write_text(
+            f"{_MUTATION_ORACLE_C}\n{_MUTATION_POS_DRIVER_C}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        for opt in ("-O0", "-O2"):
+            exe = tmp_dir / f"mutation_pos_{opt[1:]}"
+            comp = subprocess.run(
+                [
+                    "cc",
+                    "-std=c11",
+                    opt,
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    str(pos_c),
+                    "-o",
+                    str(exe),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            if comp.returncode != 0:
+                raise RuntimeError(f"Q25kc C11 compilation failed at {opt}:\n{comp.stderr.strip()}")
+            run = subprocess.run(
+                [str(exe)],
+                cwd=exe.parent,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            if run.returncode != 0:
+                raise RuntimeError(
+                    f"Q25kc C11 oracle exited {run.returncode} at {opt}: {run.stderr.strip()}"
+                )
+            if run.stdout != _MUTATION_ORACLE_EXPECTED_STDOUT:
+                raise ValueError(
+                    f"Q25kc C11 stdout mismatch at {opt}: "
+                    f"expected {_MUTATION_ORACLE_EXPECTED_STDOUT!r}, got {run.stdout!r}"
+                )
+            if first_stdout is None:
+                first_stdout = run.stdout
+            opt_results[opt] = {
+                "returncode": run.returncode,
+                "stdout": run.stdout,
+                "stdout_sha256": sha256_bytes(run.stdout.encode("utf-8")),
+            }
+
+        fault_reports: list[dict[str, object]] = []
+        seen_exit_codes: set[int] = set()
+        for fault_name, fault_macro, expected_exit in _MUTATION_FAULT_CONTROLS:
+            fault_c = tmp_dir / f"mutation_fault_{fault_name}.c"
+            fault_exe = tmp_dir / f"mutation_fault_{fault_name}"
+            driver_c = (
+                f"int main(void) {{ hf_mut_obs_t obs; "
+                f"return hf_run_mutation_oracle({fault_macro}, &obs); }}\n"
+            )
+            fault_c.write_text(
+                f"{_MUTATION_ORACLE_C}\n{driver_c}",
+                encoding="utf-8",
+                newline="\n",
+            )
+            comp = subprocess.run(
+                [
+                    "cc",
+                    "-std=c11",
+                    "-O2",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    str(fault_c),
+                    "-o",
+                    str(fault_exe),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            if comp.returncode != 0:
+                raise RuntimeError(
+                    f"Q25kc fault control {fault_name} compile failed:\n{comp.stderr.strip()}"
+                )
+            run = subprocess.run(
+                [str(fault_exe)],
+                cwd=fault_exe.parent,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            if run.returncode != expected_exit or run.returncode == 0:
+                raise ValueError(
+                    f"Q25kc fault control {fault_name}: expected exit {expected_exit}, got {run.returncode}"
+                )
+            if run.returncode in seen_exit_codes:
+                raise ValueError(f"duplicate fault exit code {run.returncode} for {fault_name}")
+            seen_exit_codes.add(run.returncode)
+            fault_reports.append({
+                "name": fault_name,
+                "macro": fault_macro,
+                "caught": True,
+                "exit_code": run.returncode,
+                "expected_exit": expected_exit,
+            })
+
+        if resolved_ccomp is not None:
+            ccomp_c = tmp_dir / "mutation_ccomp.c"
+            ccomp_c.write_text(
+                f"{_MUTATION_ORACLE_C}\n{_MUTATION_CCOMP_DRIVER_C}\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            comp_res = compiler_diff.compile_c([str(resolved_ccomp)], ccomp_c, tmp_dir / "ccomp_out")
+            if comp_res.exit_code != 0:
+                raise RuntimeError(f"FreeHold CompCert failed on Q25kc oracle: {comp_res.output}")
+            compcert_sail: dict[str, object] = {
+                "available": True,
+                "ccomp": str(resolved_ccomp),
+                "exit_code": comp_res.exit_code,
+                "assembly_sha256": comp_res.stream_sha256,
+                "assembly_line_count": comp_res.assembly_line_count,
+            }
+        else:
+            compcert_sail = {
+                "available": False,
+                "reason": "FreeHold ccomp executable not available",
+            }
+
+    return {
+        "freestanding_c11_checked": True,
+        "stdout": first_stdout or "",
+        "optimizations": opt_results,
+        "fault_controls": fault_reports,
+        "compcert_sail": compcert_sail,
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:

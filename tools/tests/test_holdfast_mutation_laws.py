@@ -13,6 +13,7 @@ from toolchain.mutation_laws import (
     MutationCellChecker,
     MutationScenario,
     MutationStep,
+    verify_mutation_c11_oracle,
 )
 from toolchain.mutation_laws import (
     main as mutation_cli_main,
@@ -22,6 +23,8 @@ INDEPENDENT_CASES = True
 
 _MUTATION_PROOFS = (
     "mut_cell_open_close_preserves_inv",
+    "mut_cell_write_open_rejects_unlifted_violation",
+    "mut_cell_close_rejects_wrong_debt_or_broken_lifted",
     "mut_cell_reopen_refused",
     "mut_cell_replace_moves_once",
     "mut_cell_take_put_roundtrip",
@@ -29,14 +32,18 @@ _MUTATION_PROOFS = (
     "mut_borrow_writer_excludes_all",
     "mut_borrow_capacity_no_wrap",
     "mut_borrow_release_restores_idle",
+    "mut_borrow_forged_and_double_release_rejected",
     "mut_snapshot_stable_but_current_invalidated",
     "mut_share_rejects_shared_capability",
     "mut_dup_rejects_cell_with_owner",
     "mut_count_cell_conserves_bound",
     "mut_count_cell_two_add_commutes",
+    "mut_count_cell_cancel_releases_budget",
+    "mut_count_cell_retire_blocked_by_pending",
     "mut_generation_retirement_rejects_stale",
     "mut_exit_forbids_open_debt_or_guard",
     "mut_exit_await_forbids_unretired_token",
+    "mut_exit_return_allows_unretired_token_when_closed",
 )
 
 
@@ -368,10 +375,49 @@ def _spec_json_roundtrip() -> None:
         ensure(mutation_cli_main(["--spec", str(neg_spec)]) == 1, "CLI --spec negative must exit 1")
 
 
+def _c11_oracle_and_fault_controls() -> None:
+    report = verify_mutation_c11_oracle()
+    ensure(report.get("freestanding_c11_checked") is True, "freestanding C11 check must pass")
+    opts = report.get("optimizations")
+    ensure(isinstance(opts, dict) and set(opts) == {"-O0", "-O2"}, f"expected -O0/-O2 results, got {opts!r}")
+    for opt, res in opts.items():
+        ensure(isinstance(res, dict) and res.get("returncode") == 0, f"C11 oracle failed at {opt}: {res!r}")
+    ensure(
+        opts["-O0"]["stdout"] == opts["-O2"]["stdout"],
+        "C11 oracle stdout must match between -O0 and -O2",
+    )
+    faults = report.get("fault_controls")
+    expected_macros = {
+        "HF_MUT_FAULT_UNLIFTED_WRITE",
+        "HF_MUT_FAULT_WRONG_DEBT_CLOSE",
+        "HF_MUT_FAULT_READER_WRAP",
+        "HF_MUT_FAULT_FORGED_GUARD",
+        "HF_MUT_FAULT_RETIRE_PENDING",
+        "HF_MUT_FAULT_AWAIT_WITH_TOKEN",
+    }
+    ensure(isinstance(faults, list) and len(faults) == 6, f"expected 6 fault controls, got {faults!r}")
+    seen_macros: set[str] = set()
+    seen_codes: set[int] = set()
+    for fault in faults:
+        ensure(isinstance(fault, dict) and fault.get("caught") is True, f"fault not caught: {fault!r}")
+        macro = fault.get("macro")
+        code = fault.get("exit_code")
+        ensure(isinstance(macro, str) and isinstance(code, int) and code != 0, f"bad fault entry: {fault!r}")
+        seen_macros.add(macro)
+        seen_codes.add(code)
+    ensure(seen_macros == expected_macros, f"fault macro mismatch: {seen_macros!r}")
+    ensure(len(seen_codes) == 6, f"expected 6 distinct fault exit codes, got {seen_codes!r}")
+    compcert = report.get("compcert_sail")
+    ensure(isinstance(compcert, dict), f"missing compcert_sail report: {report!r}")
+    if compcert.get("available") is True:
+        ensure(compcert.get("exit_code") == 0, f"CompCert 3.17 compile failed: {compcert!r}")
+
+
 def cases() -> list[Case]:
     return [
         Case("Rocq MutationCellLaws proofs under minimal CIC and rocqchk", _rocq_mutation_cell_proofs, lane="toolchain"),
         Case("compiled cell/borrow/snapshot/counter protocols replay in Rocq and rocqchk", _compiled_protocols_rocq_replay, lane="toolchain"),
+        Case("freestanding C11 mutation oracle, 6 fault controls, and optional CompCert", _c11_oracle_and_fault_controls, lane="toolchain"),
         Case("qualification suite positive and negative neighbors", _qualification_suite_and_controls),
         Case("adversarial negative controls across all five mutation law packages", _adversarial_negative_controls),
         Case("sealed guard identities, exact verdicts and checked reader observations", _sealed_guard_controls),
