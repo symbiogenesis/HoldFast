@@ -21,7 +21,7 @@ from toolchain import (
     solver_ledger,
     sync_lowering,
 )
-from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError
+from toolchain.ast import MAX_SOURCE_BYTES, DiagnosticRule, HoldFastError
 from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
 from toolchain.package_navigation import Navigation
@@ -34,9 +34,22 @@ class Diagnostic:
     line: int
     column: int
     message_contains: str | None = field(default=None, repr=False)
+    rule: DiagnosticRule | None = None
+    module: str | None = None
 
     def report(self) -> dict[str, object]:
-        return {"kind": self.kind, "line": self.line, "column": self.column}
+        result: dict[str, object] = {"kind": self.kind, "line": self.line, "column": self.column}
+        if self.rule is not None:
+            result["rule"] = self.rule.value
+        if self.module is not None:
+            result["module"] = self.module
+        return result
+
+    def matches(self, observed: Diagnostic, message: str) -> bool:
+        facts = observed.report()
+        return all(facts.get(key) == value for key, value in self.report().items()) and (
+            self.message_contains is None or self.message_contains in message
+        )
 
 
 @dataclass(frozen=True)
@@ -69,15 +82,20 @@ def _path(directory: Path, value: object, label: str) -> Path:
     return path
 
 
-def _diagnostic(value: object, name: str) -> Diagnostic:
-    if isinstance(value, dict) and set(value).difference({"message_contains"}) == {"kind", "line", "column"}:
-        kind, line, column = value["kind"], value["line"], value["column"]
-        message = value.get("message_contains")
-        if (isinstance(kind, str) and re.fullmatch(r"[a-z][a-z0-9_.-]*", kind)
-                and type(line) is int and line > 0 and type(column) is int and column > 0
-                and (message is None or (isinstance(message, str) and message.strip()))):
-            return Diagnostic(kind, line, column, message)
-    raise ValueError(f"case {name!r} requires a diagnostic kind and positive line and column")
+def _diagnostic(value: object, name: str, *, locked: bool) -> Diagnostic:
+    if not isinstance(value, dict) or set(value) - {"message_contains", "rule", "module"} != {"kind", "line", "column"}:
+        raise ValueError(f"case {name!r} requires a diagnostic kind and positive line and column")
+    kind, line, column = value["kind"], value["line"], value["column"]
+    message, rule, module = value.get("message_contains"), value.get("rule"), value.get("module")
+    if (not isinstance(kind, str) or not re.fullmatch(r"[a-z][a-z0-9_.-]*", kind)
+            or type(line) is not int or line < 1 or type(column) is not int or column < 1
+            or (message is not None and (not isinstance(message, str) or not message.strip()))):
+        raise ValueError(f"case {name!r} requires a diagnostic kind and positive line and column")
+    if rule is not None and (not isinstance(rule, str) or rule not in DiagnosticRule):
+        raise ValueError(f"case {name!r} has unknown diagnostic rule {rule!r}")
+    if module is not None and (not locked or not isinstance(module, str) or not packages.MODULE.fullmatch(module)):
+        raise ValueError(f"case {name!r} requires a locked source and a qualified diagnostic module name")
+    return Diagnostic(kind, line, column, message, DiagnosticRule(rule) if rule is not None else None, module)
 
 
 def _load_cases(manifest: SourceFile) -> tuple[Case, ...]:
@@ -110,7 +128,7 @@ def _load_cases(manifest: SourceFile) -> tuple[Case, ...]:
             _path(directory, row["harness"], "harness") if kind == "native" else None,
             _path(directory, row["workspace"], "workspace") if "workspace" in row else None,
             _path(directory, row["lock"], "lock") if "lock" in row else None,
-            _diagnostic(row["diagnostic"], name) if kind == "reject" else None,
+            _diagnostic(row["diagnostic"], name, locked="lock" in row) if kind == "reject" else None,
         )
     return tuple(cases.values())
 
@@ -230,16 +248,14 @@ def _run_case(
                 report.update(_replay(packages.proof_sources(outputs), imports, claims, endpoint="source-verified"))
                 packages.recheck_locked_inputs(root, case.workspace, case.lock, locked, compiled=compiled)
     except HoldFastError as error:
-        observed = Diagnostic(error.kind, error.line, error.column)
+        observed = Diagnostic(error.kind, error.line, error.column, rule=error.rule, module=error.source_module)
         if case.diagnostic is None:
             raise ValueError(f"{error.line}:{error.column}: {error.kind}: {error.message}") from error
         expected = case.diagnostic
-        if observed.report() == expected.report() and (
-            expected.message_contains is None or expected.message_contains in error.message
-        ):
+        if expected.matches(observed, error.message):
             result: dict[str, object] = {
                 "endpoint": "source-diagnostic",
-                "diagnostic": {**observed.report(), "message": error.message},
+                "diagnostic": {**expected.report(), "message": error.message},
             }
             if source is not None:
                 ensure_unchanged(source)
@@ -251,7 +267,8 @@ def _run_case(
                 result["lock_sha256"] = sha256_bytes(locked)
             return result
         text = f" containing {expected.message_contains!r}" if expected.message_contains is not None else ""
-        raise ValueError(f"expected diagnostic {expected}{text}, observed {observed}: {error.message}") from error
+        raise ValueError(f"expected diagnostic {expected.report()}{text}, "
+                         f"observed {observed.report()}: {error.message}") from error
     if case.diagnostic is not None:
         raise ValueError(f"expected diagnostic {case.diagnostic}, but checking succeeded")
     return report

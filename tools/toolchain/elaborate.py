@@ -17,7 +17,7 @@ from types import MappingProxyType
 from typing import cast
 
 from toolchain import StaticEvaluation, gallina_module_name, graded_source, loans
-from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, ValueType
+from toolchain.ast import MAX_SOURCE_BYTES, DiagnosticRule, HoldFastError, ValueType
 from toolchain.borrow_origins import ResultOutcome, ReturnOrigins
 from toolchain.elaborate_borrows import _BorrowMixin
 from toolchain.elaborate_contract_lints import _ContractLintsMixin
@@ -382,8 +382,9 @@ class _Elaborator(
         """Build the fixed symbol and binder tables once for isolated copies."""
         return _Elaborator(_SurfaceSyntaxDecoder(b""), _build_builtin_seed=True)
 
-    def fail(self, kind: str, message: str, node: Node | None = None) -> HoldFastError:
-        return self.protocol.error(kind, message, self.site if node is None else node)
+    def fail(self, kind: str, message: str, node: Node | None = None, *,
+             rule: DiagnosticRule | None = None) -> HoldFastError:
+        return self.protocol.error(kind, message, self.site if node is None else node, rule=rule)
 
     def tick(self, reduction: bool = False) -> None:
         self.work -= 1
@@ -3987,7 +3988,9 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
                 if generated_size > output_limit:
                     raise elaborator.fail("limit", "combined package Gallina exceeds the output budget")
         except HoldFastError as error:
-            contextual = HoldFastError(error.kind, error.line, error.column, f"module '{mname}': {error.message}")
+            contextual = HoldFastError(error.kind, error.line, error.column, f"module '{mname}': {error.message}",
+                                       rule=error.rule)
+            contextual.source_module = mname
             contextual.source_bytes = prepared.elaborator.protocol.source
             raise contextual from error
         available[mname] = elaborator

@@ -5,7 +5,7 @@ from collections import deque
 from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain import loans
-from toolchain.ast import HoldFastError
+from toolchain.ast import DiagnosticRule, HoldFastError
 from toolchain.elaborate_flow_lints import checked_operation, report, short_circuit
 from toolchain.elaborate_holes import observe_clause
 from toolchain.elaborate_solver import _NEGATE_INT_FLIP, _NEGATE_NAT_FLIP
@@ -1518,6 +1518,7 @@ class _IntrinsicsMixin:
                     f"integer {'division' if operator == '/' else 'remainder'} on '{spec.name}' requires a proved nonzero divisor; "
                     f"prove divisor != 0 or use {'CheckedDiv' if operator == '/' else 'CheckedRem'}",
                     node,
+                    rule=DiagnosticRule.NONZERO_DIVISOR,
                 )
             if operator == "/" and spec.signed:
                 can_be_min = (
@@ -1815,6 +1816,7 @@ class _IntrinsicsMixin:
                     "Nat subtraction requires proof that the left operand is at least the right operand. "
                     "Use Nat.SaturatingSub to clamp at zero",
                     cast("Node", node["operator"]),
+                    rule=DiagnosticRule.NAT_SUBTRACTION_BOUND,
                 )
                 observe_clause(self, error, "representability", node, condition, environment)
                 raise error
@@ -1823,7 +1825,8 @@ class _IntrinsicsMixin:
             if not self._prove_bool_precondition(condition, environment):
                 operation = "division" if operator == "/" else "remainder"
                 error = self.fail(
-                    "type", f"Nat {operation} requires proof of a nonzero divisor", cast("Node", node["operator"])
+                    "type", f"Nat {operation} requires proof of a nonzero divisor", cast("Node", node["operator"]),
+                    rule=DiagnosticRule.NONZERO_DIVISOR,
                 )
                 observe_clause(self, error, "representability", node, condition, environment)
                 raise error
@@ -2506,6 +2509,7 @@ class _IntrinsicsMixin:
                     "type",
                     f"cannot prove Span slice loan '{vname_i}' is disjoint from argument {j + 1}",
                     args[i],
+                    rule=DiagnosticRule.SPAN_ARGUMENT_DISJOINTNESS,
                 )
 
     def _check_span_view_use(

@@ -4,7 +4,7 @@
 from collections import defaultdict, deque
 from typing import TYPE_CHECKING, cast, overload
 
-from toolchain.ast import HoldFastError
+from toolchain.ast import DiagnosticRule, HoldFastError
 from toolchain.elaborate_holes import observe_clause
 from toolchain.elaborate_types import (
     _BOOL,
@@ -1298,6 +1298,7 @@ class _SolverMixin:
                         "type",
                         "call precondition ('requires' clause) could not be established from active facts",
                         site,
+                        rule=DiagnosticRule.BOOLEAN_PRECONDITION,
                     )
                 return
             self._prove_proposition(req, environment, (), call)
