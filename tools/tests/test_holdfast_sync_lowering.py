@@ -368,12 +368,12 @@ int main(void) {
 
 
 def _text_builder_capacity() -> None:
-    source = f'''module BuilderCapacity;
+    source = f"""module BuilderCapacity;
 TextBuilder<2> Append(TextBuilder<2> b) => b.Write($"xyz");
 public TextBuilder<0> Zero() => TextBuilder.Empty().Write($"z");
 public TextBuilder<2> Small() => Append(TextBuilder.Empty());
 public TextBuilder<256> Exact() => TextBuilder<256>.Empty().Write($"{'x' * 256}");
-'''.encode()
+""".encode()
     parsed, checked = _parse_and_elaborate(source)
     lowered = sync_lowering.lower_module(source, parsed, checked=checked)
     driver = r"""

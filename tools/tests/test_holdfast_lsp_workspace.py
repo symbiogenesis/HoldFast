@@ -357,11 +357,15 @@ def _recover_call_delimiters() -> None:
             changed = source[:start] + source[start + 1:]
             point = {"line": 3, "character": column}
             insertion = {"range": {"start": point, "end": point}, "newText": token}
-            item = {"label": token, "kind": 24, "detail": f"definition Nat {name}({parameters})\nModule {module}",
-                    "textEdit": insertion}
+            item: dict[str, object] = {
+                "label": token, "kind": 24, "detail": f"definition Nat {name}({parameters})\nModule {module}",
+                "textEdit": insertion,
+            }
             edit = {"documentChanges": [{"textDocument": {"uri": client.as_uri(), "version": version},
                                           "edits": [insertion]}]}
-            fix = {"title": f"Restore '{token}' in the call to {name} from locked source", "kind": "quickfix", "edit": edit}
+            fix: dict[str, object] = {
+                "title": f"Restore '{token}' in the call to {name} from locked source", "kind": "quickfix", "edit": edit,
+            }
             identity = version * 3
             messages.extend((_change(client, version, changed), _at("completion", identity, client, 3, column),
                              _fix(identity + 1, client, 3, column), _fix(identity + 2, client, 3, column - 1)))
