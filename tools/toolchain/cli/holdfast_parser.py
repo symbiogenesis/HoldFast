@@ -1766,6 +1766,21 @@ def _run_check_native_ir(root: Path, args: argparse.Namespace) -> dict[str, obje
     )
 
 
+def _run_optimize_native_ir(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import native_stage0_opt
+
+    return native_stage0_opt.optimize_source(root, args.source, schema=2)
+
+
+def _run_check_native_opt(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import native_stage0_opt
+
+    return native_stage0_opt.qualify_native_stage0_opt(
+        root,
+        replay_rocq=not args.no_rocq,
+    )
+
+
 def _run_check_extension_clients(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import extension_clients
 
@@ -2410,6 +2425,18 @@ def main(argv: list[str] | None = None) -> int:
     native_checks = c_native_ir.add_mutually_exclusive_group()
     native_checks.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     native_checks.add_argument("--slots", action="store_true", help="replay schema 2 copy-service slot frames in Rocq")
+    optimize_native_ir = commands.add_parser(
+        "optimize-native-ir",
+        help="run verified NativeStage0Opt passes on a Stage-0 schema 2 IR export",
+    )
+    optimize_native_ir.set_defaults(report=_run_optimize_native_ir)
+    optimize_native_ir.add_argument("source", type=Path)
+    c_native_opt = commands.add_parser(
+        "check-native-opt",
+        help="qualify verified NativeStage0Opt IR passes with Rocq 9.3.0 / rocqchk proofs and controls",
+    )
+    c_native_opt.set_defaults(report=_run_check_native_opt)
+    c_native_opt.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     c_ext_clients = commands.add_parser(
         "check-extension-clients",
         help="qualify Q25bg handler embedding, Q25bi scalar-counter MUT-CLIENT, and Q25bl cell protocols locally",
