@@ -191,7 +191,7 @@ def _concrete_pieces(source: bytes, layout: Sequence[Sequence[int]]) -> list[dic
 
 
 def _verify_concrete_pieces(pieces: Sequence[Mapping[str, object]], source: bytes) -> str | None:
-    """Verify exact contiguous UTF-8 byte reconstruction without parser invocation."""
+    """Check contiguous UTF-8 byte reconstruction and piece kinds without parsing."""
     cursor = 0
     for piece in pieces:
         kind = piece.get("kind")
@@ -218,7 +218,8 @@ def _verify_concrete_pieces(pieces: Sequence[Mapping[str, object]], source: byte
             return "tampered-concrete"
         if encoded != source[first:last]:
             return "tampered-concrete"
-        if kind == "whitespace" and any(ch not in " \t\r\n" for ch in text):
+        expected_kind = "whitespace" if not text.strip(" \t\r\n") else _classify_token(text)
+        if kind != expected_kind:
             return "tampered-concrete"
         cursor = last
     if cursor != len(source):
@@ -1874,7 +1875,7 @@ def verify_and_query_snapshot(
             return _refusal_response(
                 binding=binding,
                 reason=concrete_err,
-                message="concrete source pieces do not reconstruct exact UTF-8 source bytes",
+                message="concrete source pieces disagree with exact UTF-8 bytes or their piece kinds",
                 request=request,
             )
 

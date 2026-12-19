@@ -100,6 +100,9 @@ def _concrete_piece_boundaries() -> None:
         split_crlf,
         [{**pieces[0], "span": [0, end - 1]}, *pieces[1:]],
         [{**pieces[0], "text": "\ud800"}, *pieces[1:]],
+        [{**pieces[0], "kind": "line-comment"}, *pieces[1:]],
+        [pieces[0], {**pieces[1], "kind": "punctuation"}, pieces[2]],
+        [*pieces[:2], {**pieces[2], "kind": "identifier"}],
         pieces[:-1],
     ):
         ensure(math_inspection._verify_concrete_pieces(invalid, source) == "tampered-concrete",
@@ -898,15 +901,16 @@ def _offline_reader_and_negative_controls() -> None:
             ensure(refused_meta["status"] == "refused" and refused_meta["reason"] == expected_reason,
                    f"stale {expected_reason} accepted: {refused_meta}")
 
-        # Tampered concrete piece refused
-        tampered = copy.deepcopy(exported)
-        cast("list[dict[str, object]]", tampered["concrete"])[0]["text"] = "// tampered"
-        refused_concrete = math_inspection.verify_and_query_snapshot(
-            json.dumps(tampered).encode("utf-8"), STANDALONE_SOURCE
-        )
-        validate(math_inspection.SCHEMA_PATH, refused_concrete)
-        ensure(refused_concrete["status"] == "refused" and refused_concrete["complete"] is False,
-               f"tampered concrete piece accepted: {refused_concrete}")
+        for field, value in (("text", "// changed"), ("kind", "line-comment")):
+            tampered = copy.deepcopy(exported)
+            cast("list[dict[str, object]]", tampered["concrete"])[0][field] = value
+            for request in (None, _req(exported, "tokens")):
+                refusal = math_inspection.verify_and_query_snapshot(
+                    json.dumps(tampered).encode("utf-8"), STANDALONE_SOURCE, request=request
+                )
+                validate(math_inspection.SCHEMA_PATH, refusal)
+                ensure(refusal["status"] == "refused" and refusal["reason"] == "tampered-concrete",
+                       f"changed concrete {field} accepted or misdiagnosed: {refusal}")
 
 
 def cases() -> list[Case]:
