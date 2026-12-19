@@ -1,0 +1,86 @@
+<!-- description: Practical workflow for engineers and AI agents authoring HoldFast contracts, stateless proofs, and kernel-checked verifications. -->
+
+# Agent and engineer proof-authoring playbook
+
+HoldFast favors **local, stateless, kernel-checked proofs** over brittle
+imperative tactic scripts. Both human authors and coding agents should follow
+this loop when adding or repairing contracts and proofs.
+
+For the assurance boundary and clean-room trust rules, see the
+[threat model](../assurance/threat-model.md).
+
+## 1. Authoring contracts and stateless proofs
+
+Keep code, contracts, and proofs together in one `.hf` file:
+
+1. **Try an empty `proof {}` first.** HoldFast's elaborator automatically
+   runs bounded, stateless proof-producing engines before asking for manual
+   steps:
+   - `PropositionalPrechecker` for Boolean tautologies, forward chaining, and
+     contradictions.
+   - `FiniteDomainCaseProver` for exhaustive case splitting over Booleans and
+     monomorphic nullary unions (with automatic convoy equality specialization
+     and delegation of symbolic leaves to the arithmetic and propositional
+     engines).
+   - `NatDifferenceLogicProver`, `NatAffineProver`, `FixedWidthIntOrderProver`,
+     and `NatModularProver` for arithmetic bounds and congruences.
+   - [Slotted e-graphs](../extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders)
+     and congruence closure for equalities under binders.
+2. **Use `calc` and `assert ... by ...` when a step needs structure.** Keep
+   each intermediate step small and local so diffs stay readable and repairable.
+   See [calculational proofs](../language/reference.md#calculational-proofs).
+3. **Leave named holes (`?name`) during exploration.** Each hole reports its
+   exact expected proposition and local hypotheses without blocking discovery
+   of neighboring goals. Open holes still fail the build.
+4. **Never silence a failure by weakening contracts or adding axioms.** Verify
+   zero-axiom status on every proof you land.
+
+## 2. Using the firewalled proof harness (MCP)
+
+[proof_harness.py](../../tools/toolchain/proof_harness.py) exposes a clean-room
+stdio MCP server (`holdfast-parser proof-harness --serve-mcp`) with six tools
+behind HoldFast's license, minimal-CIC, zero-axiom, statement-digest, and cold
+`rocqchk` firewall:
+
+| Tool | Use |
+| --- | --- |
+| `list_obligations` | Enumerate `.hf` or `tools/rocq/*.v` obligations with locations and SHA-256 statement digests |
+| `search_premises` | Deterministically retrieve tracked `tools/rocq/*.v` lemmas ranked by identifier/symbol overlap |
+| `step_proof` | Step tactic-by-tactic through a Rocq goal state via pinned `pyrocq-server` |
+| `verify_candidate_proof` | Check a candidate Rocq proof against the exact expected statement digest with cold `rocqchk` |
+| `golf_proof` | Shorten an already verified proof while preserving its exact statement digest and zero-axiom verdict |
+| `query_rocq_cache` | Read-only inspection of `rocq_cache` state, entry counts, and `cache_bypassed` status |
+
+## 3. Preventing contract drift and verifying passes
+
+Run these focused commands (using `python3` on Linux or in WSL):
+
+```console
+# Audit standalone contracts, zero axioms, and kernel replay (clean-room)
+python tools/run.py holdfast audit --no-cache path/to/file.hf
+
+# Prevent public contract drift or obligation-tier regressions
+python tools/run.py holdfast audit --no-cache --freeze-contracts baseline.hf --ratchet ledger.json path/to/file.hf
+
+# Cross-check minimal-CIC Gallina in both Rocq and the independent Python checker
+python tools/run.py holdfast-parser --no-cache check-minicic Consumer.v --dependency Support.v --dual
+
+# Qualify the verified Stage-0 IR optimization passes and Rocq proofs
+python tools/run.py holdfast-parser --no-cache check-native-opt
+
+# Optimize a Stage-0 schema 2 IR export for a HoldFast source file
+python tools/run.py holdfast-parser optimize-native-ir examples/first_slice.hf
+```
+
+## 4. Repair checklist
+
+- **If `FiniteDomainCaseProver` does not close a lemma:** check that the split
+  variables are `bool` or monomorphic nullary unions (no generic parameters,
+  no payload fields, at most 16 constructors, at most 4 variables, and product
+  of domain sizes at most 64).
+- **If an optimization rejects a rewrite:** remember that `x * 0 -> 0` and
+  `x & 0 -> 0` are intentionally forbidden in `NativeStage0Opt` because reading
+  a capability register in an arithmetic expression traps (`None`).
+- **Before landing:** follow the [worktree and validation workflow](../../AGENTS.md#git-workflow-and-worktrees)
+  so `fanout complete` runs `check --fix` and `validate --candidate` once on
+  settled `main`.

@@ -162,6 +162,7 @@ need a separate comparison with a native application.
   [effects](https://symbiogenesis.github.io/HoldFast/effect-system/) and
   [formal verification](https://symbiogenesis.github.io/HoldFast/formal-verification/)
 - [Tool guide](tools/README.md) and [compiler architecture](docs/tooling/tooling-protocols.md#compiler-service-architecture)
+- [Threat model](docs/assurance/threat-model.md) and [agent proof-authoring playbook](docs/tooling/agent-proof-playbook.md)
 - [Proof requirements](docs/extensions/assurance-profiles.md#scope-and-the-governing-rule),
   [current progress](PLAN.md#current-execution) and [release plan](PLAN.md#holdfast-first-release-delivery)
 - [Documentation index](docs/README.md)
