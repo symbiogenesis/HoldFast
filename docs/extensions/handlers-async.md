@@ -285,6 +285,24 @@ peer needs a bounded failure or teardown path for a hard progress claim. Bind
 witness units to the actual service timing contract. [Ring timing model](https://github.com/symbiogenesis/FreeHold/blob/main/proofs/RingContract.v) ·
 [Copy service model](https://github.com/symbiogenesis/FreeHold/blob/main/proofs/CopyRingService.v)
 
+### Checkpoint progress
+
+Derive the predecision checkpoint bound on the checked control-flow graph,
+including calls, cleanup paths and the immediately ready path of `await`.
+For each reachable cycle that can delay a cancellation decision, establish
+a bounded amount of work before a checkpoint or an exit from the cycle on
+every feasible back edge. A masked checkpoint contributes only once
+cancellation can be decided. A decreasing
+measure needs a uniform bound on segment work to prove a hard elapsed-time
+limit. Charge transitive helpers and foreign waits using their declared
+progress premises. Show the blocked cycle, missing premise or exhausted
+budget when proof of the bound is unavailable.
+
+Qualify a bounded checkpoint-free loop, a cancel-aware loop, and a neighbor
+where one feasible back edge can bypass every checkpoint indefinitely. Include
+an opaque blocking helper with no admitted bound. The proof still carries the
+scheduler, quiescence and terminal requirements of the enclosing scope.
+
 <a id="qualification"></a>
 
 ## First async service qualification
