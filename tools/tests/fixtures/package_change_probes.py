@@ -48,7 +48,7 @@ PROBES = (
     Probe("native bug", HARNESS, "SlotIndex(255u) != 63u", "SlotIndex(255u) != 62u",
           (NATIVE,), "C11 execution exited 1"),
     Probe("diagnostic drift", MANIFEST, "column = 26", "column = 27",
-          (REFUSAL,), "observed Diagnostic"),
+          (REFUSAL,), "observed {'kind': 'type', 'line': 15, 'column': 26, 'rule': 'loan.span-argument-disjointness'}"),
     Probe("broken proof", SOURCE, "assert !(readers == 0u32);",
           "assert readers == 0u32;", (NATIVE, PROOF), "copy-service-observations"),
 )
