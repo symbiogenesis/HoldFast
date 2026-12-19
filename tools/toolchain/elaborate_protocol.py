@@ -10,6 +10,7 @@ from toolchain.ast import (
     DECIMAL,
     MAX_LITERAL_DIGITS,
     MAX_SOURCE_BYTES,
+    DiagnosticRule,
     HoldFastError,
     SourceSites,
     source_text,
@@ -240,10 +241,11 @@ class _SurfaceSyntaxDecoder:
     def source_sha256(self) -> str:
         return sha256_bytes(self.source)
 
-    def error(self, kind: str, message: str, node: Node | None = None) -> HoldFastError:
+    def error(self, kind: str, message: str, node: Node | None = None, *,
+              rule: DiagnosticRule | None = None) -> HoldFastError:
         offset = 0 if node is None else cast("list[int]", node.get("span", [0]))[0]
         site = self.sites.at(offset)
-        error = HoldFastError(kind, site.line, site.column, message)
+        error = HoldFastError(kind, site.line, site.column, message, rule=rule)
         error.source_bytes = self.source
         if node is not None and isinstance(span := node.get("span"), (list, tuple)) and len(span) == 2:
             start, end = span

@@ -7,6 +7,7 @@ import bisect
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, fields, is_dataclass
+from enum import StrEnum
 from functools import cache, cached_property
 from typing import Literal, cast
 
@@ -99,15 +100,27 @@ def trivia_end(source: bytes, offset: int, *, block_comments: bool = False,
     return offset
 
 
+class DiagnosticRule(StrEnum):
+    """Stable checker rule identities for source rejection cases."""
+
+    BOOLEAN_PRECONDITION = "contract.boolean-precondition"
+    SPAN_ARGUMENT_DISJOINTNESS = "loan.span-argument-disjointness"
+    NAT_SUBTRACTION_BOUND = "refinement.nat-subtraction-bound"
+    NONZERO_DIVISOR = "refinement.nonzero-divisor"
+
+
 class HoldFastError(Exception):
     """One bounded diagnostic; callers supply the source file's display name."""
 
-    def __init__(self, kind: str, line: int, column: int, message: str) -> None:
+    def __init__(self, kind: str, line: int, column: int, message: str, *,
+                 rule: DiagnosticRule | None = None) -> None:
         super().__init__(message)
         self.kind = kind
         self.line = line
         self.column = column
         self.message = message
+        self.rule = rule
+        self.source_module: str | None = None
         self.source_span: tuple[int, int] | None = None
         self.trace: tuple[str, ...] = ()
         self.source_bytes: bytes | None = None
