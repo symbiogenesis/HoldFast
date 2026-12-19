@@ -16,6 +16,7 @@ from toolchain.ast import DECIMAL, IDENTIFIER, HoldFastError, position, source_t
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from toolchain.ast import Site
     from toolchain.parser import Json
 
 type Node = dict[str, Json]
@@ -55,6 +56,7 @@ class _Field:
 @dataclass(frozen=True)
 class _Action:
     name: str
+    name_node: Node
     guard: _Expression
     writes: tuple[tuple[_Field, _Expression], ...]
 
@@ -91,11 +93,14 @@ class _Compiler:
         source_text(source)
         self.source = source
 
-    def error(self, message: str, node: Node | None = None, *, kind: str = "model") -> HoldFastError:
+    def site(self, node: Node | None) -> Site:
         span = None if node is None else node.get("span")
         start = span[0] if isinstance(span, list) and span else 0
         offset = start if isinstance(start, int) and 0 <= start <= len(self.source) else 0
-        site = position(self.source[:offset].decode("utf-8", errors="ignore"))
+        return position(self.source[:offset].decode("utf-8", errors="ignore"))
+
+    def error(self, message: str, node: Node | None = None, *, kind: str = "model") -> HoldFastError:
+        site = self.site(node)
         return HoldFastError(kind, site.line, site.column, message)
 
     def node(self, value: Json, owner: Node | None = None) -> Node:
@@ -255,7 +260,7 @@ class _Compiler:
                 raise self.error(f"duplicate next assignment to '{name}'", target, kind="name")
             value = self.node(statement.get("value"), statement)
             writes[name] = (field, self.require(self.expression(value, fields), field.type_name, value))
-        return _Action(self.name(node), guard, tuple(writes.values()))
+        return _Action(self.name(node), self.node(node.get("name"), node), guard, tuple(writes.values()))
 
     def invariant(self, node: Node, fields: dict[str, _Field]) -> _Expression:
         return self.require(self.expression(node, fields), "bool", node)
@@ -345,6 +350,7 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
     model = compiler.compile(compiler.declaration(tree, digest, machine))
     history: dict[int, tuple[int, _Action] | None] = {model.initial: None}
     queue = deque([model.initial])
+    enabled: set[str] = set()
     transitions = 0
     work = 0
 
@@ -391,6 +397,7 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
             successor = action.successor(state)
             if successor is None:
                 continue
+            enabled.add(action.name)
             transitions += 1
             if successor in history:
                 continue
@@ -400,4 +407,11 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
             if (result := inspect(successor)) is not None:
                 return result
             queue.append(successor)
+    unreachable: list[Json] = []
+    for action in model.actions:
+        if action.name not in enabled:
+            site = compiler.site(action.name_node)
+            unreachable.append({"name": action.name, "line": site.line, "column": site.column})
+    if unreachable:
+        return {**report("unreachable-transitions"), "unreachable_transitions": unreachable}
     return report("safe")
