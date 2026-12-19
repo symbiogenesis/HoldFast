@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
-from tests.test_holdfast_pool_quiescence import _restore_traces
+from tests.test_holdfast_pool_quiescence import _nested_and_cross_pool_traces, _restore_traces
 from tests.test_holdfast_pool_quiescence import _traces as _quiescence_traces
 from toolchain.bounded_pool import BoundedPoolChecker, PoolOpSpec, PoolTraceSpec, PoolVerdict
 
@@ -20,6 +20,8 @@ _TRACES = (
     "WrongGeneration", "NoBacking", "StaleClose", "ExtraClose", "LateBorrow", "LateReference",
     "UnmatchedDrop", "ReaderWrite", "PinnedWrite", "QuiescentWrite",
     "MixedEpochRestore", "LateRestoreReader", "StaleCheckpointWrite",
+    "NestedCheckpointRestore", "NestedInnerReaderBlocksInnerRestore", "NestedOuterRefBlocksOuterRestore",
+    "CrossPoolMutationRefused", "MultiEpochGenerationMonotonic",
 )
 _KINDS = frozenset({
     "alloc", "write", "borrow_reader", "end_reader", "release", "reclaim", "add_surviving_ref",
@@ -95,7 +97,12 @@ def _snapshot(verdict: PoolVerdict) -> str:
 
 def _replay() -> None:
     checker = BoundedPoolChecker()
-    traces = (*checker.builtin_qualification_specs(), *_quiescence_traces(), *_restore_traces())
+    traces = (
+        *checker.builtin_qualification_specs(),
+        *_quiescence_traces(),
+        *_restore_traces(),
+        *_nested_and_cross_pool_traces(),
+    )
     by_name = {spec.name: spec for spec in traces}
     ensure(len(by_name) == len(traces), "duplicate pool trace")
     missing = set(_TRACES) - by_name.keys()
@@ -155,6 +162,10 @@ def _replay() -> None:
              "s->state == Live) recycle(s);", "MixedEpochRestore.restore"),
             ("s->epoch >= op.epoch && s->readers)", "s->epoch >= op.epoch && s->readers > 1)",
              "LateRestoreReader.restore"),
+            ("if (op.owner != h->id) return \"ErrCrossPool\";",
+             "if (0 && op.owner != h->id) return \"ErrCrossPool\";",
+             "CrossPoolBorrowRefused.borrow_via_pool_b"),
+            ("++h->epoch;", "h->epoch = 1;", "NestedCheckpointRestore.cp2"),
         ):
             ensure(source.count(site) == 1, f"lost pool mutation site: {site}")
             with raises(AssertionError) as rejected:

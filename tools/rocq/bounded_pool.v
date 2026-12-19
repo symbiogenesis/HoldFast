@@ -1217,4 +1217,248 @@ Proof.
     repeat split; (eapply Nat.le_trans; [eassumption|apply Nat.le_max_r]).
 Qed.
 
+(* ================================================================= *)
+(* Part 6: Cross-Pool Isolation, Monotonic Generations, and Nesting  *)
+(* ================================================================= *)
+
+Theorem cross_pool_handle_operations_refused : forall p h bs,
+  h_pool h <> p_id p ->
+  read_slot p h = None /\
+  write_slot p h bs = None /\
+  borrow_reader p h = None /\
+  end_reader p h = None /\
+  release_slot p h = None.
+Proof.
+  intros p h bs Hneq.
+  destruct (cross_pool_handle_rejected p h Hneq) as [Hr [Hw [Hb [He Hrel]]]].
+  exact (conj Hr (conj (Hw bs) (conj Hb (conj He Hrel)))).
+Qed.
+
+Lemma find_pool_id : forall pid pools p,
+  find_pool pid pools = Some p ->
+  p_id p = pid.
+Proof.
+  intros pid pools p.
+  induction pools as [| hd tl IH]; cbn; [discriminate |].
+  destruct (Nat.eqb (p_id hd) pid) eqn:Heq.
+  - intro H; inversion H; subst. apply Nat.eqb_eq. exact Heq.
+  - exact IH.
+Qed.
+
+Lemma find_pool_replace_pool_other : forall pid1 pid2 p' pools,
+  pid2 <> pid1 ->
+  p_id p' = pid1 ->
+  find_pool pid2 (replace_pool pid1 p' pools) = find_pool pid2 pools.
+Proof.
+  intros pid1 pid2 p' pools Hneq Hid.
+  induction pools as [| hd tl IH]; cbn; [reflexivity |].
+  destruct (Nat.eqb (p_id hd) pid1) eqn:Heq1; cbn.
+  - apply Nat.eqb_eq in Heq1.
+    assert (Hf1 : Nat.eqb (p_id p') pid2 = false) by (apply Nat.eqb_neq; congruence).
+    assert (Hf2 : Nat.eqb (p_id hd) pid2 = false) by (apply Nat.eqb_neq; congruence).
+    rewrite Hf1, Hf2. reflexivity.
+  - destruct (Nat.eqb (p_id hd) pid2); [reflexivity | exact IH].
+Qed.
+
+Lemma step_pool_preserves_id : forall p op p',
+  step_pool p op = StepOk p' ->
+  p_id p' = p_id p.
+Proof.
+  intros p op p' Hstep.
+  destruct op; cbn in Hstep.
+  - unfold alloc in Hstep.
+    destruct (find_free_slot_aux 0 (p_slots p)) as [[idx g] |]; [| discriminate].
+    inversion Hstep; reflexivity.
+  - destruct (check_live_handle p h) as [[[[g bs] rs] ep] |]; [| discriminate].
+    destruct (slot_quiescent p (h_idx h) rs); [| discriminate].
+    inversion Hstep; reflexivity.
+  - destruct (check_live_handle p h) as [[[[g bs] rs] ep] |]; [| discriminate].
+    inversion Hstep; reflexivity.
+  - destruct (check_live_handle p h) as [[[[g bs] rs] ep] |]; [| discriminate].
+    inversion Hstep; reflexivity.
+  - unfold end_reader in Hstep.
+    destruct (h_pool h =? p_id p); cbn in Hstep; [| discriminate].
+    destruct (nth_error (p_slots p) (h_idx h)) as [[g|g bs [|rs] ep|g [|rs]]|];
+      cbn in Hstep; try discriminate; destruct (h_gen h =? g); cbn in Hstep; try discriminate;
+      inversion Hstep; reflexivity.
+  - destruct (check_release_handle p h) as [[g rs] |]; [| discriminate].
+    inversion Hstep; reflexivity.
+  - destruct (nth_error (p_slots p) idx) as [[g|g bs rs ep|g rs]|]; try discriminate.
+    destruct (slot_quiescent p idx rs); [| discriminate].
+    inversion Hstep; reflexivity.
+  - destruct (check_live_handle p (mkHandle (sr_pool r) (sr_idx r) (sr_gen r)))
+      as [[[[g bs] rs] ep] |]; [| discriminate].
+    destruct (sr_epoch r =? ep); [| discriminate].
+    inversion Hstep; reflexivity.
+  - destruct (negb (Nat.eqb (sr_pool r) (p_id p))); [discriminate |].
+    destruct (drop_one r (p_refs p)); [| discriminate].
+    inversion Hstep; reflexivity.
+  - inversion Hstep; reflexivity.
+  - unfold restore_checkpoint in Hstep.
+    destruct (has_hazard_ref (p_id p) checkpoint (p_refs p)); [discriminate |].
+    destruct (existsb (slot_blocks_checkpoint checkpoint) (p_slots p)); [discriminate |].
+    inversion Hstep; reflexivity.
+  - destruct (check_live_handle p h) as [[[[g bs] rs] ep] |]; [| discriminate].
+    inversion Hstep; reflexivity.
+  - unfold overwrite_free_slot in Hstep.
+    destruct (nth_error (p_slots p) idx) as [[g|g bs rs ep|g rs]|]; try discriminate.
+    inversion Hstep; reflexivity.
+Qed.
+
+Theorem step_world_preserves_other_pools : forall w op w' pid2,
+  pid2 <> op_pool_id op ->
+  step_world w op = TraceAccepted w' ->
+  find_pool pid2 (w_pools w') = find_pool pid2 (w_pools w) /\
+  (match op with OpCopyToOwned _ _ => True | _ => w_owned w' = w_owned w end).
+Proof.
+  intros w op w' pid2 Hneq Hstep.
+  unfold step_world in Hstep.
+  destruct (find_pool (op_pool_id op) (w_pools w)) as [p |] eqn:Hfind; [| discriminate].
+  pose proof (find_pool_id (op_pool_id op) (w_pools w) p Hfind) as Hpid.
+  destruct op;
+    try (destruct (step_pool p _) as [p' | err] eqn:Hsp; [| discriminate];
+         inversion Hstep; subst; cbn;
+         split;
+         [ apply find_pool_replace_pool_other;
+           [exact Hneq | rewrite (step_pool_preserves_id p _ p' Hsp); exact Hpid]
+         | reflexivity ]).
+  destruct (check_live_handle p h) as [[[[g bs] rs] ep] | err]; [| discriminate].
+  inversion Hstep; subst; cbn.
+  split; [reflexivity | exact I].
+Qed.
+
+Lemma slot_gen_update_at_le : forall idx f (slots : list SlotState) target i s s',
+  nth_error slots idx = Some target ->
+  nth_error slots i = Some s ->
+  nth_error (update_nth idx f slots) i = Some s' ->
+  slot_gen target <= slot_gen (f target) ->
+  slot_gen s <= slot_gen s'.
+Proof.
+  intros idx f slots target i s s' Htgt Hold Hnew Hmono.
+  destruct (Nat.eq_dec idx i) as [Heq | Hneq].
+  - subst i.
+    rewrite Htgt in Hold. inversion Hold; subst s.
+    rewrite (nth_error_update_nth_same _ idx f slots target Htgt) in Hnew.
+    inversion Hnew; subst s'. exact Hmono.
+  - rewrite (nth_error_update_nth_other _ idx i f slots Hneq) in Hnew.
+    rewrite Hold in Hnew. inversion Hnew; subst s'. apply Nat.le_refl.
+Qed.
+
+Lemma check_live_handle_inl : forall p h g bs rs ep,
+  check_live_handle p h = inl (g, bs, rs, ep) ->
+  nth_error (p_slots p) (h_idx h) = Some (SlotLive g bs rs ep).
+Proof.
+  intros p h g bs rs ep Hchk.
+  unfold check_live_handle in Hchk.
+  destruct (negb (h_pool h =? p_id p)); [discriminate |].
+  destruct (nth_error (p_slots p) (h_idx h)) as [[g0|g0 bs0 rs0 ep0|g0 rs0]|]; try discriminate.
+  - destruct (h_gen h =? g0); discriminate.
+  - destruct (h_gen h =? g0); [injection Hchk as <- <- <- <-; reflexivity | discriminate].
+  - destruct (h_gen h =? g0); discriminate.
+Qed.
+
+Lemma check_release_handle_inl : forall p h g rs,
+  check_release_handle p h = inl (g, rs) ->
+  exists bs ep, nth_error (p_slots p) (h_idx h) = Some (SlotLive g bs rs ep).
+Proof.
+  intros p h g rs Hchk.
+  unfold check_release_handle in Hchk.
+  destruct (negb (h_pool h =? p_id p)); [discriminate |].
+  destruct (nth_error (p_slots p) (h_idx h)) as [[g0|g0 bs0 rs0 ep0|g0 rs0]|]; try discriminate.
+  - destruct (h_gen h =? g0); discriminate.
+  - destruct (h_gen h =? g0); [injection Hchk as <- <-; exists bs0, ep0; reflexivity | discriminate].
+  - destruct (h_gen h =? g0); discriminate.
+Qed.
+
+Theorem slot_generation_monotonic : forall p op p' i s s',
+  step_pool p op = StepOk p' ->
+  nth_error (p_slots p) i = Some s ->
+  nth_error (p_slots p') i = Some s' ->
+  slot_gen s <= slot_gen s'.
+Proof.
+  intros p op p' i s s' Hstep Hold Hnew.
+  destruct op; cbn in Hstep.
+  - unfold alloc in Hstep.
+    destruct (find_free_slot_aux 0 (p_slots p)) as [[idx g] |] eqn:Hfind; [| discriminate].
+    inversion Hstep; subst; cbn in Hnew.
+    apply find_free_slot_aux_some in Hfind as [_ [_ Hnth]].
+    rewrite Nat.sub_0_r in Hnth.
+    eapply slot_gen_update_at_le; [exact Hnth | exact Hold | exact Hnew | cbn; apply Nat.le_refl].
+  - destruct (check_live_handle p h) as [[[[g bs] rs] ep] |] eqn:Hchk; [| discriminate].
+    destruct (slot_quiescent p (h_idx h) rs); [| discriminate].
+    inversion Hstep; subst; cbn in Hnew.
+    pose proof (check_live_handle_inl p h g bs rs ep Hchk) as Hnth.
+    eapply slot_gen_update_at_le; [exact Hnth | exact Hold | exact Hnew | cbn; apply Nat.le_refl].
+  - destruct (check_live_handle p h) as [[[[g bs] rs] ep] |]; [| discriminate].
+    inversion Hstep; subst. rewrite Hold in Hnew; inversion Hnew; apply Nat.le_refl.
+  - destruct (check_live_handle p h) as [[[[g bs] rs] ep] |] eqn:Hchk; [| discriminate].
+    inversion Hstep; subst; cbn in Hnew.
+    pose proof (check_live_handle_inl p h g bs rs ep Hchk) as Hnth.
+    eapply slot_gen_update_at_le; [exact Hnth | exact Hold | exact Hnew | cbn; apply Nat.le_refl].
+  - unfold end_reader in Hstep.
+    destruct (h_pool h =? p_id p); cbn in Hstep; [| discriminate].
+    destruct (nth_error (p_slots p) (h_idx h)) as [[g|g bs [|rs] ep|g [|rs]]|] eqn:Hnth;
+      cbn in Hstep; try discriminate; destruct (h_gen h =? g); cbn in Hstep; try discriminate;
+      inversion Hstep; subst; cbn in Hnew;
+      (eapply slot_gen_update_at_le; [exact Hnth | exact Hold | exact Hnew | cbn; apply Nat.le_refl]).
+  - destruct (check_release_handle p h) as [[g rs] |] eqn:Hchk; [| discriminate].
+    inversion Hstep; subst; cbn in Hnew.
+    destruct (check_release_handle_inl p h g rs Hchk) as [bs [ep Hnth]].
+    eapply slot_gen_update_at_le; [exact Hnth | exact Hold | exact Hnew | cbn; apply Nat.le_refl].
+  - destruct (nth_error (p_slots p) idx) as [[g|g bs rs ep|g rs]|] eqn:Hnth; try discriminate.
+    destruct (slot_quiescent p idx rs); [| discriminate].
+    inversion Hstep; subst; cbn in Hnew.
+    eapply slot_gen_update_at_le; [exact Hnth | exact Hold | exact Hnew | cbn; lia].
+  - destruct (check_live_handle p (mkHandle (sr_pool r) (sr_idx r) (sr_gen r)))
+      as [[[[g bs] rs] ep] |]; [| discriminate].
+    destruct (sr_epoch r =? ep); [| discriminate].
+    inversion Hstep; subst; cbn in Hnew. rewrite Hold in Hnew; inversion Hnew; apply Nat.le_refl.
+  - destruct (negb (Nat.eqb (sr_pool r) (p_id p))); [discriminate |].
+    destruct (drop_one r (p_refs p)); [| discriminate].
+    inversion Hstep; subst; cbn in Hnew. rewrite Hold in Hnew; inversion Hnew; apply Nat.le_refl.
+  - inversion Hstep; subst; cbn in Hnew. rewrite Hold in Hnew; inversion Hnew; apply Nat.le_refl.
+  - destruct (restore_checkpoint p checkpoint) as [p1 |] eqn:Hrest; [| discriminate].
+    inversion Hstep; subst p1.
+    destruct (checkpoint_reclaim_preserves_frame p checkpoint p' Hrest) as [_ [_ [_ [_ Hframe]]]].
+    specialize (Hframe i s Hold).
+    rewrite Hframe in Hnew. inversion Hnew; subst s'.
+    destruct s as [g | g bs rs ep | g rs]; cbn.
+    + apply Nat.le_refl.
+    + destruct (Nat.leb checkpoint ep); cbn; lia.
+    + apply Nat.le_refl.
+  - destruct (check_live_handle p h) as [[[[g bs] rs] ep] |]; [| discriminate].
+    inversion Hstep; subst. rewrite Hold in Hnew; inversion Hnew; apply Nat.le_refl.
+  - unfold overwrite_free_slot in Hstep.
+    destruct (nth_error (p_slots p) idx) as [[g|g bs rs ep|g rs]|] eqn:Hnth; try discriminate.
+    inversion Hstep; subst; cbn in Hnew.
+    eapply slot_gen_update_at_le; [exact Hnth | exact Hold | exact Hnew | cbn; apply Nat.le_refl].
+Qed.
+
+Theorem nested_checkpoint_restore_preserves_inner_older :
+  forall p cp2 p1 i g bs rs ep,
+    restore_checkpoint p cp2 = Some p1 ->
+    nth_error (p_slots p) i = Some (SlotLive g bs rs ep) ->
+    ep < cp2 ->
+    nth_error (p_slots p1) i = Some (SlotLive g bs rs ep) /\
+    forall cp1 p2,
+      restore_checkpoint p1 cp1 = Some p2 ->
+      cp1 <= ep ->
+      nth_error (p_slots p2) i = Some (SlotFree (S g)).
+Proof.
+  intros p cp2 p1 i g bs rs ep Hrest2 Hslot Hlt.
+  destruct (checkpoint_reclaim_preserves_frame p cp2 p1 Hrest2) as [_ [_ [_ [_ Hframe1]]]].
+  specialize (Hframe1 i (SlotLive g bs rs ep) Hslot).
+  cbn in Hframe1.
+  assert (Hfalse : Nat.leb cp2 ep = false) by (apply Nat.leb_gt; exact Hlt).
+  rewrite Hfalse in Hframe1.
+  split; [exact Hframe1 |].
+  intros cp1 p2 Hrest1 Hle.
+  destruct (checkpoint_reclaim_preserves_frame p1 cp1 p2 Hrest1) as [_ [_ [_ [_ Hframe2]]]].
+  specialize (Hframe2 i (SlotLive g bs rs ep) Hframe1).
+  cbn in Hframe2.
+  assert (Htrue : Nat.leb cp1 ep = true) by (apply Nat.leb_le; exact Hle).
+  rewrite Htrue in Hframe2.
+  exact Hframe2.
+Qed.
+
 End BoundedPool.
