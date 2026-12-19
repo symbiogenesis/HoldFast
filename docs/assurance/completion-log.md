@@ -218,6 +218,11 @@ carry no completed hours.
 | Q25jv | I | 1 | 1–1 | n/a | n/a |
 | Q25jw | I | 2 | 1–3 | n/a | n/a |
 | Q25jx | I | 4 | 2–6 | n/a | n/a |
+| Q25jy | I | 4 | 3–5 | n/a | n/a |
+| Q25jz | I | 12 | 8–16 | n/a | n/a |
+| Q25ka | I | 12 | 6–18 | n/a | n/a |
+| Q25kb | X | 16 | 9–23 | n/a | n/a |
+| Q25kc | X | 16 | 9–23 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9826,3 +9831,118 @@ double-cancel refusal (`precommit_join_and_postcancel_guards`, exit 6) with
 full `memcmp` preservation of cell, token and output bytes on every refusal.
 CHERI/Ztso target transport (`Q25bt`) remains open.
 [Controls](../../tools/tests/test_holdfast_extension_clients.py)
+
+<a id="q25jy-qualify-symbolic-small-signed-decimal-and-unsigned-radix-interpolation"></a>
+
+## Q25jy · Qualify symbolic small signed decimal and unsigned radix interpolation
+
+This part of [Q25aw](../../PLAN.md#q25aw) carries 4 h (3–5).
+Q25aw retains 10 h (8–12).
+
+`_SYMBOLIC_DECIMAL` in [elaborate_types.py](../../tools/toolchain/elaborate_types.py)
+now includes `i8` and `i16`, and `_SYMBOLIC_BINARY` adds lazy
+`holdfast_int_binary_bytes` elaboration in
+[elaborate_strings.py](../../tools/toolchain/elaborate_strings.py) for `u16`,
+`u32`, `u64` and `usize`. The existing `sync_lowering.py` helpers handle
+lowering without changes. `_text_builder_small_signed_and_unsigned_radix` in
+[test_holdfast_sync_lowering.py](../../tools/tests/test_holdfast_sync_lowering.py)
+checks 1,004 C11 observations at `-O0` and `-O2`, 388 zero-axiom Rocq
+`vm_compute` replay proofs (`SmallSignedDecimalReplay`,
+`UnsignedBinaryReplay` and `UnsignedHexReplay`), 5 C11 mutation controls across
+the decimal, binary and hex writers, and 6 refusal controls rejecting symbolic
+`:b`, `:x` and `:X` on `i8` and `i16` (plus 4 updated refusal controls in
+`_text_builder_unsigned_decimal`). Release target qualification remains open.
+[Elaboration contract](../tooling/elaboration-prototype.md)
+
+<a id="q25jz-qualify-stateful-memory-ifc-loop-noninterference-and-c11-constant-time-replay"></a>
+
+## Q25jz · Qualify stateful memory IFC, loop noninterference, and C11 constant-time replay
+
+This part of [Q25eq](../../PLAN.md#q25eq) carries 12 h (8–16).
+Q25eq retains 44 h (28–60).
+
+[RelationalIFC](../../tools/rocq/relational_ifc.v) adds six zero-axiom
+theorems (`secret_load_breaks_ct`, `secret_repeat_breaks_ct`,
+`declassify_program_noninterference`, `stateful_ct_noninterference_and_leakage`,
+`secret_store_addr_breaks_ct` and `secret_to_public_mem_breaks_ni`), bringing
+the audited inventory to 15 theorems under `rocqchk`. The checker in
+[relational_ifc.py](../../tools/toolchain/relational_ifc.py) adds `"repeat"`
+and `"store"` checking (`ifc-ct-secret-repeat`, `ifc-ct-secret-store-addr`,
+`ifc-unknown-mem`, `ifc-secret-to-public-mem`), Rocq product replay for
+`Product_BoundedRepeat`, and `verify_ct_c11_oracle`. Freestanding C11 replay
+matches across `-O0` and `-O2` (13 identical trace events and public memory
+slots across paired secret inputs), compiles cleanly with FreeHold CompCert
+3.17, and catches 4 fault controls at exits 31–34. TAL lowering joins remain
+open. [Controls](../../tools/tests/test_holdfast_relational_ifc.py)
+
+<a id="q25ka-qualify-nested-checkpoints-cross-pool-isolation-and-generation-monotonicity"></a>
+
+## Q25ka · Qualify nested checkpoints, cross-pool isolation, and generation monotonicity
+
+This part of [Q25bx](../../PLAN.md#q25bx) carries 12 h (6–18).
+Q25bx retains 48 h (22–74).
+
+[BoundedPool](../../tools/rocq/bounded_pool.v) adds four zero-axiom theorems
+(`cross_pool_handle_operations_refused`, `step_world_preserves_other_pools`,
+`slot_generation_monotonic` and `nested_checkpoint_restore_preserves_inner_older`),
+bringing the audited inventory to 24 theorems under `rocqchk`.
+[Pool quiescence controls](../../tools/tests/test_holdfast_pool_quiescence.py)
+add 5 traces (56 steps) covering nested inner/outer checkpoint restoration,
+atomic inner-reader and outer-ref refusal, cross-pool mutation refusal, and
+monotonic slot generations across release/reclaim/restore, replaying all 5
+traces with `trace_memory` and a missing-close fault mutation in Rocq.
+[Pool layout controls](../../tools/tests/test_holdfast_pool_layout.py) replay
+all 28 traces (210 step prefixes) at `-O0` and `-O2` with short-budget refusals
+and 15 caught C11 mutation controls (adding cross-pool owner check and
+checkpoint epoch increment mutations). Concrete CHERI memory lowering remains
+open.
+
+<a id="q25kb-qualify-nested-handler-frames-cancel-arbitration-and-c11-state-machine-replay"></a>
+
+## Q25kb · Qualify nested handler frames, cancel arbitration, and C11 state-machine replay
+
+This part of [Q25bf](../../PLAN.md#q25bf) carries 16 h (9–23).
+Q25bf retains 96 h (55–137).
+
+[HandlerAsyncLaws](../../tools/rocq/handler_async_laws.v) adds six zero-axiom
+theorems (`ha_capture_segment_reconstructs_stack`,
+`ha_nested_capture_preserves_outer_frame`,
+`ha_commit_then_cancel_completes_normally`,
+`ha_precommit_cancel_never_commits_ok`,
+`ha_scope_fail_preserves_committed_and_latches_precommit` and
+`ha_masked_distance_monotonic`), bringing the audited inventory to 19 theorems
+under `rocqchk`. `verify_handler_c11_oracle` in
+[handler_laws.py](../../tools/toolchain/handler_laws.py) executes the
+freestanding C11 handler and cancellation state machine at `-O0` and `-O2` with
+identical stdout, compiles cleanly with FreeHold CompCert 3.17 (999 assembly
+lines), and catches 6 fault controls at exits 21–26
+(`HF_HA_FAULT_DOUBLE_RESUME`, `HF_HA_FAULT_STALE_INC_OBSERVE`,
+`HF_HA_FAULT_COMMITTED_CANCELLED`, `HF_HA_FAULT_PRECOMMIT_OK`,
+`HF_HA_FAULT_SPAWN_IN_CLEANUP` and `HF_HA_FAULT_BAD_TERMINAL_BOUND`). Concrete
+CHERI lowering and service integration remain open.
+[Controls](../../tools/tests/test_holdfast_handler_laws.py)
+
+<a id="q25kc-qualify-cell-protocol-invariants-budget-release-and-c11-state-machine-replay"></a>
+
+## Q25kc · Qualify cell protocol invariants, budget release, and C11 state-machine replay
+
+This part of [Q25bh](../../PLAN.md#q25bh) carries 16 h (9–23).
+Q25bh retains 104 h (61–147).
+
+[MutationCellLaws](../../tools/rocq/mutation_cell_laws.v) adds six zero-axiom
+theorems (`mut_cell_write_open_rejects_unlifted_violation`,
+`mut_cell_close_rejects_wrong_debt_or_broken_lifted`,
+`mut_borrow_forged_and_double_release_rejected`,
+`mut_count_cell_cancel_releases_budget`,
+`mut_count_cell_retire_blocked_by_pending` and
+`mut_exit_return_allows_unretired_token_when_closed`), bringing the audited
+inventory to 22 theorems under `rocqchk`. `verify_mutation_c11_oracle` in
+[mutation_laws.py](../../tools/toolchain/mutation_laws.py) executes the
+freestanding C11 cell, borrow, count-cell and exit-closure state machine at
+`-O0` and `-O2`, compiles cleanly with FreeHold CompCert 3.17, and catches 6
+fault controls at exits 11–16 (`HF_MUT_FAULT_UNLIFTED_WRITE`,
+`HF_MUT_FAULT_WRONG_DEBT_CLOSE`, `HF_MUT_FAULT_READER_WRAP`,
+`HF_MUT_FAULT_FORGED_GUARD`, `HF_MUT_FAULT_RETIRE_PENDING` and
+`HF_MUT_FAULT_AWAIT_WITH_TOKEN`). Ztso/Sail machine atomicity and publication
+transport (`Q25bt`) remain open.
+[Controls](../../tools/tests/test_holdfast_mutation_laws.py)

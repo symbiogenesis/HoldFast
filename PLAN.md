@@ -442,7 +442,7 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 <a id="q25aw"></a>
 
-- [ ] **Q25aw · Qualify represented scalar and text library behavior** · 14 h, range 11–17 · I
+- [ ] **Q25aw · Qualify represented scalar and text library behavior** · 10 h, range 8–12 · I
   - **Owner** `runtime-primitives`
   - **Start** Use the [accepted validator](#q25ba), [checked frontend](#q25at), [concrete resource interfaces](#q25an) and fixed target and ABI.
   - **Check** Publish representations and laws for the existing integer, UTF-8, raw-string, `TextBuilder` and `Format` definitions for [general lowering](#q25az). Join its per-operation receipts for runtime acceptance. Verify alias identity, arithmetic and conversions, malformed text, exact fit and exhaustion, instance selection, receiver-loan conflicts and static/runtime agreement. [Primitive semantics](docs/language/first-release.md#primitive-semantics) and [bytes and text](docs/language/first-release.md#bytes-and-text).
@@ -458,6 +458,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Lowercase and uppercase hexadecimal byte interpolation agree with independent output at every `u8` value, including padding, exact fit and capacity refusal. [Q25jk](docs/assurance/completion-log.md#q25jk-qualify-symbolic-byte-hexadecimal-interpolation)
   - Symbolic `i32` and `i64` interpolate in decimal, including both signed minima. The checked text and C11 agree at digit boundaries and on exact fit and backing preservation. [Q25jq](docs/assurance/completion-log.md#q25jq-qualify-symbolic-signed-decimal-interpolation)
   - Symbolic `u16`, `u32`, `u64` and `usize` interpolate in decimal, including digit transitions and maxima. The checked text and C11 agree on exact fit and backing preservation. [Q25ju](docs/assurance/completion-log.md#q25ju-qualify-symbolic-unsigned-decimal-interpolation)
+  - Symbolic `i8` and `i16` interpolate in decimal, and `u16`, `u32`, `u64` and `usize` interpolate in binary (`:b`) and hexadecimal (`:x`/`X`) with exact fit, rollback and signed non-decimal refusals. [Q25jy](docs/assurance/completion-log.md#q25jy-qualify-symbolic-small-signed-decimal-and-unsigned-radix-interpolation)
 
 <a id="q25ay"></a>
 
@@ -703,11 +704,12 @@ observation model and executable at its declared endpoint.
 
 <a id="q25bf"></a>
 
-- [ ] **Q25bf · Qualify capture, resumption, suspension and cancellation laws** · 112 h, range 64–160 · X
+- [ ] **Q25bf · Qualify capture, resumption, suspension and cancellation laws** · 96 h, range 55–137 · X
   - **Owner:** `handler-laws`. **Start:** Concrete scoped resources and a named control/service client. **Check:** Discharge HA-capture-substitution, HA-resume-dispose, HA-suspend-scope and HA-cancel-progress under the [control contract](docs/extensions/handlers-async.md), including fresh clone frames, typed incarnation exhaustion, terminal resources, cancellation at an immediately ready helper's entry and finite masked distance. This aggregates four existing review rows.
   - Automate concrete frame/continuation separation-logic joins using `Diaframe` and [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness).
   - `tools/rocq/handler_async_laws.v` (`HandlerAsyncLaws`, 13 zero-axiom theorems under `rocqchk`), `tools/toolchain/handler_laws.py` (`holdfast-parser check-handlers`) with compiled trace/bound Rocq replay, and [Handler law controls](tools/tests/test_holdfast_handler_laws.py) pass locally; concrete CHERI lowering/service integration remains open. [Partial evidence](docs/assurance/completion-log.md#q25bf-qualify-capture-resumption-suspension-and-cancellation-laws).
   - The handler trace checker requires the entry checkpoint for direct helper awaits, including ready and pending paths without a latched cancellation. [Checkpoint controls](tools/tests/test_holdfast_handler_laws.py)
+  - Nested handler frame capture, commit/cancel arbitration, masked-distance monotonicity, and freestanding C11/CompCert state-machine replay pass with 19 zero-axiom theorems and 6 caught fault controls. [Q25kb](docs/assurance/completion-log.md#q25kb-qualify-nested-handler-frames-cancel-arbitration-and-c11-state-machine-replay)
 
 <a id="q25bg"></a>
 
@@ -718,10 +720,11 @@ observation model and executable at its declared endpoint.
 
 <a id="q25bh"></a>
 
-- [ ] **Q25bh · Qualify the five cell and interference law packages** · 120 h, range 70–170 · X
+- [ ] **Q25bh · Qualify the five cell and interference law packages** · 104 h, range 61–147 · X
   - **Owner:** `mutation-laws`. **Start:** Concrete resources, supplied atomic/publication laws, interference/observation contract and a named mutation client. **Check:** Discharge MUT-CELL, MUT-BORROW, MUT-SNAPSHOT, MUT-SHARE and MUT-EXIT under the [mutation contract](docs/extensions/interior-mutability.md), using the supplied atomic commit laws for snapshot validity, scoped invariant opening and safe backing reuse. Aggregate the five existing review rows once; machine atomicity/publication construction has a separate extension-machine-laws allocation.
   - Automate invariant-opening and atomic-commit bi-abduction with `Diaframe` and [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness).
   - `tools/rocq/mutation_cell_laws.v` (`MutationCellLaws`, 16 zero-axiom theorems under `rocqchk`), `tools/toolchain/mutation_laws.py` (`holdfast-parser check-cells`) with compiled `MutationProtocol_*` Rocq replay, and [Mutation law controls](tools/tests/test_holdfast_mutation_laws.py) pass locally; Ztso/Sail machine atomicity and publication transport ([Q25bt](#q25bt)) remain open. [Partial evidence](docs/assurance/completion-log.md#q25bh-qualify-the-five-cell-and-interference-law-packages).
+  - Unlifted-write and wrong-debt close refusals, forged/duplicate guard rejection, cancel-precommit budget release, exit closure, and freestanding C11/CompCert state-machine replay pass with 22 zero-axiom theorems and 6 caught fault controls. [Q25kc](docs/assurance/completion-log.md#q25kc-qualify-cell-protocol-invariants-budget-release-and-c11-state-machine-replay)
 
 <a id="q25bi"></a>
 
@@ -796,13 +799,14 @@ observation model and executable at its declared endpoint.
 
 <a id="q25bx"></a>
 
-- [ ] **Q25bx · Qualify an explicit bounded-pool library** · 60 h, range 28–92 · I
+- [ ] **Q25bx · Qualify an explicit bounded-pool library** · 48 h, range 22–74 · I
   - **Owner:** `bounded-pool`. **Start:** Concrete ownership laws and the release or service client needing allocation. **Check:** Supply allocator/free-list representation, manifests, capacity/exhaustion, initialization, cancellation/quiescence and reuse proofs under the [bounded-pool boundary](docs/language/first-release.md#release-boundary). Reuse shared backing laws; no implicit allocation, retry or new OS allocator is assumed.
   - Reject reclamation while a surviving list points to backing acquired after the checkpoint. Accept the [owned-copy case](docs/language/first-release.md#ownership-libraries) and verify its retained bytes after the reclaimed storage is reused.
   - For the named client, record peak live payload and peak pool backing occupied or awaiting reclamation. Account for the pool reservation and metadata in its [admitted memory budget](docs/extensions/assurance-profiles.md#what-complete-coverage-must-mean).
   - `tools/rocq/bounded_pool.v` (`BoundedPool`, 20 zero-axiom theorems under `rocqchk`), `tools/toolchain/bounded_pool.py` (`holdfast-parser check-pool`) with compiled restore-hazard and owned-copy Rocq trace replay, and [Bounded pool controls](tools/tests/test_holdfast_bounded_pool.py) pass locally. Concrete CHERI memory lowering and release-client integration remain open. [Partial evidence](docs/assurance/completion-log.md#q25bx-qualify-an-explicit-bounded-pool-library).
   - The modeled pool now distinguishes peak payload from backing awaiting reclamation and checks the full reservation. Reader cleanup and reuse replay after release. The fixed C11 arrays match the modeled reservation. Carry these checks through actual client cancellation, stack usage and target layout. [Q25jg](docs/assurance/completion-log.md#q25jg-prove-pool-cleanup-and-reuse-after-outstanding-loans-drain) [Q25jh](docs/assurance/completion-log.md#q25jh-measure-fixed-c11-pool-storage-and-replay-usage-at-each-step) [Q25iw](docs/assurance/completion-log.md#q25iw-check-bounded-pool-peaks-and-reservation-budgets)
   - Mixed-epoch restoration preserves older and quarantined slots, accounts for the backing released, and refuses atomically when a scratch reader blocks restoration. [Q25jj](docs/assurance/completion-log.md#q25jj-qualify-mixed-epoch-pool-restore-and-refusal)
+  - Nested checkpoint restoration, cross-pool handle isolation and monotonic slot generations replay in Rocq and C11 across 28 traces and 15 mutation controls. [Q25ka](docs/assurance/completion-log.md#q25ka-qualify-nested-checkpoints-cross-pool-isolation-and-generation-monotonicity)
 
 <a id="q25ea"></a>
 
@@ -859,10 +863,11 @@ observation model and executable at its declared endpoint.
 
 <a id="q25eq"></a>
 
-- [ ] **Q25eq · Qualify relational and constant-time information-flow contracts** · 56 h, range 36–76 · I
+- [ ] **Q25eq · Qualify relational and constant-time information-flow contracts** · 44 h, range 28–60 · I
   - **Owner:** `relational-ifc`. **Start:** Closed effects and TAL constant-time requirements. **Check:** Prove low-equivalence noninterference, constant-time leakage-trace equivalence, and self-composed product-program soundness under the [relational IFC contract](docs/extensions/quotients-relational-sessions.md#relational-and-information-flow-contracts).
   - Join TAL constant-time obligations via PLDI 2025 single-copy omnisemantics and CCS 2025 Octal stack partitioning.
   - `tools/rocq/relational_ifc.v` (`RelationalIFC`, 9 zero-axiom theorems bridged to `GradedDomains.SecurityBase` under `rocqchk`), `tools/toolchain/relational_ifc.py` (`holdfast-parser check-ifc`), compiled product replay, and [Relational IFC controls](tools/tests/test_holdfast_relational_ifc.py) pass locally; TAL lowering joins remain open. [Partial evidence](docs/assurance/completion-log.md#q25eq-qualify-relational-and-constant-time-information-flow-contracts).
+  - Stateful memory IFC, bounded-repeat loop noninterference, delimited program declassification, and freestanding C11/CompCert constant-time trace replay pass with 15 zero-axiom theorems and 4 caught fault controls. [Q25jz](docs/assurance/completion-log.md#q25jz-qualify-stateful-memory-ifc-loop-noninterference-and-c11-constant-time-replay)
 
 ### Certificate-producing SMT and agentic proof engineering
 
@@ -1226,7 +1231,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 71 open leaves total **13,312 engineering hours**. This example schedules
+The 71 open leaves total **13,252 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1235,14 +1240,14 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25cc, Q25fa, Q25dt and Q25dv | 3,354 |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25cc, Q25fa, Q25dt and Q25dv | 3,350 |
 | Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 3,080 |
-| Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 3,296 |
-| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 3,182 |
+| Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 3,284 |
+| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 3,138 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`3,354 + max(3,080, 3,296, 3,182) + 400 = 7,050` elapsed working hours,
+`3,350 + max(3,080, 3,284, 3,138) + 400 = 7,034` elapsed working hours,
 **47% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
@@ -1273,14 +1278,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 18,625.9 |
-| Total estimate range h | 12,531.9–24,719.9 |
-| Completed scope h | 5,313.9 |
-| Complete by estimate % | 28.5 |
-| Remaining h | 13,312 |
-| Open class I h | 930 |
-| Open class X h | 12,382 |
-| Retained completion estimate h | 5,310.5 |
-| Unmeasured completed items | 194 |
+| Total estimate range h | 12,556.9–24,694.9 |
+| Completed scope h | 5,373.9 |
+| Complete by estimate % | 28.9 |
+| Remaining h | 13,252 |
+| Open class I h | 902 |
+| Open class X h | 12,350 |
+| Retained completion estimate h | 5,370.5 |
+| Unmeasured completed items | 199 |
 <!-- estimate-summary:end -->
 
 The table combines the [open checklist estimates](#calibration-record-q25-series) with the
