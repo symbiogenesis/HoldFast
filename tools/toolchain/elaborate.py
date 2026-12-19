@@ -196,6 +196,8 @@ class _Elaborator(
         self.runtime_signatures: dict[int, RuntimeSignature] = {}
         self.runtime_value_types: dict[RuntimeSite, str | None] = {}
         self.runtime_text_constant_sites: set[RuntimeSite] = set()
+        self.runtime_text_builder_capacities: dict[RuntimeSite, int | None] = {}
+        self.pending_text_builder_capacities: list[tuple[RuntimeSite, _Term]] = []
         self.serial = 0 if builtins is None else builtins.serial
         self.binder_stride = 1
         self.work = MAX_WORK
@@ -402,11 +404,11 @@ class _Elaborator(
         self.types[index] = value_type
         return index
 
-    def snapshot_metas(self) -> tuple[int, int]:
+    def snapshot_metas(self) -> tuple[int, int, int]:
         """Return an O(1) rollback checkpoint for ``self.metas``."""
-        return (len(self.metas), len(self._meta_trail))
+        return len(self.metas), len(self._meta_trail), len(self.pending_text_builder_capacities)
 
-    def restore_metas(self, saved: tuple[int, int] | list[_Meta]) -> None:
+    def restore_metas(self, saved: tuple[int, int, int] | list[_Meta]) -> None:
         """Restore inference state without retaining reductions from abandoned solutions."""
         if isinstance(saved, list):
             unchanged = self.metas == saved
@@ -417,7 +419,8 @@ class _Elaborator(
                 self.whnf_cache.clear()
                 self._bool_facts_cache.clear()
             return
-        saved_len, saved_trail = saved
+        saved_len, saved_trail, saved_capacities = saved
+        del self.pending_text_builder_capacities[saved_capacities:]
         if len(self.metas) == saved_len and len(self._meta_trail) == saved_trail:
             return
         while len(self._meta_trail) > saved_trail:
@@ -441,7 +444,7 @@ class _Elaborator(
         self._bool_facts_cache.clear()
 
     @contextmanager
-    def speculative_metas(self) -> Generator[tuple[int, int]]:
+    def speculative_metas(self) -> Generator[tuple[int, int, int]]:
         """Snapshot ``self.metas`` and unconditionally restore it on block exit."""
         saved = self.snapshot_metas()
         try:
@@ -1015,6 +1018,14 @@ class _Elaborator(
         representation = self._runtime_representation(type_term)
         if self.runtime_value_types.setdefault(site, representation) != representation:
             self.runtime_value_types[site] = None
+
+    def _finish_text_builder_capacities(self) -> None:
+        for site, term in self.pending_text_builder_capacities:
+            normalized = self.whnf(term)
+            capacity = cast("int", normalized.value) if normalized.kind == "nat" else None
+            if self.runtime_text_builder_capacities.setdefault(site, capacity) != capacity:
+                self.runtime_text_builder_capacities[site] = None
+        self.pending_text_builder_capacities.clear()
 
     def meta(self, value_type: _Term, environment: dict[str, _Binding]) -> _Term:
         index = len(self.metas)
@@ -3720,6 +3731,7 @@ def _elaborate_module(
                     declaration, resolve_grade_import
                 )
                 elaborator.declaration(declaration)
+                elaborator._finish_text_builder_capacities()
                 if caller_requirement is not None:
                     name = elaborator.name(declaration["name"])
                     elaborator.checked_caller_required[str(elaborator.globals[name].term.value)] = caller_requirement
@@ -3862,7 +3874,8 @@ def _elaborate_module(
                                   integer_operations=MappingProxyType(elaborator.integer_operations.copy()),
                                   runtime=RuntimeTyping(MappingProxyType(elaborator.runtime_signatures.copy()),
                                                         MappingProxyType(elaborator.runtime_value_types.copy()),
-                                                        frozenset(elaborator.runtime_text_constant_sites)),
+                                                        frozenset(elaborator.runtime_text_constant_sites),
+                                                        MappingProxyType(elaborator.runtime_text_builder_capacities.copy())),
                                   borrow_origins=tuple(elaborator.borrow_origin_observations or ()),
                                   proof_unit=proof_unit), elaborator
     except RecursionError as error:

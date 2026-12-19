@@ -1036,6 +1036,8 @@ class _ModuleLowerer:
         raw_args = cast("list[object]", node.get("arguments", []))
         if raw_name == "TextBuilder":
             cap = self._extract_capacity_arg(raw_args[0]) if len(raw_args) == 1 else None
+            if cap is not None and cap > runtime_primitives.TEXT_BUILDER_INLINE_MAX:
+                raise self._refuse(f"C11 TextBuilder capacity {cap} exceeds {runtime_primitives.TEXT_BUILDER_INLINE_MAX} bytes", node)
             return _TypeRef("TextBuilder", capacity=cap)
         if raw_name == "Slots":
             if len(raw_args) != 2:
@@ -2157,6 +2159,9 @@ class _FunctionLowerer:
         raise self._refuse(f"cannot determine runtime type for expression {kind!r}", node)
 
     def _call_result_type(self, node: dict[str, object]) -> _TypeRef:
+        capacities = self.owner.checked.runtime.text_builder_capacities
+        if runtime_site(node) in capacities:
+            return _TypeRef("TextBuilder", capacity=capacities[runtime_site(node)])
         callee = _unwrap_group(cast("dict[str, object]", node["callee"]))
         gen_args: list[dict[str, object]] = []
         if callee.get("kind") == "generic_application":
@@ -2168,11 +2173,6 @@ class _FunctionLowerer:
             mname = _node_text(callee["name"])
             recv = _unwrap_group(cast("dict[str, object]", callee["value"]))
             rpath = _dotted_path(recv)
-            if rpath == "TextBuilder" or (recv.get("kind") == "generic_application" and _node_text(recv["value"]) == "TextBuilder"):
-                cap = None
-                if recv.get("kind") == "generic_application":
-                    cap = self.owner._extract_capacity_arg(cast("list[object]", recv["arguments"])[0])
-                return _TypeRef("TextBuilder", capacity=cap)
             if rpath == "Slots" and mname == "AllocVacant":
                 elem = self.owner._parse_type_node(gen_args[0]) if gen_args else _TypeRef("u32")
                 cap = self.owner._extract_capacity_arg(gen_args[1]) if len(gen_args) >= 2 else None
@@ -2540,7 +2540,7 @@ class _FunctionLowerer:
         line, col = self.owner.locator.line_col(span[0])
         if law_key in runtime_primitives.PRIMITIVE_REPRESENTATIONS:
             law = runtime_primitives.PRIMITIVE_REPRESENTATIONS[law_key]
-            op, sym, thm = law.holdfast_op, law.c_symbol, law.rocq_theorem
+            op, sym, thm = law.holdfast_op, override_sym or law.c_symbol, law.rocq_theorem
         elif law_key in runtime_ownership.OWNERSHIP_REPRESENTATIONS:
             olaw = runtime_ownership.OWNERSHIP_REPRESENTATIONS[law_key]
             op, sym, thm = olaw.holdfast_op, override_sym or olaw.c_symbol, olaw.rocq_theorem
@@ -3035,6 +3035,10 @@ class _FunctionLowerer:
         *,
         pending_ops: list[tuple[dict[str, object], str, str | None]] | None = None,
     ) -> str:
+        if runtime_site(node) in self.owner.checked.runtime.text_builder_capacities:
+            tmp = self._new_temp(_TypeRef("TextBuilder"))
+            prefix.append(self._text_builder_init(f"&{tmp}", node, pending_ops))
+            return tmp
         callee = _unwrap_group(cast("dict[str, object]", node["callee"]))
         gen_args: list[dict[str, object]] = []
         if callee.get("kind") == "generic_application":
@@ -3047,22 +3051,6 @@ class _FunctionLowerer:
             mname = _node_text(callee["name"])
             recv = _unwrap_group(cast("dict[str, object]", callee["value"]))
             rpath = _dotted_path(recv)
-
-            # TextBuilder<cap>.Empty() or TextBuilder.Empty()
-            if rpath == "TextBuilder" or (recv.get("kind") == "generic_application" and _node_text(recv["value"]) == "TextBuilder"):
-                cap = None
-                rt_t = self._expr_type(node)
-                if recv.get("kind") == "generic_application":
-                    cap = self.owner._extract_capacity_arg(cast("list[object]", recv["arguments"])[0])
-                if cap is None:
-                    cap = rt_t.capacity
-                if cap is None:
-                    cap = runtime_primitives.WIDTH_BY_NAME["usize"].max_val
-                if pending_ops is not None:
-                    pending_ops.append((node, "TextBuilder.Empty", None))
-                tmp = self._new_temp(rt_t)
-                prefix.append(f"holdfast_sync_tb_init(&{tmp}, {cap}UL);")
-                return tmp
 
             # Slots.AllocVacant<T, cap>([base])
             if rpath == "Slots" and mname == "AllocVacant":
@@ -3137,7 +3125,7 @@ class _FunctionLowerer:
 
             if rc == "TextBuilder" and mname == "Write":
                 tb_tmp = self._new_temp(recv_t)
-                tb_c = self._lower_expr(recv, prefix)
+                tb_c = self._lower_expr(recv, prefix, pending_ops=pending_ops)
                 prefix.append(f"{tb_tmp} = {tb_c};")
                 self._emit_tb_write(f"&{tb_tmp}", args[0], prefix, node, pending_ops=pending_ops)
                 return tb_tmp
@@ -3519,6 +3507,19 @@ class _FunctionLowerer:
                 fn = "holdfast_span_invalidate" if mname == "Invalidate" else "holdfast_span_readonly"
                 prefix.append(f"{fn}({dst_ptr}, {self._ptr_expr(recv)});")
 
+    def _text_builder_init(
+        self, destination: str, node: dict[str, object],
+        pending_ops: list[tuple[dict[str, object], str, str | None]] | None,
+    ) -> str:
+        capacity = self.owner.checked.runtime.text_builder_capacities[runtime_site(node)]
+        if capacity is None:
+            raise self._refuse("C11 TextBuilder construction requires a fixed capacity", node)
+        if capacity > runtime_primitives.TEXT_BUILDER_INLINE_MAX:
+            raise self._refuse(f"C11 TextBuilder capacity {capacity} exceeds {runtime_primitives.TEXT_BUILDER_INLINE_MAX} bytes", node)
+        if pending_ops is not None:
+            pending_ops.append((node, "TextBuilder.Empty", "holdfast_sync_tb_init"))
+        return f"holdfast_sync_tb_init({destination}, {capacity}UL);"
+
     def _emit_tb_write(
         self,
         tb_ptr: str,
@@ -3882,17 +3883,10 @@ class _FunctionLowerer:
                         out.append(f"{indent}{vname} = {self._ptr_expr(val)};")
                     elif vtype.canonical == "Span":
                         self._emit_span_init(f"&{vname}", val, prefix, pending_ops=pending_ops)
-                    elif vtype.canonical == "TextBuilder":
-                        if (
-                            val.get("kind") == "call"
-                            and vtype.capacity is not None
-                            and _dotted_path(cast("dict[str, object]", val["callee"])) == "TextBuilder.Empty"
-                        ):
-                            pending_ops.append((val, "TextBuilder.Empty", None))
-                            out.append(f"{indent}holdfast_sync_tb_init(&{vname}, {vtype.capacity}UL);")
-                        else:
-                            vc = self._lower_expr(val, prefix, pending_ops=pending_ops)
-                            out.append(f"{indent}{vname} = {vc};")
+                    elif (vtype.canonical == "TextBuilder"
+                          and runtime_site(val) in self.owner.checked.runtime.text_builder_capacities):
+                        init = self._text_builder_init(f"&{vname}", val, pending_ops)
+                        out.append(f"{indent}{init}")
                     elif vtype.canonical == "Slots":
                         if (
                             val.get("kind") == "call"

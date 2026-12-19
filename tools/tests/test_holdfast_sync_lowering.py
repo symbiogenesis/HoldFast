@@ -7,6 +7,7 @@ import json
 import tempfile
 from dataclasses import replace
 from pathlib import Path
+from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
@@ -364,6 +365,60 @@ int main(void) {
     result = sync_lowering.verify_lowered_c(lowered, driver_c)
     expected = "initial 1 1 1\nexact 1 9 1\noverflow 0 1 1 1\n"
     ensure(result["stdout"] == expected, f"TextBuilder mismatch: {result['stdout']!r}")
+
+
+def _text_builder_capacity() -> None:
+    source = f'''module BuilderCapacity;
+TextBuilder<2> Append(TextBuilder<2> b) => b.Write($"xyz");
+public TextBuilder<0> Zero() => TextBuilder.Empty().Write($"z");
+public TextBuilder<2> Small() => Append(TextBuilder.Empty());
+public TextBuilder<256> Exact() => TextBuilder<256>.Empty().Write($"{'x' * 256}");
+'''.encode()
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    driver = r"""
+#include <stdio.h>
+int main(void) {
+    struct holdfast_text_builder zero, small, exact;
+    Zero(&zero);
+    Small(&small);
+    Exact(&exact);
+    unsigned long matched = 0;
+    for (unsigned long i = 0; i < exact.written; ++i)
+        matched += exact.bytes[i] == 'x';
+    printf("%lu %d %lu\n", zero.capacity, zero.fits, zero.written);
+    printf("%lu %d %lu\n", small.capacity, small.fits, small.written);
+    printf("%lu %d %lu %lu\n", exact.capacity, exact.fits, exact.written, matched);
+    return 0;
+}
+"""
+    expected = "0 0 0\n2 0 0\n256 1 256 256\n"
+    ensure(sync_lowering.verify_lowered_c(lowered, driver)["stdout"] == expected,
+           "C11 builder disagrees with the checked capacity or exact-fit bytes")
+    operations = cast("list[dict[str, object]]", lowered.receipt["operation_receipts"])
+    receipts = [row for row in operations if row["holdfast_op"] == "TextBuilder.Empty"]
+    ensure(len(receipts) == 3 and all(row["c_symbol"] == "holdfast_sync_tb_init" for row in receipts),
+           "builder construction receipt does not identify the emitted initializer")
+
+    module = elaborate.gallina_module_name("BuilderCapacity")
+    exports = solver_ledger.math_exports(checked.gallina)
+    proof = []
+    for name, capacity, fits, written in (("Zero", 0, "false", 0), ("Small", 2, "false", 0), ("Exact", 256, "true", 256)):
+        [render] = [export for export in exports if export.endswith(f"_{name}")]
+        proof.append(f"Example observed_{name} : holdfast_Fits {capacity} ({module}.{render} tt) = {fits} /\\ "
+                     f"holdfast_Written {capacity} ({module}.{render} tt) = {written} := conj eq_refl eq_refl.\n"
+                     f"Print Assumptions observed_{name}.\n")
+    rocq_cache.replay_gallina("BuilderCapacityReplay", checked.gallina, "".join(proof), expected_reports=len(proof))
+
+    for expression in (
+        b"public TextBuilder<257> Build() => TextBuilder.Empty();",
+        b"public bool Build() { let b = TextBuilder<257>.Empty(); return b.Fits; }",
+    ):
+        over = b"module TooWide;\n" + expression + b"\n"
+        over_parsed, over_checked = _parse_and_elaborate(over)
+        with raises(ValueError, msg="unrepresentable TextBuilder capacity accepted") as failure:
+            sync_lowering.lower_module(over, over_parsed, checked=over_checked)
+        ensure("C11 TextBuilder capacity 257 exceeds 256 bytes" in str(failure.exception), str(failure.exception))
 
 
 def _text_builder_interpolation_hole_effects() -> None:
@@ -1545,6 +1600,7 @@ def cases() -> list[Case]:
         Case("closed patterns and immutable output lower with explicit behavior", _closed_pattern_conveniences, lane="toolchain"),
         Case("Q25az proof erasure byte-identity and erased_proof source_map", _proof_erasure_byte_identity_case, lane="toolchain"),
         Case("lowered text interpolation preserves the backing on exhaustion", _text_builder_interpolation_rollback, lane="toolchain"),
+        Case("TextBuilder preserves checked inline capacity and refuses larger builders", _text_builder_capacity, lane="toolchain"),
         Case("lowered text interpolation evaluates holes on capacity refusal", _text_builder_interpolation_hole_effects, lane="toolchain"),
         Case("checked and lowered symbolic byte decimals agree on digits and capacity", _text_builder_decimal_bytes, lane="toolchain"),
         Case("checked and lowered symbolic byte binaries agree on digits and capacity", _text_builder_binary_bytes, lane="toolchain"),
