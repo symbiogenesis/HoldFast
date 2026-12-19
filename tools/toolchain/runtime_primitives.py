@@ -23,6 +23,7 @@ from toolchain.hashing import inner_worker_budget, sha256_bytes
 
 TOOLS_DIR: Final = Path(__file__).resolve().parents[1]
 RUNTIME_PRIMITIVES_V: Final = TOOLS_DIR / "rocq" / "runtime_primitives.v"
+TEXT_BUILDER_INLINE_MAX: Final = 256
 
 RUNTIME_PRIMITIVE_THEOREMS: Final[tuple[str, ...]] = (
     "trunc_div_rem_identity",
@@ -525,7 +526,7 @@ def _emit_int_helpers_c() -> str:
         "    return 1;",
         "}",
         "",
-        "#define HOLDFAST_TB_INLINE_MAX 256UL",
+        f"#define HOLDFAST_TB_INLINE_MAX {TEXT_BUILDER_INLINE_MAX}UL",
         "struct holdfast_text_builder {",
         "    unsigned long capacity;",
         "    unsigned long written;",

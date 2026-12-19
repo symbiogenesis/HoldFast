@@ -4128,6 +4128,8 @@ class _IntrinsicsMixin:
                         if call_args:
                             raise self.fail("type", f"TextBuilder.Empty expects 0 arguments, got {len(call_args)}", node)
                         cap_t = self.meta(_NAT, environment) if tb_empty_cap is None else self.check(tb_empty_cap, _NAT, environment)
+                        if self.in_executable_function and not self.in_inline_proof:
+                            self.pending_text_builder_capacities.append((runtime_site(node), cap_t))
                         return _Binding(
                             _apps(_constant("EmptyBuilder"), cap_t, _term("unit")),
                             _app(_constant("TextBuilder"), cap_t),

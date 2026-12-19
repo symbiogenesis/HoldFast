@@ -451,6 +451,10 @@ yield located refusals.
   branch guards or explicit requirements. Wrapping, saturating and checked
   variants are available where defined by the primitive. [Primitive semantics](../language/first-release.md#primitive-semantics)
 - Regular and raw UTF-8 literals lower to byte vectors of at most 256 bytes.
+  The C11 representation supports `TextBuilder` capacities from zero through
+  256 bytes. Lowering uses the capacity resolved by the checker, including
+  when the surrounding type supplies it, and refuses construction with a
+  larger or unresolved capacity.
   `TextBuilder<capacity>` supports the format specifiers `:x2`,
   `:x4`, `:x8`, `:d` and `:b`. A symbolic `byte` or `u8` with the
   default or `:d` format contributes one to three decimal digits. The `:b`

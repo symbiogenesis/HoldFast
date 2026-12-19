@@ -78,6 +78,7 @@ class RuntimeTyping:
     signatures: Mapping[int, RuntimeSignature]
     value_types: Mapping[RuntimeSite, str | None]
     text_constant_sites: frozenset[RuntimeSite] = frozenset()
+    text_builder_capacities: Mapping[RuntimeSite, int | None] = field(default_factory=dict)
 
     def representation(self, node: Node) -> str:
         if (representation := self.value_types.get(runtime_site(node))) is None:
