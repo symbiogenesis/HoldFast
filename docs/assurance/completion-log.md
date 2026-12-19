@@ -226,6 +226,8 @@ carry no completed hours.
 | Q25kd | I | 4 | 2–6 | n/a | n/a |
 | Q25ke | I | 6 | 3–9 | n/a | n/a |
 | Q25kf | I | 6 | 3–9 | n/a | n/a |
+| Q25kg | X | 40 | 20–60 | n/a | n/a |
+| Q25ki | I | 2 | 1–3 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9988,3 +9990,61 @@ accuracy, trivia-neutral comparison, incompatible modules, refused inputs and
 the report size bound. A source change during inspection refuses publication.
 [Comparison contract](../tooling/semantic-inspection.md#compare-checked-sources) ·
 [Controls](../../tools/tests/test_holdfast_inspection_diff.py)
+
+<a id="q25kg-qualify-a-bounded-package-fact-analysis"></a>
+
+## Q25kg · Qualify a bounded package fact analysis
+
+`holdfast-parser analyze-package-facts` follows resolved scalar definitions
+from a public entry through local helpers to public definitions in locked
+imports. Its positive reachability rule converges over a finite set and
+reports a supporting chain of checked reference spans for each result.
+The locked trial changes an import's binding while preserving the call spelling
+and independently checks the added and removed facts. A trivia-only edit
+preserves the facts. Controls cover a cycle, a stale import, a nonmonotone
+rule request, incomplete reference coverage and exhaustion of the work budget.
+[Derived facts contract](../tooling/tooling-protocols.md#reachable-imports-from-a-locked-definition) ·
+[Controls](../../tools/tests/test_holdfast_package_fact_analysis.py)
+
+<a id="q25ki-qualify-missing-call-delimiter-repair-in-locked-packages"></a>
+
+## Q25ki · Qualify missing call delimiter repair in locked packages
+
+This part of [Q25dv](../../PLAN.md#q25ci) carries 2 h (1–3).
+Q25dv retains 10 h (7–13).
+
+Locked workspace completion and versioned quick fixes restore a missing
+parenthesis or comma at a checked call site when that edit restores the exact
+locked bytes. Stdio controls cover nested and imported calls, Unicode and CRLF
+positions, a comma in a comment, additional edits and a changed dependency.
+Pinned Neovim and Emacs/Eglot apply a closing-parenthesis fix to an unsaved
+buffer. Their transcripts bind the returned edit to the requested buffer
+version and the trial checks the locked files on disk.
+[Editor contract](../tooling/lsp-prototype.md#locked-package-client-qualification) ·
+[Controls](../../tools/tests/test_holdfast_lsp_workspace.py)
+
+<a id="q25kj-check-concrete-piece-kinds-in-offline-mathematical-inspection"></a>
+
+## Q25kj · Check concrete piece kinds in offline mathematical inspection
+
+Offline mathematical inspection checks the declared concrete-piece kind against
+the retained spelling as it reconstructs the exact source. A rehashed snapshot
+with a misclassified doc comment refuses bulk verification and token queries.
+Controls also reject whitespace and keyword misclassification. The checks run
+with the parser and elaborator unavailable.
+[Inspection contract](../tooling/tooling-protocols.md#mathematical-generated-origins) ·
+[Controls](../../tools/tests/test_holdfast_math_inspection.py)
+
+<a id="q25kk-preserve-checked-textbuilder-capacity-in-c11-lowering"></a>
+
+## Q25kk · Preserve checked TextBuilder capacity in C11 lowering
+
+C11 construction uses the capacity resolved by elaboration, including when
+the surrounding type supplies it. Construction with an unresolved capacity
+or one beyond the 256-byte inline representation refuses. C11 runs at `-O0`
+and `-O2` observe the capacities, lengths and fit results for 0, 2 and 256 bytes,
+including all 256 exact-fit bytes. Rocq replays the three fit and length results.
+The operation receipts identify the emitted initializer, and two 257-byte
+controls refuse with the representation limit.
+[Elaboration contract](../tooling/elaboration-prototype.md) ·
+[Controls](../../tools/tests/test_holdfast_sync_lowering.py)

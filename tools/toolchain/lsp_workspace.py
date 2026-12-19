@@ -271,7 +271,7 @@ class _Repair:
 
 
 def _recover_call(snapshot: _NavigationSnapshot, module: str, offset: int, digest: str) -> _Repair:
-    """Require that restoring one missing suffix yields the exact checked caller."""
+    """Require that one insertion or replacement restores the exact checked caller."""
     source = snapshot.sources[module]
     document = SourceSnapshot(snapshot.paths[module].as_uri(), 0, source.decode("utf-8"), 1)
     calls = snapshot.calls.get(module, ())
@@ -292,6 +292,14 @@ def _recover_call(snapshot: _NavigationSnapshot, module: str, offset: int, diges
         target = call.target
         if target is None or target not in snapshot.signatures:
             continue
+        if (offset in (call.start - 1, *call.commas, call.end)
+                and sha256_bytes(source[:offset] + source[offset + 1:]) == digest):
+            point = document.byte_position(offset)
+            token = source[offset:offset + 1].decode("ascii")
+            name = snapshot.declarations[target].name
+            edit = {"range": {"start": point, "end": point}, "newText": token}
+            return _Repair(f"Restore '{token}' in the call to {name} from locked source", token, 24,
+                           f"{snapshot.signatures[target].label}\nModule {target.module}", edit)
         for index, arg in enumerate(call.arguments, 1):
             if not arg.start <= offset < arg.end or sha256_bytes(source[:offset] + source[arg.end:]) != digest:
                 continue

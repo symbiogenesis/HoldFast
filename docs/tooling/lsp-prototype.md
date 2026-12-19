@@ -322,6 +322,10 @@ request completion just before the closing parenthesis. The edit inserts
 `1` there. The worker uses the innermost matching argument span, including
 for nested calls.
 
+For a missing `(`, `,` or `)`, request completion where the delimiter
+belonged. The worker uses the delimiters of resolved calls, including nested
+calls, and checks that the insertion restores the entire locked source.
+
 Clients supporting literal `quickfix` actions and versioned document changes
 can also request a quick fix at the same cursor, with an empty selection.
 The action includes the current document version. Another unsaved change,
@@ -387,6 +391,8 @@ see refusals after an unsaved edit and recover after restoring the source.
 They apply the completion edit and navigate to the imported declaration again.
 Both clients also request completion for a missing argument, apply its
 versioned quick fix and check that the repaired call needs no further edit.
+They restore a missing closing parenthesis with a versioned quick fix before
+requesting rename.
 They check refusal when the provider is closed or the new name conflicts,
 apply a rename to both open files and check refusal against the stale lock. The
 report binds the observations to both client identities, the advertised
