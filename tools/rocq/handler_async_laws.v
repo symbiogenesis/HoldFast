@@ -84,6 +84,56 @@ Proof.
     reflexivity.
 Qed.
 
+Theorem ha_capture_segment_reconstructs_stack :
+  forall target stack mid hit outer,
+    capture_segment target stack = Some (mid, hit, outer) ->
+    stack = mid ++ hit :: outer /\
+    hf_cap hit = target /\
+    Forall (fun f => hf_cap f <> target) mid.
+Proof.
+  intros target stack.
+  induction stack as [| f rest IH]; intros mid hit outer Hcap; cbn in Hcap.
+  - discriminate.
+  - destruct (hf_cap f =? target) eqn:Heq.
+    + inversion Hcap; subst.
+      apply Nat.eqb_eq in Heq.
+      split.
+      * reflexivity.
+      * split.
+        { exact Heq. }
+        { constructor. }
+    + destruct (capture_segment target rest) as [[[mid' hit'] outer'] |] eqn:Hrec; [| discriminate].
+      inversion Hcap; subst.
+      apply Nat.eqb_neq in Heq.
+      destruct (IH _ _ _ eq_refl) as [Hstack [Hhit Hdisj]].
+      split.
+      * cbn. rewrite Hstack. reflexivity.
+      * split.
+        { exact Hhit. }
+        { constructor; [exact Heq | exact Hdisj]. }
+Qed.
+
+Theorem ha_nested_capture_preserves_outer_frame :
+  forall inner_frame target outer mid hit rest,
+    hf_cap inner_frame <> target ->
+    capture_segment target outer = Some (mid, hit, rest) ->
+    lookup_lexical target (inner_frame :: outer) = Some hit /\
+    capture_segment target (inner_frame :: outer) = Some (inner_frame :: mid, hit, rest).
+Proof.
+  intros inner_frame target outer mid hit rest Hneq Hcap.
+  destruct (ha_capture_segment_reconstructs_stack target outer mid hit rest Hcap)
+    as [Houter [Hhit Hdisj]].
+  assert (Hneqb : (hf_cap inner_frame =? target) = false) by (apply Nat.eqb_neq; exact Hneq).
+  split.
+  - subst outer.
+    change (inner_frame :: mid ++ hit :: rest) with ((inner_frame :: mid) ++ hit :: rest).
+    destruct (ha_lexical_non_interception target (inner_frame :: mid) (hit :: rest)
+      (Forall_cons inner_frame Hneq Hdisj)) as [Hlook _].
+    rewrite Hlook.
+    cbn. rewrite (proj2 (Nat.eqb_eq _ _) Hhit). reflexivity.
+  - cbn. rewrite Hneqb, Hcap. reflexivity.
+Qed.
+
 (* ================================================================= *)
 (* Part 2: Separation, One-Shot Capture/Resume/Dispose, and Dup      *)
 (* ================================================================= *)
@@ -596,6 +646,37 @@ Proof.
     + subst. destruct live; reflexivity.
 Qed.
 
+Theorem ha_commit_then_cancel_completes_normally :
+  forall t ready cleanup_cost normal_val,
+    tr_live t = true ->
+    tr_started t = true ->
+    tr_phase t = PhaseCommitted ->
+    let '(reply, t1) := task_cancel_request t in
+    let t2 := run_task_checkpoint t1 ready cleanup_cost normal_val in
+    reply = CtrlTooLate /\
+    tr_phase t2 = PhaseTerminal /\
+    tr_outcome t2 = Some (OutOk normal_val).
+Proof.
+  intros [live started phase latched be ce out] ready cleanup_cost normal_val Hlive Hstarted Hphase.
+  cbn in *; subst.
+  repeat split; reflexivity.
+Qed.
+
+Theorem ha_precommit_cancel_never_commits_ok :
+  forall t ready cleanup_cost normal_val,
+    tr_live t = true ->
+    tr_phase t = PhasePreCommit ->
+    let '(reply, t1) := task_cancel_request t in
+    let t2 := run_task_checkpoint t1 ready cleanup_cost normal_val in
+    reply = CtrlCancelCancelled /\
+    tr_phase t2 = PhaseTerminal /\
+    tr_outcome t2 = Some OutCancelled.
+Proof.
+  intros [live started phase latched be ce out] ready cleanup_cost normal_val Hlive Hphase.
+  cbn in *; subst.
+  destruct started; cbn; repeat split; reflexivity.
+Qed.
+
 Record ScopeState : Type := mkScope {
   sc_cancel_latched : bool;
   sc_in_cleanup : bool;
@@ -667,6 +748,30 @@ Proof.
   - destruct (ha_commit_cancel_arbitration sib) as [Hpre _].
     destruct (Hpre Hlive Hphase) as [sib' [Heq [_ Hlat]]].
     rewrite Heq. cbn. exact Hlat.
+Qed.
+
+Theorem ha_scope_fail_preserves_committed_and_latches_precommit :
+  forall sc reason,
+    sc_cancel_latched (observe_child_outcome sc (OutFailed reason)) = true /\
+    (forall c,
+       In c (sc_children sc) ->
+       tr_live c = true ->
+       tr_phase c = PhaseCommitted ->
+       let c' := snd (task_cancel_request c) in
+       In c' (sc_children (observe_child_outcome sc (OutFailed reason))) /\
+       tr_phase c' = PhaseCommitted /\
+       tr_outcome c' = tr_outcome c /\
+       tr_cancel_latched c' = true).
+Proof.
+  intros sc reason.
+  split; [reflexivity |].
+  intros c Hin Hlive Hphase.
+  cbn.
+  destruct (ha_commit_cancel_arbitration c) as [_ [Hcom _]].
+  destruct (Hcom Hlive Hphase) as [c' [Heq [Hp [Hl Ho]]]].
+  split.
+  - apply (in_map (fun x => snd (task_cancel_request x))). exact Hin.
+  - rewrite Heq. cbn. repeat split; assumption.
 Qed.
 
 Definition direct_await_step
@@ -780,6 +885,40 @@ Proof.
     + eapply Nat.le_trans; [apply Nat.add_le_mono; eassumption | exact Huns_le].
   - unfold b_decide, b_commit_suffix, b_cancel_request, b_terminal_min, b_cancel_suffix, b_tail, sum_nat, witness_delay5_commit10_tail1.
     cbn. repeat split; apply Nat.ltb_lt; reflexivity.
+Qed.
+
+Theorem ha_masked_distance_monotonic :
+  forall s1 s2,
+    b_deliver s1 <= b_deliver s2 ->
+    b_checkpoint s1 <= b_checkpoint s2 ->
+    sum_nat (b_children_terminal s1) <= sum_nat (b_children_terminal s2) ->
+    b_collect s1 <= b_collect s2 ->
+    b_cleanup s1 <= b_cleanup s2 ->
+    b_quiesce s1 <= b_quiesce s2 ->
+    b_publish s1 <= b_publish s2 ->
+    b_normal_remaining s1 <= b_normal_remaining s2 ->
+    b_unstarted_suffix s1 <= b_unstarted_suffix s2 ->
+    b_normal_from_start s1 <= b_normal_from_start s2 ->
+    b_decide s1 <= b_decide s2 /\
+    b_tail s1 <= b_tail s2 /\
+    b_cancel_request s1 <= b_cancel_request s2 /\
+    b_terminal_min s1 <= b_terminal_min s2.
+Proof.
+  intros s1 s2 Hdel Hchk Hch Hcol Hcln Hqui Hpub Hnrem Huns Hnorm.
+  assert (Hdec : b_decide s1 <= b_decide s2).
+  { unfold b_decide. apply Nat.add_le_mono; assumption. }
+  assert (Htail : b_tail s1 <= b_tail s2).
+  { unfold b_tail. repeat apply Nat.add_le_mono; assumption. }
+  assert (Hcom : b_commit_suffix s1 <= b_commit_suffix s2).
+  { unfold b_commit_suffix. apply Nat.add_le_mono; assumption. }
+  assert (Hcreq : b_cancel_request s1 <= b_cancel_request s2).
+  { unfold b_cancel_request, b_cancel_suffix.
+    apply Nat.add_le_mono; [exact Hdec |].
+    apply Nat.max_le_compat; [exact Htail |].
+    apply Nat.max_le_compat; assumption. }
+  assert (Hterm : b_terminal_min s1 <= b_terminal_min s2).
+  { unfold b_terminal_min. apply Nat.max_le_compat; assumption. }
+  repeat split; assumption.
 Qed.
 
 End HandlerAsyncLaws.

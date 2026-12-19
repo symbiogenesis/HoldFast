@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Final, Literal
 
 type ResKind = Literal[
     "shared_cap",
@@ -1093,6 +1095,774 @@ class HandlerAsyncChecker:
             ),
         )
         return tuple(self.run_spec(s) for s in specs)
+
+
+_HANDLER_EXPECTED_STDOUT: Final[str] = (
+    "inc0=0 inc1=1 inc2=2 inc3=3 exh=2 stale_obs=0 stale_cancel=2 "
+    "loan_block=2 res1=0 res2=1 disp_after_res=1 "
+    "zdisp=0 z_erase=0 z_verd=0 z_loans=0 z_res_after=1 "
+    "pre_reply=0 pre_out=3 com_reply=1 com_out=1 dead_reply=2 "
+    "clean_spawn=1 latch_body=0 latch_out=3 "
+    "b_decide=5 b_commit_suffix=11 b_cancel_request=16 b_terminal_min=16\n"
+)
+
+_HANDLER_ORACLE_C: Final[str] = """\
+#define HF_HA_SPAWN_OK 0
+#define HF_HA_SPAWN_CAPACITY 1
+#define HF_HA_SPAWN_INC_EXHAUSTED 2
+
+#define HF_HA_PHASE_PRECOMMIT 0
+#define HF_HA_PHASE_COMMITTED 1
+#define HF_HA_PHASE_TERMINAL 2
+
+#define HF_HA_CTRL_CANCEL_CANCELLED 0
+#define HF_HA_CTRL_TOO_LATE 1
+#define HF_HA_CTRL_NOT_LIVE 2
+
+#define HF_HA_OUT_NONE 0
+#define HF_HA_OUT_OK 1
+#define HF_HA_OUT_ERR 2
+#define HF_HA_OUT_CANCELLED 3
+#define HF_HA_OUT_FAILED 4
+
+#define HF_HA_CONT_OK 0
+#define HF_HA_CONT_CONSUMED 1
+#define HF_HA_CONT_LOANS_ACTIVE 2
+
+#define HF_HA_SCOPE_OK 0
+#define HF_HA_SCOPE_IN_CLEANUP 1
+
+#define HF_HA_FAULT_NONE 0
+#define HF_HA_FAULT_DOUBLE_RESUME 21
+#define HF_HA_FAULT_STALE_INC_OBSERVE 22
+#define HF_HA_FAULT_COMMITTED_CANCELLED 23
+#define HF_HA_FAULT_PRECOMMIT_OK 24
+#define HF_HA_FAULT_SPAWN_IN_CLEANUP 25
+#define HF_HA_FAULT_BAD_TERMINAL_BOUND 26
+
+typedef struct {
+    unsigned int slot_id;
+    unsigned int inc;
+} hf_ha_handle_t;
+
+typedef struct {
+    unsigned int slot_id;
+    unsigned int next_inc;
+    unsigned int cur_inc;
+    int has_cur_inc;
+    unsigned int last_inc;
+    int has_last_inc;
+    unsigned int max_inc;
+    int active;
+} hf_ha_slot_t;
+
+typedef struct {
+    unsigned int dormant_id;
+    unsigned int payload;
+} hf_ha_dormant_t;
+
+typedef struct {
+    int consumed;
+    int arg_loans_active;
+    int pending_erasure;
+    int pending_verdicts;
+    int active_loans;
+    unsigned int inv_slot;
+    unsigned int inv_inc;
+} hf_ha_cont_t;
+
+typedef struct {
+    int live;
+    int started;
+    int phase;
+    int cancel_latched;
+    unsigned int body_events;
+    unsigned int cleanup_events;
+    int outcome;
+    unsigned int ok_val;
+} hf_ha_task_t;
+
+typedef struct {
+    int cancel_latched;
+    int in_cleanup;
+    unsigned int child_count;
+} hf_ha_scope_t;
+
+typedef struct {
+    unsigned int b_deliver;
+    unsigned int b_checkpoint;
+    unsigned int b_children_sum;
+    unsigned int b_collect;
+    unsigned int b_cleanup;
+    unsigned int b_quiesce;
+    unsigned int b_publish;
+    unsigned int b_normal_remaining;
+    unsigned int b_unstarted_suffix;
+    unsigned int b_normal_from_start;
+} hf_ha_bound_spec_t;
+
+typedef struct {
+    unsigned int b_decide;
+    unsigned int b_tail;
+    unsigned int b_cancel_suffix;
+    unsigned int b_commit_suffix;
+    unsigned int b_cancel_request;
+    unsigned int b_terminal_min;
+} hf_ha_bounds_t;
+
+typedef struct {
+    unsigned int inc[4];
+    int exh_rc;
+    int stale_obs;
+    int stale_cancel;
+    int loan_block_rc;
+    int res1_rc;
+    int res2_rc;
+    int disp_after_res_rc;
+    int zdisp_rc;
+    int z_erase;
+    int z_verd;
+    int z_loans;
+    int z_res_after_rc;
+    int pre_reply;
+    int pre_out;
+    int com_reply;
+    int com_out;
+    int dead_reply;
+    int clean_spawn_rc;
+    unsigned int latch_body;
+    int latch_out;
+    hf_ha_bounds_t bounds;
+} hf_ha_obs_t;
+
+static unsigned int hf_ha_max2(unsigned int a, unsigned int b) {
+    return (a >= b) ? a : b;
+}
+
+static unsigned int hf_ha_max3(unsigned int a, unsigned int b, unsigned int c) {
+    return hf_ha_max2(a, hf_ha_max2(b, c));
+}
+
+static void hf_ha_slot_init(hf_ha_slot_t *s, unsigned int slot_id, unsigned int max_inc) {
+    s->slot_id = slot_id;
+    s->next_inc = 0U;
+    s->cur_inc = 0U;
+    s->has_cur_inc = 0;
+    s->last_inc = 0U;
+    s->has_last_inc = 0;
+    s->max_inc = max_inc;
+    s->active = 0;
+}
+
+static int hf_ha_slot_equal(const hf_ha_slot_t *a, const hf_ha_slot_t *b) {
+    return a->slot_id == b->slot_id && a->next_inc == b->next_inc &&
+           a->cur_inc == b->cur_inc && a->has_cur_inc == b->has_cur_inc &&
+           a->last_inc == b->last_inc && a->has_last_inc == b->has_last_inc &&
+           a->max_inc == b->max_inc && a->active == b->active;
+}
+
+static int hf_ha_slot_spawn(hf_ha_slot_t *s, const hf_ha_dormant_t *d, hf_ha_handle_t *out_h) {
+    (void)d;
+    if (s->active) {
+        return HF_HA_SPAWN_CAPACITY;
+    }
+    if (s->max_inc < s->next_inc) {
+        return HF_HA_SPAWN_INC_EXHAUSTED;
+    }
+    out_h->slot_id = s->slot_id;
+    out_h->inc = s->next_inc;
+    s->cur_inc = s->next_inc;
+    s->has_cur_inc = 1;
+    s->last_inc = s->next_inc;
+    s->has_last_inc = 1;
+    s->next_inc += 1U;
+    s->active = 1;
+    return HF_HA_SPAWN_OK;
+}
+
+static void hf_ha_slot_release(hf_ha_slot_t *s) {
+    s->has_cur_inc = 0;
+    s->cur_inc = 0U;
+    s->active = 0;
+}
+
+static int hf_ha_slot_handle_live(const hf_ha_handle_t *h, const hf_ha_slot_t *s, int fault_mode) {
+    if (!s->active || !s->has_cur_inc || h->slot_id != s->slot_id) {
+        return 0;
+    }
+    if (h->inc != s->cur_inc) {
+        if (fault_mode == HF_HA_FAULT_STALE_INC_OBSERVE) {
+            return 1;
+        }
+        return 0;
+    }
+    return 1;
+}
+
+static int hf_ha_slot_observe(const hf_ha_handle_t *h, const hf_ha_slot_t *s, int fault_mode) {
+    return hf_ha_slot_handle_live(h, s, fault_mode);
+}
+
+static int hf_ha_slot_cancel(const hf_ha_handle_t *h, const hf_ha_slot_t *s, int fault_mode) {
+    return hf_ha_slot_handle_live(h, s, fault_mode)
+        ? HF_HA_CTRL_CANCEL_CANCELLED
+        : HF_HA_CTRL_NOT_LIVE;
+}
+
+static void hf_ha_cont_capture(
+    hf_ha_cont_t *k,
+    unsigned int inv_slot,
+    unsigned int inv_inc,
+    int arg_loans_active,
+    int pending_erasure,
+    int pending_verdicts,
+    int active_loans
+) {
+    k->consumed = 0;
+    k->arg_loans_active = arg_loans_active;
+    k->pending_erasure = pending_erasure;
+    k->pending_verdicts = pending_verdicts;
+    k->active_loans = active_loans;
+    k->inv_slot = inv_slot;
+    k->inv_inc = inv_inc;
+}
+
+static void hf_ha_cont_end_arg_loans(hf_ha_cont_t *k) {
+    k->arg_loans_active = 0;
+}
+
+static int hf_ha_cont_resume(hf_ha_cont_t *k, int fault_mode) {
+    if (k->consumed && fault_mode != HF_HA_FAULT_DOUBLE_RESUME) {
+        return HF_HA_CONT_CONSUMED;
+    }
+    if (k->arg_loans_active) {
+        return HF_HA_CONT_LOANS_ACTIVE;
+    }
+    k->consumed = 1;
+    k->pending_erasure = 0;
+    k->pending_verdicts = 0;
+    k->active_loans = 0;
+    return HF_HA_CONT_OK;
+}
+
+static int hf_ha_cont_dispose(hf_ha_cont_t *k) {
+    if (k->consumed) {
+        return HF_HA_CONT_CONSUMED;
+    }
+    if (k->arg_loans_active) {
+        return HF_HA_CONT_LOANS_ACTIVE;
+    }
+    k->consumed = 1;
+    k->pending_erasure = 0;
+    k->pending_verdicts = 0;
+    k->active_loans = 0;
+    return HF_HA_CONT_OK;
+}
+
+static int hf_ha_task_cancel_request(hf_ha_task_t *t) {
+    if (!t->live || t->phase == HF_HA_PHASE_TERMINAL) {
+        return HF_HA_CTRL_NOT_LIVE;
+    }
+    if (t->phase == HF_HA_PHASE_COMMITTED) {
+        t->cancel_latched = 1;
+        return HF_HA_CTRL_TOO_LATE;
+    }
+    t->cancel_latched = 1;
+    return HF_HA_CTRL_CANCEL_CANCELLED;
+}
+
+static void hf_ha_task_checkpoint(
+    hf_ha_task_t *t,
+    int ready,
+    unsigned int cleanup_cost,
+    unsigned int normal_val,
+    int fault_mode
+) {
+    if (!t->live) {
+        return;
+    }
+    if (!t->started) {
+        if (t->cancel_latched) {
+            t->live = 0;
+            t->phase = HF_HA_PHASE_TERMINAL;
+            t->body_events = 0U;
+            t->cleanup_events = cleanup_cost;
+            t->outcome = (fault_mode == HF_HA_FAULT_PRECOMMIT_OK)
+                ? HF_HA_OUT_OK
+                : HF_HA_OUT_CANCELLED;
+            t->ok_val = normal_val;
+        } else if (ready) {
+            t->live = 0;
+            t->started = 1;
+            t->phase = HF_HA_PHASE_TERMINAL;
+            t->cancel_latched = 0;
+            t->body_events += 1U;
+            t->cleanup_events = 0U;
+            t->outcome = HF_HA_OUT_OK;
+            t->ok_val = normal_val;
+        } else {
+            t->started = 1;
+            t->body_events += 1U;
+        }
+        return;
+    }
+    if (t->phase == HF_HA_PHASE_PRECOMMIT) {
+        if (t->cancel_latched) {
+            t->live = 0;
+            t->phase = HF_HA_PHASE_TERMINAL;
+            t->cleanup_events += cleanup_cost;
+            t->outcome = (fault_mode == HF_HA_FAULT_PRECOMMIT_OK)
+                ? HF_HA_OUT_OK
+                : HF_HA_OUT_CANCELLED;
+            t->ok_val = normal_val;
+        } else if (ready) {
+            t->live = 0;
+            t->phase = HF_HA_PHASE_TERMINAL;
+            t->body_events += 1U;
+            t->outcome = HF_HA_OUT_OK;
+            t->ok_val = normal_val;
+        } else {
+            t->body_events += 1U;
+        }
+    } else if (t->phase == HF_HA_PHASE_COMMITTED) {
+        t->live = 0;
+        t->phase = HF_HA_PHASE_TERMINAL;
+        t->body_events += 1U;
+        t->cleanup_events += cleanup_cost;
+        t->outcome = (fault_mode == HF_HA_FAULT_COMMITTED_CANCELLED)
+            ? HF_HA_OUT_CANCELLED
+            : HF_HA_OUT_OK;
+        t->ok_val = normal_val;
+    }
+}
+
+static void hf_ha_scope_init(hf_ha_scope_t *sc, int cancel_latched, int in_cleanup) {
+    sc->cancel_latched = cancel_latched;
+    sc->in_cleanup = in_cleanup;
+    sc->child_count = 0U;
+}
+
+static int hf_ha_scope_spawn(hf_ha_scope_t *sc, hf_ha_task_t *child, int fault_mode) {
+    if (sc->in_cleanup && fault_mode != HF_HA_FAULT_SPAWN_IN_CLEANUP) {
+        return HF_HA_SCOPE_IN_CLEANUP;
+    }
+    child->live = 1;
+    child->started = 0;
+    child->phase = HF_HA_PHASE_PRECOMMIT;
+    child->cancel_latched = sc->cancel_latched;
+    child->body_events = 0U;
+    child->cleanup_events = 0U;
+    child->outcome = HF_HA_OUT_NONE;
+    child->ok_val = 0U;
+    sc->child_count += 1U;
+    return HF_HA_SCOPE_OK;
+}
+
+static void hf_ha_compute_bounds(const hf_ha_bound_spec_t *spec, int fault_mode, hf_ha_bounds_t *out) {
+    unsigned int commit_rem;
+    out->b_decide = spec->b_deliver + spec->b_checkpoint;
+    out->b_tail = spec->b_children_sum + spec->b_collect + spec->b_cleanup +
+                  spec->b_quiesce + spec->b_publish;
+    out->b_cancel_suffix = out->b_tail;
+    commit_rem = (fault_mode == HF_HA_FAULT_BAD_TERMINAL_BOUND) ? 0U : spec->b_normal_remaining;
+    out->b_commit_suffix = commit_rem + out->b_tail;
+    out->b_cancel_request = out->b_decide +
+        hf_ha_max3(out->b_cancel_suffix, out->b_commit_suffix, spec->b_unstarted_suffix);
+    out->b_terminal_min = hf_ha_max2(spec->b_normal_from_start, out->b_cancel_request);
+}
+
+int hf_run_handler_trial(int fault_mode, hf_ha_obs_t *obs) {
+    hf_ha_slot_t slot;
+    hf_ha_slot_t saved_slot;
+    hf_ha_dormant_t dormant;
+    hf_ha_dormant_t saved_dormant;
+    hf_ha_handle_t h[4];
+    hf_ha_handle_t h_exh;
+    hf_ha_cont_t k1;
+    hf_ha_cont_t k2;
+    hf_ha_task_t t_pre;
+    hf_ha_task_t t_com;
+    hf_ha_task_t t_child;
+    hf_ha_scope_t sc_clean;
+    hf_ha_scope_t sc_latch;
+    hf_ha_bound_spec_t bspec;
+    unsigned int i;
+    int rc;
+
+    /* 1. Preassigned frame slots, incarnation exhaustion, stale observation refusal. */
+    hf_ha_slot_init(&slot, 0U, 3U);
+    dormant.dormant_id = 100U;
+    dormant.payload = 0x5AU;
+    for (i = 0U; i < 4U; i++) {
+        dormant.dormant_id = 100U + i;
+        rc = hf_ha_slot_spawn(&slot, &dormant, &h[i]);
+        if (rc != HF_HA_SPAWN_OK || h[i].inc != i || !slot.active) {
+            return 90;
+        }
+        obs->inc[i] = h[i].inc;
+        if (i == 1U) {
+            obs->stale_obs = hf_ha_slot_observe(&h[0], &slot, fault_mode);
+            if (obs->stale_obs != 0) {
+                return HF_HA_FAULT_STALE_INC_OBSERVE;
+            }
+            obs->stale_cancel = hf_ha_slot_cancel(&h[0], &slot, fault_mode);
+            if (obs->stale_cancel != HF_HA_CTRL_NOT_LIVE) {
+                return HF_HA_FAULT_STALE_INC_OBSERVE;
+            }
+        }
+        hf_ha_slot_release(&slot);
+    }
+    saved_slot = slot;
+    saved_dormant = dormant;
+    h_exh.slot_id = 99U;
+    h_exh.inc = 99U;
+    obs->exh_rc = hf_ha_slot_spawn(&slot, &dormant, &h_exh);
+    if (obs->exh_rc != HF_HA_SPAWN_INC_EXHAUSTED ||
+        !hf_ha_slot_equal(&slot, &saved_slot) ||
+        dormant.dormant_id != saved_dormant.dormant_id ||
+        dormant.payload != saved_dormant.payload ||
+        h_exh.slot_id != 99U || h_exh.inc != 99U) {
+        return 91;
+    }
+
+    /* 2. One-shot continuation capture, active-loan blocking, resume once, zero-shot dispose. */
+    hf_ha_cont_capture(&k1, 0U, 0U, 1, 0, 0, 1);
+    obs->loan_block_rc = hf_ha_cont_resume(&k1, fault_mode);
+    if (obs->loan_block_rc != HF_HA_CONT_LOANS_ACTIVE || k1.consumed) {
+        return 92;
+    }
+    hf_ha_cont_end_arg_loans(&k1);
+    obs->res1_rc = hf_ha_cont_resume(&k1, fault_mode);
+    if (obs->res1_rc != HF_HA_CONT_OK || !k1.consumed) {
+        return 93;
+    }
+    obs->res2_rc = hf_ha_cont_resume(&k1, fault_mode);
+    if (obs->res2_rc != HF_HA_CONT_CONSUMED) {
+        return HF_HA_FAULT_DOUBLE_RESUME;
+    }
+    obs->disp_after_res_rc = hf_ha_cont_dispose(&k1);
+    if (obs->disp_after_res_rc != HF_HA_CONT_CONSUMED) {
+        return 94;
+    }
+
+    hf_ha_cont_capture(&k2, 0U, 1U, 0, 1, 1, 1);
+    obs->zdisp_rc = hf_ha_cont_dispose(&k2);
+    obs->z_erase = k2.pending_erasure;
+    obs->z_verd = k2.pending_verdicts;
+    obs->z_loans = k2.active_loans;
+    obs->z_res_after_rc = hf_ha_cont_resume(&k2, fault_mode);
+    if (obs->zdisp_rc != HF_HA_CONT_OK || !k2.consumed ||
+        obs->z_erase != 0 || obs->z_verd != 0 || obs->z_loans != 0 ||
+        obs->z_res_after_rc != HF_HA_CONT_CONSUMED) {
+        return 95;
+    }
+
+    /* 3. Commit-vs-cancel arbitration. */
+    t_pre.live = 1;
+    t_pre.started = 1;
+    t_pre.phase = HF_HA_PHASE_PRECOMMIT;
+    t_pre.cancel_latched = 0;
+    t_pre.body_events = 1U;
+    t_pre.cleanup_events = 0U;
+    t_pre.outcome = HF_HA_OUT_NONE;
+    t_pre.ok_val = 42U;
+    obs->pre_reply = hf_ha_task_cancel_request(&t_pre);
+    if (obs->pre_reply != HF_HA_CTRL_CANCEL_CANCELLED || !t_pre.cancel_latched) {
+        return 96;
+    }
+    hf_ha_task_checkpoint(&t_pre, 1, 1U, 42U, fault_mode);
+    obs->pre_out = t_pre.outcome;
+    if (t_pre.phase != HF_HA_PHASE_TERMINAL || obs->pre_out != HF_HA_OUT_CANCELLED) {
+        return HF_HA_FAULT_PRECOMMIT_OK;
+    }
+
+    t_com.live = 1;
+    t_com.started = 1;
+    t_com.phase = HF_HA_PHASE_COMMITTED;
+    t_com.cancel_latched = 0;
+    t_com.body_events = 1U;
+    t_com.cleanup_events = 0U;
+    t_com.outcome = HF_HA_OUT_NONE;
+    t_com.ok_val = 7U;
+    obs->com_reply = hf_ha_task_cancel_request(&t_com);
+    if (obs->com_reply != HF_HA_CTRL_TOO_LATE || !t_com.cancel_latched) {
+        return 97;
+    }
+    hf_ha_task_checkpoint(&t_com, 0, 1U, 7U, fault_mode);
+    obs->com_out = t_com.outcome;
+    if (t_com.phase != HF_HA_PHASE_TERMINAL || obs->com_out != HF_HA_OUT_OK) {
+        return HF_HA_FAULT_COMMITTED_CANCELLED;
+    }
+    obs->dead_reply = hf_ha_task_cancel_request(&t_com);
+    if (obs->dead_reply != HF_HA_CTRL_NOT_LIVE) {
+        return 98;
+    }
+
+    /* 4. Scope cleanup forbids spawn; spawn-after-latch yields zero body events and OutCancelled. */
+    hf_ha_scope_init(&sc_clean, 0, 1);
+    obs->clean_spawn_rc = hf_ha_scope_spawn(&sc_clean, &t_child, fault_mode);
+    if (obs->clean_spawn_rc != HF_HA_SCOPE_IN_CLEANUP || sc_clean.child_count != 0U) {
+        return HF_HA_FAULT_SPAWN_IN_CLEANUP;
+    }
+
+    hf_ha_scope_init(&sc_latch, 1, 0);
+    if (hf_ha_scope_spawn(&sc_latch, &t_child, fault_mode) != HF_HA_SCOPE_OK ||
+        t_child.started || !t_child.cancel_latched || t_child.body_events != 0U) {
+        return 99;
+    }
+    hf_ha_task_checkpoint(&t_child, 1, 1U, 99U, fault_mode);
+    obs->latch_body = t_child.body_events;
+    obs->latch_out = t_child.outcome;
+    if (obs->latch_body != 0U || obs->latch_out != HF_HA_OUT_CANCELLED) {
+        return 100;
+    }
+
+    /* 5. Exact terminal bound calculation matching witness_delay5_commit10_tail1. */
+    bspec.b_deliver = 3U;
+    bspec.b_checkpoint = 2U;
+    bspec.b_children_sum = 0U;
+    bspec.b_collect = 0U;
+    bspec.b_cleanup = 1U;
+    bspec.b_quiesce = 0U;
+    bspec.b_publish = 0U;
+    bspec.b_normal_remaining = 10U;
+    bspec.b_unstarted_suffix = 0U;
+    bspec.b_normal_from_start = 11U;
+    hf_ha_compute_bounds(&bspec, fault_mode, &obs->bounds);
+    if (obs->bounds.b_decide != 5U ||
+        obs->bounds.b_commit_suffix != 11U ||
+        obs->bounds.b_cancel_request != 16U ||
+        obs->bounds.b_terminal_min != 16U) {
+        return HF_HA_FAULT_BAD_TERMINAL_BOUND;
+    }
+
+    return 0;
+}
+"""
+
+_HANDLER_POS_DRIVER_C: Final[str] = """\
+#include <stdio.h>
+
+int main(void) {
+    hf_ha_obs_t obs;
+    int rc = hf_run_handler_trial(HF_HA_FAULT_NONE, &obs);
+    if (rc != 0) return rc;
+    printf(
+        "inc0=%u inc1=%u inc2=%u inc3=%u exh=%d stale_obs=%d stale_cancel=%d "
+        "loan_block=%d res1=%d res2=%d disp_after_res=%d "
+        "zdisp=%d z_erase=%d z_verd=%d z_loans=%d z_res_after=%d "
+        "pre_reply=%d pre_out=%d com_reply=%d com_out=%d dead_reply=%d "
+        "clean_spawn=%d latch_body=%u latch_out=%d "
+        "b_decide=%u b_commit_suffix=%u b_cancel_request=%u b_terminal_min=%u\\n",
+        obs.inc[0], obs.inc[1], obs.inc[2], obs.inc[3],
+        obs.exh_rc, obs.stale_obs, obs.stale_cancel,
+        obs.loan_block_rc, obs.res1_rc, obs.res2_rc, obs.disp_after_res_rc,
+        obs.zdisp_rc, obs.z_erase, obs.z_verd, obs.z_loans, obs.z_res_after_rc,
+        obs.pre_reply, obs.pre_out, obs.com_reply, obs.com_out, obs.dead_reply,
+        obs.clean_spawn_rc, obs.latch_body, obs.latch_out,
+        obs.bounds.b_decide, obs.bounds.b_commit_suffix,
+        obs.bounds.b_cancel_request, obs.bounds.b_terminal_min
+    );
+    return 0;
+}
+"""
+
+_HANDLER_CCOMP_DRIVER_C: Final[str] = """\
+int main(void) {
+    hf_ha_obs_t obs;
+    int rc = hf_run_handler_trial(HF_HA_FAULT_NONE, &obs);
+    if (rc != 0) return rc;
+    if (obs.inc[0] != 0U || obs.inc[3] != 3U || obs.exh_rc != HF_HA_SPAWN_INC_EXHAUSTED) return 201;
+    if (obs.stale_obs != 0 || obs.stale_cancel != HF_HA_CTRL_NOT_LIVE) return 202;
+    if (obs.loan_block_rc != HF_HA_CONT_LOANS_ACTIVE || obs.res1_rc != HF_HA_CONT_OK ||
+        obs.res2_rc != HF_HA_CONT_CONSUMED || obs.zdisp_rc != HF_HA_CONT_OK) return 203;
+    if (obs.pre_reply != HF_HA_CTRL_CANCEL_CANCELLED || obs.pre_out != HF_HA_OUT_CANCELLED ||
+        obs.com_reply != HF_HA_CTRL_TOO_LATE || obs.com_out != HF_HA_OUT_OK ||
+        obs.dead_reply != HF_HA_CTRL_NOT_LIVE) return 204;
+    if (obs.clean_spawn_rc != HF_HA_SCOPE_IN_CLEANUP ||
+        obs.latch_body != 0U || obs.latch_out != HF_HA_OUT_CANCELLED) return 205;
+    if (obs.bounds.b_decide != 5U || obs.bounds.b_commit_suffix != 11U ||
+        obs.bounds.b_cancel_request != 16U || obs.bounds.b_terminal_min != 16U) return 206;
+    return 0;
+}
+"""
+
+_HANDLER_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
+    ("double_resume", "HF_HA_FAULT_DOUBLE_RESUME", 21),
+    ("stale_inc_observe", "HF_HA_FAULT_STALE_INC_OBSERVE", 22),
+    ("committed_cancelled", "HF_HA_FAULT_COMMITTED_CANCELLED", 23),
+    ("precommit_ok", "HF_HA_FAULT_PRECOMMIT_OK", 24),
+    ("spawn_in_cleanup", "HF_HA_FAULT_SPAWN_IN_CLEANUP", 25),
+    ("bad_terminal_bound", "HF_HA_FAULT_BAD_TERMINAL_BOUND", 26),
+)
+
+
+def verify_handler_c11_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
+    """Run freestanding C11 replay, 6 caught fault controls, and optional FreeHold CompCert 3.17 compile."""
+    from toolchain import compiler_diff, first_slice
+    from toolchain.hashing import sha256_bytes
+
+    default_ccomp = first_slice.default_freehold_ccomp() or first_slice.QUALIFIED_Q39_CCOMP
+    resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
+    if resolved_ccomp is None and ccomp_path is None and default_ccomp.is_file():
+        resolved_ccomp = default_ccomp.resolve()
+
+    opt_results: dict[str, dict[str, object]] = {}
+    first_stdout: str | None = None
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-handler-c11-") as tmp:
+        tmp_dir = Path(tmp)
+
+        freestanding_c = tmp_dir / "handler_freestanding.c"
+        freestanding_o = tmp_dir / "handler_freestanding.o"
+        freestanding_c.write_text(f"{_HANDLER_ORACLE_C}\n", encoding="utf-8", newline="\n")
+        free_comp = subprocess.run(
+            [
+                "cc",
+                "-std=c11",
+                "-ffreestanding",
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-c",
+                str(freestanding_c),
+                "-o",
+                str(freestanding_o),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        if free_comp.returncode != 0:
+            raise RuntimeError(
+                f"handler_laws freestanding C11 compilation failed:\n{free_comp.stderr.strip()}"
+            )
+
+        pos_c = tmp_dir / "handler_pos.c"
+        pos_c.write_text(
+            f"{_HANDLER_ORACLE_C}\n{_HANDLER_POS_DRIVER_C}\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        for opt in ("-O0", "-O2"):
+            exe = tmp_dir / f"handler_pos_{opt[1:]}"
+            comp = subprocess.run(
+                [
+                    "cc",
+                    "-std=c11",
+                    opt,
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    str(pos_c),
+                    "-o",
+                    str(exe),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            if comp.returncode != 0:
+                raise RuntimeError(f"handler_laws C11 compilation failed at {opt}:\n{comp.stderr.strip()}")
+            run = subprocess.run([str(exe)], cwd=exe.parent, capture_output=True, text=True, check=False, timeout=60)
+            if run.returncode != 0:
+                raise RuntimeError(
+                    f"handler_laws C11 oracle exited {run.returncode} at {opt}: {run.stderr.strip()}"
+                )
+            if run.stdout != _HANDLER_EXPECTED_STDOUT:
+                raise ValueError(
+                    f"handler_laws C11 stdout mismatch at {opt}: "
+                    f"expected {_HANDLER_EXPECTED_STDOUT!r}, got {run.stdout!r}"
+                )
+            if first_stdout is None:
+                first_stdout = run.stdout
+            opt_results[opt] = {
+                "returncode": run.returncode,
+                "stdout": run.stdout,
+                "stdout_sha256": sha256_bytes(run.stdout.encode("utf-8")),
+            }
+
+        fault_reports: list[dict[str, object]] = []
+        seen_exit_codes: set[int] = set()
+        for fault_name, fault_macro, expected_exit in _HANDLER_FAULT_CONTROLS:
+            fault_c = tmp_dir / f"handler_fault_{fault_name}.c"
+            fault_exe = tmp_dir / f"handler_fault_{fault_name}"
+            driver_c = f"int main(void) {{ hf_ha_obs_t obs; return hf_run_handler_trial({fault_macro}, &obs); }}\n"
+            fault_c.write_text(
+                f"{_HANDLER_ORACLE_C}\n{driver_c}",
+                encoding="utf-8",
+                newline="\n",
+            )
+            comp = subprocess.run(
+                [
+                    "cc",
+                    "-std=c11",
+                    "-O2",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    str(fault_c),
+                    "-o",
+                    str(fault_exe),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=60,
+            )
+            if comp.returncode != 0:
+                raise RuntimeError(
+                    f"handler_laws fault control {fault_name} compile failed:\n{comp.stderr.strip()}"
+                )
+            run = subprocess.run([str(fault_exe)], cwd=fault_exe.parent, capture_output=True, text=True, check=False, timeout=60)
+            if run.returncode != expected_exit or run.returncode == 0:
+                raise ValueError(
+                    f"handler_laws fault control {fault_name}: expected exit {expected_exit}, got {run.returncode}"
+                )
+            if run.returncode in seen_exit_codes:
+                raise ValueError(f"duplicate fault exit code {run.returncode} for {fault_name}")
+            seen_exit_codes.add(run.returncode)
+            fault_reports.append({
+                "name": fault_name,
+                "macro": fault_macro,
+                "caught": True,
+                "exit_code": run.returncode,
+                "expected_exit": expected_exit,
+            })
+
+        if resolved_ccomp is not None:
+            ccomp_c = tmp_dir / "handler_ccomp.c"
+            ccomp_c.write_text(
+                f"{_HANDLER_ORACLE_C}\n{_HANDLER_CCOMP_DRIVER_C}\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            comp_res = compiler_diff.compile_c([str(resolved_ccomp)], ccomp_c, tmp_dir / "ccomp_out")
+            if comp_res.exit_code != 0:
+                raise RuntimeError(f"FreeHold CompCert failed on handler_laws oracle: {comp_res.output}")
+            compcert_sail: dict[str, object] = {
+                "available": True,
+                "ccomp": str(resolved_ccomp),
+                "exit_code": comp_res.exit_code,
+                "assembly_sha256": comp_res.stream_sha256,
+                "assembly_line_count": comp_res.assembly_line_count,
+            }
+        else:
+            compcert_sail = {
+                "available": False,
+                "reason": "FreeHold ccomp executable not available",
+            }
+
+    return {
+        "freestanding_c11_checked": True,
+        "stdout": first_stdout or "",
+        "optimizations": opt_results,
+        "fault_controls": fault_reports,
+        "compcert_sail": compcert_sail,
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
