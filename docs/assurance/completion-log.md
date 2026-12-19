@@ -214,6 +214,10 @@ carry no completed hours.
 | Q25jr | X | 6 | 3–9 | n/a | n/a |
 | Q25js | I | 4 | 3–5 | n/a | n/a |
 | Q25jt | I | 3 | 2–4 | n/a | n/a |
+| Q25ju | I | 4 | 3–5 | n/a | n/a |
+| Q25jv | I | 1 | 1–1 | n/a | n/a |
+| Q25jw | I | 2 | 1–3 | n/a | n/a |
+| Q25jx | I | 4 | 2–6 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -9743,3 +9747,82 @@ endpoint still refuses. Older diagnostic bundles with the former
 endpoint need regeneration. Installed release and exact-image admission
 remain open. [Bundle contract](../../tools/README.md#offline-release-closure) ·
 [Controls](../../tools/tests/test_holdfast_release_maintenance.py)
+
+<a id="q25ju-qualify-symbolic-unsigned-decimal-interpolation"></a>
+
+## Q25ju · Qualify symbolic unsigned decimal interpolation
+
+This part of [Q25aw](../../PLAN.md#q25aw) carries 4 h (3–5).
+Q25aw retains 14 h (11–17).
+
+Default and explicit decimal formatting accept symbolic `u16`, `u32`, `u64`
+and `usize` through the lazily emitted decimal prelude while leaving `u8` on
+its dedicated digit helper. The C11 oracle checks 338 observations at each of
+`-O0` and `-O2`, covering zero, digit-count transitions, each width's maximum
+(including 20-digit `18446744073709551615`), prefix bytes, exact fit and full
+backing preservation on refusal. Two mutations to `holdfast_sync_tb_write_usize`
+(zero digit and reversal order) are caught. Rocq replays 96 boundary
+equalities via `vm_compute` with zero axioms. Symbolic `:b` formatting still
+refuses for all four widths. Release target qualification remains open.
+[Lowering controls](../../tools/tests/test_holdfast_sync_lowering.py)
+
+<a id="q25jv-qualify-top-level-erased-proof-checks-in-offline-lowering-inspection"></a>
+
+## Q25jv · Qualify top-level erased proof checks in offline lowering inspection
+
+This part of [Q25dt](../../PLAN.md#q25ch) carries 1 h (1–1).
+Q25dt retains 1 h (1–1).
+
+Offline verification in [lowering_inspection.py](../../tools/toolchain/lowering_inspection.py)
+no longer skips standalone `theorem`, `lemma` and `definition` entries in
+`erased_proof_sites`. It checks non-empty unique spans, optional visibility and
+comments before the keyword, exact declaration-name ownership, absence from
+`executable_signatures` and runtime `source_map` entries, and absence from
+emitted C function headers outside comments and literals. Offline tests cover
+nine rehashed negative controls and a positive control with comments naming
+the erased theorem, all with compiler stages patched to fail. Target-image
+inspection and wider producers remain open.
+[Inspection contract](../tooling/tooling-protocols.md#retained-lowering-snapshots) ·
+[Controls](../../tools/tests/test_holdfast_sync_dwarf_inspect.py)
+
+<a id="q25jw-qualify-post-reset-arena-reuse-and-live-grant-allocation-guards"></a>
+
+## Q25jw · Qualify post-reset arena reuse and live-grant allocation guards
+
+This part of [Q25bs](../../PLAN.md#q25bs) carries 2 h (1–3).
+Q25bs retains 4 h (1–7).
+
+[ArenaSystemsTrial](../../tools/rocq/arena_systems_trial.v) adds three
+zero-axiom theorems (`alloc_refused_while_grant_live`,
+`release_gate_refused_unless_quiescent` and
+`reset_enables_disjoint_backing_reuse_and_preserves_peaks`), bringing the
+audited inventory to 19 theorems under `rocqchk`. The freestanding C11 oracle
+matches across `-O0` and `-O2`, compiles with FreeHold CompCert 3.17, and
+catches 10 fault controls at exits 11–20, including live-grant allocation
+refusal (`HF_FAULT_ALLOC_WHILE_GRANT_LIVE`, exit 19) and active release-gate
+refusal (`HF_FAULT_RELEASE_GATE_WHILE_ACTIVE`, exit 20). It also checks double
+`end_alloc` refusal, post-reset four-slot backing reuse overwriting prior bytes
+with monotonic peaks, slot-table exhaustion, and invalid alignments `0` and `3`.
+Actual device DMA bindings (`Q25ej`) and target admission (`Q25am`–`Q25aq`)
+remain open. [Controls](../../tools/tests/test_holdfast_arena_systems_trial.py)
+
+<a id="q25jx-qualify-cross-cell-isolation-and-duplicate-request-guards-in-the-local-counter"></a>
+
+## Q25jx · Qualify cross-cell isolation and duplicate-request guards in the local counter
+
+This part of [Q25bi](../../PLAN.md#q25bi) carries 4 h (2–6).
+Q25bi retains 8 h (4–12).
+
+[ExtensionClients](../../tools/rocq/extension_clients.v) adds three
+zero-axiom theorems (`mut_client_cross_cell_handle_refused`,
+`mut_client_duplicate_req_id_refused` and
+`mut_client_precommit_join_and_postcancel_commit_refused`), bringing the
+audited inventory to 17 theorems under `rocqchk`. Three additional C11
+fault-control drivers bring the total to 11 caught controls, covering
+cross-cell handle and token isolation (`cross_cell_isolation`, exit 3),
+duplicate request-ID refusal across pending, committed and cancelled lifecycles
+(`duplicate_req_id`, exit 4), and precommit join, post-cancel commit and
+double-cancel refusal (`precommit_join_and_postcancel_guards`, exit 6) with
+full `memcmp` preservation of cell, token and output bytes on every refusal.
+CHERI/Ztso target transport (`Q25bt`) remains open.
+[Controls](../../tools/tests/test_holdfast_extension_clients.py)
