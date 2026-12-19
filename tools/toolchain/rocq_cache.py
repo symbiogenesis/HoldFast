@@ -8,9 +8,10 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import weakref
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from functools import cache
 from pathlib import Path
@@ -46,8 +47,43 @@ _ROCQLIB_ANCHOR_VOS: tuple[str, ...] = (
     "rocq-stdlib/rocq.d/micromega/Lia.vo",
 )
 
+NO_CACHE_ENV = "HOLDFAST_NO_CACHE"
+_NO_CACHE_LOCK = threading.Lock()
+_NO_CACHE_DEPTH = 0
+
+
+def cache_disabled() -> bool:
+    """Return True when persistent Rocq caches are bypassed for clean-room replay."""
+    with _NO_CACHE_LOCK:
+        if _NO_CACHE_DEPTH > 0:
+            return True
+    return os.environ.get(NO_CACHE_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+@contextlib.contextmanager
+def bypass_cache() -> Iterator[None]:
+    """Force clean-room Rocq compilation and kernel replay without cache reads or writes."""
+    global _NO_CACHE_DEPTH
+    with _NO_CACHE_LOCK:
+        _NO_CACHE_DEPTH += 1
+        previous = os.environ.get(NO_CACHE_ENV)
+        os.environ[NO_CACHE_ENV] = "1"
+    try:
+        yield
+    finally:
+        with _NO_CACHE_LOCK:
+            _NO_CACHE_DEPTH -= 1
+            if _NO_CACHE_DEPTH == 0:
+                if previous is None:
+                    os.environ.pop(NO_CACHE_ENV, None)
+                else:
+                    os.environ[NO_CACHE_ENV] = previous
+
+
 def support_cache_root() -> Path | None:
     """Return the persistent native Rocq `.vo` cache root, or `None` if unavailable."""
+    if cache_disabled():
+        return None
     cache = proofenv.build_root() / "rocq-support-cache"
     kind = proofenv.filesystem(cache)
     if not kind or kind in proofenv.CROSS_OS_FILESYSTEMS | proofenv.VOLATILE_FILESYSTEMS:
@@ -274,7 +310,11 @@ def materialize_units(
     active_compiler = list(compiler) if compiler is not None else [*proofenv.rocq_command(), "-q"]
     solver_ledger.check_prover_flags(active_compiler)
     active_compile = compile_fn if compile_fn is not None else _default_compile
-    active_cache = cache_dir if cache_dir is not None else (support_cache_root() if use_default_cache else None)
+    active_cache = (
+        None
+        if cache_disabled()
+        else (cache_dir if cache_dir is not None else (support_cache_root() if use_default_cache else None))
+    )
     active_digest = (
         compiler_digest
         if compiler_digest is not None
@@ -425,6 +465,8 @@ def use_cached_prelude(
     compiler: Sequence[str] | None = None,
 ) -> tuple[str, bool]:
     """Replace an inline prelude with a cached import when present."""
+    if cache_disabled():
+        return gallina, False
     shared = with_shared_prelude(gallina)
     if shared is None:
         return gallina, False
@@ -713,7 +755,7 @@ def check_kernel(
             if cache_dir is not None
             else (rocqchk_cache_root() if _unpatched_subprocess() else None)
         )
-        if use_cache
+        if use_cache and not cache_disabled()
         else None
     )
     chk_digest = compiler_sha256(cmd) if active_cache is not None else None
@@ -883,9 +925,13 @@ def compile_cached_unit(
     else:
         src_bytes = source_path.read_bytes()
     active_cache = (
-        cache_dir
-        if cache_dir is not None
-        else (compile_cache_root() if use_default_cache and _unpatched_subprocess() else None)
+        None
+        if cache_disabled()
+        else (
+            cache_dir
+            if cache_dir is not None
+            else (compile_cache_root() if use_default_cache and _unpatched_subprocess() else None)
+        )
     )
     comp_digest = compiler_sha256(active_compiler) if active_cache is not None else None
     cmd = [*active_compiler, name]

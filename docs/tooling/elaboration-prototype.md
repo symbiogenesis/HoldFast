@@ -647,6 +647,16 @@ one optional guard, 32 applications per goal or rule and 16 candidate
 instances. Guard proofs draw on ordinary facts in scope. They do not
 start another round of instantiation.
 
+## Finite-domain case splitting
+
+For Booleans and monomorphic nullary unions (up to 16 constructors, 4 variables,
+and 64 combinations), `FiniteDomainCaseProver` performs stateless exhaustive
+case splitting with convoy equality specialization. It delegates symbolic
+leaves to the propositional and arithmetic engines and emits pure Gallina
+terms for Rocq replay. See the
+[agent proof-authoring playbook](agent-proof-playbook.md) for the recommended
+proof workflow.
+
 ## Natural arithmetic
 
 The [grid example](../../examples/arithmetic.hf) uses a row number and

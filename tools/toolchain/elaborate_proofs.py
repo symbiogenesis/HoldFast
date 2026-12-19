@@ -31,6 +31,7 @@ from toolchain.elaborate_types import (
     _term,
 )
 from toolchain.proof_certificates import (
+    FiniteDomainCaseProver,
     FixedWidthIntOrderProver,
     NatAffineProver,
     NatAffineSearchLimitError,
@@ -1425,6 +1426,11 @@ class _ProofsMixin:
             if pre_proof is not None:
                 return pre_proof
             self.restore_metas(saved_pre)
+            saved_fd = self.snapshot_metas()
+            fd_proof = FiniteDomainCaseProver(self).prove(goal, all_facts)
+            if fd_proof is not None:
+                return fd_proof
+            self.restore_metas(saved_fd)
 
             # Only inline assertions have the statement context needed to
             # report a failed join and discharge unreachable branches.
@@ -1858,6 +1864,10 @@ class _ProofsMixin:
             if (pre_proof := PropositionalPrechecker(self).prove(goal, by_facts)) is not None:
                 return pre_proof
             self.restore_metas(saved_pre)
+            saved_fd = self.snapshot_metas()
+            if (fd_proof := FiniteDomainCaseProver(self).prove(goal, by_facts)) is not None:
+                return fd_proof
+            self.restore_metas(saved_fd)
 
         if goal_eq is not None:
             goal_type, lhs, rhs = goal_eq

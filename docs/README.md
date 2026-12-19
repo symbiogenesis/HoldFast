@@ -37,6 +37,7 @@ function in the browser, test an edge case, and fix a division guard.
 | [Dependent types](dependent-types/index.md) | Vector lengths that rule out invalid indices |
 | [Formal verification](formal-verification/index.md) | Contracts, proof obligations, and Rocq replay |
 | [Mathematical elaborator](tooling/elaboration-prototype.md) | Generic dependent mathematics, first-class proofs, and native Rocq kernel replay |
+| [Agent proof playbook](tooling/agent-proof-playbook.md) | Stateless proof-authoring loop, firewalled MCP harness, and clean-room verification commands |
 
 <a id="toolchain-and-ide"></a>
 
@@ -63,6 +64,7 @@ function in the browser, test an edge case, and fix a division guard.
 | [Pure compiler](tooling/pure-prototype.md) | Pure checking and Gallina emission |
 | [Parser](tooling/parser.md) | Native Menhir parser, Rocq-extracted pure parser, and generated syntax tests |
 | [Verification strategy](assurance/verification-strategy.md) | Proof boundaries, language design constraints, and research |
+| [Threat model](assurance/threat-model.md) | Verified guarantees, trusted computing base, explicit non-goals, and clean-room replay |
 | [Compiler route contract](assurance/compiler-route-contract.md) | Retained compiler route and source-to-artifact correspondence contract |
 | [Packet validator walkthrough](tooling/packet-walkthrough.md) | Run short, corrupt, and valid packets through the validator and inspect its writes and returned view |
 

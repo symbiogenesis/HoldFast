@@ -140,7 +140,7 @@ the same formatter on demand.
 | `--format off` on check/emission | Explicitly select the ordinary source-preserving default. |
 | `--format write` on check/emission | Explicitly opt into formatting this invocation; this mode is never inherited as a hidden build or dependency setting. |
 | `holdfast lint SOURCE` | Report the supported lint set without rewriting. |
-| `holdfast audit SOURCE [--freeze-contracts BASELINE] [--ratchet LEDGER]` | Check a standalone mathematical source and emit a reusable audit report. |
+| `holdfast audit SOURCE [--freeze-contracts BASELINE] [--ratchet LEDGER] [--no-cache]` | Check a standalone mathematical source and emit a reusable audit report. Pass `--no-cache` to bypass persistent Rocq caches for clean-room replay. |
 | Editor formatting | Offer layout for a complete supported syntax tree, including buffers with semantic errors. The editor applies the proposed edit. |
 
 Pure `check` and `emit` accept `--no-lint`. Syntax, type and constant evaluation

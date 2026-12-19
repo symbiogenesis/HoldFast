@@ -6,6 +6,9 @@ This strategy connects interpretation, proofs and compilation at the
 [release boundary](../language/first-release.md). The
 [FreeHold register](https://github.com/symbiogenesis/FreeHold/blob/main/docs/requirements-register.md)
 governs production obligations. [PLAN.md](../../PLAN.md) tracks implementation and qualification.
+See the [threat model](threat-model.md) for the single-page summary of
+verified guarantees, the trusted computing base, explicit non-goals, and
+clean-room replay commands.
 
 ## Language product contract
 
