@@ -103,6 +103,31 @@ this guarantee needs a copy, an independently owned handle, or a narrower
 interface. Exercise collection or relocation during a foreign call, an inline
 callback and a late callback after close, and validate malformed foreign values.
 
+### Refined foreign results
+
+Discharge refined input obligations at the call site. Admit a foreign result
+through a checked validator over a carrier safe to receive, through checked
+foreign implementation evidence, or under a declaration-scoped assumption
+allowed by the package policy. Bind an assumption to the exact foreign symbol,
+ABI and implementation identity, the clause it supplies, and its provenance
+and owner. Publish it through the [assumption closure](../extensions/assurance-profiles.md#composition-across-mixed-assurance)
+wherever callers or optimizations consume it. A validation failure follows a
+declared rejection path that preserves ownership. Exercise a malformed result,
+an unapproved premise and a changed foreign implementation under a retained
+receipt. [Cinch foreign code and targets](https://cinch.systems/learn/20-foreign-code-and-targets/)
+
+### Blocking foreign calls
+
+The hosted effect contract exposes opaque blocking calls transitively. A task
+running on a cooperative executor needs a checked bound for synchronous work
+between checkpoints. An offload adapter accounts for queue capacity, admission
+failure, worker ownership, completion and quiescence. An interrupt adapter
+accounts for delivery, acknowledgement, races and whether the interrupted
+operation can still access retained backing. Reclaim or reuse the backing
+only after establishing its quiescence contract. Qualify cancellation with
+the call queued, executing and completing concurrently with cancellation.
+[Checkpoint progress](../extensions/handlers-async.md#checkpoint-progress)
+
 ## Cancellation and transactions
 
 Structured tasks follow the [cancellation and resource rules](../extensions/handlers-async.md#cancellation-commit-and-all-exits).
@@ -172,6 +197,22 @@ cover caller behavior only. Run the locked trial in WSL or Linux with
 `python3 tools/run.py test --only holdfast_hosted_recovery --require-toolchain`.
 The [hosted application trial](../../PLAN.md#q25ei) covers recovery through
 the selected application's foreign binding.
+
+### Typed error context
+
+The hosted error-context trial attaches structured, typed fields to a declared
+failure as it propagates. Collect fields after failure from admitted values
+or valid snapshots, with explicit lifetime, disclosure and allocation policy.
+Keep the primary error and its resource result if context collection exhausts
+its budget. A bounded causal graph preserves shared causes using stable
+record-local identities. Serialization records a reference on a repeated node
+and documents any depth, node or byte truncation. Keep diagnostic data separate
+from the durable keys used to reconcile operations.
+
+Compare the success path with the same program without context collection.
+Check emitted code and measurement for any capture, allocation, formatting or
+evaluation cost before claiming zero success-path cost. Exercise a failure
+with shared or cyclic causes and an exhausted context budget.
 
 ## Application acceptance
 

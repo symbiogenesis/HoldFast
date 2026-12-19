@@ -110,6 +110,25 @@ and measured cost. Exercise an unavailable target guarantee and report the first
 missing law. The [machine contract](../extensions/unified-source-contract.md#machine-model)
 owns the instruction and device semantics.
 
+### Qualified target variants
+
+For a primitive with multiple implementations, freeze one portable baseline
+and bind each specialization to its preconditions, target feature and ABI
+requirements, and checked correspondence to the public operation. Replay
+result equivalence in Rocq, including exact bit patterns where required by
+the public contract. Establish each route's access, authority, effect and
+resource obligations against its own lowering. A runtime dispatcher may select
+the specialized route only with admitted feature evidence. Charge the selection
+and its storage in the caller's cost record.
+
+For a multiversion artifact, expose a test selector that forces the baseline
+in the same executable. The selected route goes in the run record. Compare
+the automatic and baseline routes under identical inputs and verify through
+route evidence that the specialization actually ran on a supported target.
+Exercise automatic fallback on a target without the feature and refuse forcing
+an unavailable specialization. Treat compile-time target selection as its own
+artifact comparison. [Cinch target profiles](https://cinch.systems/reference/19-targets-and-components/)
+
 ### Bounded byte search
 
 For a portable SIMD trial, find the first occurrence of a byte in a
@@ -123,6 +142,24 @@ Include a hit in the final byte, repeated matches and a miss. Reject a
 full-width tail load that reads beyond the span even if a later mask discards
 the extra bytes. Check the selected target instructions and accesses for each
 implementation. [Vector preservation cases](../extensions/unified-source-contract.md#qualification-cases)
+
+### Emitted-code audits
+
+The proposed bounded audit checks frozen performance constraints for a declared
+hot region in supported IR or object code. Bind the audit policy, exact input
+bytes, target, decoder and covered functions or instruction ranges. Include
+every reachable call edge needed by the policy. Report the offending source
+site and artifact offset for a forbidden spill, allocation or indirect call
+where the required maps and classifiers are available. Distinguish spills from
+other stack accesses using allocation provenance or an admitted machine-level
+classifier. Incomplete ranges, unresolved control flow,
+unsupported instructions and absent provenance report an inconclusive audit.
+
+Exercise a positive region and independent controls containing one prohibited
+operation each. Replay against a changed artifact or stale region map and
+require refusal. Keep the audit receipt alongside the measurement and
+[deployed-claim evidence](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
+It covers the declared static checks on its exact subject.
 
 ## Runtime costs and reproducibility
 

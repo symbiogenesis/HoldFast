@@ -35,6 +35,28 @@ e-class, while free variables retain their spelling.
   A negative control checks that `fun x => x` differs from `fun x => y`
   where `y` is free.
 
+### Opt-in rewrite lemmas
+
+The proposed rewrite registry names a checked equality theorem, an oriented
+pattern and its admitted scope. The pattern has a defined head and binds every
+variable used by its replacement or guard. Packages opt into exported rules by
+qualified identity. A rule may use erased premises, including facts established
+by a local branch. Each applied use carries a checked instantiation of the
+theorem and a proof of every premise in scope at that use. Branch-local facts
+expire on leaving the branch or when an operation invalidates their snapshot.
+Bound matching and saturation and report budget exhaustion. Definitional
+equality keeps the language's conversion rules.
+
+For executable simplification the optimization pass also establishes its
+[preservation obligations](unified-source-contract.md#optimization-stages-and-evidence)
+on the transformed IR. In particular, proof erasure provides no justification
+for dropping operand evaluation, observable effects, resource uses or failure
+exits. Report the theorem identity, matching source and IR sites, and applied
+proof or missed premise through [verification at a source site](../tooling/tooling-protocols.md#verification-at-a-source-site).
+Check the same rewrite under a valid guard and on a reachable unguarded path.
+Replay the certificates for the applied case and refuse a changed theorem or
+stale guard certificate. [Cinch laws and rewrites](https://cinch.systems/learn/19-rewrites-and-performance/)
+
 <a id="independent-minimal-cic-second-checker"></a>
 
 ## Independent minimal-CIC second proof checker

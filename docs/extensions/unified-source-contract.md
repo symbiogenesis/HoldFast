@@ -338,6 +338,31 @@ terms; adapted passes retain their terms. CompCert/LLVM independence and removal
 of non-commercial dependencies require closure audit and consumer retirement under
 the [compiler replacement duties](../assurance/compiler-route-contract.md#conditional-amendment-and-reviewer-requirements).
 
+#### Compiler latency and storage trials
+
+Measure dense numeric IDs and structure-of-arrays storage for compiler tables on
+the same held-out package closures as the existing representation. Include
+conversion and retention costs. Prove index bounds, allocation limits and
+preservation of checked references. Bind transient IDs to their snapshot and
+preserve the stable external identities consumed by proofs, diagnostics and
+incremental rebuilds.
+
+Compare a two-wave pipeline with serial checking. The first wave indexes
+headers and establishes declarations, explicit recursion groups and dependency
+order. The second checks independent bodies against that fixed environment,
+joining outputs and diagnostics in deterministic source order. Verify the
+checked output and refusal equivalence across worker counts and a clean rebuild.
+Exercise a body-only edit, a changed contract, an instance selection change and
+a stale proof. Include implementation and evidence edges where a consumer uses
+more than the published signature.
+
+Measure direct development emission and overlap of proof replay with code
+generation separately from admitted artifact latency. Publication and admission
+await the proof and resource checks for the exact selected output. Cancel or
+discard speculative output when dependencies change or replay fails. Record
+parse, index, body checking, replay, emission and join time along with peak
+memory and the set of obligations rechecked. [Cinch incremental compilation](https://cinch.systems/reference/18-artifacts-and-incremental/)
+
 ## Machine model
 
 The selected machine subset would replace Sail as the maintained architecture

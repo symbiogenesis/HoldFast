@@ -251,6 +251,7 @@ method name and source argument count must select a unique interface. When
 several bounds provide the same method, a helper with one bound can select the
 intended interface. The selected method's ordinary type, instance, loan and
 contract checks apply.
+[Proposed explicit dictionary selection](../extensions/metaprogramming.md#named-dictionaries-and-explicit-selection)
 
 ### Exported signatures
 

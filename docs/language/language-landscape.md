@@ -60,6 +60,23 @@ separates computation use from type use. HoldFast can infer type use for
 Inferring a permission or a security label from a use count would conflate
 [different properties](../assurance/verification-strategy.md#reading-the-graded-type-claims).
 
+## Cinch
+
+[Cinch's language tutorial](https://cinch.systems/learn/00-tutorial/) connects
+protocol specifications to executable transition functions. It also describes
+declared rewrite justifications, scoped compile-time inputs, target-specific
+primitive selection and state migrations. HoldFast uses those patterns to
+shape its own contracts.
+
+| Design idea | HoldFast contract |
+| --- | --- |
+| Executable transition functions and model checking | Keep the [finite-state machine checker](reference.md#finite-state-model-checking) tied to its exact transition subject and use independent evidence for the production interpretation. |
+| Rewrite rules and packed representations | Replay [opt-in rewrite lemmas](../extensions/proof-automation-kernel-diversity.md#opt-in-rewrite-lemmas) and discharge the lowering obligations of [packed representations](../extensions/quotients-relational-sessions.md#packed-representations). |
+| Explicit compile-time inputs and instance policies | Bind [snapshots](../extensions/metaprogramming.md#locked-external-inputs-and-replay) and [named dictionaries](../extensions/metaprogramming.md#named-dictionaries-and-explicit-selection) to locked package inputs. |
+| Feature selection and emitted evidence | Compare [qualified target variants](systems-profile.md#qualified-target-variants) using one portable baseline and [audits](systems-profile.md#emitted-code-audits) for declared hot regions. |
+| Foreign contracts and state evolution | Account for [refined foreign results](application-profile.md#refined-foreign-results), [blocking](application-profile.md#blocking-foreign-calls) and [consuming state migration](../extensions/quotients-relational-sessions.md#consuming-state-migration) in their own evidence closures. |
+| Incremental compiler and fast development route | Measure [storage and latency](../extensions/unified-source-contract.md#compiler-latency-and-storage-trials) with deterministic identities, diagnostics and rebuilds. |
+
 ## Blood
 
 Blood's [directory walker](https://blood-lang.org/bfd) passes a job to the

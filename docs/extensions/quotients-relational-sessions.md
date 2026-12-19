@@ -49,6 +49,20 @@ for both endpoints and support static checks for deadlock freedom.
   [quotient_transfer.v](../../tools/rocq/quotient_transfer.v) in Rocq 9.3.0 + `rocqchk`,
   closing `QT-per`, `QT-trocq`, and `QT-cast`. [Quotient transfer tests](../../tools/tests/test_holdfast_quotient_transfer.py)
 
+### Packed representations
+
+For a private packed Boolean sequence, relate the public length-indexed model
+to an explicitly sized byte or word representation. Specify the bit order,
+storage bound, logical length and canonical unused bits. Prove the two inverse
+laws on the admitted domains and the correspondence of each selected operation,
+including length, indexed read, update and capacity refusal. Retain the public
+equations and prove that writes preserve unrelated entries, the backing frame
+and any still-live views. Exercise empty and full values, partial words and
+noncanonical input. The [representation pass](unified-source-contract.md#optimization-stages-and-evidence)
+proves layout, erasure, authority and resource preservation for the actual packed
+code. An isomorphism at the mathematical view supplies the value relation.
+[Cinch representation examples](https://cinch.systems/)
+
 <a id="relational-and-information-flow-contracts"></a>
 
 ## Relational contracts and constant-time information flow
@@ -96,6 +110,25 @@ commit/cancel protocol under `R-12-097`.
   cancellation outcomes.
   The Rocq emitter admits exactly two branches per choice so the certificate
   covers the complete declared choice.
+
+### Consuming state migration
+
+The distributed upgrade trial uses a versioned migration that consumes the old
+state. Atomic commit transfers ownership and publishes the new state. A
+refusal before commit returns usable old state, including authority, queued
+work, and the durable identities and outcomes still covered by the replay
+window. A lost acknowledgement recovers the committed version by migration
+identity. Fresh migration and replay of the same identity must cause at most
+one ownership and durable state transition. Account for retained work and
+stale peer or handle generations across mixed-version operation.
+
+An additive field may reuse backing only with evidence for initialized new
+storage, layout, alignment, capacity, authority and alias compatibility.
+Exercise old and new peers through the declared compatibility window. Check
+refusal before commit, restart after commit before acknowledgement, replay, and
+retirement of the old generation. Each deployed version follows the
+[replacement admission contract](unified-source-contract.md#replacement-admission).
+[Cinch state evolution and temporal contracts](https://cinch.systems/learn/21-upgrades-and-contracts/)
 
 ## Proof obligations
 
