@@ -57,7 +57,7 @@ def _usage() -> str:
 
 def _guest_env() -> dict[str, str] | None:
     """Propagate clean-room cache bypass settings across the Windows-to-WSL boundary."""
-    if not os.environ.get("HOLDFAST_NO_CACHE"):
+    if not os.environ.get("HOLDFAST_NO_CACHE", ""):
         return None
     env = dict(os.environ)
     existing = [entry for entry in env.get("WSLENV", "").split(":") if entry]

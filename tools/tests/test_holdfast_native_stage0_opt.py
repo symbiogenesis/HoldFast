@@ -6,7 +6,6 @@ from __future__ import annotations
 import io
 import json
 from contextlib import redirect_stdout
-from pathlib import Path
 from typing import Any, Final, cast
 
 from tests.harness import TOOLS, Case, ensure

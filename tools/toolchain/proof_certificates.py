@@ -4034,7 +4034,7 @@ class FiniteDomainCaseProver:
         if idx >= len(candidates):
             return None
 
-        vid, vterm, vtype, kind, uinfo, _card = candidates[idx]
+        vid, vterm, _vtype, kind, uinfo, _card = candidates[idx]
         if kind == "bool":
             b_var = self.elab.fresh(_BOOL)
             truth = _term("bool", value=1)
@@ -4074,7 +4074,8 @@ class FiniteDomainCaseProver:
             match_t = _term("bool_match", motive_lam, vterm, yes_lam, no_lam)
             return _app(match_t, _apps(_constant("Refl"), _BOOL, vterm))
 
-        assert uinfo is not None
+        if uinfo is None:
+            return None
         u_type = _constant(uinfo.type_const)
         branch_proofs: list[_Term] = []
         branch_eq_vars: list[_Term] = []

@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 import weakref
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from functools import cache
 from pathlib import Path
@@ -49,31 +49,30 @@ _ROCQLIB_ANCHOR_VOS: tuple[str, ...] = (
 
 NO_CACHE_ENV = "HOLDFAST_NO_CACHE"
 _NO_CACHE_LOCK = threading.Lock()
-_NO_CACHE_DEPTH = 0
+_NO_CACHE_DEPTH = [0]
 
 
 def cache_disabled() -> bool:
     """Return True when persistent Rocq caches are bypassed for clean-room replay."""
     with _NO_CACHE_LOCK:
-        if _NO_CACHE_DEPTH > 0:
+        if _NO_CACHE_DEPTH[0] > 0:
             return True
     return os.environ.get(NO_CACHE_ENV, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 @contextlib.contextmanager
-def bypass_cache() -> Iterator[None]:
+def bypass_cache() -> Generator[None]:
     """Force clean-room Rocq compilation and kernel replay without cache reads or writes."""
-    global _NO_CACHE_DEPTH
     with _NO_CACHE_LOCK:
-        _NO_CACHE_DEPTH += 1
+        _NO_CACHE_DEPTH[0] += 1
         previous = os.environ.get(NO_CACHE_ENV)
         os.environ[NO_CACHE_ENV] = "1"
     try:
         yield
     finally:
         with _NO_CACHE_LOCK:
-            _NO_CACHE_DEPTH -= 1
-            if _NO_CACHE_DEPTH == 0:
+            _NO_CACHE_DEPTH[0] -= 1
+            if _NO_CACHE_DEPTH[0] == 0:
                 if previous is None:
                     os.environ.pop(NO_CACHE_ENV, None)
                 else:

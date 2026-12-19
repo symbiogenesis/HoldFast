@@ -128,10 +128,13 @@ def _validate_and_cli_flags() -> None:
 
         with patch.object(validate.subprocess, "run", side_effect=fake_run), redirect_stdout(io.StringIO()):
             code = validate.run(Path(tmp), (validate.Step("step", ("ok",), 5),), "test", no_cache=True)
-        ensure(code == 0 and len(seen_envs) == 1 and seen_envs[0] is not None, "validate.run failed")
-        ensure(seen_envs[0].get(rocq_cache.NO_CACHE_ENV) == "1", "validate --no-cache must export HOLDFAST_NO_CACHE=1")
+        seen_env = seen_envs[0] if len(seen_envs) == 1 else None
+        ensure(code == 0 and seen_env is not None, "validate.run failed")
+        if seen_env is None:
+            raise AssertionError("expected captured subprocess environment")
+        ensure(seen_env.get(rocq_cache.NO_CACHE_ENV) == "1", "validate --no-cache must export HOLDFAST_NO_CACHE=1")
         if os.name == "nt":
-            wslenv = seen_envs[0].get("WSLENV", "")
+            wslenv = seen_env.get("WSLENV", "")
             ensure(
                 any(entry.split("/", 1)[0] == rocq_cache.NO_CACHE_ENV for entry in wslenv.split(":") if entry),
                 f"Windows validate --no-cache must forward HOLDFAST_NO_CACHE via WSLENV, got {wslenv!r}",
@@ -139,7 +142,7 @@ def _validate_and_cli_flags() -> None:
 
     observed_parser_bypass: list[bool] = []
     with (
-        patch("toolchain.packages.build_package", side_effect=lambda *a, **kw: observed_parser_bypass.append(rocq_cache.cache_disabled()) or {}),
+        patch("toolchain.packages.build_package", side_effect=lambda *_a, **_kw: observed_parser_bypass.append(rocq_cache.cache_disabled()) or {}),
         redirect_stdout(io.StringIO()),
     ):
         status = holdfast_parser.main([
@@ -166,8 +169,8 @@ def _guest_env_forwarding() -> None:
         ensure(run_mod._guest_env() is None, "_guest_env should be None when HOLDFAST_NO_CACHE is unset")
     with patch.dict(os.environ, {rocq_cache.NO_CACHE_ENV: "1", "WSLENV": "FOO/u"}, clear=False):
         forwarded = run_mod._guest_env()
-        ensure(forwarded is not None, "_guest_env should return env when HOLDFAST_NO_CACHE is set")
-        assert forwarded is not None
+        if forwarded is None:
+            raise AssertionError("_guest_env should return env when HOLDFAST_NO_CACHE is set")
         entries = forwarded.get("WSLENV", "").split(":")
         ensure("FOO/u" in entries and rocq_cache.NO_CACHE_ENV in entries, f"unexpected WSLENV: {entries!r}")
 

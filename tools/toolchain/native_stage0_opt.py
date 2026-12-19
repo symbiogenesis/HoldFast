@@ -368,7 +368,7 @@ def verify_optimization_step(before_ir: Mapping[str, object], after_ir: Mapping[
                 f"folding {before_node.get('operator')!r} with 0 drops capability-register trap semantics",
             )
         if before_node.get("op") in {"cap_narrow", "mem_read", "mem_write"} and (
-            before_node.get("bounds_checked") is True and after_node.get("bounds_checked") is False
+            (before_node.get("bounds_checked") is True and after_node.get("bounds_checked") is False)
             or after_node.get("widens_bounds") is True
         ):
             raise Stage0OptRefusalError(

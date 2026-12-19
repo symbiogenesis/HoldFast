@@ -1286,7 +1286,7 @@ def _finite_domain_unit_limits() -> None:
     prover = FiniteDomainCaseProver(elab)
     cands = prover._candidate_vars(goal_4, facts)
     ensure(len(cands) == 4, f"expected 4 finite candidates, got {len(cands)}")
-    ensure(4 ** 4 > MAX_FINITE_CASE_COMBINATIONS, "test fixture must exceed combination budget")
+    ensure(MAX_FINITE_CASE_COMBINATIONS < 4 ** 4, "test fixture must exceed combination budget")
     ensure(prover.prove(goal_4, facts) is None, "expected budget refusal for 4^4 finite combinations")
     ensure(prover.prove(goal, ()) is None, "expected pure non-union goal to defer away from FiniteDomainCaseProver")
 
