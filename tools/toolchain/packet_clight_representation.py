@@ -177,7 +177,30 @@ def _decision(work: Path, source: bytes, observation: Record, manifest: Record) 
     }
 
 
-def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decision: Record | None = None) -> None:
+def _header(work: Path, source: bytes, observation: Record, manifest: Record) -> Record:
+    from toolchain import packet_clight_header
+
+    nodes = cast("list[str]", observation["nodes"])
+    moves, text = packet_clight_header.observed_equality(nodes, manifest)
+    if sha256_bytes(("\n".join(nodes) + "\n").encode("ascii")) != observation["nodes_sha256"]:
+        raise ValueError("validator header digest differs from the checked nodes")
+    binding = text.encode()
+    audit = _unit(work, "PacketClightHeader.v", source + binding, {
+        "observed_header": (), "observed_header_moves": (),
+        "header_operation_types": packet_clight._USED, "header_memory": packet_clight._USED,
+        "header_execution": _CALL_ASSUMPTIONS, "header_to_decision": _CALL_ASSUMPTIONS,
+    }, ("Econst_long (Int64.repr 2%Z) (Tlong Unsigned noattr)",
+        "Econst_long (Int64.repr 3%Z) (Tlong Unsigned noattr)", "Int64.repr 3"))
+    return {
+        **audit, "proof_source_sha256": sha256_bytes(source), "binding_sha256": sha256_bytes(binding),
+        "nodes_sha256": observation["nodes_sha256"], "additional_moves": moves,
+        "checksum_as_flags_index_refused": True, "header_reads_proved": True, "length_widening_proved": True,
+        "guard_execution_proved": False, "exit_blocks_proved": False, "external_call_laws_proved": False,
+    }
+
+
+def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decision: Record | None = None,
+           header: Record | None = None) -> None:
     """Preserve standalone context reports for the earlier consumers."""
     if whole is None:
         for module, report in reports.items():
@@ -187,12 +210,15 @@ def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decisio
     if decision is not None:
         roots.append("PacketClightDecision")
         whole = decision
+    if header is not None:
+        roots.append("PacketClightHeader")
+        whole = header
     whole["checked_modules"] = roots
     whole["context_axioms"] = packet_clight._context(work, roots)
 
 
 def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
-            caller: bool = False, loop: bool = False, decision: bool = False) -> Record:
+            caller: bool = False, loop: bool = False, decision: bool = False, header: bool = False) -> Record:
     """Keep the existing observer and report formats for each earlier consumer."""
     compiler = ccomp.resolve(strict=True)
     if file_sha256(compiler) != packet_clight._CCOMP:
@@ -212,6 +238,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         raise ValueError("packet representation receipt has uncommitted inputs")
     observer = _committed(root, closure, _OBSERVER)
     memory = _committed(root, closure, _MEMORY)
+    decision = decision or header
     loop = loop or decision
     caller = caller or loop
     if read or caller:
@@ -222,6 +249,9 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         observer += b"\n" + _committed(root, closure, "PacketLoop.ml")
     if decision:
         observer += b"\n" + _committed(root, closure, "PacketDecision.ml")
+    if header:
+        observer += b"\n" + _committed(root, closure, "PacketHeader.ml")
+    prefix = None
     validator = None
     whole = None
     execution = None
@@ -276,7 +306,13 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
             observation = packet_clight_decision.observe(work)
             internal["decision"] = observation
             validator = _decision(work, _committed(root, closure, "PacketClightDecision.v"), observation, manifest)
-        _audit(work, reports, whole, validator)
+        if header:
+            from toolchain import packet_clight_header
+
+            observation = packet_clight_header.observe(work)
+            internal["header"] = observation
+            prefix = _header(work, _committed(root, closure, "PacketClightHeader.v"), observation, manifest)
+        _audit(work, reports, whole, validator, prefix)
     if (file_sha256(compiler) != packet_clight._CCOMP or file_sha256(path) != digest
             or packet_clight._retained_dump(directory, target) != dump
             or first_slice._revision(root) != revision or corpus.committed_source_closure(root, revision) != closure):
@@ -296,7 +332,18 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         "compiler_replayed": True, "proof_replayed": True, "production_admission": False,
         "full_machine_refinement_closed": False, "missing_deployed_evidence": binding["missing_deployed_evidence"],
     }
-    if validator is not None:
+    if prefix is not None:
+        result.update(scope="holdfast-packet-clight-header", execution=execution, linkage=linkage, caller=branch,
+                      loop=whole, decision=validator, header=prefix, premises=[
+            "The private rebuild faithfully observes the Q39 validator and both helpers.",
+            "The 64-bit program resolves the reader and checksum definitions in the validator compartment.",
+            "The initialized spans fit the bounded arena and all six packet descriptor stores succeed separately.",
+            "Framing succeeds. The fragment starts after the eight-byte scrub with both pointers in registers.",
+            "For composition with the decision, the complete packet prefix covers the declared extent and the "
+            "header and length guards succeed, preserving memory and the five checksum inputs.",
+            "Q39 external functions implement the thirty-nine recorded operations silently without changing memory.",
+        ])
+    elif validator is not None:
         result.update(scope="holdfast-packet-clight-decision", execution=execution, linkage=linkage, caller=branch,
                       loop=whole, decision=validator, premises=[
             "The private rebuild faithfully observes the Q39 validator and both helpers.",
