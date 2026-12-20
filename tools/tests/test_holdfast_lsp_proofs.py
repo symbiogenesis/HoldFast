@@ -80,5 +80,40 @@ def _proof_overlay() -> None:
     ensure(cast("dict[str, object]", replies[11]["error"])["code"] == -32602, "closed buffer retained a proof result")
 
 
+def _probe_overlay() -> None:
+    source = _OPEN.replace("public Nat", "public lemma Four(Nat n) requires n == 4 ensures n == 4 proof {}\r\npublic Nat")
+    changed = source.replace("if (n == 4)", "if (n == 5)")
+
+    def probe(identity: int, version: int) -> dict[str, object]:
+        return _request("holdfast/probeProof", {"textDocument": {**_DOCUMENT, "version": version},
+                                                 "position": {"line": 3, "character": 30},
+                                                 "candidate": "Four(n)"}, identity)
+
+    messages = [
+        _request("initialize"), _notice("initialized"),
+        _notice("textDocument/didOpen", {"textDocument": {**_DOCUMENT, "version": 1,
+                                                         "languageId": "holdfast", "text": source}}),
+        probe(2, 1), _change(2, changed), probe(3, 1), probe(4, 2),
+        _request("textDocument/hover", {"textDocument": _DOCUMENT,
+                                        "position": {"line": 3, "character": 30}}, 5),
+        _request("shutdown", identity=6), _notice("exit"),
+    ]
+    process = subprocess.run([*server_command(), "--proof-hover"], input=b"".join(map(frame, messages)),
+                             capture_output=True, timeout=180, check=False)
+    ensure(process.returncode == 0 and not process.stderr, f"proof probe server failed: {process.stderr!r}")
+    replies = {reply["id"]: reply for reply in read_replies(BytesIO(process.stdout)) if "id" in reply}
+    first = cast("dict[str, object]", replies[2].get("result"))
+    ensure(isinstance(first, dict) and first["fits"] is True and first["status"] == "unresolved",
+           f"probe failed: {replies[2]}")
+    ensure(cast("dict[str, object]", replies[3]["error"])["code"] == -32801, "accepted stale document")
+    second = cast("dict[str, object]", replies[4]["result"])
+    ensure(second["fits"] is False and second["version"] == 2 and first["sourceHash"] != second["sourceHash"],
+           f"returned stale observation: {second}")
+    ensure("?bound (unresolved)" in str(replies[5]["result"]), "probe replaced the open hole")
+
+
 def cases() -> list[Case]:
-    return [Case("LSP mathematical proof hover tracks exact open buffer", _proof_overlay, lane="toolchain")]
+    return [
+        Case("LSP mathematical proof hover tracks exact open buffer", _proof_overlay, lane="toolchain"),
+        Case("LSP mathematical proof probe is read-only and versioned", _probe_overlay, lane="toolchain"),
+    ]

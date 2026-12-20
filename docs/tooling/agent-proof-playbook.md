@@ -38,18 +38,41 @@ Keep code, contracts, and proofs together in one `.hf` file:
 ## 2. Using the firewalled proof harness (MCP)
 
 [proof_harness.py](../../tools/toolchain/proof_harness.py) exposes a clean-room
-stdio MCP server (`holdfast-parser proof-harness --serve-mcp`) with six tools
+stdio MCP server (`holdfast-parser proof-harness --serve-mcp`) with seven tools
 behind HoldFast's license, minimal-CIC, zero-axiom, statement-digest, and cold
 `rocqchk` firewall:
 
 | Tool | Use |
 | --- | --- |
 | `list_obligations` | Enumerate `.hf` or `tools/rocq/*.v` obligations with locations and SHA-256 statement digests |
+| `probe_proof` | [Try a proof expression](#trying-a-proof-expression) in the local context of a named hole |
 | `search_premises` | Deterministically retrieve tracked `tools/rocq/*.v` lemmas ranked by identifier/symbol overlap |
 | `step_proof` | Step tactic-by-tactic through a Rocq goal state via pinned `pyrocq-server` |
 | `verify_candidate_proof` | Check a candidate Rocq proof against the exact expected statement digest with cold `rocqchk` |
 | `golf_proof` | Shorten an already verified proof while preserving its exact statement digest and zero-axiom verdict |
 | `query_rocq_cache` | Read-only inspection of `rocq_cache` state, entry counts, and `cache_bypassed` status |
+
+### Trying a proof expression
+
+Pass the standalone mathematical module text as `source`, the zero-based
+UTF-8 byte offset of the `?` in `by ?step` as `offset`, and one expression
+such as `Identity(n)` as `candidate` to `probe_proof`. The candidate can use
+up to 4,096 UTF-8 bytes. It must fill the whole justification of an
+assertion, a calculation step or a `proof by` declaration and contain no
+holes. The native parser checks the proposed replacement in memory.
+
+The reply identifies the original source, candidate, occurrence, expected
+proposition and local context. `fits` reports whether elaboration built a
+proof there. The checker shows the candidate's inferred type when available,
+and on failure gives a diagnostic and the first missing premise it can
+identify. Earlier errors can prevent reaching the site. Other open goals
+can contribute provisional hypotheses.
+
+Even a fitting candidate leaves the goal unresolved. To establish the
+claim, edit the source and run the [ordinary audit](authoring-tools.md#compiler-commands-and-publication).
+The [editor request](lsp-prototype.md#mathematical-proof-hover) also works
+on an unsaved buffer. [Probe tests](../../tools/tests/test_holdfast_proof_probe.py) ·
+[Rattle proof probes](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md#proofs)
 
 ## 3. Preventing contract drift and verifying passes
 

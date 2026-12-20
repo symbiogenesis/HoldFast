@@ -66,6 +66,11 @@ def _validate_result(response: dict[str, object], request: dict[str, object], di
     if compilation and type(response.get("editorServices")) is not bool:
         raise ValueError("compiler worker returned invalid editor-service availability")
     if response["ok"]:
+        if request["action"] == "probe":
+            from toolchain.proof_probe import validate_probe
+
+            validate_probe(response, request)
+            return
         if request["action"] == "authoring":
             _validate_authoring(response, cast("str", request["source"]))
             return
