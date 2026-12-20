@@ -9,6 +9,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
@@ -1121,8 +1122,14 @@ public u32 ThroughPure(u32 x) ~> calls(P.ReadPort) ensures result == x => P.Read
         lock = workspace / "lock.json"
         _lock_root(workspace, "client", "v1", lock)
         policy = assurance_presets.parse_policy({"preset": "safe", "approved_environment": ["spec/device-bridge"]})
-        report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, policy, replay=True)
+        report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, policy, replay=True,
+                                                              show="Device.ReadThrough")
         ensure(report.status == "accepted", f"expected replay with approved environment: {report.violations}")
+        view = cast("dict[str, object]", report.coverage["statement_review"])
+        rows = cast("dict[str, dict[str, object]]", view["declarations"])
+        ensure(view["assumptions"] == ["DeviceAbi"] and {row["subject"] for row in rows.values()} == {
+            "Device.ReadThrough", "Device.LocalRead", "Device.ReadPort",
+        }, f"wrong resolved statement dependencies: {view}")
 
         for module, declaration, path in (("Device", "ReadThrough", "device"),
                                           ("Client", "ThroughDevice", "client -> device")):
@@ -1166,7 +1173,7 @@ public u32 Unused(u32 x) ~> none ensures result == x => x;
 """})
         _write_pkg(workspace, "client", "v1", {"provider": "v1"}, {"Client": """module Client;
 import Library as Lib;
-public u32 Call(u32 x) ~> calls(Lib.Used) ensures result == x
+public u32 Call(u32 x) ~> calls(Lib.Used) ensures result == Lib.Used(x)
 {
     let r = Lib.Used(x);
     return r;
@@ -1178,8 +1185,12 @@ public u32 Call(u32 x) ~> calls(Lib.Used) ensures result == x
 
         output = StringIO()
         with redirect_stdout(output):
-            ensure(holdfast_parser.main([*command, "--replay"]) == 0, "inventory publication failed")
+            ensure(holdfast_parser.main([*command, "--replay", "--show", "Client.Call"]) == 0,
+                   "inventory publication failed")
         report = json.loads(output.getvalue())
+        review = report["coverage"]["statement_review"]
+        ensure(review["subject"] == "Client.Call" and any(row.get("subject") == "Library.Used"
+               for row in review["declarations"].values()), f"lost imported definition: {review}")
         unused = next(claim for claim in report["claims"] if claim["declaration"] == "Unused")
         ensure(report["status"] == "accepted" and unused["status"] == "established"
                and unused["endpoint"] == "source-verified" and unused["assumptions"] == [],
@@ -1193,6 +1204,12 @@ public u32 Call(u32 x) ~> calls(Lib.Used) ensures result == x
             ensure(holdfast_parser.main(verify_command) == 0, "cold inventory replay failed")
         ensure(json.loads(rebuilt.getvalue()) == report, "cold replay returned different proof records")
 
+        digest = review["statement_sha256"]
+        review["statement_sha256"] = "0" * 64
+        publication.write_text(json.dumps(report), encoding="utf-8")
+        with redirect_stderr(StringIO()):
+            ensure(holdfast_parser.main(verify_command) == 1, "modified statement review passed cold verification")
+        review["statement_sha256"] = digest
         report["claims"].remove(unused)
         report["claims_sha256"] = json_digest(report["claims"])
         coverage = report["coverage"]

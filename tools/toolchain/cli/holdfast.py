@@ -379,6 +379,7 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     audit = commands.add_parser("audit", help="audit mathematical contracts and kernel assumptions without source edits")
     audit.add_argument("source", type=Path)
+    audit.add_argument("--show", metavar="NAME", help="show checked statements and their resolved definitions")
     audit.add_argument("--freeze-contracts", type=Path, metavar="BASELINE",
                        help="protect existing public contracts and require prior obligations from a .hf file")
     audit.add_argument("--ratchet", type=Path, metavar="LEDGER",
@@ -486,9 +487,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.no_cache:
             with rocq_cache.bypass_cache():
                 return contract_audit.run(Path(__file__).resolve().parents[3], args.source,
-                                          frozen=args.freeze_contracts, ratchet=args.ratchet)
+                                          frozen=args.freeze_contracts, ratchet=args.ratchet, show=args.show)
         return contract_audit.run(Path(__file__).resolve().parents[3], args.source,
-                                  frozen=args.freeze_contracts, ratchet=args.ratchet)
+                                  frozen=args.freeze_contracts, ratchet=args.ratchet, show=args.show)
     if args.command in {"sarif", "sarif-validate"}:
         return _sarif(args)
     if args.command == "sarif-qualify-reader":

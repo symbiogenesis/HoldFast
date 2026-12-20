@@ -957,8 +957,11 @@ def evaluate_package_assurance(
     replay: bool = False,
     use_replay_cache: bool = True,
     previous_report: Mapping[str, object] | None = None,
+    show: str | None = None,
 ) -> AssuranceReport:
     """Evaluate a locked HoldFast package closure under the given assurance policy."""
+    if show is not None and not replay:
+        raise ValueError("statement review requires --replay")
     raw_lock, lock_obj, root_pkg, root_rev = packages.read_lock(lock_path)
     lock_sha256 = sha256_bytes(raw_lock)
 
@@ -1061,8 +1064,7 @@ def evaluate_package_assurance(
     if policy.preset == "complete" and policy.pending_required_goals != "reject":
         violations.append("complete preset requires pending_required_goals = 'reject'")
 
-    scoped_assumptions = any(item.declarations for items in pkg_assumptions.values() for item in items)
-    navigation = Navigation() if scoped_assumptions else None
+    navigation = Navigation()
     outputs: dict[str, CheckedElaboration] = {}
     elaboration_error: str | None = None
     try:
@@ -1224,7 +1226,8 @@ def evaluate_package_assurance(
             "signature_sha256": exp.signature_sha256,
         })
 
-    dependencies = _declaration_dependencies(declarations, navigation, reachable_mods) if navigation is not None else {}
+    scoped_assumptions = any(item.declarations for items in pkg_assumptions.values() for item in items)
+    dependencies = _declaration_dependencies(declarations, navigation, reachable_mods) if scoped_assumptions else {}
 
     def propagated_assumptions(exp: _ExportedDecl) -> tuple[tuple[str, ...], tuple[str, ...]]:
         found_assumptions: list[str] = []
@@ -1520,6 +1523,19 @@ def evaluate_package_assurance(
         "missing_coverage": sorted(set(missing_coverage)),
     }
 
+    if outputs:
+        from toolchain import statement_review
+
+        try:
+            view = statement_review.inspect(outputs, navigation, show if kernel_checked else None)
+        except ValueError as exc:
+            violations.append(str(exc))
+        else:
+            if view is not None:
+                view["assumptions"] = sorted({assumption for claim in claims
+                                               if f"{claim.module}.{claim.declaration}" == show
+                                               for assumption in claim.assumptions})
+                coverage["statement_review"] = view
     has_unestablished = any(c.status == "unestablished" for c in claims)
     dedup_violations = tuple(dict.fromkeys(violations))
     status: ReportStatus = "refused" if (dedup_violations or has_unestablished) else "accepted"
@@ -1589,7 +1605,11 @@ def verify_package_assurance(
     retained_report: Mapping[str, object],
 ) -> AssuranceReport:
     """Reconstruct and cold-replay a locked package's published assurance inventory."""
-    report = evaluate_package_assurance(root, workspace, lock_path, policy, replay=True, use_replay_cache=False)
+    coverage = retained_report.get("coverage")
+    view = coverage.get("statement_review") if isinstance(coverage, dict) else None
+    subject = view.get("subject") if isinstance(view, dict) else None
+    report = evaluate_package_assurance(root, workspace, lock_path, policy, replay=True, use_replay_cache=False,
+                                        show=subject if isinstance(subject, str) else None)
     if report.status != "accepted":
         raise ValueError("package assurance replay refused: " + "; ".join(report.violations))
     fresh, reason = verify_evidence_freshness(retained_report, report.lock_sha256, report.closure_sha256, policy)

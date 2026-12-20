@@ -466,7 +466,7 @@ def _run_check_assurance(root: Path, args: argparse.Namespace) -> dict[str, obje
         return report.to_dict()
     previous = _load_structured_file(args.previous_report) if args.previous_report is not None else None
     report = assurance_presets.evaluate_package_assurance(
-        root, args.workspace, args.lock, policy, replay=args.replay, previous_report=previous,
+        root, args.workspace, args.lock, policy, replay=args.replay, previous_report=previous, show=args.show,
     )
     return report.to_dict()
 
@@ -1987,6 +1987,7 @@ def main(argv: list[str] | None = None) -> int:
     assurance.add_argument("--policy", type=Path, help="TOML or JSON assurance policy file")
     assurance.add_argument("--replay", action="store_true", help="replay emitted Gallina in Rocq 9.3.0 with rocqchk")
     assurance_reports = assurance.add_mutually_exclusive_group()
+    assurance_reports.add_argument("--show", metavar="MODULE.NAME", help="review a checked statement with --replay")
     assurance_reports.add_argument("--previous-report", type=Path, help="prior report JSON to check against flag-only downgrades")
     assurance_reports.add_argument("--verify-report", type=Path, help="cold-replay and compare a published assurance inventory")
     pkg_evidence = commands.add_parser(
