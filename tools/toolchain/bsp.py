@@ -126,7 +126,10 @@ class BuildGraph:
             base = self.workspace / name / str(row["revision"])
             files: list[Object] = []
             generated = self.generated_digests.get(config.lock_digest, {})
-            for module, relative in _object(row["modules"]).items():
+            inputs = dict(_object(row["modules"]))
+            inputs.update({module: _object(receipt)["input"]
+                           for module, receipt in _object(row.get("mappings", {})).items()})
+            for module, relative in inputs.items():
                 files.append({"uri": (base / str(relative)).as_uri(), "kind": 1, "generated": False})
                 if module in generated:
                     path = self.store / config.lock_digest / f"{module}.v"
@@ -149,6 +152,8 @@ class BuildGraph:
             row = _object(value)
             for module, rel in _object(row["modules"]).items():
                 modules[module] = (row["instance"], _object(row["files"])[str(rel)])
+            for module, receipt in _object(row.get("mappings", {})).items():
+                modules[module] = (row["instance"], _object(receipt)["source_sha256"])
         if receipts.keys() != modules.keys() or outputs.keys() != modules.keys():
             raise ValueError("incomplete batch module inventory")
         order = batch.get("build_order")

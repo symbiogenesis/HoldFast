@@ -994,8 +994,7 @@ def evaluate_package_assurance(
     pkg_deps: dict[str, list[str]] = {}
     dependency_edges: list[dict[str, object]] = []
     for pkg_name, pkg_entry in sorted(raw_packages.items()):
-        mods = cast("Mapping[str, str]", pkg_entry["modules"])
-        for mod_name in mods:
+        for mod_name in packages.module_names(pkg_entry):
             module_to_pkg[mod_name] = pkg_name
         deps = cast("Mapping[str, str]", pkg_entry["dependencies"])
         pkg_deps[pkg_name] = sorted(deps)

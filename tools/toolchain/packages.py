@@ -16,6 +16,7 @@ from toolchain import borrow_origins, mathematical, mathematical_authoring, pars
 from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.atomic import atomic_path
 from toolchain.authoring import OPT_IN_MATHEMATICAL_LINTS, Finding
+from toolchain.content_mapping import MappedModule, map_input
 from toolchain.elaborate import FRONTEND_SOURCES, _Elaborator, elaborate_package
 from toolchain.elaborate_types import (
     PROOF_PRELUDE,
@@ -40,6 +41,7 @@ MODULE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 FILE_PART = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*")
 MAX_PACKAGES = 64
 MAX_FILES = 256
+MAX_MAPPINGS = 32
 MAX_INPUT_BYTES = 1024 * 1024
 MAX_CLOSURE_BYTES = 16 * MAX_INPUT_BYTES
 MAX_GENERATED_BYTES = 32 * MAX_INPUT_BYTES
@@ -50,7 +52,7 @@ PRODUCER_INPUTS = (
     "run.py", "pyproject.toml", "uv.lock", "opam/rocq.lock", "opam/menhir.lock", "toolchain/atomic.py",
     "toolchain/cli/__init__.py", "toolchain/cli/holdfast_parser.py", "toolchain/packages.py", "toolchain/commands.py", "toolchain/pyversion.py",
     "toolchain/toolenv.py", "toolchain/corpus.py", "toolchain/env.py", "toolchain/proofenv.py",
-    "toolchain/mathematical.py", "toolchain/mathematical_authoring.py",
+    "toolchain/mathematical.py", "toolchain/mathematical_authoring.py", "toolchain/content_mapping.py",
 )
 
 
@@ -114,6 +116,11 @@ class Closure:
     sources: dict[str, bytes]
     scopes: dict[str, PackageScope]
     files: set[Path]
+    mappings: dict[str, MappedModule] = field(default_factory=dict)
+
+
+def module_names(entry: Mapping[str, object]) -> set[str]:
+    return _object(entry["modules"], "modules").keys() | _object(entry.get("mappings", {}), "mappings").keys()
 
 
 @dataclass
@@ -178,6 +185,7 @@ def resolve(workspace: Path, root_name: str, root_revision: str, producer: Objec
     selected: dict[str, tuple[str, str]] = {}
     active: list[str] = []
     sources: dict[str, bytes] = {}
+    mappings: dict[str, MappedModule] = {}
     scopes: dict[str, PackageScope] = {}
     files: set[Path] = set()
     total_bytes = 0
@@ -208,7 +216,7 @@ def resolve(workspace: Path, root_name: str, root_revision: str, producer: Objec
             raise ValueError(f"stale package lock: manifest for {name}@{revision} changed")
         files.add(path)
         manifest = tomllib.loads(raw.decode("utf-8"))
-        if (set(manifest) - {"policy"} != {"name", "revision", "edition", "target", "modules", "dependencies", "inputs"}
+        if (set(manifest) - {"policy", "mappings"} != {"name", "revision", "edition", "target", "modules", "dependencies", "inputs"}
                 or (manifest["name"], manifest["revision"]) != (name, revision)
                 or manifest["edition"] != "math-2" or manifest["target"] != "rocq-gallina"):
             raise ValueError(f"unsupported manifest identity, fields, edition or target in {path}")
@@ -222,13 +230,19 @@ def resolve(workspace: Path, root_name: str, root_revision: str, producer: Objec
             visit(dep, dep_revision, f"{name}@{revision}")
         active.pop()
         declared = _object(manifest["modules"], "modules")
-        if not declared or not isinstance(manifest["inputs"], list):
+        requests = _object(manifest.get("mappings", {}), "mappings")
+        if not (declared or requests) or not isinstance(manifest["inputs"], list):
             raise ValueError(f"package {name} needs declared modules and an input list")
+        if len(mappings) + len(requests) > MAX_MAPPINGS:
+            raise ValueError("package closure exceeds the mapping limit")
+        if declared.keys() & requests.keys():
+            raise ValueError(f"duplicate mapped module in {name}")
         paths: dict[str, str | None] = {}
-        for module, rel in sorted(declared.items()):
+        for module in sorted(declared.keys() | requests.keys()):
             _token(module, MODULE, "module name")
             if module == "HoldFast.Numerics" or module in sources:
                 raise ValueError(f"duplicate or built-in module path {module}")
+        for module, rel in sorted(declared.items()):
             if not isinstance(rel, str) or not rel.endswith(".hf") or rel in paths:
                 raise ValueError(f"invalid or duplicate module path in {name}: {rel!r}")
             paths[rel] = module
@@ -236,40 +250,64 @@ def resolve(workspace: Path, root_name: str, root_revision: str, producer: Objec
             if not isinstance(item, str) or item in paths or item == MANIFEST:
                 raise ValueError(f"invalid or duplicate build input in {name}")
             paths[item] = None
+        selected_inputs: dict[str, tuple[str, str]] = {}
+        for module, request in sorted(requests.items()):
+            spec = _object(request, "mapping")
+            rel = spec.get("input")
+            if (spec.keys() != {"input", "decoder"} or not isinstance(rel, str)
+                    or not rel.endswith(".json") or rel not in paths or rel in selected_inputs):
+                raise ValueError(f"{module}: mapping requires a distinct declared JSON input and decoder")
+            selected_inputs[rel] = module, _token(spec["decoder"], NAME, "decoder")
         digests = {}
+        receipts: Object = {}
         for rel, declared_module in sorted(paths.items()):
             input_path = _path(base, rel)
             if len(files) >= MAX_FILES:
                 raise ValueError("package closure exceeds the file limit")
             files.add(input_path)
-            body = _read(input_path, MAX_SOURCE_BYTES if declared_module is not None else MAX_INPUT_BYTES)
+            bounded = declared_module is not None or rel in selected_inputs
+            body = _read(input_path, MAX_SOURCE_BYTES if bounded else MAX_INPUT_BYTES)
             total_bytes += len(body)
             if total_bytes > MAX_CLOSURE_BYTES:
                 raise ValueError("package closure exceeds the input byte budget")
             digests[rel] = _sha(body)
             if declared_module is not None:
                 sources[declared_module] = body
+            elif rel in selected_inputs:
+                module, decoder = selected_inputs[rel]
+                if locked is not None and _object(row.get("files"), "locked files").get(rel) != digests[rel]:
+                    raise ValueError(f"stale package lock: mapped input {name}@{revision}/{rel} changed")
+                mapped = map_input(module, decoder, input_path, body)
+                mappings[module] = mapped
+                sources[module] = mapped.source
+                receipts[module] = {"input": rel, "decoder": decoder, "source_sha256": _sha(mapped.source),
+                                    "origins": {key: list(span) for key, span in mapped.origins.items()}}
         entry: Object = {"revision": revision, "manifest_sha256": manifest_digest, "files": digests,
                          "dependencies": dependencies, "modules": declared, "edition": manifest["edition"], "target": "rocq-gallina"}
         if parsed_policy is not None:
             entry["policy"] = parsed_policy[0]
+        if receipts:
+            entry["mappings"] = receipts
         instance = _sha(_encode([name, entry, {dep: packages[dep]["instance"] for dep in dependencies}]))
         entry["instance"] = instance
         if locked is not None and _encode(row) != _encode(entry):
             raise ValueError(f"stale package lock: inputs for {name}@{revision} changed")
         packages[name] = entry
-        visible = set(declared)
+        owned = module_names(entry)
+        visible = owned.copy()
         for dep in dependencies:
-            visible.update(_object(packages[dep]["modules"], "dependency modules"))
+            visible.update(module_names(packages[dep]))
         package_policy = parsed_policy[1] if parsed_policy is not None else None
-        for module in declared:
+        for module in sorted(owned):
             scopes[module] = PackageScope(instance, frozenset(visible), manifest["edition"], package_policy)
 
     visit(root_name, root_revision, "workspace root")
     lock: Object = {"schema": 1, "root": [root_name, root_revision], "packages": packages, "producer": producer}
     if locked is not None and _encode(locked) != _encode(lock):
         raise ValueError("stale or malformed package lock inventory")
-    return Closure(lock, sources, scopes, files)
+    if len(_encode(lock)) + 1 > MAX_INPUT_BYTES:
+        raise ValueError("package lock exceeds the byte limit")
+    return Closure(lock, sources, scopes, files, mappings)
 
 
 def _publish(destination: Path, value: Object, protected: set[Path]) -> None:
@@ -352,7 +390,7 @@ def checked_modules(
         if inspection is not None:
             if inspection.module is None:
                 root_package = _object(_object(closure.lock["packages"], "packages")[name], "root package")
-                for module in _object(root_package["modules"], "root modules"):
+                for module in module_names(root_package):
                     inspection.origins[module] = []
             elif inspection.module in closure.sources:
                 inspection.origins[inspection.module] = []
