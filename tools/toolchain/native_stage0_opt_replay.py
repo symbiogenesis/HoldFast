@@ -92,9 +92,11 @@ def _stmt(node: Node) -> str:
             return f"(IRWrite {_REGS[node['cap']['name']]} {_expr(node['index'])} {_expr(node['value'])})"
         case "cap_attenuate" if node["cap"]["op"] == "var":
             read, write = str(node["keep_read"]).lower(), str(node["keep_write"]).lower()
-            return f"(IRCap 1 {_REGS[node['cap']['name']]} (CapAttenuate {read} {write}))"
+            dst = _REGS[node.get("dst", "buf")]
+            return f"(IRCap {dst} {_REGS[node['cap']['name']]} (CapAttenuate {read} {write}))"
         case "cap_move" if node["src"]["op"] == "var":
-            return f"(IRCap 1 {_REGS[node['src']['name']]} CapMove)"
+            dst = _REGS[node.get("dst", "buf")]
+            return f"(IRCap {dst} {_REGS[node['src']['name']]} CapMove)"
         case "loan_acquire":
             return f"(IRLoanAcquire {int(node['loan'])})"
         case "loan_restore":

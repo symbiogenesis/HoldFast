@@ -147,6 +147,12 @@ def _differential_projection_case() -> None:
     ensure(0 < cast("int", summary["changed_cases"]) < 110, "need rewrites and retained expressions")
     ensure(projection.count(b"Example ") == len(refs), "missing differential proof")
     ensure(all(f"Example {name} :".encode() in projection for name in refs), "unaudited differential proof")
+    buf = {"op": "var", "name": "buf"}
+    for node in ({"op": "cap_attenuate", "cap": buf, "keep_read": True, "keep_write": False},
+                 {"op": "cap_move", "src": buf}):
+        ensure(native_stage0_opt_replay._stmt(node).startswith("(IRCap 1 1 "), "wrong implicit destination")
+        ensure(native_stage0_opt_replay._stmt({**node, "dst": "x"}).startswith("(IRCap 0 1 "),
+               "projection ignored the capability destination")
 
 
 def _wrong_fold_case() -> None:
@@ -162,6 +168,22 @@ def _wrong_fold_case() -> None:
     detail = str(refused.exception)
     ensure("native_stage0_opt_cases.v" in detail and "Unable to unify" in detail,
            f"wrong fold missed the evaluator comparison: {detail[:700]}")
+
+
+def _wrong_destination_case() -> None:
+    original = native_stage0_opt._opt_node
+
+    def redirect_move(node: dict[str, object], counts: dict[str, int]) -> dict[str, object]:
+        optimized = original(node, counts)
+        if optimized.get("op") == "cap_move":
+            optimized["dst"] = "x"
+        return optimized
+
+    with patch.object(native_stage0_opt, "_opt_node", redirect_move), TestCase().assertRaises(RuntimeError) as refused:
+        native_stage0_opt.qualify_native_stage0_opt(ROOT)
+    detail = str(refused.exception)
+    ensure("native_stage0_opt_cases.v" in detail and "Unable to unify" in detail,
+           f"misdirected capability move missed the evaluator comparison: {detail[:700]}")
 
 
 def _clients_and_cli_case() -> None:
@@ -205,5 +227,7 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt unsound-rewrite negative controls", _negative_controls_case),
         Case("NativeStage0Opt projects the generated differential corpus", _differential_projection_case),
         Case("NativeStage0Opt rejects a wrong Python fold through Rocq", _wrong_fold_case, lane="toolchain"),
+        Case("NativeStage0Opt rejects a changed capability destination through Rocq",
+             _wrong_destination_case, lane="toolchain"),
         Case("NativeStage0Opt real clients and CLI subcommands", _clients_and_cli_case, lane="toolchain"),
     ]
