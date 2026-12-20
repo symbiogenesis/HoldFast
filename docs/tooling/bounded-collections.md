@@ -37,12 +37,41 @@ afterward. A shared element loan still in use blocks that update.
 [Public library contract](../language/first-release.md#public-standard-library) ·
 [Relocation rules](../language/first-release.md#relocation-and-storage-reuse)
 
+## Moving a FIFO in arrival order
+
+`MoveFifo` transfers the queue between two disjoint, initialized byte spans.
+Pass both spans and both pairs of head and count by `ref`. The destination
+must be empty with room for the live bytes. No element loan may remain
+in use during the move.
+
+For example, start with five slots, head three and count three. The move
+copies slots 3 and 4, then slot 0, into destination slots 0 through 2.
+It never reads slots 1 or 2. Both heads become zero, the source count
+becomes zero and the destination count becomes three. The caller may reuse
+the source immediately. Its inactive bytes remain initialized and may
+retain data. The destination suffix stays unchanged.
+
+The first range has length `min(count, capacity - head)`. A second range
+copies any remaining bytes from slot zero. An empty queue, including one
+with zero capacity, needs no byte access. A full queue moves every byte.
+The operation uses constant scratch space, reads and writes exactly
+`count` bytes and needs no per-slot flags. Logical occupancy follows
+the head and count. The operation is specific to initialized byte spans.
+It does not transfer ownership of arbitrary values in vacant storage.
+
+The [FIFO proofs](../../tools/rocq/bounded_fifo.v) check the generated
+destination and metadata against the queue's logical order, and relate the
+two source ranges to the occupied slots. The
+[C11 checks](../../tools/tests/fixtures/bounded_collections.c) record each
+copy address independently and drain the destination after overwriting
+the old storage.
+
 ## Moving the backing store
 
 The [slot client](../../examples/collection_slots.hf) uses two disjoint
 `Slots<byte, 256>` buffers. If the span has capacity `c`, initialize the
 first `c` source slots and leave the destination vacant. Move all `c`
-bytes, including inactive entries. Moving just the live count could lose
+bytes, including inactive entries. Moving just a physical prefix could lose
 the tail of a wrapped FIFO. Keep the head and count unchanged and use the
 new storage for subsequent operations. Move the map's key and value
 buffers separately before using the map again.
@@ -68,11 +97,11 @@ afterward. Reusing the vacated storage requires fresh initialization.
 
 At capacity `c`, the caller supplies `c` bytes for the vector, ring or set,
 and `2c` bytes for the map, plus the descriptors and scalar state above.
-Vector and FIFO operations make at most one byte access. A map or set
+Apart from relocation, vector and FIFO operations make at most one byte access. A map or set
 operation compares at most `count` keys. Beyond the scan, map removal
 reads at most three bytes and writes at most two. Other map operations
 need at most one extra read and two writes. Set updates need at most one
-extra read and one write. Scratch space is constant. The emitted functions
+extra read and one write. Scratch space is constant. These operations
 use at most four scalar locals each and can call the key scan once.
 
 Run the [collection tests](../../tools/tests/test_holdfast_bounded_collections.py)

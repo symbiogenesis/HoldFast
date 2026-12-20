@@ -334,4 +334,159 @@ Proof.
   - destruct effect as (_ & unchanged & same_count). now rewrite unchanged, same_count, app_nil_r.
 Qed.
 
+Local Abbreviation copy := (holdfast_Span_CopyPrefix byte).
+Local Abbreviation slice := (holdfast_Span_Slice byte).
+Local Abbreviation restore := (holdfast_Span_Restore byte).
+Local Abbreviation leIndex := (holdfast_int_le 4).
+
+Local Transparent value.
+
+Lemma at_most a b : leIndex a b = (value a <=? value b).
+Proof.
+  apply eq_true_iff_eq. rewrite W.le by reflexivity. rewrite Nat.leb_le.
+  unfold value. pose proof (W.range 4 a). pose proof (W.range 4 b). lia.
+Qed.
+
+Local Opaque value.
+
+Lemma first_range s d h n p :
+  read (copy d (slice s h n) n) p =
+    if value p <? value n then read s (add h p) else read d p.
+Proof.
+  change (read (copy d (slice s h n) n) p) with
+    (if holdfast_in_extent p zero n
+           then read s (add h (add zero (sub p zero))) else read d p).
+  rewrite holdfast_int_sub_add. unfold holdfast_in_extent.
+  change (holdfast_extent_end zero n) with n.
+  now rewrite at_most, value_zero, below.
+Qed.
+
+Lemma second_range s d k n p :
+  let r := sub n k in
+  read (restore d (copy (slice d k r) s r)) p =
+    if (value k <=? value p) && (value p <? value n) then read s (sub p k) else read d p.
+Proof.
+  cbv zeta.
+  change (read (restore d (copy (slice d k (sub n k)) s (sub n k))) p) with
+    (if holdfast_in_extent p (add k zero) (sub n k)
+           then read s (add zero (sub p (add k zero))) else read d p).
+  assert (same : add k zero = k).
+  { apply value_inj. rewrite (sum_bounded _ _ k); rewrite value_zero; lia. }
+  rewrite same. change zero with holdfast_usize_zero. rewrite holdfast_int_usize_zero_left.
+  unfold holdfast_in_extent, holdfast_extent_end.
+  assert (end_at : (if holdfast_int_eq 4 k holdfast_usize_zero then sub n k else add k (sub n k)) = n).
+  { destruct (holdfast_int_eq 4 k holdfast_usize_zero) eqn:E; [|apply holdfast_int_sub_add].
+    apply holdfast_int_eq_true in E. subst k.
+    now rewrite <- (holdfast_int_usize_zero_left (sub n holdfast_usize_zero)), holdfast_int_sub_add. }
+  now rewrite end_at, at_most, below.
+Qed.
+
+Definition moved := holdfast_d124_MoveFifo_post_dst.
+
+Lemma tail_index s h p :
+  value h <= value (len s) -> value p < value (len s) - value h ->
+  add h p = slot (len s) h (value p).
+Proof.
+  intros bound inside. apply value_inj.
+  rewrite slot_position by lia. rewrite (proj2 (Nat.ltb_lt _ _) inside).
+  apply (sum_bounded _ _ (len s)). lia.
+Qed.
+
+Theorem move_fifo_byte s h n d dh p :
+  valid s h n -> value n <= value (len d) ->
+  read (moved s h n d dh zero) p =
+    if value p <? value n then read s (slot (len s) h (value p)) else read d p.
+Proof.
+  intros [live head] fits. unfold moved, holdfast_d124_MoveFifo_post_dst, holdfast_d117_CopyFifoRun_post_dst.
+  set (k := sub (len s) h).
+  assert (room : value k = value (len s) - value h) by (unfold k; apply difference; lia).
+  rewrite at_most. destruct (Nat.leb_spec0 (value n) (value k)) as [one_run|wrapped].
+  - rewrite first_range. destruct (Nat.ltb_spec0 (value p) (value n)); [|reflexivity].
+    now rewrite (tail_index s h p) by lia.
+  - assert (guard : leIndex (sub n k) (sub (len d) k) = true).
+    { rewrite at_most, !difference by lia. apply Nat.leb_le. lia. }
+    assert (bound : leIndex k (len d) = true) by (rewrite at_most; apply Nat.leb_le; lia).
+    rewrite bound, guard.
+    set (first := copy d (slice s h k) k).
+    change (read (restore first (copy (slice first k (sub n k)) s (sub n k))) p =
+      if value p <? value n then read s (slot (len s) h (value p)) else read d p).
+    unfold first.
+    rewrite second_range, first_range.
+    destruct (Nat.leb_spec0 (value k) (value p)), (Nat.ltb_spec0 (value p) (value n)),
+      (Nat.ltb_spec0 (value p) (value k)); try lia; cbn [andb]; try reflexivity.
+    + f_equal. apply value_inj. rewrite difference, slot_position by lia.
+      rewrite (proj2 (Nat.ltb_ge (value p) (value (len s) - value h)) ltac:(lia)). lia.
+    + now rewrite (tail_index s h p) by lia.
+Qed.
+
+Lemma contents_ext (xs ys : list byte) : length xs = length ys ->
+  (forall i, i < length xs -> nth_error xs i = nth_error ys i) -> xs = ys.
+Proof.
+  revert ys. induction xs as [|x xs IH]; intros [|y ys] same entries; try discriminate; [reflexivity|].
+  cbn [length] in same, entries.
+  pose proof (entries 0 (Nat.lt_0_succ _)) as first. cbn [nth_error] in first.
+  injection first as equal. subst y. f_equal. apply IH; [lia|].
+  intros i bound. exact (entries (S i) ltac:(lia)).
+Qed.
+
+Theorem move_fifo s h n d dh :
+  valid s h n -> value n <= value (len d) ->
+  let out := moved s h n d dh zero in
+  let count := holdfast_d124_MoveFifo_post_dstCount s h n d dh zero in
+  let head := holdfast_d124_MoveFifo_post_dstHead s h n d dh zero in
+  holdfast_d124_MoveFifo s h n d dh zero = true /\
+  holdfast_d124_MoveFifo_post_src s h n d dh zero = s /\
+  holdfast_d124_MoveFifo_post_srcHead s h n d dh zero = zero /\
+  holdfast_d124_MoveFifo_post_srcCount s h n d dh zero = zero /\
+  head = zero /\ count = n /\ len out = len d /\ valid out head count /\
+  contents out head (value count) = contents s h (value n) /\
+  (forall p, ~live_slot s zero zero p) /\
+  (forall p, live_slot out head count p <-> value p < value n).
+Proof.
+  intros wf fits out count head.
+  assert (size : len out = len d).
+  { unfold out, moved, holdfast_d124_MoveFifo_post_dst. repeat match goal with |- context [if ?b then _ else _] => destruct b end; reflexivity. }
+  change head with zero. change count with n.
+  do 7 (split; [reflexivity || exact size|]).
+  split; [split; [now rewrite size | right; apply value_zero]|].
+  assert (at_zero : forall i, i < value n -> value (slot (len out) zero i) = i).
+  { intros i live. rewrite size, slot_position, value_zero by (rewrite ?value_zero; lia).
+    destruct (Nat.ltb_spec0 i (value (len d) - 0)); lia. }
+  split.
+  - apply contents_ext; rewrite !contents_length; [reflexivity|].
+    intros i live. rewrite !contents_index by assumption.
+    unfold out at 1. rewrite move_fifo_byte by assumption.
+    rewrite at_zero by assumption. now rewrite (proj2 (Nat.ltb_lt _ _) live).
+  - split.
+    + intros p (i & bound & _). rewrite value_zero in bound. lia.
+    + intro p. split.
+      * intros (i & bound & ->). now rewrite at_zero.
+      * intro bound. exists (value p). split; [assumption|].
+        apply value_inj. now rewrite at_zero.
+Qed.
+
+(* The physical source indices of the two contiguous copies. *)
+Definition move_reads s h n :=
+  let k := value (len s) - value h in
+  seq (value h) (Nat.min (value n) k) ++ seq 0 (value n - k).
+
+Theorem move_fifo_reads s h n :
+  valid s h n ->
+  length (move_reads s h n) = value n /\
+  forall p, In (value p) (move_reads s h n) <-> live_slot s h n p.
+Proof.
+  intros [live head]. unfold move_reads. cbv zeta.
+  split; [rewrite length_app, !length_seq; lia|].
+  intro p. rewrite in_app_iff, !in_seq. split.
+  - intros [tail|prefix].
+    + exists (value p - value h). split; [lia|].
+      apply value_inj. rewrite slot_position by lia.
+      destruct (Nat.ltb_spec0 (value p - value h) (value (len s) - value h)); lia.
+    + exists (value p + (value (len s) - value h)). split; [lia|].
+      apply value_inj. rewrite slot_position by lia.
+      destruct (Nat.ltb_spec0 (value p + (value (len s) - value h)) (value (len s) - value h)); lia.
+  - intros (i & bound & ->). rewrite slot_position by lia.
+    destruct (Nat.ltb_spec0 i (value (len s) - value h)); lia.
+Qed.
+
 End BoundedFifo.

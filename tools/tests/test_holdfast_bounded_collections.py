@@ -27,7 +27,7 @@ _PACKAGES = _ROOT / "examples/math-packages"
 _PROVIDER = Path("collections/v1/Bytes.hf")
 _CLIENT = Path("containers/v1/Client.hf")
 _SLOTS = _ROOT / "examples/collection_slots.hf"
-_OPERATIONS = {"VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "Position",
+_OPERATIONS = {"VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "MoveFifo", "Position",
                "Lookup", "Put", "Remove", "Contains", "Insert", "Erase"}
 
 
@@ -84,6 +84,17 @@ def _loan() -> str:
     source = (_PACKAGES / _PROVIDER).read_bytes() + b"""
 private byte Observe(in byte saved, bool removed) ensures result == saved { return saved; }
 
+public byte SnapshotFifo(ref Span<byte> src, ref usize h, ref usize n,
+    ref Span<byte> dst, ref usize head, ref usize count)
+    requires src.CanRead && src.CanWrite && dst.CanRead && dst.CanWrite
+    requires src.Disjoint(dst)
+    requires h < src.Length && 0usize < n && n <= src.Length && n <= dst.Length
+    requires count == 0usize
+{
+    let saved = src[h];
+    return Observe(in saved, MoveFifo(ref src, ref h, ref n, ref dst, ref head, ref count));
+}
+
 public byte Snapshot(ref Span<byte> keys, ref usize count, byte key)
     requires keys.CanRead && keys.CanWrite && 0usize < count && count <= keys.Length
     ensures result == old(keys)[0usize]
@@ -96,6 +107,11 @@ public byte Snapshot(ref Span<byte> keys, ref usize count, byte key)
     conflict = source.replace(b"    let first = keys[0usize];\n", b"").replace(b"in first,", b"in keys[0usize],")
     with parser.cached_build(_ROOT) as compiled:
         checked = elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
+        borrowed = source.replace(b"    let saved = src[h];\n", b"").replace(b"in saved,", b"in src[h],")
+        with raises(HoldFastError) as moved:
+            elaborate.elaborate(borrowed, parser.parse_source(compiled, borrowed, surface=True))
+        ensure("competing-loans" in moved.exception.message and "live shared loan" in moved.exception.message,
+               f"FIFO relocation missed the live source loan: {moved.exception}")
         with raises(HoldFastError) as failed:
             elaborate.elaborate(conflict, parser.parse_source(compiled, conflict, surface=True))
         error = failed.exception
@@ -121,7 +137,8 @@ def _model() -> None:
              "map_set_membership", "full_refusal")
     snapshot, = [name for name in solver_ledger.math_exports(generated) if name.endswith("_Snapshot_ensures_0")]
     fifo_laws = ("contents_length", "contents_index", "slot_position", "live_slot_location", "enqueue_fifo",
-                 "dequeue_fifo", "enqueue_slot", "dequeue_slot", "drain_fifo", "enqueue_drain")
+                 "dequeue_fifo", "enqueue_slot", "dequeue_slot", "drain_fifo", "enqueue_drain",
+                 "move_fifo_byte", "move_fifo", "move_fifo_reads")
     slot_laws = ("physical_byte", "iteration_step", "walk_prefix", "relocate_backing",
                  "generated_transfer", "prefix_byte", "paired_walk")
     axioms, _, _ = rocq_cache.verify_gallina_units(
@@ -149,8 +166,14 @@ def _bounds(unit: sync_lowering.LoweredModule) -> None:
     source = unit.c_source
     runtime = source.rsplit("#endif /* HOLDFAST_SYNC_EXTRA_HELPERS_H */", 1)[-1]
     bodies = dict(re.findall(r"^static inline [\w ]+ (\w+)\([^;\n]*\) \{\n(.*?)^\}", runtime, re.MULTILINE | re.DOTALL))
-    ensure(set(bodies) == _OPERATIONS, "unexpected collection operation")
+    ensure(set(bodies) == _OPERATIONS | {"CopyFifoRun"}, "unexpected collection operation")
     for name, body in bodies.items():
+        if name in {"MoveFifo", "CopyFifoRun"}:
+            ensure("[" not in body and "for (" not in body and "while (" not in body
+                   and body.count("holdfast_span_copy_prefix(") == 1
+                   and body.count("CopyFifoRun(") == (2 if name == "MoveFifo" else 0),
+                   f"expected one contiguous and two wrapped copy sites: {body}")
+            continue
         locals_block = body.partition("    (void)backing;")[0].splitlines()
         ensure(len(locals_block) <= 4 and all(re.fullmatch(r"    unsigned (long|char) \w+;", local)
                                               for local in locals_block), f"unexpected scratch in {name}")
@@ -198,7 +221,12 @@ def _lower(source: bytes) -> sync_lowering.LoweredModule:
 
 
 def _instrumented(unit: sync_lowering.LoweredModule) -> sync_lowering.LoweredModule:
-    code = "static unsigned long reads, writes;\n" + unit.c_source
+    code = "static unsigned long reads, writes, copied, ranges, copy_from[256], copy_to[256];\n" + unit.c_source
+    copy = "backing[dst->cursor + i] = backing[src->cursor + i];"
+    ensure(code.count(copy) == 1, "missing copy helper")
+    code = code.replace(copy, """if (i == 0) ++ranges;
+        backing[copy_to[copied % 256] = dst->cursor + i] = backing[copy_from[copied % 256] = src->cursor + i];
+        ++copied;""")
     for site, counter in (("return backing[s->cursor + idx];", "reads"), ("backing[s->cursor + idx] = val;", "writes")):
         ensure(code.count(site) == 1, f"missing span access: {site}")
         code = code.replace(site, f"++{counter}; {site}")
@@ -264,6 +292,11 @@ def _native() -> None:
     driver = slots.c_source + "\n" + (TOOLS / "tests/fixtures/bounded_collections.c").read_text(encoding="utf-8")
     result = sync_lowering.verify_lowered_c(unit, driver)
     ensure(result["stdout"] == "257 capacities, every ring head and every byte key\n", str(result["stdout"]))
+    read = "copy_from[copied % 256] = src->cursor + i"
+    ensure(code.count(read) == 1, "missing source index probe")
+    with raises(RuntimeError) as shifted:
+        sync_lowering.verify_lowered_c(replace(unit, c_source=code.replace(read, read + " + 1UL")), driver)
+    ensure("copy_from[i] ==" in str(shifted.exception), f"missed displaced range: {shifted.exception}")
     for site, wrong, symptom in (
         ("holdfast_slots_u8_transfer_type(src, dst, extent);",
          "holdfast_slots_u8_transfer_type(src, dst, extent + !!extent);", "src.live_count == 0"),
@@ -303,5 +336,5 @@ def cases() -> list[Case]:
         Case("stale provider and lost capacity or separation facts", _refusals, lane="toolchain"),
         Case("post-state models, ring transfer and live element conflict", _model, lane="toolchain"),
         Case("byte backing transfer, copied element and live loan refusal", _backing, lane="toolchain"),
-        Case("all byte keys and ring heads, relocation, exact access counts and six mutants", _native, lane="toolchain"),
+        Case("all byte keys and ring heads, relocation, exact access counts and seven mutants", _native, lane="toolchain"),
     ]
