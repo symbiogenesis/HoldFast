@@ -956,6 +956,87 @@ the report identifies candidates. Package compatibility and assumption review
 still use the original locks, declarations and client evidence.
 [Package review contract](../assurance/workflow-contract.md#reviewing-a-public-contract-change)
 
+### Mapped package inputs
+
+A package can give a declared JSON file a module name. For example, add
+`"limits.json"` to the top-level `inputs` list and add this table to
+`holdfast-package.toml`.
+
+```toml
+[mappings]
+"Data.Limits" = { input = "limits.json", decoder = "scalar-json-v1" }
+```
+
+With `{"Capacity":64,"Enabled":true}`, the module exports `Capacity()`
+of type `Nat` and `Enabled()` of type `bool`. Import `Data.Limits` and
+call `Limits.Capacity()` in a definition or proof. The builder passes the
+generated module through the ordinary parser and elaborator. A data-only
+package declares `modules = {}`. The same direct dependency and unique
+module ownership rules apply.
+
+Each mapping selects a distinct declared `.json` input. The
+[reader](../../tools/toolchain/content_mapping.py) accepts UTF-8 JSON with
+unique object keys, Unicode scalar strings and integer numbers. Each file
+has at most 65,536 bytes, 24 nested containers and 8,192 values including
+the root. Each module has 1 to 128 definitions. A closure allows 32 mappings.
+`scalar-json-v1` requires an object with ASCII keys beginning with a capital
+letter followed by up to 63 letters or digits. Each value is a Boolean or
+a natural below 2³². The other [fixed decoders](../../tools/toolchain/freehold_inputs.py)
+read selected FreeHold declarations.
+
+The manifest and producer identities bind the input selection and decoder.
+Under each package's `mappings`, the lock records the input path, decoder,
+generated module digest and half-open UTF-8 byte range per definition in
+the original input. The builder checks the input digest before decoding on
+replay and reconstructs these records. Re-lock explicitly after a change,
+including whitespace. Keep the original files with the lock for offline use.
+[Replay rules](../extensions/metaprogramming.md#locked-external-inputs-and-replay) ·
+[Definition and hover](lsp-prototype.md#locked-mathematical-package-navigation)
+
+#### Checking a FreeHold export
+
+Run the [FreeHold export and comparison](https://github.com/symbiogenesis/FreeHold/blob/main/tools/README.md#offline-holdfast-interface-export)
+in FreeHold. Copy the exported `freehold/` directory into a fresh workspace
+such as `out/interfaces/` in HoldFast. No command below needs the upstream
+checkout. Keep locks outside the export.
+
+```console
+python tools/run.py holdfast-parser lock-package out/interfaces freehold v1 --output out/interfaces.lock
+python tools/run.py holdfast-parser check-freehold-interfaces out/interfaces out/interfaces.lock
+```
+
+The [comparison](../../tools/toolchain/interface_review.py) replays four
+claims in Rocq and checks the resulting units with `rocqchk`.
+
+| Claim | Checked relation |
+| --- | --- |
+| `copy_bounds` | The IDL's ring bounds, operation indices and payload limits agree with the [copy laws](../../tools/rocq/copy_service_laws.v) and the corresponding [source constants](../../examples/copy_service.hf). |
+| `slot_modulo` | For every natural index, the checked source projection of the mask and guard returns the remainder modulo the mapped capacity. |
+| `block_direction` | The block status register is read-only and the command register is write-only. |
+| `packet_extent` | The packet descriptor is read-only and 40 bytes wide. A 32-byte extent omits the write-permission word. |
+
+The report links the copy constants and mask to the original ring input
+in `utf8_byte_links`. For example, changing the capacity to 128 and locking
+again leaves the old mask in range. The comparison refuses the mismatch
+and shows that the old implementation returns zero at index 64.
+
+To try an ordinary client, copy [review/](../../examples/interface-packages/review/)
+beside `freehold/` in the same workspace. The [client](../../examples/interface-packages/review/v1/Interfaces.hf)
+proves a slot decomposition and checks register directions and a short descriptor.
+
+```console
+python tools/run.py holdfast-parser lock-package out/interfaces review v1 --output out/review.lock
+python tools/run.py holdfast-parser check-assurance out/interfaces out/review.lock --preset safe --replay
+```
+
+FreeHold checks its declarations against their owners at export. HoldFast
+checks the selected projections against the retained bytes. The proof
+boundary includes the generated Gallina definitions and the copy reader's
+translation. Review of those translations and the original intent remains
+necessary. No definition authorizes a device access or proves the behavior
+of a device or installed binary. The [independent trial](../../PLAN.md#independent-copy-service-trial)
+retains its separate pin, inputs and acceptance conditions.
+
 ### Divisibility and packing
 
 [Math.Divisibility](../../examples/math-packages/divisibility/v1/Divisibility.hf)
