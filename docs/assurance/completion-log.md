@@ -1906,6 +1906,12 @@ and exact-image admission remain open (`production_admission: false`).
 
 #### Q25ar · Integrate and recheck prerequisite producer receipts
 
+FreeHold's [`f6581d8` replay](https://github.com/symbiogenesis/FreeHold/blob/6f983566c9f758dc8381e6a4b82d3e6cb70faa68/docs/implementation/retained-evidence/holdfast-q25ba-f6581d8-20261215/manifest.json)
+bound 948 paths and 39 producers. All 14 packet images and 34 call
+observations matched `1c6dced`. The [review checks](../../tools/tests/test_holdfast_freehold_pilot.py)
+now compare changed paths by content and refuse inconsistent source,
+erasure, slot, decision and staged file identities before publication.
+
 The [pilot producer](../../tools/README.md#freehold-packet-pilot-replay)
 checks the portable handoff against the live manifest and replays the
 validator decision using the exported receipt. The review includes both
@@ -3936,6 +3942,17 @@ is the default qualification profile, with no broader `--full` verdict.
 <a id="q25at-qualify-checked-synchronous-frontend-correspondence"></a>
 
 #### Q25at · Qualify checked synchronous frontend correspondence
+
+The [header replay](../../tools/README.md#packet-clight-header) binds the
+four calls before widening to twelve Q39 moves. The [controls](../../tools/tests/test_holdfast_packet_clight_header.py)
+refuse eight altered observations. Reading the flags byte in place of the
+expected checksum breaks the generated equality. Rocq checks two closed
+equalities, two operation and memory theorems with five assumptions each,
+and two execution theorems with the seven call assumptions. The recursive
+check retains the same fifteen context assumptions. The
+[composition](../../tools/toolchain/PacketClightHeader.v#header_to_decision)
+derives the checksum inputs from the scrubbed memory and two pointers,
+conditional on successful guard execution preserving memory and the inputs.
 
 The [checksum rejection theorem](../../tools/toolchain/PacketClightDecision.v#checksum_rejection)
 joins the decision to the erased error constructor, modeled caller reuse

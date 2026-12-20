@@ -140,6 +140,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-packet-caller RECEIPT --ccomp FILE` | guest | Replay both paths of the [checksum payload test](#packet-clight-caller) and the selected read through the byte cast |
 | `python tools/run.py holdfast-parser check-packet-loop RECEIPT --ccomp FILE` | guest | Replay the [complete checksum function](#packet-clight-loop) from entry through the fourth iteration and return |
 | `python tools/run.py holdfast-parser check-packet-decision RECEIPT --ccomp FILE` | guest | Check the [validator's checksum decision](#packet-clight-decision) against its source exit |
+| `python tools/run.py holdfast-parser check-packet-header RECEIPT --ccomp FILE` | guest | Derive the [validator's four header bytes](#packet-clight-header) and replay their use in the checksum decision |
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
 | `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
 | `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena and model-check the device-grant lifecycle. [Driver and target qualification](../PLAN.md#q25bs) |
@@ -369,14 +370,21 @@ pass. Keep these files together for review.
 
 | Output | What to check |
 | --- | --- |
-| `review.json` | Producer commit, manifest and report digests, pending claims and, with `--base`, the new SHA-256 of each changed path. A deletion has value `null`. Renames list both paths. |
+| `review.json` | Producer commit, manifest and report digests, pending claims and, with `--base`, the new SHA-256 of each path whose bytes changed. A deletion has value `null`. Renames list both paths. Mode-only changes have the same bytes and are omitted. |
 | `handoff/` | Portable schema 1 manifest, packet receipt and artifacts, protected report, compiler logs, ELFs and Sail traces. The second command above verifies this directory. |
 | `packet-decision.json` | Q39 observations, typed operations, seven proof units, per-theorem assumptions and controls. Check the revision, source closure and receipt against the handoff. |
 | `packet-ir.json`, `copy-ir.json` | [Schema 2 exports](#stage-0-client-exports) for both clients, including the proof-erased modules. |
 | `emitted_slots.v`, `copy-slots.json` | Exact Rocq projection, source and erased-module digests, functions and theorems for the [copy-service slot replay](../docs/extensions/unified-source-contract.md#stage-0-copy-service-slots). |
 
-The review index and adjacent reports are separate from the schema 1
-verification result. FreeHold independently checks changed producer inputs,
+Before publication the producer checks both clients' source identities before
+and after erasure, the slot proof inventory, the live producer verdicts and
+the decision's compiler and proof identities. It rereads the staged reports,
+projection and receipts to detect changes during replay.
+The schema 1 verifier checks the `handoff/` directory. FreeHold's
+[pilot reader](https://github.com/symbiogenesis/FreeHold/blob/6f983566c9f758dc8381e6a4b82d3e6cb70faa68/tools/vos/holdfast_pilot.py#L126)
+checks the index and adjacent reports against the prior handoff.
+Keep the supplemental [header replay](#packet-clight-header) alongside the
+review. FreeHold independently checks changed producer inputs,
 proof inventories and target observations before selecting a pin.
 The [deployed claims](../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 remain open.
@@ -859,6 +867,41 @@ requires the external semantics of all 27 operations, the initial memory
 and successful guard execution. The proof stops before executing either
 exit block. See `decision.checked_modules`, `decision.context_axioms` and
 the per-theorem assumption lists.
+
+### Packet Clight header
+
+Use the [decision replay](#packet-clight-decision) prerequisites. To check
+the portable review, run this command from the same HoldFast revision.
+
+```sh
+python3 tools/run.py holdfast-parser check-packet-header "$review/handoff/packet" \
+    --ccomp "$ccomp" > packet-header.json
+```
+
+The [observer](toolchain/PacketHeader.ml) selects the four consecutive
+calls immediately before length widening. The [reader](toolchain/packet_clight_header.py)
+checks their indices, argument types, result casts and twelve typed moves.
+Changing the checksum index from 2 to 3 must also break the generated
+Rocq equality. The command checks eight units together and keeps the
+earlier decision report format available through `check-packet-decision`.
+
+The [execution proof](toolchain/PacketClightHeader.v#header_execution)
+starts after successful framing and the modeled eight-byte scrub.
+Given initialized spans, the six descriptor stores in a separate block
+and the two pointers, the reader returns the packet bytes at offsets 0
+through 3. The validator sets magic, raw length, expected checksum and
+flags, then widens the length. The reads and conversion preserve memory
+and emit an empty trace even for a malformed header.
+
+The [composition](toolchain/PacketClightHeader.v#header_to_decision)
+requires the six intervening statements to reach the checksum call
+without changing memory or the five input registers. Under that premise
+and the successful source guards, both decision paths use the bytes
+just read. Execution of those guards, the external semantics of all 39
+typed operations and the exit blocks remain open. The `header` record
+lists the six statements and their assumptions, the checked modules and
+the recursive audit. Match the producer revision, source closure,
+compiler and packet receipt to the decision report before using it.
 
 ### Copy-service trial replay
 
