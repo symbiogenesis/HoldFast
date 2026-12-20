@@ -286,10 +286,8 @@ def _module_owners(closure: packages.Closure) -> dict[str, str]:
     owners: dict[str, str] = {}
     pkg_table = cast("dict[str, Object]", closure.lock["packages"])
     for pkg_name, entry in pkg_table.items():
-        mods = entry.get("modules", {})
-        if isinstance(mods, dict):
-            for mod_name in cast("dict[str, object]", mods):
-                owners[mod_name] = pkg_name
+        for mod_name in packages.module_names(entry):
+            owners[mod_name] = pkg_name
     return owners
 
 

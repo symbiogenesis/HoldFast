@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+module Review.Interfaces;
+
+import FreeHold.Packet;
+
+import FreeHold.Registers;
+
+import FreeHold.Ring;
+
+/// Every logical position has a slot and a count of completed laps.
+public theorem Slot(Nat index)
+    ensures exists (Nat lap, Nat slot) when slot < Ring.Capacity() => index == Ring.Capacity() * lap + slot
+proof by witness((index / Ring.Capacity(), index % Ring.Capacity()));
+
+/// Only the status word is a supported read in this client.
+public definition bool ReadsStatus(Nat offset) => offset == Registers.StatusOffset() && Registers.StatusReadable();
+
+/// The descriptor has to include the whole permission word.
+public definition bool ContainsPermission(Nat size) => Packet.DescriptorWritePermissionOffset() + Packet.DescriptorWritePermissionBytes() <= size;
+
+/// Check both access directions and a truncated descriptor.
+public lemma Boundaries()
+    ensures ReadsStatus(Registers.StatusOffset())
+    ensures !ReadsStatus(Registers.CommandOffset())
+    ensures !Registers.StatusWritable()
+    ensures !Registers.CommandReadable()
+    ensures Registers.CommandWritable()
+    ensures !Packet.PacketDescriptorWritable()
+    ensures ContainsPermission(Packet.PacketDescriptorBytes())
+    ensures !ContainsPermission(32)
+proof
+{
+    assert ReadsStatus(Registers.StatusOffset());
+    assert !ReadsStatus(Registers.CommandOffset());
+    assert !Registers.StatusWritable();
+    assert !Registers.CommandReadable();
+    assert Registers.CommandWritable();
+    assert !Packet.PacketDescriptorWritable();
+    assert ContainsPermission(Packet.PacketDescriptorBytes());
+    assert !ContainsPermission(32);
+}

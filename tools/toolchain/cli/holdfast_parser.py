@@ -2542,6 +2542,9 @@ def main(argv: list[str] | None = None) -> int:
     lock.add_argument("name")
     lock.add_argument("revision")
     lock.add_argument("--output", required=True, type=Path, help="destination lockfile")
+    review = commands.add_parser("check-freehold-interfaces", help="compare the locked FreeHold export with the copy service and replay interface laws")
+    review.add_argument("workspace", type=Path)
+    review.add_argument("lock", type=Path)
     index = commands.add_parser("scip", help="index a locked mathematical package for offline navigation")
     index.add_argument("workspace", type=Path)
     index.add_argument("lock", type=Path)
@@ -2858,6 +2861,10 @@ def _dispatch_parsed(
             from toolchain import packages
 
             output = packages.lock_package(root, args.workspace, args.name, args.revision, args.output)
+        elif args.command == "check-freehold-interfaces":
+            from toolchain import interface_review
+
+            output = interface_review.check(root, args.workspace, args.lock)
         elif args.command == "scip":
             from toolchain import scip
 

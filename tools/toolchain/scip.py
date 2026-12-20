@@ -81,8 +81,11 @@ def _documents(closure: packages.Closure, outputs: dict[str, CheckedElaboration]
     prefixes: dict[str, str] = {}
     for name, raw in packages._object(closure.lock["packages"], "packages").items():
         package = packages._object(raw, "package")
-        for module, filename in packages._object(package["modules"], "modules").items():
-            docs[module] = _Document(f"{name}/{package['revision']}/{filename}", "HoldFast", closure.sources[module])
+        authored = packages._object(package["modules"], "modules")
+        for module in sorted(packages.module_names(package)):
+            path = (f"{name}/{package['revision']}/{authored[module]}" if module in authored
+                    else f"__generated__/{module}.hf")
+            docs[module] = _Document(path, "HoldFast", closure.sources[module])
             generated[module] = _Document(f"__generated__/{module}.v", "Coq", outputs[module].gallina.encode("utf-8"))
             prefixes[module] = f"holdfast holdfast {name} {package['instance']} " + module.replace(".", "/") + "/"
 
@@ -95,7 +98,8 @@ def _documents(closure: packages.Closure, outputs: dict[str, CheckedElaboration]
         if doc.source[site.start:site.end] != decl.name.encode("ascii"):
             raise ValueError("navigation declaration lost its authored spelling")
         doc.declare(site.start, site.end, symbols[site], decl.name,
-                    related=symbols[decl.implements] if decl.implements is not None else "", relation=3)
+                    related=symbols[decl.implements] if decl.implements is not None else "", relation=3,
+                    generated=site.module in closure.mappings)
         if decl.emitted is not None:
             emissions[site.module][decl.emitted] = site
     for use, target in nav.references:

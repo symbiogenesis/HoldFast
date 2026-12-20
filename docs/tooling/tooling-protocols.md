@@ -670,7 +670,9 @@ with a fresh destination directory after
 [locking a mathematical package](elaboration-prototype.md#locked-mathematical-packages).
 The bundle contains `index.scip`, `manifest.json`, the exact authored module
 files at their package paths, and one generated Gallina file per module under
-`__generated__/`. A SCIP v0.10.0 reader can open the index offline. Positions
+`__generated__/`. For [mapped inputs](elaboration-prototype.md#mapped-package-inputs)
+the same directory contains the generated HoldFast definitions. The package
+lock relates their names to JSON byte ranges. A SCIP v0.10.0 reader can open the index offline. Positions
 are half-open UTF-8 byte columns. Its project root identifies the bundle's
 absolute location. Rebuild at the new location after moving a bundle.
 
@@ -739,7 +741,8 @@ lock to compile a dependency by itself.
 `buildTarget/compile` runs the existing `build-package` command for one root at a
 time, with its locked options and a 180-second process budget. Success carries
 the batch verdict, module digests and exact generated bundle URI and SHA-256 in
-`holdfast-batch-build` data. `buildTarget/sources` reports the declared HoldFast files
+`holdfast-batch-build` data. `buildTarget/sources` reports the declared HoldFast files,
+[mapped JSON inputs](elaboration-prototype.md#mapped-package-inputs)
 and, following success, the corresponding generated Gallina files. Outputs live
 in a private directory for the session. A changed dependency or lock requires
 a new checked graph. A failed build returns its exit status and bounded diagnostic.

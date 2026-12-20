@@ -281,13 +281,14 @@ canonical machine subject retain their existing roles.
 
 ### Locked external inputs and replay
 
-The [mathematical package lock](../tooling/elaboration-prototype.md#locked-mathematical-packages)
-already hashes declared input files. A proposed snapshot binding gives a
-generator a package-scoped name for one of those inputs and a bounded decoder
-with a declared data type and format revision. Explicit published interfaces
-govern cross-package access. Resolve the name and check the lock before passing
-the retained bytes to generation. Bind the input identity, bytes and decoder to
-the generation receipt and invalidate dependent outputs when any changes.
+The [mathematical package builder](../tooling/elaboration-prototype.md#mapped-package-inputs)
+maps a declared JSON input to a module through a named, versioned decoder.
+The decoder receives the retained bytes. A manifest cannot select a host
+executable. The builder generates ordinary public definitions in memory and
+checks them in the package's scope. Clients import them through the existing
+module interface. The lock binds the input bytes, decoder implementation,
+generated source identity and original byte ranges. Changes invalidate
+the package and its dependents.
 
 Acquisition and lock updates are explicit build steps. Strict replay uses
 only the retained inputs under an unchanged lock, including when an upstream
@@ -344,6 +345,7 @@ dependency is incorporated, feature parity claimed or implementation commissione
 | Idris 2 [elaborator reflection](https://idris-lang.org/Idris2/base/docs/Language.Reflection.html) | Checking, quotation, declaration and fresh-name operations inform scoped generation and discoverable library APIs. HoldFast retains its own dependent, graded and resource-aware construction obligations. |
 | Two-Level Type Theory (2LTT) ([ICFP 2022](https://doi.org/10.1145/3547641), [ICFP 2024](https://doi.org/10.1145/3674648)) | Kovács's staging-by-evaluation separates dependent compile-time meta-types from first-order closure-free runtime code, informing zero-closure systems lowering of static abstractions without bypassing kernel correspondence. |
 | Roslyn [compiler API model](https://learn.microsoft.com/en-us/dotnet/csharp/roslyn-sdk/compiler-api-model) | Syntax, symbols, semantic analysis, diagnostics and workspace services inform the shared tool interface. These services complement compile-time generation. |
+| [TypeScript content mappers](https://colinhacks.com/essays/typescript-content-mappers) | Batch tools and editors share a virtual module and locations in the original input. HoldFast fixes the decoder set in the locked compiler and requires ordinary elaboration and proof checks. |
 
 ## Qualification
 
