@@ -3,6 +3,7 @@
 
 import re
 import tempfile
+from itertools import batched
 from pathlib import Path
 from typing import cast
 
@@ -26,13 +27,18 @@ type Report = dict[str, object]
 
 
 def _changes(root: Path, base: str, revision: str, closure: dict[str, str]) -> dict[str, str | None]:
-    """List both sides of renames and distinguish deletions from unreviewed new files."""
+    """Match the consumer's byte inventories, including both sides of renames."""
     if (len(base) != len(revision) or not re.fullmatch("[0-9a-f]+", base)
             or corpus._git(root, "--no-replace-objects", "log", "-1", "--format=%H%x00", base, "--") != [base]):
         raise ValueError("FreeHold review base must be a full HoldFast commit ID")
-    names = corpus._git(root, "--no-replace-objects", "diff-tree", "-r", "-z", "--no-renames", "--name-only",
-                        base, revision, "--")
-    return {name: closure.get(name) for name in names}
+    changes = corpus._git(root, "--no-replace-objects", "diff-tree", "-r", "-z", "--no-renames", "--raw",
+                          "--no-abbrev", base, revision, "--")
+    result = {}
+    for header, name in batched(changes, 2, strict=True):
+        _, _, old_blob, new_blob, _ = header.split()
+        if old_blob != new_blob:
+            result[name] = closure.get(name)
+    return result
 
 
 def _native_reports(root: Path, closure: dict[str, str], directory: Path) -> Report:

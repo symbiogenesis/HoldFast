@@ -25,13 +25,14 @@ from toolchain.jsonutil import json_digest
 def _changes() -> None:
     with committed_sandbox({"old proof": "proof", "keep": "same", "helper": "old"}, configured=True) as (root, base):
         git(root, "mv", "old proof", "new proof")
+        git(root, "update-index", "--chmod=+x", "keep")
         (root / "helper").write_bytes(b"new")
         git(root, "add", "helper")
-        revision = commit(root, "change helper and rename proof")
+        revision = commit(root, "change helper, rename proof and mark keep executable")
         closure = corpus.committed_source_closure(root, revision)
         ensure(freehold_pilot._changes(root, base, revision, closure) == {
             "old proof": None, "new proof": sha256_bytes(b"proof"), "helper": sha256_bytes(b"new"),
-        }, "changed inputs omitted, renamed or incorrectly hashed")
+        }, "byte changes omitted or incorrectly hashed, or mode-only change reported")
         for wrong in ("HEAD", base[:12], "--all", git(root, "rev-parse", "HEAD^{tree}")):
             with raises((ValueError, RuntimeError), msg="review accepted a non-commit base"):
                 freehold_pilot._changes(root, wrong, revision, closure)
