@@ -101,9 +101,10 @@ python tools/run.py holdfast-parser optimize-native-ir examples/first_slice.hf
   variables are `bool` or monomorphic nullary unions (no generic parameters,
   no payload fields, at most 16 constructors, at most 4 variables, and product
   of domain sizes at most 64).
-- **If an optimization rejects a rewrite:** remember that `x * 0 -> 0` and
-  `x & 0 -> 0` are intentionally forbidden in `NativeStage0Opt` because reading
-  a capability register in an arithmetic expression traps (`None`).
+- **If an optimization rejects a rewrite**, check whether evaluating `x`
+  in `x * 0` or `x & 0` could trap. The [Stage 0 optimizer](../../tools/toolchain/native_stage0_opt.py)
+  can fold closed literal expressions such as `7 * 0`. It must preserve
+  capability register reads because they trap in arithmetic expressions.
 - **Before landing:** follow the [worktree and validation workflow](../../AGENTS.md#git-workflow-and-worktrees)
   so `fanout complete` runs `check --fix` and `validate --candidate` once on
   settled `main`.
