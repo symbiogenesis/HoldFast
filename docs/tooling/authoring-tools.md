@@ -140,7 +140,7 @@ the same formatter on demand.
 | `--format off` on check/emission | Explicitly select the ordinary source-preserving default. |
 | `--format write` on check/emission | Explicitly opt into formatting this invocation; this mode is never inherited as a hidden build or dependency setting. |
 | `holdfast lint SOURCE` | Report the supported lint set without rewriting. |
-| `holdfast audit SOURCE [--freeze-contracts BASELINE] [--ratchet LEDGER] [--no-cache]` | Check a standalone mathematical source and emit a reusable audit report. Pass `--no-cache` to bypass persistent Rocq caches for clean-room replay. |
+| `holdfast audit SOURCE [--show NAME] [--freeze-contracts BASELINE] [--ratchet LEDGER] [--no-cache]` | Check a standalone mathematical source and emit a reusable audit report. Pass `--no-cache` to bypass persistent Rocq caches for clean-room replay. |
 | Editor formatting | Offer layout for a complete supported syntax tree, including buffers with semantic errors. The editor applies the proposed edit. |
 
 Pure `check` and `emit` accept `--no-lint`. Syntax, type and constant evaluation
@@ -171,6 +171,39 @@ checks the existing public signatures, `requires`, `ensures`, `restores`,
 the candidate against the baseline obligations as well. Executable bodies,
 loop invariants and private proof steps can change. For an intentional
 interface change, review the [directional comparison](../language/first-release.md#public-api-evolution).
+
+### Reviewing a checked statement
+
+```text
+python tools/run.py holdfast audit examples/named_contracts.hf --show Reserve
+python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK --replay --show MODULE.NAME
+```
+
+Select a public callable or theorem by name. The first command adds
+`statement_review` to a successful audit. The second adds it under
+`coverage` in the [locked inventory](../extensions/assurance-profiles.md#evidence-beside-the-declaration).
+Cold verification with `--verify-report` reconstructs the selected review.
+In the [reservation example](../../examples/named_contracts.hf), find
+`Space` among the preconditions and follow `AddsOne` and `Fits` to their
+respective proof obligations. Select `ReservationFits` to inspect the theorem
+and the definition of `Next` that gives its guarantee meaning.
+
+Read `clauses` for the authored names and byte spans. A guarantee's `target`
+identifies its checked statement in `declarations`. Follow `reads` from
+`roots` to inspect the emitted Gallina types and transparent definitions,
+including helpers reached through imports. Proof terms and ordinary function
+bodies stay out of the view. The review refuses an unsupported emitted
+declaration in this graph. The audit and package checks also reject a private
+lemma or theorem referenced by a public specification or a transparent helper
+it uses. Proof steps may still apply private lemmas.
+
+`instances` lists recorded generic arguments in the selected contracts.
+`assumptions` lists the selected declaration's package assumptions, including
+propagated ones. Standalone audits require an empty assumption set.
+`statement_sha256` hashes the displayed declaration graph without source
+positions. A proof edit can preserve that digest, while changing a helper
+body can change it. Compare the full report for assumptions and use
+`--freeze-contracts` to enforce an approved source baseline.
 
 ## Lint policy
 

@@ -180,9 +180,50 @@ def _trust_boundary() -> None:
             ensure(code == 1 and not out and "source changed" in err, "audit published after input changed")
 
 
+def _statement_view() -> None:
+    source = b"""module Review;
+private definition Nat Helper(Nat n) => n;
+private definition Nat Via(Nat n) => Helper(n);
+private lemma Fact(Nat n) ensures n == n proof {}
+public theorem Agree(Nat n) ensures Via(n) == Via(n) proof {}
+"""
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "review.hf"
+
+        def review(data: bytes) -> dict[str, object]:
+            path.write_bytes(data)
+            code, out, err = _invoke(path, "--show", "Agree")
+            ensure(code == 0 and not err, f"review failed: {err}")
+            return cast("dict[str, object]", json.loads(out)["statement_review"])
+
+        view = review(source)
+        rows = cast("dict[str, dict[str, object]]", view["declarations"])
+        subjects = {row.get("subject") for row in rows.values()}
+        ensure(subjects == {"Review.Agree", "Review.Helper", "Review.Via"}, f"wrong dependencies: {view}")
+        root, = cast("list[str]", view["roots"])
+        guarantee, = cast("list[dict[str, object]]", view["clauses"])
+        ensure(guarantee["target"] == root and guarantee["role"] == "ensures", "unbound theorem guarantee")
+        ensure("definition" not in rows[root] and "_Via" in str(rows[root]["type"]), "missing statement boundary")
+        rewritten = review(source.replace(b"== Via(n) proof {}", b"== Via(n) proof { assert Via(n) == Via(n); }"))
+        ensure(rewritten == view, "proof-only edit changed the checked statement")
+        changed = review(source.replace(b"=> n;", b"=> 0;"))
+        ensure(changed["statement_sha256"] != view["statement_sha256"], "lost transitive helper change")
+        _refuse(path, source, "expected one public", "--show", "Fact")
+        _refuse(path, source, "expected one public", "--show", "Unknown")
+        with parser.cached_build(TOOLS.parent) as compiled:
+            tree = parser.parse_source(compiled, source, surface=True)
+        checked, resolved = elaborate._checked_elaboration(source, tree)
+        symbols = {value: key for key, value in resolved.callable_source_names.items()}
+        hidden = checked.gallina.replace(f"@{symbols['Helper']} ", f"@{symbols['Fact']} ")
+        with patch.object(elaborate, "_checked_elaboration", return_value=(replace(checked, gallina=hidden), resolved)):
+            _refuse(path, source, "depends on private proof Review.Fact")
+
+
 def cases() -> list[Case]:
     return [
         Case("audit dispatch and retained obligations baseline validation", _dispatch_and_ledger),
+        Case("review resolved statement definitions and refuse private proof dependencies",
+             _statement_view, lane="toolchain"),
         Case("audit kernel replay, read-only repairs and per-declaration ratchet", _read_only_repair, lane="toolchain"),
         Case("freeze public clauses and transitive helper meanings", _frozen_contracts, lane="toolchain"),
         Case("audit separates method and private lemma repairs from contract revisions",

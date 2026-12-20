@@ -22,9 +22,11 @@ from toolchain import (
     rocq_cache,
     solver_ledger,
     spec_closure,
+    statement_review,
 )
 from toolchain.ast import position
 from toolchain.hashing import sha256_bytes
+from toolchain.package_navigation import Navigation
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message
 from toolchain.source_file import SourceFile, ensure_unchanged, read_source
 from toolchain.surface_syntax import strip_spans
@@ -142,7 +144,8 @@ def _replay(module: str, gallina: str, exports: list[str]) -> None:
                               audit_module=rocq_module, entries=())
 
 
-def _audit(root: Path, source: SourceFile, frozen: SourceFile | None, ratchet: SourceFile | None) -> Report:
+def _audit(root: Path, source: SourceFile, frozen: SourceFile | None, ratchet: SourceFile | None,
+           show: str | None = None) -> Report:
     old_tree = None
     with parser.cached_build(root) as compiled:
         tree = parser.parse_source(compiled, source.data, surface=True)
@@ -154,7 +157,8 @@ def _audit(root: Path, source: SourceFile, frozen: SourceFile | None, ratchet: S
             _freeze(frozen, old_tree, source, tree)
 
     # The ordinary elaborator refuses holes before emitting any proof term.
-    checked, resolved = elaborate._checked_elaboration(source.data, tree)
+    navigation = Navigation()
+    checked, resolved = elaborate._checked_elaboration(source.data, tree, navigation=navigation)
     module = checked.module
     domains = assurance_presets.empty_public_caller_domains(module, module, source.data, checked)
     if domains:
@@ -172,6 +176,7 @@ def _audit(root: Path, source: SourceFile, frozen: SourceFile | None, ratchet: S
     for name, suffixes in targets.items():
         if emitted.get(name) not in available or any(emitted[name] + suffix not in available for suffix in suffixes):
             raise ValueError(f"missing declaration or proof exports for {name}")
+    review = statement_review.inspect({module: checked}, navigation, show, standalone=emitted)
     _replay(module, checked.gallina, exports)
     digest = sha256_bytes(checked.gallina.encode("utf-8"))
     current = _ledger(module, source, tree, targets, f"rocqchk:{digest}")
@@ -192,14 +197,15 @@ def _audit(root: Path, source: SourceFile, frozen: SourceFile | None, ratchet: S
         "open_holes": 0, "kernel_replayed": True, "rocq_version": proofenv.ROCQ_VERSION,
         "endpoint": "standalone-mathematical-elaboration",
         "ratchet": "passed" if compared else "initialized", "baselines": compared, "ledger": current,
+        **({"statement_review": review} if review is not None else {}),
     }
 
 
-def run(root: Path, source: Path, *, frozen: Path | None, ratchet: Path | None) -> int:
+def run(root: Path, source: Path, *, frozen: Path | None, ratchet: Path | None, show: str | None = None) -> int:
     """Report successful audits as reusable JSON. A refusal publishes no receipt."""
     try:
         report = _audit(root, read_source(source), read_source(frozen) if frozen is not None else None,
-                        read_source(ratchet, max_bytes=MAX_BODY_BYTES) if ratchet is not None else None)
+                        read_source(ratchet, max_bytes=MAX_BODY_BYTES) if ratchet is not None else None, show)
     except HoldFastError as err:
         print(f"{source}:{err.line}:{err.column}: {err.kind}: {err.message}", file=sys.stderr)
         return 1
