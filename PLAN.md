@@ -38,13 +38,15 @@ destination scrub. The [caller proof](tools/README.md#packet-clight-caller)
 resolves the reader from its Clight definition and derives the cursor from
 six descriptor stores. The [loop proof](tools/README.md#packet-clight-loop) derives the counter
 and accumulator from entry, follows the guard and XOR across four
-iterations and returns the elaborated checksum. Given the inputs after
-the successful guards, the [decision proof](tools/README.md#packet-clight-decision)
+iterations and returns the elaborated checksum. The
+[header proof](tools/README.md#packet-clight-header) derives all four bytes
+and the widened length from post-scrub memory. Given successful guards that
+preserve memory and the five inputs, the [decision proof](tools/README.md#packet-clight-decision)
 runs that loop from the validator and selects the checksum rejection
 block exactly on the corresponding source error. For represented spans,
 the memory at that point matches the erased validator's destination and
 packet bytes. Execution of the result stores and return remains open.
-The external semantics of 27 typed operations remain premises.
+The external semantics of 39 typed operations remain premises.
 
 **Still required for deployment.** Establish the entry memory mapping
 and temporary values, discharge the external operation laws and compose the
@@ -67,7 +69,7 @@ The [capacity example](#elapsed-time-and-staffing) covers the full backlog.
 
 | Owner | Work that can proceed before deployment | Hand off to the next proof |
 | --- | --- | --- |
-| [Frontend](#q25at) | Bind the internal [node comparison](tools/README.md#packet-clight-representation) to the qualified compiler. Prove the external laws of the [27 typed operations](tools/README.md#packet-clight-decision). Derive the validator's checksum inputs from header reads and successful guards. Compose the decision with both exit paths, destination updates and [erased validator](docs/assurance/completion-log.md#q25hv-join-the-checked-packet-file-to-execution-after-theorem-erasure). | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
+| [Frontend](#q25at) | Bind the internal [node comparison](tools/README.md#packet-clight-representation) to the qualified compiler. Prove the external laws of the [39 typed operations](tools/README.md#packet-clight-header). Execute the framing checks, scrub and six intervening guard statements. Compose the decision with both exit paths, destination updates and [erased validator](docs/assurance/completion-log.md#q25hv-join-the-checked-packet-file-to-execution-after-theorem-erasure). | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
 | [Core](#q25as) and [resources](#q25an) | Instantiate the [span and caller proof](tools/rocq/packet_resources.v) with the admitted byte bank, initialized descriptors and address correspondence. | Connect owner reuse and live-write refusal to the installed caller and the returned capability. Check the independent packet and destination frames on every exit. |
 | [Compiler](#q25ao), [context](#q25ap) and [admission](#q25aq) | Review the Clight call, purecap ABI, observations and adversarial contexts together. In parallel, prove how calls and failures compose, how protected entry establishes the descriptor premises, and how TAL and image validation compose, each against explicit producer statements. | Apply the proofs to the actual compiler, installed caller and linked bytes. Check raw-entry exclusion and the untaken-branch mutation on the release image. |
 | [Receipts](#q25ar) | Replay the packet evidence and frozen copy-service baseline. Collect the independent hosted and installation inputs for both clients as they arrive. | Publish each checked packet receipt immediately. Keep both [Q25aq](#q25aq) and Q25ar open for the second client. |
@@ -86,21 +88,22 @@ law blocks the dependent claim even when the conditional proof passes.
    and protected-entry replay for that commit. Reuse the paired emulator check
    at its recorded inputs and regenerate the pair if a model, toolchain or
    generator input changes. FreeHold recorded independent replay of both clients
-   at `1c6dced`. Use [`prepare-freehold`](tools/README.md#freehold-packet-pilot-replay)
-   with that base. Before selecting a new pin, FreeHold must review the
-   changed producer inputs, CLI and lowering, the validator decision and
-   rejection proofs and their assumptions. Its [slot reader](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/tools/vos/holdfast_native_slots.py)
-   checks five helpers and eleven theorems. Review the new projection of
-   thirteen helpers, both metadata updates and all 33 theorems independently.
+   at `f6581d8`. Run [`prepare-freehold`](tools/README.md#freehold-packet-pilot-replay)
+   with the full revision from [FreeHold's pin](https://github.com/symbiogenesis/FreeHold/blob/main/tools/holdfast-pin.json).
+   Before selecting a new pin, FreeHold must review the changed producer
+   inputs, CLI, lowering, pilot checks and the header proof and its assumptions.
+   Recheck the [slot projection](https://github.com/symbiogenesis/FreeHold/blob/6f983566c9f758dc8381e6a4b82d3e6cb70faa68/tools/vos/holdfast_native_slots.py)
+   of thirteen helpers, both metadata updates and all 33 theorems.
    Keep the [typed Clight replay](tools/README.md#packet-clight-additions),
    [representation report](tools/README.md#packet-clight-representation),
    [call report](tools/README.md#packet-clight-call),
    [caller report](tools/README.md#packet-clight-caller),
-   [loop report](tools/README.md#packet-clight-loop) and
-   [decision report](tools/README.md#packet-clight-decision) with the handoff.
+   [loop report](tools/README.md#packet-clight-loop),
+   [decision report](tools/README.md#packet-clight-decision) and
+   [header report](tools/README.md#packet-clight-header) with the handoff.
    [Packet replay handoff](tools/README.md#freehold-packet-pilot-replay) ·
-   [FreeHold packet replay](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-q25ba-1c6dced-20261215/manifest.json) ·
-   [FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-q25bb-pin-1c6dced-20261215/manifest.json) ·
+   [FreeHold packet replay](https://github.com/symbiogenesis/FreeHold/blob/6f983566c9f758dc8381e6a4b82d3e6cb70faa68/docs/implementation/retained-evidence/holdfast-q25ba-f6581d8-20261215/manifest.json) ·
+   [FreeHold copy-service replay](https://github.com/symbiogenesis/FreeHold/blob/6f983566c9f758dc8381e6a4b82d3e6cb70faa68/docs/implementation/retained-evidence/holdfast-q25bb-pin-f6581d8-20261215/manifest.json) ·
    [Producer receipts](docs/assurance/completion-log.md#q25ar-integrate-and-recheck-prerequisite-producer-receipts) ·
    [Emulator isolation](https://github.com/symbiogenesis/FreeHold/blob/314bd47d6e5ab398afe9f4af636a54b1a58502dd/docs/implementation/contracts/canonical-tag-outcomes.md#emulator-isolation-check) ·
    [First-slice qualification](docs/language/first-release.md#first-slice-qualification)
@@ -511,7 +514,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - The [independent caller](tools/tests/fixtures/q25bb-copy-client.c) freezes the public observations and the disjoint and overlapping caller inputs. The native replay at the frozen FreeHold revision passes and rejects changes to the payload boundary, staged prefix, untouched suffix and refusal output. [Partial evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial).
   - The [copy-service acceptance cases](examples/copy_service.cases.toml) group local native observations, cold proof replay and the overlapping-loan refusal. Use the [package case runner](docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) from the same checkout as the package inputs.
   - Use rule-qualified reject cases for checked loan and contract controls where the producer publishes a stable identifier. Require a wrong-rule neighbor at the same site to fail the case. [Rule matching evidence](docs/assurance/completion-log.md#q25ke-match-package-reject-cases-to-checker-rules)
-  - At `1c6dced`, FreeHold reproduced the nine frozen preparation outputs. All 16 development ELFs, normalized Sail traces and five native-to-target exits matched `a7980fc`. Both fixed placements matched the standalone service on 5,436 executable bytes and eight public ABI offsets. [Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/bee6b457e0cf9126948124eab4bbc9575acecae6/docs/implementation/retained-evidence/holdfast-q25bb-pin-1c6dced-20261215/manifest.json) · [Earlier replays](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
+  - At `f6581d8`, FreeHold reproduced the nine frozen preparation outputs. All 16 development ELFs, normalized Sail traces and five native-to-target exits matched `1c6dced`. Both fixed placements matched the standalone service on 5,436 executable bytes and eight public ABI offsets. [Copy-service replay manifest](https://github.com/symbiogenesis/FreeHold/blob/6f983566c9f758dc8381e6a4b82d3e6cb70faa68/docs/implementation/retained-evidence/holdfast-q25bb-pin-f6581d8-20261215/manifest.json) · [Earlier replays](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The local copy-service trial binds the authored live request-ID scan to membership in the represented queue. Native controls reject a live duplicate across wire-index wrap and accept reuse of a consumed ID. The trial also covers the frozen caller at `-O0` and `-O2`, four caller fault controls and five locked package-evolution cases. [Local trial evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The serialized HoldFast trial adapter checks submit eligibility before reading caller bytes and transfers only the accepted payload on submit and take. The footprint control observes staging and caller buffers across success and refusal. [Adapter evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
   - The copy-service replay binds one compiler digest across the frozen caller and adapter-footprint compilations. Its report lists the outstanding hosted and installed prerequisites. [Local trial evidence](docs/assurance/completion-log.md#q25bb-run-the-independent-package-and-developer-value-trial)
