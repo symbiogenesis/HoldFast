@@ -129,6 +129,23 @@ _MCP_TOOLS: tuple[dict[str, object], ...] = (
         },
     },
     {
+        "name": "probe_proof",
+        "description": (
+            "Try one HoldFast proof expression at the zero-based UTF-8 byte offset of '?' in 'by ?name'. "
+            "The supplied module text stays unchanged and the goal remains open. No kernel verdict."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string"},
+                "offset": {"type": "integer", "minimum": 0},
+                "candidate": {"type": "string"},
+            },
+            "required": ["source", "offset", "candidate"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "query_rocq_cache",
         "description": (
             "Read-only inspection of HoldFast's rocq_cache root, entry counts, and unit key status "
@@ -2389,6 +2406,18 @@ def _dispatch_mcp_tool(
         if src_arg is not None and not isinstance(src_arg, str):
             raise ValueError("'source_path' must be a string")
         return list_obligations(root, source_path=src_arg)
+    if tool_name == "probe_proof":
+        from toolchain.playground import run_compiler_request
+
+        if set(arguments) != {"source", "offset", "candidate"} or type(arguments["offset"]) is not int:
+            raise ValueError("expected source, integer offset and candidate")
+        source = _require_str_arg(arguments, "source")
+        candidate = _require_str_arg(arguments, "candidate")
+        with parser.cached_build(root) as compiled:
+            return run_compiler_request(
+                {"action": "probe", "source": source, "offset": arguments["offset"], "candidate": candidate},
+                mathematical_parser=compiled.executable, parser_sha256=file_sha256(compiled.executable),
+            )
     if tool_name == "query_rocq_cache":
         unit_arg = arguments.get("unit_name")
         if unit_arg is not None and not isinstance(unit_arg, str):
@@ -2508,7 +2537,7 @@ def handle_mcp_request(
         except (FileNotFoundError, ValueError, TypeError) as err:
             return _jsonrpc_error(req_id, -32602, str(err))
 
-        is_error = result.get("accepted") is False
+        is_error = result.get("accepted") is False or (tool_name == "probe_proof" and result.get("ok") is False)
         return {
             "jsonrpc": "2.0",
             "id": req_id,

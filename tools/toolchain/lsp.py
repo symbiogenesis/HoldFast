@@ -43,6 +43,7 @@ MAX_DOCUMENTS = 16
 MAX_CHANGES = 64
 _SEMANTIC_DELTA = "textDocument/semanticTokens/full/delta"
 _SEMANTIC_FULL = "textDocument/semanticTokens/full"
+_PROBE = "holdfast/probeProof"
 type VerificationHover = Callable[[bytes, int], dict[str, object] | None]
 
 
@@ -296,6 +297,8 @@ class Server:
         completer = self.completer
         proof_compiler = self.proof_compiler
         verification_hover = self.verification_hover
+        if method == _PROBE and _integer(document.get("version")) != snapshot.version:
+            return _error(request_id, -32801, "Proof probe needs the current document version")
         workspace_lookup = self.workspace_lookup
         position: Position | None = None
         requested_range: QueryRange | None = None
@@ -357,6 +360,19 @@ class Server:
                     workspace_result = None
             if workspace_result is not False:
                 result = workspace_result
+            elif method == _PROBE and position is not None and proof_compiler is not None:
+                offset = snapshot.position_byte_offset(*position)
+                candidate = _string(params.get("candidate"))
+                observation = proof_compiler({"action": "probe", "source": snapshot.text,
+                                              "offset": offset, "candidate": candidate})
+                if observation.get("sourceHash") != snapshot.source_sha256:
+                    _modified()
+                if not observation.get("ok"):
+                    error = _object(observation.get("error"))
+                    if error.get("kind") in {"internal", "timeout"}:
+                        return _error(request_id, -32803, "Proof probe failed or exceeded bounds")
+                    _invalid(_string(error.get("message")))
+                result = {**observation, "version": snapshot.version}
             elif method == "textDocument/formatting":
                 result = formatting_edits(snapshot, self.formatter(snapshot.source))
             elif method == lsp_actions.METHOD and requested_range is not None:
@@ -476,6 +492,8 @@ class Server:
                         "codeActionKinds": advertised}
                 if self.workspace_symbols is not None:
                     _object(_object(reply.get("result")).get("capabilities"))["workspaceSymbolProvider"] = True
+                if self.proof_compiler is not None:
+                    _object(_object(reply.get("result")).get("capabilities"))["experimental"] = {"probeProof": True}
                 try:
                     encode_message(reply)
                 except (FrameError, UnicodeError):
@@ -494,6 +512,8 @@ class Server:
                 self.received_versions.clear()
                 return [{"jsonrpc": "2.0", "id": request_id, "result": None}]
             if request:
+                if method == _PROBE and self.proof_compiler is not None:
+                    return [self._handle_document_request(request_id, method, params)]
                 if method == lsp_workspace.SYMBOL_METHOD:
                     return [self._handle_workspace_symbols(request_id, params)]
                 if method in METHODS or method in ({"textDocument/formatting", _SEMANTIC_DELTA, lsp_actions.METHOD}

@@ -280,6 +280,7 @@ def _mcp_stdio_roundtrip() -> None:
     ensure(
         tool_names == {
             "list_obligations",
+            "probe_proof",
             "query_rocq_cache",
             "search_premises",
             "verify_candidate_proof",

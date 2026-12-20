@@ -2683,6 +2683,9 @@ class _ProofsMixin:
             self.induction_facts = saved_facts
         if self.in_inline_proof:
             free = self.free(result.type) | self.free(result.term)
+            if self.hole_inspection is not None and not free.isdisjoint(self.hole_inspection.placeholders):
+                # A diagnostic placeholder can inform later goals, but has no exportable witness.
+                return result
             if free:
                 context = set().union(*(self.free(binding.term) | self.free(binding.type)
                                         for binding in (*facts, *environment.values())))

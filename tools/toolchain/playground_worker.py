@@ -52,6 +52,10 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
     if "mode" in request:
         raise ValueError("The playground does not accept a language mode")
     try:
+        if request["action"] == "probe":
+            from toolchain.proof_probe import probe
+
+            return probe(source, cast("int", request["offset"]), cast("str", request["candidate"]), mathematical_parser)
         if request["action"] == "authoring":
             preview = preview_bindings(source)
             findings = lint_source(preview)
