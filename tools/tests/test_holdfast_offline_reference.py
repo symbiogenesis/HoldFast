@@ -35,6 +35,9 @@ def _reference() -> None:
                "Sequences.Order.SliceIndex", "Guide.Buffer.Fill", "Settings.Lookup.Locate"} <= set(ids),
                "missing or ambiguous offline entries")
         ensure("PairedSort.SwapPairs" not in ids and "Math.Common.Cancel" not in ids, "private declarations indexed")
+        move = page.partition('<article id="Collections.Bytes.MoveFifo">')[2].partition("</article>")[0]
+        ensure("src.Disjoint(dst)" in move and 'href="#Collections.Bytes.Dequeue"' in move
+               and "Collections.Bytes.CopyFifoRun" not in ids, "incorrect FIFO relocation contract or links")
         ensure(set(re.findall(r'href="#([^"]+)"', page)) == set(ids), "a link or index entry is missing")
         ensure('href="http' not in page and "<script>bad()" not in page and "&lt;script&gt;bad()" in page,
                "attached documentation must remain local plain text")
