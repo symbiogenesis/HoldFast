@@ -36,6 +36,7 @@ class FailedClause:
     environment: dict[str, _Binding]
     arithmetic: tuple[str, _IntSpec, _Term] | None
     operation: tuple[int, int] | None
+    clause_name: str | None = None
 
 
 # A speculative proof can fail and be retried. Only consume the observation if
@@ -53,8 +54,11 @@ def observe_clause(checker: _Elaborator, error: HoldFastError, role: ClauseRole,
         if operation is not None:
             first, last = cast("list[int]", operation["span"])
             operation_span = first, last
+        label = node.get("name") if node.get("kind") == "contract" else None
+        clause_name = cast("str", label["text"]) if isinstance(label, dict) else None
         observer[:] = [FailedClause(error, checker, role, (start, end), goal,
-                                    (*checker.active_facts, *extra), environment.copy(), arithmetic, operation_span)]
+                                    (*checker.active_facts, *extra), environment.copy(), arithmetic, operation_span,
+                                    clause_name)]
 
 
 @dataclass(frozen=True)

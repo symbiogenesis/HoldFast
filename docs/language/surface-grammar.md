@@ -48,7 +48,7 @@ Grammar actions construct located syntax. Consumers check meaning and well-forme
 | Modules and abstraction | Qualified module names, imports, aliases, namespaces, `public`, `private` and `internal` declarations, typed constants, interfaces and implementations, abstract signatures and definitions |
 | Data and dependency | Records, tagged unions, nominal `distinct` wrappers, fields, constructors, named views, generic types and applications, typed ghost indices, region and capture parameters, grade parameters and annotations |
 | Types and resources | Qualified and applied types, ownership, shared/exclusive loans and place-named lifetimes, ghost/tracked/scoped modifiers, function types with captures and effects, dependent binders and universe syntax |
-| Contracts | Requires, ensures, restores, effects (including negative `!` prohibitions and `canceled by` effect sets), unnamed and named (`invariant Clause: EXPR`) invariants, selective invariant opening (`open (ref target) lifts Clause, ... { ... }`), and decreasing measures. `where T : IBound` constrains a generic type parameter. `old` and `final` are ordinary calls. |
+| Contracts | Optionally named `requires`, `ensures`, `restores` and `invariant` clauses, effects (including negative `!` prohibitions and `canceled by` effect sets), selective invariant opening (`open (ref target) lifts Clause, ... { ... }`), and decreasing measures. `where T : IBound` constrains a generic type parameter. `old` and `final` are ordinary calls. |
 | Expressions | Literal spellings (including multi-quote raw strings and interpolated format templates) and representation suffixes, qualified access, nested calls, indexing and ranges, explicit-placeholder pipelines (`\|>`, `$`), unary/arithmetic/comparison/logical operators, implication, pattern tests, explicit generic application, tuples, lambdas and named holes |
 | Control | Immutable/mutable and typed locals, required-static local constants, scoped `using` disposal (`using let \| var h = init;`), local effect confinement blocks (`effect (...) { ... }`), assignments, blocks, returns, if/else, bounded-loop syntax, exhaustive-match syntax, break/continue and explicit propagation |
 | Grades | Domain carrier/zero/one/add/mul/admits/interpret/laws declarations and parameter use grades |
@@ -248,9 +248,9 @@ is empty when omitted.
 ```hf
 effect Exchange<T> {
     owned T Replace(owned T replacement @ NatExact(1)) resumes(0..1)
-        requires Available(replacement)
-        ensures Returned(result)
-        restores Closed(result)
+        requires Ready: Available(replacement)
+        ensures Handoff: Returned(result)
+        restores WriteBack: Closed(result)
         ~> writes(Storage);
 }
 ```
@@ -269,8 +269,14 @@ single postcondition, or `;` for a statement alone. The surface reserves `trait`
 `handle`, `open` and `lifts`. In the pure entry, `trait`, `operation`,
 `open` and `lifts` are identifiers.
 
+After `requires`, `ensures`, `restores` or `invariant`, an optional unqualified
+identifier followed by `:` names the clause. This adds a located `name` to its
+`contract`. The `value` span begins at the predicate. Unnamed clauses omit
+the `name` field. The same rule applies to theorem and lemma preconditions
+and postconditions. [Checking and identity](reference.md#contracts)
+
 `invariant InitializedPrefix: LivePrefix(this.slots, 0usize, this.length)`
-adds a located `name` to its `contract`. Unnamed clauses omit the field.
+names a conjunct that can be opened during an update.
 `open (ref this) lifts InitializedPrefix, VacantSuffix { ... }` temporarily
 opens a nonempty list of named conjuncts and permits a trailing comma.
 The `open_invariant` node holds `resources`, located identifiers in `lifts`
@@ -290,14 +296,14 @@ open invariants, `Dup`, `Dispose` and restoration.
 [Handler lookup rules](../extensions/handlers-async.md#handler-lookup-capture-and-return)
 
 Independent fixtures must assert operation/container/member contract ownership,
-named and unnamed `invariant` clauses, selective `open (...) lifts ...` clause
+named and unnamed predicates, selective `open (...) lifts ...` clause
 lists (including trailing commas) beside task `scope` blocks,
 dependent reply indices, parameter-grade and resumption-bound attachment, named
 and unnamed handler associations, and original UTF-8 byte spans. Compose these
 forms with loans, guarded updates, two-step bulk relocation (`CopyRepresentation`
 and `TransferType`), indexed outcomes, shallow rehandling and explicit
-disposal. Refuse incomplete contract expressions, malformed named invariants
-(`invariant : expr`, `invariant Clause:`), named `requires`/`ensures` clauses,
+disposal. Refuse incomplete contract expressions, malformed named clauses
+(`invariant : expr`, `requires Clause:`), named `decreases` measures,
 empty or malformed `lifts` lists (`lifts {}`, `lifts , Clause`, `lifts A,, B`),
 `open` without `lifts`, `scope (...) lifts ...`, `open` or `lifts` used as a
 surface identifier, and incomplete capability binders without

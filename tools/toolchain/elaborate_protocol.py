@@ -1084,12 +1084,16 @@ class _SurfaceSyntaxDecoder:
             cursor = self._token(node, cursor, b"=>")
             cursor = self._child(node, span, cursor, node["value"])
         elif kind == "contract":
+            if "name" in node:
+                label = node["name"]
+                if (node["role"] not in {"requires", "ensures", "restores", "invariant"}
+                        or not isinstance(label, dict) or not isinstance(text := label.get("text"), str)
+                        or "." in text or not _IDENTIFIER.fullmatch(text)):
+                    raise self.error("protocol", "invalid contract clause name", node)
             if node["role"] not in {"decreases", "requires", "ensures", "restores", "invariant"}:
                 return
-            if "name" in node and node["role"] != "invariant":
-                raise self.error("protocol", "only invariant contracts may carry a clause name", node)
             cursor = self._token(node, cursor, cast("str", node["role"]).encode())
-            if "name" in node and node["name"] is not None:
+            if "name" in node:
                 cursor = self._child(node, span, cursor, node["name"])
                 cursor = self._token(node, cursor, b":")
             cursor = self._child(node, span, cursor, node["value"])
@@ -1294,8 +1298,15 @@ class _SurfaceSyntaxDecoder:
             raise self.error("limit", "surface syntax exceeds elaboration bounds")
         self.remaining -= 1
         if isinstance(raw, list):
+            names: set[str] = set()
             for value in raw:
                 self.visit(value, parent, depth + 1, role, in_proof=in_proof)
+                if (role and role[1] == "contracts" and isinstance(value, dict)
+                        and value.get("kind") == "contract" and isinstance(label := value.get("name"), dict)):
+                    text = cast("str", label["text"])
+                    if text in names:
+                        raise self.error("name", f"duplicate contract clause name '{text}'", label)
+                    names.add(text)
             return
         if raw is None or isinstance(raw, (str, bool)):
             return

@@ -100,6 +100,37 @@ def _scalar() -> None:
         ensure(failure.role is None and failure.status == "Rejected", str(failure))
 
 
+def _named_clauses() -> None:
+    with parser.cached_build(TOOLS.parent) as compiled:
+        for text, role, keyword, name in (
+            (_PRE, "precondition", "requires", "WithinLimit"),
+            (_POST, "postcondition", "ensures", "StrictBound"),
+        ):
+            snapshot = _snapshot(text.replace(keyword, f"{keyword} {name}:", 1))
+            finding, = clauses.diagnose(compiled, snapshot)
+            ensure(finding.status == "Refuted" and finding.role == role and finding.clause_name == name
+                   and name in finding.message() and finding.witness is not None, str(finding))
+            overlay, = clauses.lsp_diagnostics(compiled, snapshot)
+            ensure(cast("dict[str, object]", overlay["data"])["clause_name"] == name, str(overlay))
+
+        source = b"""module Named;
+public Nat Bound(Nat x) requires Limit: x <= 4 ensures Bound: result <= 4 => x;
+public lemma Reflexive(Nat x) requires Limit: x <= 4 ensures Same: x == x proof {}
+"""
+        parsed = parser.parse_source(compiled, source, surface=True)
+        elaborate.elaborate(source, parsed)
+        duplicate = source.replace(b"ensures Bound:", b"ensures Limit:")
+        problem, = clauses.diagnose(compiled, _snapshot(duplicate.decode()))
+        ensure(problem.reason == "name" and "duplicate contract clause name 'Limit'" in problem.goal
+               and problem.span[0] == duplicate.index(b"Limit:", duplicate.index(b"ensures")), str(problem))
+        restored = _snapshot("module M; Unit F(ref Nat x) restores Returned: true {}")
+        failure, = clauses.diagnose(compiled, restored)
+        ensure(failure.reason == "unsupported" and "loan-end witness" in failure.goal, str(failure))
+        for invalid in ("decreases Name: x", "requires : true", "ensures Name:", "restores Name:"):
+            problem, = clauses.diagnose(compiled, _snapshot(f"module M; Unit F() {invalid} {{}}"))
+            ensure(problem.reason == "syntax", str(problem))
+
+
 def _limits() -> None:
     with parser.cached_build(TOOLS.parent) as compiled:
         with patch.object(elaborate_proofs, "_MAX_NAT_BOUND_JOINS", 0):
@@ -212,6 +243,7 @@ def _wire() -> None:
 def cases() -> list[Case]:
     return [
         Case("refuted and pending obligations for all six clause roles", _scalar, lane="toolchain"),
+        Case("named contracts preserve proof and failure sites", _named_clauses, lane="toolchain"),
         Case("real proof-budget residual and branch facts", _limits, lane="toolchain"),
         Case("linear SMT candidate and rejected models", _smt, lane="toolchain"),
         Case("CLI and SARIF clause identities and Unicode coordinates", _command, lane="toolchain"),

@@ -484,6 +484,17 @@ establish each exported `requires` clause, and the implementation establishes
 each `ensures` clause for inputs satisfying those requirements.
 [Exported contracts](../extensions/assurance-profiles.md#exported-contracts-and-scratch-claims)
 
+**Clause names.** Name a guarantee to identify it in diagnostics and
+[package comparisons](../assurance/workflow-contract.md#reviewing-a-public-contract-change).
+For example, `ensures UpperBound: result <= 4` names the upper bound even
+when another postcondition precedes it. The [syntax](surface-grammar.md#resource-contracts-and-lexical-handler-capabilities)
+also applies to `requires`, `restores` and `invariant`. The mathematical checker
+requires each name to be unique within its contract list, across all roles.
+Separate declarations may reuse names. A name introduces no variable or proof
+assumption. All predicates keep their ordinary checks and evaluation order.
+Only invariant names participate in `lifts`. Naming a `restores` clause leaves
+the loan-end proof requirement unchanged.
+
 **Sequential contract well-formedness (M for selected clauses, D in general).** `requires`, `ensures`, and
 `invariant` clauses are checked left-to-right in declaration order, and across
 `when`, `==>`, and `&&` guards. Earlier clauses and guard true-paths supply
