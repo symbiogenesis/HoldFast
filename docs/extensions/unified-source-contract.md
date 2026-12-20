@@ -198,6 +198,31 @@ cover the selected frames and client fragments under the evaluator's memory mode
 Whole-client execution, source correspondence and concrete CHERI machine
 state require separate proofs.
 
+### Stage 0 optimizer replay
+
+`python tools/run.py holdfast-parser check-native-opt` audits the
+[optimizer proofs](../../tools/rocq/native_stage0_opt.v) and checks the
+[Python optimizer](../../tools/toolchain/native_stage0_opt.py) on 110 generated
+programs. Following [Rattle's interpreter comparison](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md#testing),
+the [generator](../../tools/toolchain/native_stage0_opt_replay.py) projects
+each input and its actual optimized output into the same
+[Rocq evaluator](../../tools/rocq/native_stage0_ir.v). Both runs must finish
+within depth 32 and agree on the complete result, including any trap or
+error code, registers, memory and loan flags.
+
+The cases distinguish folding `7 * 0` from dropping a trapping capability
+read. They exercise writes at and beyond a two-byte buffer, permission
+changes, dead branches, zero iterations and loan restoration before failure.
+Four controls distinguish a wrong value, lost trap, displaced store and
+missing restoration. A [test](../../tools/tests/test_holdfast_native_stage0_opt.py)
+also changes a Python fold and requires Rocq to reject the comparison.
+
+The report binds the generated terms by digest. With `--no-rocq` the
+generator still runs and `differential.rocq_verified` is false. These checks
+trust the projection and cover the generated programs under one initial
+state. They leave general Python-to-Rocq correspondence and machine
+refinement open.
+
 ### Optimization stages and evidence
 
 Native compilation uses intermediate representations suited to each optimization

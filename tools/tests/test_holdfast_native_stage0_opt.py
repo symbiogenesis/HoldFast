@@ -8,9 +8,16 @@ import json
 from contextlib import redirect_stdout
 from typing import Any, Final, cast
 from unittest import TestCase
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure
-from toolchain import native_stage0_ir, native_stage0_opt, rocq_cache, solver_ledger
+from toolchain import (
+    native_stage0_ir,
+    native_stage0_opt,
+    native_stage0_opt_replay,
+    rocq_cache,
+    solver_ledger,
+)
 from toolchain.cli import holdfast_parser
 
 INDEPENDENT_CASES = True
@@ -131,6 +138,32 @@ def _negative_controls_case() -> None:
     )
 
 
+def _differential_projection_case() -> None:
+    projection, refs, summary = native_stage0_opt_replay.generate(native_stage0_opt.optimize_stage0_ir)
+    ensure(summary["generated_cases"] == 110 and len(refs) == len(set(refs)) == 114,
+           f"incomplete optimizer replay: {summary!r}")
+    ensure(summary["controls"] == ["wrong_value", "lost_trap", "moved_store", "lost_restore"],
+           "lost a differential control")
+    ensure(0 < cast("int", summary["changed_cases"]) < 110, "need rewrites and retained expressions")
+    ensure(projection.count(b"Example ") == len(refs), "missing differential proof")
+    ensure(all(f"Example {name} :".encode() in projection for name in refs), "unaudited differential proof")
+
+
+def _wrong_fold_case() -> None:
+    original = native_stage0_opt._eval_nat_binop
+
+    def wrong_sum(op: str, left: int, right: int) -> int | bool | None:
+        if (op, left, right) == ("+", 7, 0):
+            return 8
+        return original(op, left, right)
+
+    with patch.object(native_stage0_opt, "_eval_nat_binop", wrong_sum), TestCase().assertRaises(RuntimeError) as refused:
+        native_stage0_opt.qualify_native_stage0_opt(ROOT)
+    detail = str(refused.exception)
+    ensure("native_stage0_opt_cases.v" in detail and "Unable to unify" in detail,
+           f"wrong fold missed the evaluator comparison: {detail[:700]}")
+
+
 def _clients_and_cli_case() -> None:
     buf_opt = io.StringIO()
     with redirect_stdout(buf_opt):
@@ -152,11 +185,16 @@ def _clients_and_cli_case() -> None:
     ensure(
         check_report["accepted"] is True
         and check_report["rocq_verified"] is True
+        and check_report["differential"]["rocq_verified"] is True
+        and check_report["differential"]["generated_cases"] == 110
         and check_report["axioms"] == []
         and check_report["theorems"] == list(EXPECTED_THEOREMS)
         and set(check_report["clients"]) == {"first_slice", "copy_service"},
         f"unexpected check-native-opt report: {check_report!r}",
     )
+    unchecked = native_stage0_opt.qualify_native_stage0_opt(ROOT, replay_rocq=False)
+    ensure(unchecked["differential"] == {**check_report["differential"], "rocq_verified": False},
+           "skipped replay must retain the same projection without a kernel verdict")
 
 
 def cases() -> list[Case]:
@@ -165,5 +203,7 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt synthetic fixture fires all 8 passes idempotently", _synthetic_passes_and_idempotence_case),
         Case("NativeStage0Opt distinguishes literal zero folds from lost traps", _zero_operands_case),
         Case("NativeStage0Opt unsound-rewrite negative controls", _negative_controls_case),
+        Case("NativeStage0Opt projects the generated differential corpus", _differential_projection_case),
+        Case("NativeStage0Opt rejects a wrong Python fold through Rocq", _wrong_fold_case, lane="toolchain"),
         Case("NativeStage0Opt real clients and CLI subcommands", _clients_and_cli_case, lane="toolchain"),
     ]

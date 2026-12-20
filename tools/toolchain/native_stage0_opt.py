@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final, cast
 
-from toolchain import native_stage0_ir, rocq_cache, solver_ledger
+from toolchain import native_stage0_ir, native_stage0_opt_replay, rocq_cache, solver_ledger
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 
@@ -687,6 +687,10 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
     """Qualify NativeStage0Opt passes with zero-axiom Rocq 9.3.0/rocqchk replay and client controls."""
     ir_text = native_stage0_ir.NATIVE_STAGE0_IR_V.read_text(encoding="utf-8")
     opt_text = NATIVE_STAGE0_OPT_V.read_text(encoding="utf-8")
+    projection, replay_refs, differential = native_stage0_opt_replay.generate(optimize_stage0_ir)
+    solver_ledger.check_kernel_profile(projection.decode())
+    if solver_ledger.ledger(projection.decode()):
+        raise ValueError("optimizer differential replay introduced solver assumptions")
     solver_ledger.check_kernel_profile(ir_text)
     solver_ledger.check_kernel_profile(opt_text)
     if ledger := solver_ledger.ledger(ir_text) + solver_ledger.ledger(opt_text):
@@ -699,9 +703,10 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
             [
                 ("native_stage0_ir.v", ir_text.encode("utf-8")),
                 ("native_stage0_opt.v", opt_text.encode("utf-8")),
+                ("native_stage0_opt_cases.v", projection),
             ],
-            audit_imports=("native_stage0_ir", "native_stage0_opt"),
-            theorem_refs=[f"NativeStage0Opt.{name}" for name in NATIVE_STAGE0_OPT_THEOREMS],
+            audit_imports=("native_stage0_ir", "native_stage0_opt", "native_stage0_opt_cases"),
+            theorem_refs=[f"NativeStage0Opt.{name}" for name in NATIVE_STAGE0_OPT_THEOREMS] + replay_refs,
             module_name="NativeStage0Opt",
             audit_filename="AuditNativeStage0Opt.v",
             prefix="holdfast-native-stage0-opt-",
@@ -736,6 +741,7 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
         "axioms": axioms,
         "theorems": list(NATIVE_STAGE0_OPT_THEOREMS),
         "passes": list(PASS_NAMES),
+        "differential": {**differential, "rocq_verified": rocq_verified},
         "synthetic_control": _summary(synthetic_report),
         "clients": {
             "first_slice": _summary(first_slice_report),
