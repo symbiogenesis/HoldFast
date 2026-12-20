@@ -19,7 +19,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Final, cast
 
-from toolchain import native_stage0_ir, rocq_cache, solver_ledger
+from toolchain import native_stage0_ir, native_stage0_opt_replay, rocq_cache, solver_ledger
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 
@@ -328,17 +328,24 @@ def _rewrite_once(ir_doc: Mapping[str, object]) -> tuple[dict[str, object], dict
     return out, counts
 
 
+def _literal_scalar_tree(node: object) -> bool:
+    """Recognize closed arithmetic before bottom-up folding changes the operands."""
+    if not isinstance(node, dict):
+        return False
+    if node.get("op") == "scalar_binary" and node.get("operator") in _FOLDABLE_BINOPS:
+        return _literal_scalar_tree(node.get("left")) and _literal_scalar_tree(node.get("right"))
+    if node.get("op") == "scalar_unary" and node.get("operator") == "+":
+        return _literal_scalar_tree(node.get("expr"))
+    return _parse_int_const(node) is not None
+
+
 def _is_unsound_mul_zero_fold(before_node: Mapping[str, object], after_node: Mapping[str, object]) -> bool:
-    if before_node.get("op") != "scalar_binary" or before_node.get("operator") not in {"*", "&"}:
-        return False
-    l_int = _parse_int_const(before_node.get("left"))
-    r_int = _parse_int_const(before_node.get("right"))
-    if l_int == 0 and r_int == 0:
-        return False
-    if l_int != 0 and r_int != 0:
-        return False
-    # Folding a potentially-capability register by 0 drops trap semantics.
-    return _parse_int_const(after_node) == 0
+    return (
+        before_node.get("op") == "scalar_binary"
+        and before_node.get("operator") in {"*", "&"}
+        and _parse_int_const(after_node) == 0
+        and not _literal_scalar_tree(before_node)
+    )
 
 
 def verify_optimization_step(before_ir: Mapping[str, object], after_ir: Mapping[str, object]) -> None:
@@ -680,6 +687,10 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
     """Qualify NativeStage0Opt passes with zero-axiom Rocq 9.3.0/rocqchk replay and client controls."""
     ir_text = native_stage0_ir.NATIVE_STAGE0_IR_V.read_text(encoding="utf-8")
     opt_text = NATIVE_STAGE0_OPT_V.read_text(encoding="utf-8")
+    projection, replay_refs, differential = native_stage0_opt_replay.generate(optimize_stage0_ir)
+    solver_ledger.check_kernel_profile(projection.decode())
+    if solver_ledger.ledger(projection.decode()):
+        raise ValueError("optimizer differential replay introduced solver assumptions")
     solver_ledger.check_kernel_profile(ir_text)
     solver_ledger.check_kernel_profile(opt_text)
     if ledger := solver_ledger.ledger(ir_text) + solver_ledger.ledger(opt_text):
@@ -692,9 +703,10 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
             [
                 ("native_stage0_ir.v", ir_text.encode("utf-8")),
                 ("native_stage0_opt.v", opt_text.encode("utf-8")),
+                ("native_stage0_opt_cases.v", projection),
             ],
-            audit_imports=("native_stage0_ir", "native_stage0_opt"),
-            theorem_refs=[f"NativeStage0Opt.{name}" for name in NATIVE_STAGE0_OPT_THEOREMS],
+            audit_imports=("native_stage0_ir", "native_stage0_opt", "native_stage0_opt_cases"),
+            theorem_refs=[f"NativeStage0Opt.{name}" for name in NATIVE_STAGE0_OPT_THEOREMS] + replay_refs,
             module_name="NativeStage0Opt",
             audit_filename="AuditNativeStage0Opt.v",
             prefix="holdfast-native-stage0-opt-",
@@ -729,6 +741,7 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
         "axioms": axioms,
         "theorems": list(NATIVE_STAGE0_OPT_THEOREMS),
         "passes": list(PASS_NAMES),
+        "differential": {**differential, "rocq_verified": rocq_verified},
         "synthetic_control": _summary(synthetic_report),
         "clients": {
             "first_slice": _summary(first_slice_report),
