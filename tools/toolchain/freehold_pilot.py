@@ -3,6 +3,7 @@
 
 import re
 import tempfile
+from itertools import batched
 from pathlib import Path
 from typing import cast
 
@@ -20,38 +21,56 @@ from toolchain import (
 )
 from toolchain.atomic import write_report
 from toolchain.hashing import file_sha256, sha256_bytes
-from toolchain.jsonutil import json_digest
+from toolchain.jsonutil import canonical_bytes, json_digest
 
 type Report = dict[str, object]
 
 
 def _changes(root: Path, base: str, revision: str, closure: dict[str, str]) -> dict[str, str | None]:
-    """List both sides of renames and distinguish deletions from unreviewed new files."""
+    """Match the consumer's byte inventories, including both sides of renames."""
     if (len(base) != len(revision) or not re.fullmatch("[0-9a-f]+", base)
             or corpus._git(root, "--no-replace-objects", "log", "-1", "--format=%H%x00", base, "--") != [base]):
         raise ValueError("FreeHold review base must be a full HoldFast commit ID")
-    names = corpus._git(root, "--no-replace-objects", "diff-tree", "-r", "-z", "--no-renames", "--name-only",
-                        base, revision, "--")
-    return {name: closure.get(name) for name in names}
+    changes = corpus._git(root, "--no-replace-objects", "diff-tree", "-r", "-z", "--no-renames", "--raw",
+                          "--no-abbrev", base, revision, "--")
+    result = {}
+    for header, name in batched(changes, 2, strict=True):
+        _, _, old_blob, new_blob, _ = header.split()
+        if old_blob != new_blob:
+            result[name] = closure.get(name)
+    return result
 
 
-def _native_reports(root: Path, closure: dict[str, str], directory: Path) -> Report:
+def _check_fields(report: object, label: str, **expected: object) -> None:
+    """Compare JSON identities without accepting integers as Boolean verdicts."""
+    if not isinstance(report, dict):
+        raise TypeError(f"expected a {label} report object")
+    for key, value in expected.items():
+        if key not in report or canonical_bytes(report[key]) != canonical_bytes(value):
+            raise ValueError(f"pilot {label} differs at {key}")
+
+
+def _native_reports(root: Path, closure: dict[str, str], directory: Path) -> dict[str, str]:
     """Keep the exact projected Rocq input with both erased client exports."""
     packet = native_stage0_ir.lower_source_to_stage0_ir(root, Path(first_slice.EXAMPLE), schema=2)
     service, projection, slots = native_slot_replay.qualify_with_inputs(root)
-    if (packet["source_sha256"] != closure[first_slice.EXAMPLE]
-            or service["source_sha256"] != closure[copy_service_trial.COPY_SERVICE_EXAMPLE.as_posix()]):
-        raise ValueError("Stage 0 clients differ from the committed pilot sources")
-    if (slots["source_sha256"] != service["source_sha256"]
-            or slots["erased_ir_sha256"] != json_digest(service["erased_ir"])
-            or slots["projection_sha256"] != sha256_bytes(projection)
-            or slots["accepted"] is not True or slots["axioms"] != []):
-        raise ValueError("slot proof does not match the exported copy service")
-    write_report(directory / "packet-ir.json", packet)
-    write_report(directory / "copy-ir.json", service)
-    write_report(directory / "copy-slots.json", slots)
+    for client, source in ((packet, first_slice.EXAMPLE), (service, copy_service_trial.COPY_SERVICE_EXAMPLE.as_posix())):
+        for module in (client, client.get("pre_erasure_ir"), client.get("erased_ir")):
+            _check_fields(module, source, schema=2, scope="holdfast-native-stage0-ir-v2",
+                          source_path=source, source_sha256=closure[source])
+        _check_fields(client.get("proof_erasure"), source, byte_identical=True,
+                      erased_ir_sha256=json_digest(client["erased_ir"]))
+    projection_sha = sha256_bytes(projection)
+    _check_fields(slots, "slot proof", scope="stage0-schema2-copy-slot-replay", accepted=True,
+                  production_admission=False, axioms=[], source_sha256=service["source_sha256"],
+                  erased_ir_sha256=json_digest(service["erased_ir"]), projection_sha256=projection_sha,
+                  functions=list(native_slot_replay._SIGNATURES), theorems=list(native_slot_replay.THEOREMS))
+    files = {"emitted_slots.v": projection_sha}
     (directory / "emitted_slots.v").write_bytes(projection)
-    return slots
+    for name, report in (("packet-ir.json", packet), ("copy-ir.json", service), ("copy-slots.json", slots)):
+        write_report(directory / name, report)
+        files[name] = file_sha256(directory / name)
+    return files
 
 
 def prepare(root: Path, output: Path, ccomp: Path, *, base: str | None = None) -> Report:
@@ -61,9 +80,10 @@ def prepare(root: Path, output: Path, ccomp: Path, *, base: str | None = None) -
         raise ValueError("FreeHold pilot requires the reviewed Q39 compiler")
     revision = corpus.git_revision(root)
     closure = corpus.committed_source_closure(root, revision)
+    closure_sha = json_digest(closure)
     changes = {} if base is None else _changes(root, base, revision, closure)
     with packet_bundle.destination(output) as pending:
-        slots = _native_reports(root, closure, pending)
+        files = _native_reports(root, closure, pending)
         packet = first_slice.qualify(root, ccomp_path=compiler)
         protected = packet_protected.qualify(root, compiler)
         # Use the [per-run journal](first_slice.py#qualify). Another run can replace the latest receipt.
@@ -76,33 +96,43 @@ def prepare(root: Path, output: Path, ccomp: Path, *, base: str | None = None) -
                 root, output_path=path, ccomp_path=compiler, packet_receipt_path=receipt,
                 protected_entry_path=entry, run_live_checks=True, replay_rocq=True,
             )
+            files["handoff/handoff.json"] = file_sha256(path)
             freehold_handoff.verify_handoff(root, path, export_bundle=bundle)
         verified = freehold_handoff.verify_handoff(root, bundle, ccomp_path=compiler)
-        if (verified["manifest_sha256"] != manifest["manifest_sha256"] or verified["git_revision"] != revision
-                or verified["protected_entry"] != manifest["protected_entry"]):
-            raise ValueError("portable handoff differs from the live pilot")
+        _check_fields(manifest, "live handoff", run_live_checks=True, replay_rocq=True, git_revision=revision)
+        _check_fields(verified, "portable handoff", git_revision=revision, manifest_sha256=manifest["manifest_sha256"],
+                      protected_entry=manifest["protected_entry"], packet_replay=manifest["packet_replay"])
         # Q25ba records pending [deployed claims](../../PLAN.md#q25ba) even on a successful pilot.
-        producers = cast("dict[str, Report]", manifest["local_producers"])
+        producers = manifest.get("local_producers")
+        if not isinstance(producers, dict) or producers.keys() != {spec.item for spec in freehold_handoff.PRODUCER_SPECS}:
+            raise ValueError("incomplete FreeHold pilot producer inventory")
         for item, producer in producers.items():
-            live = producer["live_check"]
-            if not isinstance(live, dict) or live.get("accepted") is not (item != "Q25ba"):
-                raise ValueError(f"unexpected pilot producer verdict for {item}")
+            live = producer.get("live_check") if isinstance(producer, dict) else None
+            _check_fields(live, item, ran=True, accepted=item != "Q25ba")
         decision = packet_clight_representation.qualify(root, bundle / "packet", compiler, decision=True)
         replay = cast("Report", verified["packet_replay"])
-        if (decision["producer_revision"] != revision or decision["source_closure_sha256"] != json_digest(closure)
-                or decision["receipt_sha256"] != replay["receipt_sha256"]
-                or decision["ccomp_sha256"] != packet_clight._CCOMP or decision["proof_replayed"] is not True):
-            raise ValueError("Clight decision does not match the portable pilot")
+        _check_fields(decision, "Clight decision", schema=1, scope="holdfast-packet-clight-decision",
+                      producer_revision=revision, source_closure_sha256=closure_sha,
+                      receipt_sha256=replay["receipt_sha256"], ccomp_sha256=packet_clight._CCOMP,
+                      compiler_replayed=True, proof_replayed=True, production_admission=False,
+                      full_machine_refinement_closed=False,
+                      missing_deployed_evidence=first_slice._unqualified_deployed_claims())
+        protected_entry = cast("Report", verified["protected_entry"])
+        # Recheck the staged bytes after the long compiler and proof replays.
+        for name, digest in {
+            **files, "handoff/packet/qualification.json": replay["receipt_sha256"],
+            "handoff/protected/report.json": protected_entry["report_sha256"],
+        }.items():
+            if file_sha256(packet_bundle.subject(pending, name)) != digest:
+                raise ValueError(f"pilot evidence changed before publication: {name}")
         write_report(pending / "packet-decision.json", decision)
-        reports = ("handoff/handoff.json", "packet-decision.json", "packet-ir.json",
-                   "copy-ir.json", "copy-slots.json", "emitted_slots.v")
+        files["packet-decision.json"] = file_sha256(pending / "packet-decision.json")
         review: Report = {
             "schema": 1, "scope": "holdfast-freehold-pilot-review", "git_revision": revision,
             **({"base_revision": base, "changed_sources": changes} if base is not None else {}),
-            "source_closure_sha256": json_digest(closure), "manifest_sha256": verified["manifest_sha256"],
+            "source_closure_sha256": closure_sha, "manifest_sha256": verified["manifest_sha256"],
             "receipt_sha256": replay["receipt_sha256"], "protected_entry": verified["protected_entry"],
-            "slot_projection_sha256": slots["projection_sha256"],
-            "files_sha256": {name: file_sha256(pending / name) for name in reports},
+            "slot_projection_sha256": files["emitted_slots.v"], "files_sha256": files,
             "deployed_claims": verified["deployed_claims"], "production_admission": False,
             "artifact_accepted": False, "full_machine_refinement_closed": False,
         }
