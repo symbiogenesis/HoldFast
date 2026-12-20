@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+module NamedContracts;
+
+private definition Nat Next(Nat used) => used + 1;
+
+public Nat Reserve(Nat used, Nat capacity)
+    requires Space: used < capacity
+    ensures AddsOne: result == used + 1
+    ensures Fits: result <= capacity
+=> Next(used);
+
+public theorem ReservationFits(Nat used, Nat capacity)
+    requires Space: used < capacity
+    ensures Fits: Next(used) <= capacity
+proof
+{
+    assert Next(used) <= capacity;
+}
