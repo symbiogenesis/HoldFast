@@ -536,9 +536,11 @@ s_container_kind:
 | HARDWARE { "hardware" }
 s_machine_clause:
   clause=s_declaration_clause { clause }
-| marker=IDENT clause=s_identifier COLON value=s_contract_expression
-    { if marker <> "always" then refuse_syntax $startpos(marker) "expected 'always' before machine clause";
-      make "contract" $startpos $endpos [("role", String "always"); ("name", clause); ("value", value.syntax)] [value] }
+| s_always_keyword clause=s_identifier COLON value=s_contract_expression
+    { make "contract" $startpos $endpos [("role", String "always"); ("name", clause); ("value", value.syntax)] [value] }
+s_always_keyword:
+  marker=IDENT
+    { if marker <> "always" then refuse_syntax $startpos(marker) "expected 'always' before machine clause" }
 s_sum_kind:
   UNION { "union" } | INDUCTIVE { "inductive" } | COINDUCTIVE { "coinductive" }
 s_theorem_kind:

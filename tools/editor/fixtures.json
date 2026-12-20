@@ -90,6 +90,23 @@
       "scopes": [{"text": "calc", "scope": "source.holdfast", "tree_scope": "variable"}]
     },
     {
+      "name": "machine-event",
+      "source": "module Events; machine Gate always Remains: !old(opened) || opened { state bool opened = false; transition Start() { next opened = true; } }\n",
+      "scopes": [
+        {"text": "always", "scope": "keyword.control.holdfast"},
+        {"text": "Remains", "scope": "source.holdfast", "tree_scope": "variable"}
+      ]
+    },
+    {
+      "name": "contextual-always-name",
+      "source": "module Contextual; definition Nat always(Nat x) requires Ready: x == x ensures Same: result == x => x;\n",
+      "scopes": [
+        {"text": "always", "scope": "source.holdfast", "tree_scope": "variable"},
+        {"text": "Ready", "scope": "source.holdfast", "tree_scope": "variable"},
+        {"text": "Same", "scope": "source.holdfast", "tree_scope": "variable"}
+      ]
+    },
+    {
       "name": "contextual-ownership-loop",
       "source": "module Worker; public Job Work(owned Job x, usize n) { loop(x); return loop (Job owner = move x, usize left = n) invariant left <= n decreases left { if (left == 0) break move owner; recur(move owner, left - 1); }; }\n",
       "scopes": [
