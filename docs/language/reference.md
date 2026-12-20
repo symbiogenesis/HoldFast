@@ -151,6 +151,14 @@ have type `u8`. Arithmetic outside the range of `u8` is an evaluation error.
 The transition body consists of direct assignments to whole state fields.
 [Source syntax](surface-grammar.md#finite-state-machines)
 
+An `always` clause must hold initially and after every enabled transition,
+including a self-loop or a return to a previously reached state. A field names
+its new value. Within this clause `old(field)` reads its value immediately
+before the transition. In the initial check both values are the initializer.
+Use explicit state to summarize longer histories. Machine guards, updates and
+ordinary invariants cannot use `old`. All property names must be distinct.
+[Event checking and trace replay](../tooling/model-checking.md#checking-every-event)
+
 The checker explores the reachable states from the initial state, testing every
 declared invariant. Breadth-first search with exact state identity returns a
 shortest counterexample when an invariant fails. The checker replays the

@@ -1909,7 +1909,9 @@ def main(argv: list[str] | None = None) -> int:
     model = commands.add_parser("model-check", help="explore reachable states of a finite HoldFast machine")
     model.add_argument("source", type=Path)
     model.add_argument("machine", help="machine declaration to check")
-    model.add_argument("--max-states", type=int, help="maximum number of distinct states to discover")
+    mode = model.add_mutually_exclusive_group()
+    mode.add_argument("--max-states", type=int, help="maximum number of distinct states to discover")
+    mode.add_argument("--trace", type=Path, help="check every recorded event and resulting state against the machine")
     arithmetic = commands.add_parser("check-arithmetic", help="kernel-check partial word operations against their checked variants")
     arithmetic.add_argument("source", type=Path)
     grading = commands.add_parser("check-grades", help="replay a graded definition and report its binder demand")
@@ -2715,13 +2717,20 @@ def _dispatch_parsed(
         if args.command == "model-check":
             from toolchain import model_check
 
-            source = holdfast_parser.read_source(args.source)
+            snapshot = read_source(args.source)
             with holdfast_parser.cached_build(root) as compiled:
-                parsed = holdfast_parser.parse_source(compiled, source, surface=True)
-            limit = model_check.DEFAULT_MAX_STATES if args.max_states is None else args.max_states
-            result = model_check.check(source, parsed, args.machine, max_states=limit)
+                parsed = holdfast_parser.parse_source(compiled, snapshot.data, surface=True)
+            if args.trace is not None:
+                recording = read_source(args.trace, max_bytes=model_check.MAX_TRACE_BYTES)
+                result = model_check.replay(snapshot.data, parsed, args.machine, recording.data)
+                ensure_unchanged(recording)
+            else:
+                limit = model_check.DEFAULT_MAX_STATES if args.max_states is None else args.max_states
+                result = model_check.check(snapshot.data, parsed, args.machine, max_states=limit)
+            ensure_unchanged(snapshot)
             print(json.dumps(result, indent=2, sort_keys=True))
-            return {"safe": 0, "counterexample": 1, "unreachable-transitions": 1, "incomplete": 2}[str(result["status"])]
+            return {"safe": 0, "prefix-checked": 0, "counterexample": 1, "mismatch": 1,
+                    "unreachable-transitions": 1, "incomplete": 2}[str(result["status"])]
         if args.command in ("fmt", "lint") or (args.command == "elaborate" and args.format != "off"):
             return _authoring(root, args, allowed, denied, annotations)
         if args.command == "elaborate":

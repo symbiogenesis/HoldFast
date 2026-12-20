@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from toolchain.ast import DECIMAL, IDENTIFIER, HoldFastError, position, source_text
+from toolchain.protocol_json import decode_object
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -75,6 +76,11 @@ class _Model:
     fields: dict[str, _Field]
     invariants: tuple[tuple[str, _Expression], ...]
     actions: tuple[_Action, ...]
+    always: tuple[tuple[str, _Expression], ...]
+
+    def broken_step(self, previous: int, current: int) -> str | None:
+        pair = current | (previous << MAX_STATE_BITS)
+        return next((name for name, predicate in self.always if not predicate.evaluate(pair)), None)
 
     def unpack(self, state: int) -> dict[str, Json]:
         result: dict[str, Json] = {}
@@ -182,6 +188,15 @@ class _Compiler:
             if field is None:
                 raise self.error(f"unknown state field '{name}'", node, kind="name")
             return _Expression(field.type_name, field.read)
+        if kind == "call":
+            callee = self.node(node.get("callee"), node)
+            args = self.nodes(node, "arguments")
+            if (callee.get("kind") == "name" and self.name(callee) == "old" and len(args) == 1
+                    and args[0].get("label") is None):
+                arg = self.node(args[0].get("value"), args[0])
+                if arg.get("kind") == "name" and (prior := fields.get(f"old({self.name(arg)})")) is not None:
+                    return _Expression(prior.type_name, prior.read)
+            raise self.error("only old(field) in an always clause can read the previous state", node)
         if kind == "group":
             return self.expression(self.node(node.get("value"), node), fields)
         if kind == "unary" and self.text(node.get("operator"), node) == "!":
@@ -296,16 +311,25 @@ class _Compiler:
             offset += width
 
         invariants: dict[str, _Expression] = {}
+        always: dict[str, _Expression] = {}
+        paired = fields | {f"old({name})": _Field(name, field.type_name, field.offset + MAX_STATE_BITS, field.mask)
+                           for name, field in fields.items()}
         for contract in self.nodes(node, "contracts"):
-            if contract.get("kind") != "contract" or contract.get("role") != "invariant" or contract.get("name") is None:
-                raise self.error("finite machines accept only named invariant clauses", contract)
+            role = contract.get("role")
+            if contract.get("kind") != "contract" or role not in ("invariant", "always") or contract.get("name") is None:
+                raise self.error("finite machines accept only named invariant or always clauses", contract)
             name = self.name(contract)
-            if name in invariants:
+            if name in invariants or name in always:
                 raise self.error(f"duplicate invariant '{name}'", contract, kind="name")
-            invariants[name] = self.invariant(self.node(contract.get("value"), contract), fields)
-        if not invariants:
-            raise self.error("finite machines require at least one named invariant", node)
-        return _Model(initial, fields, tuple(invariants.items()), tuple(self.action(action, fields) for action in actions))
+            value = self.node(contract.get("value"), contract)
+            if role == "always":
+                always[name] = self.invariant(value, paired)
+            else:
+                invariants[name] = self.invariant(value, fields)
+        if not invariants and not always:
+            raise self.error("finite machines require at least one named invariant or always clause", node)
+        return _Model(initial, fields, tuple(invariants.items()), tuple(self.action(action, fields) for action in actions),
+                      tuple(always.items()))
 
 
 def _counterexample(
@@ -313,11 +337,15 @@ def _counterexample(
     state: int,
     name: str,
     history: dict[int, tuple[int, _Action] | None],
+    final_edge: tuple[int, _Action] | None = None,
 ) -> dict[str, Json] | None:
     steps: list[tuple[int, _Action]] = []
     # Bound the decoded trace before allocating it, including JSON whitespace.
     step_size = 64 + sum(len(field) + 32 for field in model.fields)
     size = step_size
+    if final_edge is not None:
+        steps.append(final_edge)
+        size += step_size + len(final_edge[1].name)
     if size > MAX_TRACE_BYTES:
         return None
     while (parent := history[state]) is not None:
@@ -329,12 +357,18 @@ def _counterexample(
         state = previous
     state = model.initial
     trace: list[Json] = [{"action": None, "state": model.unpack(state)}]
+    previous = state
     for expected, action in reversed(steps):
+        previous = state
         successor = action.successor(state)
         if successor != expected:
             raise RuntimeError("could not replay a counterexample transition")
         state = expected
         trace.append({"action": action.name, "state": model.unpack(state)})
+    if any(label == name for label, _ in model.always):
+        if model.broken_step(previous, state) != name:
+            raise RuntimeError("could not replay the event counterexample")
+        return {"always": name, "trace": trace}
     witness = next(invariant for invariant_name, invariant in model.invariants if name == invariant_name)
     if witness.evaluate(state):
         raise RuntimeError("could not replay the counterexample")
@@ -384,6 +418,22 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
                 return report("counterexample", counterexample=witness)
         return None
 
+    step_work = sum(clause.work for _, clause in model.always)
+
+    def inspect_step(state: int, edge: tuple[int, _Action] | None = None) -> dict[str, Json] | None:
+        nonlocal work
+        work += step_work
+        if work > MAX_WORK:
+            return report("incomplete", reason="work-limit")
+        name = model.broken_step(state, state if edge is None else edge[0])
+        if name is None:
+            return None
+        witness = _counterexample(model, state, name, history, edge)
+        return report("incomplete", reason="trace-limit") if witness is None else report(
+            "counterexample", counterexample=witness)
+
+    if model.always and (result := inspect_step(model.initial)) is not None:
+        return result
     if (result := inspect(model.initial)) is not None:
         return result
     action_work = [(action, action.guard.work + sum(value.work for _, value in action.writes))
@@ -399,6 +449,8 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
                 continue
             enabled.add(action.name)
             transitions += 1
+            if model.always and (result := inspect_step(state, (successor, action))) is not None:
+                return result
             if successor in history:
                 continue
             if len(history) == max_states:
@@ -415,3 +467,55 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
     if unreachable:
         return {**report("unreachable-transitions"), "unreachable_transitions": unreachable}
     return report("safe")
+
+
+def replay(source: bytes, tree: Json, machine: str, raw: bytes) -> dict[str, Json]:
+    """Check a bounded recording against the same actions and predicates as exploration."""
+    document = decode_object(raw, max_bytes=MAX_TRACE_BYTES)
+    digest = hashlib.sha256(source).hexdigest()
+    trace = document.get("trace")
+    if (set(document) != {"source_sha256", "machine", "trace"} or document["source_sha256"] != digest
+            or document["machine"] != machine or not isinstance(trace, list) or not trace):
+        raise ValueError("expected a nonempty trace bound to this source and machine")
+    compiler = _Compiler(source)
+    model = compiler.compile(compiler.declaration(tree, digest, machine))
+    actions = {action.name: action for action in model.actions}
+    cost = sum(expr.work for _, expr in (*model.invariants, *model.always))
+    action_cost = {name: action.guard.work + sum(value.work for _, value in action.writes)
+                   for name, action in actions.items()}
+    work = 0
+    state = model.initial
+    report: dict[str, Json] = {
+        "scope": "recorded-event-prefixes", "source_sha256": digest, "machine": machine,
+        "trace_sha256": hashlib.sha256(raw).hexdigest(),
+    }
+    for index, step in enumerate(trace):
+        if not isinstance(step, dict) or set(step) != {"action", "state"}:
+            raise ValueError(f"expected action and state at trace index {index}")
+        label, snapshot = step["action"], step["state"]
+        previous = state
+        work += cost
+        if index == 0:
+            if label is not None:
+                raise ValueError("initial trace action must be null")
+        elif not isinstance(label, str) or label not in actions:
+            raise ValueError(f"unknown action at trace index {index}")
+        else:
+            work += action_cost[label]
+        if work > MAX_WORK:
+            return {**report, "status": "incomplete", "reason": "work-limit", "index": index}
+        if isinstance(label, str):
+            successor = actions[label].successor(state)
+            if successor is None:
+                return {**report, "status": "mismatch", "reason": "disabled-action", "index": index, "action": label}
+            state = successor
+        expected = model.unpack(state)
+        if (not isinstance(snapshot, dict) or snapshot != expected
+                or any(type(snapshot[k]) is not type(v) for k, v in expected.items())):
+            return {**report, "status": "mismatch", "reason": "state", "index": index, "expected": expected}
+        if (failed := model.broken_step(previous, state)) is not None:
+            return {**report, "status": "counterexample", "always": failed, "index": index}
+        for name, predicate in model.invariants:
+            if not predicate.evaluate(state):
+                return {**report, "status": "counterexample", "invariant": name, "index": index}
+    return {**report, "status": "prefix-checked", "events": len(trace) - 1}

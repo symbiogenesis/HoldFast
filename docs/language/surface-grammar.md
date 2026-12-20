@@ -115,7 +115,10 @@ data, contracts, loans and task cleanup. Independent fixtures cover every row.
 
 ### Finite-state machines
 
-Use `machine` with named `invariant` clauses before its body for a finite model.
+Use `machine` with one or more named `invariant Label: EXPR` or
+`always Label: EXPR` clauses before its body for a finite model. Here
+`always` is contextual. It introduces a contract with role `always`, a located
+name and a Boolean value that may use `old(field)`.
 Declare each `state` with a type and initializer. A `transition` has a name, an
 empty parameter list, an optional parenthesized `when` guard, and a block of
 `next` assignments. The arena example models cancellation with a live grant,

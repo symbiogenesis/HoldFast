@@ -94,7 +94,11 @@ def _reject_constant(value: str) -> object:
 
 
 def decode_message(raw: bytes) -> dict[str, object]:
-    if len(raw) > MAX_BODY_BYTES:
+    return decode_object(raw, max_bytes=MAX_BODY_BYTES)
+
+
+def decode_object(raw: bytes, *, max_bytes: int) -> dict[str, object]:
+    if len(raw) > max_bytes:
         raise FrameError("frame body exceeds limit")
     if exceeds_nesting(raw, MAX_JSON_DEPTH):
         raise FrameError("JSON nesting exceeds limit")
