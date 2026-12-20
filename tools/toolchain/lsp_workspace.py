@@ -212,9 +212,9 @@ def _build_snapshot(root: Path, workspace: Path, lock: Path) -> _NavigationSnaps
                    for module, output in outputs.items())
     signatures: dict[Site, _Signature] = {}
     calls: dict[str, tuple[_Call, ...]] = {}
-    if complete:
-        targets = dict(nav.references)
-        for module, output in outputs.items():
+    targets = dict(nav.references) if complete else {}
+    for module, output in outputs.items():
+        if complete or module in closure.mappings:
             calls[module] = _scalar_discovery(module, output, closure.sources[module], targets, signatures)
     return _NavigationSnapshot(lock_bytes, MappingProxyType(paths), MappingProxyType(closure.sources.copy()),
                                MappingProxyType(closure.mappings), MappingProxyType(digests),

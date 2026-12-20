@@ -136,6 +136,27 @@ def _navigation() -> None:
         packages.lock_package(TOOLS.parent, workspace, "example", "v1", lock)
         ensure(session.lookup(request) == _location(config, 2, origin, "64"), "relocking retained an obsolete input span")
 
+        proof = "public lemma FixedCapacity() ensures C.Capacity() == 64 proof { assert C.Capacity() == 64; }"
+        mixed = _CLIENT + proof + "\r\n"
+        config.write_bytes(_CONFIG.encode())
+        client.write_bytes(mixed.encode())
+        packages.lock_package(TOOLS.parent, workspace, "example", "v1", lock)
+        replies = _session(workspace, lock, [
+            _open(client, mixed), _input(config, _CONFIG),
+            _at("hover", 2, client, 3, column), _at("hover", 3, client, 4, proof.rindex("C.Capacity") + 2),
+            _at("hover", 4, client, 3, local), _at("signatureHelp", 5, client, 3, column + len("Capacity(")),
+            _references(6, config, 1, origin), _rename(7, client, 3, local, "Count"),
+        ], edits=True)
+        for identity in (2, 3):
+            hover = cast("dict[str, object]", replies[identity]["result"])
+            ensure(hover["contents"] == {"kind": "plaintext", "value": detail},
+                   "proof client lost the checked input hover")
+        ensure(replies[4]["result"] is None and replies[5]["result"] is None,
+               "incomplete reference coverage exposed other scalar discovery")
+        for identity in (6, 7):
+            ensure(cast("dict[str, object]", replies[identity]["error"])["code"] == -32803,
+                   "incomplete reference coverage exposed references or rename")
+
 
 def cases() -> list[Case]:
     return [Case("LSP treats JSON input overlays as read-only", _overlay),

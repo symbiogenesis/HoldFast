@@ -333,8 +333,10 @@ range selects the name under the cursor, including at an imported call.
 parameter. For example, in `P.Count(n, 1)`, a cursor on `1` selects the
 second parameter of the definition in the module imported as `P`.
 The server uses the checked argument spans to skip commas in comments and
-nested calls. A call without arguments has no active parameter. Both services
-return null outside covered sites or when scalar coverage is incomplete.
+nested calls. A call without arguments has no active parameter. A resolved
+use of a mapped definition retains its value and origin hover even in a
+module with proofs. Other hover and signature queries return null outside
+covered sites or when scalar coverage is incomplete.
 
 If you shorten `P.Count(n, 1)` to `P.Co(n, 1)`, request completion after
 `Co` to restore the imported name. The edit replaces just `Co`. You can also
