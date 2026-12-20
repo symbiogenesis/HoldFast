@@ -2537,7 +2537,7 @@ def handle_mcp_request(
         except (FileNotFoundError, ValueError, TypeError) as err:
             return _jsonrpc_error(req_id, -32602, str(err))
 
-        is_error = result.get("accepted") is False
+        is_error = result.get("accepted") is False or (tool_name == "probe_proof" and result.get("ok") is False)
         return {
             "jsonrpc": "2.0",
             "id": req_id,

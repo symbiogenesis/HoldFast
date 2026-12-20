@@ -27,12 +27,21 @@ def _probe() -> None:
     data = _SOURCE.encode("utf-8")
     offset = data.index(b"?step")
     arguments = {"source": _SOURCE, "offset": offset, "candidate": "Identity(n)"}
-    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-               "params": {"name": "probe_proof", "arguments": arguments}}
+    inputs = (arguments, {**arguments, "candidate": "n"}, {**arguments, "offset": offset + 1})
+    requests = [
+        {"jsonrpc": "2.0", "id": number, "method": "tools/call",
+         "params": {"name": "probe_proof", "arguments": params}}
+        for number, params in enumerate(inputs, 1)
+    ]
     output = io.StringIO()
-    code = proof_harness.serve_mcp_stdio(io.StringIO(json.dumps(request) + "\n"), output, root=_ROOT)
-    reply = json.loads(output.getvalue())
-    ensure(code == 0 and "result" in reply, f"probe protocol failed: {reply}")
+    stream = io.StringIO("".join(json.dumps(request) + "\n" for request in requests))
+    code = proof_harness.serve_mcp_stdio(stream, output, root=_ROOT)
+    reply, nonproof, invalid = [json.loads(line) for line in output.getvalue().splitlines()]
+    ensure(code == 0 and reply["result"]["isError"] is False, f"probe protocol failed: {reply}")
+    ensure(nonproof["result"]["isError"] is False and nonproof["result"]["structuredContent"]["fits"] is False,
+           f"mismatch should be an ordinary observation: {nonproof}")
+    ensure(invalid["result"]["isError"] is True and invalid["result"]["structuredContent"]["ok"] is False,
+           f"invalid hole offset must signal a tool error: {invalid}")
     first = cast("dict[str, object]", reply["result"]["structuredContent"])
     ensure(first["sourceHash"] == sha256_bytes(data) and first.get("ok") is True, f"wrong probe source: {first}")
     ensure(first["status"] == "unresolved" and first["kernelReplayed"] is False
