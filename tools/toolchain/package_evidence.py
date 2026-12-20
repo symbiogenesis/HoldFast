@@ -897,6 +897,7 @@ def _refusal_report(
             "requires_changes": [],
             "ensures_changes": [],
             "changed_prior_postconditions": {},
+            "named_clauses": [],
             "restores_changes": [],
             "effects_changes": [],
             "resolution_changes": {},
@@ -960,12 +961,16 @@ def _aggregate_contract_diffs(
     requires_changes: list[str] = []
     ensures_changes: list[str] = []
     changed_prior_postconditions: dict[str, list[int]] = {}
+    named_clauses: list[Object] = []
     restores_changes: list[str] = []
     effects_changes: list[str] = []
     risk_flags: set[str] = set()
     breaking_reasons: list[str] = []
     effects_widened = False
     prohibition_removed = False
+
+    def record_names(module: str, clauses: list[Object]) -> None:
+        named_clauses.extend({**clause, "declaration": f"{module}.{clause['declaration']}"} for clause in clauses)
 
     for mod in shared_modules:
         b_tree = cast("contract_diff.Node", json.loads(baseline_outputs[mod].syntax))
@@ -977,6 +982,7 @@ def _aggregate_contract_diffs(
             c_tree,
         )
         module_diffs[mod] = mod_diff
+        record_names(mod, cast("list[Object]", mod_diff["named_clauses"]))
         summary = cast("Object", mod_diff.get("review_summary", {}))
         mod_flags = cast("list[str]", summary.get("risk_flags", []))
         risk_flags.update(mod_flags)
@@ -1034,12 +1040,14 @@ def _aggregate_contract_diffs(
     for mod in added_modules:
         tree = cast("contract_diff.Node", json.loads(candidate_outputs[mod].syntax))
         pub_decls = _public_declarations_in_ast(cast("contract_diff.Node", tree["ast"]))
+        record_names(mod, contract_diff.label_changes({}, pub_decls))
         for name, decl in pub_decls.items():
             added_public[f"{mod}.{name}"] = strip_spans(decl)
 
     for mod in removed_modules:
         tree = cast("contract_diff.Node", json.loads(baseline_outputs[mod].syntax))
         pub_decls = _public_declarations_in_ast(cast("contract_diff.Node", tree["ast"]))
+        record_names(mod, contract_diff.label_changes(pub_decls, {}))
         for name, decl in pub_decls.items():
             qname = f"{mod}.{name}"
             removed_public[qname] = strip_spans(decl)
@@ -1059,6 +1067,7 @@ def _aggregate_contract_diffs(
         "requires_changes": sorted(set(requires_changes)),
         "ensures_changes": sorted(set(ensures_changes)),
         "changed_prior_postconditions": changed_prior_postconditions,
+        "named_clauses": named_clauses,
         "restores_changes": sorted(set(restores_changes)),
         "effects_changes": sorted(set(effects_changes)),
         "resolution_changes": resolution_changes,
@@ -1555,6 +1564,7 @@ def format_human(report: Mapping[str, object]) -> str:
             f"candidate={replay.get('candidate_client_replayed')}"
         )
 
+    lines.extend(contract_diff.format_labels(cast("list[Object]", diff.get("named_clauses", []))))
     witnesses = cast("list[Mapping[str, object]]", domain.get("witnesses", []))
     if witnesses or domain.get("vacuous_domain"):
         dropped = cast("list[str]", domain.get("dropped_witnesses", []))

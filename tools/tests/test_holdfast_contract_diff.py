@@ -56,6 +56,38 @@ public definition bool Added() => true;
         ensure(code == 1 and not out and "same module" in err, "accepted unrelated modules as revisions")
 
 
+def _named_changes() -> None:
+    before = b"""module Review;
+public Nat Check(Nat x)
+    requires Limit: x <= 3
+    ensures Upper: result <= 3
+    ensures Exact: result == x => x;
+"""
+    after = before.replace(b"ensures Upper: result <= 3\n    ensures Exact: result == x",
+                           b"ensures Exact: result == x\n    ensures Upper: result <= 5")
+    with tempfile.TemporaryDirectory() as temp:
+        old, new = Path(temp) / "old.hf", Path(temp) / "new.hf"
+        old.write_bytes(before)
+        new.write_bytes(after)
+        args = ["diff-contract", str(old), str(new)]
+        code, out, err = _invoke([*args, "--semantic"])
+        ensure(code == 0 and not err, err)
+        report = json.loads(out)
+        ensure(report["named_clauses"] == [
+            {"declaration": "Check", "role": "ensures", "name": "Exact", "baseline_index": 2,
+             "candidate_index": 1, "change": "moved"},
+            {"declaration": "Check", "role": "ensures", "name": "Upper", "baseline_index": 1,
+             "candidate_index": 2, "change": "changed"},
+        ], str(report))
+        joint, = (row for row in report["semantic"]["clauses"] if row["index"] is None)
+        ensure(joint["verdict"] == "breaking-weakening", str(joint))
+        code, out, err = _invoke([*args, "--human"])
+        ensure(code == 0 and "Check ensures Upper (#1 -> #2, changed)" in out, err or out)
+        new.write_bytes(after.replace(b"Upper:", b"Limit:"))
+        code, out, err = _invoke(args)
+        ensure(code == 1 and not out and "duplicate contract clause name" in err, err or out)
+
+
 def _structural_risks() -> None:
     original = b"""module Review;
 public Nat Check(Nat x)
@@ -180,6 +212,7 @@ private record Counter(Nat Value) ~> reads(this) {
 def cases() -> list[Case]:
     return [
         Case("diff authored public contracts and authority without granting compatibility", _public_changes, lane="toolchain"),
+        Case("follow named clauses across reordering and weakening", _named_changes, lane="toolchain"),
         Case("detect structural contract losses among surviving clauses", _structural_risks, lane="toolchain"),
         Case("replay directional public contract deltas and separating valuations", _directional_replay, lane="toolchain"),
         Case("replay inherited bounds, named effects and prohibition changes", _scoped_effects, lane="toolchain"),

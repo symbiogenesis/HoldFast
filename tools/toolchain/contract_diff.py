@@ -117,6 +117,55 @@ def _contract_roles(contracts: object) -> dict[str, list[Node]]:
     return grouped
 
 
+def _named_clauses(declaration: Node) -> dict[tuple[str, str], tuple[int, Node]]:
+    entries: dict[tuple[str, str], tuple[int, Node]] = {}
+    seen: set[str] = set()
+    for role, clauses in _contract_roles(declaration.get("contracts")).items():
+        if role not in {"requires", "ensures", "restores", "invariant"}:
+            continue
+        for index, clause in enumerate(clauses, 1):
+            if "name" in clause:
+                label = _name(clause)
+                if label in seen:
+                    raise ValueError(f"duplicate contract clause name '{label}' on '{_name(declaration)}'")
+                seen.add(label)
+                entries[role, label] = index, clause
+    return entries
+
+
+def label_changes(before: dict[str, Node], after: dict[str, Node]) -> list[dict[str, object]]:
+    """Track each name across edits without giving it authority over the predicates."""
+    rows: list[dict[str, object]] = []
+    for declaration in sorted(before.keys() | after.keys()):
+        old = _named_clauses(before.get(declaration, {}))
+        new = _named_clauses(after.get(declaration, {}))
+        for key in sorted(old.keys() | new.keys()):
+            prior, current = old.get(key), new.get(key)
+            if prior == current:
+                continue
+            role, label = key
+            if prior is None:
+                change = "added"
+            elif current is None:
+                change = "removed"
+            else:
+                change = "moved" if prior[1] == current[1] else "changed"
+            rows.append({
+                "declaration": declaration, "role": role, "name": label,
+                "baseline_index": prior[0] if prior else None,
+                "candidate_index": current[0] if current else None,
+                "change": change,
+            })
+    return rows
+
+
+def format_labels(rows: Sequence[dict[str, object]]) -> Iterator[str]:
+    for row in rows:
+        old = f"#{row['baseline_index']}" if row["baseline_index"] else "absent"
+        new = f"#{row['candidate_index']}" if row["candidate_index"] else "absent"
+        yield f"  - {row['declaration']} {row['role']} {row['name']} ({old} -> {new}, {row['change']})"
+
+
 def _review_entry(name: str, delta: Changes) -> tuple[dict[str, object], list[str]]:
     notes: list[str] = []
     flags: list[str] = []
@@ -226,6 +275,7 @@ def format_human(report: dict[str, object]) -> str:
             lines.append(f"  - {entry.get('declaration')} [{fields}]: {notes}")
     else:
         lines.append("Changes: none (trivia/implementation bodies only)")
+    lines.extend(format_labels(cast("list[dict[str, object]]", report.get("named_clauses", []))))
     if isinstance(semantic := report.get("semantic"), dict):
         lines.append("Directional clause replay")
         for row in cast("list[dict[str, object]]", semantic["clauses"]):
@@ -262,6 +312,7 @@ def compare(
         "added": added,
         "removed": removed,
         "changed": changed,
+        "named_clauses": label_changes(before, after),
         "resolution": resolution,
         "review_summary": _build_review_summary(added, removed, changed, bool(resolution)),
     }
