@@ -53,6 +53,7 @@ PRODUCER_INPUTS = (
     "toolchain/cli/__init__.py", "toolchain/cli/holdfast_parser.py", "toolchain/packages.py", "toolchain/commands.py", "toolchain/pyversion.py",
     "toolchain/toolenv.py", "toolchain/corpus.py", "toolchain/env.py", "toolchain/proofenv.py",
     "toolchain/mathematical.py", "toolchain/mathematical_authoring.py", "toolchain/content_mapping.py",
+    "toolchain/freehold_inputs.py",
 )
 
 

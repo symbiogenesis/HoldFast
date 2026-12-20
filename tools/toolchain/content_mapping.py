@@ -8,11 +8,10 @@ from pathlib import Path
 from typing import Never, cast
 
 from toolchain.ast import MAX_SOURCE_BYTES
+from toolchain.freehold_inputs import Facts, InputError, JsonPath, project
 from toolchain.jsonutil import exceeds_nesting, unique_object
 from toolchain.source import SourceIndex
 
-type JsonPath = tuple[str | int, ...]
-type Facts = dict[str, tuple[int | bool, JsonPath]]
 type Spans = dict[JsonPath, tuple[int, int]]
 
 MAX_FACTS = 128
@@ -30,6 +29,7 @@ class MappedModule:
     raw: bytes
     source: bytes
     origins: dict[str, tuple[int, int]]
+    values: dict[str, int | bool]
 
 
 def _reject_number(value: str) -> Never:
@@ -92,9 +92,10 @@ def map_input(module: str, decoder: str, path: Path, raw: bytes) -> MappedModule
         spans = _spans(raw, root)
     except ValueError as error:
         raise ValueError(f"{path}: invalid mapped JSON: {str(error)[:256]}") from error
-    if decoder != "scalar-json-v1":
-        raise ValueError(f"{path}: unsupported content decoder {decoder!r}")
-    facts = _scalars(root, path, raw, spans)
+    try:
+        facts = _scalars(root, path, raw, spans) if decoder == "scalar-json-v1" else project(decoder, root)
+    except InputError as error:
+        raise _located(path, raw, spans, error.path, str(error)) from error
     if not 1 <= len(facts) <= MAX_FACTS:
         raise ValueError(f"{path}: expected 1 to {MAX_FACTS} mapped definitions")
     lines = [f"module {module};"]
@@ -108,4 +109,4 @@ def map_input(module: str, decoder: str, path: Path, raw: bytes) -> MappedModule
     source = ("\n\n".join(lines) + "\n").encode("ascii")
     if len(source) > MAX_SOURCE_BYTES:
         raise ValueError(f"{path}: mapped source exceeds the module byte limit")
-    return MappedModule(path, raw, source, origins)
+    return MappedModule(path, raw, source, origins, {name: value for name, (value, _) in facts.items()})
