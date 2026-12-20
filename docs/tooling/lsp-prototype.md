@@ -297,6 +297,24 @@ URIs with half-open UTF-16 ranges. Imported aliases and local declarations keep
 their compiler identities even when their names agree.
 [Locked package build](elaboration-prototype.md#locked-mathematical-packages)
 
+For a [mapped input](../extensions/metaprogramming.md#locked-external-inputs-and-replay),
+go to definition on a call such as `C.Capacity()` to select the original
+JSON value. The elaborator resolves the call before the worker looks up
+its origin, so an unrelated `Capacity` still leads to its own declaration.
+Workspace symbols and references that include the declaration point to the
+same value. Generated definitions have no editable source file.
+
+In package mode, clients can also synchronize local `.json` buffers with
+language ID `json`. Send these overlays to let the worker detect unsaved
+changes to mapped inputs. Otherwise the worker sees only the retained
+files on disk. Hover on a mapped value or its caller to see the checked
+signature, value, input file and line. Request references to find its callers.
+If multiple declarations cover the cursor, the worker refuses the
+ambiguous lookup. JSON buffers support read-only
+navigation and document symbols. Renaming a mapped declaration through a
+call returns no edit. The same document and synchronization limits apply.
+[Mapping controls](../../tools/tests/test_holdfast_lsp_mappings.py)
+
 References check complete authored value-name coverage in every module of the
 closure. This covers scalar expression-bodied definitions over `Nat` and `bool`,
 positional calls and member uses through explicitly aliased imports. The query
@@ -315,8 +333,10 @@ range selects the name under the cursor, including at an imported call.
 parameter. For example, in `P.Count(n, 1)`, a cursor on `1` selects the
 second parameter of the definition in the module imported as `P`.
 The server uses the checked argument spans to skip commas in comments and
-nested calls. A call without arguments has no active parameter. Both services
-return null outside covered sites or when scalar coverage is incomplete.
+nested calls. A call without arguments has no active parameter. A resolved
+use of a mapped definition retains its value and origin hover even in a
+module with proofs. Other hover and signature queries return null outside
+covered sites or when scalar coverage is incomplete.
 
 If you shorten `P.Count(n, 1)` to `P.Co(n, 1)`, request completion after
 `Co` to restore the imported name. The edit replaces just `Co`. You can also
@@ -340,14 +360,15 @@ The action includes the current document version. Another unsaved change,
 a different prefix or a changed dependency prevents the repair. An unchanged
 locked module needs no repair and gets an empty list.
 
-Workspace symbol search covers authored top-level functions, definitions,
-constants, theorems and lemmas in the checked closure. A query matches a
-case-insensitive name substring. The empty query lists all covered declarations.
+Workspace symbol search covers top-level functions, definitions, constants,
+theorems and lemmas in the checked closure, including mapped definitions.
+A query matches a case-insensitive name substring. The empty query lists
+all covered declarations.
 Results carry the declaring module name and sort by module and source span.
 Queries may run with no open document. An unconfigured server omits the
 workspace symbol capability. More than 256 matches return `RequestFailed`.
 `textDocument/documentSymbol` lists the same kinds of declarations in the
-requested module alone, in source order, with the same limit.
+requested module alone, in module declaration order, with the same limit.
 
 The [workspace worker](../../tools/toolchain/lsp_workspace.py) retains one
 immutable navigation snapshot. The queries share the same source bytes,

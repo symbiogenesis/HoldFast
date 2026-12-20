@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from typing import BinaryIO, Never, cast
 
 from toolchain import lsp_actions, lsp_discovery, lsp_proofs, lsp_workspace
+from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.compiler_services import (
     Checker,
     Formatter,
@@ -203,6 +204,9 @@ class Server:
         return {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
                 "params": {"uri": uri, "diagnostics": []}}
 
+    def _input_overlay(self, uri: str) -> bool:
+        return self.workspace_lookup is not None and lsp_workspace.is_json_input(uri)
+
     def _apply_changes(self, old: SourceSnapshot, version: int, changes: object) -> SourceSnapshot:
         if not isinstance(changes, list) or len(changes) > MAX_CHANGES:
             _invalid("expected at most 64 ordered content changes")
@@ -235,7 +239,9 @@ class Server:
 
     def _diagnostic_notification(self, snapshot: SourceSnapshot) -> dict[str, object]:
         diagnostics: list[dict[str, object]] = []
-        if self.clause_checker is not None:
+        if self._input_overlay(snapshot.uri):
+            result = None
+        elif self.clause_checker is not None:
             diagnostics = self.clause_checker(snapshot)
             result = None
         elif self.verification_hover is not None:
@@ -292,6 +298,8 @@ class Server:
             _invalid("document is not open")
         if uri in self.desynchronized:
             return _error(request_id, -32801, "Document is out of synchronization")
+        if self._input_overlay(uri) and method not in lsp_workspace.INPUT_METHODS:
+            return _error(request_id, -32803, "Package inputs support read-only navigation")
         snapshot = self.documents[uri]
         inspector, generation = self.inspector, self._inspection_generation
         completer = self.completer
@@ -356,7 +364,7 @@ class Server:
                 if (self.documents != documents or self.desynchronized != desynchronized
                         or self.workspace_lookup is not workspace_lookup):
                     _modified()
-                if method == "textDocument/definition" and workspace_result is False:
+                if workspace_result is False and (method == "textDocument/definition" or self._input_overlay(uri)):
                     workspace_result = None
             if workspace_result is not False:
                 result = workspace_result
@@ -545,10 +553,17 @@ class Server:
             if method == "textDocument/didOpen":
                 if uri in self.documents or len(self.documents) >= MAX_DOCUMENTS:
                     _invalid("duplicate open or document count exceeds limit")
-                if document.get("languageId") != "holdfast":
+                is_input = self._input_overlay(uri)
+                if document.get("languageId") != "holdfast" and not (is_input and document.get("languageId") == "json"):
                     _invalid("expected HoldFast languageId")
-                snapshot = self._new_snapshot(uri, _integer(document.get("version")),
-                                              _string(document.get("text")))
+                version = _integer(document.get("version"))
+                text = _string(document.get("text"))
+                if is_input and len(text.encode("utf-8")) > MAX_SOURCE_BYTES:
+                    # Keep a desynchronized slot so package queries cannot silently use the disk copy.
+                    self.documents[uri] = self._new_snapshot(uri, version, "")
+                    self.received_versions[uri] = version
+                    _invalid("input overlay exceeds the document limit")
+                snapshot = self._new_snapshot(uri, version, text)
                 self.received_versions[uri] = snapshot.version
             else:
                 if uri not in self.documents:
