@@ -286,7 +286,7 @@ def _event_history() -> None:
             mutant = source.replace(original, change)
             ast = parser.parse_source(compiled, mutant, surface=True)
             failure = model_check.check(mutant, ast, machine)
-            witness = cast("Node", failure["counterexample"])
+            witness = cast("dict[str, Json]", failure["counterexample"])
             ensure(failure["status"] == "counterexample" and witness["always"] == expected, str(failure))
             raw = json.dumps({"machine": machine, "source_sha256": failure["source_sha256"],
                               "trace": witness["trace"]}).encode()
@@ -304,7 +304,7 @@ machine Edge always Sticky: !old(live) || live
 """
         cycle_tree = parser.parse_source(compiled, cycle, surface=True)
         failure = model_check.check(cycle, cycle_tree, "Edge")
-        witness = cast("Node", failure["counterexample"])
+        witness = cast("dict[str, Json]", failure["counterexample"])
         ensure(witness["always"] == "Sticky" and len(cast("list[Json]", witness["trace"])) == 3,
                f"edge back to initial state was skipped: {failure}")
         bad = cycle.replace(b"always", b"invariant")
