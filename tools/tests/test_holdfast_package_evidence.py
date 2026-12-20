@@ -494,7 +494,7 @@ def _weakened_ensures_breaks_opaque_client() -> None:
             """module Provider.API;
 public bool Validate(u32 x)
     ~> none
-    ensures result == true
+    ensures Accepted: result == true
 {
     return true;
 }
@@ -509,7 +509,7 @@ public bool Validate(u32 x)
             """module Provider.API;
 public bool Validate(u32 x)
     ~> none
-    ensures result == true || result == false
+    ensures Accepted: result == true || result == false
 {
     return true;
 }
@@ -550,6 +550,11 @@ Print Assumptions client_validates.
         raw_flags = _as_list(report["risk_flags"], "risk_flags")
         ensure("postcondition-changed" in raw_flags, f"missing postcondition-changed flag: {report}")
         ensure(replay["baseline_postconditions_used"] == {"Provider.API.Validate": [1]}, str(replay))
+        diff = _as_dict(report["contract_diff"], "named postcondition")
+        ensure(diff["named_clauses"] == [{
+            "declaration": "Provider.API.Validate", "role": "ensures", "name": "Accepted",
+            "change": "changed", "baseline_index": 1, "candidate_index": 1,
+        }] and "Provider.API.Validate ensures Accepted" in package_evidence.format_human(report), str(diff))
 
         unused_caller = b"""module Client;
 import Provider.API as API;

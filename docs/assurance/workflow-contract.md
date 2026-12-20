@@ -101,6 +101,15 @@ postcondition of the same declaration. A successful call or an unrelated
 proof leaves review incomplete. The report identifies the used and uncovered
 clauses by their one-based order within each declaration's `ensures` clauses.
 
+For [named clauses](../language/reference.md#contracts), `diff-contract`
+also lists `named_clauses` and the locked comparison includes them under
+`contract_diff`. Each entry pairs a declaration, role and clause name with
+its old and new one-based positions within that role. A missing position
+marks an addition or removal. A moved clause retains its authored predicate.
+An edited predicate appears as changed even if it also moved. The names
+help locate changes while the full contract comparison and caller replay
+still determine compatibility.
+
 Each changed precondition needs an admitted caller-domain witness for its
 declaration on both sides of the comparison. The witness makes a direct call
 to the resolved public declaration, and the comparison records its module on

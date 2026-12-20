@@ -815,7 +815,9 @@ public effect Exchange<T, ghost Nat n> {
         restores Closed(result)
         ~> writes(replacement);
     ref<'input> T Borrow(ref Buffer<T, n> input) resumes(1)
-        requires Nonempty(input) restores Preserved(input, final(result));
+        requires HasEntry: Nonempty(input)
+        ensures PointsInside: Contains(input, result)
+        restores WriteBack: Preserved(input, final(result));
     Unit Observe() requires ObserverReady();
     Unit Plain();
 }
@@ -2014,8 +2016,8 @@ NEGATIVE: tuple[tuple[str, bytes, str], ...] = (
     ("property-missing-body", b"module M; record S { public usize Length => ; }", "syntax"),
     ("named-invariant-missing-name", b"module M; record S invariant : Valid(this) {}", "syntax"),
     ("named-invariant-missing-value", b"module M; record S invariant Clause: {}", "syntax"),
-    ("named-requires-disallowed", b"module M; Unit F() requires Clause: true {}", "syntax"),
-    ("named-ensures-disallowed", b"module M; Unit F() ensures Clause: true {}", "syntax"),
+    ("named-requires-missing-value", b"module M; Unit F() requires Clause: {}", "syntax"),
+    ("named-ensures-missing-name", b"module M; Unit F() ensures : true {}", "syntax"),
     ("open-lifts-missing-clauses", b"module M; Unit F(ref S s) { open (ref s) lifts {} }", "syntax"),
     ("open-lifts-leading-comma", b"module M; Unit F(ref S s) { open (ref s) lifts , Clause {} }", "syntax"),
     ("open-lifts-double-comma", b"module M; Unit F(ref S s) { open (ref s) lifts A,, B {} }", "syntax"),
@@ -3772,6 +3774,19 @@ def _effect_resource_roles(source: bytes, result: dict[str, Json]) -> None:
     if loan.get("modifier") != "ref" or _texts(loan.get("lifetime")) != ["'input"]:
         raise ValueError("surface effect contract displaced its returned-loan lifetime")
     _exact_span(source, loan, b"ref<'input> T")
+    named = _sequence(borrowed.get("contracts"), "borrow contracts")
+    expected = (
+        ("requires", "HasEntry", "Nonempty(input)"),
+        ("ensures", "PointsInside", "Contains(input, result)"),
+        ("restores", "WriteBack", "Preserved(input, final(result))"),
+    )
+    for item, (role, label, predicate) in zip(named, expected, strict=True):
+        clause = _object(item, "borrow clause")
+        if clause.get("role") != role or _texts(clause.get("name")) != [label]:
+            raise ValueError("surface borrow clause lost its role or name")
+        _exact_span(source, clause, f"{role} {label}: {predicate}".encode())
+        _exact_span(source, _object(clause["name"], "borrow name"), label.encode())
+        _exact_span(source, _object(clause["value"], "borrow predicate"), predicate.encode())
 
 
 def _container_resource_roles(source: bytes, result: dict[str, Json]) -> None:

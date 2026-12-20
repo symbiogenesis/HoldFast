@@ -25,9 +25,12 @@ class Finding:
     hypotheses: list[str]
     witness: Object | None = None
     operation: Span | None = None
+    clause_name: str | None = None
 
     def message(self) -> str:
         label = f" {self.role}" if self.role is not None else ""
+        if self.clause_name is not None:
+            label += f" '{self.clause_name}'"
         if self.witness is not None:
             values = cast("Object", self.witness.get("values", self.witness.get("model", {})))
             assignment = ", ".join(f"{name} = {value}" for name, value in values.items())
@@ -53,10 +56,11 @@ def _failure(snapshot: SourceSnapshot, error: HoldFastError, observed: list[Fail
             clause = replace(clause, hypotheses=tuple(dict.fromkeys((*clause.hypotheses, *premises))))
             goal, hypotheses = clause_models.residual(clause)
         except (HoldFastError, RecursionError):
-            return Finding(clause.span, "Incomplete", clause.role, "diagnostic-limit", error.message, [])
+            return Finding(clause.span, "Incomplete", clause.role, "diagnostic-limit", error.message, [],
+                           clause_name=clause.clause_name)
         witness, reason = clause_models.search(clause, max_models=max_models, smt=smt)
         return Finding(clause.span, "Refuted" if witness is not None else "Unproved", clause.role, reason, goal,
-                       hypotheses, witness, clause.operation)
+                       hypotheses, witness, clause.operation, clause.clause_name)
     if error.source_span:
         span = error.source_span
     else:

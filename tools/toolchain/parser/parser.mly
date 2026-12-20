@@ -535,15 +535,12 @@ s_sum_kind:
 s_theorem_kind:
   THEOREM { "theorem" } | LEMMA { "lemma" }
 s_theorem_precontract:
-  role=s_theorem_precontract_role value=s_expression
-    { make "contract" $startpos $endpos [("role", String role); ("value", value.syntax)] [value] }
+  value=s_requires(s_expression) { value }
+| DECREASES value=s_expression
+    { make "contract" $startpos $endpos [("role", String "decreases"); ("value", value.syntax)] [value] }
 | value=s_type_constraint { value }
-s_theorem_precontract_role:
-  REQUIRES { "requires" } | DECREASES { "decreases" }
 s_theorem_ensures:
-  ENSURES value=s_expression
-    { let value = ensures_predicate $startpos(value) value in
-      make "contract" $startpos $endpos [("role", String "ensures"); ("value", value.syntax)] [value] }
+  value=s_ensures(s_expression) { value }
 s_theorem_body:
   SEMICOLON { None }
 | PROOF body=s_block | PROOF body=s_proof_by { Some body }
@@ -743,18 +740,31 @@ s_contract:
 | EFFECT_ARROW values=separated_nonempty_list(COMMA, s_contract_expression)
     { make "effects" $startpos $endpos [("values", array values)] values }
 s_obligation:
-  role=s_contract_role value=s_contract_expression
-    { let value = if role = "ensures" then ensures_predicate $startpos(value) value else value in
-      make "contract" $startpos $endpos [("role", String role); ("value", value.syntax)] [value] }
+  value=s_requires(s_contract_expression) { value }
+| value=s_ensures(s_contract_expression) { value }
+| RESTORES predicate=s_clause_predicate(s_contract_expression)
+    { let fields, _, value = predicate in
+      make "contract" $startpos $endpos (("role", String "restores") :: fields @ [("value", value.syntax)]) [value] }
+| value=s_measure { value }
+| PROGRESS value=s_contract_expression
+    { make "contract" $startpos $endpos [("role", String "progress"); ("value", value.syntax)] [value] }
 | value=s_invariant { value }
+s_clause_predicate(expr):
+  value=expr { [], $startpos(value), value }
+| clause=s_identifier COLON value=expr { [("name", clause)], $startpos(value), value }
+s_requires(expr):
+  REQUIRES predicate=s_clause_predicate(expr)
+    { let fields, _, value = predicate in
+      make "contract" $startpos $endpos (("role", String "requires") :: fields @ [("value", value.syntax)]) [value] }
+s_ensures(expr):
+  ENSURES predicate=s_clause_predicate(expr)
+    { let fields, first, expr = predicate in
+      let value = ensures_predicate first expr in
+      make "contract" $startpos $endpos (("role", String "ensures") :: fields @ [("value", value.syntax)]) [value] }
 s_invariant:
-  INVARIANT value=s_contract_expression
-    { make "contract" $startpos $endpos [("role", String "invariant"); ("value", value.syntax)] [value] }
-| INVARIANT clause=s_identifier COLON value=s_contract_expression
-    { make "contract" $startpos $endpos [("role", String "invariant"); ("name", clause); ("value", value.syntax)] [value] }
-s_contract_role:
-  REQUIRES { "requires" } | ENSURES { "ensures" } | RESTORES { "restores" }
-| DECREASES { "decreases" } | PROGRESS { "progress" }
+  INVARIANT predicate=s_clause_predicate(s_contract_expression)
+    { let fields, _, value = predicate in
+      make "contract" $startpos $endpos (("role", String "invariant") :: fields @ [("value", value.syntax)]) [value] }
 
 s_block:
   LBRACE statements=list(s_statement) RBRACE
