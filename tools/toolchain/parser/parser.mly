@@ -418,6 +418,10 @@ s_decl:
         ("contracts", array contracts); ("type", value.syntax)] (value :: generics @ contracts) }
 | NAMESPACE path=s_path members=s_declaration_body
     { make "namespace" $startpos $endpos [("name", path); ("declarations", array members)] members }
+| MACHINE machine_name=s_identifier generics=s_generics
+  contracts=list(s_machine_clause) members=s_declaration_body
+    { make "machine" $startpos $endpos [("name", machine_name); ("generics", array generics);
+        ("contracts", array contracts); ("declarations", array members)] (generics @ contracts @ members) }
 | kind=s_container_kind container_name=s_identifier generics=s_generics
   contracts=list(s_declaration_clause) members=s_declaration_body
     { make kind $startpos $endpos [("name", container_name); ("generics", array generics);
@@ -529,7 +533,12 @@ s_import_item:
 
 s_container_kind:
   INTERFACE { "interface" }
-| MACHINE { "machine" } | HARDWARE { "hardware" }
+| HARDWARE { "hardware" }
+s_machine_clause:
+  clause=s_declaration_clause { clause }
+| marker=IDENT clause=s_identifier COLON value=s_contract_expression
+    { if marker <> "always" then refuse_syntax $startpos(marker) "expected 'always' before machine clause";
+      make "contract" $startpos $endpos [("role", String "always"); ("name", clause); ("value", value.syntax)] [value] }
 s_sum_kind:
   UNION { "union" } | INDUCTIVE { "inductive" } | COINDUCTIVE { "coinductive" }
 s_theorem_kind:

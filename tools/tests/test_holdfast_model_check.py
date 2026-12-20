@@ -20,7 +20,7 @@ from tests.test_holdfast_elaborate import (
     _type,
     _variable,
 )
-from toolchain import HoldFastError, model_check
+from toolchain import HoldFastError, model_check, parser
 from toolchain.cli import holdfast_parser
 from toolchain.parser import Json
 
@@ -270,6 +270,85 @@ machine Counter
            f"native conditional or u8 endpoint changed: {result}")
 
 
+def _event_history() -> None:
+    source = (TOOLS.parent / "examples/copy_history.hf").read_bytes()
+    machine = "CopyHistory"
+    with parser.cached_build(TOOLS.parent) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+        safe = model_check.check(source, parsed, machine)
+        ensure(safe["status"] == "safe", f"unsafe model: {safe}")
+        for original, change, expected in (
+            (b"published < initialized", b"published < 2u8", "PublishedDataReady"),
+            (b"reclaimed < terminal && readers == 0u8", b"reclaimed < terminal", "ReclaimAfterReaders"),
+            (b"lastDelivered = terminal + 1u8", b"lastDelivered = 2u8", "DeliveryOrder"),
+            (b"firstOutcomes + 1u8", b"firstOutcomes + 2u8", "UniqueOutcome"),
+        ):
+            mutant = source.replace(original, change)
+            ast = parser.parse_source(compiled, mutant, surface=True)
+            failure = model_check.check(mutant, ast, machine)
+            witness = cast("Node", failure["counterexample"])
+            ensure(failure["status"] == "counterexample" and witness["always"] == expected, str(failure))
+            raw = json.dumps({"machine": machine, "source_sha256": failure["source_sha256"],
+                              "trace": witness["trace"]}).encode()
+            replayed = model_check.replay(mutant, ast, machine, raw)
+            ensure(replayed["status"] == "counterexample" and replayed["always"] == expected, str(replayed))
+            with raises(ValueError, msg="accepted another source revision's recording"):
+                model_check.replay(source, parsed, machine, raw)
+
+        cycle = b"""module Edges;
+machine Edge always Sticky: !old(live) || live
+{
+    state bool live = false;
+    transition Flip() { next live = !live; }
+}
+"""
+        cycle_tree = parser.parse_source(compiled, cycle, surface=True)
+        failure = model_check.check(cycle, cycle_tree, "Edge")
+        witness = cast("Node", failure["counterexample"])
+        ensure(witness["always"] == "Sticky" and len(cast("list[Json]", witness["trace"])) == 3,
+               f"edge back to initial state was skipped: {failure}")
+        bad = cycle.replace(b"always", b"invariant")
+        with raises(HoldFastError, msg="ordinary invariant read a previous state"):
+            model_check.check(bad, parser.parse_source(compiled, bad, surface=True), "Edge")
+
+
+def _event_recording() -> None:
+    source, parsed = _swap(_binary("!=", _variable("left"), _variable("right")))
+    initial = {"left": 1, "right": 2, "kept": True}
+    after = {"left": 2, "right": 1, "kept": True}
+
+    def recording(action: str, state: dict[str, int]) -> bytes:
+        return json.dumps({"machine": "Demo", "source_sha256": parsed["source_sha256"], "trace": [
+            {"action": None, "state": initial}, {"action": action, "state": state},
+        ]}).encode()
+
+    with tempfile.TemporaryDirectory() as directory:
+        path, events = Path(directory) / "source.hf", Path(directory) / "trace.json"
+        path.write_bytes(source)
+        with (patch.object(parser, "cached_build", return_value=nullcontext(object())),
+              patch.object(parser, "parse_source", return_value=parsed)):
+            for state, expected in ((after, "prefix-checked"), (initial, "mismatch"),
+                                    ({**after, "kept": 1}, "mismatch")):
+                raw = recording("Swap", state)
+                events.write_bytes(raw)
+                code, output, errors = _invoke(path, "Demo", "--trace", str(events))
+                ensure(not errors and code == int(expected == "mismatch") and json.loads(output)["status"] == expected,
+                       f"replay failed: {output} {errors}")
+                ensure(events.read_bytes() == raw, "replay modified the recording")
+            with raises(ValueError, msg="replayed unknown action"):
+                model_check.replay(source, parsed, "Demo", recording("Unknown", after))
+            repeated = json.loads(recording("Swap", after))
+            repeated["trace"].append(repeated["trace"][-1])
+            result = model_check.replay(source, parsed, "Demo", json.dumps(repeated).encode())
+            ensure(result["status"] == "mismatch" and result["reason"] == "disabled-action"
+                   and result["index"] == 2, f"disabled action escaped replay: {result}")
+            with patch.object(model_check, "MAX_TRACE_BYTES", 1), raises(ValueError, msg="unbounded recording"):
+                model_check.replay(source, parsed, "Demo", recording("Swap", after))
+            with patch.object(model_check, "MAX_WORK", 0):
+                result = model_check.replay(source, parsed, "Demo", recording("Swap", after))
+            ensure(result["status"] == "incomplete", f"budget failure issued a verdict: {result}")
+
+
 def cases() -> list[Case]:
     return [Case("simultaneous transition writes, closure and exact search limit", _reachable_states),
             Case("complete reachability refuses never-enabled transitions", _transition_coverage),
@@ -278,5 +357,7 @@ def cases() -> list[Case]:
             Case("declaration and disabled-transition refusals", _static_refusals),
             Case("out-of-range arithmetic refusal", _arithmetic_refusal),
             Case("finite model command dispatch and verdicts", _command),
+            Case("strict event snapshot replay and command status", _event_recording),
+            Case("always clauses on every edge and copy history mutations", _event_history, lane="toolchain"),
             Case("native finite arena model and late-completion control", _native_command, lane="toolchain"),
             Case("native explicit u8 and conditional evaluation", _native_arithmetic, lane="toolchain")]

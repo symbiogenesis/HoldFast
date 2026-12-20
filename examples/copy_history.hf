@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: Apache-2.0
+// [Two requests and their observable prefixes](../docs/tooling/model-checking.md#checking-every-event).
+module Examples.CopyHistory;
+
+public machine CopyHistory
+    always PublishedDataReady: published <= initialized
+    always ReclaimAfterReaders: reclaimed == old(reclaimed) || old(readers) == 0u8
+    always DeliveryOrder: deliveries == old(deliveries) || lastDelivered == old(terminal) + 1u8
+    always UniqueOutcome: terminal == firstOutcomes + secondOutcomes && firstOutcomes <= 1u8 && secondOutcomes <= 1u8
+    invariant Ordered: reclaimed <= terminal && terminal <= published && published <= 2u8
+{
+    state u8 initialized = 0u8;
+    state u8 published = 0u8;
+    state u8 readers = 0u8;
+    state u8 lastDelivered = 0u8;
+    state u8 deliveries = 0u8;
+    state u8 terminal = 0u8;
+    state u8 firstOutcomes = 0u8;
+    state u8 secondOutcomes = 0u8;
+    state u8 reclaimed = 0u8;
+
+    transition Stage() when (initialized < 2u8)
+    {
+        next initialized = initialized + 1u8;
+    }
+
+    transition Publish() when (published < initialized)
+    {
+        next published = published + 1u8;
+    }
+
+    transition Borrow() when (readers == 0u8 && reclaimed < published && reclaimed == terminal)
+    {
+        next readers = 1u8;
+    }
+
+    transition Release() when (readers == 1u8)
+    {
+        next readers = 0u8;
+    }
+
+    transition Deliver() when (terminal < published)
+    {
+        next lastDelivered = terminal + 1u8;
+        next deliveries = deliveries + 1u8;
+        next firstOutcomes = if (terminal == 0u8) firstOutcomes + 1u8 else firstOutcomes;
+        next secondOutcomes = if (terminal == 1u8) secondOutcomes + 1u8 else secondOutcomes;
+        next terminal = terminal + 1u8;
+    }
+
+    transition Cancel() when (terminal < published)
+    {
+        next firstOutcomes = if (terminal == 0u8) firstOutcomes + 1u8 else firstOutcomes;
+        next secondOutcomes = if (terminal == 1u8) secondOutcomes + 1u8 else secondOutcomes;
+        next terminal = terminal + 1u8;
+    }
+
+    transition Reclaim() when (reclaimed < terminal && readers == 0u8)
+    {
+        next reclaimed = reclaimed + 1u8;
+    }
+}

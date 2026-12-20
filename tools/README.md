@@ -60,7 +60,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-site --output out/site` | host / guest | Build the [GitHub Pages site](../docs/tooling/playground.md#language-guides-and-discovery) into a new directory |
 | `python tools/run.py holdfast-parser` | guest (`[wsl]`) | Menhir parser build/qualification, syntax campaigns, dependent elaboration, first-slice harness, and Rocq kernel replay |
 | `python tools/run.py holdfast-parser parse SOURCE [--surface]` | guest | Emit the development parser's [located JSON syntax](../docs/tooling/parser.md#acceptance-and-commands) using the pure grammar by default or the wider grammar with `--surface` |
-| `python tools/run.py holdfast-parser model-check SOURCE MACHINE [--max-states N]` | guest | Check reachable invariants and transition coverage in a [finite-state machine](../docs/language/reference.md#finite-state-model-checking) |
+| `python tools/run.py holdfast-parser model-check SOURCE MACHINE [--max-states N\|--trace FILE]` | guest | Check reachable invariants and transition coverage in a [finite-state machine](../docs/language/reference.md#finite-state-model-checking) or replay a recorded prefix |
 | `python tools/run.py holdfast-parser fmt FILE --check` | guest | Check [canonical mathematical layout](../docs/tooling/authoring-tools.md#formatting-and-linting-mathematical-source). Omit `--check` to apply the checked formatting. |
 | `python tools/run.py holdfast-parser fmt FILE --syntax-only` | guest | Apply canonical mathematical layout during semantic or proof repair. Add `--check` to leave the source untouched. |
 | `python tools/run.py holdfast-parser fmt - --syntax-only` | guest | Read a UTF-8 editor buffer from standard input and return its canonical layout on standard output. |
@@ -192,6 +192,7 @@ at pass boundaries. Accepted cases link and run observations outside sampling.
 
 ```text
 python tools/run.py holdfast-parser model-check examples/arena_lifecycle.hf ArenaLifecycle
+python tools/run.py holdfast-parser model-check examples/copy_history.hf CopyHistory
 ```
 
 The command reads a named `machine` declaration through the surface parser and
@@ -210,7 +211,13 @@ budget reports `incomplete` (exit 2) with its reason. The checker accepts up
 to 256 packed state bits. Source and evaluation errors exit 1 with located
 diagnostics.
 
-The example starts with a live device grant and explores cancellation,
+Use `--trace FILE` to check a [recording](../docs/tooling/model-checking.md#checking-every-event).
+Replay returns `prefix-checked` (exit 0), `mismatch` for a disabled action or
+incorrect snapshot, `counterexample` for a failed property (both exit 1), or
+`incomplete` (exit 2) on work exhaustion. Exploration and replay both check
+`always` clauses on every transition, including repeated states.
+
+The arena example starts with a live device grant and explores cancellation,
 completion, release, reissue and a late completion. It models the safety of
 those protocol steps within two generations. The actual device binding, arena
 alignment, and resource accounting belong to the asynchronous systems-resource

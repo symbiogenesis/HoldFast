@@ -6,6 +6,36 @@ shortest invariant counterexample from the initial state.
 [Machine semantics](../language/reference.md#finite-state-model-checking) ·
 [Command and verdicts](../../tools/README.md#finite-state-model-checking)
 
+## Checking every event
+
+The [copy history example](../../examples/copy_history.hf) tracks two requests.
+Each action records one event. Counters summarize earlier events so a finite
+state can express properties of the whole prefix. Publication requires initialized
+data, delivery follows request order, each request has at most one terminal
+outcome, and reclamation waits for the reader. Check the last condition with
+`always ReclaimAfterReaders: reclaimed == old(reclaimed) || old(readers) == 0u8`.
+The checker tests this predicate before deduplicating the destination state.
+The [mutation tests](../../tools/tests/test_holdfast_model_check.py) break
+each guarantee independently and replay the failing trace.
+
+To replay a recording, pass `--trace FILE` to `model-check SOURCE MACHINE`.
+Supply one UTF-8 JSON object of at most 4 MiB, with exactly three fields.
+
+| Field | Value |
+| --- | --- |
+| `machine` | Selected declaration name |
+| `source_sha256` | Lowercase SHA-256 of the exact source bytes |
+| `trace` | Nonempty array of objects with `action` and `state` |
+
+Start with a null action and the complete initial state. Each later entry names
+one enabled transition and records every field after simultaneous updates.
+Encode a Boolean as a JSON Boolean and a byte as an integer. To replay a search
+failure, take `machine` and `source_sha256` from the report and `trace` from
+`counterexample.trace`. Replay checks each guard, snapshot and property and
+identifies the first failure by zero-based index. The result binds the trace
+digest. Success covers just the supplied prefix. Establishing that an observer
+reported every event of an implementation requires separate evidence.
+
 ## Extension contract
 
 Use the same checked pure, total transition bodies for exhaustive exploration,
