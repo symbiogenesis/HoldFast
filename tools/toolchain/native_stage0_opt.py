@@ -328,17 +328,24 @@ def _rewrite_once(ir_doc: Mapping[str, object]) -> tuple[dict[str, object], dict
     return out, counts
 
 
+def _literal_scalar_tree(node: object) -> bool:
+    """Recognize closed arithmetic before bottom-up folding changes the operands."""
+    if not isinstance(node, dict):
+        return False
+    if node.get("op") == "scalar_binary" and node.get("operator") in _FOLDABLE_BINOPS:
+        return _literal_scalar_tree(node.get("left")) and _literal_scalar_tree(node.get("right"))
+    if node.get("op") == "scalar_unary" and node.get("operator") == "+":
+        return _literal_scalar_tree(node.get("expr"))
+    return _parse_int_const(node) is not None
+
+
 def _is_unsound_mul_zero_fold(before_node: Mapping[str, object], after_node: Mapping[str, object]) -> bool:
-    if before_node.get("op") != "scalar_binary" or before_node.get("operator") not in {"*", "&"}:
-        return False
-    l_int = _parse_int_const(before_node.get("left"))
-    r_int = _parse_int_const(before_node.get("right"))
-    if l_int == 0 and r_int == 0:
-        return False
-    if l_int != 0 and r_int != 0:
-        return False
-    # Folding a potentially-capability register by 0 drops trap semantics.
-    return _parse_int_const(after_node) == 0
+    return (
+        before_node.get("op") == "scalar_binary"
+        and before_node.get("operator") in {"*", "&"}
+        and _parse_int_const(after_node) == 0
+        and not _literal_scalar_tree(before_node)
+    )
 
 
 def verify_optimization_step(before_ir: Mapping[str, object], after_ir: Mapping[str, object]) -> None:

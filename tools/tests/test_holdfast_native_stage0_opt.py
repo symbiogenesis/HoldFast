@@ -7,6 +7,7 @@ import io
 import json
 from contextlib import redirect_stdout
 from typing import Any, Final, cast
+from unittest import TestCase
 
 from tests.harness import TOOLS, Case, ensure
 from toolchain import native_stage0_ir, native_stage0_opt, rocq_cache, solver_ledger
@@ -83,6 +84,39 @@ def _synthetic_passes_and_idempotence_case() -> None:
     ensure(frame_check.get("passed") is True, f"optimizer broke purecap frame check: {frame_check!r}")
 
 
+def _zero_operands_case() -> None:
+    def literal(value: int) -> dict[str, Any]:
+        return {"op": "const_nat", "rule_family": "value", "literal": str(value)}
+
+    for operator in ("*", "&"):
+        for zero_on_left in (True, False):
+            for other in (
+                literal(7),
+                {"op": "scalar_binary", "rule_family": "value", "operator": "+",
+                 "left": literal(2), "right": literal(5)},
+                {"op": "var", "rule_family": "value", "name": "buf"},
+            ):
+                program = cast("dict[str, Any]", native_stage0_opt.build_synthetic_fixture())
+                body = program["functions"][0]["frame"]["body"]
+                assignment = next(stmt for stmt in body["stmts"] if stmt["op"] == "val_assign")
+                body["stmts"] = [assignment]
+                expr = assignment["value"]
+                expr.update(operator=operator, left=literal(0) if zero_on_left else other,
+                            right=other if zero_on_left else literal(0))
+                result = cast("dict[str, Any]", native_stage0_opt.optimize_stage0_ir(program)["optimized_ir"])
+                out_assignment, = result["functions"][0]["frame"]["body"]["stmts"]
+                folded = out_assignment["value"]
+                if other["op"] == "var":
+                    ensure(folded == expr, "dropping a capability operand would erase a trap")
+                    out_assignment["value"] = {**literal(0), "site_id": expr["site_id"]}
+                    with TestCase().assertRaises(native_stage0_opt.Stage0OptRefusalError) as refused:
+                        native_stage0_opt.verify_optimization_step(program, result)
+                    ensure(refused.exception.control == "unsound_mul_zero_cap_fold_refused", "wrong refusal")
+                else:
+                    ensure(folded["op"] == "const_nat" and folded["literal"] == "0",
+                           f"expected a zero constant for {expr}")
+
+
 def _negative_controls_case() -> None:
     controls = native_stage0_opt._exercise_opt_negative_controls()
     expected = [
@@ -129,6 +163,7 @@ def cases() -> list[Case]:
     return [
         Case("NativeStage0Opt Rocq proofs (8 theorems, 0 axioms under rocqchk)", _rocq_proofs_case, lane="toolchain"),
         Case("NativeStage0Opt synthetic fixture fires all 8 passes idempotently", _synthetic_passes_and_idempotence_case),
+        Case("NativeStage0Opt distinguishes literal zero folds from lost traps", _zero_operands_case),
         Case("NativeStage0Opt unsound-rewrite negative controls", _negative_controls_case),
         Case("NativeStage0Opt real clients and CLI subcommands", _clients_and_cli_case, lane="toolchain"),
     ]
