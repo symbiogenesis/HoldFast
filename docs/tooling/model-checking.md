@@ -18,6 +18,18 @@ The checker tests this predicate before deduplicating the destination state.
 The [mutation tests](../../tools/tests/test_holdfast_model_check.py) break
 each guarantee independently and replay the failing trace.
 
+The same file contains `CopyCalls`, a separate machine for observations at the
+serialized [copy service](../../examples/copy_service.hf) call boundary.
+The [C11 observer](../../tools/tests/fixtures/copy_history.c) submits two
+one-byte requests, tries to submit a duplicate, takes with too little space
+and then takes both requests. At each return it samples the ring counters,
+two staging bytes, output values and success flag. The
+[replay test](../../tools/tests/test_holdfast_model_check_copy.py) checks the
+generated adapter at `-O0` and `-O2`. Changing staging on a duplicate,
+clobbering the length on refusal or corrupting the first delivery fails at
+the corresponding call. These observations cover call boundaries only.
+They cannot establish the order of stores inside a call.
+
 To replay a recording, pass `--trace FILE` to `model-check SOURCE MACHINE`.
 Supply one UTF-8 JSON object of at most 4 MiB, with exactly three fields.
 
