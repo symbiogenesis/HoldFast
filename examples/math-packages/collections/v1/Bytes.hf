@@ -267,3 +267,49 @@ public bool Erase(ref Span<byte> keys, ref usize count, byte key)
     }
     return false;
 }
+
+private Unit CopyFifoRun(in Span<byte> src, usize start, ref Span<byte> dst, usize size)
+    requires src.CanRead && dst.CanWrite && src.Disjoint(dst)
+    requires start <= src.Length && size <= src.Length - start
+    requires size <= dst.Length
+{
+    let live = src.Slice(start, size);
+    dst.CopyPrefix(live, size);
+}
+
+/// Move the live FIFO into an empty disjoint ring in arrival order.
+public bool MoveFifo(ref Span<byte> src, ref usize srcHead, ref usize srcCount,
+    ref Span<byte> dst, ref usize dstHead, ref usize dstCount)
+    ~> writes(src, srcHead, srcCount, dst, dstHead, dstCount)
+    requires src.CanRead && src.CanWrite && dst.CanRead && dst.CanWrite
+    requires src.Disjoint(dst)
+    requires srcHead <= src.Length
+    requires srcHead < src.Length || src.Length == 0usize
+    requires srcCount <= src.Length && srcCount <= dst.Length
+    requires dstCount == 0usize
+    ensures result
+    ensures srcHead == 0usize && srcCount == 0usize
+    ensures dstHead == 0usize && dstCount == old(srcCount)
+{
+    let count = srcCount;
+    let untilEnd = src.Length - srcHead;
+    if (count <= untilEnd)
+    {
+        CopyFifoRun(in src, srcHead, ref dst, count);
+    }
+    else
+    {
+        let rest = count - untilEnd;
+        if (untilEnd <= dst.Length && rest <= dst.Length - untilEnd)
+        {
+            CopyFifoRun(in src, srcHead, ref dst, untilEnd);
+            var suffix = dst.Slice(untilEnd, rest);
+            suffix.CopyPrefix(src, rest);
+        }
+    }
+    srcHead = 0usize;
+    srcCount = 0usize;
+    dstHead = 0usize;
+    dstCount = count;
+    return true;
+}

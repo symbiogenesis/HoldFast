@@ -131,6 +131,36 @@ static int fifo(index_t cap, index_t start) {
     return 0;
 }
 
+static int move_fifo(index_t cap, index_t start, index_t live, index_t room) {
+    byte arena[516], before[516];
+    Span src = storage(1, cap), dst = storage(258, room);
+    index_t h = start, n = live, head = room ? room - 1 : 0, count = 0;
+    memset(arena, 0xa7, sizeof arena);
+    for (index_t i = 0; i < live; ++i) {
+        arena[1 + (start + i) % cap] = (byte)(i * 37 + 9);
+    }
+    memcpy(before, arena, sizeof arena);
+    reads = writes = copied = ranges = 0;
+    CHECK(MoveFifo(arena, &src, &h, &n, &dst, &head, &count));
+    CHECK(h == 0 && n == 0 && head == 0 && count == live);
+    CHECK(intact(src, 1, cap) && intact(dst, 258, room));
+    CHECK(!reads && !writes && copied == live && ranges <= 2);
+    CHECK(!memcmp(arena, before, 258));
+    CHECK(!memcmp(arena + 258 + live, before + 258 + live, sizeof arena - 258 - live));
+    for (index_t i = 0; i < live; ++i) {
+        CHECK(copy_from[i] == 1 + (start + i) % cap);
+        CHECK(copy_to[i] == 258 + i);
+    }
+    memset(arena + 1, 0xc1, cap);
+    for (index_t i = 0; i < live; ++i) {
+        byte v = 0;
+        CHECK(Dequeue(arena, &dst, &head, &count, &v));
+        CHECK(v == (byte)(i * 37 + 9));
+    }
+    CHECK(!count);
+    return 0;
+}
+
 static int bindings(index_t cap) {
     byte old_table[515], old_set[258], new_table[515], new_set[258];
     byte *table = old_table, *set = old_set;
@@ -202,6 +232,11 @@ int main(void) {
     for (index_t cap = 0; cap <= 256; ++cap) {
         if (vector(cap) || bindings(cap)) return 1;
         for (index_t start = 0; start == 0 || start < cap; ++start) {
+            for (index_t n = 0; n <= cap; ++n) {
+                if (cap > 16 && n > 1 && n < cap - 1 &&
+                    n != cap - start && n != cap - start + 1) continue;
+                if (move_fifo(cap, start, n, cap) || move_fifo(cap, start, n, n)) return 1;
+            }
             if (fifo(cap, start)) {
                 fprintf(stderr, "FIFO capacity %lu, start %lu\n", cap, start);
                 return 1;
