@@ -9,11 +9,11 @@ from dataclasses import dataclass
 from os.path import normpath
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain import lsp_actions
 from toolchain._isolated_worker import IsolatedBatchWorker, write_batch_reply
-from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, trivia_end
+from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError, SourceSites, trivia_end
 from toolchain.elaborate_types import CheckedElaboration, PackageScope
 from toolchain.hashing import sha256_bytes
 from toolchain.lsp_rename import valid_name
@@ -25,8 +25,11 @@ from toolchain.package_navigation import (
     has_complete_reference_coverage,
 )
 from toolchain.protocol_json import MAX_BODY_BYTES, decode_message, encode_body
-from toolchain.source import SourceSnapshot
+from toolchain.source import SourceSnapshot, valid_source_offset
 from toolchain.surface_syntax import nodes
+
+if TYPE_CHECKING:
+    from toolchain.content_mapping import MappedModule
 
 type Result = dict[str, object] | list[dict[str, object]] | None
 # False means the document is outside this closure. Null is a checked miss within it.
@@ -41,6 +44,8 @@ FIX_KIND = "quickfix"
 RENAME_METHODS = frozenset({"textDocument/prepareRename", "textDocument/rename"})
 METHODS = frozenset({"textDocument/definition", "textDocument/references", "textDocument/hover",
                      "textDocument/signatureHelp", "textDocument/documentSymbol", "textDocument/completion"}) | RENAME_METHODS
+INPUT_METHODS = frozenset({"textDocument/definition", "textDocument/references", "textDocument/hover",
+                           "textDocument/documentSymbol"})
 _WORKER = IsolatedBatchWorker()
 _TIMEOUT_SECONDS = 15
 _MAX_REFERENCE_LOCATIONS = 256
@@ -55,6 +60,11 @@ def _local_path(uri: str) -> Path | None:
         return Path(normpath(Path.from_uri(uri)))
     except ValueError:
         return None
+
+
+def is_json_input(uri: str) -> bool:
+    path = _local_path(uri)
+    return path is not None and path.suffix.casefold() == ".json"
 
 
 def lookup(workspace: Path, lock: Path, method: str, snapshot: SourceSnapshot, position: Position | None,
@@ -104,6 +114,7 @@ def _request(workspace: Path, lock: Path, payload: Mapping[str, object], documen
 class _Signature:
     label: str
     parameters: tuple[str, ...] = ()
+    literal: str | None = None
 
 
 @dataclass(frozen=True)
@@ -133,7 +144,11 @@ def _scalar_discovery(module: str, output: CheckedElaboration, source: bytes, ta
                 signatures[Site.at(module, binder)] = _Signature(label)
             labels.append(label)
         header = f"definition {result} {name['text']}({', '.join(labels)})"
-        signatures[Site.at(module, name)] = _Signature(header, tuple(labels))
+        literal = None
+        if not labels and declaration["value"]["kind"] in {"nat", "bool"}:
+            start, end = declaration["value"]["span"]
+            literal = source[start:end].decode("utf-8")
+        signatures[Site.at(module, name)] = _Signature(header, tuple(labels), literal)
 
     calls: list[_Call] = []
     for node in nodes(ast):
@@ -162,7 +177,8 @@ class _NavigationSnapshot:
     lock_bytes: bytes
     paths: Mapping[str, Path]
     sources: Mapping[str, bytes]
-    source_sha256: Mapping[str, str]
+    mappings: Mapping[str, MappedModule]
+    overlay_sha256: Mapping[str, str]
     declarations: Mapping[Site, Declaration]
     references: frozenset[tuple[Site, Site]]
     complete_references: bool
@@ -181,6 +197,17 @@ def _build_snapshot(root: Path, workspace: Path, lock: Path) -> _NavigationSnaps
         package = packages._object(raw, "package")
         for module, filename in packages._object(package["modules"], "modules").items():
             paths[module] = workspace / name / str(package["revision"]) / str(filename)
+    digests = {module: output.source_sha256 for module, output in outputs.items()}
+    for module, mapped in closure.mappings.items():
+        names = {decl.name for site, decl in nav.declarations.items() if site.module == module}
+        if (set(mapped.origins) != names or mapped.source != closure.sources[module]
+                or any(start >= end or not valid_source_offset(start, mapped.raw)
+                       or not valid_source_offset(end, mapped.raw) for start, end in mapped.origins.values())):
+            raise InspectionError("Mapped declarations differ from their input origins")
+        paths[module] = mapped.path
+        digests[module] = sha256_bytes(mapped.raw)
+    if len(set(paths.values())) != len(paths):
+        raise InspectionError("Ambiguous package navigation path")
     complete = all(has_complete_reference_coverage(module, output, nav, qualified_imports=True)
                    for module, output in outputs.items())
     signatures: dict[Site, _Signature] = {}
@@ -190,7 +217,7 @@ def _build_snapshot(root: Path, workspace: Path, lock: Path) -> _NavigationSnaps
         for module, output in outputs.items():
             calls[module] = _scalar_discovery(module, output, closure.sources[module], targets, signatures)
     return _NavigationSnapshot(lock_bytes, MappingProxyType(paths), MappingProxyType(closure.sources.copy()),
-                               MappingProxyType({module: output.source_sha256 for module, output in outputs.items()}),
+                               MappingProxyType(closure.mappings), MappingProxyType(digests),
                                MappingProxyType(nav.declarations.copy()), frozenset(nav.references), complete,
                                MappingProxyType(signatures), MappingProxyType(calls), MappingProxyType(closure.scopes))
 
@@ -223,11 +250,17 @@ def _locations(snapshot: _NavigationSnapshot, sites: Sequence[tuple[Site, str]])
         source = snapshot.sources[site.module]
         if source[site.start:site.end] != name.encode("utf-8"):
             raise InspectionError("Package navigation differs from its authored source")
+        start, end = site.start, site.end
+        if mapped := snapshot.mappings.get(site.module):
+            if site not in snapshot.declarations or name not in mapped.origins:
+                raise InspectionError("Missing input origin for a mapped declaration")
+            source = mapped.raw
+            start, end = mapped.origins[name]
         if site.module not in documents:
             documents[site.module] = SourceSnapshot(snapshot.paths[site.module].as_uri(), 0, source.decode("utf-8"), 1)
         document = documents[site.module]
-        locations.append({"uri": document.uri, "range": {"start": document.byte_position(site.start),
-                                                         "end": document.byte_position(site.end)}})
+        locations.append({"uri": document.uri, "range": {"start": document.byte_position(start),
+                                                         "end": document.byte_position(end)}})
     return locations
 
 
@@ -336,7 +369,8 @@ def _check_rename(snapshot: _NavigationSnapshot, workspace: Path, lock: Path, ta
         return Site(site.module, site.start + delta * bisect_right(offsets, site.start),
                     site.end + delta * bisect_right(offsets, site.end))
 
-    candidate = packages.Closure(json.loads(snapshot.lock_bytes), sources, dict(snapshot.scopes), set())
+    candidate = packages.Closure(json.loads(snapshot.lock_bytes), sources, dict(snapshot.scopes), set(),
+                                 mappings=dict(snapshot.mappings))
     navigation = Navigation()
     raw, _, outputs = packages.checked_modules(Path(__file__).resolve().parents[2], workspace, lock,
                                                closure=candidate, navigation=navigation)
@@ -359,6 +393,8 @@ def _rename(snapshot: _NavigationSnapshot, request: dict[str, object], selected:
         return None
     name = snapshot.declarations[target].name
     occurrences = sorted({target} | {use for use, binding in snapshot.references if binding == target})
+    if any(site.module in snapshot.mappings for site in occurrences):
+        return None
     if len(occurrences) > _MAX_REFERENCE_LOCATIONS:
         raise InspectionError("Package rename exceeds its location budget")
     sites: dict[str, list[Site]] = {}
@@ -399,8 +435,9 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace
     repair = None
     for uri, digest in packages._object(request["overlays"], "open overlays").items():
         module = modules.get(_local_path(uri))
-        if module is not None and digest != snapshot.source_sha256[module]:
-            if (query is not None or request["method"] not in ("textDocument/completion", lsp_actions.METHOD)
+        if module is not None and digest != snapshot.overlay_sha256[module]:
+            if (module in snapshot.mappings or query is not None
+                    or request["method"] not in ("textDocument/completion", lsp_actions.METHOD)
                     or uri != request["uri"] or not isinstance(digest, str)):
                 raise InspectionError("Open module differs from the locked package source")
             repair = _recover_call(snapshot, module, cast("int", request["offset"]), digest)
@@ -409,6 +446,9 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace
         return _symbols(snapshot, query)
 
     method = request["method"]
+    mapped = snapshot.mappings.get(cast("str", primary))
+    if mapped is not None and method not in INPUT_METHODS:
+        return None
     if method == "textDocument/completion":
         items = [] if repair is None else [{"label": repair.label, "kind": repair.kind,
                                              "detail": repair.detail, "textEdit": repair.edit}]
@@ -427,8 +467,12 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace
     offset = cast("int", request["offset"])
     if method == "textDocument/signatureHelp":
         return _signature_help(snapshot, cast("str", primary), offset)
-    hits = {(use, target) for use, target in snapshot.references if use.module == primary and use.start <= offset < use.end}
-    hits.update((site, site) for site in snapshot.declarations if site.module == primary and site.start <= offset < site.end)
+    if mapped is None:
+        hits = {(use, target) for use, target in snapshot.references if use.module == primary and use.start <= offset < use.end}
+        hits.update((site, site) for site in snapshot.declarations if site.module == primary and site.start <= offset < site.end)
+    else:
+        names = {name for name, (start, end) in mapped.origins.items() if start <= offset < end}
+        hits = {(site, site) for site, decl in snapshot.declarations.items() if site.module == primary and decl.name in names}
     if not hits:
         return [] if method == "textDocument/references" else None
     if len(hits) != 1:
@@ -443,7 +487,13 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace
         signature = snapshot.signatures.get(target)
         if signature is None:
             return None
-        return {"contents": {"kind": "plaintext", "value": f"{signature.label}\nModule {target.module}"},
+        detail = f"{signature.label}\nModule {target.module}"
+        if provider := snapshot.mappings.get(target.module):
+            if name not in provider.origins or signature.literal is None:
+                raise InspectionError("Mapped hover lacks a checked scalar origin")
+            line = SourceSites(provider.raw).at(provider.origins[name][0]).line
+            detail += f"\nValue {signature.literal} from {provider.path.name}:{line}"
+        return {"contents": {"kind": "plaintext", "value": detail},
                 "range": _locations(snapshot, [(selected, name)])[0]["range"]}
     sites = {use for use, destination in snapshot.references if destination == target}
     if request["include_declaration"]:
