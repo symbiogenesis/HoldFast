@@ -7655,6 +7655,35 @@ and its 104-byte layout are separate. [Target admission](../../PLAN.md#q25aq)
 remains open.
 [Opaque loan controls](../../tools/tests/test_holdfast_opaque_loan_trial.py)
 
+## Checked statement and clause review
+
+The [audit controls](../../tools/tests/test_holdfast_contract_audit.py) follow
+two private definitions from a theorem, preserve the view across a proof edit,
+detect a helper body change and reject a private proof in the dependency graph.
+The [package controls](../../tools/tests/test_holdfast_assurance_presets.py)
+follow an imported definition, report scoped assumptions and reject an altered
+statement digest during cold replay. [Named clause diagnostics](../../tools/tests/test_holdfast_clause_diagnostics.py)
+and [directional comparisons](../../tools/tests/test_holdfast_contract_diff.py)
+track names alongside positions and predicates.
+[Review command](../tooling/authoring-tools.md#reviewing-a-checked-statement)
+
+## Read-only proof attempts
+
+The [MCP controls](../../tools/tests/test_holdfast_proof_probe.py) distinguish
+two occurrences with the same name, a missing premise, a mismatch and an invalid
+offset. The [LSP controls](../../tools/tests/test_holdfast_lsp_proofs.py) exercise
+the current unsaved document. Successful probes keep the goal open.
+[Probe contract](../tooling/agent-proof-playbook.md#trying-a-proof-expression)
+
+## Differential checks of Stage 0 optimization
+
+[Optimizer replay](../extensions/unified-source-contract.md#stage-0-optimizer-replay)
+compares 110 generated inputs and outputs in Rocq. The
+[tests](../../tools/tests/test_holdfast_native_stage0_opt.py) distinguish closed
+zero folds from discarded trapping reads and reject a changed result or
+redirected capability move. This checks the generated cases under one initial
+state.
+
 ## Bounded HoldFast machine model checking
 
 `holdfast-parser model-check` explores HoldFast `machine` declarations with
@@ -7666,6 +7695,25 @@ limits, and unsupported or ill-typed input.
 [Checker contract](../language/reference.md#finite-state-model-checking) ·
 [Arena source](../../examples/arena_lifecycle.hf) ·
 [Model checking controls](../../tools/tests/test_holdfast_model_check.py)
+
+The [copy history model](../../examples/copy_history.hf) checks four
+[event guarantees](../tooling/model-checking.md#checking-every-event).
+The controls replay violations of publication, reclamation, delivery order
+and outcome uniqueness and detect a bad step back to the initial state.
+Recorded prefixes also reject stale source identities, disabled actions and
+snapshots that substitute an integer for a Boolean.
+The [C11 call replay](../../tools/tests/test_holdfast_model_check_copy.py)
+checks all six copy calls at `-O0` and `-O2`. Mutations to staging, refusal
+output and the delivered byte first diverge at calls three, four and five.
+
+## Moving occupied FIFO slots
+
+[MoveFifo](../tooling/bounded-collections.md) copies one or two live ranges
+to an empty disjoint initialized span. The [FIFO proof](../../tools/rocq/bounded_fifo.v)
+relates the generated post-state to FIFO order and identifies the occupied
+source slots. The [controls](../../tools/tests/test_holdfast_bounded_collections.py)
+check copied addresses and drain the destination after overwriting the donor.
+An outstanding element loan blocks the move.
 
 <a id="q25fh-publish-and-replay-locked-release-package-claims"></a>
 

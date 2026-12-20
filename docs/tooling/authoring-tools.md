@@ -175,7 +175,7 @@ interface change, review the [directional comparison](../language/first-release.
 ### Reviewing a checked statement
 
 ```text
-python tools/run.py holdfast audit examples/first_slice.hf --show PrepareAndValidatePacket
+python tools/run.py holdfast audit examples/named_contracts.hf --show Reserve
 python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK --replay --show MODULE.NAME
 ```
 
@@ -183,6 +183,10 @@ Select a public callable or theorem by name. The first command adds
 `statement_review` to a successful audit. The second adds it under
 `coverage` in the [locked inventory](../extensions/assurance-profiles.md#evidence-beside-the-declaration).
 Cold verification with `--verify-report` reconstructs the selected review.
+In the [reservation example](../../examples/named_contracts.hf), find
+`Space` among the preconditions and follow `AddsOne` and `Fits` to their
+respective proof obligations. Select `ReservationFits` to inspect the theorem
+and the definition of `Next` that gives its guarantee meaning.
 
 Read `clauses` for the authored names and byte spans. A guarantee's `target`
 identifies its checked statement in `declarations`. Follow `reads` from

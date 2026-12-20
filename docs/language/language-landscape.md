@@ -60,6 +60,21 @@ separates computation use from type use. HoldFast can infer type use for
 Inferring a permission or a security label from a use count would conflate
 [different properties](../assurance/verification-strategy.md#reading-the-graded-type-claims).
 
+## Rattle and AnTT
+
+[Rattle](https://github.com/anthropics/rattle) and HoldFast both let a
+reviewer inspect claims made by code and proofs written with an agent.
+The following comparisons describe HoldFast's own implementations.
+
+| Design reference | HoldFast behavior |
+| --- | --- |
+| [AnTT's trusted base](https://github.com/anthropics/rattle/blob/main/antt/README.md#trusted-base) and [Rattle's adversary](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL_DETAILS.md#the-adversary) | [Statement review](../tooling/authoring-tools.md#reviewing-a-checked-statement) follows the checked types into their definitions. A public specification cannot rely on a private proof in that graph. |
+| [Clause names](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md#each-clause) | [Contract review](../assurance/workflow-contract.md#reviewing-a-public-contract-change) follows a name when the clause moves. The predicate and its position still matter. |
+| [Interactive proof attempts](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md#proofs) | [Probe a candidate](../tooling/agent-proof-playbook.md#trying-a-proof-expression) at a specific hole without accepting or saving the edit. |
+| [Observable I/O history](https://github.com/anthropics/rattle/blob/main/rattle/tests/programs/cat/src/main.rt) | [Machine properties](../tooling/model-checking.md#checking-every-event) can inspect every event and replay a recorded prefix. |
+| [Empty slots and snapshots](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md#empty-slots-and-snapshots) | A [bounded FIFO](../tooling/bounded-collections.md) uses head and count to locate live bytes without a run-time flag per slot. |
+| [Interpreter comparison](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md#testing) | [Stage 0 replay](../extensions/unified-source-contract.md#stage-0-optimizer-replay) runs generated programs and the actual Python optimizer's output in the same Rocq evaluator. |
+
 ## Cinch
 
 [Cinch's language tutorial](https://cinch.systems/learn/00-tutorial/) connects
