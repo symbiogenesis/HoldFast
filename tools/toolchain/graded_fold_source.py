@@ -177,7 +177,8 @@ End {module}.
     byte_parsed = parser.parse_source(compiled, runtime, surface=True)
     byte_checked = elaborate.elaborate(runtime, byte_parsed)
     words = ("Require Import ByteEmission.\nImport HoldFast_GradedFoldByte.\n"
-             + elaborate_types._EXTENT_PRELUDE + elaborate_types._WORD_REPLAY_PRELUDE)
+             + elaborate_types._EXTENT_PRELUDE + elaborate_types._WORD_REPLAY_PRELUDE
+             + Path(__file__).with_name("GradedByte.v").read_text(encoding="utf-8"))
     proof = Path(__file__).with_name("GradedFoldByte.v").read_bytes()
     for unit in (checked.gallina, byte_checked.gallina, words, proof.decode()):
         solver_ledger.check_kernel_profile(unit)
