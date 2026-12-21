@@ -222,6 +222,51 @@ def _header(work: Path, source: bytes, observation: Record, manifest: Record) ->
     }
 
 
+def _disjoint(work: Path, source: bytes, observation: Record, manifest: Record) -> Record:
+    from toolchain import packet_clight_disjoint
+
+    nodes = cast("list[str]", observation["nodes"])
+    operations, text = packet_clight_disjoint.observed_equality(nodes, manifest)
+    if sha256_bytes(("\n".join(nodes) + "\n").encode("ascii")) != observation["nodes_sha256"]:
+        raise ValueError("disjointness digest differs from the checked nodes")
+    binding = text.encode()
+    audit = _unit(work, "PacketClightDisjoint.v", source + binding, {
+        "observed_disjoint": (), "observed_disjoint_operations": (),
+        "disjoint_operation_types": packet_clight._USED, "disjoint_execution": _CALL_ASSUMPTIONS,
+    }, ("Ebinop Ole (Etempvar 291%positive", "Ebinop Olt (Etempvar 291%positive", "Olt"),
+        ("Ebinop Osub (Etempvar 303%positive", "Ebinop Oadd (Etempvar 303%positive", "Oadd"))
+    return {
+        **audit, "proof_source_sha256": sha256_bytes(source), "binding_sha256": sha256_bytes(binding),
+        "nodes_sha256": observation["nodes_sha256"], "additional_operations": operations,
+        "touching_refused_mutant": True, "changed_gap_refused": True, "nonempty_spans_proved": True,
+        "external_call_laws_proved": False,
+    }
+
+
+def _fill(work: Path, source: bytes, observation: Record, manifest: Record) -> Record:
+    from toolchain import packet_clight_fill
+
+    nodes = cast("list[str]", observation["nodes"])
+    operations, text = packet_clight_fill.observed_equality(nodes, manifest)
+    if sha256_bytes(("\n".join(nodes) + "\n").encode("ascii")) != observation["nodes_sha256"]:
+        raise ValueError("validator fill digest differs from the checked nodes")
+    binding = text.encode()
+    audit = _unit(work, "PacketClightFill.v", source + binding, {
+        "observed_fill": (), "observed_scrub": (), "observed_fill_operations": (),
+        "fill_operation_types": packet_clight._USED, "fill_store_types": _POINTER,
+        "fill_execution": _CALL_ASSUMPTIONS, "scrub_execution": _CALL_ASSUMPTIONS,
+        "framing_to_decision": _CALL_ASSUMPTIONS,
+    }, ("Econst_long (Int64.repr 8%Z)", "Econst_long (Int64.repr 7%Z)", "Int64.repr 7"),
+        ("Econst_long (Int64.repr 1%Z)", "Econst_long (Int64.repr 2%Z)", "Int64.repr 2"))
+    return {
+        **audit, "proof_source_sha256": sha256_bytes(source), "binding_sha256": sha256_bytes(binding),
+        "nodes_sha256": observation["nodes_sha256"], "additional_operations": operations,
+        "shortened_fill_refused": True, "doubled_stride_refused": True, "scrub_execution_proved": True,
+        "framing_to_decision_proved": True, "disjoint_helper_proved": True, "exit_blocks_proved": False,
+        "external_call_laws_proved": False,
+    }
+
+
 def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decision: Record | None = None,
            header: Record | None = None) -> None:
     """Preserve standalone context reports for the earlier consumers."""
@@ -234,7 +279,7 @@ def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decisio
         roots.append("PacketClightDecision")
         whole = decision
     if header is not None:
-        roots.extend(("PacketClightGuards", "PacketClightHeader"))
+        roots.extend(("PacketClightGuards", "PacketClightHeader", "PacketClightDisjoint", "PacketClightFill"))
         whole = header
     whole["checked_modules"] = roots
     whole["context_axioms"] = packet_clight._context(work, roots)
@@ -274,6 +319,10 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         observer += b"\n" + _committed(root, closure, "PacketDecision.ml")
     if header:
         observer += b"\n" + _committed(root, closure, "PacketHeader.ml")
+        observer += b"\n" + _committed(root, closure, "PacketFill.ml")
+        observer += b"\n" + _committed(root, closure, "PacketDisjoint.ml")
+    disjoint = None
+    fill = None
     guards = None
     prefix = None
     validator = None
@@ -331,7 +380,12 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
             internal["decision"] = observation
             validator = _decision(work, _committed(root, closure, "PacketClightDecision.v"), observation, manifest)
         if header:
-            from toolchain import packet_clight_guards, packet_clight_header
+            from toolchain import (
+                packet_clight_disjoint,
+                packet_clight_fill,
+                packet_clight_guards,
+                packet_clight_header,
+            )
 
             observation = packet_clight_guards.observe(work)
             internal["guards"] = observation
@@ -339,6 +393,12 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
             observation = packet_clight_header.observe(work)
             internal["header"] = observation
             prefix = _header(work, _committed(root, closure, "PacketClightHeader.v"), observation, manifest)
+            observation = packet_clight_disjoint.observe(work)
+            internal["disjoint"] = observation
+            disjoint = _disjoint(work, _committed(root, closure, "PacketClightDisjoint.v"), observation, manifest)
+            observation = packet_clight_fill.observe(work)
+            internal["fill"] = observation
+            fill = _fill(work, _committed(root, closure, "PacketClightFill.v"), observation, manifest)
         _audit(work, reports, whole, validator, prefix)
     if (file_sha256(compiler) != packet_clight._CCOMP or file_sha256(path) != digest
             or packet_clight._retained_dump(directory, target) != dump
@@ -361,17 +421,16 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
     }
     if prefix is not None:
         result.update(scope="holdfast-packet-clight-header", execution=execution, linkage=linkage, caller=branch,
-                      loop=whole, decision=validator, guards=guards, header=prefix, premises=[
-            "The private rebuild faithfully observes the Q39 validator and both helpers.",
-            "The 64-bit program resolves the reader and checksum definitions in the validator compartment.",
+                      loop=whole, decision=validator, guards=guards, header=prefix, disjoint=disjoint, fill=fill, premises=[
+            "The private rebuild faithfully observes the Q39 validator, disjointness, fill, reader and checksum definitions.",
+            "The 64-bit program resolves all four observed helpers in the validator compartment.",
             "The initialized spans fit the bounded arena and all six packet descriptor stores succeed separately.",
-            "The separate framing prefix receives the descriptor pointers and their represented lengths. "
-            "When both extents fit, symbol 60 resolves the same-compartment disjointness helper and its internal "
-            "execution returns the source disjointness bit silently with memory unchanged.",
-            "For the header replay, framing succeeds and the packet prefix covers the declared extent. It starts "
-            "after the eight-byte scrub with the backing, packet and destination pointers in registers.",
+            "Framing starts with the backing and descriptor pointers in the validator registers. "
+            "When both lengths suffice the destination's logical base field is readable.",
+            "On successful framing the destination cursor is readable and the packet prefix covers its extent.",
             "The destination length field is readable outside the arena. Neither descriptor offset wraps at +16.",
-            "Q39 external functions implement the seventy-three recorded operations silently without changing memory.",
+            "Q39 external functions implement 117 operations silently without changing memory. The remaining "
+            "store token silently performs one unsigned byte store per iteration.",
         ])
     elif validator is not None:
         result.update(scope="holdfast-packet-clight-decision", execution=execution, linkage=linkage, caller=branch,

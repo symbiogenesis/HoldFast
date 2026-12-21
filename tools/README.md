@@ -895,7 +895,7 @@ The [observer](toolchain/PacketHeader.ml) selects the four consecutive
 calls immediately before length widening. The [reader](toolchain/packet_clight_header.py)
 checks their indices, argument types, result casts and twelve typed moves.
 Changing the checksum index from 2 to 3 must also break the generated
-Rocq equality. The command checks nine units together and keeps the
+Rocq equality. The command checks eleven units together and keeps the
 earlier decision report format available through `check-packet-decision`.
 
 The [guard reader](toolchain/packet_clight_guards.py) records the framing
@@ -903,30 +903,48 @@ branch and six later statements in `internal_clight.guards`. The
 [framing proof](toolchain/PacketClightGuards.v#framing_execution) reads
 the destination length before testing for eight bytes. Only then does
 it need the packet length. When there are at least four packet bytes,
-the helper must silently return the source disjointness bit and preserve
-memory. Execution reaches either the framing rejection or the clear.
+the validator calls the [disjointness helper](toolchain/PacketDisjoint.ml).
+The [helper proof](toolchain/PacketClightDisjoint.v#disjoint_execution)
+loads both lengths and bases, orders the bases and checks whether the
+earlier span fits before the later one. Both orders agree with the
+source disjointness bit, including touching intervals. The proof only
+needs the nonempty case reached by framing. The call preserves memory.
+
+Short or overlapping spans reach the framing rejection without writes.
+Otherwise the [fill observer](toolchain/PacketFill.ml) binds the call
+immediately before the four header reads. The [clear](toolchain/PacketClightFill.v#scrub_execution)
+resolves symbol 55 and executes eight iterations. Each iteration reads
+the destination cursor and writes a zero to the next byte. Rocq proves
+that this yields the same memory as the eight modeled stores. Changing
+the count to seven or doubling the stride breaks the observed equality.
 
 The [execution proof](toolchain/PacketClightHeader.v#header_execution)
-starts after successful framing and the modeled eight-byte scrub.
+starts in that cleared memory.
 Given initialized spans, the six descriptor stores in a separate block
 and the two pointers, the reader returns the packet bytes at offsets 0
 through 3. The validator sets magic, raw length, expected checksum and
 flags, then widens the length. The reads and conversion preserve memory
 and emit an empty trace even for a malformed header.
 
-The [composition](toolchain/PacketClightHeader.v#header_to_decision)
+The [composition](toolchain/PacketClightFill.v#framing_to_decision)
 requires the backing, packet and destination pointers, the complete
-packet prefix and the destination length field. Both descriptor offsets
+packet prefix on successful framing and the destination length field.
+The destination base must be readable when both lengths suffice and the
+cursor when framing succeeds. Both descriptor offsets
 must admit adding 16. The [guard proof](toolchain/PacketClightGuards.v#guard_execution)
 checks magic and flags, the payload limit and both extents. It derives
 the packet length from the descriptor stores. The validator selects the
 source header or length rejection, or runs the checksum loop and takes
 the rejection or success branch. The report records the guard audit under
-`guards` and the module list and recursive audit under `header`.
+`guards`, the helper and composition audits under `disjoint` and `fill`,
+and the module list and recursive audit under `header`. Each unit's flags
+describe its own coverage. The combined result is `fill.framing_to_decision_proved`.
 
-The 14 framing operations, 20 later guard operations and 39 operations
-for the header, call, loop and decision still require external semantic
-laws. The helper body, actual clear and exit blocks remain open. Match
+The 34 guard operations, 31 disjointness operations, 14 clear operations
+and 39 operations for the header, call, loop and decision still require
+external semantic laws. One store token must implement a silent unsigned
+byte store. The other 117 tokens must preserve memory and emit no events.
+Execution stops before the exit blocks. Match
 the producer revision, source closure, compiler and packet receipt to the
 decision report before using it.
 

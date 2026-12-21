@@ -194,8 +194,9 @@ def _expression(token: str) -> str:
         return f"(Ecast {_expression(args)} {result})"
     if op == "not":
         return f"(Eunop Onotbool {_expression(args)} {result})"
-    left, right = args.split(",")
-    operator = {"ne": "One", "lt": "Olt", "gt": "Ogt", "add": "Oadd"}[op]
+    left, right = args.split(",", 1)
+    operator = {"ne": "One", "lt": "Olt", "gt": "Ogt", "add": "Oadd",
+                "eq": "Oeq", "le": "Ole", "sub": "Osub"}[op]
     return f"(Ebinop {operator} {_expression(left)} {_expression(right)} {result})"
 
 
