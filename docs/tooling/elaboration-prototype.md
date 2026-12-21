@@ -536,7 +536,12 @@ yield located refusals.
   When changing a field with `with`, include fields whose dependent
   types change. A `distinct Name = T` wrapper has a transparent Gallina
   carrier and its own constructor, `Value` projection and optional
-  invariant and members.
+  invariant and members. Synchronous C11 lowering passes a plain wrapper
+  around a fixed-width integer or `usize` as that scalar. The frontend
+  still distinguishes wrappers of the same width. The constructor and
+  projection leave the payload unchanged. Generic wrappers, invariants,
+  members and composite carriers are outside this ABI.
+  [Scalar ABI checks](../../tools/tests/test_holdfast_distinct_abi.py)
 - Record construction and updates establish invariants. An `open` block
   can lift selected invariant clauses for an update. The block must restore
   them before completion and refuses an early exit. Proofs over a record receive

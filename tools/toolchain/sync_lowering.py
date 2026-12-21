@@ -92,6 +92,7 @@ class _TypeRef:
     name: str
     args: tuple[_TypeRef, ...] = ()
     capacity: int | None = None
+    distinct_width: str | None = None
 
     @property
     def canonical(self) -> str:
@@ -114,6 +115,8 @@ class _TypeRef:
 
     def is_scalar(self, unions: Mapping[str, _UnionDecl]) -> bool:
         c = self.canonical
+        if self.distinct_width is not None:
+            return True
         if c in _INT_WIDTH_NAMES or c in {"bool", "char", "Unit", "ArithmeticError", "ConversionError", "CapacityError"}:
             return True
         return c in unions and not unions[c].has_payload
@@ -960,6 +963,7 @@ class _ModuleLowerer:
         self.locator = index
         self.module_name = _node_text(ast_root["name"])
         self.records: dict[str, _RecordDecl] = {}
+        self.distinct: dict[str, dict[str, object]] = {}
         self.unions: dict[str, _UnionDecl] = {}
         self.union_ctors: dict[str, tuple[str, _UnionCtorDecl]] = {}
         self.aliases: dict[str, _AliasDecl] = {}
@@ -987,6 +991,19 @@ class _ModuleLowerer:
             line, col = self.locator.line_col(start)
             return ValueError(f"{self.module_name}:{line}:{col}: {message}")
         return ValueError(f"{self.module_name}: {message}")
+
+    def _distinct_scalar(self, name: str) -> _TypeRef:
+        """Keep the [nominal identity](../../docs/tooling/elaboration-prototype.md#nominal-types-resources-and-modules)
+        through type selection. Only the ABI uses the integer carrier.
+        """
+        decl = self.distinct[name]
+        underlying = cast("dict[str, object]", decl["type"])
+        width = _node_text(underlying["name"]) if underlying.get("kind") == "type" else ""
+        if (decl.get("generics") or decl.get("contracts") or decl.get("declarations")
+                or underlying.get("arguments")
+                or width not in _INT_WIDTH_NAMES | {"byte"}):
+            raise self._refuse(f"distinct {name} requires a plain fixed-width integer carrier", decl)
+        return _TypeRef(name, distinct_width="u8" if width == "byte" else width)
 
     def _parse_type_node(
         self,
@@ -1024,6 +1041,8 @@ class _ModuleLowerer:
             raw_name = "u8"
         if raw_name == "Nat" and not allow_nat_capacity:
             raise self._refuse("unconstrained Nat type is outside executable C11 lowering", node)
+        if raw_name in self.distinct:
+            return self._distinct_scalar(raw_name)
         if raw_name in self.aliases:
             alias = self.aliases[raw_name]
             raw_args = cast("list[object]", node.get("arguments", []))
@@ -1106,6 +1125,8 @@ class _ModuleLowerer:
 
     def _c_type(self, ref: _TypeRef) -> str:
         c = ref.canonical
+        if ref.distinct_width is not None:
+            return runtime_primitives.WIDTH_BY_NAME[ref.distinct_width].c_type
         if c in _INT_WIDTH_NAMES:
             return runtime_primitives.WIDTH_BY_NAME[c].c_type
         if c == "bool":
@@ -1326,6 +1347,8 @@ class _ModuleLowerer:
                     if g.get("mode") == "type"
                 ]
                 self.aliases[aname] = _AliasDecl(aname, tuple(generics), cast("dict[str, object]", decl["type"]))
+            elif dkind == "distinct":
+                self.distinct[_node_text(decl["name"])] = decl
             elif dkind == "record":
                 rname = _node_text(decl["name"])
                 raw_gens = cast("list[dict[str, object]]", decl.get("generics", []))
@@ -2132,6 +2155,8 @@ class _FunctionLowerer:
                     return _TypeRef(rcan)
             recv_t = self._expr_type(recv_node)
             rc = recv_t.canonical
+            if recv_t.distinct_width is not None and mname == "Value":
+                return _TypeRef(recv_t.distinct_width)
             if rc == "Span":
                 if mname in {"Length", "Base"}:
                     return _TypeRef("usize")
@@ -2236,6 +2261,8 @@ class _FunctionLowerer:
             cname = _node_text(callee)
             if cname in self.type_subst:
                 cname = self.type_subst[cname].canonical
+            if cname in self.owner.distinct:
+                return self.owner._distinct_scalar(cname)
             if cname in self.owner.records:
                 rec = self.owner.records[cname]
                 parsed_gens: list[_TypeRef] = []
@@ -2562,6 +2589,8 @@ class _FunctionLowerer:
         if kind == "member":
             recv = _unwrap_group(cast("dict[str, object]", node["value"]))
             mname = _node_text(node["name"])
+            if mname == "Value" and self._expr_type(recv).distinct_width is not None:
+                return self._lvalue_expr(recv)
             if recv.get("kind") == "name" and self._is_pointer_var(_node_text(recv)):
                 return f"{_node_text(recv)}->{mname}"
             return f"{self._lvalue_expr(recv)}.{mname}"
@@ -2792,6 +2821,8 @@ class _FunctionLowerer:
                         return f"{spec.bits}UL"
             recv_t = self._expr_type(recv_n)
             rc = recv_t.canonical
+            if recv_t.distinct_width is not None and mname == "Value":
+                return self._lower_expr(recv_n, prefix, pending_ops=pending_ops)
             if rc == "Span":
                 s_ptr = self._ptr_expr(recv_n)
                 if mname == "Length":
@@ -3165,6 +3196,9 @@ class _FunctionLowerer:
             cname = _node_text(callee)
             if cname in self.type_subst:
                 cname = self.type_subst[cname].canonical
+            if cname in self.owner.distinct:
+                self.owner._distinct_scalar(cname)
+                return self._lower_expr(args[0], prefix, pending_ops=pending_ops)
             if cname in self.owner.records:
                 rec_t = self._expr_type(node)
                 return self._lower_record_ctor(rec_t, raw_args, prefix, pending_ops=pending_ops)
