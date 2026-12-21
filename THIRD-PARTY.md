@@ -27,6 +27,29 @@ transitive resolution live in the [Python lock](tools/uv.lock).
 [jsonschema license](https://github.com/python-jsonschema/jsonschema/blob/v4.26.0/COPYING)
 · [referencing license](https://github.com/python-jsonschema/referencing/blob/v0.37.0/COPYING)
 
+## Rocq4All
+
+The optional [kernel comparison](docs/extensions/proof-automation-kernel-diversity.md#rocq4all-trial)
+uses two external files from the Galilei demonstration. Save the linked
+files under their listed names in the same directory. The runner checks
+both hashes before starting Node.js. No upstream source, binary or
+JavaScript bundle ships in HoldFast or its playground.
+
+| External file | SHA-256 |
+| --- | --- |
+| [worker.js](https://galilei.com/research/who-specs-the-provers/checker/assets/h81bk4mysawawksi6m43jr77i2i6i4ld-rocq4all-independent-checker-web/worker.js) | `97b25d1e1d8ba1e614967e60adcdcd570c36981ac5a4e2eec1d9751d8fd8d024` |
+| [checker.wasm](https://galilei.com/research/who-specs-the-provers/checker/assets/h81bk4mysawawksi6m43jr77i2i6i4ld-rocq4all-independent-checker-web/checker.wasm) | `8277a5b017a1318107a25eedcb96a6883c8ffe88ec78be8c8d9b459c53c2c01c` |
+
+The [demo viewer](https://galilei.com/research/who-specs-the-provers/checker/viewer.js) reports Rocq4All
+revision `6cf8df87f9ed492f864550796a539d05c5d10616`. At that revision
+the [project](https://github.com/MetaRocq/Rocq4All/blob/6cf8df87f9ed492f864550796a539d05c5d10616/LICENSE)
+and [partial library](https://github.com/MetaRocq/Rocq4All/blob/6cf8df87f9ed492f864550796a539d05c5d10616/utils/partial/LICENSE)
+have MIT licenses. The [set model notice](https://github.com/MetaRocq/Rocq4All/blob/6cf8df87f9ed492f864550796a539d05c5d10616/setmodel/NOTICE)
+identifies material under CC-BY-4.0. The reported revision supplies
+context for the format. The hashes identify the actual trial files.
+The trial establishes neither a reproducible build from those sources
+nor redistribution rights for the hosted bundle.
+
 ## Independent SCIP reader
 
 The locked-package index targets the [SCIP schema at revision `1c2b6db`](https://github.com/scip-code/scip/blob/1c2b6db7e560d5233c944f36e4ac1377cc6963fc/scip.proto),

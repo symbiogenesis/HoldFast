@@ -1086,6 +1086,12 @@ def _run_saturate_slotted(_root: Path, args: argparse.Namespace) -> dict[str, ob
     }
 
 
+def _run_check_rocq4all(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import rocq4all
+
+    return rocq4all.qualify(root, args.runtime, args.output)
+
+
 def _run_check_map_replay(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import map_replay
 
@@ -2151,6 +2157,10 @@ def main(argv: list[str] | None = None) -> int:
     c_slot = commands.add_parser("saturate-slotted", help="run binder-aware slotted e-graph alpha/beta saturation")
     c_slot.set_defaults(report=_run_saturate_slotted)
     c_slot.add_argument("--spec", type=Path, help="optional JSON input specification")
+    comparison = commands.add_parser("check-rocq4all", help="compare the locked map replay with offline Rocq4All")
+    comparison.set_defaults(report=_run_check_rocq4all)
+    comparison.add_argument("--runtime", type=Path, required=True, help="directory with pinned worker.js and checker.wasm")
+    comparison.add_argument("--output", type=Path, help="retain comparison inputs and results in a new directory")
     maps = commands.add_parser("check-map-replay", help="replay locked map and roster proofs with both kernels")
     maps.set_defaults(report=_run_check_map_replay)
     maps.add_argument("--output", type=Path, help="retain both locks and checked proof units in a new directory")
