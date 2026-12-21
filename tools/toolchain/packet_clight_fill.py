@@ -103,8 +103,8 @@ def observe(work: Path) -> Record:
 
 def _store(manifest: Record) -> Record:
     """Bind the sole write separately from the register-producing operations."""
-    token = "__vos_typed_55_11"
-    row, = (item for item in packet_clight_dump._records(manifest, "operations") if item.get("token") == token)
+    store_id = "__vos_typed_55_11"
+    row, = (item for item in packet_clight_dump._records(manifest, "operations") if item.get("token") == store_id)
     operation = {"name": "store", "payload_kind": "I32", "width": 1}
     if (packet_clight_dump._identifier(row, "function_id") != 55
             or packet_clight_dump._identifier(row, "operation_id") != 11
@@ -113,7 +113,7 @@ def _store(manifest: Record) -> Record:
             or row.get("parameter_handle_ids") != [[], []] or row.get("result_handle_id") != []
             or row.get("ordered_effects") != ["memory_write"]):
         raise ValueError("packet fill requires a silent, single-byte store")
-    return {"token": token, "operation": operation, "primitive": "Store8"}
+    return {"token": store_id, "operation": operation, "primitive": "Store8"}
 
 
 def _expression(token: str) -> str:

@@ -12,7 +12,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
-from typing import TypedDict
+from typing import TypedDict, cast
 
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.jsonutil import canonical_bytes, unique_object
@@ -102,8 +102,8 @@ def _run(node: Path, cwd: Path, side: str, stage: str, mode: str) -> dict[str, o
         raise ValueError(f"{cwd.name}/{stage}/{mode}: {process.returncode}: {process.stderr}")
     reply = json.loads(process.stdout, object_pairs_hook=unique_object)
     if not isinstance(reply, dict):
-        raise ValueError("missing application observations")
-    return reply
+        raise TypeError("missing application observations")
+    return cast("dict[str, object]", reply)
 
 
 def _verify(cwd: Path, rows: Rows) -> None:

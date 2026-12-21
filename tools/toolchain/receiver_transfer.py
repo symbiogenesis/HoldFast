@@ -25,8 +25,8 @@ THEOREMS = (
 
 def _proof(gallina: str) -> str:
     def symbol(name: str) -> str:
-        [value] = re.findall(rf"^Definition (holdfast_d\d+_{name}) :", gallina, re.MULTILINE)
-        return value
+        match, = re.finditer(rf"^Definition (holdfast_d\d+_{name}) :", gallina, re.MULTILINE)
+        return str(match[1])
 
     direct, snapshot, deliver, computed, later, disjoint = map(
         symbol, ("Direct", "Snapshot", "Deliver", "Computed", "ComputedAfterWrite", "Disjoint"),
@@ -227,7 +227,7 @@ def check_calls(source: bytes, lowered: sync_lowering.LoweredModule) -> None:
         target = "hf_method_Buffer__Raise" if method == "Raise" else "hf_impl_Buffer__Operations__" + method
         start, end = cast("int", call["c_start_line"]), cast("int", call["c_end_line"])
         mapped = sync_lowering.lookup_source_for_c_line(lowered.source_map, start)
-        if (not mapped or mapped["source_span"] != call["span"] or mapped["declaration"] != caller
+        if (mapped is None or mapped.get("source_span") != call["span"] or mapped["declaration"] != caller
                 or mapped["c_start_line"] != start
                 or mapped["rule_family"] != "two_phase_receiver" or mapped["c_end_line"] != end
                 or call["receiver_expr"] != receiver or call["method"] != method or call["callee"] != target

@@ -3328,7 +3328,9 @@ class _IntrinsicsMixin:
                         # A [computed receiver](../../docs/language/loan-analysis.md#two-phase-receiver-trial)
                         # owns a fresh temporary. No reference to it may survive the call.
                         producer = self.node(target["callee"]) if target["kind"] == "call" else None
-                        producer_name = self.name(producer["name"]) if producer and producer["kind"] == "name" else ""
+                        producer_name = (
+                            self.name(producer["name"]) if producer is not None and producer["kind"] == "name" else ""
+                        )
                         binding = environment.get(producer_name) or self.globals.get(producer_name)
                         signature = self.fn_region_signatures.get(str(binding.term.value)) if binding else None
                         temporary = (
