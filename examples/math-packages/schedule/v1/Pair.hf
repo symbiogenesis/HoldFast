@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: Apache-2.0
+module Schedule.Pair;
+
+import Math.Dispatch;
+
+/// Two reservations cover the pair of jobs with one shared setup charge.
+public theorem PairBudget(Fn(Nat, Nat) -> Nat work, Fn(Nat, Nat) -> Nat limit, Fn(Nat, Nat) -> Prop reserved, Fn(Nat, Nat) -> Prop eligible, Nat round, Nat a, Nat b, Nat first, Nat second, Nat setup)
+    requires forall (Nat i, Nat j) when reserved(i, j) => eligible(i, j)
+    requires forall (Nat r, Nat i, Nat j) when eligible(i, j) => work(r, i) <= limit(r, j)
+    requires reserved(a, first)
+    requires reserved(b, second)
+    ensures work(round, a) + work(round, b) + setup <= limit(round, first) + limit(round, second) + setup
+proof
+{
+    assert work(round, a) + setup <= limit(round, first) + setup by Dispatch.Budget(work, limit, reserved, eligible, round, a, first, setup);
+    assert work(round, b) + 0 <= limit(round, second) + 0 by Dispatch.Budget(work, limit, reserved, eligible, round, b, second, 0);
+    assert work(round, a) + work(round, b) + setup <= limit(round, first) + limit(round, second) + setup;
+}

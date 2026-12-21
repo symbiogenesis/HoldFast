@@ -674,12 +674,21 @@ premise twice. Arithmetic combines the resulting inequalities. Replacing
 `second < size` with `second <= size` leaves the price at `size` unconstrained.
 
 The [search](../../tools/toolchain/elaborate_quantifiers.py#universal_instances)
-uses one application to determine all arguments of a premise. It checks
-their types in order, including indices that depend on earlier arguments.
-It considers up to 16 rules with up to four named value binders and
-one optional guard, 32 applications per goal or rule and 16 candidate
-instances. Guard proofs draw on ordinary facts in scope. They do not
-start another round of instantiation.
+tries single applications first. Several applications can also determine
+the arguments together. For example, in [Dispatch](../../examples/math-packages/dispatch/v1/Dispatch.hf),
+`work(round, job)` and `limit(round, worker)` supply three arguments.
+Both calls must give the same round. A reservation implies eligibility,
+which supplies the guard of the work bound. The [schedule client](../../examples/math-packages/schedule/v1/Pair.hf)
+applies the resulting theorem to two jobs sharing one setup charge.
+
+Each instance checks argument types in order, including indices that depend
+on earlier arguments. Search considers up to 16 rules with up to four named
+value binders and one optional guard, 32 applications per goal or rule
+and 16 candidate instances. Each rule can retain 32 partial matches and
+try 128 combinations. If ordinary facts fall short, guard proofs can use
+one round of instances from the other rules. Those instances must establish
+their own guards from ordinary facts alone. An unresolved guard supplies
+no evidence. [Scope and search controls](../../tools/tests/test_holdfast_quantifiers.py)
 
 ## Finite-domain case splitting
 

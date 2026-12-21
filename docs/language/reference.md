@@ -591,8 +591,8 @@ Checking tries conversion, resource rules, linear arithmetic, domain lemmas,
 then explicit proof. For `Nat`, [arithmetic proofs](../tooling/elaboration-prototype.md#natural-arithmetic)
 can also combine bounds on factors, reconstruct a dividend from its
 quotient and remainder, prove congruences and cancel a guarded subtraction.
-An application in a goal can [instantiate a universal premise](../tooling/elaboration-prototype.md#using-universal-premises)
-once the checker proves its guard.
+One or more applications in a goal can [instantiate a universal premise](../tooling/elaboration-prototype.md#using-universal-premises)
+when their shared arguments agree and the checker proves the guard.
 Bounded-range quantifiers of the form
 `forall (usize i) when lo <= i < hi => P(i)` target the domain-lemma tier.
 Timeouts and unsupported formulas leave open goals.
