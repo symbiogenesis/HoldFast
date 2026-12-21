@@ -26,7 +26,8 @@ def _declarations(line: str) -> str:
 
 def _signature(token: str) -> tuple[str, str]:
     result, args = token.removesuffix(")").split("(")
-    return _TYPES[result], "[" + "; ".join(_TYPES[arg] for arg in args.split(",")) + "]"
+    output = "Tvoid" if result == "void" else _TYPES[result]
+    return output, "[" + "; ".join(_TYPES[arg] for arg in args.split(",")) + "]"
 
 
 def _expression(token: str) -> str:
