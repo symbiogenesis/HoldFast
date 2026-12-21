@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+module Dispatch.Checks;
+
+import Dispatch.Policy;
+
+/// Offline senders must always decline, irrespective of queue state.
+public theorem Offline()
+    ensures Policy.Send(false, false) == false
+    ensures Policy.Send(false, true) == false
+proof
+{
+    assert Policy.Send(false, false) == false;
+    assert Policy.Send(false, true) == false;
+}
+
+/// Nine bytes give two full chunks of four bytes, or none when disabled.
+public theorem Chunks()
+    ensures Policy.Count(9, 4) == 2
+    ensures Policy.Count(9, 0) == 0
+proof
+{
+    assert Policy.Count(9, 4) == 2;
+    assert Policy.Count(9, 0) == 0;
+}

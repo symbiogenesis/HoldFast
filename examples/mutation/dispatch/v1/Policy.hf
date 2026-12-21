@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+module Dispatch.Policy;
+
+/// Decide whether to send an available batch.
+public definition bool Send(bool online, bool ready) => if (online) ready
+else false;
+
+/// Count complete chunks of a positive width.
+public definition Nat FullChunks(Nat size, Nat width)
+    requires width != 0
+=> size / width;
+
+/// A zero width disables dispatch.
+public definition Nat Count(Nat size, Nat width) => if (width != 0) FullChunks(size, width)
+else 0;
+
+private bool CanStage(in Span<byte> src, ref Span<byte> dst)
+    ~> reads(src, dst)
+=> src.Length == dst.Length;
+
+/// Check the staging geometry using two non-overlapping slices.
+public bool SeparateBuffers(ref Span<byte> arena)
+    ~> reads(arena)
+    requires arena.CanRead && arena.CanWrite
+    requires arena.Length >= 4usize
+{
+    let src = arena.Slice(0usize, 2usize);
+    var dst = arena.Slice(2usize, 2usize);
+    return CanStage(in src, ref dst);
+}
