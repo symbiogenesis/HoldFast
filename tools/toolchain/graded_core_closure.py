@@ -35,6 +35,7 @@ from toolchain import (
     first_slice,
     lower_bound,
     native_packet_replay,
+    native_payload_replay,
     native_slot_replay,
     proofenv,
     rocq_audit_shadow,
@@ -221,7 +222,8 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
     collection_src = bounded_bytes_gallina(root)
     rain_src = rain_gallina(root)
     words_src = bounded_words_gallina()
-    _, slots_src = native_slot_replay.project_source(root)
+    service, slots_src = native_slot_replay.project_source(root)
+    payload_src = native_payload_replay.project(cast("native_payload_replay.Row", service["erased_ir"]))
     _, validator_src = native_packet_replay.project_source(root)
     generated = {
         f"{CARRIER_UNIT}.v": carrier_src,
@@ -232,6 +234,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
         "bounded_words.v": words_src,
         "emitted_slots.v": slots_src,
         "emitted_packet.v": validator_src,
+        "emitted_payload.v": payload_src,
     }
     for name, data in generated.items():
         solver_ledger.check_kernel_profile(data.decode())
@@ -279,6 +282,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
         "bounded_words_gallina_sha256": sha256_bytes(words_src),
         "emitted_slots_sha256": sha256_bytes(slots_src),
         "emitted_packet_sha256": sha256_bytes(validator_src),
+        "emitted_payload_sha256": sha256_bytes(payload_src),
         "rocqchk_axioms": rocqchk_axioms,
         "elapsed_s": elapsed_s,
     }
@@ -307,6 +311,7 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
     fifo_importers: list[str] = []
     slot_importers: list[str] = []
     validator_importers: list[str] = []
+    payload_importers: list[str] = []
     for rel, data in sources.items():
         text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         solver_ledger.check_kernel_profile(text)
@@ -330,9 +335,11 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
             slot_importers.append(rel)
         if "emitted_packet" in imports:
             validator_importers.append(rel)
+        if "emitted_payload" in imports:
+            payload_importers.append(rel)
     importers = set(carrier_importers).union(
         packet_importers, rain_importers, search_importers, collection_importers, fifo_importers, slot_importers,
-        validator_importers,
+        validator_importers, payload_importers,
     )
     return {
         "tracked_count": len(sources),
@@ -345,6 +352,7 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
         "bounded_words_importers": fifo_importers,
         "emitted_slots_importers": slot_importers,
         "emitted_packet_importers": validator_importers,
+        "emitted_payload_importers": payload_importers,
         "self_contained_count": len(sources) - len(importers),
         "kernel_profile": "minimal-cic-clean",
         "solver_trust_axioms": 0,

@@ -229,6 +229,34 @@ cover the selected frames and client fragments under the evaluator's memory mode
 Whole-client execution, source correspondence and concrete CHERI machine
 state require separate proofs.
 
+### Stage 0 staged payloads
+
+Run `python tools/run.py holdfast-parser check-native-ir --payload` for
+the [copy service](../../examples/copy_service.hf) payload transfers.
+The [projection](../../tools/toolchain/native_payload_replay.py) keeps
+the exported slots, both slice operations and their spills in each
+transfer. It specializes offsets and counts to the arguments of the
+selected fragments. The `Submit` fragment starts after the state change
+to Writing and stops before the request ID store. The `Take` fragment
+calls the complete `CopyStagedPrefix` helper after the reclamation guard.
+
+The [loop proof](../../tools/rocq/native_payload.v) follows the two
+transfers for every count, including zero. Each span starts at its
+base. The selected ranges must fit and the staging range must be
+disjoint from each client range. At evaluation depths of count plus
+12 and count plus 13 respectively, the two fragments return normally.
+Every destination byte in the prefix equals its original source byte.
+All bytes outside the staging and destination prefixes, caller slots
+and loan flags survive. A short staging area on submission or a short
+destination on retrieval traps before any write. The
+[controls](../../tools/tests/test_holdfast_native_stage0_ir.py) change
+the count, borrow mode, argument order, source slice and staging offset.
+
+This round trip runs the transfers consecutively with the same offset
+and count. It assumes the Python projection. The surrounding guards,
+live ID scan, metadata and ring updates and the relation to machine
+memory still require a composed service proof.
+
 ### Stage 0 optimizer replay
 
 `python tools/run.py holdfast-parser check-native-opt` audits the

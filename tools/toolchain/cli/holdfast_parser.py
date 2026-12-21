@@ -1798,6 +1798,11 @@ def _run_check_native_ir(root: Path, args: argparse.Namespace) -> dict[str, obje
 
         return native_packet_replay.qualify(root)
 
+    if args.payload:
+        from toolchain import native_payload_replay
+
+        return native_payload_replay.qualify(root)
+
     return native_stage0_ir.qualify_native_stage0_ir(
         root,
         replay_rocq=not args.no_rocq,
@@ -2500,6 +2505,7 @@ def main(argv: list[str] | None = None) -> int:
     native_checks.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
     native_checks.add_argument("--slots", action="store_true", help="replay schema 2 copy-service slot frames in Rocq")
     native_checks.add_argument("--packet", action="store_true", help="replay the schema 2 packet validator in Rocq")
+    native_checks.add_argument("--payload", action="store_true", help="replay both schema 2 staging transfers in Rocq")
     optimize_native_ir = commands.add_parser(
         "optimize-native-ir",
         help="run verified NativeStage0Opt passes on a Stage-0 schema 2 IR export",
