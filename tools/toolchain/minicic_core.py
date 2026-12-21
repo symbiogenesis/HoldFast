@@ -25,6 +25,7 @@ _MAP_THEOREMS = (
     "numeral_exact", "code_exact", "truth_exact", "unit_exact", "product_exact", "pair_exact",
     "same_iff", "choose_exact", "and_exact", "not_exact", "add_exact", "leb_exact", "ltb_exact",
     "eqb_exact", "ne_exact", "read_repeat", "read_fill", "read_set", "read_roster",
+    "reify_add", "reify_leb", "reify_ltb", "reify_eqb", "closed_arithmetic_exact",
     "off_shift_exact", "native_frame", "checked_join", "frame", "read_correct", "at_eight", "at_twelve",
     "at_thirteen", "at_seventeen", "at_six", "at_seven",
     "changed_hour_refused", "changed_result_refused", "roster_batch",
@@ -87,6 +88,16 @@ Definition audit_ltb :
   forall x y, truth (mltb x y) = Nat.ltb (code x) (code y) := ltb_exact.
 Definition audit_eqb :
   forall x y, truth (meqb x y) = Nat.eqb (code x) (code y) := eqb_exact.
+Definition audit_reify_add :
+  forall x y, numeral (Nat.add x y) = madd (numeral x) (numeral y) := reify_add.
+Definition audit_reify_leb :
+  forall x y, bit (Nat.leb x y) = mleb (numeral x) (numeral y) := reify_leb.
+Definition audit_reify_ltb :
+  forall x y, bit (Nat.ltb x y) = mltb (numeral x) (numeral y) := reify_ltb.
+Definition audit_reify_eqb :
+  forall x y, bit (Nat.eqb x y) = meqb (numeral x) (numeral y) := reify_eqb.
+Definition audit_closed_arithmetic : forall k (e : closed k),
+  reify k (eval_native e) = eval_compact e := closed_arithmetic_exact.
 Definition audit_roster : forall m s a b h,
   Provider_Read mnat (Roster_AssignDay m s a b) h =
   if andb (Nat.leb (code s + 5) (code h)) (Nat.ltb (code h) (code s + 9)) then b
