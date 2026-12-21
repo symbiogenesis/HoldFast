@@ -24,7 +24,7 @@ from toolchain import (
 )
 from toolchain.ast import HoldFastError
 from toolchain.cli import holdfast_parser as cli
-from toolchain.hashing import file_sha256
+from toolchain.hashing import file_sha256, sha256_bytes
 
 ROOT = TOOLS.parent
 WORKSPACE = ROOT / "examples" / "math-packages"
@@ -183,6 +183,7 @@ def _dual_replay() -> None:
             ], "incorrect source boundary observations")
             ensure(len(row["claims"]) == 12 and not row["assumptions"], "missing or conditional claim")
             ensure(row["wrong_gap_refused"] == ["minicic", "rocq"], "false gap assignment survived")
+            ensure(row["wrong_gap_minicic_status"] == "rejected", "wrong gap did not reach a decision")
             for name, digest in row["units"].items():
                 ensure(file_sha256(base / f"{name}.v") == digest, "retained unit differs from checked bytes")
             sidecar = base / "dual-kernel.json"
@@ -213,6 +214,30 @@ def _dual_replay() -> None:
                            f"wrong mutated package identity for {name}")
                     expected_compilations.extend(f"{unit}.v" for unit in dual["checked_units"])
             expected_compilations.extend(("MapKernel.v", "Provider.v", "Roster.v", "Roster.v"))
+            family = row["hour_substitutions"]
+            cases = family["cases"]
+            ensure(family["original_hour"] == 17 and family["rocq_status"] == "not_run"
+                   and family["refusal"] == "Roster_ShiftBoundaries_ensures_3 differs from its source boundary",
+                   "wrong scope for statement-only substitutions")
+            ensure((family["translation_refused"], family["minicic_accepted"], family["minicic_rejected"])
+                   == (23, 15, 8), "incomplete statement-only controls")
+            ensure([case["hour"] for case in cases] == [h for h in range(24) if h != 17],
+                   "missing or duplicate substitute hour")
+            ensure(len({case["linked_roster_sha256"] for case in cases} | {row["linked_gallina_sha256"]["Roster.Shifts"]})
+                   == 24, "linked substitutions must all differ")
+            prefix, marker, last = (base / "Roster.v").read_bytes().rpartition(b"Definition ")
+            signature, assignment, proof = last.partition(b":=\n")
+            ensure(family["proof_sha256"] == sha256_bytes(proof), "wrong retained proof")
+            for case in cases:
+                hour = case["hour"]
+                expected_status = "rejected" if hour in (8, 9, 10, 11, 13, 14, 15, 16) else "accepted"
+                ensure(case["minicic_status"] == expected_status, f"wrong conversion at hour {hour}")
+                moved = signature.replace(b"(ms " * 17 + b"mz" + b")" * 17, b"(ms " * hour + b"mz" + b")" * hour)
+                digest = sha256_bytes(prefix + marker + moved + assignment + proof)
+                ensure(case["roster_sha256"] == digest, f"unexpected change at hour {hour}")
+                hashes = {**row["units"], "Roster": digest}
+                ensure(case["input_sha256"] == minicic_checker.package_digest(("MapKernel", "Provider", "Roster"), hashes),
+                       f"wrong checker input at hour {hour}")
             receipt.write_text(json.dumps(row), encoding="utf-8")
             buf = StringIO()
             with redirect_stdout(buf):

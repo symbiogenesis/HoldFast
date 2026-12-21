@@ -134,7 +134,7 @@ Definition gap_is_morning : same mnat (Provider_Read mnat tuesday twelve) one :=
 
 
 def _require_refusal(directory: Path, units: dict[str, bytes], root: str,
-                     independent: str, rocq: str) -> None:
+                     independent: str, rocq: str) -> minicic_checker.MiniCicVerdict:
     """Run both checkers independently. A timeout or an unrelated failure supplies no refusal."""
     bad = minicic_checker.check_gallina_package(root, units)
     if bad.status != "rejected" or not bad.error.startswith(f"{root}: {independent}"):
@@ -147,6 +147,7 @@ def _require_refusal(directory: Path, units: dict[str, bytes], root: str,
         raise ValueError(f"Rocq timed out checking {filename}") from exc
     if failed.returncode != 1 or rocq not in " ".join(failed.stderr.split()):
         raise ValueError(f"expected Rocq refusal for {rocq}, got exit {failed.returncode}: {failed.stderr}")
+    return bad
 
 
 def replay(units: dict[str, bytes]) -> dict[str, object]:
@@ -154,8 +155,8 @@ def replay(units: dict[str, bytes]) -> dict[str, object]:
         result = kernel_verdict.replay("MapClaims", units, Path(temp))
         if not result.report["accepted"]:
             raise ValueError(f"dual replay refused map proofs: {result.report['error']}")
-        _require_refusal(Path(temp), {**units, "WrongGap": _FALSE_CLAIM}, "WrongGap",
-                         "type mismatch", "expected to have type")
+        wrong_gap = _require_refusal(Path(temp), {**units, "WrongGap": _FALSE_CLAIM}, "WrongGap",
+                                    "type mismatch", "expected to have type")
         fragment = replay_fragment(Path(temp), maps=True)
     claims = [d.removeprefix("Definition:MapClaims.") for d in result.declarations
               if d.startswith("Definition:MapClaims.")]
@@ -170,6 +171,7 @@ def replay(units: dict[str, bytes]) -> dict[str, object]:
         "checked_declarations": len(result.declarations),
         "minicic_ns": result.minicic_ns, "rocq_and_rocqchk_ns": result.rocq_and_rocqchk_ns,
         "wrong_gap_refused": ["minicic", "rocq"],
+        "wrong_gap_minicic_status": wrong_gap.status,
         "verified_fragment": fragment,
     }
 
@@ -186,26 +188,74 @@ def _swapped_limits(provider: CheckedElaboration) -> CheckedElaboration:
     return replace(provider, gallina=altered)
 
 
+def _require_mismatch(closure: packages.Closure, name: str, modules: dict[str, CheckedElaboration],
+                      candidate: dict[str, bytes], expected: str) -> None:
+    try:
+        map_binding.verify(closure, modules, candidate)
+    except ValueError as exc:
+        if str(exc) != expected:
+            raise ValueError(f"{name} failed at the wrong check: {exc}") from exc
+    else:
+        raise ValueError(f"map translation accepted mutation {name}")
+
+
+def _hour_substitutions(closure: packages.Closure, linked: dict[str, CheckedElaboration],
+                        units: dict[str, bytes]) -> dict[str, object]:
+    """Move the last observation to every other hour while preserving the exact proof."""
+    client = linked[_CLIENT]
+    earlier, declaration, last = client.gallina.rpartition("Definition ")
+    signature, assignment, proof = last.partition(":=\n")
+    literal = "(17 : Corelib.Init.Datatypes.nat)"
+    if not assignment or "_ShiftBoundaries_ensures_3 : " not in signature or signature.count(literal) != 1:
+        raise ValueError("expected the final Tuesday observation at hour 17")
+    original_proof = units["Roster"].rpartition(b":=\n")[2]
+    refusal = "Roster_ShiftBoundaries_ensures_3 differs from its source boundary"
+    cases: list[dict[str, object]] = []
+    accepted = 0
+    for hour in range(24):
+        if hour == 17:
+            continue
+        moved = signature.replace(literal, f"({hour} : Corelib.Init.Datatypes.nat)")
+        gallina = earlier + declaration + moved + assignment + proof
+        modules = {**linked, _CLIENT: replace(client, gallina=gallina)}
+        candidate = emit(modules)
+        if ({name for name in units if units[name] != candidate[name]} != {"Roster"}
+                or candidate["Roster"].rpartition(b":=\n")[2] != original_proof):
+            raise ValueError(f"hour {hour} must change the roster statement and keep the proof")
+        _require_mismatch(closure, f"hour {hour}", modules, candidate, refusal)
+        inputs = {name: candidate[name] for name in ("MapKernel", "Provider", "Roster")}
+        hashes = {name: sha256_bytes(data) for name, data in inputs.items()}
+        digest = minicic_checker.package_digest(tuple(inputs), hashes)
+        verdict = minicic_checker.check_gallina_package("Roster", inputs)
+        # The original proof establishes a zero assignment. Both occupied shifts contradict it.
+        if 8 <= hour < 12 or 13 <= hour < 17:
+            if verdict.status != "rejected" or not verdict.error.startswith("Roster: type mismatch"):
+                raise ValueError(f"expected a roster type mismatch at hour {hour}, got {verdict}")
+        else:
+            if not verdict.accepted or verdict.assumptions or verdict.digest_sha256 != digest:
+                raise ValueError(f"expected conversion to zero at hour {hour}, got {verdict}")
+            accepted += 1
+        cases.append({
+            "hour": hour, "linked_roster_sha256": sha256_bytes(gallina.encode()),
+            "roster_sha256": hashes["Roster"], "input_sha256": digest, "minicic_status": verdict.status,
+        })
+    return {
+        "original_hour": 17, "proof_sha256": sha256_bytes(original_proof), "refusal": refusal,
+        "translation_refused": len(cases), "minicic_accepted": accepted,
+        "minicic_rejected": len(cases) - accepted, "rocq_status": "not_run", "cases": cases,
+    }
+
+
 def _mutations(closure: packages.Closure, linked: dict[str, CheckedElaboration],
                units: dict[str, bytes]) -> dict[str, object]:
     """Challenge the source check with convertible claims, broken exports and stale metadata."""
     results: dict[str, object] = {}
 
-    def refuse(name: str, modules: dict[str, CheckedElaboration], candidate: dict[str, bytes],
-               expected: str) -> None:
-        try:
-            map_binding.verify(closure, modules, candidate)
-        except ValueError as exc:
-            if str(exc) != expected:
-                raise ValueError(f"{name} failed at the wrong check: {exc}") from exc
-        else:
-            raise ValueError(f"map translation accepted mutation {name}")
-
     def convertible(name: str, modules: dict[str, CheckedElaboration], unit: str,
                     candidate: dict[str, bytes], expected: str) -> None:
         if {key for key in units if units[key] != candidate[key]} != {unit}:
             raise ValueError(f"{name} must change only {unit}")
-        refuse(name, modules, candidate, expected)
+        _require_mismatch(closure, name, modules, candidate, expected)
         with TemporaryDirectory() as temp:
             verdict = kernel_verdict.replay("MapClaims", candidate, Path(temp)).report
         if not verdict["accepted"]:
@@ -239,7 +289,7 @@ def _mutations(closure: packages.Closure, linked: dict[str, CheckedElaboration],
         ("stale_dependency", stale, "changed proof unit or dependencies in Roster.Shifts"),
         ("changed_require", changed, "changed linked map header in Roster.Shifts"),
     ):
-        refuse(name, {**linked, _CLIENT: altered}, units, reason)
+        _require_mismatch(closure, name, {**linked, _CLIENT: altered}, units, reason)
         results[name] = {"refusal": reason, "minicic_status": "not_run", "rocq_status": "not_run"}
 
     # A fresh prefix prevents rejected units from contaminating the accepted package.
@@ -255,7 +305,7 @@ def _mutations(closure: packages.Closure, linked: dict[str, CheckedElaboration],
              "missing Gallina unit 'MissingProvider'", "Unable to locate library MissingProvider"),
         ):
             roster = units["Roster"].replace(old, new, 1)
-            refuse(name, linked, {**units, "Roster": roster}, reason)
+            _require_mismatch(closure, name, linked, {**units, "Roster": roster}, reason)
             _require_refusal(directory, {**prefix, "Roster": roster}, "Roster", independent, rocq)
             results[name] = {
                 "refusal": reason, "unit": "Roster", "unit_sha256": sha256_bytes(roster),
@@ -321,6 +371,7 @@ def qualify(root: Path, output: Path | None = None) -> dict[str, object]:
             binding = map_binding.verify(closure, linked, units)
             report = replay(units)
             mutations = _mutations(closure, linked, units)
+            substitutions = _hour_substitutions(closure, linked, units)
             packages.recheck_locked_inputs(root, workspace, lock, raw)
             sidecar = destination / "dual-kernel.json"
             write_report(sidecar, report["dual_kernel"])
@@ -330,6 +381,7 @@ def qualify(root: Path, output: Path | None = None) -> dict[str, object]:
                 (destination / f"{unit}.v").write_bytes(data)
             reports[version] = {
                 **report, "lock_sha256": sha256_bytes(raw), "translation": binding, "mutations": mutations,
+                "hour_substitutions": substitutions,
                 "dual_kernel_sha256": file_sha256(sidecar),
                 "source_sha256": {name: sha256_bytes(data) for name, data in closure.sources.items()},
                 "linked_gallina_sha256": {name: sha256_bytes(m.gallina.encode()) for name, m in linked.items()},
