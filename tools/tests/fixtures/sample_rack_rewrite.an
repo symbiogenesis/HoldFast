@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import Std.Collections.Vec.module, type
+import Std.Fail.abort_on_fail
+
+put (row: mut Vec U8) (value: U8): Unit can Panic, Mutate 'row =
+    Vec.clear row
+    Vec.push row value
+
+sample (source: mut Vec U8) (peer: mut Vec U8) (peek: Bool): U8 can Panic, Mutate 'source, Mutate 'peer =
+    selected = source.[0]
+    if peek then
+        original = selected.*
+        put source 115u8
+        original
+    else
+        put peer 115u8
+        selected.*
+
+run (a: mut Vec U8) (b: mut Vec U8) (c: mut Vec U8) (d: mut Vec U8) (i: Usz) (j: Usz) (peek: Bool): U8 can Panic, Mutate 'a, Mutate 'b, Mutate 'c, Mutate 'd =
+    if i == 0 then
+        if j == 1 then sample a b peek
+        else if j == 2 then sample a c peek
+        else sample a d peek
+    else if i == 1 then
+        if j == 0 then sample b a peek
+        else if j == 2 then sample b c peek
+        else sample b d peek
+    else if i == 2 then
+        if j == 0 then sample c a peek
+        else if j == 1 then sample c b peek
+        else sample c d peek
+    else
+        if j == 0 then sample d a peek
+        else if j == 1 then sample d b peek
+        else sample d c peek
+
+expected (initial: U8) (k: Usz) (target: Usz): U8 =
+    if k == target then 115u8 else initial
+
+after (initial: U8) (k: Usz) (target: Usz) (i: Usz): U8 =
+    if k == i then 222u8 else expected initial k target
+
+main () =
+    print_to_stdout do
+    abort_on_panic do
+    abort_on_fail do
+    for i in 0usz .. 4 do
+        for j in 0usz .. 4 do
+            if i != j then
+                for flag in 0usz .. 2 do
+                    peek = flag == 1
+                    var a = Vec.of [6u8]
+                    var b = Vec.of [17u8]
+                    var c = Vec.of [39u8]
+                    var d = Vec.of [84u8]
+                    original = Vec.of [6u8, 17u8, 39u8, 84u8]
+                    observed = run a b c d i j peek
+                    assert <| observed == original.[i].*
+                    target = if peek then i else j
+                    assert <| a == Vec.of [expected 6u8 0 target]
+                    assert <| b == Vec.of [expected 17u8 1 target]
+                    assert <| c == Vec.of [expected 39u8 2 target]
+                    assert <| d == Vec.of [expected 84u8 3 target]
+                    if i == 0 then put a 222u8
+                    else if i == 1 then put b 222u8
+                    else if i == 2 then put c 222u8
+                    else put d 222u8
+                    assert <| a == Vec.of [after 6u8 0 target i]
+                    assert <| b == Vec.of [after 17u8 1 target i]
+                    assert <| c == Vec.of [after 39u8 2 target i]
+                    assert <| d == Vec.of [after 84u8 3 target i]
+    println "verified 24 cases"
