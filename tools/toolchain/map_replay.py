@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
-from toolchain import minicic_checker, packages, proofenv, rocq_cache
+from toolchain import map_binding, minicic_checker, packages, proofenv, rocq_cache
 from toolchain.atomic import write_report
 from toolchain.elaborate_types import (
     PROOF_PRELUDE,
@@ -222,6 +222,7 @@ def qualify(root: Path, output: Path | None = None) -> dict[str, object]:
             handwritten = units["MapReference"].count(b"Provider_ReadOutside")
             if applied != 2 or handwritten != 2:
                 raise ValueError("expected two applications of the public frame law in each client")
+            binding = map_binding.verify(closure.sources, linked, units)
             report = replay(units)
             packages.recheck_locked_inputs(root, workspace, lock, raw)
             (destination / "WrongGap.v").write_bytes(_FALSE_CLAIM)
@@ -229,7 +230,7 @@ def qualify(root: Path, output: Path | None = None) -> dict[str, object]:
             for unit, data in units.items():
                 (destination / f"{unit}.v").write_bytes(data)
             reports[version] = {
-                **report, "lock_sha256": sha256_bytes(raw),
+                **report, "lock_sha256": sha256_bytes(raw), "translation": binding,
                 "source_sha256": {name: sha256_bytes(data) for name, data in closure.sources.items()},
                 "linked_gallina_sha256": {name: sha256_bytes(m.gallina.encode()) for name, m in linked.items()},
                 "elaboration_and_emission_ns": elaborated - started,
@@ -242,6 +243,7 @@ def qualify(root: Path, output: Path | None = None) -> dict[str, object]:
                 "generated": int("Roster" in changed), "handwritten": int("MapReference" in changed),
             },
             "producer_sha256": file_sha256(Path(__file__)),
+            "translation_checker_sha256": file_sha256(Path(map_binding.__file__)),
             "minicic_sha256": file_sha256(Path(minicic_checker.__file__)),
         }
         if output is not None:
