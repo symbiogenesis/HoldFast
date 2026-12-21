@@ -5,7 +5,7 @@ From compcert.lib Require Import Maps Integers Coqlib.
 From compcert.common Require Import AST Memory Values Events Globalenvs Smallstep.
 From compcert.cfrontend Require Import Ctypes Cop Clight.
 Require Import packet_authored_core packet_resources PacketAuthoredBinding PacketClight PacketClightMemory
-  PacketClightRead PacketClightLink PacketClightCaller PacketClightLoop PacketClightDecision.
+  PacketClightRead PacketClightLink PacketClightCaller PacketClightLoop PacketClightDecision PacketClightGuards.
 Import ListNotations PacketAuthoredCore PacketAuthoredBinding.PacketAuthoredBinding.
 Local Open Scope string_scope.
 Local Open Scope nat_scope.
@@ -279,46 +279,88 @@ Proof.
   - unfold after, widened, widened_inputs, header_regs, read_regs. repeat split; reg.
 Qed.
 
-(* The [six intervening statements](PacketDecision.ml) must take the
-   successful path without modifying memory or the five input registers.
-   Their execution is an explicit premise. No checksum operand is supplied
-   independently of the four reads. *)
-Theorem header_to_decision h m capacity before le guards k reject tail :
-  Archi.ptr64 = true -> checksum_definition p cp ->
+(* The [six intervening statements](PacketClightGuards.v#guard_execution)
+   reach three distinct continuations. Only the successful one calls the
+   checksum helper. Match the first rejection, or the accepted length, to
+   the [authored classifier](../rocq/packet_authored_core.v#classifier_exit). *)
+Theorem header_to_decision h m capacity before le d doff k bad_header bad_length reject tail :
+  Archi.ptr64 = true -> checksum_definition p cp -> implements_guards ge cp ->
   (arena + capacity <= 2 ^ 36)%N -> @R.initialized (bank b cp) h arena capacity inp before ->
   s <> b -> descriptor_stores cp s off (pi_packet inp) h m ->
-  framing_ok inp = true -> header_ok inp = true -> evaluate_length extracted_length inp = true ->
-  pi_pkt_len inp <= List.length (pi_packet_bytes inp) ->
+  d <> b -> field_read cp d doff (pi_destination inp) m Layout.LengthField ->
+  (Ptrofs.unsigned off + 16 <= Ptrofs.max_unsigned)%Z ->
+  (Ptrofs.unsigned doff + 16 <= Ptrofs.max_unsigned)%Z ->
+  framing_ok inp = true -> pi_pkt_len inp <= List.length (pi_packet_bytes inp) ->
   PTree.get 43%positive le = Some backing ->
   PTree.get 64%positive le = Some descriptor ->
-  (forall scrubbed, stores b cp m start (fun _ => 0) 8 = Some scrubbed ->
-    exists next,
-      star (step2 main) ge (State f guards k empty_env (widened le) scrubbed) E0
-        (State f (decision reject tail) k empty_env next scrubbed) /\
-      forall id, In id [43%positive; 64%positive; 78%positive; 74%positive; 83%positive] ->
-        PTree.get id next = PTree.get id (widened le)) ->
-  exists scrubbed last (rejected : bool),
+  PTree.get 61%positive le = Some (Vptr d doff) ->
+  let call := decision reject tail in
+  let guards := guard_code bad_header bad_length call in
+  exists scrubbed last code continuation,
     stores b cp m start (fun _ => 0) 8 = Some scrubbed /\
-    es_exited (eval_authored_core extracted_model inp) =
-      Some (if rejected then ExitChecksumRejected else ExitAccepted (pi_raw_len inp)) /\
-    PTree.get 85%positive last = Some (octet (evaluate_checksum extracted_checksum inp)) /\
     star (step2 main) ge
       (State f (header_code (Ssequence widen_length guards)) k empty_env le scrubbed) E0
-      (State f (if rejected then reject else Sskip) (Kseq tail k) empty_env last scrubbed).
+      (State f code continuation empty_env last scrubbed) /\
+    (forall id, In id [43%positive; 44%positive; 61%positive; 64%positive] ->
+      PTree.get id last = PTree.get id le) /\
+    match es_exited (eval_authored_core extracted_model inp) with
+    | Some ExitBadMagicOrFlags =>
+        code = bad_header /\ continuation = Kseq (length_code bad_length call) k
+    | Some ExitLengthOutOfBounds => code = bad_length /\ continuation = Kseq call k
+    | Some ExitChecksumRejected =>
+        code = reject /\ continuation = Kseq tail k /\
+        PTree.get 85%positive last = Some (octet (evaluate_checksum extracted_checksum inp))
+    | Some (ExitAccepted count) =>
+        code = Sskip /\ continuation = Kseq tail k /\ count = pi_raw_len inp /\
+        PTree.get 85%positive last = Some (octet (evaluate_checksum extracted_checksum inp))
+    | _ => False
+    end.
 Proof.
-  intros wide checksum_link bound entry other written framed header valid present ptr pkt pass.
+  intros wide checksum_link guard_laws bound entry other written separate dst_field
+    pkt_bound dst_bound framed present ptr pkt dst call guards.
   destruct (header_memory h m capacity before wide bound entry other written framed)
     as [scrubbed [stored reads]].
   destruct (header_execution scrubbed le guards k ptr pkt reads)
-    as (prefix & src & span & _ & raw & expected & _ & len).
-  destruct (pass scrubbed stored) as [next [steps keep]].
+    as (prefix & src & span & magic & raw & expected & flags & len).
+  pose proof (descriptor_reads _ _ _ _ _ _ written Layout.LengthField) as pkt_field.
+  pose proof (length_after_scrub _ _ _ _ _ _ _ _ _ other pkt_bound pkt_field stored) as pl.
+  pose proof (length_after_scrub _ _ _ _ _ _ _ _ _ separate dst_bound dst_field stored) as dl.
+  assert (sizes : represented (pi_pkt_len inp) /\ represented (pi_dst_len inp)).
+  { destruct entry as [[_ fits_dst] [[_ fits_pkt] _]].
+    unfold represented, pi_pkt_len, pi_dst_len.
+    change Int64.max_unsigned with 18446744073709551615%Z. lia. }
+  assert (byte : forall i, i < 4 -> packet_byte inp i < 256).
+  { intros i inside. destruct (reads i inside) as [_ [_ [_ small]]]. exact small. }
+  assert (destination : PTree.get 61%positive (widened le) = Some (Vptr d doff)).
+  { unfold widened, widened_inputs, header_regs, read_regs. reg. }
+  destruct (guard_execution p f scrubbed guard_laws (widened le) inp s off d doff
+    bad_header bad_length call k magic flags len span destination pl dl
+    (proj1 sizes) (proj2 sizes) (byte 0 ltac:(lia)) (byte 3 ltac:(lia)) (byte 1 ltac:(lia)))
+    as [next [keep steps]].
+  assert (params : forall id, In id [43%positive; 44%positive; 61%positive; 64%positive] ->
+      PTree.get id next = PTree.get id le).
+  { intros id member. rewrite keep by (cbn [In] in *; tauto).
+    unfold widened, widened_inputs, header_regs, read_regs.
+    destruct member as [<-|[<-|[<-|[<-|[]]]]]; now rewrite !PTree.gso by discriminate. }
+  exists scrubbed. destruct (header_ok inp) eqn:header.
+  2: { exists next, bad_header, (Kseq (length_code bad_length call) k).
+       split; [exact stored |]. split; [eapply star_trans; [exact prefix |exact steps |reflexivity] |].
+       split; [exact params |]. rewrite binding_matches_five_exits. unfold classifier_exit. rewrite framed, header. split; reflexivity. }
+  destruct (evaluate_length extracted_length inp) eqn:valid.
+  2: { exists next, bad_length, (Kseq call k).
+       split; [exact stored |]. split; [eapply star_trans; [exact prefix |exact steps |reflexivity] |].
+       split; [exact params |]. rewrite binding_matches_five_exits. unfold classifier_exit.
+       rewrite framed, header, <- binding_length_matches_reference, valid. split; reflexivity. }
   destruct (checksum_decision p f b s off h m arena capacity inp before next k reject tail
     wide linked checksum_link decision_laws bound entry other written framed header valid present)
     as (other_memory & rejected & same & verdict & value & run).
   1-5: rewrite keep by (cbn [In]; tauto); assumption.
   fold start cp in same. rewrite stored in same. injection same as <-.
-  exists scrubbed. eexists. exists rejected. split; [exact stored |]. split; [exact verdict |].
-  split; [exact value |]. eapply star_trans; [exact prefix | |reflexivity].
-  eapply star_trans; [exact steps |exact run |reflexivity].
+  eexists. exists (if rejected then reject else Sskip), (Kseq tail k).
+  split; [exact stored |]. split.
+  - eapply star_trans; [exact prefix | |reflexivity]. eapply star_trans; [exact steps |exact run |reflexivity].
+  - split; [|rewrite verdict; destruct rejected; repeat split; assumption].
+    intros id member. unfold compared, passed. rewrite <- (params id member).
+    destruct member as [<-|[<-|[<-|[<-|[]]]]]; now rewrite !PTree.gso by discriminate.
 Qed.
 End Header.

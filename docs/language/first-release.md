@@ -1106,10 +1106,25 @@ through all four iterations and the return, assuming the same operations
 and eight more typed moves. The returned byte agrees with the extracted
 checksum and with the elaborated helper on a span containing the same bytes.
 The [validator replay](../../tools/README.md#packet-clight-decision) checks
-the length conversion and, given the preserved registers after the guards,
-the four argument moves, call and result comparison. The decision agrees
-with the extracted source exit. The preceding guards, the two exit blocks,
-the external operation laws and correspondence to the deployed image remain open.
+the length conversion, argument moves, call and result comparison.
+
+The [header replay](../../tools/README.md#packet-clight-header) checks two
+parts of the validator. The [framing proof](../../tools/toolchain/PacketClightGuards.v#framing_execution)
+reads the destination length first. Only a destination with room for eight
+bytes requires the packet length. Only when both lengths suffice does the
+validator call the disjointness helper. The proof assumes that the helper
+returns the source disjointness bit without changing memory or emitting events.
+
+After successful framing and the modeled clear, the [composition](../../tools/toolchain/PacketClightHeader.v#header_to_decision)
+reads the four header bytes, checks magic and flags, then checks the payload
+limit and both extents in order. Only a valid header and length reach the
+checksum call. Each path selects the branch corresponding to the extracted
+source exit. The proof requires a complete packet prefix, three pointers,
+a readable destination length field and descriptor offsets that fit when
+advanced by 16 bytes. It derives the packet length field from the six
+descriptor stores. Execution of the disjointness helper body, the clear
+and the exit blocks, the external operation laws and correspondence to
+the deployed image remain open.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with

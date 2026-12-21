@@ -177,6 +177,29 @@ def _decision(work: Path, source: bytes, observation: Record, manifest: Record) 
     }
 
 
+def _guards(work: Path, source: bytes, observation: Record, manifest: Record) -> Record:
+    from toolchain import packet_clight_guards
+
+    nodes = cast("list[str]", observation["nodes"])
+    operations, text = packet_clight_guards.observed_equality(nodes, manifest)
+    if sha256_bytes(("\n".join(nodes) + "\n").encode("ascii")) != observation["nodes_sha256"]:
+        raise ValueError("validator guard digest differs from the checked nodes")
+    binding = text.encode()
+    audit = _unit(work, "PacketClightGuards.v", source + binding, {
+        "observed_framing": (), "observed_guards": (), "observed_guard_operations": (),
+        "guard_operation_types": packet_clight._USED, "length_after_scrub": packet_clight._USED,
+        "framing_execution": _CALL_ASSUMPTIONS, "guard_execution": _CALL_ASSUMPTIONS,
+    }, ("Econst_int (Int.repr 86%Z)", "Econst_int (Int.repr 85%Z)", "Int.repr 85"),
+        ("Evar 60%positive (Tfunction", "Evar 61%positive (Tfunction", "Evar 61%positive"))
+    return {
+        **audit, "proof_source_sha256": sha256_bytes(source), "binding_sha256": sha256_bytes(binding),
+        "nodes_sha256": observation["nodes_sha256"], "additional_operations": operations,
+        "changed_magic_refused": True, "changed_disjoint_call_refused": True, "guard_execution_proved": True,
+        "framing_branch_proved": True, "disjoint_helper_proved": False, "scrub_execution_proved": False,
+        "exit_blocks_proved": False, "external_call_laws_proved": False,
+    }
+
+
 def _header(work: Path, source: bytes, observation: Record, manifest: Record) -> Record:
     from toolchain import packet_clight_header
 
@@ -195,7 +218,7 @@ def _header(work: Path, source: bytes, observation: Record, manifest: Record) ->
         **audit, "proof_source_sha256": sha256_bytes(source), "binding_sha256": sha256_bytes(binding),
         "nodes_sha256": observation["nodes_sha256"], "additional_moves": moves,
         "checksum_as_flags_index_refused": True, "header_reads_proved": True, "length_widening_proved": True,
-        "guard_execution_proved": False, "exit_blocks_proved": False, "external_call_laws_proved": False,
+        "guard_execution_proved": True, "exit_blocks_proved": False, "external_call_laws_proved": False,
     }
 
 
@@ -211,7 +234,7 @@ def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decisio
         roots.append("PacketClightDecision")
         whole = decision
     if header is not None:
-        roots.append("PacketClightHeader")
+        roots.extend(("PacketClightGuards", "PacketClightHeader"))
         whole = header
     whole["checked_modules"] = roots
     whole["context_axioms"] = packet_clight._context(work, roots)
@@ -251,6 +274,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         observer += b"\n" + _committed(root, closure, "PacketDecision.ml")
     if header:
         observer += b"\n" + _committed(root, closure, "PacketHeader.ml")
+    guards = None
     prefix = None
     validator = None
     whole = None
@@ -307,8 +331,11 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
             internal["decision"] = observation
             validator = _decision(work, _committed(root, closure, "PacketClightDecision.v"), observation, manifest)
         if header:
-            from toolchain import packet_clight_header
+            from toolchain import packet_clight_guards, packet_clight_header
 
+            observation = packet_clight_guards.observe(work)
+            internal["guards"] = observation
+            guards = _guards(work, _committed(root, closure, "PacketClightGuards.v"), observation, manifest)
             observation = packet_clight_header.observe(work)
             internal["header"] = observation
             prefix = _header(work, _committed(root, closure, "PacketClightHeader.v"), observation, manifest)
@@ -334,14 +361,17 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
     }
     if prefix is not None:
         result.update(scope="holdfast-packet-clight-header", execution=execution, linkage=linkage, caller=branch,
-                      loop=whole, decision=validator, header=prefix, premises=[
+                      loop=whole, decision=validator, guards=guards, header=prefix, premises=[
             "The private rebuild faithfully observes the Q39 validator and both helpers.",
             "The 64-bit program resolves the reader and checksum definitions in the validator compartment.",
             "The initialized spans fit the bounded arena and all six packet descriptor stores succeed separately.",
-            "Framing succeeds. The fragment starts after the eight-byte scrub with both pointers in registers.",
-            "For composition with the decision, the complete packet prefix covers the declared extent and the "
-            "header and length guards succeed, preserving memory and the five checksum inputs.",
-            "Q39 external functions implement the thirty-nine recorded operations silently without changing memory.",
+            "The separate framing prefix receives the descriptor pointers and their represented lengths. "
+            "When both extents fit, symbol 60 resolves the same-compartment disjointness helper and its internal "
+            "execution returns the source disjointness bit silently with memory unchanged.",
+            "For the header replay, framing succeeds and the packet prefix covers the declared extent. It starts "
+            "after the eight-byte scrub with the backing, packet and destination pointers in registers.",
+            "The destination length field is readable outside the arena. Neither descriptor offset wraps at +16.",
+            "Q39 external functions implement the seventy-three recorded operations silently without changing memory.",
         ])
     elif validator is not None:
         result.update(scope="holdfast-packet-clight-decision", execution=execution, linkage=linkage, caller=branch,
