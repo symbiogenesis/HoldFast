@@ -2,6 +2,7 @@
 // Local transport for the pinned [comparison worker](../../docs/extensions/proof-automation-kernel-diversity.md#rocq4all-trial).
 import {readFileSync} from "node:fs";
 import {stdout} from "node:process";
+import {URL} from "node:url";
 
 const wasm = readFileSync(new URL("checker.wasm", import.meta.url));
 globalThis.fetch = async url => {
