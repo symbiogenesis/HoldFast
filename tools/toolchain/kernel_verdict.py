@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Shared dual replay contract for [verification statements](../../docs/assurance/workflow-contract.md#dual-kernel-replay)."""
+
+import re
+from typing import cast
+
+from toolchain.minicic_checker import package_digest
+
+SCHEMA = "holdfast-kernel-replay/1"
+_SHA256 = re.compile("[0-9a-f]{64}")
+_FIELDS = {
+    "schema", "minicic_status", "rocq_status", "minicic_ok", "rocqchk_ok", "agreed", "accepted",
+    "rocq_verified", "assumptions", "error", "checker_sha256", "source_sha256", "root_unit",
+    "checked_units", "digest_sha256", "checked_declarations",
+}
+
+
+def outcomes(minicic_ok: bool, rocqchk_ok: bool) -> dict[str, bool]:
+    return {"minicic_ok": minicic_ok, "rocqchk_ok": rocqchk_ok, "agreed": minicic_ok and rocqchk_ok}
+
+
+def _summary(record: dict[str, object]) -> dict[str, object]:
+    """Read a boolean summary supplied by a receipt without inventing a replay identity."""
+    if record.keys() - {"minicic_ok", "rocqchk_ok", "rocq_ok", "accepted", "agreed"}:
+        raise ValueError("unrecognized dual-kernel summary fields")
+    mini = record.get("minicic_ok", record.get("accepted"))
+    rocq = record.get("rocqchk_ok", record.get("rocq_ok"))
+    if not isinstance(mini, bool) or not isinstance(rocq, bool):
+        raise TypeError("dual-kernel summary requires two boolean results")
+    flags = outcomes(mini, rocq)
+    for name, value in {**flags, "accepted": mini, "rocq_ok": rocq}.items():
+        if name in record and record[name] is not value:
+            raise ValueError(f"inconsistent dual-kernel summary field {name}")
+    return dict(flags)
+
+
+def _digests(value: object) -> dict[str, str]:
+    if not isinstance(value, dict) or not all(
+        isinstance(k, str) and k and isinstance(v, str) and _SHA256.fullmatch(v) for k, v in value.items()
+    ):
+        raise ValueError("invalid dual-kernel SHA-256 inventory")
+    return cast("dict[str, str]", value)
+
+
+def validate(value: object) -> dict[str, object]:
+    """Validate producer output or an embedded summary. Derive agreement at every read."""
+    if not isinstance(value, dict):
+        raise TypeError("dual-kernel result must be an object")
+    record = cast("dict[str, object]", value)
+    if "schema" not in record:
+        return _summary(record)
+    if record.get("schema") != SCHEMA or record.keys() != _FIELDS:
+        raise ValueError("unsupported dual-kernel replay schema")
+    mini = record.get("minicic_status")
+    rocq = record.get("rocq_status")
+    if mini not in ("accepted", "rejected", "unsupported", "exhausted") or rocq not in (
+        "accepted", "failed", "exhausted", "not_run",
+    ):
+        raise ValueError("invalid dual-kernel checker status")
+    if (mini == "accepted") != (rocq != "not_run"):
+        raise ValueError("Rocq replay requires successful independent checking")
+    flags = outcomes(mini == "accepted", rocq == "accepted")
+    for name, result in {**flags, "accepted": flags["agreed"], "rocq_verified": flags["rocqchk_ok"]}.items():
+        if record.get(name) is not result:
+            raise ValueError(f"missing or inconsistent dual-kernel field {name}")
+    if record.get("assumptions") != []:
+        raise ValueError("dual replay requires an empty assumption allowance")
+    declarations = record["checked_declarations"]
+    if not isinstance(declarations, list) or not all(isinstance(d, str) and d for d in declarations):
+        raise ValueError("malformed dual-kernel declaration inventory")
+    error = record.get("error")
+    if not isinstance(error, str) or bool(error) == flags["agreed"]:
+        raise ValueError("dual-kernel diagnostic disagrees with result")
+
+    checkers = _digests(record.get("checker_sha256"))
+    expected = {"minicic", "rocq", "rocqchk"} if flags["rocqchk_ok"] else {"minicic"}
+    if checkers.keys() != expected:
+        raise ValueError("missing or unexpected dual-kernel checker identity")
+    sources = _digests(record.get("source_sha256"))
+    root = record.get("root_unit")
+    order = record.get("checked_units")
+    if not isinstance(root, str) or root not in sources or len(sources) > 64:
+        raise ValueError("invalid dual-kernel package root or size")
+    if len({unit.casefold() for unit in sources}) != len(sources):
+        raise ValueError("duplicate dual-kernel unit")
+    if flags["minicic_ok"]:
+        if (not isinstance(order, list) or len(order) != len(sources)
+                or not all(isinstance(n, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", n) for n in order)
+                or set(order) != sources.keys() or order[-1] != root):
+            raise ValueError("dual-kernel closure differs from source inventory")
+        if package_digest(order, sources) != record.get("digest_sha256"):
+            raise ValueError("dual-kernel closure digest mismatch")
+    elif order != [] or declarations or record.get("digest_sha256") != "":
+        raise ValueError("unchecked package claims a checked closure")
+    return {**record, **flags}

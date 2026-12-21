@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
@@ -17,6 +17,14 @@ MAX_CONV_FUEL = 20_000
 
 class MiniCicError(ValueError):
     """Raised when minimal-CIC parsing, profile gating, or kernel checking fails."""
+
+
+class UnsupportedError(MiniCicError):
+    """The input requires a feature outside the checker profile."""
+
+
+class ExhaustedError(MiniCicError):
+    """A bounded check did not reach a decision."""
 
 
 _BANNED_PROFILE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -41,7 +49,7 @@ def _profile_source(source: str) -> str:
     stripped = _strip_comments(source)
     for label, pattern in _BANNED_PROFILE_PATTERNS:
         if pattern.search(stripped):
-            raise MiniCicError(f"minimal CIC profile forbids {label}")
+            raise UnsupportedError(f"minimal CIC profile forbids {label}")
     return stripped
 
 
@@ -188,12 +196,24 @@ class DefDecl:
 
 @dataclass(frozen=True)
 class MiniCicVerdict:
-    accepted: bool
+    status: Literal["accepted", "rejected", "unsupported", "exhausted"]
     checked_declarations: tuple[str, ...]
     assumptions: tuple[str, ...]
     digest_sha256: str
     error: str = ""
     checked_units: tuple[str, ...] = ()
+
+    @property
+    def accepted(self) -> bool:
+        return self.status == "accepted"
+
+    @classmethod
+    def failure(cls, error: MiniCicError | RecursionError) -> MiniCicVerdict:
+        if isinstance(error, (ExhaustedError, RecursionError)):
+            return cls("exhausted", (), (), "", str(error))
+        if isinstance(error, UnsupportedError):
+            return cls("unsupported", (), (), "", str(error))
+        return cls("rejected", (), (), "", str(error))
 
 
 # ================================================================= #
@@ -435,7 +455,7 @@ def _occurs_ind(ind_name: str, term: Term) -> bool:
 def _positive_arg(env: MiniCicEnv, ind_name: str, term: Term, fuel: int = 256) -> bool:
     """Inductive type may only appear strictly positively after delta/beta reduction."""
     if fuel <= 0:
-        return False
+        raise ExhaustedError("positivity fuel exhausted")
     nf = whnf(env, term)
     if isinstance(nf, Prod):
         if _occurs_ind(ind_name, whnf(env, nf.dom)):
@@ -718,12 +738,12 @@ def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
             if head_nf is not head:
                 return _rebuild_app(head_nf, args)
         return cur
-    raise MiniCicError("normalization fuel exhausted")
+    raise ExhaustedError("normalization fuel exhausted")
 
 
 def convertible(env: MiniCicEnv, a: Term, b: Term, fuel: int = MAX_CONV_FUEL) -> bool:
     if fuel <= 0:
-        raise MiniCicError("conversion fuel exhausted")
+        raise ExhaustedError("conversion fuel exhausted")
     if a == b:
         return True
     na = whnf(env, a, fuel)
@@ -1004,7 +1024,7 @@ def _tokenize(source: str) -> list[str]:
     while pos < len(clean):
         m = _TOKEN_RE.match(clean, pos)
         if m is None:
-            raise MiniCicError(f"unexpected character in minimal-CIC source at {pos}: {clean[pos : pos + 16]!r}")
+            raise UnsupportedError(f"unexpected character in minimal-CIC source at {pos}: {clean[pos : pos + 16]!r}")
         tokens.append(m[1])
         pos = m.end()
     return tokens
@@ -1016,20 +1036,28 @@ def parse_and_check_gallina(source: str) -> MiniCicVerdict:
         env = MiniCicEnv()
         _GallinaKernelModuleParser(source, env).parse_module()
         return MiniCicVerdict(
-            accepted=True,
+            status="accepted",
             checked_declarations=tuple(f"{kind}:{name.rsplit('.', 1)[-1]}"
                                        for kind, name in (row.split(":", 1) for row in env.order)),
             assumptions=(),
             digest_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
         )
     except (MiniCicError, RecursionError) as exc:
-        return MiniCicVerdict(False, (), (), "", str(exc))
+        return MiniCicVerdict.failure(exc)
+
+
+def package_digest(order: Sequence[str], source_sha256: Mapping[str, str]) -> str:
+    """Bind each unit name and exact byte digest in dependency order."""
+    digest = hashlib.sha256()
+    for unit in order:
+        digest.update(unit.encode("ascii") + b"\0" + bytes.fromhex(source_sha256[unit]))
+    return digest.hexdigest()
 
 
 def check_gallina_package(root: str, units: Mapping[str, bytes]) -> MiniCicVerdict:
     """Check a closed package of named Gallina compilation units, without Rocq."""
     if any(re.fullmatch(_IDENTIFIER, unit) is None for unit in units):
-        return MiniCicVerdict(False, (), (), "", "Gallina unit names must be unqualified identifiers")
+        return MiniCicVerdict("rejected", (), (), "", "Gallina unit names must be unqualified identifiers")
 
     env = MiniCicEnv()
     checked: dict[str, None] = {}
@@ -1048,7 +1076,9 @@ def check_gallina_package(root: str, units: Mapping[str, bytes]) -> MiniCicVerdi
             for dependency in parser.parse_requires():
                 visit(dependency)
             parser.parse_module()
-        except (MiniCicError, UnicodeDecodeError) as exc:
+        except MiniCicError as exc:
+            raise type(exc)(f"{unit}: {exc}") from exc
+        except UnicodeDecodeError as exc:
             raise MiniCicError(f"{unit}: {exc}") from exc
         active.remove(unit)
         checked[unit] = None
@@ -1056,14 +1086,13 @@ def check_gallina_package(root: str, units: Mapping[str, bytes]) -> MiniCicVerdi
     try:
         visit(root)
     except (MiniCicError, RecursionError) as exc:
-        return MiniCicVerdict(False, (), (), "", str(exc))
+        return MiniCicVerdict.failure(exc)
     if unused := units.keys() - checked.keys():
-        return MiniCicVerdict(False, (), (), "", f"unreachable Gallina units: {', '.join(sorted(unused))}")
+        return MiniCicVerdict("rejected", (), (), "", f"unreachable Gallina units: {', '.join(sorted(unused))}")
 
-    digest = hashlib.sha256()
-    for unit in checked:
-        digest.update(unit.encode("ascii") + b"\0" + hashlib.sha256(units[unit]).digest())
-    return MiniCicVerdict(True, tuple(env.order), (), digest.hexdigest(), checked_units=tuple(checked))
+    order = tuple(checked)
+    digest = package_digest(order, {unit: hashlib.sha256(units[unit]).hexdigest() for unit in order})
+    return MiniCicVerdict("accepted", tuple(env.order), (), digest, checked_units=order)
 
 
 class _GallinaKernelModuleParser:
@@ -1146,7 +1175,7 @@ class _GallinaKernelModuleParser:
             if head in ("Lemma", "Theorem"):
                 self._parse_theorem()
                 continue
-            raise MiniCicError(f"unsupported top-level declaration {head!r}")
+            raise UnsupportedError(f"unsupported top-level declaration {head!r}")
         if closing:
             self.expect("End")
             self.expect(closing)
@@ -1440,6 +1469,8 @@ class _GallinaKernelModuleParser:
         self.expect(".")
         self.expect("Proof")
         self.expect(".")
+        if self.peek() != "exact":
+            raise UnsupportedError("minimal-CIC proofs require exact")
         self.expect("exact")
         proof_term = self._parse_term([])
         self.expect(".")

@@ -592,3 +592,31 @@ Supporting release-hardening gates compose cleanly with existing locks:
   closed on bound-sidecar digest mismatches, flags tainted receipts unless
   `--passive` is passed, and rejects provenance or dual-kernel regressions under
   `--diff --no-regressions`.
+
+### Dual-kernel replay
+
+Pass the JSON output of [`check-minicic --dual`](../extensions/proof-automation-kernel-diversity.md#local-gallina-packages)
+directly to `statement --dual-kernel`. The [replay contract](../../tools/toolchain/kernel_verdict.py)
+records the root unit, SHA-256 of each supplied file and the independent
+checker's source digest. When that checker accepts, the report also binds the
+ordered dependency closure. Rocq then compiles those same bytes and
+`rocqchk` audits the closure with an empty assumption allowance. A successful
+replay records both executable digests.
+
+The `holdfast-kernel-replay/1` report preserves both outcomes.
+
+| Field | Possible outcomes |
+| --- | --- |
+| `minicic_status` | `accepted`, `rejected`, `unsupported` for features outside the profile, or `exhausted` for a resource limit |
+| `rocq_status` | `not_run` when the independent checker did not accept, `accepted`, `exhausted` for a timeout, or `failed` for a compilation, tool or audit failure |
+
+Only two acceptances yield `agreed=true` and an accepted dual report.
+Unsupported inputs and exhausted budgets leave type correctness unresolved.
+Rendering and comparison validate the [outcomes and closure](../../tools/toolchain/kernel_verdict.py#validate).
+An embedded Boolean summary must give both checker results and agree with
+any supplied replay. Bind a sidecar by recording the SHA-256 of its exact
+file bytes in the receipt's `dual_kernel_sha256`. Unbound reports retain their
+provenance label. Comparison checks each statement digest and flags a lost
+closure identity even when a Boolean summary still claims agreement.
+The [threat model](threat-model.md#trusted-computing-base-tcb) describes what
+the checks assume about the host and proof tools.

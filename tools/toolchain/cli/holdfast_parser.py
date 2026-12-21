@@ -1093,7 +1093,7 @@ def _run_check_map_replay(root: Path, args: argparse.Namespace) -> dict[str, obj
 
 
 def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, object]:
-    from toolchain import minicic_checker
+    from toolchain import kernel_verdict, minicic_checker
 
     source = Path(args.source)
     dependencies = cast("list[Path]", args.dependency)
@@ -1114,6 +1114,7 @@ def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, objec
         verdict = minicic_checker.parse_and_check_gallina(source.read_bytes().decode("utf-8"))
     result: dict[str, object] = {
         "accepted": verdict.accepted,
+        "minicic_status": verdict.status,
         "checked_declarations": list(verdict.checked_declarations),
         "assumptions": list(verdict.assumptions),
         "digest_sha256": verdict.digest_sha256,
@@ -1123,28 +1124,45 @@ def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, objec
         result["checked_units"] = list(verdict.checked_units)
         result["source_sha256"] = {unit: sha256_bytes(data) for unit, data in units.items()}
     if args.dual:
-        result["rocq_verified"] = False
+        checkers = {"minicic": file_sha256(Path(minicic_checker.__file__))}
+        rocq_status = "not_run"
         if verdict.accepted:
             try:
-                _replay_minicic_package([(unit, units[unit]) for unit in verdict.checked_units])
-            except RuntimeError as error:
-                result.update(accepted=False, error=str(error))
+                checkers.update(_replay_minicic_package([(unit, units[unit]) for unit in verdict.checked_units]))
+            except (subprocess.TimeoutExpired, TimeoutError) as error:
+                rocq_status = "exhausted"
+                result["error"] = str(error) or "Rocq replay timed out"
+            except (OSError, RuntimeError, ValueError, SystemExit) as error:
+                rocq_status = "failed"
+                result["error"] = str(error) or "Rocq replay failed"
             else:
-                result["rocq_verified"] = True
+                rocq_status = "accepted"
+        flags = kernel_verdict.outcomes(verdict.accepted, rocq_status == "accepted")
+        result.update(flags)
+        result.update(schema=kernel_verdict.SCHEMA, root_unit=source.stem, checker_sha256=checkers,
+                      rocq_status=rocq_status, accepted=flags["agreed"], rocq_verified=flags["rocqchk_ok"])
+        return kernel_verdict.validate(result)
     return result
 
 
-def _replay_minicic_package(units: list[tuple[str, bytes]]) -> None:
+def _replay_minicic_package(units: list[tuple[str, bytes]]) -> dict[str, str]:
     from toolchain import proofenv, rocq_cache
 
+    compiler = [*proofenv.rocq_command(), "-q"]
+    compiler_digest = rocq_cache.compiler_sha256(compiler)
+    checker_digest = rocq_cache.compiler_sha256(proofenv.rocqchk_command())
+    if compiler_digest is None or checker_digest is None:
+        raise RuntimeError("cannot identify the Rocq compiler and checker")
     with tempfile.TemporaryDirectory(prefix="holdfast-minicic-package-") as tmp:
         directory = Path(tmp)
         rocq_cache.materialize_units(
             directory, [(f"{name}.v", data) for name, data in units],
-            compiler=[*proofenv.rocq_command(), "-q"],
+            compiler=compiler,
             compile_fn=rocq_cache.compile_minicic_unit, use_default_cache=False,
         )
-        rocq_cache.check_kernel(directory, [name for name, _ in units])
+        if rocq_cache.check_kernel(directory, [name for name, _ in units], use_cache=False):
+            raise RuntimeError("Rocq replay reported assumptions")
+    return {"rocq": compiler_digest, "rocqchk": checker_digest}
 
 
 def _run_check_core_soundness(_root: Path, args: argparse.Namespace) -> dict[str, object]:
@@ -1552,8 +1570,8 @@ def _handle_statement_command(args: argparse.Namespace) -> int:
     if args.diff:
         if args.base is None or args.head is None:
             raise ValueError("statement --diff requires --base and --head")
-        base_doc = json.loads(args.base.read_text(encoding="utf-8"))
-        head_doc = json.loads(args.head.read_text(encoding="utf-8"))
+        base_doc = verification_statement.read_statement(args.base)
+        head_doc = verification_statement.read_statement(args.head)
         diff_doc = verification_statement.diff_statements(base_doc, head_doc)
         print(json.dumps(diff_doc, indent=2, sort_keys=True))
         if args.no_regressions and diff_doc["has_regressions"]:

@@ -468,6 +468,14 @@ def _dual_kernel_package() -> None:
                f"package report did not bind exact source bytes: {payload}")
         ensure(payload.get("assumptions") == [], f"unexpected package assumptions: {payload}")
 
+        sidecar = directory / "dual.json"
+        sidecar.write_text(json.dumps(payload), encoding="utf-8")
+        receipt = directory / "receipt.json"
+        receipt.write_text(json.dumps({"dual_kernel_sha256": sha256_bytes(sidecar.read_bytes())}), encoding="utf-8")
+        status, statement = _run_cli(["statement", "--receipt", str(receipt), "--dual-kernel", str(sidecar)])
+        ensure(status == 0 and payload.get("agreed") is True and statement["dual_kernel"] == payload,
+               "verification statement lost real dual replay evidence")
+
 
 def _cli_extension_subcommands() -> None:
 
