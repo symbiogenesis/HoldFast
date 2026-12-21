@@ -270,7 +270,7 @@ def qualify(root: Path, output: Path | None = None) -> dict[str, object]:
             },
             "producer_sha256": file_sha256(Path(__file__)),
             "translation_checker_sha256": file_sha256(Path(map_binding.__file__)),
-            "minicic_sha256": file_sha256(Path(minicic_checker.__file__)),
+            "minicic_sha256": kernel_verdict.minicic_digest(),
         }
         if output is not None:
             write_report(retained / "report.json", result)

@@ -144,6 +144,13 @@ class Replay:
         return self.verdict.checked_declarations
 
 
+def minicic_digest() -> str:
+    """Bind the independent checker and its guarded arithmetic implementation in order."""
+    paths = (Path(minicic_checker.__file__), Path(__file__).with_name("minicic_arithmetic.py"))
+    sources = {path.name: file_sha256(path) for path in paths}
+    return minicic_checker.package_digest(tuple(sources), sources)
+
+
 def replay(
     root: str, units: dict[str, bytes], directory: Path, *, jobs: int = 1, reference: bool = False,
 ) -> Replay:
@@ -152,7 +159,7 @@ def replay(
     verdict = minicic_checker.check_gallina_package(root, units, jobs=jobs, reference=reference)
     checked = perf_counter_ns()
     report = independent_report(verdict, units)
-    checkers = {"minicic": file_sha256(Path(minicic_checker.__file__))}
+    checkers = {"minicic": minicic_digest()}
     rocq_status = "not_run"
     rocq_ns = 0
     if verdict.accepted:

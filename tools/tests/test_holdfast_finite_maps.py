@@ -128,6 +128,10 @@ def _dual_replay() -> None:
             "rocq": rocq_cache.compiler_sha256(proofenv.rocq_command()),
             "rocqchk": rocq_cache.compiler_sha256(proofenv.rocqchk_command()),
         }
+        sources = {name: file_sha256(TOOLS / "toolchain" / name)
+                   for name in ("minicic_checker.py", "minicic_arithmetic.py")}
+        ensure(saved["minicic_sha256"] == minicic_checker.package_digest(tuple(sources), sources),
+               "checker identity omitted a reduction implementation")
         receipt = Path(temp) / "receipt.json"
         for version, count in (("v1", 22), ("v2", 27)):
             row = saved["versions"][version]
@@ -143,7 +147,8 @@ def _dual_replay() -> None:
             ensure(row["wrong_gap_refused"] == ["minicic", "rocq"], "false gap assignment survived")
             modes = row["checker_modes"]
             ensure(modes["serial_ns"] == row["minicic_ns"] and modes["parallel_bodies"] > 0
-                   and modes["memo_hits"] > 0 and modes["reference_ns"] > 0 and modes["parallel_ns"] > 0,
+                   and modes["memo_hits"] > 0 and modes["arithmetic_hits"] > 0
+                   and modes["reference_ns"] > 0 and modes["parallel_ns"] > 0,
                    f"incomplete checker comparison: {modes}")
             for name, digest in row["units"].items():
                 ensure(file_sha256(base / f"{name}.v") == digest, "retained unit differs from checked bytes")
