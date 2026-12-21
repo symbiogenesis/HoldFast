@@ -6,7 +6,7 @@ From compcert.common Require Import AST Memory Values Events Globalenvs Smallste
 From compcert.cfrontend Require Import Ctypes Cop Clight.
 Require Import packet_authored_core packet_resources PacketAuthoredBinding PacketClight PacketClightMemory
   PacketClightRead PacketClightLink PacketClightCaller PacketClightLoop PacketClightDecision
-  PacketClightGuards PacketClightHeader.
+  PacketClightGuards PacketClightHeader PacketClightDisjoint.
 Import ListNotations PacketAuthoredCore PacketAuthoredBinding.PacketAuthoredBinding.
 Local Open Scope string_scope.
 Local Open Scope nat_scope.
@@ -421,8 +421,9 @@ Theorem framing_to_decision h m capacity before le k bad_frame bad_header bad_le
   d <> b -> field_read cp d doff (pi_destination inp) m Layout.LengthField ->
   (Ptrofs.unsigned off + 16 <= Ptrofs.max_unsigned)%Z ->
   (Ptrofs.unsigned doff + 16 <= Ptrofs.max_unsigned)%Z ->
+  disjoint_definition p cp -> implements_disjoint ge cp ->
   (8 <= pi_dst_len inp -> 4 <= pi_pkt_len inp ->
-    disjoint_helper p f m (Vptr d doff) (Vptr s off) (Layout.disjoint_test (pi_destination inp) (pi_packet inp))) ->
+    field_read cp d doff (pi_destination inp) m Layout.LogicalBaseField) ->
   (framing_ok inp = true -> field_read cp d doff (pi_destination inp) m Layout.CursorField) ->
   (framing_ok inp = true -> pi_pkt_len inp <= List.length (pi_packet_bytes inp)) ->
   PTree.get 43%positive le = Some (Vptr b (Ptrofs.repr (Z.of_N arena))) ->
@@ -451,7 +452,8 @@ Theorem framing_to_decision h m capacity before le k bad_frame bad_header bad_le
     end.
 Proof.
   intros wide fill_link read_link check_link fill_laws guard_laws header_laws decision_laws
-    bound entry other written separate dst_field pkt_bound dst_bound apart cursor present ptr pkt dst call guards cleared.
+    bound entry other written separate dst_field pkt_bound dst_bound disjoint_link disjoint_laws
+    dst_base cursor present ptr pkt dst call guards cleared.
   pose proof (descriptor_reads _ _ _ _ _ _ written Layout.LengthField) as pkt_field.
   pose proof (length_after_scrub cp b s off _ m start 0 m other pkt_bound pkt_field eq_refl) as pl.
   pose proof (length_after_scrub cp b d doff _ m start 0 m separate dst_bound dst_field eq_refl) as dl.
@@ -459,6 +461,13 @@ Proof.
   { destruct entry as [[_ fits_dst] [[_ fits_pkt] _]].
     unfold represented, pi_pkt_len, pi_dst_len.
     change Int64.max_unsigned with 18446744073709551615%Z. lia. }
+  assert (apart : 8 <= pi_dst_len inp -> 4 <= pi_pkt_len inp ->
+    disjoint_helper p f m (Vptr d doff) (Vptr s off) (Layout.disjoint_test (pi_destination inp) (pi_packet inp))).
+  { intros enough full. destruct entry as [dst_layout [pkt_layout _]].
+    apply (disjoint_execution p f m disjoint_laws b d doff s off _ _ capacity disjoint_link
+      separate other pkt_bound dst_bound ltac:(lia) dst_layout pkt_layout dst_field pkt_field
+      (dst_base enough full) (descriptor_reads _ _ _ _ _ _ written Layout.LogicalBaseField)).
+    all: unfold pi_dst_len in enough; unfold pi_pkt_len in full; lia. }
   destruct (framing_execution p f m guard_laws le inp s off d doff bad_frame cleared k dst pkt
     dl (fun _ => pl) (proj1 sizes) (proj2 sizes) apart) as (mid & keep & framed).
   destruct (framing_ok inp) eqn:ok.

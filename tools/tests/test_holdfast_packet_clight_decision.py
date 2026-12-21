@@ -100,7 +100,8 @@ def _binding() -> None:
         with patch.object(packet_clight, "_context", return_value=["b"]) as audit:
             packet_clight_representation._audit(work, {root: {} for root in roots}, {}, decision, header)
             audit.assert_called_once_with(work, [*roots, "PacketClightLoop", "PacketClightDecision",
-                                                 "PacketClightGuards", "PacketClightHeader", "PacketClightFill"])
+                                                 "PacketClightGuards", "PacketClightHeader",
+                                                 "PacketClightDisjoint", "PacketClightFill"])
         ensure(header["context_axioms"] == ["b"] and not decision, "header replay altered the decision audit")
 
 

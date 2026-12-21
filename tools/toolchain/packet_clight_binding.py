@@ -5,6 +5,7 @@ import re
 from typing import Final
 
 _TYPES: Final = {
+    "i32": "type_int32s",
     "u8": "(Tint I8 Unsigned noattr)",
     "u64": "(Tlong Unsigned noattr)",
     "i64": "(Tlong Signed noattr)",

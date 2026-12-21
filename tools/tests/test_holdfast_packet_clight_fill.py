@@ -102,7 +102,7 @@ def _binding() -> None:
             "scrub_execution": 7, "framing_to_decision": 7,
         }, "unexpected packet fill theorem inventory")
         ensure(report["framing_to_decision_proved"] is True and report["scrub_execution_proved"] is True
-               and report["disjoint_helper_proved"] is False and report["exit_blocks_proved"] is False
+               and report["disjoint_helper_proved"] is True and report["exit_blocks_proved"] is False
                and report["external_call_laws_proved"] is False, "fill report overstates coverage")
 
 
