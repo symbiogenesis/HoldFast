@@ -1,9 +1,9 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import Lists.List Arith.PeanoNat Bool.Bool NArith.NArith Lia.
-Require Import HoldFastPrelude packet_entry_exclusion packet_entry_bridge packet_authored_core
+Require Import packet_entry_exclusion packet_entry_bridge packet_authored_core
   packet_elaborated_execution packet_source_correspondence packet_resources.
-Import ListNotations PacketAuthoredCore.
+Import ListNotations PacketAuthoredCore FirstSlice.HoldFast_HoldFast_FirstSlice.
 
 Module PacketGuardedResources.
 Module G := PacketEntryExclusion.
