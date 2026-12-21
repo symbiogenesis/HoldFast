@@ -2546,6 +2546,10 @@ class _IntrinsicsMixin:
                 self.active_facts[saved_facts:] = guards
                 term = self.whnf(payload)
                 head, args = self.spine(term)
+                if head.kind == "const" and str(head.value) in self.record_projections and args:
+                    producer, inputs = self.spine(self.whnf(args[-1]))
+                    if producer.value in self.sealed_bodies and any(x in changed_owners for x in inputs):
+                        raise self.fail("type", "[PHASE0_TRIPWIRE:LOAN-OPAQUE_VIEW-404f9625] opaque view", site)
                 if head == _constant("Span_ReadOnly") and len(args) == 2:
                     children = (args[1],)
                     readonly = True
