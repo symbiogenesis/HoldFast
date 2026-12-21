@@ -189,6 +189,10 @@ machine-code preservation theorem nor a process-wide memory bound.
 Run the [comparison](../../tools/toolchain/rain_measurement.py) separately
 on an otherwise idle host. Each side starts a [fresh server
 process](../../tools/tests/fixtures/rain_measure.mts) with an empty database.
+The qualification and measurement use the [guest build
+directory](../../tools/README.md#wsl-guest-layout) for SQLite files, refuse
+volatile mounts and record the filesystem type. Restart means a new process
+on the same working host. These tests do not simulate power loss.
 The first pair starts with the reference. Reverse the order each pair.
 Use sequential decimal keys from 0 through 255. A separate Python client
 times each loopback POST through reading the full response, including the

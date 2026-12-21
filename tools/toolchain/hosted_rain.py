@@ -8,7 +8,15 @@ import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from toolchain import elaborate, node_runtime, parser, rocq_cache, solver_ledger, sync_lowering
+from toolchain import (
+    elaborate,
+    node_runtime,
+    parser,
+    proofenv,
+    rocq_cache,
+    solver_ledger,
+    sync_lowering,
+)
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.jsonutil import canonical_bytes, unique_object
 from toolchain.source_file import check_destination, ensure_unchanged, read_source
@@ -139,7 +147,12 @@ def qualify(
     extra = [read_source(path) for path in measurement_files] if measure is not None else []
     if any(len(source.data) > 1 << 20 for source in sources):
         raise ValueError("rain gauge qualification input exceeds 1 MiB")
-    with TemporaryDirectory(prefix="holdfast-hosted-rain-") as tmp:
+    work = proofenv.lane_root(proofenv.lane_of(TOOLS.parent))
+    storage = proofenv.filesystem(work)
+    if not storage or storage in proofenv.VOLATILE_FILESYSTEMS:
+        raise ValueError("rain gauge recovery requires persistent SQLite storage")
+    work.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix="holdfast-hosted-rain-", dir=work) as tmp:
         directory = Path(tmp)
         for source in (*sources, *extra):
             target = directory / source.path.relative_to(TOOLS)
@@ -158,6 +171,7 @@ def qualify(
             "schema": 1, "accepted": True, "policy": "Safe", "endpoint": "source and host execution",
             "node": node_runtime.VERSION, "node_sha256": node_runtime.LINUX_ARM64_SHA256,
             "headers": HEADERS, "trust": TRUST, "kernel_assumptions": [], "theorems": THEOREMS,
+            "sqlite_filesystem": storage,
             "sources": {s.path.name: sha256_bytes(s.data) for s in sources},
             "compiler": _run([str(compiler), "--version"], directory).splitlines()[0],
             "compiler_sha256": file_sha256(compiler), "flags": FLAGS,
