@@ -2,6 +2,7 @@
 """Span, Seq, Slots, fixed-width integer intrinsics, and expression elaboration for HoldFast."""
 
 from collections import deque
+from dataclasses import replace
 from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain import loans
@@ -3269,6 +3270,20 @@ class _IntrinsicsMixin:
                             two_phase=receiver_mode == "ref",
                         )
                     if receiver_mode in {"ref", "out"}:
+                        # A [computed receiver](../../docs/language/loan-analysis.md#two-phase-receiver-trial)
+                        # owns a fresh temporary. No reference to it may survive the call.
+                        producer = self.node(target["callee"]) if target["kind"] == "call" else None
+                        producer_name = self.name(producer["name"]) if producer and producer["kind"] == "name" else ""
+                        binding = environment.get(producer_name) or self.globals.get(producer_name)
+                        signature = self.fn_region_signatures.get(str(binding.term.value)) if binding else None
+                        temporary = (
+                            receiver_mode == "ref" and target["kind"] == "call"
+                            and signature is not None and signature.return_qualifiers.modifier is None
+                            and self.in_executable_function and not self.in_inline_proof
+                            and not mspec.returns_receiver_loan
+                            and self._int_spec(mspec.return_type) is not None
+                            and self._type_crosses_modes(pre_evaluated_recv.type, runtime_represented=True)
+                        )
                         if target["kind"] == "name":
                             target_name = self.name(target["name"])
                             if target_name in self.readonly_in_params or self._is_readonly_span(environment[target_name].term):
@@ -3279,9 +3294,15 @@ class _IntrinsicsMixin:
                                 raise self.fail("type", f"a '{receiver_mode}' interface receiver requires a mutable local", target)
                             if receiver_mode == "out":
                                 out_loan_names.add(target_name)
-                        else:
+                        elif not temporary:
                             self._resolve_local_borrow_target(receiver_mode, target, environment, target)
-                        loan_targets[idx] = (target, p_dom)
+                        if not temporary:
+                            loan_targets[idx] = (target, p_dom)
+                        elif self.last_call_updates:
+                            # Explicit arguments see the producer's writes. Retain them
+                            # for the enclosing statement's post-state as well.
+                            environment = dict(environment)
+                            self._apply_call_updates(environment, target, self.last_call_updates)
                     self.unify(pre_evaluated_recv.type, p_dom)
                     if receiver_mode is None:
                         self._check_value_copy(target, pre_evaluated_recv.type)
@@ -3480,6 +3501,11 @@ class _IntrinsicsMixin:
             self._check_call_effects(fn_head, [*fn_partial_args, *m_gen_args], effect_arguments, arg_terms, node)
             for index in self.callable_effect_reads[emitted]:
                 self._note_runtime_access(effect_arguments[index], self.runtime_reads)
+            if pre_evaluated_recv is not None and 0 in self.callable_effect_writes[emitted]:
+                receiver_site = tuple(cast("list[int]", node["span"]))
+                resolved = self.checked_receivers.get(receiver_site)
+                if resolved is not None and resolved.two_phase:
+                    self.checked_receivers[receiver_site] = replace(resolved, projections=((),))
         elif not self.in_inline_proof:
             if self.static_forbidden is not None:
                 raise self.fail("type", "static evaluation requires a call with an empty effect footprint", node)

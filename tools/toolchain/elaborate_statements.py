@@ -515,6 +515,28 @@ class _StatementsMixin:
             return None
         return None
 
+    def _split_receiver_propagate(
+        self: _Elaborator, call: Node,
+    ) -> tuple[Node, Callable[[Node], Node]] | None:
+        """Lift the first argument past a stable [reservation](../../docs/language/core-design.md#two-phase-receiver-borrows)."""
+        if not self.in_executable_function or call["kind"] != "call":
+            return None
+        callee = self.node(call["callee"])
+        args = self.nodes(call["arguments"])
+        if callee["kind"] != "member" or not args:
+            return None
+        receiver = self.node(callee["value"])
+        argument = self.node(args[0]["value"])
+        if receiver["kind"] != "name" or argument["kind"] != "propagate":
+            return None
+        entry = self.entry_env.get(self.name(receiver["name"]))
+        if not entry or entry.term.kind != "var" or entry.term.value not in self.ref_parameters:
+            return None
+        operand = self.node(argument["value"])
+        if operand["kind"] != "call" or self._split_first_propagate(operand) is not None:
+            return None
+        return argument, self._make_nested_list_rebuilder(call, "arguments", args, 0, args[0], "value", lambda x: x)
+
     def _elaborate_propagate(
         self: _Elaborator,
         prop_node: Node,
@@ -4051,7 +4073,9 @@ class _StatementsMixin:
             raw_field = stmt.get(field_key)
             if raw_field is None:
                 return None
-            split_res = self._split_first_propagate(self.node(raw_field))
+            value_node = self.node(raw_field)
+            reserved = self._split_receiver_propagate(value_node) if stmt["kind"] == "expression_statement" else None
+            split_res = reserved or self._split_first_propagate(value_node)
             if split_res is None:
                 return None
             prop_node, rebuild = split_res
@@ -4091,6 +4115,12 @@ class _StatementsMixin:
                 ).term,
                 carry_post_state=bool(self.in_executable_function and self.mutable_locals & self.entry_env.keys()),
             )
+            if reserved:
+                # The continuation resolves the method. The original loan graph still
+                # checks the complete argument, including the error edge.
+                receiver = self.checked_receivers.get(tuple(cast("list[int]", value_node["span"])))
+                if receiver is None or not receiver.two_phase:
+                    raise self.fail("unsupported", "propagation requires an explicit earlier local", value_node)
             return finish(_Binding(term, target_ret))
 
         saved_active_len = len(self.active_facts)

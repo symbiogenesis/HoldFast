@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: Apache-2.0
+module ReceiverTransfer;
+
+public record Ticket(byte Tag);
+
+public record Buffer(byte Count, byte Data, byte Audit) {
+    public view Payload = Count, Data;
+
+    public Unit Raise(ref this.Payload, in byte delta) {
+        this.Count = this.Count.WrappingAdd(delta);
+        this.Data = this.Data.WrappingAdd(delta);
+        return ();
+    }
+}
+
+public interface Operations {
+    public byte ReadCount(in This self);
+    public byte Update(ref This self, byte delta);
+    public Unit Deposit(ref This self, byte first, byte second, byte previous);
+}
+
+public impl Buffer : Operations {
+    public byte ReadCount(in Buffer self) {
+        return self.Count;
+    }
+
+    public byte Update(ref Buffer self, byte delta) {
+        self = Buffer(self.Count.WrappingAdd(1u8), self.Data.WrappingAdd(delta), self.Audit);
+        return self.Data;
+    }
+
+    public Unit Deposit(ref Buffer self, byte first, byte second, byte previous) {
+        self = Buffer(self.Count.WrappingAdd(first), self.Data.WrappingAdd(second).WrappingAdd(previous), self.Audit);
+        return ();
+    }
+}
+
+private Result<byte, bool> Redeem(owned Ticket item, ref byte log, Result<byte, bool> choice) {
+    log = log.WrappingAdd(1u8);
+    let step = choice?;
+    return Ok(item.Tag.WrappingAdd(step));
+}
+
+private Buffer Create(ref byte serial) {
+    serial = serial.WrappingAdd(1u8);
+    return Buffer(serial, serial, 0u8);
+}
+
+public byte Direct(ref Buffer buf) {
+    return buf.Update(buf.ReadCount());
+}
+
+public byte Snapshot(ref Buffer buf) {
+    let old = buf.ReadCount();
+    return buf.Update(old);
+}
+
+public Result<byte, bool> Deliver(ref Buffer buf, owned Ticket item, ref byte log, Result<byte, bool> choice) {
+    buf.Deposit(Redeem(move item, ref log, choice)?, 2u8, buf.ReadCount());
+    return Ok(buf.Data);
+}
+
+public byte Computed(ref byte serial, in Buffer other) {
+    return Create(ref serial).Update(other.ReadCount());
+}
+
+public byte ComputedAfterWrite(ref byte serial) {
+    return Create(ref serial).Update(serial);
+}
+
+public byte Disjoint(ref Buffer buf) {
+    let in byte witness = in buf.Audit;
+    buf.Raise(in witness);
+    return witness;
+}
