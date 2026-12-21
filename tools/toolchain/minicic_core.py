@@ -11,6 +11,8 @@ _CORE = Path(__file__).resolve().parents[1] / "rocq" / "minicic_core.v"
 _MAP = Path(__file__).with_name("MapCore.v")
 _CORE_THEOREMS = (
     "normal_exact", "conversion_exact", "checker_exact", "optimization_exact",
+    "checks_ext", "hit_exact", "memo_exact", "reduction_reuse", "with_indices_exact",
+    "conversion_reuse", "cached_checker_exact", "reuse_both_answers",
     "model_sound", "accepted_valid", "consistency", "round_trip", "canonical",
     "encode_injective", "replay_exact", "replay_valid", "unpack_pack", "byte_round_trip",
     "replay_bytes_exact", "replay_bytes_valid", "refuse_truncated_word",
@@ -34,6 +36,19 @@ Definition audit_types :
   forall g p a, checks compare_types g p a = true <-> HasType g p a := checker_exact.
 Definition audit_optimization :
   forall g p a, checks fast_compare g p a = checks compare_types g p a := optimization_exact.
+Definition audit_reduction : forall c x, ValidCache normal c ->
+  let '(y, next) := reduce_index c x in
+  y = normal x /\\ ValidCache normal next /\\ incl c next /\\ lookup index_dec next x = Some y
+  := reduction_reuse.
+Definition audit_conversion : forall n c a b,
+  ValidCache normal n -> ValidCache compare_pair c ->
+  let '(v, next) := compare_memo n c (a, b) in
+  (v = true <-> Conv a b) /\\ ValidCache compare_pair next /\\ incl c next /\\
+    lookup pair_dec next (a, b) = Some v := conversion_reuse.
+Definition audit_cached : forall n c,
+  ValidCache normal n -> ValidCache compare_pair c ->
+  forall g p a, checks (cached_compare n c) g p a = checks compare_types g p a
+  := cached_checker_exact.
 Definition audit_consistency :
   forall p, checks fast_compare [] p Bot = false := consistency.
 Definition audit_wire :

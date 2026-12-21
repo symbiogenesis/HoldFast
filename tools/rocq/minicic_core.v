@@ -96,27 +96,32 @@ Proof. decide equality; apply Nat.eq_dec. Defined.
 Definition formula_dec (a b : formula) : {a = b} + {a <> b}.
 Proof. decide equality; first [apply index_dec | apply Nat.eq_dec]. Defined.
 
-Definition same_index (x y : index) : bool :=
-  if index_dec (normal x) (normal y) then true else false.
+Definition index_equal (nf : index -> index) (x y : index) : bool :=
+  if index_dec (nf x) (nf y) then true else false.
+
+Definition same_index := index_equal normal.
 
 Lemma same_index_spec : forall x y, same_index x y = true <-> Equiv x y.
 Proof.
-  intros x y. rewrite normal_exact. unfold same_index.
+  intros x y. rewrite normal_exact. unfold same_index, index_equal.
   destruct (index_dec (normal x) (normal y)); intuition discriminate.
 Qed.
 
-Fixpoint compare_types (a b : formula) : bool :=
+Fixpoint compare_with (eq : index -> index -> bool) (a b : formula) : bool :=
   match a, b with
   | Bot, Bot => true
   | Atom n, Atom m => n =? m
-  | Equal x y, Equal u v => same_index x u && same_index y v
-  | Arrow x y, Arrow u v => compare_types x u && compare_types y v
+  | Equal x y, Equal u v => eq x u && eq y v
+  | Arrow x y, Arrow u v => compare_with eq x u && compare_with eq y v
   | _, _ => false
   end.
 
+Definition compare_types := compare_with same_index.
+
 Theorem conversion_exact : forall a b, compare_types a b = true <-> Conv a b.
 Proof.
-  induction a; destruct b; cbn; try solve [split; [discriminate | inversion 1]].
+  unfold compare_types. induction a; destruct b; cbn [compare_with];
+    try solve [split; [discriminate | inversion 1]].
   - split; [constructor | reflexivity].
   - rewrite Nat.eqb_eq. split; [intros ->; constructor | inversion 1; reflexivity].
   - rewrite andb_true_iff, !same_index_spec.
@@ -222,17 +227,127 @@ Proof.
   - intros [b [D C]]. rewrite (infer_complete _ _ _ D). now apply conversion_exact.
 Qed.
 
-Theorem optimization_exact : forall g p a, checks fast_compare g p a = checks compare_types g p a.
+Lemma checks_ext : forall cmp, (forall a b, cmp a b = compare_types a b) ->
+  forall g p a, checks cmp g p a = checks compare_types g p a.
 Proof.
-  assert (H : forall p g, infer fast_compare g p = infer compare_types g p).
+  intros cmp E.
+  assert (H : forall p g, infer cmp g p = infer compare_types g p).
   { induction p; intro g; cbn; try rewrite IHp; try rewrite IHp1; try rewrite IHp2;
       try reflexivity.
     - destruct (infer compare_types g p1) as [[| | |a b]|]; try reflexivity.
-      destruct (infer compare_types g p2); [rewrite fast_compare_exact |]; reflexivity.
+      destruct (infer compare_types g p2); [rewrite E |]; reflexivity.
     - destruct (infer compare_types g p1); [apply IHp2 | reflexivity]. }
   intros g p a. unfold checks. rewrite H.
-  destruct (infer compare_types g p); [apply fast_compare_exact | reflexivity].
+  destruct (infer compare_types g p); [apply E | reflexivity].
 Qed.
+
+Theorem optimization_exact : forall g p a, checks fast_compare g p a = checks compare_types g p a.
+Proof. apply checks_ext, fast_compare_exact. Qed.
+
+(* Both caches contain completed results. Their types distinguish a normal
+   index from a conversion verdict. A false verdict is a reusable answer. *)
+Section Memo.
+  Context {K V : Type}.
+  Context (dec : forall x y : K, {x = y} + {x <> y}).
+
+  Fixpoint lookup (c : list (K * V)) (k : K) : option V :=
+    match c with
+    | [] => None
+    | (x, v) :: tail => if dec k x then Some v else lookup tail k
+    end.
+
+  Definition ValidCache (f : K -> V) (c : list (K * V)) :=
+    forall k v, In (k, v) c -> v = f k.
+
+  Theorem hit_exact : forall f c k v,
+    ValidCache f c -> lookup c k = Some v -> v = f k.
+  Proof.
+    intros f c k v C H. apply C. clear C.
+    induction c as [|[x u] tail IH]; cbn in *; [discriminate |].
+    destruct (dec k x) as [->|]; [inversion H; now left | auto].
+  Qed.
+
+  Definition memo (run : K -> V) (c : list (K * V)) (k : K) :=
+    match lookup c k with
+    | Some v => (v, c)
+    | None => let v := run k in (v, (k, v) :: c)
+    end.
+
+  Theorem memo_exact : forall f run c k,
+    ValidCache f c -> (forall x, run x = f x) ->
+    let '(v, next) := memo run c k in
+    v = f k /\ ValidCache f next /\ incl c next /\ lookup next k = Some v.
+  Proof.
+    intros f run c k C E. unfold memo. destruct (lookup c k) eqn:H.
+    - split; [eapply hit_exact; eauto |]. auto using incl_refl.
+    - split; [apply E |]. split.
+      + intros x y [Hxy|Hxy]; [inversion Hxy; subst; apply E | now apply C].
+      + split; [apply incl_tl, incl_refl |]. cbn. destruct (dec k k); congruence.
+  Qed.
+End Memo.
+
+Definition reduce_index := memo index_dec normal.
+
+Theorem reduction_reuse : forall c x, ValidCache normal c ->
+  let '(y, next) := reduce_index c x in
+  y = normal x /\ ValidCache normal next /\ incl c next /\ lookup index_dec next x = Some y.
+Proof. intros c x H. apply memo_exact; auto. Qed.
+
+Definition pair_dec (a b : formula * formula) : {a = b} + {a <> b}.
+Proof. decide equality; apply formula_dec. Defined.
+
+Definition compare_pair (p : formula * formula) := compare_types (fst p) (snd p).
+Definition with_indices (c : list (index * index)) (p : formula * formula) :=
+  compare_with (index_equal (fun x => fst (reduce_index c x))) (fst p) (snd p).
+
+Lemma with_indices_exact : forall c, ValidCache normal c ->
+  forall p, with_indices c p = compare_pair p.
+Proof.
+  intros c C [a b]. unfold with_indices, compare_pair, compare_types. cbn [fst snd].
+  assert (E : forall x y, index_equal (fun z => fst (reduce_index c z)) x y = same_index x y).
+  { assert (R : forall z, fst (reduce_index c z) = normal z).
+    { intro z. pose proof (reduction_reuse c z C) as H. destruct (reduce_index c z). exact (proj1 H). }
+    intros x y. unfold index_equal, same_index. now rewrite !R. }
+  revert b. induction a; destruct b; cbn [compare_with]; try reflexivity.
+  - now rewrite !E.
+  - now rewrite IHa1, IHa2.
+Qed.
+
+Definition compare_memo n := memo pair_dec (with_indices n).
+
+Theorem conversion_reuse : forall n c a b,
+  ValidCache normal n -> ValidCache compare_pair c ->
+  let '(v, next) := compare_memo n c (a, b) in
+  (v = true <-> Conv a b) /\ ValidCache compare_pair next /\ incl c next /\
+    lookup pair_dec next (a, b) = Some v.
+Proof.
+  intros n c a b N C. unfold compare_memo.
+  pose proof (memo_exact pair_dec _ _ c (a, b) C (with_indices_exact n N)) as H.
+  destruct (memo _ _ _ _) as [v next]. destruct H as [-> H].
+  split; [apply conversion_exact | exact H].
+Qed.
+
+Definition cached_compare n c a b := fst (compare_memo n c (a, b)).
+
+Theorem cached_checker_exact : forall n c,
+  ValidCache normal n -> ValidCache compare_pair c ->
+  forall g p a, checks (cached_compare n c) g p a = checks compare_types g p a.
+Proof.
+  intros n c N C. apply checks_ext. intros a b. unfold cached_compare, compare_memo.
+  pose proof (memo_exact pair_dec _ _ c (a, b) C (with_indices_exact n N)) as H.
+  destruct (memo _ _ _ _). exact (proj1 H).
+Qed.
+
+Example reuse_both_answers :
+  let x := Plus (Lit 2) (Lit 3) in
+  let a := Equal x (Name 0) in
+  let b := Equal (Lit 5) (Name 0) in
+  let n := snd (reduce_index [] x) in
+  let c := snd (compare_memo n [] (a, b)) in
+  let d := snd (compare_memo n c (a, Bot)) in
+  compare_memo n d (a, b) = (true, d) /\ compare_memo n d (a, Bot) = (false, d) /\
+    checks (cached_compare n d) [] (Lam a (Ref 0)) (Arrow a b) = true.
+Proof. repeat split. Qed.
 
 Fixpoint value (rho : nat -> nat) (x : index) : nat :=
   match x with
