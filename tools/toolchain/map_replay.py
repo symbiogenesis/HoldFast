@@ -16,6 +16,7 @@ from toolchain.elaborate_types import (
     CheckedElaboration,
 )
 from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.minicic_core import replay as replay_fragment
 
 _PROVIDER = "Math.Maps"
 _CLIENT = "Roster.Shifts"
@@ -146,6 +147,7 @@ def replay(units: dict[str, bytes]) -> dict[str, object]:
         if not result.report["accepted"]:
             raise ValueError(f"dual replay refused map proofs: {result.report['error']}")
         _refuse_false_claim(Path(temp), units)
+        fragment = replay_fragment(Path(temp), maps=True)
     claims = [d.removeprefix("Definition:MapClaims.") for d in result.declarations
               if d.startswith("Definition:MapClaims.")]
     if set(claims) != set(_CLAIMS):
@@ -159,6 +161,7 @@ def replay(units: dict[str, bytes]) -> dict[str, object]:
         "checked_declarations": len(result.declarations),
         "minicic_ns": result.minicic_ns, "rocq_and_rocqchk_ns": result.rocq_and_rocqchk_ns,
         "wrong_gap_refused": ["minicic", "rocq"],
+        "verified_fragment": fragment,
     }
 
 

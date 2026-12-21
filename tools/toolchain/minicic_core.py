@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Replay the [verified fragment](../rocq/minicic_core.v) over the [map bridge](MapCore.v)."""
+
+from pathlib import Path
+from time import perf_counter_ns
+
+from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain.hashing import sha256_bytes
+
+_CORE = Path(__file__).resolve().parents[1] / "rocq" / "minicic_core.v"
+_MAP = Path(__file__).with_name("MapCore.v")
+_CORE_THEOREMS = (
+    "normal_exact", "conversion_exact", "checker_exact", "optimization_exact",
+    "model_sound", "accepted_valid", "consistency", "round_trip", "canonical",
+    "encode_injective", "replay_exact", "replay_valid", "unpack_pack", "byte_round_trip",
+    "replay_bytes_exact", "replay_bytes_valid", "refuse_truncated_word",
+    "compose_open_equalities", "apply_bound_congruence", "refuse_bad_chain",
+    "refuse_convertible_replacement", "refuse_bad_stream",
+)
+_MAP_THEOREMS = (
+    "numeral_exact", "code_exact", "truth_exact", "unit_exact", "product_exact", "pair_exact",
+    "same_iff", "choose_exact", "and_exact", "not_exact", "add_exact", "leb_exact", "ltb_exact",
+    "eqb_exact", "ne_exact", "read_repeat", "read_fill", "read_set", "read_roster",
+    "off_shift_exact", "native_frame", "checked_join", "frame", "read_correct", "at_eight", "at_twelve",
+    "at_thirteen", "at_seventeen", "at_six", "at_seven",
+    "changed_hour_refused", "changed_result_refused",
+)
+
+# Instantiate the independent statements before the assumption audit.
+_STATEMENTS = """From Stdlib Require Import Lists.List.
+Require Import minicic_core.
+Import MiniCore ListNotations.
+Definition audit_types :
+  forall g p a, checks compare_types g p a = true <-> HasType g p a := checker_exact.
+Definition audit_optimization :
+  forall g p a, checks fast_compare g p a = checks compare_types g p a := optimization_exact.
+Definition audit_consistency :
+  forall p, checks fast_compare [] p Bot = false := consistency.
+Definition audit_wire :
+  forall a w, replay_bytes a w = true <-> exists p, w = pack (encode a p) /\\ HasType [] p a := replay_bytes_exact.
+Definition audit_validity :
+  forall a w, replay_bytes a w = true -> forall rho sigma, holds rho sigma a := replay_bytes_valid.
+"""
+_MAP_STATEMENTS = r"""Require Import MapKernel Provider Roster MapCore.
+Import MapBridge.
+Definition audit_same :
+  forall (A : Type) (x y : A), same A x y <-> x = y := same_iff.
+Definition audit_choose :
+  forall (A : Type) b (x y : A), choose A b x y = if truth b then x else y := choose_exact.
+Definition audit_pair :
+  forall (A B : Type) (p : mprod A B), mfst A B p = fst (pair_of A B p) /\
+  msnd A B p = snd (pair_of A B p) /\ mpair A B (fst (pair_of A B p)) (snd (pair_of A B p)) = p
+  := product_exact.
+Definition audit_add :
+  forall x y, code (madd x y) = Nat.add (code x) (code y) := add_exact.
+Definition audit_leb :
+  forall x y, truth (mleb x y) = Nat.leb (code x) (code y) := leb_exact.
+Definition audit_ltb :
+  forall x y, truth (mltb x y) = Nat.ltb (code x) (code y) := ltb_exact.
+Definition audit_eqb :
+  forall x y, truth (meqb x y) = Nat.eqb (code x) (code y) := eqb_exact.
+Definition audit_roster : forall m s a b h,
+  Provider_Read mnat (Roster_AssignDay m s a b) h =
+  if andb (Nat.leb (code s + 5) (code h)) (Nat.ltb (code h) (code s + 9)) then b
+  else if andb (Nat.leb (code s) (code h)) (Nat.ltb (code h) (code s + 4)) then a
+  else Provider_Read mnat m h := read_roster.
+Definition audit_frame : forall m s a b h,
+  code h < code (Provider_Map_Size mnat m) ->
+  ~ (code s <= code h /\ code h < code s + 4) ->
+  ~ (code s + 5 <= code h /\ code h < code s + 9) ->
+  Provider_Read mnat (Roster_AssignDay m s a b) h = Provider_Read mnat m h := native_frame.
+"""
+
+
+def _certificates() -> dict[str, bytes]:
+    """Write proof inputs independently of the verified printer. All trial words fit one byte."""
+    # Arrows over two equalities with their shared middle index. Bind both
+    # premises, then compose the two de Bruijn references in order.
+    left = bytes([5, 0, 16, 0, 17])
+    right = bytes([5, 0, 17, 0, 18])
+    target = bytes([5, 0, 16, 0, 18])
+    goal = bytes([6]) + left + bytes([6]) + right + target
+    proof = bytes([8]) + left + bytes([8]) + right + bytes([13, 7, 17, 7, 16])
+    certificates = {"join_evidence": goal + proof}
+    for name, hour, value in (
+        ("first_evidence", 8, 1), ("gap_evidence", 12, 0), ("second_evidence", 13, 2),
+        ("end_evidence", 17, 0), ("before_evidence", 6, 5), ("start_evidence", 7, 4),
+        ("changed_hour", 18, 0), ("changed_result", 12, 1),
+    ):
+        # Assume the observed result at this hour and return that evidence.
+        atom = bytes([5, 0, 16 + hour, 1, 16 + value])
+        certificates[name] = bytes([6]) + atom + atom + bytes([8]) + atom + bytes([7, 16])
+    return certificates
+
+
+def _quote(certificates: dict[str, bytes]) -> bytes:
+    lines = ["From Stdlib Require Import Lists.List Strings.Byte.", "Import ListNotations."]
+    for name, data in certificates.items():
+        encoded = "; ".join(f"Byte.x{b:02x}" for b in data)
+        lines.append(f"Definition {name} : list byte := [{encoded}].")
+    return ("\n".join(lines) + "\n").encode("ascii")
+
+
+def replay(directory: Path, *, maps: bool) -> dict[str, object]:
+    """Audit the core alone or in the fresh directory of the previously compiled map units."""
+    started = perf_counter_ns()
+    certificates = _certificates() if maps else {}
+    sources = [(_CORE.name, _CORE.read_bytes())]
+    if maps:
+        sources.extend([("MapCertificates.v", _quote(certificates)), (_MAP.name, _MAP.read_bytes())])
+    for name, source in sources:
+        text = source.decode("utf-8")
+        solver_ledger.check_kernel_profile(text)
+        if solver_ledger.ledger(text):
+            raise ValueError(f"unexpected assumptions in {name}")
+    compiler = [*proofenv.rocq_command(), "-q"]
+    digests = rocq_cache.materialize_units(
+        directory, sources, compiler=compiler,
+        compile_fn=rocq_cache.compile_minicic_unit, use_default_cache=False,
+    )
+    names = [f"MiniCore.{name}" for name in _CORE_THEOREMS]
+    header = _STATEMENTS
+    if maps:
+        header += _MAP_STATEMENTS
+        names.extend(f"MapBridge.{name}" for name in _MAP_THEOREMS)
+    audit = header + "".join(f"Print Assumptions {name}.\n" for name in names)
+    audit_path = directory / "AuditMiniCore.v"
+    audit_path.write_bytes(audit.encode("utf-8"))
+    report = rocq_cache.compile_minicic_unit(compiler, directory, audit_path.name)
+    if report.returncode:
+        raise ValueError(f"fragment statement audit failed: {report.stderr}")
+    solver_ledger.audit(report.stdout, len(names), "MiniCore", ())
+    units = [Path(name).stem for name, _ in sources] + [audit_path.stem]
+    assumptions = rocq_cache.check_kernel(directory, units, use_cache=False, timeout=180)
+    return {
+        "units": digests, "audit_sha256": sha256_bytes(audit.encode("utf-8")),
+        "theorems": names, "assumptions": assumptions,
+        "certificates_hex": {name: data.hex() for name, data in certificates.items()},
+        "replay_ns": perf_counter_ns() - started,
+    }

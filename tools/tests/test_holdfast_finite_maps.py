@@ -151,6 +151,7 @@ def _dual_replay() -> None:
                    and dual["digest_sha256"] == row["digest"] and dual["checker_sha256"] == checkers,
                    "replay identities changed between reports")
             expected_compilations.extend(f"{unit}.v" for unit in [*dual["checked_units"], "WrongGap"])
+            expected_compilations.extend(("minicic_core.v", "MapCertificates.v", "MapCore.v", "AuditMiniCore.v"))
             receipt.write_text(json.dumps(row), encoding="utf-8")
             buf = StringIO()
             with redirect_stdout(buf):
@@ -159,8 +160,20 @@ def _dual_replay() -> None:
             stmt = json.loads(buf.getvalue())
             ensure(stmt["dual_kernel"] == dual and stmt["field_provenance"]["dual_kernel"] == "sidecar-bound",
                    "map statement lost the bound dual replay")
+            fragment = row["verified_fragment"]
+            ensure(not fragment["assumptions"], "map fragment introduced assumptions")
+            ensure({"MiniCore.replay_bytes_exact", "MapBridge.frame", "MapBridge.changed_hour_refused",
+                    "MapBridge.changed_result_refused"} <= set(fragment["theorems"]), "missing fragment audit")
+            ensure({"MapBridge.same_iff", "MapBridge.product_exact", "MapBridge.choose_exact",
+                    "MapBridge.add_exact", "MapBridge.leb_exact", "MapBridge.ltb_exact", "MapBridge.eqb_exact",
+                    "MapBridge.read_fill", "MapBridge.read_set", "MapBridge.read_roster", "MapBridge.native_frame"}
+                   <= set(fragment["theorems"]), "missing map primitive or roster semantics")
+            ensure(len(fragment["certificates_hex"]) == 9, "incomplete map certificates")
+        original = saved["versions"]["v1"]["verified_fragment"]["certificates_hex"]
+        ensure(saved["versions"]["v2"]["verified_fragment"]["certificates_hex"] == original,
+               "provider representation changed the replay certificates")
         ensure([call.args[2] for call in compile_unit.call_args_list] == expected_compilations,
-               "each map version must compile its closure and negative control once")
+               "each map version must compile its closure, negative control and verified fragment once")
         with raises(ValueError, msg="accepted the old roster report after the provider upgrade"):
             verification_statement.render_statement(receipt, dual_kernel_path=output / "v1/dual-kernel.json")
 
