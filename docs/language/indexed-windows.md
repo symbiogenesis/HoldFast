@@ -1,3 +1,5 @@
+<!-- description: Follow two shared slices across a HoldFast package boundary and check which bytes the caller can safely overwrite after each read. -->
+
 # Restoring two indexed windows
 
 ## Frozen trial
