@@ -211,4 +211,18 @@ Theorem changed_result_refused :
   replay_bytes (claim (Roster_Tuesday mt) twelve one) changed_result = false.
 Proof. reflexivity. Qed.
 
+(* Exercise the complete batch with the independently supplied certificates.
+   The last slot to finish is the first one in the published order. *)
+Definition roster_jobs :=
+  [Task 0 join_goal join_evidence;
+   Task 1 (claim (Roster_Tuesday mt) eight one) first_evidence;
+   Task 2 (claim (Roster_Tuesday mt) twelve mz) gap_evidence;
+   Task 3 (claim (Roster_Tuesday mt) thirteen two) second_evidence;
+   Task 4 (claim (Roster_Tuesday mt) seventeen mz) end_evidence;
+   Task 5 (claim other (ms five) five) before_evidence;
+   Task 6 (claim other (ms (ms five)) four) start_evidence].
+
+Theorem roster_batch : batch roster_jobs (rev roster_jobs) = Some roster_jobs.
+Proof. reflexivity. Qed.
+
 End MapBridge.

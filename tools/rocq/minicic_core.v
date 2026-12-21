@@ -3,7 +3,7 @@
 (* A proof-term fragment for the [map replay](../../docs/tooling/map-replay.md).
    Free indices denote naturals. Only proof variables use de Bruijn indices.
    Conversion folds ground addition and respects every formula constructor. *)
-From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List Strings.Byte.
+From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List Sorting.Permutation Strings.Byte.
 Import ListNotations.
 
 Module MiniCore.
@@ -664,6 +664,125 @@ Proof.
   intros a bs H. apply replay_bytes_exact in H as [p [_ D]].
   apply (accepted_valid p). now rewrite optimization_exact, checker_exact.
 Qed.
+
+(* Independent closed certificates may finish in any order. Match each
+   completion once against the reviewed slot, statement and exact bytes. *)
+Record task := Task { slot : nat; goal : formula; evidence : list byte }.
+
+Definition task_dec (x y : task) : {x = y} + {x <> y}.
+Proof. decide equality; [apply list_eq_dec, byte_dec | apply formula_dec | apply Nat.eq_dec]. Defined.
+
+Definition Verified (t : task) :=
+  exists p, evidence t = pack (encode (goal t) p) /\ HasType [] p (goal t).
+
+Fixpoint take_one (t : task) (pending : list task) : option (list task) :=
+  match pending with
+  | [] => None
+  | x :: xs =>
+      if task_dec t x then Some xs else option_map (cons x) (take_one t xs)
+  end.
+
+Lemma take_sound : forall t pending rest, take_one t pending = Some rest ->
+  Permutation pending (t :: rest).
+Proof.
+  intros t pending. induction pending as [|x xs IH]; intros rest H; cbn in H; [discriminate |].
+  destruct (task_dec t x) as [->|]; [inversion H; reflexivity |].
+  destruct (take_one t xs) eqn:E; inversion H; subst.
+  eapply Permutation_trans; [apply perm_skip, IH; reflexivity | apply perm_swap].
+Qed.
+
+Lemma take_complete : forall t pending, In t pending -> exists rest, take_one t pending = Some rest.
+Proof.
+  intros t pending. induction pending as [|x xs IH]; cbn; [contradiction |].
+  destruct (task_dec t x); [intro; exists xs; reflexivity |]. intros [H|H]; [congruence |].
+  destruct (IH H) as [rest ->]. exists (x :: rest). reflexivity.
+Qed.
+
+Fixpoint discharge (finished pending : list task) : option (list task) :=
+  match finished with
+  | [] => Some pending
+  | t :: tail =>
+      match take_one t pending with
+      | None => None
+      | Some rest =>
+          if replay_bytes (goal t) (evidence t) then discharge tail rest else None
+      end
+  end.
+
+Lemma discharge_sound : forall finished pending rest,
+  discharge finished pending = Some rest ->
+  Permutation pending (finished ++ rest) /\ Forall Verified finished.
+Proof.
+  induction finished as [|t tail IH]; intros pending rest H; cbn in *.
+  - inversion H. split; [reflexivity | constructor].
+  - destruct (take_one t pending) as [xs|] eqn:E; [|discriminate].
+    destruct (replay_bytes _ _) eqn:V; [|discriminate].
+    destruct (IH xs rest H) as [P F]. split.
+    + eapply Permutation_trans; [exact (take_sound _ _ _ E) | now apply perm_skip].
+    + constructor; [now apply replay_bytes_exact | exact F].
+Qed.
+
+Theorem pending_sound : forall finished pending rest,
+  discharge finished pending = Some rest ->
+  (Forall Verified pending <-> Forall Verified rest).
+Proof.
+  intros finished pending rest H. destruct (discharge_sound _ _ _ H) as [P F].
+  split; intro R.
+  - apply (Permutation_Forall P) in R. now apply Forall_app in R as [_ R].
+  - symmetry in P. apply (Permutation_Forall P), Forall_app. auto.
+Qed.
+
+Lemma discharge_complete : forall finished pending,
+  Permutation pending finished -> Forall Verified pending ->
+  discharge finished pending = Some [].
+Proof.
+  induction finished as [|t tail IH]; intros pending P F.
+  - symmetry in P. now apply Permutation_nil in P as ->.
+  - assert (M : In t pending) by (eapply Permutation_in; [symmetry; exact P | now left]).
+    destruct (take_complete _ _ M) as [xs E]. cbn. rewrite E.
+    apply take_sound in E. apply (Permutation_Forall E) in F.
+    inversion F as [|? ? V R]; subst.
+    unfold Verified in V. apply replay_bytes_exact in V. rewrite V.
+    apply IH; [|exact R]. apply Permutation_cons_inv with t.
+    transitivity pending; [now symmetry | exact P].
+Qed.
+
+Definition batch (requested finished : list task) :=
+  match discharge finished requested with Some [] => Some requested | _ => None end.
+
+Theorem batch_exact : forall requested finished published,
+  batch requested finished = Some published <->
+  published = requested /\ Permutation requested finished /\ Forall Verified requested.
+Proof.
+  intros requested finished published. unfold batch. split.
+  - destruct (discharge finished requested) as [[|t xs]|] eqn:E; try discriminate.
+    inversion 1; subst. destruct (discharge_sound _ _ _ E) as [P F]. rewrite app_nil_r in P.
+    split; [reflexivity |]. split; [exact P |]. symmetry in P. exact (Permutation_Forall P F).
+  - intros [-> [P F]]. now rewrite (discharge_complete _ _ P F).
+Qed.
+
+Theorem batch_order_independent : forall requested xs ys, Permutation xs ys ->
+  batch requested xs = batch requested ys.
+Proof.
+  assert (E : forall requested xs ys pub, Permutation xs ys ->
+    batch requested xs = Some pub -> batch requested ys = Some pub).
+  { intros requested xs ys pub P. rewrite !batch_exact.
+    intros [-> [Q F]]. split; [reflexivity |]. split; [now transitivity xs | exact F]. }
+  intros requested xs ys P.
+  destruct (batch requested xs) as [pub|] eqn:X; [symmetry; now apply (E _ _ _ _ P) |].
+  destruct (batch requested ys) as [pub|] eqn:Y; [|reflexivity].
+  symmetry in P. now rewrite (E _ _ _ _ P Y) in X.
+Qed.
+
+Example batch_refusals :
+  let a := Equal (Lit 0) (Lit 0) in
+  let w := pack (encode a (Refl (Lit 0))) in
+  let x := Task 0 a w in let y := Task 1 a w in
+  let bad := Task 1 a (pack (encode a (Ref 0))) in
+  batch [x; y] [y; x] = Some [x; y] /\
+  batch [x; y] [x] = None /\ batch [x; y] [x; x] = None /\
+  batch [x; y] [x; bad] = None /\ batch [x; bad] [bad; x] = None.
+Proof. repeat split. Qed.
 
 Example refuse_truncated_word : parse_bytes [Byte.xff] = None.
 Proof. reflexivity. Qed.

@@ -16,6 +16,8 @@ _CORE_THEOREMS = (
     "model_sound", "accepted_valid", "consistency", "round_trip", "canonical",
     "encode_injective", "replay_exact", "replay_valid", "unpack_pack", "byte_round_trip",
     "replay_bytes_exact", "replay_bytes_valid", "refuse_truncated_word",
+    "take_sound", "take_complete", "discharge_sound", "pending_sound", "discharge_complete",
+    "batch_exact", "batch_order_independent", "batch_refusals",
     "compose_open_equalities", "apply_bound_congruence", "refuse_bad_chain",
     "refuse_convertible_replacement", "refuse_bad_stream",
 )
@@ -25,11 +27,11 @@ _MAP_THEOREMS = (
     "eqb_exact", "ne_exact", "read_repeat", "read_fill", "read_set", "read_roster",
     "off_shift_exact", "native_frame", "checked_join", "frame", "read_correct", "at_eight", "at_twelve",
     "at_thirteen", "at_seventeen", "at_six", "at_seven",
-    "changed_hour_refused", "changed_result_refused",
+    "changed_hour_refused", "changed_result_refused", "roster_batch",
 )
 
 # Instantiate the independent statements before the assumption audit.
-_STATEMENTS = """From Stdlib Require Import Lists.List.
+_STATEMENTS = """From Stdlib Require Import Lists.List Sorting.Permutation.
 Require Import minicic_core.
 Import MiniCore ListNotations.
 Definition audit_types :
@@ -55,9 +57,20 @@ Definition audit_wire :
   forall a w, replay_bytes a w = true <-> exists p, w = pack (encode a p) /\\ HasType [] p a := replay_bytes_exact.
 Definition audit_validity :
   forall a w, replay_bytes a w = true -> forall rho sigma, holds rho sigma a := replay_bytes_valid.
+Definition audit_pending : forall finished pending rest,
+  discharge finished pending = Some rest ->
+  (Forall Verified pending <-> Forall Verified rest) := pending_sound.
+Definition audit_batch : forall requested finished published,
+  batch requested finished = Some published <-> published = requested /\\
+    Permutation requested finished /\\ Forall (fun t => exists p,
+      evidence t = pack (encode (goal t) p) /\\ HasType [] p (goal t)) requested := batch_exact.
+Definition audit_schedules : forall requested xs ys, Permutation xs ys ->
+  batch requested xs = batch requested ys := batch_order_independent.
 """
 _MAP_STATEMENTS = r"""Require Import MapKernel Provider Roster MapCore.
 Import MapBridge.
+Definition audit_roster_batch :
+  batch roster_jobs (rev roster_jobs) = Some roster_jobs := roster_batch.
 Definition audit_same :
   forall (A : Type) (x y : A), same A x y <-> x = y := same_iff.
 Definition audit_choose :
