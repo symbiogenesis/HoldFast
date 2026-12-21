@@ -134,7 +134,7 @@ Definition gap_is_morning : same mnat (Provider_Read mnat tuesday twelve) one :=
 
 
 def _require_refusal(directory: Path, units: dict[str, bytes], root: str,
-                     independent: str, rocq: str) -> minicic_checker.MiniCicVerdict:
+                     independent: str, rocq: str, *, line: int | None = None) -> minicic_checker.MiniCicVerdict:
     """Run both checkers independently. A timeout or an unrelated failure supplies no refusal."""
     bad = minicic_checker.check_gallina_package(root, units)
     if bad.status != "rejected" or not bad.error.startswith(f"{root}: {independent}"):
@@ -145,7 +145,9 @@ def _require_refusal(directory: Path, units: dict[str, bytes], root: str,
         failed = rocq_cache.compile_minicic_unit([*proofenv.rocq_command(), "-q"], directory, filename)
     except (subprocess.TimeoutExpired, TimeoutError) as exc:
         raise ValueError(f"Rocq timed out checking {filename}") from exc
-    if failed.returncode != 1 or rocq not in " ".join(failed.stderr.split()):
+    diagnostic = " ".join(failed.stderr.split())
+    if (failed.returncode != 1 or rocq not in diagnostic
+            or (line is not None and not diagnostic.startswith(f'File "./{filename}", line {line},'))):
         raise ValueError(f"expected Rocq refusal for {rocq}, got exit {failed.returncode}: {failed.stderr}")
     return bad
 
@@ -200,7 +202,7 @@ def _require_mismatch(closure: packages.Closure, name: str, modules: dict[str, C
 
 
 def _hour_substitutions(closure: packages.Closure, linked: dict[str, CheckedElaboration],
-                        units: dict[str, bytes]) -> dict[str, object]:
+                        units: dict[str, bytes], prefix: Path) -> dict[str, object]:
     """Move the last observation to every other hour while preserving the exact proof."""
     client = linked[_CLIENT]
     earlier, declaration, last = client.gallina.rpartition("Definition ")
@@ -211,7 +213,6 @@ def _hour_substitutions(closure: packages.Closure, linked: dict[str, CheckedElab
     original_proof = units["Roster"].rpartition(b":=\n")[2]
     refusal = "Roster_ShiftBoundaries_ensures_3 differs from its source boundary"
     cases: list[dict[str, object]] = []
-    accepted = 0
     for hour in range(24):
         if hour == 17:
             continue
@@ -226,28 +227,41 @@ def _hour_substitutions(closure: packages.Closure, linked: dict[str, CheckedElab
         inputs = {name: candidate[name] for name in ("MapKernel", "Provider", "Roster")}
         hashes = {name: sha256_bytes(data) for name, data in inputs.items()}
         digest = minicic_checker.package_digest(tuple(inputs), hashes)
-        verdict = minicic_checker.check_gallina_package("Roster", inputs)
+        directory = shutil.copytree(prefix, prefix.parent / f"hour-{hour}")
+        row: dict[str, object] = {
+            "hour": hour, "linked_roster_sha256": sha256_bytes(gallina.encode()),
+            "roster_sha256": hashes["Roster"], "input_sha256": digest,
+        }
         # The original proof establishes a zero assignment. Both occupied shifts contradict it.
         if 8 <= hour < 12 or 13 <= hour < 17:
-            if verdict.status != "rejected" or not verdict.error.startswith("Roster: type mismatch"):
-                raise ValueError(f"expected a roster type mismatch at hour {hour}, got {verdict}")
+            line = inputs["Roster"].rpartition(b":=\n")[0].count(b"\n") + 2
+            reason = "while it is expected to have type"
+            verdict = _require_refusal(directory, inputs, "Roster", "type mismatch", reason, line=line)
+            row.update(rocq_status="rejected", rocqchk_status="not_run", rocq_reason=reason, line=line)
         else:
+            verdict = minicic_checker.check_gallina_package("Roster", inputs)
             if not verdict.accepted or verdict.assumptions or verdict.digest_sha256 != digest:
                 raise ValueError(f"expected conversion to zero at hour {hour}, got {verdict}")
-            accepted += 1
-        cases.append({
-            "hour": hour, "linked_roster_sha256": sha256_bytes(gallina.encode()),
-            "roster_sha256": hashes["Roster"], "input_sha256": digest, "minicic_status": verdict.status,
-        })
+            rocq_cache.materialize_units(directory, [("Roster.v", inputs["Roster"])],
+                                        compile_fn=rocq_cache.compile_minicic_unit, use_default_cache=False)
+            assumptions = rocq_cache.check_kernel(directory, tuple(inputs), timeout=180, use_cache=False)
+            if assumptions != []:
+                raise ValueError(f"Rocq reported assumptions at hour {hour}: {assumptions}")
+            row.update(rocq_status="accepted", rocqchk_status="accepted", assumptions=assumptions)
+        if any(file_sha256(directory / f"{name}.v") != digest for name, digest in hashes.items()):
+            raise ValueError(f"Rocq input changed for hour {hour}")
+        row["minicic_status"] = verdict.status
+        cases.append(row)
     return {
         "original_hour": 17, "proof_sha256": sha256_bytes(original_proof), "refusal": refusal,
-        "translation_refused": len(cases), "minicic_accepted": accepted,
-        "minicic_rejected": len(cases) - accepted, "rocq_status": "not_run", "cases": cases,
+        "translation_refused": len(cases), "cases": cases,
+        **{f"{kernel}_{status}": sum(case[f"{kernel}_status"] == status for case in cases)
+           for kernel in ("minicic", "rocq") for status in ("accepted", "rejected")},
     }
 
 
 def _mutations(closure: packages.Closure, linked: dict[str, CheckedElaboration],
-               units: dict[str, bytes]) -> dict[str, object]:
+               units: dict[str, bytes]) -> tuple[dict[str, object], dict[str, object]]:
     """Challenge the source check with convertible claims, broken exports and stale metadata."""
     results: dict[str, object] = {}
 
@@ -295,8 +309,9 @@ def _mutations(closure: packages.Closure, linked: dict[str, CheckedElaboration],
     # A fresh prefix prevents rejected units from contaminating the accepted package.
     prefix = {name: units[name] for name in ("MapKernel", "Provider")}
     with TemporaryDirectory() as temp:
-        directory = Path(temp)
-        rocq_cache.materialize_units(directory, [(f"{name}.v", data) for name, data in prefix.items()],
+        compiled = Path(temp) / "prefix"
+        compiled.mkdir()
+        rocq_cache.materialize_units(compiled, [(f"{name}.v", data) for name, data in prefix.items()],
                                     compile_fn=rocq_cache.compile_minicic_unit, use_default_cache=False)
         for name, old, new, reason, independent, rocq in (
             ("wrong_domain", b"(v1 : mnat)", b"(v1 : mbool)", "map translation changed Roster_AssignDay signature",
@@ -306,13 +321,15 @@ def _mutations(closure: packages.Closure, linked: dict[str, CheckedElaboration],
         ):
             roster = units["Roster"].replace(old, new, 1)
             _require_mismatch(closure, name, linked, {**units, "Roster": roster}, reason)
+            directory = shutil.copytree(compiled, Path(temp) / name)
             _require_refusal(directory, {**prefix, "Roster": roster}, "Roster", independent, rocq)
             results[name] = {
                 "refusal": reason, "unit": "Roster", "unit_sha256": sha256_bytes(roster),
                 "minicic_status": "rejected", "rocq_status": "rejected",
                 "minicic_reason": independent, "rocq_reason": rocq,
             }
-    return results
+        substitutions = _hour_substitutions(closure, linked, units, compiled)
+    return results, substitutions
 
 
 def _upgrade(root: Path, workspace: Path, lock: Path) -> None:
@@ -370,8 +387,7 @@ def qualify(root: Path, output: Path | None = None) -> dict[str, object]:
                 raise ValueError("expected two applications of the public frame law in each client")
             binding = map_binding.verify(closure, linked, units)
             report = replay(units)
-            mutations = _mutations(closure, linked, units)
-            substitutions = _hour_substitutions(closure, linked, units)
+            mutations, substitutions = _mutations(closure, linked, units)
             packages.recheck_locked_inputs(root, workspace, lock, raw)
             sidecar = destination / "dual-kernel.json"
             write_report(sidecar, report["dual_kernel"])

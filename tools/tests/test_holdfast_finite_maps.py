@@ -147,6 +147,11 @@ def _mutation_failures() -> None:
             compile_unit.return_value = subprocess.CompletedProcess(["rocq"], code, stderr=error)
             with raises(ValueError):
                 check()
+        compile_unit.return_value = subprocess.CompletedProcess(
+            ["rocq"], 1, stderr='File "./Roster.v", line 3, characters 8-11: Error: bad binder',
+        )
+        with raises(ValueError):
+            map_replay._require_refusal(Path(directory), {"Roster": b""}, "Roster", "type mismatch", "bad binder", line=8)
         compile_unit.side_effect = subprocess.TimeoutExpired(["rocq"], 180)
         with raises(ValueError) as timeout:
             check()
@@ -156,7 +161,8 @@ def _mutation_failures() -> None:
 def _dual_replay() -> None:
     with TemporaryDirectory() as temp:
         output = Path(temp) / "retained"
-        with patch.object(rocq_cache, "compile_minicic_unit", wraps=rocq_cache.compile_minicic_unit) as compile_unit:
+        with (patch.object(rocq_cache, "compile_minicic_unit", wraps=rocq_cache.compile_minicic_unit) as compile_unit,
+              patch.object(rocq_cache, "check_kernel", wraps=rocq_cache.check_kernel) as rocqchk):
             report = map_replay.qualify(ROOT, output)
         saved = json.loads((output / "report.json").read_bytes())
         ensure(saved == report and saved["accepted"] and saved["stale_lock_refused"], "incomplete map trial")
@@ -214,13 +220,15 @@ def _dual_replay() -> None:
                            f"wrong mutated package identity for {name}")
                     expected_compilations.extend(f"{unit}.v" for unit in dual["checked_units"])
             expected_compilations.extend(("MapKernel.v", "Provider.v", "Roster.v", "Roster.v"))
+            expected_compilations.extend(["Roster.v"] * 23)
             family = row["hour_substitutions"]
             cases = family["cases"]
-            ensure(family["original_hour"] == 17 and family["rocq_status"] == "not_run"
+            ensure(family["original_hour"] == 17
                    and family["refusal"] == "Roster_ShiftBoundaries_ensures_3 differs from its source boundary",
                    "wrong scope for statement-only substitutions")
-            ensure((family["translation_refused"], family["minicic_accepted"], family["minicic_rejected"])
-                   == (23, 15, 8), "incomplete statement-only controls")
+            ensure((family["translation_refused"], family["minicic_accepted"], family["minicic_rejected"],
+                    family["rocq_accepted"], family["rocq_rejected"]) == (23, 15, 8, 15, 8),
+                   "incomplete statement-only controls")
             ensure([case["hour"] for case in cases] == [h for h in range(24) if h != 17],
                    "missing or duplicate substitute hour")
             ensure(len({case["linked_roster_sha256"] for case in cases} | {row["linked_gallina_sha256"]["Roster.Shifts"]})
@@ -231,7 +239,15 @@ def _dual_replay() -> None:
             for case in cases:
                 hour = case["hour"]
                 expected_status = "rejected" if hour in (8, 9, 10, 11, 13, 14, 15, 16) else "accepted"
-                ensure(case["minicic_status"] == expected_status, f"wrong conversion at hour {hour}")
+                ensure(case["minicic_status"] == case["rocq_status"] == expected_status,
+                       f"wrong conversion at hour {hour}")
+                if expected_status == "accepted":
+                    ensure(case["rocqchk_status"] == "accepted" and case["assumptions"] == [],
+                           f"incomplete Rocq audit at hour {hour}")
+                else:
+                    ensure(case["rocqchk_status"] == "not_run" and "assumptions" not in case
+                           and case["line"] == (prefix + marker + signature + assignment).count(b"\n") + 1,
+                           f"wrong Rocq refusal location at hour {hour}")
                 moved = signature.replace(b"(ms " * 17 + b"mz" + b")" * 17, b"(ms " * hour + b"mz" + b")" * hour)
                 digest = sha256_bytes(prefix + marker + moved + assignment + proof)
                 ensure(case["roster_sha256"] == digest, f"unexpected change at hour {hour}")
@@ -260,6 +276,10 @@ def _dual_replay() -> None:
                "provider representation changed the replay certificates")
         ensure([call.args[2] for call in compile_unit.call_args_list] == expected_compilations,
                "each map version must compile its closure, verified fragment and controls once")
+        audits = [call for call in rocqchk.call_args_list if tuple(call.args[1]) == ("MapKernel", "Provider", "Roster")]
+        ensure(len({call.args[0] for call in audits}) == len(audits) == 30
+               and all(call.kwargs["use_cache"] is False for call in audits),
+               "each convertible hour must have its own fresh Rocq audit")
         with raises(ValueError, msg="accepted the old roster report after the provider upgrade"):
             verification_statement.render_statement(receipt, dual_kernel_path=output / "v1/dual-kernel.json")
 
