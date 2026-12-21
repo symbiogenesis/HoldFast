@@ -267,6 +267,31 @@ def _fill(work: Path, source: bytes, observation: Record, manifest: Record) -> R
     }
 
 
+def _rejections(work: Path, source: bytes, observation: Record, manifest: Record) -> Record:
+    from toolchain import packet_clight_reject
+
+    nodes = cast("list[str]", observation["nodes"])
+    operations, text = packet_clight_reject.observed_equality(nodes, manifest)
+    if sha256_bytes(("\n".join(nodes) + "\n").encode("ascii")) != observation["nodes_sha256"]:
+        raise ValueError("validator rejection digest differs from the checked nodes")
+    binding = text.encode()
+    audit = _unit(work, "PacketClightReject.v", source + binding, {
+        "observed_invalidate": (), "observed_validator_params": (), "observed_rejections": (),
+        "observed_rejection_operations": (), "reject_operation_types": packet_clight._USED,
+        "fresh_result": packet_clight._USED, "rejection_result": packet_clight._USED,
+        "invalidation_execution": _CALL_ASSUMPTIONS,
+        "rejection_execution": _CALL_ASSUMPTIONS, "validator_entry": _POINTER,
+        "framing_to_rejection": _CALL_ASSUMPTIONS,
+    }, ("Econst_int (Int.repr 4%Z)", "Econst_int (Int.repr 5%Z)", "Int.repr 5"),
+        ("Econst_long (Int64.repr 32%Z)", "Econst_long (Int64.repr 31%Z)", "Int64.repr 31"))
+    return {
+        **audit, "proof_source_sha256": sha256_bytes(source), "binding_sha256": sha256_bytes(binding),
+        "nodes_sha256": observation["nodes_sha256"], "additional_operations": operations,
+        "changed_checksum_error_refused": True, "shifted_permission_refused": True,
+        "framing_to_rejection_proved": True, "success_exit_proved": False, "external_call_laws_proved": False,
+    }
+
+
 def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decision: Record | None = None,
            header: Record | None = None) -> None:
     """Preserve standalone context reports for the earlier consumers."""
@@ -279,7 +304,8 @@ def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decisio
         roots.append("PacketClightDecision")
         whole = decision
     if header is not None:
-        roots.extend(("PacketClightGuards", "PacketClightHeader", "PacketClightDisjoint", "PacketClightFill"))
+        roots.extend(("PacketClightGuards", "PacketClightHeader", "PacketClightDisjoint", "PacketClightFill",
+                      "PacketClightReject"))
         whole = header
     whole["checked_modules"] = roots
     whole["context_axioms"] = packet_clight._context(work, roots)
@@ -321,6 +347,8 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         observer += b"\n" + _committed(root, closure, "PacketHeader.ml")
         observer += b"\n" + _committed(root, closure, "PacketFill.ml")
         observer += b"\n" + _committed(root, closure, "PacketDisjoint.ml")
+        observer += b"\n" + _committed(root, closure, "PacketReject.ml")
+    rejections = None
     disjoint = None
     fill = None
     guards = None
@@ -385,6 +413,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
                 packet_clight_fill,
                 packet_clight_guards,
                 packet_clight_header,
+                packet_clight_reject,
             )
 
             observation = packet_clight_guards.observe(work)
@@ -399,6 +428,9 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
             observation = packet_clight_fill.observe(work)
             internal["fill"] = observation
             fill = _fill(work, _committed(root, closure, "PacketClightFill.v"), observation, manifest)
+            observation = packet_clight_reject.observe(work)
+            internal["rejections"] = observation
+            rejections = _rejections(work, _committed(root, closure, "PacketClightReject.v"), observation, manifest)
         _audit(work, reports, whole, validator, prefix)
     if (file_sha256(compiler) != packet_clight._CCOMP or file_sha256(path) != digest
             or packet_clight._retained_dump(directory, target) != dump
@@ -421,16 +453,20 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
     }
     if prefix is not None:
         result.update(scope="holdfast-packet-clight-header", execution=execution, linkage=linkage, caller=branch,
-                      loop=whole, decision=validator, guards=guards, header=prefix, disjoint=disjoint, fill=fill, premises=[
-            "The private rebuild faithfully observes the Q39 validator, disjointness, fill, reader and checksum definitions.",
-            "The 64-bit program resolves all four observed helpers in the validator compartment.",
+                      loop=whole, decision=validator, guards=guards, header=prefix, disjoint=disjoint, fill=fill,
+                      rejections=rejections, premises=[
+            "The private rebuild faithfully observes the Q39 validator, disjointness, fill, reader, checksum "
+            "and invalidation definitions. The 64-bit program resolves the helpers in the validator compartment.",
             "The initialized spans fit the bounded arena and all six packet descriptor stores succeed separately.",
             "Framing starts with the backing and descriptor pointers in the validator registers. "
             "When both lengths suffice the destination's logical base field is readable.",
             "On successful framing the destination cursor is readable and the packet prefix covers its extent.",
             "The destination length field is readable outside the arena. Neither descriptor offset wraps at +16.",
-            "Q39 external functions implement 117 operations silently without changing memory. The remaining "
-            "store token silently performs one unsigned byte store per iteration.",
+            "The rejection proof starts at the internal call with four distinct blocks and the result and "
+            "destination descriptor at offset zero. The result fields are writable and all three destination "
+            "coordinates are readable. The input spans represent the erased run's arguments.",
+            "Q39 external functions implement 186 operations silently without changing memory. One token stores "
+            "an unsigned byte and the other 18 store tokens write result fields silently.",
         ])
     elif validator is not None:
         result.update(scope="holdfast-packet-clight-decision", execution=execution, linkage=linkage, caller=branch,

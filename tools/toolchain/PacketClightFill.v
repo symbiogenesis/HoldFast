@@ -454,7 +454,7 @@ Proof.
   intros wide fill_link read_link check_link fill_laws guard_laws header_laws decision_laws
     bound entry other written separate dst_field pkt_bound dst_bound disjoint_link disjoint_laws
     dst_base cursor present ptr pkt dst call guards cleared.
-  pose proof (descriptor_reads _ _ _ _ _ _ written Layout.LengthField) as pkt_field.
+  pose proof (coordinate _ _ _ _ _ _ Layout.LengthField written ltac:(discriminate)) as pkt_field.
   pose proof (length_after_scrub cp b s off _ m start 0 m other pkt_bound pkt_field eq_refl) as pl.
   pose proof (length_after_scrub cp b d doff _ m start 0 m separate dst_bound dst_field eq_refl) as dl.
   assert (sizes : represented (pi_dst_len inp) /\ represented (pi_pkt_len inp)).
@@ -466,7 +466,7 @@ Proof.
   { intros enough full. destruct entry as [dst_layout [pkt_layout _]].
     apply (disjoint_execution p f m disjoint_laws b d doff s off _ _ capacity disjoint_link
       separate other pkt_bound dst_bound ltac:(lia) dst_layout pkt_layout dst_field pkt_field
-      (dst_base enough full) (descriptor_reads _ _ _ _ _ _ written Layout.LogicalBaseField)).
+      (dst_base enough full) (coordinate _ _ _ _ _ _ Layout.LogicalBaseField written ltac:(discriminate))).
     all: unfold pi_dst_len in enough; unfold pi_pkt_len in full; lia. }
   destruct (framing_execution p f m guard_laws le inp s off d doff bad_frame cleared k dst pkt
     dl (fun _ => pl) (proj1 sizes) (proj2 sizes) apart) as (mid & keep & framed).

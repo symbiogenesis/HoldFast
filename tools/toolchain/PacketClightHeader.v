@@ -322,7 +322,7 @@ Proof.
     as [scrubbed [stored reads]].
   destruct (header_execution scrubbed le guards k ptr pkt reads)
     as (prefix & src & span & magic & raw & expected & flags & len).
-  pose proof (descriptor_reads _ _ _ _ _ _ written Layout.LengthField) as pkt_field.
+  pose proof (coordinate _ _ _ _ _ _ Layout.LengthField written ltac:(discriminate)) as pkt_field.
   pose proof (length_after_scrub _ _ _ _ _ _ _ _ _ other pkt_bound pkt_field stored) as pl.
   pose proof (length_after_scrub _ _ _ _ _ _ _ _ _ separate dst_bound dst_field stored) as dl.
   assert (sizes : represented (pi_pkt_len inp) /\ represented (pi_dst_len inp)).
