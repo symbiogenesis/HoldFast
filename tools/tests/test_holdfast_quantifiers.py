@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """Check that scoped universal applications become typed, guarded proof terms."""
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import elaborate, parser, rocq_cache, solver_ledger
+from toolchain import assurance_presets, elaborate, packages, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.elaborate import _Elaborator, _SurfaceSyntaxDecoder
 from toolchain.elaborate_quantifiers import universal_instances
@@ -101,9 +103,73 @@ def _refusals() -> None:
             ensure("assertion could not be established" in failure.exception.message, failure.exception.message)
 
 
+def _partial_matches() -> None:
+    elab = _Elaborator(_SurfaceSyntaxDecoder(b"module Joined;"))
+    f, g = (elab.fresh(elab.pi(_NAT, elab.pi(_NAT, _NAT))) for _ in range(2))
+    r, i, j = (elab.fresh(_NAT) for _ in range(3))
+    for name, var in zip("rij", (r, i, j), strict=True):
+        elab.parameter_names[int(var.value)] = name
+    body = _apps(_constant("Eq"), _NAT, _apps(f, r, i), _apps(g, r, j))
+    prop = elab.wrap("pi", [r, i, j], body)
+    fact = _Binding(elab.fresh(prop), prop)
+    a, b, c, d = (elab.fresh(_NAT) for _ in range(4))
+    node: Node = {"kind": "assert", "span": [0, 1]}
+    left = _apps(_constant("+"), _apps(f, a, b), d)
+    right = _apps(_constant("+"), _apps(g, a, c), d)
+    goal = _apps(_constant("Eq"), _NAT, left, right)
+    [joined] = universal_instances(elab, goal, (fact,), node)
+    ensure(joined.term == _apps(fact.term, a, b, c) and elab.infer(joined.term) == joined.type,
+           "a shared binder must have one typed instantiation")
+    for bad in (_apps(g, b, c), _apps(g, a, _term("bool", value=1)), d):
+        changed = _apps(_constant("Eq"), _NAT, left, bad)
+        ensure(not list(universal_instances(elab, changed, (fact,), node)),
+               "a conflicting, ill-typed or missing fragment reached proof search")
+    with patch("toolchain.elaborate_quantifiers._MAX_JOINS", 0):
+        ensure(not list(universal_instances(elab, goal, (fact,), node)), "join limit was ignored")
+        direct = _apps(_constant("Eq"), _NAT, _apps(f, a, b), _apps(g, a, c))
+        ensure(list(universal_instances(elab, direct, (fact,), node)) == [joined], "single match needs no join")
+
+
+def _dispatch() -> None:
+    root = TOOLS.parent
+    workspace = root / "examples/math-packages"
+    with TemporaryDirectory() as directory:
+        lock = Path(directory) / "schedule.lock"
+        packages.lock_package(root, workspace, "schedule", "v1", lock)
+        report = assurance_presets.evaluate_package_assurance(
+            root, workspace, lock, assurance_presets.parse_policy({"preset": "safe"}),
+            replay=True, use_replay_cache=False,
+        )
+        ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
+               and not report.coverage["assumptions"], f"dispatch replay failed: {report.violations}")
+        checked = {(claim.module, claim.declaration) for claim in report.claims
+                   if claim.establishing_outcome == "kernel-proof"}
+        ensure(checked == {("Math.Dispatch", "Budget"), ("Math.Dispatch", "Transfer"),
+                           ("Schedule.Pair", "PairBudget")}, str(checked))
+
+    source = (workspace / "dispatch/v1/Dispatch.hf").read_bytes()
+    with parser.cached_build(root) as compiled:
+        for old, new in (
+            (b"limit(round, worker)", b"limit(round + 1, worker)"),
+            (b"transfer(job, link)", b"transfer(job + 1, link)"),
+            (b"requires reserved(job, worker)", b"requires reserved(job, worker + 1)"),
+            (b"requires route(job, link, worker)", b"requires route(job, link + 1, worker)"),
+            (b"requires reserved(job, worker)", b"requires forall (Nat i, Nat j) when eligible(i, j) => reserved(i, j)"),
+            (b"requires reserved(job, worker)", b"requires forall (Nat i, Nat j) => reserved(i, j)"),
+        ):
+            changed = source.replace(old, new)
+            syntax = parser.parse_source(compiled, changed, surface=True)
+            with raises(HoldFastError, msg=f"accepted {new!r}") as failure:
+                elaborate.elaborate(changed, syntax)
+            error = failure.exception
+            ensure(error.kind == "type" and "assertion could not be established" in error.message, str(error))
+
+
 def cases() -> list[Case]:
     return [
         Case("typed applications stay outside nested binders", _scope),
+        Case("quantified argument joins check types, overlaps and budgets", _partial_matches),
+        Case("linked dispatch proofs and guarded join controls", _dispatch, lane="toolchain"),
         Case("pointwise laws and combined budgets replay", _replay, lane="toolchain"),
         Case("guard, argument and search controls", _refusals, lane="toolchain"),
     ]

@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Strong natural induction with scoped decrease proofs and kernel replay."""
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_elaborate import (
     _NAT,
@@ -14,9 +17,10 @@ from tests.test_holdfast_elaborate import (
     _if_stmt,
     _natural,
     _refuses,
+    _tuple,
     _variable,
 )
-from toolchain import elaborate, parser, rocq_cache, solver_ledger
+from toolchain import assurance_presets, elaborate, packages, parser, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 
 
@@ -120,6 +124,100 @@ proof {
         checks = "".join(f"Print Assumptions {module}.{export}.\n" for export in exports)
         rocq_cache.replay_gallina(name, gallina, checks, expected_reports=len(exports),
                                   audit_module=module, entries=entries, batch=batch)
+    batch.verify_all()
+
+
+def _nested(size: int, *, grow: bool = False) -> _Fixture:
+    fixture = _Fixture("Nested")
+    names = ("a", "b", "c", "d", "e")[:size]
+    measures = [_variable(name) for name in names]
+    step = list(measures)
+    if grow:
+        step[0] = _call("Succ", measures[0])
+    one = _natural(1)
+    step[-1] = _call("Nat.SaturatingSub", measures[-1], one)
+    goal = _binary("==", measures[0], measures[0])
+    descend = _block_stmts(_assert(goal, by=_call("Descend", *step)))
+    fixture.theorem("Descend", tuple((name, _NAT) for name in names), goal,
+                    _if_stmt(_binary("<=", one, measures[-1]), descend, _block_stmts(_assert(goal))),
+                    contracts=(_contract("decreases", _tuple(*measures)),))
+    return fixture
+
+
+def _order() -> None:
+    for size in (2, 3, 4):
+        gallina = elaborate.elaborate(*_nested(size).response()).gallina
+        ensure(gallina.count("{struct ") >= size and not solver_ledger.ledger(gallina),
+               "each coordinate needs an induction hypothesis")
+        _refuses(_nested(size, grow=True), "type", "strictly decreases")
+    _refuses(_nested(5), "limit", "at most four")
+
+
+def _row_walk() -> None:
+    source = (TOOLS.parent / "examples/row_walk.hf").read_bytes()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        def check(program: bytes) -> str:
+            return elaborate.elaborate(program, parser.parse_source(compiled, program, surface=True)).gallina
+
+        gallina = check(source)
+        for old, new, reason in (
+            (b"(rows, cells)", b"(cells, rows)", "strictly decreases"),
+            (b"(rows, cells)", b"rows + cells", "strictly decreases"),
+            (b"Remaining(rows, c, width)", b"Remaining(rows, Succ(c), width)", "strictly decreases"),
+            (b"Remaining(r, width, width)", b"Remaining(Succ(r), width, width)", "strictly decreases"),
+            (b"(rows, cells)", b"(rows, true)", ""),
+            (b"decreases rows", b"decreases (rows, width)", "structural parameter"),
+            (b"rows * width + cells", b"rows * width + cells + 1", ""),
+        ):
+            ensure(old in source, f"missing cursor mutation {old!r}")
+            with raises(HoldFastError, msg=f"accepted {new!r}") as failure:
+                check(source.replace(old, new))
+            error = failure.exception
+            ensure(error.kind == "type" and error.line > 0 and reason in error.message, str(error))
+
+    module = elaborate.gallina_module_name("RowWalk")
+    checks = f"""Import {module}.
+Example count_cells : forall r c w, holdfast_d0_FullRows r w + c = r * w + c :=
+    holdfast_d1_Remaining.
+Print Assumptions count_cells.
+"""
+    batch = rocq_cache.BatchChecker()
+    rocq_cache.replay_gallina("RowWalk", gallina, checks, expected_reports=1, audit_module=module, batch=batch)
+    for size in (3, 4):
+        nested = elaborate.elaborate(*_nested(size).response()).gallina
+        name = elaborate.gallina_module_name("Nested")
+        rocq_cache.replay_gallina(f"Nested{size}", nested, f"Print Assumptions {name}.holdfast_d0_Descend.",
+                                  expected_reports=1, audit_module=name, batch=batch)
+    batch.verify_all()
+
+
+def _raster() -> None:
+    root = TOOLS.parent
+    workspace = root / "examples/math-packages"
+    with TemporaryDirectory() as directory:
+        lock = Path(directory) / "raster.lock"
+        packages.lock_package(root, workspace, "raster", "v1", lock)
+        report = assurance_presets.evaluate_package_assurance(
+            root, workspace, lock, assurance_presets.parse_policy({"preset": "safe"}),
+            replay=True, use_replay_cache=False,
+        )
+        ensure(report.status == "accepted" and report.coverage["kernel_checked"] is True
+               and not report.coverage["assumptions"], f"linked induction replay failed: {report.violations}")
+        checked = {(claim.module, claim.declaration) for claim in report.claims
+                   if claim.establishing_outcome == "kernel-proof"}
+        ensure(checked == {("Math.Walk", "Count"), ("Raster.Scan", "Fits")}, str(checked))
+    provider = (workspace / "walk/v1/Walk.hf").read_bytes()
+    client = (workspace / "raster/v1/Scan.hf").read_bytes()
+    with parser.cached_build(root) as compiled:
+        def parse(program: bytes) -> object:
+            return parser.parse_source(compiled, program, surface=True)
+
+        for old, new in ((b"clipped <= width", b"clipped <= width + 1"),
+                         (b"pixels(i, width)", b"pixels(i, width + 1)")):
+            changed = client.replace(old, new)
+            with raises(HoldFastError, msg=f"accepted {new!r}") as failure:
+                elaborate.elaborate_package([(provider, parse(provider)), (changed, parse(changed))])
+            ensure(failure.exception.kind == "type" and failure.exception.line > 0, str(failure.exception))
 
 
 def cases() -> list[Case]:
@@ -127,4 +225,7 @@ def cases() -> list[Case]:
         Case("strict decrease respects the selected guard", _decrease),
         Case("induction over a sum and swapped parameters", _replay, lane="toolchain"),
         Case("imported induction theorem and guarded recursion", _client, lane="toolchain"),
+        Case("lexicographic prefix and depth controls", _order),
+        Case("nested induction with an unbounded reset and strict descent", _row_walk, lane="toolchain"),
+        Case("locked raster client of a quantified traversal law", _raster, lane="toolchain"),
     ]

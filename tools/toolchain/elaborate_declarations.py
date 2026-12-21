@@ -93,19 +93,66 @@ class _ParsedEffects:
 
 @dataclass(frozen=True)
 class _NatInduction:
-    """Prove the statement for every tuple whose measure is below a fresh bound."""
+    """One structural induction per coordinate of a lexicographic measure."""
 
-    measure: _Term
-    bound: _Term
+    measures: tuple[_Term, ...]
+    bounds: tuple[_Term, ...]
 
-    def below(self, bound: _Term, *, strict: bool = True) -> _Term:
-        test = _apps(_constant("<" if strict else "<="), self.measure, bound)
+    def below(self, index: int, bound: _Term, *, strict: bool = True) -> _Term:
+        test = _apps(_constant("<" if strict else "<="), self.measures[index], bound)
         return _apps(_constant("Eq"), _BOOL, test, _term("bool", value=1))
+
+    def _bounded(self, elab: _Elaborator, index: int, bound: _Term, result: _Term) -> _Term:
+        # A smaller outer coordinate permits an arbitrary reset of the suffix.
+        goal = elab.pi(self.below(index, bound), result)
+        for i in reversed(range(index)):
+            goal = elab.pi(self.below(i, self.bounds[i], strict=False), goal)
+        return goal
+
+    def _descent(self, elab: _Elaborator) -> _Term:
+        if len(self.bounds) == 1:
+            return self.below(0, self.bounds[0])
+        # Encode the choice of decreasing coordinate in Prop. For two measures
+        # the alternatives are (x < a -> P) and (x <= a -> y < b -> P).
+        prop = elab.fresh(_PROP)
+        goal = prop
+        for i in reversed(range(len(self.bounds))):
+            goal = elab.pi(self._bounded(elab, i, self.bounds[i], prop), goal)
+        return elab.wrap("pi", [prop], goal)
+
+    def decrease_proof(
+        self, elab: _Elaborator, premise: _Term, environment: dict[str, _Binding], site: Node,
+    ) -> _Term:
+        if len(self.bounds) == 1:
+            return elab._prove_proposition(premise, environment, elab.induction_facts, site)
+        # The call telescope has already substituted the actual arguments,
+        # including any dependent indices, into each alternative.
+        prop = elab.fresh(_PROP)
+        rest = elab.substitute(premise.args[1], cast("int", premise.value), prop)
+        choices: list[_Term] = []
+        for _ in self.bounds:
+            choices.append(elab.fresh(rest.args[0]))
+            rest = rest.args[1]
+        for index, choice in enumerate(choices):
+            saved = elab.snapshot_metas()
+            goal = elab.types[cast("int", choice.value)]
+            proofs: list[_Term] = []
+            try:
+                for _ in range(index + 1):
+                    proofs.append(elab._prove_proposition(goal.args[0], environment, elab.induction_facts, site))
+                    goal = goal.args[1]
+            except HoldFastError as error:
+                elab.restore_metas(saved)
+                if error.kind != "type" or index + 1 == len(choices):
+                    raise
+            else:
+                return elab.wrap("lam", [prop, *choices], _apps(choice, *proofs))
+        raise AssertionError("empty induction measure")
 
     def hypothesis(self, elab: _Elaborator, variables: list[_Term], result: _Term) -> _Term:
         # A call can pass a later parameter in an earlier position. Give the
         # telescope fresh binders so instantiation cannot capture that argument.
-        hypothesis = elab.pi(self.below(self.bound), result)
+        hypothesis = elab.pi(self._descent(elab), result)
         for variable in reversed(variables):
             old = cast("int", variable.value)
             new = elab.fresh(elab.types[old])
@@ -115,34 +162,53 @@ class _NatInduction:
         return hypothesis
 
     def step(self, elab: _Elaborator, node: Node, result: _Term, environment: dict[str, _Binding]) -> _Term:
-        premise = self.below(self.bound, strict=False)
-        evidence = elab.fresh(premise)
-        checked = elab.block(node, environment, result, facts=(_Binding(evidence, premise),))
-        return elab.wrap("lam", [evidence], checked.term)
+        premises = [self.below(i, bound, strict=False) for i, bound in enumerate(self.bounds)]
+        facts = tuple(_Binding(elab.fresh(premise), premise) for premise in premises)
+        checked = elab.block(node, environment, result, facts=facts)
+        return elab.wrap("lam", [fact.term for fact in facts], checked.term)
 
     def proof(
         self, elab: _Elaborator, variables: list[_Term], result: _Term, recursive: _Term, body: _Term,
     ) -> _Term:
-        # At bound zero the strict bound reduces to false = true. At S k it
-        # reduces to measure <= k, and the recursive hypothesis is available at k.
+        return elab.wrap("lam", variables, self._level(elab, variables, result, recursive, body, []))
+
+    def _level(
+        self, elab: _Elaborator, variables: list[_Term], result: _Term, recursive: _Term, body: _Term,
+        outer: list[_Term],
+    ) -> _Term:
+        index = len(outer)
+        bound, measure = self.bounds[index], self.measures[index]
         fuel = elab.fresh(_NAT)
-        family = elab.wrap("pi", variables, elab.pi(self.below(fuel), result))
+        family = elab.wrap("pi", variables, self._bounded(elab, index, fuel, result))
         signature = elab.wrap("pi", [fuel], family)
         loop = elab.fresh(signature)
-        impossible = elab.fresh(self.below(_term("nat", value=0)))
-        base = elab.wrap("lam", [*variables, impossible], _apps(_constant("holdfast_false_true_elim"), result, impossible))
-        step = elab.substitute(body, cast("int", recursive.value), _app(loop, self.bound))
+        prefix = [elab.fresh(self.below(i, self.bounds[i], strict=False)) for i in range(index)]
+        impossible = elab.fresh(self.below(index, _term("nat", value=0)))
+        base = elab.wrap("lam", [*variables, *prefix, impossible],
+                         _apps(_constant("holdfast_false_true_elim"), result, impossible))
+        # At S k the strict bound reduces to measure <= k. Reintroduce every
+        # earlier bound in the inner loop, so a call can change any parameter.
+        loops = [*outer, _app(loop, bound)]
+        if index + 1 < len(self.bounds):
+            step = self._level(elab, variables, result, recursive, body, loops)
+        else:
+            hypothesis = loops[0]
+            if outer:
+                choose = elab.fresh(self._descent(elab))
+                dispatch = _apps(choose, result, *(_apps(candidate, *variables) for candidate in loops))
+                hypothesis = elab.wrap("lam", [*variables, choose], dispatch)
+            step = elab.substitute(body, cast("int", recursive.value), hypothesis)
         match = _term(
             "nat_match", elab.wrap("lam", [fuel], family), fuel, base,
-            elab.wrap("lam", [self.bound, *variables], step),
+            elab.wrap("lam", [bound, *variables], step),
         )
         induction = _term(
             "fix", signature, elab.wrap("lam", [fuel], match),
             _term("nat", value=fuel.value), _term("nat", value=0), value=loop.value,
         )
-        start = _apps(induction, _app(_constant("Succ"), self.measure), *variables,
-                      _app(_constant("holdfast_nat_leb_refl"), self.measure))
-        return elab.wrap("lam", variables, start)
+        start = _apps(induction, _app(_constant("Succ"), measure), *variables, *prefix,
+                      _app(_constant("holdfast_nat_leb_refl"), measure))
+        return elab.wrap("lam", prefix, start)
 
 
 class _DeclarationsMixin:
@@ -3804,10 +3870,14 @@ class _DeclarationsMixin:
                     saved_measure_facts = len(self.active_facts)
                     self.active_facts.extend(req_bool_terms)
                     try:
-                        measure = self.check(self.node(decreases_clauses[0]["value"]), _NAT, environment)
+                        measure_node = self._unwrap_group(self.node(decreases_clauses[0]["value"]))
+                        components = self.nodes(measure_node["values"]) if measure_node["kind"] == "tuple" else [measure_node]
+                        if len(components) > 4:
+                            raise self.fail("limit", "proof induction supports at most four natural measures", measure_node)
+                        measures = tuple(self.check(component, _NAT, environment) for component in components)
                     finally:
                         del self.active_facts[saved_measure_facts:]
-                    induction = _NatInduction(measure, self.fresh(_NAT))
+                    induction = _NatInduction(measures, tuple(self.fresh(_NAT) for _ in measures))
                 elif decreases_clauses:
                     dec_contract = decreases_clauses[0]
                     dec_val = self.node(dec_contract["value"])

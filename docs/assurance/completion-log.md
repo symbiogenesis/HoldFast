@@ -237,6 +237,14 @@ carry no completed hours.
 | Q25kn | X | 72 | 36–108 | n/a | n/a |
 | Q25ko | X | 72 | 36–108 | n/a | n/a |
 | Q25kp | X | 40 | 24–56 | n/a | n/a |
+| Q25kq | X | 48 | 24–72 | n/a | n/a |
+| Q25kr | X | 32 | 16–48 | n/a | n/a |
+| Q25ks | X | 24 | 12–36 | n/a | n/a |
+| Q25kt | X | 32 | 18–46 | n/a | n/a |
+| Q25ku | X | 48 | 24–72 | n/a | n/a |
+| Q25kv | X | 24 | 12–36 | n/a | n/a |
+| Q25kw | X | 48 | 26–70 | n/a | n/a |
+| Q25kx | X | 16 | 8–24 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -10354,3 +10362,123 @@ The 40 h covers effectful exchange and cancellation beyond the
 [strict fold](#q25iy-check-strict-fold-demand-through-represented-byte-execution).
 [Q25be](../../PLAN.md#q25be) retains 112 h for the general laws, handler and
 cell composition, target correspondence, costs and admission.
+
+<a id="q25kq-prove-lexicographic-descent-across-locked-mathematical-packages"></a>
+
+## Q25kq · Prove lexicographic descent across locked mathematical packages
+
+The [row walk](../../examples/row_walk.hf) resets a cell counter each
+time it opens a row. The [induction rule](../tooling/elaboration-prototype.md#induction)
+checks two to four ordered natural measures with nested structural
+inductions. It leaves later measures unconstrained after a strict decrease.
+The [walk library](../../examples/math-packages/walk/v1/Walk.hf) exports
+the count law to a [raster client](../../examples/math-packages/raster/v1/Scan.hf).
+The [checks](../../tools/tests/test_holdfast_induction.py) replay the locked
+packages and challenge stalled, growing and reversed measures, the reset
+equation and the importing client's guard. This 48 h part of
+[Q25db](../../PLAN.md#q25db) covers theorem proofs. The recursion check
+for executable definitions is unchanged.
+
+<a id="q25kr-reconstruct-quantified-proofs-from-shared-arguments-and-guarded-rules"></a>
+
+## Q25kr · Reconstruct quantified proofs from shared arguments and guarded rules
+
+The [dispatch library](../../examples/math-packages/dispatch/v1/Dispatch.hf)
+derives a budget from work and limit calls that share a round. The
+[schedule client](../../examples/math-packages/schedule/v1/Pair.hf) applies
+the result twice. [Instance search](../tooling/elaboration-prototype.md#using-universal-premises)
+joins applications with consistent arguments, checks dependent domains in
+order and can discharge guards with one round of other rules. Search
+retains at most 32 partial matches and attempts 128 joins per rule.
+The [controls](../../tools/tests/test_holdfast_quantifiers.py) challenge
+scope, shared arguments, missing guards, cycles and excess depth.
+This part of [Q25db](../../PLAN.md#q25db) covers 32 h.
+
+<a id="q25ks-specialize-an-imported-simulation-theorem-across-two-representations"></a>
+
+## Q25ks · Specialize an imported simulation theorem across two representations
+
+The [simulation theorem](../../examples/math-packages/simulation/v1/Simulation.hf)
+preserves a relation between two state types after any equal number of
+steps. A [locked client](../../examples/math-packages/cursor/v1/Offset.hf)
+instantiates it at a natural address and a cursor record. Qualified calls
+check visibility and specialize binder domains for the current application.
+The [replay](../../tools/tests/test_holdfast_simulation.py) refuses a
+double advance, a wrong initial offset and invalid imports or type arguments.
+The 24 h covers [representation agreement](../tooling/elaboration-prototype.md#proving-two-representations-agree)
+over naturals. [Q25db](../../PLAN.md#q25db) retains 256 h after these three
+splits, including coverage and qualification against the frozen inventory.
+
+<a id="q25kt-derive-erased-packet-execution-and-caller-access-from-stored-inputs"></a>
+
+## Q25kt · Derive erased packet execution and caller access from stored inputs
+
+The [guarded execution proof](../../tools/rocq/packet_guarded_resources.v#guarded_execution)
+derives the two source spans, bytes and caller rights from one history of
+descriptor and arena writes plus the guard inputs. A short or overlapping
+layout requires only metadata to refuse. The generated binding checks the
+erased validator, all exits and restoration, including the
+[nine entry scenarios](../../tools/toolchain/packet_entry.py).
+The 32 h covers composition in this model. [Q25as](../../PLAN.md#q25as)
+retains 48 h for the remaining core laws and their interpretation in the
+admitted carrier.
+
+<a id="q25ku-check-result-publication-and-protected-framing-observations"></a>
+
+## Q25ku · Check result publication and protected framing observations
+
+The [publication proof](../../tools/rocq/packet_result_storage.v#stored_result)
+reads back nine little-endian fields, preserves caller rights and checks
+the read-only view on success and invalidation on failure. The
+[protected-entry observer](../../tools/toolchain/packet_protected.py)
+requires fresh stores of all 52 field bytes on framing failure. Its
+controls remove, change or substitute stale data at each position, giving
+156 refusals. Access controls also challenge descriptor reads and premature
+arena access. The 48 h covers result publication and these observations.
+[Q25ap](../../PLAN.md#q25ap) retains 592 h, including the installed entry,
+raw-entry exclusion and contextual preservation across the release closure.
+
+<a id="q25kv-execute-all-four-packet-rejections-through-clight-return"></a>
+
+## Q25kv · Execute all four packet rejections through Clight return
+
+The [Clight proof](../../tools/toolchain/PacketClightReject.v#framing_to_rejection)
+binds four arguments at the internal call. It follows each refusal through
+view invalidation, nine result stores and return. Packet and destination
+bytes agree with erased execution, and the modeled caller can reuse the
+owner. The descriptor write bit comes from the represented packet. The
+[header replay](../../tools/README.md#packet-clight-header) observes another
+87 operations. Controls change parameter order, the fourth error code and
+a result offset. The 24 h covers the conditional rejection paths.
+[Q25ba](../../PLAN.md#q25ba) retains 72 h for the remaining endpoint work.
+The success block, external operation laws and deployed correspondence
+remain open.
+
+<a id="q25kw-prove-stage-0-packet-execution-against-the-source-classifier"></a>
+
+## Q25kw · Prove Stage 0 packet execution against the source classifier
+
+The [Stage 0 replay](../extensions/unified-source-contract.md#stage-0-packet-validator)
+projects the erased schema 2 validator and both callees. Seven audited
+theorems cover the checksum, five exits, every destination byte, returned
+authority, frame and restored loans. The [execution proof](../../tools/rocq/native_packet.v)
+relates the result to the source classifier over abstract tagged spans.
+Controls change the checksum seed, copy source and returned permission.
+This 48 h part of [Q25dd](../../PLAN.md#q25dd) assumes the Python projection
+and the correspondence of logical packet bytes.
+
+<a id="q25kx-prove-the-stage-0-staged-payload-round-trip"></a>
+
+## Q25kx · Prove the Stage 0 staged payload round trip
+
+The [payload proof](../../tools/rocq/native_payload.v) checks the projected
+`Submit` transfer and the `Take` call to `CopyStagedPrefix`. Six audited
+theorems cover every count including zero, byte equality, the frame,
+slot and loan restoration and both short-buffer traps. The two transfers
+use the same offset and count with staging disjoint from the client ranges.
+The [controls](../../tools/tests/test_holdfast_native_stage0_ir.py) vary the
+count, borrow mode, argument order, source slice and staging offset.
+The 16 h covers the [consecutive transfers](../extensions/unified-source-contract.md#stage-0-staged-payloads).
+[Q25dd](../../PLAN.md#q25dd) retains 44 h after both splits, including
+the live ID scan, composition of the surrounding service operations and
+the machine interpretation.

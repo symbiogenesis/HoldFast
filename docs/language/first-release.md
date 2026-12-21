@@ -880,6 +880,17 @@ that loan and restores owner writes. Refusals permit immediate reuse.
 The admitted machine must still supply the backing store and entry premises.
 [Source replay](../../tools/README.md#freehold-packet-pilot-replay)
 
+The [caller history](../../tools/rocq/packet_guarded_resources.v#guarded_execution)
+instantiates these laws with a single sequence of writes. For a successful
+entry guard and bounded objects, the checker recovers the descriptor fields,
+initialized arena bytes and source spans. Metadata suffices to reject a
+short or overlapping pair before reading the arena. The
+[result proof](../../tools/rocq/packet_result_storage.v#stored_result)
+publishes nine little-endian fields. On success they decode to the
+read-only payload view. On failure the tag and both permissions are clear.
+Publication preserves the input descriptors, span bytes and caller access.
+The installed caller must still establish the guard inputs and write history.
+
 The [guard-to-layout bridge](../../tools/rocq/packet_entry_bridge.v) derives
 the protected entry predicate and metadata and backing access laws from
 acceptance by the abstract entry guard, given decoded capability fields,
@@ -1126,9 +1137,15 @@ checksum call. Each path selects the branch corresponding to the extracted
 source exit. The proof requires a complete packet prefix, three pointers,
 readable destination length, logical base and cursor fields as needed,
 and descriptor offsets that fit when advanced by 16 bytes. It derives
-the packet fields from the six descriptor stores. Execution of the exit
-blocks, the external operation laws and correspondence to
-the deployed image remain open.
+the packet fields from the six descriptor stores.
+
+The [rejection proof](../../tools/toolchain/PacketClightReject.v#framing_to_rejection)
+continues from framing through the return on each of the four errors.
+It requires distinct blocks for backing storage, both descriptors and
+the result. Under the stated layout, readability and write permissions,
+it checks the error code, invalidated view and byte observations against
+the erased validator. The success block, external operation laws and
+correspondence to the deployed image remain open.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with

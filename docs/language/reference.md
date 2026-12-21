@@ -483,6 +483,7 @@ public Result<PacketView<'input>, ParseError> ParsePrefix(in Span<byte> input)
 | `restores P` | Predicate over the lender that holds when a returned loan ends. `final(x)` is the value the loan leaves behind. [Restoration contracts](../assurance/verification-strategy.md#flow-sensitive-loans-and-restoration-contracts) | S (authored clause), D |
 | `invariant Name: P` | Named record or loop invariant conjunct | M |
 | `decreases m` | Termination measure of a recursive definition, [recursive proof](../tooling/elaboration-prototype.md#induction) or loop | M |
+| `decreases (rows, cells)` | Lexicographic order on two to four natural measures in an immutable lemma or theorem. The first unequal component must decrease. | M |
 | `~> reads(a), writes(b), calls(f)` | Closed upper bound on reads, writes and calls, including transitive callees and captures; supports named effect sets, `\|` unions, `canceled by` encapsulation, and `!` prohibitions | M |
 | `open (ref this, ref d) lifts A, B { ... }` | Opens only the listed invariant conjuncts. Unlifted conjuncts stay in force. The block re-establishes the lifted ones at its closing brace and forbids early exits. | M |
 
@@ -590,8 +591,8 @@ Checking tries conversion, resource rules, linear arithmetic, domain lemmas,
 then explicit proof. For `Nat`, [arithmetic proofs](../tooling/elaboration-prototype.md#natural-arithmetic)
 can also combine bounds on factors, reconstruct a dividend from its
 quotient and remainder, prove congruences and cancel a guarded subtraction.
-An application in a goal can [instantiate a universal premise](../tooling/elaboration-prototype.md#using-universal-premises)
-once the checker proves its guard.
+One or more applications in a goal can [instantiate a universal premise](../tooling/elaboration-prototype.md#using-universal-premises)
+when their shared arguments agree and the checker proves the guard.
 Bounded-range quantifiers of the form
 `forall (usize i) when lo <= i < hi => P(i)` target the domain-lemma tier.
 Timeouts and unsupported formulas leave open goals.

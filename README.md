@@ -97,6 +97,7 @@ Try these proofs by replacing `examples/arithmetic.hf` in the audit command.
 | To prove | Example |
 | --- | --- |
 | Splitting a triangular sum at any point gives two smaller sums and a rectangle | [Induction on the sum of two arguments](examples/induction.hf) |
+| Counting a partial row and all remaining full rows agrees with multiplication and addition | [Induction on two counters](examples/row_walk.hf) |
 | Two items cost at most twice the price limit, given a bound on every valid item | [Guarded universal claims](examples/quantifiers.hf) |
 | Reducing a rolling checksum at each step preserves the final remainder | [Modular arithmetic](examples/number_theory.hf) |
 
@@ -143,12 +144,13 @@ follows the function from entry through all four iterations. It reads only
 the declared payload and returns the same checksum as the source helper.
 The [validator proof](tools/README.md#packet-clight-decision) follows the
 call and checks that the comparison selects the same branch as the source.
-On a checksum mismatch, the memory at the start of the rejection block
-already matches the source result. The first eight destination bytes are
-zero and the remaining bytes and input packet are unchanged.
-The proofs assume the stated memory layout, the link to the observed
-compiler definitions and the semantics of 118 external operations.
-They stop at the entry to each exit block.
+The [rejection proof](tools/README.md#packet-clight-header) follows all
+four errors through the result stores and return. Framing failure leaves
+the destination unchanged. The other errors clear its first eight bytes.
+Every error preserves the input packet and returns an invalid view.
+These proofs assume the stated memory layout, the link to the observed
+compiler definitions and the semantics of the external operations.
+The success path still needs a Clight proof of the copy and return.
 
 Three properties still need proof for the [deployed executable](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
 

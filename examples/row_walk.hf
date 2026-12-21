@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+module RowWalk;
+
+public definition Nat FullRows(Nat rows, Nat width)
+    decreases rows
+=> match (rows)
+{
+    0 => 0, Succ(r) => FullRows(r, width) + width,
+};
+
+// Consume the remaining cells one at a time. When a row runs out,
+// open the next full row and reset the inner counter to its width.
+public theorem Remaining(Nat rows, Nat cells, Nat width)
+    decreases (rows, cells)
+    ensures FullRows(rows, width) + cells == rows * width + cells
+proof
+{
+    match (cells)
+    {
+        0 => match (rows)
+        {
+            0 =>
+            {
+                assert FullRows(0, width) == 0;
+                assert FullRows(0, width) + 0 == 0 * width + 0;
+            }
+            Succ(r) =>
+            {
+                assert FullRows(r, width) + width == r * width + width by Remaining(r, width, width);
+                assert FullRows(Succ(r), width) == FullRows(r, width) + width;
+                assert FullRows(Succ(r), width) + 0 == Succ(r) * width + 0;
+            }
+        }
+        Succ(c) =>
+        {
+            assert FullRows(rows, width) + c == rows * width + c by Remaining(rows, c, width);
+            assert FullRows(rows, width) + Succ(c) == rows * width + Succ(c);
+        }
+    }
+}

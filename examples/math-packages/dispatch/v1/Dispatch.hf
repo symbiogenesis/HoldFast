@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Dispatch;
+
+/// Adding the same handoff cost to a job and its reserved limit keeps it within budget.
+public theorem Budget(Fn(Nat, Nat) -> Nat work, Fn(Nat, Nat) -> Nat limit, Fn(Nat, Nat) -> Prop reserved, Fn(Nat, Nat) -> Prop eligible, Nat round, Nat job, Nat worker, Nat overhead)
+    requires forall (Nat i, Nat j) when reserved(i, j) => eligible(i, j)
+    requires forall (Nat r, Nat i, Nat j) when eligible(i, j) => work(r, i) <= limit(r, j)
+    requires reserved(job, worker)
+    ensures work(round, job) + overhead <= limit(round, worker) + overhead
+proof
+{
+    assert work(round, job) + overhead <= limit(round, worker) + overhead;
+}
+
+/// The route determines a transfer allowance. All three observations must agree.
+public theorem Transfer(Fn(Nat, Nat) -> Nat work, Fn(Nat, Nat) -> Nat transfer, Fn(Nat, Nat) -> Nat limit, Fn(Nat, Nat, Nat) -> Prop route, Nat round, Nat job, Nat link, Nat worker, Nat extra)
+    requires forall (Nat r, Nat i, Nat k, Nat j) when route(i, k, j) => work(r, i) + transfer(i, k) <= limit(r, j)
+    requires route(job, link, worker)
+    ensures extra + work(round, job) + transfer(job, link) <= limit(round, worker) + extra
+proof
+{
+    assert extra + work(round, job) + transfer(job, link) <= limit(round, worker) + extra;
+}

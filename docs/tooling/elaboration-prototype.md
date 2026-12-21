@@ -640,10 +640,29 @@ measure. Other arguments can change. In the [triangular sum proof](../../example
 sum by one, even if `right` is larger than `left`. Using just
 `decreases left` would fail in that case.
 
-The emitted proof recurses structurally on a natural upper bound.
-Each recursive call carries evidence for the smaller bound. This rule
-applies to proof blocks with immutable parameters. Definitions and
-functions retain their structural recursion check.
+When a step can reset another counter, use a tuple of two to four natural
+measures. The [row walk](../../examples/row_walk.hf) proves that a partial
+row followed by `rows` full rows has `rows * width + cells` cells left.
+With `decreases (rows, cells)`, a step can consume one cell while keeping
+`rows` fixed. At zero cells it can open a full row and reset `cells` to
+`width`, because `rows` drops by one. The sum of the counters can increase.
+Reversing the tuple fails at the reset.
+
+The [elaborator](../../tools/toolchain/elaborate_declarations.py#_NatInduction)
+emits one nested structural induction per natural upper bound. Each call
+supplies evidence for a strictly smaller bound at one position and weak
+bounds for every earlier position. No constraint remains on later positions.
+The bounds are local to the proof. The exported theorem has its authored
+parameters and premises. This rule applies to proof blocks with immutable
+parameters. Definitions and functions retain their structural recursion check.
+
+The [walk library](../../examples/math-packages/walk/v1/Walk.hf) derives
+the count for any function satisfying the empty, reset and single-cell
+equations. The [raster client](../../examples/math-packages/raster/v1/Scan.hf)
+uses that theorem to bound a clipped scan. Run the [package checks](#locked-mathematical-packages)
+with `raster v1` or run `python3 tools/run.py test --only holdfast_induction --require-toolchain`
+in Linux or WSL to replay both packages and the
+[invalid variants](../../tools/tests/test_holdfast_induction.py).
 
 ## Using universal premises
 
@@ -655,12 +674,21 @@ premise twice. Arithmetic combines the resulting inequalities. Replacing
 `second < size` with `second <= size` leaves the price at `size` unconstrained.
 
 The [search](../../tools/toolchain/elaborate_quantifiers.py#universal_instances)
-uses one application to determine all arguments of a premise. It checks
-their types in order, including indices that depend on earlier arguments.
-It considers up to 16 rules with up to four named value binders and
-one optional guard, 32 applications per goal or rule and 16 candidate
-instances. Guard proofs draw on ordinary facts in scope. They do not
-start another round of instantiation.
+tries single applications first. Several applications can also determine
+the arguments together. For example, in [Dispatch](../../examples/math-packages/dispatch/v1/Dispatch.hf),
+`work(round, job)` and `limit(round, worker)` supply three arguments.
+Both calls must give the same round. A reservation implies eligibility,
+which supplies the guard of the work bound. The [schedule client](../../examples/math-packages/schedule/v1/Pair.hf)
+applies the resulting theorem to two jobs sharing one setup charge.
+
+Each instance checks argument types in order, including indices that depend
+on earlier arguments. Search considers up to 16 rules with up to four named
+value binders and one optional guard, 32 applications per goal or rule
+and 16 candidate instances. Each rule can retain 32 partial matches and
+try 128 combinations. If ordinary facts fall short, guard proofs can use
+one round of instances from the other rules. Those instances must establish
+their own guards from ordinary facts alone. An unresolved guard supplies
+no evidence. [Scope and search controls](../../tools/tests/test_holdfast_quantifiers.py)
 
 ## Finite-domain case splitting
 
@@ -960,6 +988,27 @@ both implications between the exact emitted propositions. With `--no-replay`,
 the report identifies candidates. Package compatibility and assumption review
 still use the original locks, declarations and client evidence.
 [Package review contract](../assurance/workflow-contract.md#reviewing-a-public-contract-change)
+
+### Proving two representations agree
+
+The [simulation library](../../examples/math-packages/simulation/v1/Simulation.hf)
+defines `Run<T>` by iteration. Its `Preserve<A, B>` theorem takes two
+transitions and a relation between states of different types. If the
+initial states are related and each pair of steps preserves that relation,
+the states are related after any equal number of steps.
+
+The [cursor client](../../examples/math-packages/cursor/v1/Offset.hf) calls
+`Simulation.Preserve<Nat, Cursor>` to compare an absolute address with a
+base and offset. Advancing the absolute address and increasing only the
+offset give the same address after every finite scan. These are natural
+numbers. Machine pointer bounds and write authority require separate proofs.
+
+Qualified calls accept explicit type arguments on exported generic
+declarations. The imported theorem's quantified premises use the caller's
+chosen types. Type checking restores each formal parameter after leaving
+its binder, including on a failed specialization.
+The [replay](../../tools/tests/test_holdfast_simulation.py) checks the locked
+client and provider, swapped types, a wrong initial cursor and a double step.
 
 ### Mapped package inputs
 
