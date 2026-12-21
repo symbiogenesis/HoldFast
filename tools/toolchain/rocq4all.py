@@ -319,6 +319,13 @@ def _guard() -> Trial:
 
 
 def _environment(directory: Path, report: dict[str, object]) -> mc.MiniCicEnv:
+    evidence = (directory / "dual-kernel.json").read_bytes()
+    replay = json.loads(evidence, object_pairs_hook=unique_object)
+    if (not isinstance(replay, dict) or sha256_bytes(evidence) != report["dual_kernel_sha256"]
+            or canonical_bytes(replay) != canonical_bytes(report["dual_kernel"])
+            or replay.get("accepted") is not True or replay.get("source_sha256") != report["units"]
+            or replay.get("digest_sha256") != report["digest"] or replay.get("checked_units") != list(_UNITS)):
+        raise ValueError("map comparison requires the original dual-kernel report")
     units = {name: (directory / f"{name}.v").read_bytes() for name in _UNITS}
     if {name: sha256_bytes(data) for name, data in units.items()} != report["units"] or report["assumptions"] != []:
         raise ValueError("expected the original assumption-free dual replay inputs")
@@ -331,7 +338,8 @@ def _environment(directory: Path, report: dict[str, object]) -> mc.MiniCicEnv:
         parser = mc._GallinaKernelModuleParser(data.decode(), env, unit=name)
         parser.parse_requires()
         parser.parse_module()
-    if tuple(env.order) != verdict.checked_declarations or len(env.order) != report["checked_declarations"]:
+    if (tuple(env.order) != verdict.checked_declarations or list(env.order) != replay["checked_declarations"]
+            or len(env.order) != report["checked_declarations"]):
         raise ValueError("Rocq4All source inventory changed")
     return env
 
@@ -375,6 +383,7 @@ def qualify(root: Path, runtime: Path, output: Path | None = None) -> dict[str, 
                     (directory / f"{trial.label}.type.ndjson").write_bytes(trial.expected_type)
             results[version] = {
                 "dual_digest": report["digest"], "claims": claims, "lock_sha256": report["lock_sha256"],
+                "dual_kernel_sha256": report["dual_kernel_sha256"],
                 "covered_declarations": len(env.order), "exports": outcomes,
                 "accepted_exports": sum(row["kind"] == "checked" for row in outcomes.values()),
                 "peak_heap_bytes": max(cast("int", row["heap_bytes"]) for row in outcomes.values()),

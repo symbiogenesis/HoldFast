@@ -189,8 +189,10 @@ python tools/run.py holdfast-parser check-rocq4all --runtime out/rocq4all --outp
 
 The optional output retains the original map evidence, exported environments,
 expected types and `comparison.json`. It records the runtime file hashes,
-the dual replay digest per version, declaration coverage, returned type
-digests, per-run heap use and elapsed time. A completed comparison always
+each package digest and `dual-kernel.json` hash, declaration coverage,
+returned type digests, per-run heap use and elapsed time. Each version's
+sidecar is the [dual-kernel report](../assurance/workflow-contract.md#dual-kernel-replay)
+that `statement --dual-kernel` reads. A completed comparison always
 reports `qualified_for_acceptance=false`. No external verdict supplies
 [dual-kernel evidence](../assurance/workflow-contract.md#dual-kernel-replay).
 [Local findings](../assurance/completion-log.md#q25ew-qualify-independent-minimal-cic-second-proof-checker)

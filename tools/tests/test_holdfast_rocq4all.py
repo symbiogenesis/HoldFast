@@ -71,6 +71,15 @@ def _readback() -> None:
         with raises(ValueError):
             trial._stage(path, path)
         ensure(not (path / "worker.mjs").exists(), "staged an unpinned runtime")
+        sidecar = path / "dual-kernel.json"
+        original = canonical_bytes({"accepted": True})
+        evidence: dict[str, object] = {"dual_kernel_sha256": sha256_bytes(original), "dual_kernel": {"accepted": True}}
+        sidecar.write_bytes(original + b"\n")
+        with raises(ValueError):
+            trial._environment(path, evidence)
+        sidecar.write_bytes(original)
+        with raises(ValueError):
+            trial._environment(path, {**evidence, "dual_kernel": {"accepted": 1}})
 
 
 def _guard() -> None:

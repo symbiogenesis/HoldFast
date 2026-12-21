@@ -7226,8 +7226,8 @@ covered all 87 and 92 declarations of the [map comparison](#q25km-replay-locked-
 including all 12 claims per version. Each returned type matched its
 expected bytes. The false gap and the mistyped dependency each produced
 type errors on both versions. Truncated input produced a parse error.
-The checker accepted the exported
-nondecreasing recursive call rejected by Rocq and the Python checker.
+The checker accepted the exported nondecreasing recursive call rejected
+by Rocq and the Python checker.
 This disqualifies the tested build for independent guard checking.
 The finding applies to this export and executable. The native build
 and the proof of the generic checker have separate assumptions.
@@ -10324,7 +10324,8 @@ terms, and all four concrete boundary statements with their source.
 Both kernels accepted a replacement of hour 17 with 18 because the
 two reads reduce to zero. The check refused the changed signature even
 when both translations contained the same edit.
-The [supplemental checker and Rocq4All results](#q25ew-qualify-independent-minimal-cic-second-proof-checker)
+Each version retains its [dual-kernel report](workflow-contract.md#dual-kernel-replay)
+and SHA-256. The [supplemental checker and Rocq4All results](#q25ew-qualify-independent-minimal-cic-second-proof-checker)
 use the same two closures.
 
 Both clients used `ReadOutside` twice and required zero edits. Both
