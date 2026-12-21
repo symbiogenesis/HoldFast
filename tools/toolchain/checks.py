@@ -42,6 +42,7 @@ _SOURCE_REF_SUFFIXES = (
     ".scm",
     ".v",
     ".mjs",
+    ".mts",
     ".js",
     ".css",
     ".yml",

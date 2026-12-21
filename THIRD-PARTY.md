@@ -128,7 +128,12 @@ for development and CI and are outside the repository and published site.
 The [Gallina source map lookup](tools/toolchain/gallina_source_map.py) uses
 `node:module` SourceMap. The [Boolean web exporter](tools/toolchain/web_output.py)
 executes generated ES modules, and the [syntax qualifier](tools/toolchain/highlight_qualification.py)
-runs Tree-sitter generation and the TextMate consumer. All three check the shared
+runs Tree-sitter generation and the TextMate consumer. The
+[rain gauge trial](docs/language/application-profile.md#rain-gauge-application)
+loads a locally built C11 add-on through Node-API 10. It uses the release's
+external headers, TypeScript execution, HTTP and built-in SQLite 3.54.1.
+The add-on and headers stay in local test builds. The repository distributes
+only the original binding and trial sources. These tools check the shared
 [executable pin](tools/toolchain/node_runtime.py).
 Supply Node.js 22.23.5 from the [official Linux ARM64 release archive](https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-arm64.tar.xz).
 The [release checksums](https://nodejs.org/dist/v22.23.5/SHASUMS256.txt) give archive

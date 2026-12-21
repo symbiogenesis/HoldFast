@@ -29,7 +29,7 @@ target lowering maps HoldFast fixed-width scalars (`u8`–`u64`, `i8`–`i64`,
 `usize`) directly to native host primitive types with zero implicit `BigInt` or
 arbitrary-precision leakage of mathematical `Nat` into runtime code, and exposes
 idiomatic host-facing ABI signatures without mangled wrappers.
-[Hosted runtime and binding qualification](../../PLAN.md#q25eh) ·
+[Hosted runtime and binding qualification](../assurance/completion-log.md#q25eh-qualify-a-hosted-application-runtime-and-foreign-bindings) ·
 [Application usability and recovery trial](../../PLAN.md#q25ei)
 
 The hosted standard library supplies owned text, growable collections,
@@ -57,6 +57,161 @@ contains a parent, child, and subscribed callback that refer back to each
 other. Closing the subscription releases its registration and permits
 reclamation. Files, sockets, subscriptions, and tasks have deterministic close
 or join contracts independent of heap reclamation.
+
+## Rain gauge application
+
+The hosted runtime trial uses a rain gauge log. An instrument sends a sample
+to `POST /rain` on a loopback HTTP server. Its body is one byte giving the
+length of an observation key, that many UTF-8 bytes and exactly two bytes
+giving rainfall in tenths of a millimetre, most significant byte first.
+Keys are 1 through 16 bytes and compare byte for byte. Rainfall ranges from
+0 through 999. The response band is 0 for dry, 1 for 1 through 99 and 2
+for 100 through 999. The calibration callback for HTTP is the identity.
+
+| Request | HTTP status | Body | Persistent effect |
+| --- | --- | --- | --- |
+| New reading | 201 | Decimal band | Insert key, rainfall and band atomically |
+| Same key and reading | 200 | Original band | None, including after restart |
+| Same key and different reading | 409 | `Conflict` | None |
+| Missing, overlong or inconsistent fields | 400 | `Shape` | None |
+| Invalid key encoding | 400 | `Key` | None |
+| Invalid rainfall | 400 | `Rain` | None |
+
+Check fields in table order starting with shape, before touching the store.
+The [TypeScript reference](../../tools/tests/fixtures/rain_reference.mts)
+uses the built-in HTTP and SQLite libraries of [Node.js 22.23.5 on Linux
+ARM64](../../THIRD-PARTY.md#independent-nodejs-runtime). SQLite 3.54.1
+retains keys for the lifetime of the database. The server processes writes
+serially. Only the server owns the database connection and listening socket.
+It closes both on shutdown. A request cancelled before submission cannot
+change the database. After submission, retry the identical frame once with
+the same key to reconcile a missing reply.
+
+The selected binding uses Node-API 10 and C11 on little-endian LP64.
+The shared operations validate the readings and compute the bands. Test
+every 16-bit input against the bounded driver and hosted code. Probe both
+ends and zero for each signed and unsigned scalar width and `usize`.
+No mathematical value or arbitrary-precision runtime may cross this ABI.
+Under [Safe](../extensions/assurance-profiles.md#the-three-presets) require
+source replay, a checked range test on callback output, no undeclared premise,
+and observable agreement at the selected native endpoints.
+
+The one active subscription holds a strong reference to a same-executor
+callback. It receives an immutable copy of the key and the validated rainfall.
+It can run inline and unsubscribe. Reentrant submission must fail while the
+callback is active. No pending result may publish after close. A later
+registration receives a fresh handle. Test invalid results, thrown
+exceptions, collection during a call, late delivery and a cycle through
+the subscription. The hosted queue grows to four readings. Require exact
+contents in order, atomic refusal on allocation failure or exhaustion and
+release of every retained reference and buffer at close.
+
+For the [application comparison](#application-acceptance), require all
+observations above and zero duplicate effects. On identical fresh stores
+use 30 paired runs of 256 requests with sequential keys, rotating through
+0, 1, 99, 100 and 999. Alternate implementation order. Reject a median
+request latency or peak resident memory above twice the reference. Report
+setup, repair and upgrade time separately from execution.
+
+### Binding, operation costs and evidence
+
+The [shared functions](../../tools/tests/fixtures/rain.hf) take `u16` by
+value. A nominal `Tenths` in the postcondition projects to the same value.
+[Rocq](../../tools/rocq/rain_classification.v) proves the accepted interval
+and the three exact bands over the emitted words. The
+[publication model](../../tools/rocq/rain_binding.v) uses those same functions
+to prove ordered append, queue bounds and preservation on refusal, including
+stale handles and close during calibration. The
+[bounded driver](../../tools/tests/fixtures/rain_abi.c) checks C function
+pointer types and executes at both `-O0` and `-O2`. The
+[Node add-on](../../tools/toolchain/rain_binding.c) repeats the scalar probes
+at initialization and runs the same C lowering on real requests. All nine
+scalar widths use native C arguments and results. Only exact, finite,
+integral JavaScript numbers in the declared range enter the numeric adapter.
+No host numeric conversion hook runs.
+
+| Operation | Authority, checks and resource exit |
+| --- | --- |
+| `subscribe(callback)` | The trusted server owns the add-on. It opens one subscription per executor, with one strong Node reference and a fresh nonzero 32-bit generation. The handle detects expiry. It confers no isolation from other code with direct access to the add-on. Generation exhaustion refuses new subscriptions. |
+| `submit(handle, bytes)` | Copy at most 19 bytes from an ordinary, local byte array. Validate shape, scan at most 16 key bytes for UTF-8 and check the rainfall. Invoke calibration at most once. The callback sees a string and a number. It retains no pointer into the array or queue. Reject an exception or out-of-range reply before classification. |
+| `take(handle)` | Copy the oldest record into a new buffer of at most 20 bytes. Shift at most three 20-byte records. Empty and stale requests leave the queue intact. |
+| `close(handle)` | Release all queue storage and the registration. A callback on the stack retains only its local values until return. Nested submission, removal and registration fail while it runs. Closing during the call cancels publication. Late calls, including after reuse, cannot invoke the handler. |
+
+The native queue doubles from one to four slots. It acquires a new buffer
+before releasing the old one. At the last growth, 40 old and 80 new bytes
+coexist. The trial fills four maximum-length records, for 80 live payload
+bytes including framing and bands. These numbers cover queue storage only.
+The registration, stack, host buffers, V8, SQLite and allocator overhead
+belong to the host. A full queue refuses before calibration. Failed growth
+leaves the old queue intact but cannot undo callback effects. The
+fault build injects failures at initial allocation and growth and drives
+the generation to its limit. The application build omits those hooks.
+Exhaustion during registration initialization fails startup. Host memory
+exhaustion outside these checks may terminate the process.
+
+The [server](../../tools/toolchain/rain_host.mts) stages at most 19 body
+bytes per request. It submits on end-of-body. Disconnect during the body
+discards the request. The identity callback returns immediately. A synchronous
+SQLite statement can block the executor until the host returns. After
+submission, losing the reply cannot cancel a write. A storage exception
+returns `503 Indeterminate`. Reconcile by the same key and bytes. The
+[trial](../../tools/tests/fixtures/rain_trial.mts) interrupts a partial body,
+drops a committed reply, checks durable rows directly and retries in a fresh
+process. It also checks a storage abort, a callback cycle reclaimed after
+close, relocation during calibration and byte-distinct keys including a
+leading byte order mark, embedded zero and Unicode normalization variants.
+
+The [qualifier](../../tools/toolchain/hosted_rain.py) checks the pinned
+Node binary and four headers. Use the extracted release tree with its
+original layout. On Linux or in WSL, replace `NODE` with the absolute path
+to its `bin/node`.
+
+```text
+python3 tools/run.py holdfast-parser check-hosted-rain --node NODE --output rain.json
+python3 tools/run.py holdfast-parser check-hosted-rain --node NODE --check rain.json
+```
+
+The receipt binds the exact source, Gallina and C identities, assumption
+owners, compiler, flags, native modules, host, reference and fault scripts.
+Rechecking requires agreement before running the hosted trials. Under
+[Safe](../extensions/assurance-profiles.md#the-three-presets), the proofs
+cover the checked functions and queue model. The adapter and host tests
+provide execution evidence. The trusted boundary includes source lowering,
+the C compiler, loader, libc and add-on, the serial TypeScript host, Node's
+reference and exception APIs, V8 collection, HTTP transport and SQLite's
+statement atomicity and local persistence. The server assumes one writer,
+ordinary host progress and no hostile code in its process. No unvalidated
+callback result becomes a proof premise. This endpoint supplies neither a
+machine-code preservation theorem nor a process-wide memory bound.
+
+### Timing the paired HTTP runs
+
+Run the [comparison](../../tools/toolchain/rain_measurement.py) separately
+on an otherwise idle host. Each side starts a [fresh server
+process](../../tools/tests/fixtures/rain_measure.mts) with an empty database.
+The qualification and measurement use the [guest build
+directory](../../tools/README.md#wsl-guest-layout) for SQLite files, refuse
+volatile mounts and record the filesystem type. Restart means a new process
+on the same working host. These tests do not simulate power loss.
+The first pair starts with the reference. Reverse the order each pair.
+Use sequential decimal keys from 0 through 255. A separate Python client
+times each loopback POST through reading the full response, including the
+first connection. It checks every status and band. After shutdown it reads
+the database independently and verifies all 256 rows in order.
+
+```text
+python3 tools/run.py holdfast-parser check-hosted-rain --node NODE --measure paired.json
+```
+
+The report includes the qualification, host versions, individual nanosecond
+durations, totals, medians and Linux `VmHWM` in KiB at server shutdown.
+This high-water mark includes startup and excludes the client. Compare the
+median of all 7,680 requests per side and the highest of its 30 memory peaks.
+Reject either ratio above two. Nearest-rank p95 and maximum latencies are
+diagnostic. Any missing sample, bad response or incorrect store invalidates
+the run. These observations describe that machine and workload. Shared OS
+caches, disk flushes and other processes can affect the ratios.
+[Measurement policy](../assurance/workflow-contract.md#measurement-record-and-sampling)
 
 ## Static service providers
 

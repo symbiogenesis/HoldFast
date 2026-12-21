@@ -92,13 +92,14 @@ def _spdx_marks_controls() -> None:
         (root / "ok.yml").write_text(f"# {tag}\nname: pages\n", encoding="utf-8")
         (root / "ok.ml").write_text(f"(* {tag} *)\n", encoding="utf-8")
         (root / "ok.hf").write_text(f"// {tag}\nmodule M;\n", encoding="utf-8")
+        (root / "ok.mts").write_text(f"// {tag}\nexport const x: number = 1;\n", encoding="utf-8")
         (root / "data.json").write_text("{}\n", encoding="utf-8")
         (root / "docs").mkdir()
         icon = root / "docs/github.svg"
         icon.write_text(f"<!-- {bad_tag} -->\n<svg/>\n", encoding="utf-8")
         clean_corpus = corpus.Corpus(
             root, [copyright_doc], {},
-            ["COPYRIGHT.md", "data.json", "docs/github.svg", "ok.ml", "ok.py", "ok.hf", "ok.yml", "script.py"],
+            ["COPYRIGHT.md", "data.json", "docs/github.svg", "ok.ml", "ok.py", "ok.hf", "ok.mts", "ok.yml", "script.py"],
         )
         ensure(licensing.marks_findings(root, clean_corpus) == [],
                "valid SPDX marks across file kinds must pass")
@@ -264,6 +265,10 @@ def _source_reference_controls() -> None:
         found = checks.source_ref_findings(root, escaped_corpus)
         ensure(len(found) == 1 and "../docs/escaped.md" in found[0],
                f"decode docstring links even when no source comment can contain a link: {found!r}")
+        (root / "tools" / "bad.mts").write_text("// [missing](missing.hf)\n", encoding="utf-8")
+        modules = corpus.Corpus(root, [], {}, ["tools/bad.mts"])
+        found = checks.source_ref_findings(root, modules)
+        ensure(len(found) == 1 and "missing.hf" in found[0], "missed TypeScript comment link")
 
 
 def _prepare_selection_controls() -> None:

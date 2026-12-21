@@ -1220,6 +1220,19 @@ def _run_check_cells(root: Path, args: argparse.Namespace) -> dict[str, object]:
     }
 
 
+def _run_check_hosted_rain(_root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import hosted_rain
+
+    report, results = hosted_rain.qualify(args.node, check=args.check, output=args.output, measure=args.measure)
+    if args.output is not None:
+        _publish_json_report(args.output, report)
+    if results is not None:
+        _publish_json_report(args.measure, results)
+        summary = cast("dict[str, object]", results["summary"])
+        return {"accepted": summary["within_limits"], "qualification": report, "runtime": summary}
+    return report
+
+
 def _run_check_pool(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import bounded_pool
 
@@ -2222,6 +2235,15 @@ def main(argv: list[str] | None = None) -> int:
     cells_input.add_argument("--spec", type=Path, help="optional JSON input specification")
     cells_input.add_argument("--source", type=Path, help="check a closed scoped byte or two-byte record cell client in Rocq")
     c_cells.add_argument("--max-readers", type=int, help="reader capacity for --source (0 through 32)")
+    rain = commands.add_parser(
+        "check-hosted-rain", help="qualify the rain gauge ABI, retained callbacks and HTTP application",
+    )
+    rain.set_defaults(report=_run_check_hosted_rain)
+    rain.add_argument("--node", required=True, type=Path, help="pinned Linux ARM64 Node.js from its release tree")
+    rain.add_argument("--measure", type=Path, help="run 30 HTTP pairs and separately publish raw samples and ratios")
+    rain_receipt = rain.add_mutually_exclusive_group()
+    rain_receipt.add_argument("--output", type=Path, help="publish the qualification receipt")
+    rain_receipt.add_argument("--check", type=Path, help="require an unchanged qualification receipt")
     c_pool = commands.add_parser(
         "check-pool", help="check explicit bounded-pool allocation, quiescence, and checkpoint reclamation",
     )
