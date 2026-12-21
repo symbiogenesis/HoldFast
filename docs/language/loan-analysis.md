@@ -796,3 +796,27 @@ checks scalar results and exclusive receivers on records with independent
 fields and no declared record invariants.
 [Fixture](../../tools/tests/fixtures/compound-receiver-view.hf) ·
 [Frame replay](../../tools/tests/test_holdfast_loan_returns.py#_compound_receiver_view)
+
+The [transfer fixture](../../tools/tests/fixtures/two-phase-transfer.hf) pairs
+the direct update with an explicit snapshot. Its fallible statement reserves
+a fixed `ref` parameter, moves a ticket and increments a separate log in the
+first argument. On `Err` the move and log update stand. The later read,
+activation and receiver write are skipped. On success the read precedes
+activation. A computed receiver can also be a fresh by-value record from
+a direct function call. For this case the mathematical slice checks an
+integer result, excludes borrowed results and observes factory writes in
+subsequent arguments. The local receiver has no caller writeback.
+
+Run `python tools/run.py holdfast-parser check-two-phase-lowering` on Windows
+or use `python3` in Linux or WSL. The
+[transfer check](../../tools/toolchain/receiver_transfer.py) compares seven
+paths from the elaborator with the required moves, permissions and
+restorations. Six equations on the generated Rocq definitions check return
+values and post-states. The check matches ten source calls to C intervals
+and exercises all byte pairs for the count and data fields. It derives the
+audit byte by XOR and reuses the receiver immediately after success and
+both Boolean failures. Eight invalid source variants check diagnostic
+locations. Separate [mutation tests](../../tools/tests/test_holdfast_receiver_transfer.py)
+change call metadata and C operations while preserving line numbers.
+These checks cover this fixture through C execution. Target resource
+bounds and a general lowering proof are outside their scope.

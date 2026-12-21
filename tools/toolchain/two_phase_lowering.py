@@ -18,6 +18,7 @@ from toolchain import (
     elaborate,
     first_slice,
     parser,
+    receiver_transfer,
     rocq_cache,
     solver_ledger,
     sync_lowering,
@@ -359,6 +360,7 @@ def qualify_two_phase_lowering(
     return {
         "schema": 1,
         "item": "Q25cd",
+        "transfer": receiver_transfer.qualify(root, resolved_ccomp, replay_rocq=replay_rocq),
         "accepted": True,
         "module": lowered.module_name,
         "rocq_verified": rocq_verified,

@@ -3026,6 +3026,8 @@ class _DeclarationsMixin:
             for issue in path.issues:
                 raise self._format_borrow_conflict_error(issue, lowered, borrow_origins, fn_node)
         self._discharge_loan_obligations(report, lowered, fn_node, borrow_origins)
+        if self.loan_reports is not None:
+            self.loan_reports.append((lowered, report))
         if self.borrow_origin_observations is not None and result_type is not None:
             observation = observe_return_origins(
                 lowered, report, result=self.spine(result_type)[0] == _constant("holdfast_Result"),

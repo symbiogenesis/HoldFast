@@ -209,6 +209,7 @@ class _Elaborator(
         self.whnf_cache: dict[int, tuple[_Term, _Term]] = {}
         self.unfolding_trace: UnfoldingRecorder | None = None
         self.borrow_origin_observations: list[ReturnOrigins] | None = None
+        self.loan_reports: list[tuple[loans.LoweredFunction, loans.Report]] | None = None
         self.borrow_origin_constructors: dict[int, ResultOutcome] = {}
         self.borrow_origin_spans: dict[int, set[str]] = {}
         self._bool_facts_cache: dict[tuple[int, tuple[_Term, ...]], tuple[list[_Term], set[_Term]]] = {}
@@ -3601,9 +3602,11 @@ def _checked_elaboration(
     inspect_assertions: bool = False,
     synchronous_controls: bool = False,
     observe_borrow_origins: bool = False,
+    loan_reports: list[tuple[loans.LoweredFunction, loans.Report]] | None = None,
     unfolding_trace: UnfoldingRecorder | None = None,
 ) -> tuple[CheckedElaboration, _Elaborator]:
     prepared = _prepare_module(source, parsed, synchronous_controls=synchronous_controls)
+    prepared.elaborator.loan_reports = loan_reports
     prepared.elaborator.unfolding_trace = unfolding_trace
     if inspect_assertions:
         prepared.elaborator.assertion_inspection = AssertionInspection(prepared.elaborator)
