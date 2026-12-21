@@ -1294,14 +1294,14 @@ completed work. See the [release milestones](#current-execution) for readiness.
 | Measure | Value |
 | --- | --- |
 | Total estimate midpoint h | 18,729.9 |
-| Total estimate range h | 13,397.9–24,061.9 |
-| Completed scope h | 7,007.9 |
-| Complete by estimate % | 37.4 |
-| Remaining h | 11,722 |
+| Total estimate range h | 13,411.9–24,047.9 |
+| Completed scope h | 7,039.9 |
+| Complete by estimate % | 37.6 |
+| Remaining h | 11,690 |
 | Open class I h | 900 |
-| Open class X h | 10,822 |
-| Retained completion estimate h | 7,004.5 |
-| Unmeasured completed items | 221 |
+| Open class X h | 10,790 |
+| Retained completion estimate h | 7,036.5 |
+| Unmeasured completed items | 222 |
 <!-- estimate-summary:end -->
 
 The table combines the [open checklist estimates](#calibration-record-q25-series) with the
