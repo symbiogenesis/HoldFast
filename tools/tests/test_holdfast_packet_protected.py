@@ -69,7 +69,8 @@ def _trace(case: str, symbols: dict[str, tuple[str, int]] = SYMBOLS, *, text: me
         if truncated or pc < refused:
             records.extend((_retired(pc, word), *effects))
     if not truncated:
-        records.extend((linked(raw), *_write(RESULT, b"\0" * 4 + b"\1\0\0\0"),
+        result = struct.pack("<IIQQQQIII", 0, 1, 0, 64, 64, len(dst), 0, 0, 0)
+        records.extend((linked(raw), f"R {DESTINATION + 16:X} 8 0 {len(dst):016X}", *_write(RESULT, result),
                         _retired(raw + 4, dialect.encode("cjalr", [0, 1, 0], raw + 4))))
     return [*records, linked(resume)]
 
@@ -120,6 +121,36 @@ def _refusals() -> None:
         ensure(message in str(failure.exception), str(failure.exception))
 
 
+def _framing_fields() -> None:
+    short = _trace("short")
+    body = short.index(_retired(RAW))
+    for i in range(52):
+        store = next(line for line in short if line.startswith(f"W {RESULT + i:X} "))
+        at = short.index(store)
+        missing = [*short[:at], *short[at + 1:]]
+        changed = [*short[:at], f"W {RESULT + i:X} 1 0 FF", *short[at + 1:]]
+        stale = [*short[:1], store, *missing[1:]]
+        for trace in (missing, changed, stale):
+            with raises(ValueError, msg=f"accepted missing, altered or stale result byte {i}") as failure:
+                packet_protected.observe("short", trace, SYMBOLS)
+            ensure("FramingShort" in str(failure.exception), str(failure.exception))
+
+    for access, expected in (
+        (f"R {FRAME + 64:X} 1 0 00", "touched the backing arena"),
+        (f"R {DESTINATION + 16:X} 8 0 0000000000000007", "disagrees with the caller"),
+        (f"R {PACKET + 35:X} 2 0 0000", "crosses the initialized fields"),
+        (f"W {DESTINATION:X} 1 0 40", "wrote an input descriptor"),
+        (f"W {PACKET + 32:X} 1 0 01", "wrote an input descriptor"),
+        (f"W {RESULT + 48:X} 8 0 0000000000000000", "crosses the initialized fields"),
+        (f"W {RESULT + 8:X} 8 1 0000000000000000", "tagged scalar field"),
+        (f"R {RESULT:X} 1 0 00", "lacks a recorded write"),
+    ):
+        altered = [*short[:body + 1], access, *short[body + 1:]]
+        with raises(ValueError, msg=f"unexpected protected-body access {access}") as failure:
+            packet_protected.observe("short", altered, SYMBOLS)
+        ensure(expected in str(failure.exception), str(failure.exception))
+
+
 def _guard_elf_verification() -> None:
     stream = packet_protected.assembly("short") + f"{packet_protected.RAW}:\nret\n"
     labels: dict[str, tuple[str, int]] = {}
@@ -158,4 +189,5 @@ def _guard_elf_verification() -> None:
 def cases() -> list[Case]:
     return [Case("protected-packet-entry-distinguishes-framing-from-capability-refusal", _outcomes),
             Case("protected-packet-entry-refuses-changed-transcript", _refusals),
+            Case("protected-packet-entry-checks-all-result-and-descriptor-fields", _framing_fields),
             Case("protected-packet-guard-elf-verifies-instructions-and-refuses-mutations", _guard_elf_verification)]

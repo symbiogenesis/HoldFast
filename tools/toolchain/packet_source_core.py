@@ -1717,15 +1717,10 @@ def _entry_scenarios() -> str:
     cases = []
     for case in packet_entry.SCENARIOS:
         before = bytes.fromhex(case.before)
-        ok = int(case.error == 0)
-        start = 68 if ok else 64
-        extent = case.copied if ok else len(before)
-        result = packet_entry.OUTCOME_LAYOUT.pack(ok, case.error, case.copied)
-        result += packet_entry.SPAN_LAYOUT.pack(start, start, extent, ok, ok, 0)
         cases.append(
             f"PacketResultStorage.scenario extracted_model erased_run {octets(before)} "
             f"{octets(bytes.fromhex(case.packet))} {case.packet_offset}%N\n    "
-            f"{octets(bytes.fromhex(case.after))} {octets(result)}"
+            f"{octets(bytes.fromhex(case.after))} {octets(case.result_bytes())}"
         )
     return " /\\\n  ".join(cases)
 

@@ -765,8 +765,11 @@ def _protected_replay_refusals(
     guard_pc = cast("int", short["guard_pc"])
     guard_at = next(index for index, line in enumerate(lines) if f" {guard_pc:016X} " in line)
     process = cast("dict[str, object]", short["process"])
+    write_permission = f"W {cast('int', short['result_address']) + 48:X} 1 0 00"
+    ensure(lines.count(write_permission) == 1, "expected one initialization of the view write permission")
     for changed_rows, expected in (
         ([*lines[:guard_at + 1], "R 80001000 1 0 00", *lines[guard_at + 1:]], "guard touched memory"),
+        ([line if line != write_permission else line[:-1] + "1" for line in lines], "invalidated destination view"),
         ([*lines[:-2], lines[-1]], "HTIF"),
     ):
         changed_log = "\n".join([*changed_rows, ""]).encode("utf-8")
