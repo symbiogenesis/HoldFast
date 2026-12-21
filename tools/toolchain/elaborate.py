@@ -1304,6 +1304,20 @@ class _Elaborator(
         for child in term.args:
             self.restrict(child, scope)
 
+    @contextmanager
+    def _binder_domain(self, binder: _Term) -> Generator[None]:
+        """A specialized telescope can reuse a binder at a different domain."""
+        index = cast("int", binder.value)
+        original = self.types.get(index)
+        self.types[index] = binder.args[0]
+        try:
+            yield
+        finally:
+            if original is None:
+                del self.types[index]
+            else:
+                self.types[index] = original
+
     def infer(self, term: _Term) -> _Term:
         self.tick()
         term = self.resolve(term)
@@ -1331,13 +1345,17 @@ class _Elaborator(
         if kind == "static":
             return term.args[0]
         if kind == "let":
-            return self.substitute(self.infer(term.args[2]), cast("int", term.value), term.args[1])
+            with self._binder_domain(term):
+                body_type = self.infer(term.args[2])
+            return self.substitute(body_type, cast("int", term.value), term.args[1])
         if kind == "pi":
             domain = self.sort(term.args[0])
-            result = self.sort(term.args[1])
+            with self._binder_domain(term):
+                result = self.sort(term.args[1])
             return _term("sort", value=-1 if result == -1 else max(domain, result))
         if kind == "lam":
-            return _term("pi", term.args[0], self.infer(term.args[1]), value=term.value)
+            with self._binder_domain(term):
+                return _term("pi", term.args[0], self.infer(term.args[1]), value=term.value)
         if kind == "app":
             function_type = self.whnf(self.infer(term.args[0]))
             if function_type.kind != "pi":
@@ -1349,7 +1367,9 @@ class _Elaborator(
         if kind in {"prod", "sum"}:
             return _term("sort", value=max(self.sort(term.args[0]), self.sort(term.args[1]), 0))
         if kind == "sigT":
-            return _term("sort", value=max(self.sort(term.args[0]), self.sort(term.args[1].args[1]), 0))
+            domain = self.sort(term.args[0])
+            with self._binder_domain(term.args[1]):
+                return _term("sort", value=max(domain, self.sort(term.args[1].args[1]), 0))
         if kind == "pair":
             return _term("prod", term.args[0], term.args[1])
         if kind == "existT":
@@ -1361,8 +1381,9 @@ class _Elaborator(
             return self.substitute(term.args[1].args[1], cast("int", term.args[1].value), p1)
         if kind == "ex":
             self.sort(term.args[0])
-            if self.whnf(self.infer(term.args[1].args[1])) != _PROP:
-                raise self.fail("type", "existential quantifier body must be a proposition")
+            with self._binder_domain(term.args[1]):
+                if self.whnf(self.infer(term.args[1].args[1])) != _PROP:
+                    raise self.fail("type", "existential quantifier body must be a proposition")
             return _PROP
         if kind == "ex_intro":
             return _term("ex", term.args[0], term.args[1])

@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+module Cursor.Offset;
+
+import Math.Simulation;
+
+public record Cursor(Nat Base, Nat Offset);
+
+public definition Nat Advance(Nat address) => address + 1;
+
+public definition Cursor Bump(Cursor cursor) => Cursor(cursor.Base, cursor.Offset + 1);
+
+public definition Nat Address(Cursor cursor) => cursor.Base + cursor.Offset;
+
+public definition Prop Represents(Nat address, Cursor cursor) => Eq<Nat>(address, Address(cursor));
+
+/// Every finite scan observes the same address with either cursor representation.
+public theorem Agreement(Nat base, Nat offset, Nat count)
+    ensures Simulation.Run<Nat>(Advance, base + offset, count) == Address(Simulation.Run<Cursor>(Bump, Cursor(base, offset), count))
+proof
+{
+    assert Represents(base + offset, Cursor(base, offset));
+    assert forall (Nat x, Cursor p) when x == p.Base + p.Offset => x + 1 == p.Base + (p.Offset + 1);
+    assert Simulation.Run<Nat>(Advance, base + offset, count) == Address(Simulation.Run<Cursor>(Bump, Cursor(base, offset), count)) by Simulation.Preserve<Nat, Cursor>(Advance, Bump, Represents, base + offset, Cursor(base, offset), count);
+}

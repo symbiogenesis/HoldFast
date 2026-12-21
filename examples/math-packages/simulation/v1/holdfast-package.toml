@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "simulation"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Math.Simulation" = "Simulation.hf"
+
+[dependencies]

@@ -989,6 +989,27 @@ the report identifies candidates. Package compatibility and assumption review
 still use the original locks, declarations and client evidence.
 [Package review contract](../assurance/workflow-contract.md#reviewing-a-public-contract-change)
 
+### Proving two representations agree
+
+The [simulation library](../../examples/math-packages/simulation/v1/Simulation.hf)
+defines `Run<T>` by iteration. Its `Preserve<A, B>` theorem takes two
+transitions and a relation between states of different types. If the
+initial states are related and each pair of steps preserves that relation,
+the states are related after any equal number of steps.
+
+The [cursor client](../../examples/math-packages/cursor/v1/Offset.hf) calls
+`Simulation.Preserve<Nat, Cursor>` to compare an absolute address with a
+base and offset. Advancing the absolute address and increasing only the
+offset give the same address after every finite scan. These are natural
+numbers. Machine pointer bounds and write authority require separate proofs.
+
+Qualified calls accept explicit type arguments on exported generic
+declarations. The imported theorem's quantified premises use the caller's
+chosen types. Type checking restores each formal parameter after leaving
+its binder, including on a failed specialization.
+The [replay](../../tools/tests/test_holdfast_simulation.py) checks the locked
+client and provider, swapped types, a wrong initial cursor and a double step.
+
 ### Mapped package inputs
 
 A package can give a declared JSON file a module name. For example, add

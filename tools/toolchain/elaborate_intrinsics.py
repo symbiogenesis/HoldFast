@@ -4091,14 +4091,18 @@ class _IntrinsicsMixin:
         if kind == "generic_application":
             target = self.node(node["value"])
             target_name = self._dotted_member_path(target)
-            if target_name is None or (target["kind"] == "member" and (
-                target_name not in self.records or target_name.split(".", 1)[0] in environment
-            )):
+            if target_name is None:
                 raise self.fail("unsupported", "explicit generics require a declared callable name")
+            if target["kind"] == "member":
+                prefix = target_name.split(".", 1)[0]
+                if prefix in environment or (target_name not in self.records and prefix not in self.module_aliases):
+                    raise self.fail("unsupported", "explicit generics require a declared callable name", target)
             if target_name not in environment and target_name in self.records:
                 binding = self.records[target_name].ctor_binding
             else:
                 binding = self.lookup(target_name, environment, raw=True)
+                if target["kind"] == "member" and not binding.generics:
+                    raise self.fail("unsupported", "explicit generics require a generic declaration", target)
             instantiated = self.instantiate(binding, environment, self.nodes(node["arguments"]))
             if self.navigation is not None:
                 head, _ = self.spine(self.resolve(binding.term))
