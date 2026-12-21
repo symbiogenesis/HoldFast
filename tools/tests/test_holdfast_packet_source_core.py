@@ -412,7 +412,7 @@ def _qualify_packet_source_core_case() -> None:
         "binding_retained_resolution", "binding_retained_contract",
         "binding_auxiliary_erasure", "binding_packet_laws", "binding_resource_restoration",
         "binding_typed_file_erasure", "binding_erased_execution", "binding_erased_header",
-        "binding_erased_scenarios", "binding_erased_resources", "binding_reconstructed_packet",
+        "binding_erased_scenarios", "binding_erased_resources", "binding_guarded_resources", "binding_reconstructed_packet",
     ], "packet file audit must connect the exact source, classifier, caller and changed-specification control")
     ensure(rocq["reconstruction_theorems"] == [
         "PacketTyping.resolve_sound", "PacketTyping.typing_controls",
@@ -425,6 +425,9 @@ def _qualify_packet_source_core_case() -> None:
         "PacketLaws.span_witnesses", "PacketLaws.packet_witnesses", "PacketLaws.check_sound", "PacketLaws.law_controls",
         "PacketResources.arena_preservation", "PacketResources.resource_restoration", "PacketResources.resource_controls",
         "PacketResources.span_classifier", "PacketResources.span_resources", "PacketResources.span_controls",
+        "PacketGuardedResources.checked_descriptors", "PacketGuardedResources.resource_inputs",
+        "PacketGuardedResources.metadata_refusal", "PacketGuardedResources.metadata_frame",
+        "PacketGuardedResources.guarded_execution", "PacketGuardedResources.history_controls",
     ], "the reconstruction audit must include both proofs and controls")
     ensure(rocq["outcome_theorems"] == [
         "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",
@@ -451,7 +454,8 @@ def _qualify_packet_source_core_case() -> None:
     proof_units = ("packet_span_layout.v", "packet_authored_core.v", "packet_source_correspondence.v",
                    "packet_elaborated_execution.v", "packet_package_syntax.v", "packet_outcome_syntax.v",
                    "sync_core.v", "packet_caller.v", "packet_contract.v",
-                   "packet_auxiliary.v", "packet_laws.v", "packet_resources.v")
+                   "packet_auxiliary.v", "packet_laws.v", "packet_resources.v",
+                   "packet_entry_exclusion.v", "packet_entry_bridge.v", "packet_guarded_resources.v")
     module_erasure = cast("dict[str, object]", report["module_erasure"])
     module_units = cast("dict[str, str]", module_erasure["unit_sha256"])
     original = first_slice.packet_gallina(ROOT)

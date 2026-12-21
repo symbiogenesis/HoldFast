@@ -60,11 +60,12 @@ _PACKET_ENTRY_PROOFS: Final = (
     "tools/rocq/packet_entry_exclusion.v", first_slice.PACKET_LAYOUT, _PACKET_ENTRY_BRIDGE,
 )
 _PACKET_COMPOSITION_PROOFS: Final = (
-    first_slice.PACKET_LAYOUT, first_slice.PACKET_SOURCE_PROOF.source,
+    *_PACKET_ENTRY_PROOFS, first_slice.PACKET_SOURCE_PROOF.source,
     "tools/rocq/packet_authored_core.v", "tools/rocq/packet_elaborated_execution.v",
     "tools/rocq/packet_package_syntax.v", "tools/rocq/packet_outcome_syntax.v",
     "tools/rocq/sync_core.v", "tools/rocq/packet_caller.v", "tools/rocq/packet_contract.v",
     "tools/rocq/packet_auxiliary.v", "tools/rocq/packet_laws.v", "tools/rocq/packet_resources.v",
+    "tools/rocq/packet_guarded_resources.v",
 )
 _FRONTEND_EQUIVALENCE_PAIRS: Final = ("width_boundaries_and_range", "first_slice_contextual_literals")
 _FRONTEND_PARTIAL_WORD_OPERATORS: Final = ("%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-")
