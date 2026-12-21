@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: Apache-2.0
+module GradedExchange;
+
+public definition Nat ExactUse(Nat repeated @ NatExact(2), Nat unused @ NatExact(0), Nat last @ NatExact(1)) => repeated + repeated + last;
+
+public definition Nat BoundedUse(Nat repeated @ NatBound(3), Nat unused @ NatBound(0), Nat last @ NatBound(1)) => repeated + repeated + last;
+
+private byte Exchange(ref Span<byte> dst, byte fresh)
+    requires dst.CanRead && dst.CanWrite && dst.Length >= 4usize
+{
+    var window = dst.Slice(1usize, 2usize);
+    let prior = window[0usize];
+    window[0usize] = fresh;
+    return prior;
+}
+
+public union Failure
+{
+    Cancelled;
+}
+
+public Result<byte, Failure> Sequence(ref Span<byte> dst, byte x, byte y, byte z, byte stop)
+    requires dst.CanRead && dst.CanWrite && dst.Length >= 4usize
+{
+    let repeated = Exchange(ref dst, x);
+    Exchange(ref dst, y);
+    if (x == stop)
+    {
+        return Err(Cancelled);
+    }
+    let last = Exchange(ref dst, z);
+    return Ok(repeated.WrappingAdd(repeated).WrappingAdd(last));
+}
