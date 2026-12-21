@@ -228,6 +228,10 @@ carry no completed hours.
 | Q25kf | I | 6 | 3–9 | n/a | n/a |
 | Q25kg | X | 40 | 20–60 | n/a | n/a |
 | Q25ki | I | 2 | 1–3 | n/a | n/a |
+| Q25cc | X | 32 | 16–48 | n/a | n/a |
+| Q25ce | X | 96 | 48–144 | n/a | n/a |
+| Q25eh | X | 640 | 340–940 | n/a | n/a |
+| Q25kh | X | 48 | 24–72 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -3943,6 +3947,17 @@ is the default qualification profile, with no broader `--full` verdict.
 
 #### Q25at · Qualify checked synchronous frontend correspondence
 
+The [framing and guard replay](../../tools/README.md#packet-clight-header)
+checks the short-circuit length tests and conditional disjointness call,
+then separately executes the six statements between widening and the
+checksum. On the generated Q39 binding, Rocq checks three closed equalities,
+two five-assumption results and two seven-assumption execution results in
+[the guard module](../../tools/toolchain/PacketClightGuards.v).
+Changing the magic byte or the disjointness symbol breaks replay.
+The source header, length and checksum errors and the success path now
+select their respective branches. The helper body, clear between the two
+proofs, 73 external operation laws and exit blocks still need proof.
+
 The [header replay](../../tools/README.md#packet-clight-header) binds the
 four calls before widening to twelve Q39 moves. The [controls](../../tools/tests/test_holdfast_packet_clight_header.py)
 refuse eight altered observations. Reading the flags byte in place of the
@@ -3951,8 +3966,10 @@ equalities, two operation and memory theorems with five assumptions each,
 and two execution theorems with the seven call assumptions. The recursive
 check retains the same fifteen context assumptions. The
 [composition](../../tools/toolchain/PacketClightHeader.v#header_to_decision)
-derives the checksum inputs from the scrubbed memory and two pointers,
-conditional on successful guard execution preserving memory and the inputs.
+uses the backing and both descriptor pointers, initialized scrubbed
+memory and the readable destination length. With a complete packet prefix
+and representable length-field offsets, it derives when the checksum
+call is reached and preserves the four parameter registers.
 
 The [checksum rejection theorem](../../tools/toolchain/PacketClightDecision.v#checksum_rejection)
 joins the decision to the erased error constructor, modeled caller reuse
@@ -6018,6 +6035,37 @@ identical Gallina and zero-axiom Rocq 9.3.0 / `rocqchk` replay.
 
 ## Q25cc · Compare borrow-checking alternatives on held-out clients
 
+The [sample rack](../language/loan-analysis.md#held-out-sample-rack) froze
+the independently reviewed observations at `98efe255` before adaptation.
+The ordinary HoldFast frontend accepted the bounds, permissions and
+distinct-index preconditions without a runtime separation test, manual
+client proofs or solver assumptions. Rocq checked 39 closed assumption
+reports for 24 peek and rotate cases, eight selections and six cursor
+cases. All five invalid edits failed at a conflicting access or grant.
+The [native caller](../../tools/tests/fixtures/sample_rack.c) checked the
+32 span cases at both optimization levels, including untouched bytes and
+owner reuse. A deliberately wrong replacement failed before reuse.
+The associated-item cursor has model evidence only. With a warm parser,
+one guest run spent 65.7 ms in parsing and elaboration, 7.2–56.8 ms per
+negative edit, 1,004 ms in proof replay and 125 ms building and running C11.
+
+Windows ARM64 Rust nightly `2026-11-20` produced eight accepted runs and
+27 located refusals. All four modes refused direct rotation with E0506.
+Splitting the branch and using `get_disjoint_mut` adds dynamic bounds and
+overlap checks. Only explicit NLL needed the selection loan moved into
+the success branch. The cursor passed in all four modes and with the next
+trait solver. Compiler invocations took 91–335 ms including linking for
+accepted cases.
+
+Linux ARM64 Ante `3916c257` refused direct one-byte row replacement
+and both conflicting edits in 655–710 ms each. The separate-owner
+rewrite uses twelve index cases, ordinary indexing and panic effects.
+It passed all 24 observations in 1.665 s including compilation. The
+implemented subset excludes conditional returned views and associated
+items. No case exhausted its budget. These wall times cover different
+operations and cache states and cannot rank checker speed.
+[Replay controls](../../tools/tests/test_holdfast_sample_rack.py)
+
 The lending cursor grants two exclusive associated items in sequence. The
 positive client writes through the first item before the second grant.
 The invalid edit defers that write, so the ordinary HoldFast build identifies
@@ -6028,7 +6076,6 @@ All four pinned Rust modes accept the sequential write and reject the
 retained loan at the second grant. Ante reports this case as unsupported.
 The generated HoldFast model replays writeback and untouched fields for
 arbitrary byte values in both initial cursor states, with closed assumptions.
-Independent-client qualification remains open.
 [Lending cursor comparison](../../tools/tests/test_holdfast_borrow_comparison.py#_lending_pair_cursor)
 
 The nested-row trial starts with three nonempty rows, borrows one of the
@@ -6161,8 +6208,7 @@ The Windows ARM64 Rust comparison checks 138 pinned configurations and
 records 48 passing observation runs and 90 expected refusals. The earlier
 126-configuration run also recorded 756 check-only measurements. The sample
 includes elapsed time and resident memory at compiler pass boundaries under
-uncontrolled caches. Matched HoldFast performance and held-out client
-qualification remain open.
+uncontrolled caches. The samples do not establish matched HoldFast performance.
 [Comparison command](../../tools/README.md#commands)
 
 The same compiler accepts the conditional shared return in legacy and Alpha.
@@ -6255,8 +6301,7 @@ NLL, legacy, Alpha and next-generation trait solver runs agree on both cases.
 `python tools/run.py holdfast-borrow-compare` replays 114 pinned Rust
 configurations, including 40 accepted observation tests and 74 expected
 refusals. The unflagged default agrees with Alpha on the shared fixtures.
-Held-out clients, matched checker cost measurements and checked runtime
-correspondence remain open.
+This comparison covers decisions and observations only.
 
 At HoldFast `d0783da`, the Windows ARM64 comparison at Rust nightly
 `2026-11-20` checks 254 configurations. There are 91 accepted observation
@@ -6384,6 +6429,25 @@ compilation (`188` assembly lines without `-fstruct-passing`). External
 <a id="q25ce-trial-a-selected-local-borrowing-alias-extension"></a>
 
 ## Q25ce · Trial a selected local borrowing-alias extension
+
+The [rack comparison](#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
+required separate owners or a checked split for the two peer rewrites.
+The [selected local alias](../language/local-shared-alias.md) tests the
+case where both handles need the same record. An observer must see a
+writer's update while preserving an earlier snapshot and the other field.
+The [replay](../../tools/tests/test_holdfast_shared_rack.py) checks resolved
+captures and compares both control paths to the loan machine. Rocq and
+`rocqchk` audit 15 emitted definitions and assertions and three trial
+theorems. The proof preserves arbitrary backing identity, checks cleanup
+in reverse order and discharges the diagnostic's conservative return
+capture for this three-byte result.
+
+The C11 replay checks all 33,554,432 inputs at each of `-O0` and `-O2`,
+including caller reuse. Substituting a snapshot for a reread or writing the
+wrong field fails the oracle. Refusal controls cover stale facts, exclusive
+promotion, interference, expired handles and escape. Qualification covers
+only local aliases of the stable integer record. The movable cleanup
+holder below remains a separate, unselected design.
 
 Rocq replays transferring the release duty of a stable backing into a cleanup
 holder with a live exclusive child. The normal and early exits preserve the
@@ -7503,13 +7567,26 @@ Live production upgrade execution and human/agent effort telemetry remain open.
 
 ## Q25ei · Trial hosted application usability and recovery
 
+The [HTTP trial](../../tools/tests/fixtures/rain_trial.mts) on the
+[qualified binding](#q25eh-qualify-a-hosted-application-runtime-and-foreign-bindings)
+checked disconnect before submission, storage abort, lost reply after
+commit, retry in a fresh process and conflicting key reuse against the
+SQLite rows. At `f2c11b93` on WSL2 ARM64 with ext4, 30 alternating
+pairs of 256 requests verified 15,360 responses and rows. Hosted median
+latency was 8.027 ms against 8.075 ms for TypeScript. Maximum server
+peak memory was 93,460 against 93,124 KiB. The ratios of 0.994 and
+1.004 met the [twofold limits](../language/application-profile.md#rain-gauge-application).
+This comparison makes no speedup claim. The raw sample file's SHA-256 is
+`32c59fe1f182b169acf8b35262698bb6c8abf0f707b020ad33fff439d9c10a1c`.
+Independent setup, debugging, repair, blocking behavior, helper extraction
+and library upgrade comparisons remain open.
+
 The [SQLite recovery fixture](../../tools/tests/fixtures/hosted_recovery.py)
 exercises cancellation before submission, atomic rollback, and a durable commit
 with a lost reply. A fresh process recovers the original result from its key.
 Replaying the same request or conflicting contents leaves the durable effects
 intact. The independent oracle reads the effect table directly. These tests
-exercise the Python binding. The selected application and foreign boundary
-retain their own qualification requirements.
+exercise the Python binding independently of the HTTP server.
 [Hosted recovery controls](../../tools/tests/test_holdfast_hosted_recovery.py)
 
 <a id="q25fd-close-the-mechanized-graded-core-review-limits"></a>
@@ -10113,3 +10190,47 @@ The operation receipts identify the emitted initializer, and two 257-byte
 controls refuse with the representation limit.
 [Elaboration contract](../tooling/elaboration-prototype.md) ·
 [Controls](../../tools/tests/test_holdfast_sync_lowering.py)
+
+<a id="q25kh-trial-typed-mutations-against-checked-package-specifications"></a>
+
+## Q25kh · Trial typed mutations against checked package specifications
+
+The [dispatch trial](../tooling/tooling-protocols.md#replaying-the-dispatch-trial)
+froze a provider and independently specified importing client at `560bff52`.
+The baseline replay covered 21 exports with no kernel assumptions. A
+precondition, division refinement, overlapping loans and a client theorem
+killed four edits. An offline counterexample distinguished the theorem
+failure. The online behavior change survived the client checks but failed
+the independent oracle. Returning the online flag in the offline branch
+was equivalent on all four inputs. A wrong-type replacement was invalid
+and an expired audit was inconclusive.
+[Controls](../../tools/tests/test_holdfast_package_mutation.py)
+reject stale equivalence evidence.
+
+<a id="q25eh-qualify-a-hosted-application-runtime-and-foreign-bindings"></a>
+
+## Q25eh · Qualify a hosted application runtime and foreign bindings
+
+The [rain gauge](../language/application-profile.md#rain-gauge-application)
+froze its observations, TypeScript baseline and thresholds at `b11cf946`.
+The Safe trial uses Linux ARM64 LP64, Node.js 22.23.5, Node-API 10 and
+SQLite 3.54.1. The [shared source](../../tools/tests/fixtures/rain.hf)
+checks the range and band. Rocq replays the emitted operations, exact
+classification and bounded publication laws without axioms. The bounded
+C11 builds at `-O0` and `-O2` and the loaded native add-on agreed with
+the independent oracle on all 65,536 inputs. All nine scalar ABIs passed
+extreme-value probes without mathematical integers in the runtime ABI.
+The [nominal scalar trial](../../tools/tests/test_holdfast_distinct_abi.py)
+also checks construction, projection, calls and reference updates over
+the complete 16-bit domain, and rejects an unrelated type or wider payload.
+
+The [binding](../language/application-profile.md#binding-operation-costs-and-evidence)
+checks frame length, UTF-8 and ranges on entry and validates the callback
+result. The [trial](../../tools/toolchain/hosted_rain.py) exercised garbage
+collection, a reference cycle, reentry, close during callback, stale
+handles, exhaustion and exception translation. Queue growth preserved
+FIFO order, refused failed allocation atomically and released storage
+and the retained callback on close. Four full records require 80 bytes,
+with 120 bytes during the final growth. The native adapter, host,
+compiler, libraries and database remain trusted at this endpoint.
+These observations do not qualify a deployed CHERI image.

@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import Std.Collections.Vec.module, type
+
+replace (row: mut Vec U8): Unit can Panic, Mutate 'row =
+    Vec.clear row
+    Vec.push row 115u8
+
+sample (rows: mut Vec (Vec U8)) (i: Usz) (j: Usz) (peek: Bool): U8 can Panic, Mutate 'rows! =
+    if i == j then 0u8
+    else
+        selected = rows.[i].[0]
+        if peek then
+            original = selected.*
+            replace rows.[i]
+            original
+        else
+            replace rows.[j]
+            selected.*
+
+main () = ()

@@ -166,6 +166,26 @@ def trials(mode: str) -> tuple[Trial, ...]:
     return common
 
 
+def rack_trials(mode: str) -> tuple[Trial, ...]:
+    fixture = "sample_rack.rs"
+    reset = (("E0506", "reset"),) if mode == "off" else ()
+    cursor = (
+        Trial(fixture, None),
+        Trial(fixture, "retained_item", (("E0499", "second-grant"),)),
+        Trial(fixture, "live_owner", (("E0506", "live-owner"),)),
+    )
+    additional = tuple(Trial(t.fixture, t.configuration, t.expected, next_solver=True)
+                       for t in cursor) if mode == "default" else ()
+    return (
+        Trial(fixture, "rotate", (("E0506", "rotate"),)),
+        Trial(fixture, "rotate_overlap", (("E0506", "rotate-overlap"),)),
+        Trial(fixture, "late_peek", (("E0506", "late-peek"),)),
+        Trial(fixture, "conditional", reset),
+        Trial(fixture, "stale_result", (("E0506", "stale-result"),)),
+        *cursor, *additional,
+    )
+
+
 def _errors(output: str, fixture: str) -> list[LocatedDiagnostic]:
     errors: list[LocatedDiagnostic] = []
     for line in output.splitlines():
@@ -246,7 +266,8 @@ def _run_trial(compiler: list[str], mode: str, trial: Trial, work: Path, *, meas
                                  "observations": "n/a" if expected else "passed"}
     if measure:
         result["analysis_timing"] = _measure_analysis(argv, work, trial.fixture, expected)
-    _check_compile([*argv, *output_flags], work, trial.fixture, expected)
+    _, elapsed = _check_compile([*argv, *output_flags], work, trial.fixture, expected)
+    result["compile_ns"] = elapsed
     if not expected:
         output = subprocess.run([str(binary), "--exact", "expected_observations"], cwd=work,
                                 capture_output=True, text=True, encoding="utf-8",
@@ -323,6 +344,7 @@ def resolve_rustc_command() -> list[str]:
 
 def compare(
     root: Path, *, measure: bool = False, ante_checkout: Path | None = None, nested_rows_only: bool = False,
+    rack: bool = False,
 ) -> dict[str, object]:
     compiler = resolve_rustc_command()
     version = subprocess.run([*compiler, "-vV"], cwd=root, capture_output=True, text=True,
@@ -334,7 +356,8 @@ def compare(
     if host is None:
         raise ValueError("rustc did not identify its host")
     fixtures = root / "tools" / "tests" / "fixtures"
-    selected = [(mode, trial) for mode in MODES for trial in trials(mode)
+    cases = rack_trials if rack else trials
+    selected = [(mode, trial) for mode in MODES for trial in cases(mode)
                 if not nested_rows_only or trial.fixture == NESTED_ROWS]
     with tempfile.TemporaryDirectory(prefix="holdfast-borrow-compare-") as temporary:
         work = Path(temporary)
@@ -362,9 +385,10 @@ def compare(
         "rustc": {"toolchain": NIGHTLY, "revision": REVISION, "host": host},
         "edition": EDITION,
         "sources_sha256": sources,
-        "comparison_matrix": _comparison_matrix(results),
         "results": results,
     }
+    if not rack:
+        report["comparison_matrix"] = _comparison_matrix(results)
     if ante is not None:
         report["ante"] = ante
     if measure:
@@ -382,6 +406,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--ante-checkout", type=Path,
                         help="build pinned Ante from this checkout and replay the nested-row comparison")
     parser.add_argument("--nested-rows-only", action="store_true", help="select the nested-row Rust trials")
+    parser.add_argument("--rack-holdfast", action="store_true", help="replay the sample rack in Rocq")
+    parser.add_argument("--rack-rust", action="store_true", help="compare Rust modes on the sample rack")
+    parser.add_argument("--rack-ante", type=Path, metavar="CHECKOUT", help="check sample rack invalidation in Ante")
     parser.add_argument("--mfdd", nargs="?", const=6, type=int, metavar="CHOICES",
                         help="compare enumerated and guarded loan joins (default 6 choices)")
     parser.add_argument("--research-origins", action="store_true",
@@ -393,11 +420,25 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--swiftc", metavar="PATH", help="replay only the pinned Swift 6.4.2 lending comparison")
     args = parser.parse_args(argv)
     standalone_modes = sum((args.mfdd is not None, args.research_origins, args.swiftc is not None,
-                            args.cleanup_tags is not None, args.cleanup_batch is not None))
-    if standalone_modes > 1 or (standalone_modes and (args.measure or args.ante_checkout or args.nested_rows_only)):
+                            args.cleanup_tags is not None, args.cleanup_batch is not None,
+                            args.rack_holdfast, args.rack_rust, args.rack_ante is not None))
+    if standalone_modes > 1 or (standalone_modes and (
+        (args.measure and not args.rack_rust) or args.ante_checkout or args.nested_rows_only
+    )):
         parser.error("select one standalone comparison or the Rust and Ante comparison options")
     try:
-        if args.cleanup_batch is not None:
+        if args.rack_holdfast:
+            from toolchain import sample_rack
+
+            report = sample_rack.replay(corpus.find_root())
+        elif args.rack_ante is not None:
+            fixtures = corpus.find_root() / "tools" / "tests" / "fixtures"
+            sources: dict[str, str] = {}
+            with tempfile.TemporaryDirectory(prefix="holdfast-rack-ante-") as temporary:
+                ante = compare_ante(args.rack_ante, fixtures, Path(temporary), sources, rack=True)
+            report = {"ante": ante, "sources_sha256": sources,
+                      "unsupported": ["conditional view return", "associated-item lending"]}
+        elif args.cleanup_batch is not None:
             report = loan_disclosure.batch_report(args.cleanup_batch)
         elif args.cleanup_tags is not None:
             report = loan_disclosure.report(args.cleanup_tags)
@@ -411,7 +452,7 @@ def main(argv: list[str]) -> int:
             report = loan_research_compare.compare()
         else:
             report = compare(corpus.find_root(), measure=args.measure, ante_checkout=args.ante_checkout,
-                             nested_rows_only=args.nested_rows_only)
+                             nested_rows_only=args.nested_rows_only, rack=args.rack_rust)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"FAIL holdfast-borrow-compare: {error}", file=sys.stderr)
         return 1

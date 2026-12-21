@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+module SampleRack;
+
+public byte Sample(ref Span<byte> rack, usize i, usize j, bool peek)
+    ~> writes(rack)
+    requires rack.CanRead && rack.CanWrite
+    requires rack.Length == 4usize
+    requires i < 4usize && j < 4usize && i != j
+{
+    let sample = rack.Slice(i, 1usize).ReadOnly();
+    if (peek) {
+        let original = sample[0usize];
+        rack[i] = 115u8;
+        return original;
+    }
+    rack[j] = 115u8;
+    return sample[0usize];
+}
+
+public record Reading<region 'rack>(in<'rack> Span<byte> Bin);
+
+public Result<Reading<'rack>, bool> SelectOrReset<region 'rack>(ref<'rack> Span<byte> rack, usize i, bool keep)
+    ~> writes(rack)
+    requires rack.CanRead && rack.CanWrite
+    requires rack.Length == 4usize
+    requires i < 4usize
+{
+    let chosen = rack.Slice(i, 1usize).ReadOnly();
+    if (keep) {
+        return Ok(Reading(in chosen));
+    }
+    rack[i] = 115u8;
+    return Err(false);
+}
+
+public Unit ReuseBin(ref Span<byte> rack, usize i)
+    ~> writes(rack)
+    requires rack.CanRead && rack.CanWrite
+    requires rack.Length == 4usize
+    requires i < 4usize
+{
+    rack[i] = 222u8;
+}
+
+public record RackCursor(byte Left, byte First, byte Second, byte Right, bool Started);
+
+public interface Lender {
+    type Item<region 'next>;
+    public This.Item<'next> Lend<region 'next>(ref<'next> This self);
+}
+
+public impl RackCursor : Lender {
+    type Item<region 'next> = ref<'next> byte;
+
+    public ref<'next> byte Lend<region 'next>(ref<'next> RackCursor self)
+    {
+        if (!self.Started) {
+            self = RackCursor(self.Left, self.First, self.Second, self.Right, true);
+            return ref self.First;
+        }
+        return ref self.Second;
+    }
+}
+
+public Result<byte, bool> SamplePair(ref RackCursor rack, byte limit, bool duplicate)
+{
+    if (limit == 1u8) {
+        return Err(false);
+    }
+    let first = RackCursor.Lend(ref rack);
+    let byte saved = first;
+    if (limit == 2u8) {
+        return Err(false);
+    }
+    let second = RackCursor.Lend(ref rack);
+    let byte prior = second;
+    if (duplicate) {
+        second = saved;
+    }
+    return Ok(prior);
+}
+
+public Unit ReuseCursor(ref RackCursor rack)
+{
+    rack = RackCursor(rack.Left, rack.First, 222u8, rack.Right, rack.Started);
+}

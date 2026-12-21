@@ -2404,7 +2404,7 @@ def main(argv: list[str] | None = None) -> int:
         ("check-packet-decision", _run_check_packet_representation,
          "replay the validator's Q39 checksum arguments, call and rejection decision against the source exit"),
         ("check-packet-header", _run_check_packet_representation,
-         "replay four Q39 validator header reads, length widening and the conditional checksum decision"),
+         "replay Q39 framing, header reads, guarded extents and the checksum decision"),
     ):
         c_clight = commands.add_parser(name, help=description)
         c_clight.set_defaults(report=run)

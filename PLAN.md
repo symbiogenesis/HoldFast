@@ -39,14 +39,14 @@ resolves the reader from its Clight definition and derives the cursor from
 six descriptor stores. The [loop proof](tools/README.md#packet-clight-loop) derives the counter
 and accumulator from entry, follows the guard and XOR across four
 iterations and returns the elaborated checksum. The
-[header proof](tools/README.md#packet-clight-header) derives all four bytes
-and the widened length from post-scrub memory. Given successful guards that
-preserve memory and the five inputs, the [decision proof](tools/README.md#packet-clight-decision)
-runs that loop from the validator and selects the checksum rejection
-block exactly on the corresponding source error. For represented spans,
-the memory at that point matches the erased validator's destination and
-packet bytes. Execution of the result stores and return remains open.
-The external semantics of 39 typed operations remain premises.
+[validator proofs](tools/README.md#packet-clight-header) execute the
+short-circuit framing checks up to the disjointness helper's contract.
+After a modeled eight-byte scrub they derive the four header reads,
+widen the length and check the header and both extents. When those
+checks pass, the [decision](tools/README.md#packet-clight-decision)
+runs the checksum loop. Each path selects the corresponding source
+branch. The actual clear, helper body, exit blocks and external semantics
+of 73 typed operations remain open.
 
 **Still required for deployment.** Establish the entry memory mapping
 and temporary values, discharge the external operation laws and compose the
@@ -69,7 +69,7 @@ The [capacity example](#elapsed-time-and-staffing) covers the full backlog.
 
 | Owner | Work that can proceed before deployment | Hand off to the next proof |
 | --- | --- | --- |
-| [Frontend](#q25at) | Bind the internal [node comparison](tools/README.md#packet-clight-representation) to the qualified compiler. Prove the external laws of the [39 typed operations](tools/README.md#packet-clight-header). Execute the framing checks, scrub and six intervening guard statements. Compose the decision with both exit paths, destination updates and [erased validator](docs/assurance/completion-log.md#q25hv-join-the-checked-packet-file-to-execution-after-theorem-erasure). | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
+| [Frontend](#q25at) | Bind the internal [node comparison](tools/README.md#packet-clight-representation) to the qualified compiler. Prove the external laws of the [73 typed operations](tools/README.md#packet-clight-header). Prove the disjointness helper contract and connect framing to the header reads through the actual scrub. Compose the decision with both exit paths, destination updates and [erased validator](docs/assurance/completion-log.md#q25hv-join-the-checked-packet-file-to-execution-after-theorem-erasure). | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
 | [Core](#q25as) and [resources](#q25an) | Instantiate the [span and caller proof](tools/rocq/packet_resources.v) with the admitted byte bank, initialized descriptors and address correspondence. | Connect owner reuse and live-write refusal to the installed caller and the returned capability. Check the independent packet and destination frames on every exit. |
 | [Compiler](#q25ao), [context](#q25ap) and [admission](#q25aq) | Review the Clight call, purecap ABI, observations and adversarial contexts together. In parallel, prove how calls and failures compose, how protected entry establishes the descriptor premises, and how TAL and image validation compose, each against explicit producer statements. | Apply the proofs to the actual compiler, installed caller and linked bytes. Check raw-entry exclusion and the untaken-branch mutation on the release image. |
 | [Receipts](#q25ar) | Replay the packet evidence and frozen copy-service baseline. Collect the independent hosted and installation inputs for both clients as they arrive. | Publish each checked packet receipt immediately. Keep both [Q25aq](#q25aq) and Q25ar open for the second client. |
@@ -186,11 +186,11 @@ inventory, including exports neither client uses.
 | Accepted validator and required machine and frontend laws | Publish [primitive representations](#q25aw) as each passes. Feed the relevant laws straight to [ownership](#q25ay) and then the represented operations to [general lowering](#q25az). Start with byte access, checked arithmetic, spans and initialized slots. Return a checked lowering receipt per operation to both libraries for runtime qualification. Continue text and formatting alongside the copy operations. |
 | Core loan derivations, locked package graph | Qualify implicit `ref` receiver reservations ([Q25cd](#q25cd)). Use [checked package effect inference](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages) for release exports and internal helpers. |
 | Natural grade derivations, checked source and resource interpretations | Qualify [default graded checking](docs/language/first-release.md#default-graded-checking) through [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and the [graded client replay](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment). |
-| Checked loan derivations, concrete resource laws and frozen comparison inputs | Qualify [default borrow checking](docs/language/first-release.md#default-borrow-checking) through the [held-out comparison](#q25cc) and [loop borrowing](#q25cf). |
+| Checked loan derivations, concrete resource laws and frozen comparison inputs | Qualify [default borrow checking](docs/language/first-release.md#default-borrow-checking) through the [held-out comparison](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients) and [loop borrowing](#q25cf). |
 | Public package interfaces and represented operations | Join the [common helpers](docs/assurance/completion-log.md#q25hj-package-common-values-arithmetic-bytes-and-text-helpers), [byte collections](docs/tooling/bounded-collections.md) and [bounded algorithms](docs/assurance/completion-log.md#q25hl-publish-reusable-algorithms-and-proofs-for-bounded-sequences) to their release representations. Finish the [collection ownership and lowering proofs](#q25hk). |
 | Installed candidate with all three library families | Use the [offline reference](docs/tooling/authoring-tools.md#offline-library-reference) and [lookup exercise](examples/lookup.md) for the [first-hour trial](#q25hn). Run separate new developers concurrently on Windows and Linux. Require both hosts to pass on the same candidate. |
 | Both clients admitted, required language checks and first-hour trial passed | Close shared evidence coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
-| Independent hosted application and pinned host | Freeze the application, ABI and baseline ([Q25eh](#q25eh)). Use the common language rules and qualify the hosted runtime and bindings through their own evidence endpoint. Exercise the actual application workflow and recovery once those interfaces qualify ([Q25ei](#q25ei)). |
+| Independent hosted application and pinned host | Use the [qualified rain gauge binding](docs/assurance/completion-log.md#q25eh-qualify-a-hosted-application-runtime-and-foreign-bindings) and TypeScript baseline for the [application usability and recovery trial](#q25ei). |
 
 Use the [lower bound searches](examples/lower_bound.hf) and their overflow, off-by-one and stalled
 loop variants for the [range lemmas](docs/assurance/completion-log.md#q25hp-qualify-sequential-contract-well-formedness-and-bounded-range-quantifier-lemmas), [diagnostics](docs/assurance/completion-log.md#q25hq-qualify-clause-attributed-refuted-vs-unproved-diagnostics) and
@@ -529,7 +529,7 @@ its shared owner, leaving the concrete Q35 obligations open.
 
 - [ ] **Q25bc · Publish a supported and reproducible release closure** · 43 h, range 29–57 · I
   - **Owner** `holdfast-release`
-  - **Start** Use the [accepted validator](#q25ba), [independent package trial](#q25bb), qualified [receiver borrowing](#q25cd) and [package effect inference](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages), and all required [producer receipts](#q25ar). Use the selected default grading evidence from [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and [Q25by](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment), and default borrowing evidence from [Q25cc](#q25cc) and [Q25cf](#q25cf).
+  - **Start** Use the [accepted validator](#q25ba), [independent package trial](#q25bb), qualified [receiver borrowing](#q25cd) and [package effect inference](docs/assurance/completion-log.md#q25em-qualify-closed-effect-inference-within-release-packages), and all required [producer receipts](#q25ar). Use the selected default grading evidence from [Q25be](#q25be), [Q25bj](docs/assurance/completion-log.md#q25bj-reconstruct-checked-graded-domain-evidence) and [Q25by](docs/assurance/completion-log.md#q25by-compare-fixed-modes-with-a-bounded-grading-increment), and default borrowing evidence from [Q25cc](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients) and [Q25cf](#q25cf).
   - **Check** Publish the versioned language and libraries, conformance and refusal corpus, compatibility policy, installation guide, tutorial, reference, dependency notices and reproducible Windows and Linux artifacts. Verify cold installation, build and proof replay, and obtain independent release review. Name each published guarantee's endpoint. Assess feasibility, recurring developer value and adoption separately, including setup, maintenance and per-case target tradeoffs within hard limits. [Adoption protocol](docs/assurance/workflow-contract.md#first-release-qualification-and-adoption).
   - Include the [public library and its checked examples](docs/tooling/authoring-tools.md#offline-library-reference) in the candidate bundle. Require the [installed developer trial](#q25hn) to pass on those exact contents before publication.
   - Run the [packet walkthrough](docs/tooling/packet-walkthrough.md) from the release installation. Check the three published byte traces and the diagnostic for each edited program.
@@ -635,28 +635,19 @@ of [Q25be](#q25be) separately so the wider handler and cell proofs can follow.
 | Each selected combination | Extend [target transport](#q25bu) and [security and admission](#q25bv) from the shared theorems. Recheck cross-feature interactions, leakage and resource limits. Keep the service and combined verdicts separate. |
 | Device or allocation client | Share generation, quiescence and backing-reuse lemmas where their premises match. The [arena](#q25bs) needs the [driver's](#q25ej) DMA and ordering evidence. The [pool](#q25bx) supplies allocation laws to the [private queue](#q25ea). Each client still proves its release condition and accounts for its full reservation. |
 
-Run the [hosted application](#q25eh), [secret-processing](#q25ek) and
+Run the [hosted application trial](#q25ei), [secret-processing](#q25ek) and
 [device](#q25ej) trials independently as their own prerequisites pass.
 Share checked source laws across profiles. Check each foreign boundary,
 observation model and executable at its declared endpoint.
-
-<a id="q25eh"></a>
-
-- [ ] **Q25eh · Qualify a hosted application runtime and foreign bindings** · 640 h, range 340–940 · X
-  - **Owner** `hosted-runtime`
-  - **Start** Select one independent application, pinned host and ABI, capability policy and executable semantics. Use checked shared language and resource rules as the relevant producers qualify.
-  - **Check** Qualify the shared operations on both profiles and the hosted collection, allocation and cleanup behavior. Exercise validation, retained or moving foreign state, reentry, expired handles, exhaustion and exception translation. State the runtime and binding trust base under the selected assurance policy. [Hosted allocation](docs/language/application-profile.md#shared-language-and-hosted-libraries) · [Foreign calls and callbacks](docs/language/application-profile.md#foreign-calls-and-callbacks)
-  - Accelerate FFI/handle ownership and state-protocol proofs with `Diaframe`, [Q25fp](docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness), and [Q25fe](docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations).
-  - Verify native fixed-width scalar ABI lowering with zero `Nat`/`BigInt` runtime leakage under [the hosted profile](docs/language/application-profile.md#shared-language-and-hosted-libraries).
 
 <a id="q25ei"></a>
 
 - [ ] **Q25ei · Trial hosted application usability and recovery** · 240 h, range 120–360 · X
   - **Owner** `hosted-client`
-  - **Start** Use the [qualified hosted runtime](#q25eh), the independently chosen app, and the frozen workload, C# or TypeScript baseline and thresholds.
+  - **Start** Use the [qualified hosted runtime](docs/assurance/completion-log.md#q25eh-qualify-a-hosted-application-runtime-and-foreign-bindings), the independently chosen app, and the frozen workload, C# or TypeScript baseline and thresholds.
   - **Check** Run and debug the selected application across its qualified foreign boundary. Replay helper extraction and a library upgrade. Evaluate the specified progress assumptions and measure application repair, edit-to-run, binding and runtime costs. [Application acceptance](docs/language/application-profile.md#application-acceptance) · [Progress claims](docs/assurance/verification-strategy.md#progress-at-a-component-boundary)
-  - The [hosted replay fixture](docs/language/application-profile.md#cancellation-and-transactions) uses durable operation keys. Reuse the [provider trial](docs/assurance/completion-log.md#q25il-bind-services-statically-for-deterministic-tests) cases through the application's actual binding. Exercise late cancellation, loss of acknowledgement after durable commit, and retry after process restart. [Hosted recovery evidence](docs/assurance/completion-log.md#q25ei-trial-hosted-application-usability-and-recovery)
-  - Bind [foreign result validation](docs/language/application-profile.md#refined-foreign-results) and [blocking calls](docs/language/application-profile.md#blocking-foreign-calls) to the selected host. Exercise a false foreign result, cancellation during blocking work and bounded [typed error context](docs/language/application-profile.md#typed-error-context) on the failure route.
+  - Preserve the [durable operation keys](docs/language/application-profile.md#cancellation-and-transactions), lost reply, restart, rollback and conflicting reuse cases through the application's actual binding. Extend the [recovery trial](docs/assurance/completion-log.md#q25ei-trial-hosted-application-usability-and-recovery) to cancellation during blocking work and the upgraded library.
+  - Keep [foreign result validation](docs/language/application-profile.md#refined-foreign-results) on callbacks. Check [blocking calls](docs/language/application-profile.md#blocking-foreign-calls) and bounded [typed error context](docs/language/application-profile.md#typed-error-context) on the failure route.
 
 <a id="q25ej"></a>
 
@@ -825,27 +816,6 @@ observation model and executable at its declared endpoint.
   - **Start** After the [supported release](#q25bc), select an independent consumer that needs a bounded FIFO with a borrowed front element. Use the [bounded pool](#q25bx) and checked private capability load/store and layout laws. Freeze the public behavior, manual baseline, target, evidence endpoint and acceptable caller and target costs before implementation.
   - **Check** Run the [linked-queue trial](docs/assurance/workflow-contract.md#private-linked-queue-trial). Verify the private link and reclamation invariant, replay the importing client's FIFO proof, and obtain the queue client's own final-image receipt. Record every representation detail the caller had to supply and the measured cost per operation. If the released rules cannot express the queue, record the smallest missing law and price its implementation separately. The estimate covers the sequential trial using existing producers.
 
-<a id="q25cc"></a>
-
-- [ ] **Q25cc · Compare borrow-checking alternatives on held-out clients** · 32 h, range 16–48 · X
-  - **Owner:** `borrow-comparison`. **Start:** Compare proof-backed disjoint symbolic indices against pinned Rust modes on a paired source fixture. Select held-out clients with independent intended behavior and freeze their baseline before adaptation. **Check:** Run the [borrow comparison boundary](docs/language/loan-analysis.md#conditional-borrowing-comparison) on the default HoldFast build with fixed behavior and evidence endpoints. Include conditional returned borrows, lending iteration and higher-ranked or associated-item composition, comparing pinned default and experimental Rust modes and the implemented Ante subset on matched positives and invalid neighbors. Report unsupported cases and budget exhaustion.
-  - Freeze a held-out shared-view client with an owner update after the view's last use on one path and a symbolically disjoint update while the view is live on another. Require the returned value, owner writeback, untouched frame and restoration on every exit. Move a use after a conflicting write and substitute an overlapping footprint in separate invalid edits. Replay both failures at the responsible access. Compare direct acceptance against each pinned Rust mode, and record the annotations, proof terms and dynamic checks required by passing rewrites.
-  - Use the branch-view trial's access orders, writeback, frame and passing Rust rewrite in the independent trial. [Branch-view replay](docs/language/loan-analysis.md#branch-local-view-use)
-  - Hold two exclusive element loans from one owner under scoped evidence that the indices differ. Write through both and check the restored owner contents. Force the second loan to reuse the first index and require rejection at the call. Report direct Rust acceptance and any safe rewrite separately, including its source edits and required runtime checks.
-  - Reuse the symbolic-index, nested-row, local shared and exclusive borrow, mixed-loan and owner-coordinate trials. Carry their separation and restoration checks into held-out control-flow cases, including views valid across all prior write histories. [Nested row invalidation](docs/language/loan-analysis.md#nested-row-invalidation) · [Partial evidence](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
-  - Source-lowered diagnostics keep positive index offsets on the establishing path. A sibling branch, an unproved incoming path or an intervening offset write leaves overlap unresolved. [Guard evidence](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
-  - The source CFG carries strict index separation from false non-strict comparisons across short-circuit joins. It retains overlap on a path where an unrelated conjunct fails or a required offset fact becomes stale. [Failure-edge evidence](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
-  - Chained comparisons expose established index separation to later operands, track the failed comparator on each exit and discard invalidated facts after an index write. [Comparison-chain controls](tools/tests/test_holdfast_loans.py)
-  - Nested field and index projections keep their originating loan live through the access. The default frontend accepts a new grant after the final projected use, and the diagnostic locates the new grant, original grant and remaining use when they overlap. [Projection and writeback replay](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
-  - Extend checked source and restoration through conditional returns, lending filter-return loops and higher-ranked clients. Use branch-specific grants to test a joined handle whose write conflicts on one incoming path. Connect reported loan ends and conflicts to checked derivations. [Join controls](docs/language/loan-analysis.md#diagnostic-disposition) · [Lending comparison](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
-  - Generated branch swaps compare enumerated CFG analysis with guarded loan and restoration witnesses. Fixed field projections and local origin transfer have separate differential trials. The locked build can report observed input roots on checked return paths, and Swift has a pinned lending comparison. Extend these trials to independent clients and measure replay at the represented endpoint. [Research trials](docs/language/loan-analysis.md#borrow-research-trials) · [Comparison evidence](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients)
-
-<a id="q25ce"></a>
-
-- [ ] **Q25ce · Trial a selected local borrowing-alias extension** · 96 h, range 48–144 · X
-  - **Owner:** `borrow-alias`. **Start:** Measured alias need and borrow-comparison selection. **Check:** Qualify one selected local-alias rule with explicit identity/lifetime, restoration, interference and escape controls under the [borrowing promotion contract](docs/language/core-design.md#borrow-analysis-promotion). No general alias facility follows from this envelope.
-  - The abstract movable-handle trial checks a unique release duty and fixed backing while a child loan stays live. A source client still needs checked capture, cleanup and represented lowering. [Resource replay](docs/assurance/completion-log.md#q25ce-trial-a-selected-local-borrowing-alias-extension)
-
 <a id="q25cf"></a>
 
 - [ ] **Q25cf · Trial selected loop-carried borrowing**
@@ -1001,13 +971,6 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
   - Exercise [locked external inputs](docs/extensions/metaprogramming.md#locked-external-inputs-and-replay) on a client that replays with its original input source unavailable. Refuse changed bytes and missing inputs. Include [explicit dictionary selection](docs/extensions/metaprogramming.md#named-dictionaries-and-explicit-selection) when the client uses multiple lawful implementations of one interface. An unrelated import must preserve implicit selection.
   - Use the [FreeHold interface client](docs/tooling/elaboration-prototype.md#checking-a-freehold-export) for the host comparison. Independently review decoder correspondence, measure change and replay costs, and check erasure and code growth at the selected backend. Keep the [copy-service trial](#independent-copy-service-trial) independent.
 
-<a id="q25kh"></a>
-
-- [ ] **Q25kh · Trial typed mutations against checked package specifications** · 48 h, range 24–72 · X
-  - **Owner** `holdfast-compiler-services`
-  - **Start** Freeze one checked package with an independent specification and contract, loan and refinement refusal controls. Reuse the checked frontend, proof replay and the existing guard mutation campaign.
-  - **Check** Follow the [proof-aware mutation rules](docs/tooling/tooling-protocols.md#proof-aware-mutation-checks). Replay a killed contract mutation, a surviving behavior change, an independently justified equivalent mutation and an inconclusive run. Refuse stale equivalence evidence and record a mutant that fails before the intended check as invalid.
-
 #### Whole-system delivery
 
 Split the frozen inventory by actual dependencies. Keep mutually dependent
@@ -1160,7 +1123,7 @@ platform, general implementation or wider rollout separately.
 
 - [ ] **Q25hy · Infer ownership and dependent usage across package boundaries** · 96 h, range 48–144 · X
   - **Owner** `borrow-comparison`
-  - **Start** Combine [held-out borrowing](#q25cc), [opaque loan summaries](docs/assurance/completion-log.md#q25fg-evaluate-opaque-loan-interfaces-in-separate-checked-packages) and [graded checking](#q25be) on a new library returning two length-indexed views with a shared backing store. Compare borrowing with Rust and Ante, and erased indices and exact use with [Idris 2](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html) or Granule on their shared fragments.
+  - **Start** Combine [held-out borrowing](docs/assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients), [opaque loan summaries](docs/assurance/completion-log.md#q25fg-evaluate-opaque-loan-interfaces-in-separate-checked-packages) and [graded checking](#q25be) on a new library returning two length-indexed views with a shared backing store. Compare borrowing with Rust and Ante, and erased indices and exact use with [Idris 2](https://idris2.readthedocs.io/en/latest/tutorial/multiplicities.html) or Granule on their shared fragments.
   - **Check** Infer the caller's restoration order and [type dependencies](docs/extensions/graded-foundation.md#extension-selection-and-qualification) from public evidence alone. Change a private alias path and a type-only index independently. Preserve valid disjoint writes, reject premature reuse and invalidate stale proofs. Measure direct acceptance, annotations, repair effort, descriptor bytes and residual runtime checks.
 
 <a id="q25hz"></a>
@@ -1262,7 +1225,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 71 open leaves total **13,252 engineering hours**. This example schedules
+The 68 open leaves total **12,482 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1271,15 +1234,15 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25cc, Q25fa, Q25dt and Q25dv | 3,350 |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 3,316 |
 | Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 3,080 |
 | Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 3,284 |
-| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 3,138 |
+| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 2,402 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`3,350 + max(3,080, 3,284, 3,138) + 400 = 7,034` elapsed working hours,
-**47% shorter than fully serial execution**. The serial allowance counts
+`3,316 + max(3,080, 3,284, 2,402) + 400 = 7,000` elapsed working hours,
+**44% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
 

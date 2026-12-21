@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+from time import perf_counter_ns
 
 from toolchain.hashing import sha256_bytes
 
@@ -41,6 +42,17 @@ class AnteTrial:
     invalidation_message: str = "selected may have been invalidated by an earlier mutation"
     rewrite_output: str = "verified 16 cases"
 
+
+RACK = AnteTrial(
+    direct="sample_rack.an",
+    rewrite="sample_rack_rewrite.an",
+    coincident="sample_rack_overlap.an",
+    direct_mutation="replace rows.[j]",
+    coincident_mutation="replace rows.[i]",
+    companion_hf="sample-rack.hf",
+    invalidation_line="            selected.*",
+    rewrite_output="verified 24 cases",
+)
 
 TRIALS = (
     AnteTrial(
@@ -131,8 +143,10 @@ def _check_invalidation(
     if trial.invalidation_target not in line_text:
         raise ValueError(f"{fixture}: invalidation target {trial.invalidation_target!r} missing from {line_text!r}")
     column = line_text.index(trial.invalidation_target) + 1
+    start = perf_counter_ns()
     result = subprocess.run([str(executable), fixture, "--check", *FLAGS], cwd=work,
                             capture_output=True, text=True, encoding="utf-8", check=False, timeout=TIMEOUT, env=env)
+    elapsed = perf_counter_ns() - start
     diagnostics = re.findall(rf"(?m)^{re.escape(fixture)}:(\d+):(\d+)$", result.stderr)
     expected = f"{line} | {line_text}\t// error: {trial.invalidation_message}"
     if (result.returncode != 1 or diagnostics != [(str(line), str(column))]
@@ -143,6 +157,7 @@ def _check_invalidation(
         )
     return {
         "fixture": fixture, "flags": ["--check", *FLAGS], "decision": "rejected",
+        "checking_ns": elapsed,
         "diagnostics": [{"message": trial.invalidation_message, "line": line, "column": column}],
         "observations": "n/a",
     }
@@ -173,11 +188,24 @@ def _run_trial(
     sources[trial.coincident] = sha256_bytes(encoded)
     results = [_check_invalidation(executable, work, name, source, trial, env)
                for name, source in ((trial.direct, direct), (trial.coincident, coincident))]
+    if trial == RACK:
+        # Isolate the late peek from the already rejected live rotate.
+        name = "sample_rack_late_peek.an"
+        before = "            original = selected.*\n            replace rows.[i]\n            original"
+        if direct.count(before) != 1:
+            raise ValueError("expected one peek before replacement")
+        late = direct.replace(before, "            replace rows.[i]\n            selected.*")
+        late = late.replace("            replace rows.[j]\n            selected.*", "            0u8")
+        (work / name).write_bytes(late.encode())
+        sources[name] = sha256_bytes(late.encode())
+        results.append(_check_invalidation(executable, work, name, late, trial, env))
     runtime_flags = ["--backend", "c", "--delete-binary", *FLAGS]
+    start = perf_counter_ns()
     if _output([str(executable), trial.rewrite, *runtime_flags], work, env=env) != trial.rewrite_output:
         raise ValueError(f"{trial.rewrite} did not execute its expected observations")
     results.append({
         "fixture": trial.rewrite, "flags": runtime_flags, "decision": "accepted",
+        "build_and_run_ns": perf_counter_ns() - start,
         "diagnostics": [], "observations": "passed",
     })
     return results
@@ -190,12 +218,13 @@ def compare_ante(
     sources: dict[str, str],
     *,
     nested_rows_only: bool = False,
+    rack: bool = False,
 ) -> dict[str, object]:
     executable, identity = _build_compiler(checkout.resolve(), work)
     env = os.environ.copy()
     env.pop("ANTE_STDLIB_DIR", None)
     env.pop("ANTE_MINICORO_PATH", None)
-    selected = TRIALS[:1] if nested_rows_only else TRIALS
+    selected = (RACK,) if rack else TRIALS[:1] if nested_rows_only else TRIALS
 
     def run_isolated(item: tuple[int, AnteTrial]) -> tuple[dict[str, str], list[dict[str, object]]]:
         idx, trial = item
