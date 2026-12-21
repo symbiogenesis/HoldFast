@@ -99,7 +99,7 @@ def _refusals() -> None:
             ensure(failure.exception.kind == "type" and module in message and reason in message,
                    f"expected {reason}, got {failure.exception}")
 
-        refuse("Math.Maps", "not definitionally equal")
+        refuse("Math.Maps", "assert justification does not establish the asserted proposition")
         provider.write_text(original, encoding="utf-8")
         shifts = client.read_text(encoding="utf-8")
         for change, replacement, reason in (
