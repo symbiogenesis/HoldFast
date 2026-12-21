@@ -43,6 +43,13 @@ class PacketScenario:
     packet_offset: int = 128
     read_bytes: int = 4
 
+    def result_bytes(self) -> bytes:
+        """All initialized result fields in the [caller layout](../rocq/packet_span_layout.v#ResultField)."""
+        ok = int(self.error == 0)
+        start = 68 if ok else 64
+        extent = self.copied if ok else len(bytes.fromhex(self.before))
+        return OUTCOME_LAYOUT.pack(ok, self.error, self.copied) + SPAN_LAYOUT.pack(start, start, extent, ok, ok, 0)
+
 
 SCENARIOS = (
     PacketScenario("empty", "56005a0100000000", "0000000000000000c300", "56005a0100000000c300", 0),

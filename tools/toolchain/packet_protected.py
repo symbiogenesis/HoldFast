@@ -235,6 +235,34 @@ def verify_guard_elf(elf_bytes: bytes, symbols: dict[str, tuple[str, int]]) -> N
             )
 
 
+def _framing_access(
+    frame: int, caller: dict[int, int], result: dict[int, int], address: int, data: bytes, kind: str, tag: str,
+) -> None:
+    """Check accesses to the four caller objects during a framing refusal."""
+    end = address + len(data)
+    if end <= frame or address >= frame + PACKET_OFFSET + packet_entry.SPAN_OBJECT_BYTES:
+        return
+    if address < frame + RESULT_OFFSET:
+        raise ValueError("packet framing refusal touched the backing arena")
+    if tag != "0":
+        raise ValueError("packet protected entry accessed a tagged scalar field")
+    if address < frame + DESTINATION_OFFSET:
+        if end > frame + RESULT_OFFSET + packet_entry.RESULT_BYTES:
+            raise ValueError("packet protected result access crosses the initialized fields")
+        if kind == "W":
+            result.update(enumerate(data, address))
+        elif packet_entry._read_memory_bytes(result, address, len(data)) != data:
+            raise ValueError("packet protected result read disagrees with the last store")
+        return
+    if kind == "W":
+        raise ValueError("packet framing refusal wrote an input descriptor")
+    offset = PACKET_OFFSET if address >= frame + PACKET_OFFSET else DESTINATION_OFFSET
+    if end > frame + offset + packet_entry.SPAN_LAYOUT.size:
+        raise ValueError("packet protected descriptor read crosses the initialized fields")
+    if packet_entry._read_memory_bytes(caller, address, len(data)) != data:
+        raise ValueError("packet protected descriptor read disagrees with the caller")
+
+
 def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) -> dict[str, object]:
     """Check the fresh caller initialization and memory-free guard-to-entry interval."""
     guard, refused, body, resume = (symbols[name][1] for name in (GUARD, REFUSE, RAW, RESUME))
@@ -315,7 +343,7 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
                 continue
             address, size = int(parts[1], 16), int(parts[2])
             data = bytes.fromhex(parts[4])[::-1]
-            if len(data) != size:
+            if not 0 < size <= 8 or len(data) != size:
                 raise ValueError("packet protected entry memory event width changed")
             if not boundary and kind == "W":
                 for at, value in enumerate(data, address):
@@ -323,15 +351,8 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
                         caller_writes[at] = value
                     else:
                         caller_writes.pop(at, None)
-            if boundary == [guard, body]:
-                if frame is not None and address < frame + packet_entry.ARENA_BYTES and frame < address + size:
-                    raise ValueError("packet framing refusal touched the backing arena")
-                if kind == "W" and result_start is not None:
-                    for at, value in enumerate(data, address):
-                        if result_start <= at < result_start + 8:
-                            if parts[3] != "0":
-                                raise ValueError("packet protected result received a tagged store")
-                            result_writes[at] = value
+            if boundary == [guard, body] and frame is not None:
+                _framing_access(frame, caller_writes, result_writes, address, data, kind, parts[3])
     if boundary != [guard, expected, resume]:
         raise ValueError("packet protected entry, branch and return sequence changed")
     if next(guard_steps, None) is not None:
@@ -341,10 +362,10 @@ def observe(case: str, records: list[str], symbols: dict[str, tuple[str, int]]) 
             raise ValueError("packet protected entry returned the wrong refusal")
         outcome = "descriptor-refused"
     else:
-        if result_start is None or bytes(result_writes.get(result_start + i, 255) for i in range(8)) != (
-            b"\0" * 4 + SCENARIOS[case].error.to_bytes(4, "little")
-        ):
-            raise ValueError("packet validator did not freshly write FramingShort")
+        if result_start is None or len(result_writes) != packet_entry.RESULT_BYTES:
+            raise ValueError("packet validator did not freshly write FramingShort and all result fields")
+        if packet_entry._read_memory_bytes(result_writes, result_start, packet_entry.RESULT_BYTES) != scenario.result_bytes():
+            raise ValueError("packet FramingShort result fields disagree with the invalidated destination view")
         outcome = "FramingShort"
     return {"guard_pc": guard, "body_pc": body if expected == body else None, "resume_pc": resume,
             "refusal_pc": refused if expected == refused else None,

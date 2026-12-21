@@ -345,6 +345,14 @@ def raw_stub_assembly(*, export_raw_entry: bool = False) -> str:
         "sw zero, 0(c11)",
         "li t0, 1",
         "sw t0, 4(c11)",
+        "sd zero, 8(c11)",
+    ))
+    for offset in range(0, 24, 4):
+        lines.extend((f"lw t0, {offset}(c12)", f"sw t0, {16 + offset}(c11)"))
+    lines.extend((
+        "sw zero, 40(c11)",
+        "sw zero, 44(c11)",
+        "sw zero, 48(c11)",
         "ret",
     ))
     return "\n".join(lines) + "\n"

@@ -110,6 +110,9 @@ EXPECTED_SOURCE_CLOSURE_PATHS: tuple[str, ...] = (
     "tools/rocq/packet_auxiliary.v",
     "tools/rocq/packet_laws.v",
     "tools/rocq/packet_resources.v",
+    "tools/rocq/packet_entry_bridge.v",
+    "tools/rocq/packet_guarded_resources.v",
+    "tools/rocq/packet_result_storage.v",
     "tools/rocq/copy_service_laws.v",
     "tools/rocq/runtime_primitives.v",
     "tools/rocq/runtime_ownership.v",
@@ -762,8 +765,11 @@ def _protected_replay_refusals(
     guard_pc = cast("int", short["guard_pc"])
     guard_at = next(index for index, line in enumerate(lines) if f" {guard_pc:016X} " in line)
     process = cast("dict[str, object]", short["process"])
+    write_permission = f"W {cast('int', short['result_address']) + 48:X} 1 0 00"
+    ensure(lines.count(write_permission) == 1, "expected one initialization of the view write permission")
     for changed_rows, expected in (
         ([*lines[:guard_at + 1], "R 80001000 1 0 00", *lines[guard_at + 1:]], "guard touched memory"),
+        ([line if line != write_permission else line[:-1] + "1" for line in lines], "invalidated destination view"),
         ([*lines[:-2], lines[-1]], "HTIF"),
     ):
         changed_log = "\n".join([*changed_rows, ""]).encode("utf-8")
@@ -1301,6 +1307,7 @@ def _frontend_coverage_binding() -> None:
             "packet_authored_core.v", "packet_elaborated_execution.v",
             "packet_package_syntax.v", "packet_outcome_syntax.v", "sync_core.v", "packet_caller.v",
             "packet_contract.v", "packet_auxiliary.v", "packet_laws.v", "packet_resources.v",
+            "packet_entry_exclusion.v", "packet_entry_bridge.v", "packet_guarded_resources.v", "packet_result_storage.v",
         )
         examples = ("examples/first_slice.hf", "examples/copy_service.hf", "examples/word_count.hf")
         sources = (frontend, source_core, *examples)
@@ -1628,6 +1635,10 @@ def _frontend_coverage_binding() -> None:
                  "packet file declarations differ from the pinned validator"),
                 ({**bound, "rocq": {**audit, "package_theorems": package_theorems[:-1]}},
                  "packet file or outcome theorem inventory differs"),
+                ({**bound, "rocq": {**audit, "unit_sha256": {**unit_sha256, "packet_guarded_resources.v": "0" * 64}}},
+                 "composition proof units differ"),
+                ({**bound, "rocq": {**audit, "unit_sha256": {**unit_sha256, "packet_result_storage.v": "0" * 64}}},
+                 "composition proof units differ"),
                 ({**bound, "rocq": {**audit, "outcome_theorems": []}},
                  "packet file or outcome theorem inventory differs"),
                 ({**bound, "rocq": {**audit, "reconstruction_theorems": reconstruction[:-1]}},
