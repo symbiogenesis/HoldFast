@@ -1115,7 +1115,8 @@ def _workers(jobs: int) -> Generator[ProcessPoolExecutor | None]:
         with ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("spawn")) as pool:
             try:
                 yield pool
-            except TimeoutError:
+            except (MiniCicError, RecursionError, CancelledError, TimeoutError):
+                # Never wait on a later speculative body after an earlier failure.
                 pool.terminate_workers()
                 raise
     except (BrokenExecutor, CancelledError, OSError) as exc:
