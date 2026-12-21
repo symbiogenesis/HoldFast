@@ -502,6 +502,14 @@ def scrubbed_checker_env(
     return env
 
 
+def compile_minicic_unit(compiler: list[str], directory: Path, name: str) -> subprocess.CompletedProcess[str]:
+    """Compile one local dual-checker unit with a bounded, isolated search path."""
+    return subprocess.run(
+        [*compiler, name], cwd=directory, env=scrubbed_checker_env(),
+        capture_output=True, text=True, encoding="utf-8", check=False, timeout=180,
+    )
+
+
 def _kernel_dependency_vos(directory: Path, units: Sequence[str]) -> list[tuple[str, Path]] | None:
     """Return sorted transitive local ``(rel_posix, path)`` `.vo` entries for ``units``, or ``None`` if opaque."""
     needed: dict[str, Path] = {}

@@ -112,6 +112,8 @@ and `rocqchk` checks the closure with an empty assumption allowance. The
 package input uses the minimal-CIC Gallina subset. The ordinary mathematical
 package emitter's library imports, Gallina prelude and tactics require a
 wider checker or a compatible proof-term producer.
+The [finite map replay](../tooling/map-replay.md) supplies such a producer
+for the locked map library and its roster client.
 [Locked mathematical packages](../tooling/elaboration-prototype.md#locked-mathematical-packages)
 
 ## Proof obligations

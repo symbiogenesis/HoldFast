@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "finite-maps"
+revision = "v2"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Math.Maps" = "Maps.hf"
+
+[dependencies]

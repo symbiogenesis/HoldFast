@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Locked finite maps and the two-update roster proof."""
 
+import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import assurance_presets, packages
+from toolchain import assurance_presets, map_replay, minicic_checker, packages
 from toolchain.ast import HoldFastError
+from toolchain.hashing import file_sha256
 
 ROOT = TOOLS.parent
 WORKSPACE = ROOT / "examples" / "math-packages"
@@ -22,6 +25,16 @@ def _replay() -> None:
         ensure(client.proof_unit is not None and client.proof_unit.dependencies == ("Math.Maps",),
                "the roster proof lost its dependency on the finite map library")
         ensure(client.gallina.count("_ReadOutside") == 2, "expected a frame lemma application for each fill")
+        for old, new, reason in (
+            ("Corelib.Init.Nat.add", "Corelib.Init.Nat.div", "unsupported map primitive"),
+            ("Require HoldFastUnit_", "Require ChangedUnit_", "unsupported linked proof header"),
+            ("Definition holdfast_m", "Axiom holdfast_m", "unsupported map declaration"),
+            ("(24 : Corelib", "(65 : Corelib", "numerals up to 64"),
+        ):
+            altered = replace(client, gallina=client.gallina.replace(old, new, 1))
+            with raises(ValueError) as failure:
+                map_replay.emit({**modules, client.module: altered})
+            ensure(reason in str(failure.exception), f"wrong emitter refusal: {failure.exception}")
 
         policy = assurance_presets.parse_policy({"preset": "safe"})
         report = assurance_presets.evaluate_package_assurance(
@@ -34,6 +47,35 @@ def _replay() -> None:
         expected = {"SizePreserved", "ReadInside", "ReadOutside", "ReadSet", "ReadOther",
                     "OtherShiftsUnchanged", "ShiftBoundaries"}
         ensure(expected <= checked, f"missing kernel proofs: {sorted(expected - checked)}")
+
+
+def _dual_replay() -> None:
+    with TemporaryDirectory() as temp:
+        output = Path(temp) / "retained"
+        report = map_replay.qualify(ROOT, output)
+        saved = json.loads((output / "report.json").read_bytes())
+        ensure(saved == report and saved["accepted"] and saved["stale_lock_refused"], "incomplete map trial")
+        ensure(saved["changed_units"] == ["Provider"], "caller changed after provider upgrade")
+        with raises(ValueError) as collision:
+            map_replay.qualify(ROOT, output)
+        ensure("new output directory" in str(collision.exception), "expected a fresh destination")
+        for version, count in (("v1", 22), ("v2", 27)):
+            row = saved["versions"][version]
+            base = output / version
+            ensure(row["lock_sha256"] == file_sha256(base / "roster.lock"), "wrong retained package lock")
+            ensure(len(row["generated"]) == count, "missing definitions or proofs in the dual replay")
+            ensure(len(row["claims"]) == 12 and not row["assumptions"], "missing or conditional claim")
+            ensure(row["wrong_gap_refused"] == ["minicic", "rocq"], "false gap assignment survived")
+            for name, digest in row["units"].items():
+                ensure(file_sha256(base / f"{name}.v") == digest, "retained unit differs from checked bytes")
+
+        # The mutant applies the same proof terms to an inclusive update.
+        changed = (output / "v2/Provider.v").read_bytes().replace(b"(mltb ", b"(mleb ", 1)
+        result = minicic_checker.check_gallina_package("Provider", {
+            "MapKernel": (output / "v2/MapKernel.v").read_bytes(), "Provider": changed,
+        })
+        ensure(not result.accepted and result.error.startswith("Provider: type mismatch"),
+               f"unexpected result for an inclusive fill: {result.error}")
 
 
 def _refusals() -> None:
@@ -72,5 +114,6 @@ def _refusals() -> None:
 def cases() -> list[Case]:
     return [
         Case("generic finite map laws and quantified two-shift frame", _replay, lane="toolchain"),
+        Case("dual replay of retained roster proofs across shifted storage", _dual_replay, lane="toolchain"),
         Case("stale maps, changed bounds and invalid client assertions", _refusals, lane="toolchain"),
     ]
