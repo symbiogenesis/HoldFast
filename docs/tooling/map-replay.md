@@ -105,8 +105,8 @@ measured separately on the changed inputs.
 
 The `hour_substitutions` trial retains the final proof and tries all 23
 other hours in the statement alone. The source check must refuse every
-change. MiniCIC accepts the 15 other unassigned hours and rejects the
-eight assigned ones. This distinguishes the intended observation from all
+change. MiniCIC and Rocq accept the 15 other unassigned hours and reject
+the eight assigned ones. This distinguishes the intended observation from all
 the other observations with the same result.
 
 ## Checker comparison

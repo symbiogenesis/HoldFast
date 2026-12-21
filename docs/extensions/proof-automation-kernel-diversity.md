@@ -191,7 +191,9 @@ Convertible products have pointwise convertible domain predicates and
 result types. This justifies passing a proof to a function after a change
 of domain by conversion. Weak-head reduction preserves typing.
 `whnf_exact` relates evaluation with fuel to reduction to an irreducible
-head. `cached_whnf_exact` covers both completion and exhaustion for an
+head. `whnf_total` supplies a sufficient budget for every expression in
+this fragment and `whnf_more_fuel` preserves the answer at larger budgets.
+`cached_whnf_exact` covers both completion and exhaustion for an
 expression slot, environment version and budget. These rules are separate
 from the byte decoder.
 

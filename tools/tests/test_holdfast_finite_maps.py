@@ -171,6 +171,16 @@ def _dual_replay() -> None:
                    "map statement lost the bound dual replay")
             fragment = row["verified_fragment"]
             ensure(not fragment["assumptions"], "map fragment introduced assumptions")
+            required = {
+                "MiniCore.reduction_reuse", "MiniCore.conversion_reuse", "MiniCore.cached_checker_exact",
+                "MiniCore.batch_exact", "MiniCore.pending_sound", "MiniCore.batch_order_independent",
+                "MiniCore.Dependent.product_inversion", "MiniCore.Dependent.product_not_sort",
+                "MiniCore.Dependent.weak_head_preservation", "MiniCore.Dependent.whnf_total",
+                "MiniCore.Dependent.whnf_more_fuel", "MiniCore.Dependent.cached_whnf_exact",
+                "MiniCore.Dependent.cached_whnf_preserves_type", "MiniCore.Dependent.refuse_stale_whnf",
+                "MapBridge.closed_arithmetic_exact", "MapBridge.roster_batch",
+            }
+            ensure(required <= set(fragment["theorems"]), "missing checker or arithmetic audit")
             ensure({"MiniCore.replay_bytes_exact", "MapBridge.frame", "MapBridge.changed_hour_refused",
                     "MapBridge.changed_result_refused"} <= set(fragment["theorems"]), "missing fragment audit")
             ensure({"MapBridge.same_iff", "MapBridge.product_exact", "MapBridge.choose_exact",
