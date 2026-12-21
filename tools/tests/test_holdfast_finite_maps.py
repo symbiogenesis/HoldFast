@@ -3,6 +3,7 @@
 
 import json
 import shutil
+import subprocess
 from contextlib import redirect_stdout
 from dataclasses import replace
 from io import StringIO
@@ -23,7 +24,7 @@ from toolchain import (
 )
 from toolchain.ast import HoldFastError
 from toolchain.cli import holdfast_parser as cli
-from toolchain.hashing import file_sha256
+from toolchain.hashing import file_sha256, sha256_bytes
 
 ROOT = TOOLS.parent
 WORKSPACE = ROOT / "examples" / "math-packages"
@@ -77,25 +78,41 @@ def _translation() -> None:
         changed = {**linked, client.module: replace(client, gallina=moved)}
         shifted = map_replay.emit(changed)
         ensure(shifted["Roster"] != units["Roster"], "the shifted boundary did not change")
-        ensure(not map_replay.replay(shifted)["assumptions"], "changed proof required an assumption")
         with raises(ValueError) as altered:
-            map_binding.verify(closure.sources, linked, shifted)
+            map_binding.verify(closure, linked, shifted)
         ensure("ShiftBoundaries_ensures_3 signature" in str(altered.exception), str(altered.exception))
         with raises(ValueError) as coordinated:
-            map_binding.verify(closure.sources, changed, shifted)
+            map_binding.verify(closure, changed, shifted)
         ensure("differs from its source boundary" in str(coordinated.exception), str(coordinated.exception))
 
         header, assignment, _ = units["Roster"].rpartition(b":=\n")
         proof_only = header + assignment + shifted["Roster"].rpartition(b":=\n")[2]
         with raises(ValueError) as proof:
-            map_binding.verify(closure.sources, linked, {**units, "Roster": proof_only})
+            map_binding.verify(closure, linked, {**units, "Roster": proof_only})
         ensure("ShiftBoundaries_ensures_3 body" in str(proof.exception), str(proof.exception))
         with raises(ValueError) as truncated:
-            map_binding.verify(closure.sources, linked, {**units, "Roster": header.rpartition(b"Definition ")[0]})
+            map_binding.verify(closure, linked, {**units, "Roster": header.rpartition(b"Definition ")[0]})
         ensure("incomplete or extra map declarations" in str(truncated.exception), str(truncated.exception))
         with raises(ValueError) as stale:
-            map_binding.verify({**closure.sources, client.module: b""}, linked, units)
+            map_binding.verify(replace(closure, sources={**closure.sources, client.module: b""}), linked, units)
         ensure("map source digest mismatch" in str(stale.exception), str(stale.exception))
+
+        # The same unbound variable survives the spelling comparison in both forms.
+        unbound = last.replace("Corelib.Init.Datatypes.tt", "holdfast_v777")
+        changed = {**linked, client.module: replace(client, gallina=earlier + declaration + unbound)}
+        with raises(ValueError) as escaped:
+            map_binding.verify(closure, changed, map_replay.emit(changed))
+        ensure("unbound or shadowed map variable" in str(escaped.exception), str(escaped.exception))
+        syntax = json.loads(client.syntax)
+        syntax["ast"]["declarations"].pop(0)
+        missing = replace(client, syntax=client.encode_syntax(syntax))
+        with raises(ValueError) as dropped:
+            map_binding.verify(closure, {**linked, client.module: missing}, units)
+        ensure("changed source imports" in str(dropped.exception), str(dropped.exception))
+        wrong_scope = replace(closure.scopes[client.module], instance="0" * 64)
+        with raises(ValueError) as mismatched:
+            map_binding.verify(replace(closure, scopes={**closure.scopes, client.module: wrong_scope}), linked, units)
+        ensure("changed proof unit" in str(mismatched.exception), str(mismatched.exception))
 
         for unit, before, after, reason in (
             ("Roster", b"Provider_ReadOutside", b"Provider_ReadInside", "OtherShiftsUnchanged body"),
@@ -107,14 +124,45 @@ def _translation() -> None:
         ):
             candidate = {**units, unit: units[unit].replace(before, after, 1)}
             with raises(ValueError) as failure:
-                map_binding.verify(closure.sources, linked, candidate)
+                map_binding.verify(closure, linked, candidate)
             ensure(reason in str(failure.exception), f"wrong translation refusal: {failure.exception}")
+
+
+def _mutation_failures() -> None:
+    with (TemporaryDirectory() as directory, patch.object(proofenv, "rocq_command", return_value=["rocq"]),
+          patch.object(minicic_checker, "check_gallina_package") as independent,
+          patch.object(rocq_cache, "compile_minicic_unit") as compile_unit):
+        def check() -> None:
+            map_replay._require_refusal(Path(directory), {"Roster": b""}, "Roster", "type mismatch", "bad binder")
+
+        refused = minicic_checker.MiniCicVerdict("rejected", (), (), "", "Roster: type mismatch")
+        for bad in (replace(refused, status="accepted"), replace(refused, status="exhausted"),
+                    replace(refused, status="unsupported"), replace(refused, error="Roster: unrelated")):
+            independent.return_value = bad
+            with raises(ValueError):
+                check()
+        compile_unit.assert_not_called()
+        independent.return_value = refused
+        for code, error in ((0, "bad binder"), (-9, "bad binder"), (1, "other")):
+            compile_unit.return_value = subprocess.CompletedProcess(["rocq"], code, stderr=error)
+            with raises(ValueError):
+                check()
+        compile_unit.return_value = subprocess.CompletedProcess(
+            ["rocq"], 1, stderr='File "./Roster.v", line 3, characters 8-11: Error: bad binder',
+        )
+        with raises(ValueError):
+            map_replay._require_refusal(Path(directory), {"Roster": b""}, "Roster", "type mismatch", "bad binder", line=8)
+        compile_unit.side_effect = subprocess.TimeoutExpired(["rocq"], 180)
+        with raises(ValueError) as timeout:
+            check()
+        ensure("timed out" in str(timeout.exception), str(timeout.exception))
 
 
 def _dual_replay() -> None:
     with TemporaryDirectory() as temp:
         output = Path(temp) / "retained"
-        with patch.object(rocq_cache, "compile_minicic_unit", wraps=rocq_cache.compile_minicic_unit) as compile_unit:
+        with (patch.object(rocq_cache, "compile_minicic_unit", wraps=rocq_cache.compile_minicic_unit) as compile_unit,
+              patch.object(rocq_cache, "check_kernel", wraps=rocq_cache.check_kernel) as rocqchk):
             report = map_replay.qualify(ROOT, output)
         saved = json.loads((output / "report.json").read_bytes())
         ensure(saved == report and saved["accepted"] and saved["stale_lock_refused"], "incomplete map trial")
@@ -141,6 +189,7 @@ def _dual_replay() -> None:
             ], "incorrect source boundary observations")
             ensure(len(row["claims"]) == 12 and not row["assumptions"], "missing or conditional claim")
             ensure(row["wrong_gap_refused"] == ["minicic", "rocq"], "false gap assignment survived")
+            ensure(row["wrong_gap_minicic_status"] == "rejected", "wrong gap did not reach a decision")
             for name, digest in row["units"].items():
                 ensure(file_sha256(base / f"{name}.v") == digest, "retained unit differs from checked bytes")
             sidecar = base / "dual-kernel.json"
@@ -152,6 +201,59 @@ def _dual_replay() -> None:
                    "replay identities changed between reports")
             expected_compilations.extend(f"{unit}.v" for unit in [*dual["checked_units"], "WrongGap"])
             expected_compilations.extend(("minicic_core.v", "MapCertificates.v", "MapCore.v", "AuditMiniCore.v"))
+            mutations = row["mutations"]
+            expected = {
+                "swapped_limits": "accepted", "moved_boundary": "accepted", "misbound_gap": "accepted",
+                "stale_dependency": "not_run", "changed_require": "not_run",
+                "wrong_domain": "rejected", "missing_import": "rejected",
+            }
+            ensure(mutations.keys() == expected.keys(), "missing or unexpected map control")
+            for name, status in expected.items():
+                case = mutations[name]
+                ensure(case["refusal"] and case["minicic_status"] == case["rocq_status"] == status,
+                       f"wrong translation or kernel result for {version}/{name}")
+                if status != "not_run":
+                    ensure(case["unit_sha256"] != row["units"][case["unit"]], f"no-op mutation {name}")
+                if status == "accepted":
+                    hashes = {**row["units"], case["unit"]: case["unit_sha256"]}
+                    ensure(case["digest_sha256"] == minicic_checker.package_digest(dual["checked_units"], hashes),
+                           f"wrong mutated package identity for {name}")
+                    expected_compilations.extend(f"{unit}.v" for unit in dual["checked_units"])
+            expected_compilations.extend(("MapKernel.v", "Provider.v", "Roster.v", "Roster.v"))
+            expected_compilations.extend(["Roster.v"] * 23)
+            family = row["hour_substitutions"]
+            cases = family["cases"]
+            ensure(family["original_hour"] == 17
+                   and family["refusal"] == "Roster_ShiftBoundaries_ensures_3 differs from its source boundary",
+                   "wrong scope for statement-only substitutions")
+            ensure((family["translation_refused"], family["minicic_accepted"], family["minicic_rejected"],
+                    family["rocq_accepted"], family["rocq_rejected"]) == (23, 15, 8, 15, 8),
+                   "incomplete statement-only controls")
+            ensure([case["hour"] for case in cases] == [h for h in range(24) if h != 17],
+                   "missing or duplicate substitute hour")
+            ensure(len({case["linked_roster_sha256"] for case in cases} | {row["linked_gallina_sha256"]["Roster.Shifts"]})
+                   == 24, "linked substitutions must all differ")
+            prefix, marker, last = (base / "Roster.v").read_bytes().rpartition(b"Definition ")
+            signature, assignment, proof = last.partition(b":=\n")
+            ensure(family["proof_sha256"] == sha256_bytes(proof), "wrong retained proof")
+            for case in cases:
+                hour = case["hour"]
+                expected_status = "rejected" if hour in (8, 9, 10, 11, 13, 14, 15, 16) else "accepted"
+                ensure(case["minicic_status"] == case["rocq_status"] == expected_status,
+                       f"wrong conversion at hour {hour}")
+                if expected_status == "accepted":
+                    ensure(case["rocqchk_status"] == "accepted" and case["assumptions"] == [],
+                           f"incomplete Rocq audit at hour {hour}")
+                else:
+                    ensure(case["rocqchk_status"] == "not_run" and "assumptions" not in case
+                           and case["line"] == (prefix + marker + signature + assignment).count(b"\n") + 1,
+                           f"wrong Rocq refusal location at hour {hour}")
+                moved = signature.replace(b"(ms " * 17 + b"mz" + b")" * 17, b"(ms " * hour + b"mz" + b")" * hour)
+                digest = sha256_bytes(prefix + marker + moved + assignment + proof)
+                ensure(case["roster_sha256"] == digest, f"unexpected change at hour {hour}")
+                hashes = {**row["units"], "Roster": digest}
+                ensure(case["input_sha256"] == minicic_checker.package_digest(("MapKernel", "Provider", "Roster"), hashes),
+                       f"wrong checker input at hour {hour}")
             receipt.write_text(json.dumps(row), encoding="utf-8")
             buf = StringIO()
             with redirect_stdout(buf):
@@ -173,7 +275,11 @@ def _dual_replay() -> None:
         ensure(saved["versions"]["v2"]["verified_fragment"]["certificates_hex"] == original,
                "provider representation changed the replay certificates")
         ensure([call.args[2] for call in compile_unit.call_args_list] == expected_compilations,
-               "each map version must compile its closure, negative control and verified fragment once")
+               "each map version must compile its closure, verified fragment and controls once")
+        audits = [call for call in rocqchk.call_args_list if tuple(call.args[1]) == ("MapKernel", "Provider", "Roster")]
+        ensure(len({call.args[0] for call in audits}) == len(audits) == 30
+               and all(call.kwargs["use_cache"] is False for call in audits),
+               "each convertible hour must have its own fresh Rocq audit")
         with raises(ValueError, msg="accepted the old roster report after the provider upgrade"):
             verification_statement.render_statement(receipt, dual_kernel_path=output / "v1/dual-kernel.json")
 
@@ -223,6 +329,7 @@ def cases() -> list[Case]:
     return [
         Case("generic finite map laws and quantified two-shift frame", _replay, lane="toolchain"),
         Case("map translations preserve exact terms even under conversion", _translation, lane="toolchain"),
+        Case("map controls require the intended refusal in each kernel", _mutation_failures),
         Case("dual replay of retained roster proofs across shifted storage", _dual_replay, lane="toolchain"),
         Case("stale maps, changed bounds and invalid client assertions", _refusals, lane="toolchain"),
     ]
