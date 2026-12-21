@@ -18,7 +18,10 @@ _CORE_THEOREMS = (
     "refuse_convertible_replacement", "refuse_bad_stream",
 )
 _MAP_THEOREMS = (
-    "checked_join", "frame", "read_correct", "at_eight", "at_twelve",
+    "numeral_exact", "code_exact", "truth_exact", "unit_exact", "product_exact", "pair_exact",
+    "same_iff", "choose_exact", "and_exact", "not_exact", "add_exact", "leb_exact", "ltb_exact",
+    "eqb_exact", "ne_exact", "read_repeat", "read_fill", "read_set", "read_roster",
+    "off_shift_exact", "native_frame", "checked_join", "frame", "read_correct", "at_eight", "at_twelve",
     "at_thirteen", "at_seventeen", "at_six", "at_seven",
     "changed_hour_refused", "changed_result_refused",
 )
@@ -37,6 +40,35 @@ Definition audit_wire :
   forall a w, replay_bytes a w = true <-> exists p, w = pack (encode a p) /\\ HasType [] p a := replay_bytes_exact.
 Definition audit_validity :
   forall a w, replay_bytes a w = true -> forall rho sigma, holds rho sigma a := replay_bytes_valid.
+"""
+_MAP_STATEMENTS = r"""Require Import MapKernel Provider Roster MapCore.
+Import MapBridge.
+Definition audit_same :
+  forall (A : Type) (x y : A), same A x y <-> x = y := same_iff.
+Definition audit_choose :
+  forall (A : Type) b (x y : A), choose A b x y = if truth b then x else y := choose_exact.
+Definition audit_pair :
+  forall (A B : Type) (p : mprod A B), mfst A B p = fst (pair_of A B p) /\
+  msnd A B p = snd (pair_of A B p) /\ mpair A B (fst (pair_of A B p)) (snd (pair_of A B p)) = p
+  := product_exact.
+Definition audit_add :
+  forall x y, code (madd x y) = Nat.add (code x) (code y) := add_exact.
+Definition audit_leb :
+  forall x y, truth (mleb x y) = Nat.leb (code x) (code y) := leb_exact.
+Definition audit_ltb :
+  forall x y, truth (mltb x y) = Nat.ltb (code x) (code y) := ltb_exact.
+Definition audit_eqb :
+  forall x y, truth (meqb x y) = Nat.eqb (code x) (code y) := eqb_exact.
+Definition audit_roster : forall m s a b h,
+  Provider_Read mnat (Roster_AssignDay m s a b) h =
+  if andb (Nat.leb (code s + 5) (code h)) (Nat.ltb (code h) (code s + 9)) then b
+  else if andb (Nat.leb (code s) (code h)) (Nat.ltb (code h) (code s + 4)) then a
+  else Provider_Read mnat m h := read_roster.
+Definition audit_frame : forall m s a b h,
+  code h < code (Provider_Map_Size mnat m) ->
+  ~ (code s <= code h /\ code h < code s + 4) ->
+  ~ (code s + 5 <= code h /\ code h < code s + 9) ->
+  Provider_Read mnat (Roster_AssignDay m s a b) h = Provider_Read mnat m h := native_frame.
 """
 
 
@@ -89,7 +121,7 @@ def replay(directory: Path, *, maps: bool) -> dict[str, object]:
     names = [f"MiniCore.{name}" for name in _CORE_THEOREMS]
     header = _STATEMENTS
     if maps:
-        header += "Require Import MapCore.\n"
+        header += _MAP_STATEMENTS
         names.extend(f"MapBridge.{name}" for name in _MAP_THEOREMS)
     audit = header + "".join(f"Print Assumptions {name}.\n" for name in names)
     audit_path = directory / "AuditMiniCore.v"

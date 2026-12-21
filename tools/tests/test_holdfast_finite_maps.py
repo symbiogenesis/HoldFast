@@ -72,6 +72,10 @@ def _dual_replay() -> None:
             ensure(not fragment["assumptions"], "map fragment introduced assumptions")
             ensure({"MiniCore.replay_bytes_exact", "MapBridge.frame", "MapBridge.changed_hour_refused",
                     "MapBridge.changed_result_refused"} <= set(fragment["theorems"]), "missing fragment audit")
+            ensure({"MapBridge.same_iff", "MapBridge.product_exact", "MapBridge.choose_exact",
+                    "MapBridge.add_exact", "MapBridge.leb_exact", "MapBridge.ltb_exact", "MapBridge.eqb_exact",
+                    "MapBridge.read_fill", "MapBridge.read_set", "MapBridge.read_roster", "MapBridge.native_frame"}
+                   <= set(fragment["theorems"]), "missing map primitive or roster semantics")
             ensure(len(fragment["certificates_hex"]) == 9, "incomplete map certificates")
         original = saved["versions"]["v1"]["verified_fragment"]["certificates_hex"]
         ensure(saved["versions"]["v2"]["verified_fragment"]["certificates_hex"] == original,
