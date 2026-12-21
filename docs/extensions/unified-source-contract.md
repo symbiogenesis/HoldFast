@@ -125,6 +125,37 @@ matching debug artifact and a qualified execution backend, preserving lifecycle
 authorization and CHERI authority. These interfaces have separate plan owners;
 compiler correctness and self-hosting alone do not qualify them.
 
+### Stage 0 packet validator
+
+Run `python tools/run.py holdfast-parser check-native-ir --packet` for
+the [packet validator](../../examples/first_slice.hf) and both static
+callees. The [projector](../../tools/toolchain/native_packet_replay.py)
+reads the erased [schema 2 export](../../tools/README.md#stage-0-client-exports).
+It preserves short-circuit branches and expands the fill to eight stores.
+The checksum loop runs four iterations. The copy and return each select
+a slice width from zero to four using the checked payload register.
+The report binds the source, erased module and emitted Rocq terms by digest.
+
+The [execution proof](../../tools/rocq/native_packet.v) runs the projected
+frames in the [Stage 0 evaluator](../../tools/rocq/native_stage0_ir.v)
+at depth 48. The destination and packet are tagged capabilities with
+their cursors at their bases. Both grant reads and only the destination
+grants writes. For all bases, lengths and initial memories, execution
+terminates without a trap and preserves caller slots and loan flags.
+Framing refusal leaves all memory unchanged. The other errors clear eight
+destination bytes. Success copies the header and declared payload,
+leaves the rest of those eight bytes zero and returns a read-only capability
+to the destination payload.
+
+When the packet bytes agree at the logical addresses, Rocq relates the
+result and each destination byte to the [authored core](../../tools/rocq/packet_authored_core.v)
+with the canonical erased steps. It proves packet preservation, the frame
+outside the work area and the contents of the returned view.
+The [controls](../../tools/tests/test_holdfast_native_stage0_ir.py) change the
+checksum seed, copy source and returned write permission independently.
+Each breaks the execution proof. The Python projection and the mapping
+from logical addresses to machine memory remain outside the proof.
+
 ### Stage 0 copy-service slots
 
 Run `python tools/run.py holdfast-parser check-native-ir --slots` to replay

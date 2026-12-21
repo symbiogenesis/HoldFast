@@ -1,0 +1,287 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Project the [packet validator](../../examples/first_slice.hf) onto the [Stage 0 evaluator](../rocq/native_stage0_ir.v).
+
+Registers 8 and 9 hold the returned count and capability. The checksum loop
+uses register 5 for its byte load. The copy loop uses 5 and 6 for its index
+and byte. The scalar payload register selects one of five fixed widths for
+the [copy and return](../rocq/native_packet.v) after length validation.
+"""
+
+from pathlib import Path
+from typing import Any, cast
+
+from toolchain import native_stage0_ir, rocq_cache, solver_ledger
+from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import canonical_bytes
+
+type Row = dict[str, Any]
+type Slots = dict[str, int]
+
+_DST = ("dst", "Span", "ref")
+_PKT = ("pkt", "Span", "in")
+_COUNT = ("payloadLen", "usize", "byval")
+_META = (("magic", "u8"), ("rawLen", "u8"), ("expectedChecksum", "u8"), ("flags", "u8"))
+_SIGNATURES = {
+    "ComputePacketChecksum": ("u8", (_PKT, ("rawLen", "u8", "byval"), _COUNT), (("acc", "u8"), ("i", "usize"))),
+    "CopyPacketToDst": ("Unit", (_DST, _PKT, _COUNT), (("payloadView", "Span"), ("pktPayload", "Span"))),
+    "PrepareAndValidatePacket": ("Result", (_DST, _PKT), (*_META, ("payloadLen", "usize"), ("actualChecksum", "u8"))),
+}
+_ERRORS = ("FramingShort", "BadMagicOrFlags", "LengthOutOfBounds", "ChecksumRejected")
+THEOREMS = ("validator_execution", "classifier_agrees", "authored_execution", "destination_bytes",
+            "untouched_frame", "packet_unchanged", "view_authority")
+
+
+def _require(condition: bool, detail: str) -> None:
+    if not condition:
+        raise ValueError(f"Stage 0 packet projection: {detail}")
+
+
+def _reg(node: Row, slots: Slots) -> int:
+    _require(node["op"] == "var" and node["name"] in slots, "unbound register")
+    return slots[node["name"]]
+
+
+def _literal(node: Row) -> int:
+    _require(node["op"] == "const_nat" and "constant" not in node, "expected literal")
+    value = int(node["literal"], 0)
+    _require(0 <= value < 256, "literal exceeds byte range")
+    return value
+
+
+def _expr(node: Row, slots: Slots) -> str:
+    match node["op"]:
+        case "var":
+            return f"(EVar {_reg(node, slots)})"
+        case "const_nat":
+            return f"(EConst {_literal(node)})"
+        case "read_field" if node["field"] == "Length":
+            return f"(ECapLen {_reg(node['target'], slots)})"
+        case "scalar_binary":
+            left, right = _expr(node["left"], slots), _expr(node["right"], slots)
+            match node["operator"]:
+                case ">":
+                    return f"(EBin BLt {right} {left})"
+                case "!=":
+                    return f"(EUn UNot (EBin BEq {left} {right}))"
+                case "+" | "^" | "<" | "==":
+                    op = {"+": "BAdd", "^": "BXor", "<": "BLt", "==": "BEq"}[node["operator"]]
+                    return f"(EBin {op} {left} {right})"
+        case "scalar_unary" if node["operator"] == "!":
+            return f"(EUn UNot {_expr(node['expr'], slots)})"
+        case "cap_disjoint":
+            other, = node["args"]
+            a, b = _reg(node["cap"], slots), _reg(other, slots)
+            return (f"(EBin BOr (EBin BLe (EBin BAdd (ECapBase {a}) (ECapLen {a})) (ECapBase {b})) "
+                    f"(EBin BLe (EBin BAdd (ECapBase {b}) (ECapLen {b})) (ECapBase {a})))")
+        case "scalar_intrinsic" if node["intrinsic"] == "From":
+            arg, = node["args"]
+            _require(node["target"]["op"] == "var" and node["target"]["name"] == "usize"
+                     and _reg(arg, slots) == slots["rawLen"], "expected length widening")
+            return _expr(arg, slots)
+    raise ValueError(f"unsupported packet expression at {node['site_id']}")
+
+
+def _seq(items: list[str]) -> str:
+    *prefix, result = items
+    for term in reversed(prefix):
+        result = f"(IRSeq {term} {result})"
+    return result
+
+
+def _read(node: Row, slots: Slots, dst: int) -> str:
+    _require(node["op"] == "mem_read", "expected load")
+    return f"(IRRead {dst} {_reg(node['cap'], slots)} {_expr(node['index'], slots)})"
+
+
+def _call(node: Row, slots: Slots, callee: str, out: int) -> str:
+    _require(node["op"] == "call_static" and node["callee"] == callee and node["preserves_caller_frame"] is True,
+             "expected static call")
+    regs = []
+    for arg, (_, _, mode) in zip(node["args"], _SIGNATURES[callee][1], strict=True):
+        if mode != "byval":
+            _require(arg["op"] == "cap_borrow" and arg["mode"] == mode, "wrong borrow mode")
+        value = arg if mode == "byval" else arg["expr"]
+        regs.append(f"{_reg(value, slots)}%nat")
+    return f"(IRCall {0 if callee == 'ComputePacketChecksum' else 1} [{'; '.join(regs)}] {out})"
+
+
+def _assign(node: Row, slots: Slots) -> str:
+    _require(node["op"] == "val_assign" and node["slot_kind"] == "int"
+             and node["slot"] == slots[node["dst"]], "wrong assignment")
+    dst = slots[node["dst"]]
+    expr = node["expr"]
+    if expr["op"] == "mem_read":
+        return _read(expr, slots, dst)
+    if expr["op"] == "call_static":
+        return _call(expr, slots, "ComputePacketChecksum", dst)
+    return f"(IRValAssign {dst} {_expr(expr, slots)})"
+
+
+def _single(block: Row) -> Row:
+    _require(block["op"] == "seq", "expected block")
+    stmt, = block["stmts"]
+    return stmt
+
+
+def _checksum(body: list[Row], slots: Slots) -> str:
+    init, loop, ret = body
+    _require(loop["op"] == "loop_bounded" and loop["bound_kind"] == "finite_range" and loop["bounded"] is True
+             and loop["loans_restored_per_iter"] is True and _literal(loop["start"]) == 0, "wrong loop")
+    i, n = slots[loop["iter"]], _literal(loop["end"])
+    guard = _single(loop["body"])
+    _require(guard["op"] == "branch" and guard["else"]["op"] == "nop", "expected payload guard")
+    store = _single(guard["then"])
+    _require(store["op"] == "place_write" and store["operator"] == "=" and store["value"]["op"] == "scalar_binary"
+             and store["value"]["operator"] == "^", "expected checksum update")
+    read = _read(store["value"]["right"], slots, 5)
+    acc = _expr(store["value"]["left"], slots)
+    update = f"(IRSeq {read} (IRValAssign {slots[store['place']]} (EBin BXor {acc} (EVar 5))))"
+    step = f"(IRBranch {_expr(guard['cond'], slots)} {update} IRNop)"
+    _require(ret["op"] == "ret" and ret["loans_restored"] is True, "wrong checksum return")
+    return _seq([_assign(init, slots), f"(IRValAssign {i} (EConst 0))",
+                 f"(IRLoop {n} (EConst 1) (IRSeq {step} (IRValAssign {i} (EBin BAdd (EVar {i}) (EConst 1)))))",
+                 f"(IRValAssign 5 {_expr(ret['value'], slots)})"])
+
+
+def _slice(node: Row, slots: Slots, dst: int) -> str:
+    offset, size = node["args"]
+    _require(node["op"] == "cap_narrow" and node["bounds_checked"] is True and node["widens_bounds"] is False
+             and _reg(size, slots) == slots["payloadLen"], "wrong slice")
+    return f"(IRCap {dst} {_reg(node['cap'], slots)} (CapNarrow {_literal(offset)} n))"
+
+
+def _copy(body: list[Row], slots: Slots) -> str:
+    a, b, c, d, action = body
+    instructions = []
+    for move, spill in ((a, b), (c, d)):
+        dest = slots[move["dst"]]
+        _require(move["op"] == "cap_move" and spill["op"] == "cap_spill"
+                 and move["slot"] == spill["slot"] == dest == slots[spill["src"]]
+                 and move["slot_kind"] == spill["slot_kind"] == "cap", "wrong copy spill")
+        instructions.extend((_slice(move["expr"], slots, dest), f"(IRSpillCap {dest} {dest})"))
+    copy = action["expr"]
+    source, size = copy["args"]
+    _require(action["op"] == "eval_stmt" and copy["op"] == "mem_copyprefix"
+             and _reg(size, slots) == slots["payloadLen"], "wrong prefix copy")
+    step = _seq([f"(IRRead 6 {_reg(source, slots)} (EVar 5))",
+                 f"(IRWrite {_reg(copy['cap'], slots)} (EVar 5) (EVar 6))",
+                 "(IRValAssign 5 (EBin BAdd (EVar 5) (EConst 1)))"])
+    return _seq([*instructions, "(IRValAssign 5 (EConst 0))", f"(IRLoop n (EConst 1) {step})"])
+
+
+def _guard(node: Row, slots: Slots) -> str:
+    _require(node["op"] == "branch" and node["else"]["op"] == "nop", "expected refusal branch")
+    fail = _single(node["then"])
+    value = fail["value"]
+    reason, = value["args"]
+    _require(fail["op"] == "fail_exit" and fail["loans_restored"] is True and not fail["pending_loans"]
+             and value["op"] == "construct_value" and value["ctor"] == "Err"
+             and reason["op"] == "construct_union" and reason["ctor"] in _ERRORS, "wrong error return")
+    error = f"(IRFailExit {1 + _ERRORS.index(reason['ctor'])})"
+
+    def branch(cond: Row, rest: str) -> str:
+        if cond["op"] == "short_circuit_branch" and cond["operator"] == "||":
+            return branch(cond["left"], branch(cond["right"], rest))
+        return f"(IRBranch {_expr(cond, slots)} {error} {rest})"
+
+    return branch(node["cond"], "IRNop")
+
+
+def _validator(body: list[Row], slots: Slots) -> str:
+    framing, scrub, a, b, c, d, widen, header, extent, call, check, *writes, copy, ret = body
+    fill = scrub["expr"]
+    _require(scrub["op"] == "eval_stmt" and fill["op"] == "mem_fill", "wrong scrub")
+    offset, count, byte = fill["args"]
+    start, width = _literal(offset), _literal(count)
+    clear = [f"(IRWrite {_reg(fill['cap'], slots)} (EConst {start+i}) {_expr(byte, slots)})" for i in range(width)]
+    actions = [_guard(framing, slots), _seq(clear), *(_assign(row, slots) for row in (a, b, c, d, widen)),
+               _guard(header, slots), _guard(extent, slots), _assign(call, slots), _guard(check, slots)]
+    for store in writes:
+        _require(store["op"] == "mem_write", "expected header write")
+        actions.append(f"(IRWrite {_reg(store['cap'], slots)} {_expr(store['index'], slots)} {_expr(store['value'], slots)})")
+    _require(copy["op"] == "eval_stmt", "missing copy")
+    actions.append(_call(copy["expr"], slots, "CopyPacketToDst", 8))
+    ok = ret["value"]
+    packet, = ok["args"]
+    amount, borrow = packet["args"]
+    view = borrow["expr"]
+    _require(ret["op"] == "ret" and ret["loans_restored"] is True and ok["op"] == "construct_value"
+             and ok["ctor"] == "Ok" and packet["op"] == "construct_value" and packet["ctor"] == "ValidatedPacket"
+             and borrow["op"] == "cap_borrow" and borrow["mode"] == "in"
+             and view["op"] == "cap_attenuate" and view["raises_perms"] is False, "wrong validated view")
+    _require(type(view["keep_read"]) is bool and type(view["keep_write"]) is bool, "wrong view permissions")
+    narrow = _slice(view["cap"], slots, 9)
+    actions.extend([f"(IRValAssign 8 {_expr(amount, slots)})", f"(width_case {slots['payloadLen']} (fun n => {narrow}))",
+                    f"(IRCap 9 9 (CapAttenuate {str(view['keep_read']).lower()} {str(view['keep_write']).lower()}))"])
+    return _seq(actions)
+
+
+def project(ir: Row) -> bytes:
+    """Emit the complete validator and its two static callees from the erased module."""
+    _require(ir["schema"] == 2 and ir["module"] == "HoldFast.FirstSlice", "expected schema 2 packet")
+    native_stage0_ir._validate_stage0_ir(ir)
+    lines = [
+        "(* SPDX-License-Identifier: Apache-2.0 *)",
+        "From Stdlib Require Import Lists.List NArith.NArith.",
+        "Require Import native_stage0_ir.",
+        "Import ListNotations NativeStage0IR.",
+        "Definition width_case (r : nat) (code : nat -> IRStmt) : IRStmt :=",
+        "  fold_right (fun n rest => IRBranch (EBin BEq (EVar r) (EConst (N.of_nat n))) (code n) rest)",
+        "    (IRFailExit 5) (seq 0 5).",
+    ]
+    for name, (result, params, locals_) in _SIGNATURES.items():
+        fn, = [f for f in ir["functions"] if f["name"] == name]
+        frame = fn["frame"]
+        _require(fn["result_type"] == result and frame["op"] == "frame" and frame["function"] == name
+                 and frame["body"]["op"] == "seq" and frame["loan_disciplined"] is True, f"wrong {name} frame")
+        shape = [(k, t) for k, t, _ in params] + list(locals_)
+        slots = {k: i for i, (k, _) in enumerate(shape)}
+        expected = [{"name": k, "type": t, "slot": slots[k], "slot_kind": "cap" if t == "Span" else "int"} for k, t in shape]
+        _require(frame["spill_slots"] == expected and fn["parameters"] == [
+            {**expected[i], "mode": mode} for i, (_, _, mode) in enumerate(params)
+        ], f"wrong {name} slots or parameter modes")
+        kinds = "; ".join("SlotCap" if t == "Span" else "SlotInt" for _, t in shape)
+        emit = {"ComputePacketChecksum": _checksum, "CopyPacketToDst": _copy, "PrepareAndValidatePacket": _validator}[name]
+        body = emit(frame["body"]["stmts"], slots)
+        if name == "CopyPacketToDst":
+            body = f"(width_case {slots['payloadLen']} (fun n => {body}))"
+        lines.append(f"Definition emitted_{name} : IRStmt := IRFrame [{kinds}] {body}.")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def project_source(root: Path) -> tuple[Row, bytes]:
+    packet = native_stage0_ir.lower_source_to_stage0_ir(root, Path("examples/first_slice.hf"), schema=2)
+    return packet, project(cast("Row", packet["erased_ir"]))
+
+
+def verify_projection(root: Path, projection: bytes) -> list[str]:
+    units = [
+        ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
+        ("packet_span_layout.v", (root / "tools/rocq/packet_span_layout.v").read_bytes()),
+        ("packet_authored_core.v", (root / "tools/rocq/packet_authored_core.v").read_bytes()),
+        ("emitted_packet.v", projection),
+        ("native_packet.v", (root / "tools/rocq/native_packet.v").read_bytes()),
+    ]
+    for name, data in units:
+        solver_ledger.check_kernel_profile(data.decode())
+        if solver_ledger.ledger(data.decode()):
+            raise ValueError(f"{name} introduces solver assumptions")
+    axioms, _, _ = rocq_cache.verify_gallina_units(
+        units, audit_imports=("native_packet",),
+        theorem_refs=[f"NativePacket.{name}" for name in THEOREMS],
+        module_name="NativePacket", prefix="holdfast-native-packet-",
+    )
+    if axioms:
+        raise ValueError(f"unexpected packet replay assumptions: {axioms!r}")
+    return axioms
+
+
+def qualify(root: Path) -> Row:
+    packet, projection = project_source(root)
+    axioms = verify_projection(root, projection)
+    return {
+        "accepted": True, "scope": "stage0-schema2-packet-replay",
+        "source_sha256": packet["source_sha256"], "erased_ir_sha256": sha256_bytes(canonical_bytes(packet["erased_ir"])),
+        "projection_sha256": sha256_bytes(projection), "functions": list(_SIGNATURES),
+        "theorems": list(THEOREMS), "axioms": axioms, "production_admission": False,
+    }
