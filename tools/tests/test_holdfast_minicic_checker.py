@@ -10,6 +10,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import minicic_core, proofenv, rocq_cache, solver_ledger
@@ -21,6 +22,7 @@ from toolchain.minicic_checker import (
     Ctor,
     CtorDecl,
     DefDecl,
+    ExhaustedError,
     Fix,
     Ind,
     InductiveDecl,
@@ -31,6 +33,7 @@ from toolchain.minicic_checker import (
     PropSort,
     Rel,
     TypeSort,
+    _Memo,
     check_gallina_package,
     convertible,
     parse_and_check_gallina,
@@ -420,6 +423,31 @@ def _kernel_ast_and_soundness_refusals() -> None:
         ensure(not verdict.accepted, f"adversarial exploit must be refused ({label})")
 
 
+def _conversion_scope() -> None:
+    env = MiniCicEnv()
+    target = PropSort()
+    alias = Const("T")
+    env.add_definition(DefDecl(alias.name, TypeSort(0), target))
+    cache = _Memo()
+    with patch.object(env, "_memo", cache):
+        ensure(convertible(env, alias, target), "transparent alias failed to reduce")
+        ensure(convertible(env, alias, target) and cache.hits == 1, "missing conversion reuse")
+        ensure(whnf(env, alias) == target and cache.hits == 2, "missing reduction reuse")
+        other = TypeSort(0)
+        ensure(not convertible(env, alias, other), "inequality was lost")
+        hits = cache.hits
+        ensure(not convertible(env, alias, other) and cache.hits == hits + 1, "missing negative decision")
+        before = (dict(cache.reductions), dict(cache.conversions))
+        with raises(ExhaustedError):
+            convertible(env, alias, target, fuel=1)
+        ensure((cache.reductions, cache.conversions) == before, "exhaustion polluted the cache")
+    env.defs[alias.name] = DefDecl(alias.name, TypeSort(0), target, opaque=True)
+    ensure(not convertible(env, alias, target), "opaque definition inherited an earlier reduction")
+    with raises(MiniCicError):
+        env.add_definition(DefDecl("bad", alias, target))
+    ensure(env._memo is None and not env.contains("bad"), "failed check leaked a cache or declaration")
+
+
 def _package_scope_and_identity() -> None:
     verdict = check_gallina_package("Consumer", _PACKAGE_UNITS)
     ensure(verdict.accepted, verdict.error)
@@ -530,6 +558,7 @@ def cases() -> list[Case]:
         Case("Rocq MiniCicSpec proofs under minimal CIC and rocqchk", _rocq_minicic_spec_proofs, lane="toolchain"),
         Case("dual-kernel agreement between independent minicic_checker and Rocq", _dual_kernel_rocq_and_minicic_agreement, lane="toolchain"),
         Case("independent minimal-CIC package scope and input identity", _package_scope_and_identity),
+        Case("bounded conversion cache respects fuel and transparency", _conversion_scope),
         Case("exact-byte minimal-CIC package replay in two kernels", _dual_kernel_package, lane="toolchain"),
         Case("independent kernel universe, positivity, guard, and profile refusals", _kernel_ast_and_soundness_refusals),
         Case("CLI dispatch for Q25en-Q25ew extension subcommands", _cli_extension_subcommands),

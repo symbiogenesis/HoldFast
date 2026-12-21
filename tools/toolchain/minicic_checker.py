@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 MAX_CONV_FUEL = 20_000
@@ -343,12 +343,31 @@ def _peel_ctor_args(env: MiniCicEnv, ctor_ty: Term, param_count: int) -> tuple[l
         cur = cur_nf.body
 
 
+@dataclass
+class _Memo:
+    """Completed computations within one fixed declaration environment.
+
+    Retain the input nodes so object identities cannot be recycled. Neither
+    operation consults a local context (open indices remain neutral). Fuel
+    is part of the question, and an exception never populates either table.
+    """
+
+    reductions: dict[tuple[int, int], tuple[Term, Term]] = field(default_factory=dict)
+    conversions: dict[tuple[int, int, int], tuple[Term, Term, bool]] = field(default_factory=dict)
+    hits: int = 0
+
+
+_MAX_MEMO_ENTRIES = 4096
+
+
 class MiniCicEnv:
     def __init__(self) -> None:
         self.inductives: dict[str, InductiveDecl] = {}
         self.ctor_to_ind: dict[str, tuple[str, int]] = {}
         self.defs: dict[str, DefDecl] = {}
         self.order: list[str] = []
+        self.memoize = True
+        self._memo: _Memo | None = None
 
     def add_inductive(self, decl: InductiveDecl) -> None:
         if self.contains(decl.name):
@@ -409,8 +428,18 @@ class MiniCicEnv:
     def add_definition(self, decl: DefDecl) -> None:
         if self.contains(decl.name):
             raise MiniCicError(f"duplicate declaration {decl.name!r}")
-        check_well_formed_type(self, (), decl.ty)
-        check(self, (), decl.body, decl.ty)
+        self._check_definition(decl)
+        self._publish(decl)
+
+    def _check_definition(self, decl: DefDecl) -> None:
+        self._memo = _Memo() if self.memoize else None
+        try:
+            check_well_formed_type(self, (), decl.ty)
+            check(self, (), decl.body, decl.ty)
+        finally:
+            self._memo = None
+
+    def _publish(self, decl: DefDecl) -> None:
         self.defs[decl.name] = decl
         self.order.append(f"Definition:{decl.name}")
 
@@ -696,6 +725,21 @@ def check_fix_guard(
 
 
 def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
+    cache = env._memo
+    if cache is None or not isinstance(term, (Const, App, LetIn, Match)):
+        return _reduce(env, term, fuel)
+    key = (id(term), fuel)
+    found = cache.reductions.get(key)
+    if found is not None:
+        cache.hits += 1
+        return found[1]
+    result = _reduce(env, term, fuel)
+    if len(cache.reductions) < _MAX_MEMO_ENTRIES:
+        cache.reductions[key] = (term, result)
+    return result
+
+
+def _reduce(env: MiniCicEnv, term: Term, fuel: int) -> Term:
     cur = term
     for _ in range(fuel):
         if isinstance(cur, Const) and cur.name in env.defs and not env.defs[cur.name].opaque:
@@ -746,6 +790,21 @@ def convertible(env: MiniCicEnv, a: Term, b: Term, fuel: int = MAX_CONV_FUEL) ->
         raise ExhaustedError("conversion fuel exhausted")
     if a == b:
         return True
+    cache = env._memo
+    if cache is None:
+        return _compare(env, a, b, fuel)
+    key = (id(a), id(b), fuel)
+    found = cache.conversions.get(key)
+    if found is not None:
+        cache.hits += 1
+        return found[2]
+    result = _compare(env, a, b, fuel)
+    if len(cache.conversions) < _MAX_MEMO_ENTRIES:
+        cache.conversions[key] = (a, b, result)
+    return result
+
+
+def _compare(env: MiniCicEnv, a: Term, b: Term, fuel: int) -> bool:
     na = whnf(env, a, fuel)
     nb = whnf(env, b, fuel)
     if na == nb:
