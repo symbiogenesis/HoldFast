@@ -232,6 +232,11 @@ carry no completed hours.
 | Q25ce | X | 96 | 48–144 | n/a | n/a |
 | Q25eh | X | 640 | 340–940 | n/a | n/a |
 | Q25kh | X | 48 | 24–72 | n/a | n/a |
+| Q25kl | X | 192 | 96–288 | n/a | n/a |
+| Q25km | X | 112 | 56–168 | n/a | n/a |
+| Q25kn | X | 72 | 36–108 | n/a | n/a |
+| Q25ko | X | 72 | 36–108 | n/a | n/a |
+| Q25kp | X | 40 | 24–56 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -3955,8 +3960,18 @@ two five-assumption results and two seven-assumption execution results in
 [the guard module](../../tools/toolchain/PacketClightGuards.v).
 Changing the magic byte or the disjointness symbol breaks replay.
 The source header, length and checksum errors and the success path now
-select their respective branches. The helper body, clear between the two
-proofs, 73 external operation laws and exit blocks still need proof.
+select their respective branches.
+
+The [disjointness proof](../../tools/toolchain/PacketClightDisjoint.v)
+now executes the reachable nonempty case in both interval orders.
+The [clear and composition](../../tools/toolchain/PacketClightFill.v#framing_to_decision)
+execute eight silent zero stores after successful framing and reach all
+five branch entries. The Q39 checks audit assumptions for twelve new
+theorems and reject eighteen changed observations and four changed proof
+inputs, including a seven-byte count and double stride. The 118 external
+operations include one byte store. Descriptor fields, initial memory,
+operation laws, compiler linkage and the exit blocks still require
+justification. This adds evidence under Q25at without a separate estimate.
 
 The [header replay](../../tools/README.md#packet-clight-header) binds the
 four calls before widening to twelve Q39 moves. The [controls](../../tools/tests/test_holdfast_packet_clight_header.py)
@@ -7578,8 +7593,8 @@ peak memory was 93,460 against 93,124 KiB. The ratios of 0.994 and
 1.004 met the [twofold limits](../language/application-profile.md#rain-gauge-application).
 This comparison makes no speedup claim. The raw sample file's SHA-256 is
 `32c59fe1f182b169acf8b35262698bb6c8abf0f707b020ad33fff439d9c10a1c`.
-Independent setup, debugging, repair, blocking behavior, helper extraction
-and library upgrade comparisons remain open.
+The [maintenance trial](#q25kl-replay-rain-gauge-maintenance-and-recovery-across-blocking-calls)
+extends this result to blocking behavior and application changes.
 
 The [SQLite recovery fixture](../../tools/tests/fixtures/hosted_recovery.py)
 exercises cancellation before submission, atomic rollback, and a durable commit
@@ -9177,6 +9192,8 @@ checks the grid bound and both recovered coordinates against independently
 stated propositions. Rocq rejects a zero substituted for a symbolic factor.
 The [independent checker](../extensions/proof-automation-kernel-diversity.md#local-gallina-packages)
 supports a smaller Gallina fragment than the linked packages use.
+The [closed map emitter](#q25km-replay-locked-finite-maps-and-a-retained-roster-across-both-kernels)
+checks this library and its changed representation in that fragment.
 [Remaining trial](../../PLAN.md#q25hz)
 
 <a id="q25db-qualify-complete-proof-authorship-for-the-frozen-proof-inventory"></a>
@@ -10234,3 +10251,106 @@ and the retained callback on close. Four full records require 80 bytes,
 with 120 bytes during the final growth. The native adapter, host,
 compiler, libraries and database remain trusted at this endpoint.
 These observations do not qualify a deployed CHERI image.
+
+<a id="q25kl-replay-rain-gauge-maintenance-and-recovery-across-blocking-calls"></a>
+
+## Q25kl · Replay rain gauge maintenance and recovery across blocking calls
+
+The [frozen comparison](../language/application-profile.md#application-maintenance-comparison)
+used WSL2 ARM64, ext4, Node.js 22.23.5, HTTP and SQLite. Five alternating
+pairs ran each server with the original flow, extracted helper and upgraded
+first-party storage API. A second connection established that the blocked
+write held the lock. Reconciliation covered 90 lost replies across queueing,
+blocking and commit. Thirty runs checked rollback and disconnect before
+submission. Restart and conflict checks left 180 expected durable rows.
+The hosted sequence passed 65 input and 61 output bytes over six calls.
+
+Both callers needed one line replaced for extraction and two for upgrade.
+All 20 bad edits failed at the intended sites. Hosted and reference
+median installation from local inputs took 0.465 and 0.306 ms. Helper
+diagnostic p95 was 69.96 and 65.34 ms. Stale import p95 was 55.24 and
+52.54 ms. Median edit to successful request after the repairs took
+72.94 and 69.84 ms, then 72.96 and 73.03 ms. The initial sample SHA-256
+was `5b528419570528990b79af387f3fd0af8820128cd4a2d30f95754b17c6289696`.
+These are machine observations. The 192 h allocation covers the application
+trial, recovery and two maintenance changes. The binding has its own
+calibration. [Q25ei](../../PLAN.md#q25ei) retains 48 h for independent
+setup, authoring, debugging and review.
+
+<a id="q25km-replay-locked-finite-maps-and-a-retained-roster-across-both-kernels"></a>
+
+## Q25km · Replay locked finite maps and a retained roster across both kernels
+
+The [closed emitter and comparison](../tooling/map-replay.md) produced
+22 declarations for the original provider and client, then 27 after
+introducing a private shifted lookup. Rocq with `rocqchk` and the
+independent minimal-CIC checker accepted the same five files per version,
+87 and 92 declarations including the handwritten comparison, with 12
+claim checks each and no assumptions. The closure digests were
+`c497325ad2b19a29f4204ee066088ebfc7dc6f027de69dc1e6017246baa040d6`
+and `9a9a888d277c0791234b3f20818be1187e6006eb920b40b3ed0b93230bde1b88`.
+
+Both clients used `ReadOutside` twice and required zero edits. Both
+kernels rejected the false frame. The old lock failed before replay.
+The 112 h covers the closed producer, paired replay and representation
+change. General translation correctness is outside this result.
+[Q25hz](../../PLAN.md#q25hz) retains 48 h for the independent Lean and
+Mathlib comparison, reproduction and review costs.
+
+<a id="q25kn-check-paired-indexed-views-across-locked-package-boundaries"></a>
+
+## Q25kn · Check paired indexed views across locked package boundaries
+
+The [trial](../language/indexed-windows.md) checked a common caller in six
+locked configurations. Rocq and `rocqchk` checked 22 equations per build
+without assumptions. The public model refused 180 of 360 attempted writes
+in agreement with the live-byte oracle. The C11 probe detected an aliased
+gap. The private alias edit preserved the schedule certificate. The
+type-only change invalidated it without changing the schedule.
+
+The [source tests](../../tools/tests/test_holdfast_indexed_windows.py)
+exposed an accepted write into an imported live field. After containment
+in `eb3d8d15`, the frontend checks the field's input and interval at use.
+Both orders allow the gap and reject all six live bytes. Disabling the
+projected history check breaks the negative control. The 72 h covers the
+locked trial, guard, evidence and Rust and Ante borrowing comparisons.
+[Q25hy](../../PLAN.md#q25hy) retains 24 h for the graded peer and
+independent matched review. No adoption benefit is inferred.
+
+<a id="q25ko-replay-receiver-activation-and-cancellation-through-checked-lowering"></a>
+
+## Q25ko · Replay receiver activation and cancellation through checked lowering
+
+The [receiver transfer](../../tools/toolchain/receiver_transfer.py)
+compares a direct call with a snapshot and checks a computed receiver,
+a retained disjoint field and an argument that can fail after a move.
+The checked paths preserve the move and log update, skip activation on
+failure and restore the receiver for immediate reuse. Six new equations
+on the generated definitions replay without assumptions. Seven loan
+paths and ten C intervals are checked against the source. Eight invalid
+variants fail at their expected locations.
+
+C11 at `-O0` and `-O2` checked all byte pairs with 196,608 transfer
+runs per build. CompCert emitted 333 assembly lines. The 72 h covers
+source evaluation, cancellation, diagnostics and the lowering replay.
+[Q25cd](../../PLAN.md#q25cd) retains 24 h for resource and machine
+correspondence on the selected target.
+
+<a id="q25kp-check-graded-byte-exchanges-through-restoration-and-cancellation"></a>
+
+## Q25kp · Check graded byte exchanges through restoration and cancellation
+
+The [exchange proof](../../tools/toolchain/GradedExchange.v) checks
+success and cancellation on one usable slice. Seven theorems relate
+exact and bounded erasure to the generated return modulo 256, owner
+poststate, frame and ordered restorations. Cancellation is grouped
+with the second argument, whose discarded result still requires its write.
+
+The [C replay](../../tools/toolchain/graded_exchange.py) checked 131,072
+cases at each optimization level. Instrumentation distinguished a duplicate
+middle write even with identical result and final bytes. Controls also
+challenge the allowance, discarded result, first call count and early exit.
+The 40 h covers effectful exchange and cancellation beyond the
+[strict fold](#q25iy-check-strict-fold-demand-through-represented-byte-execution).
+[Q25be](../../PLAN.md#q25be) retains 112 h for the general laws, handler and
+cell composition, target correspondence, costs and admission.
