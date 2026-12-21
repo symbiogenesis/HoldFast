@@ -140,10 +140,12 @@ class Replay:
     rocq_and_rocqchk_ns: int
 
 
-def replay(root: str, units: dict[str, bytes], directory: Path) -> Replay:
+def replay(
+    root: str, units: dict[str, bytes], directory: Path, *, jobs: int = 1, reference: bool = False,
+) -> Replay:
     """Check both kernels once, leaving compiled units in the caller's fresh directory."""
     started = perf_counter_ns()
-    verdict = minicic_checker.check_gallina_package(root, units)
+    verdict = minicic_checker.check_gallina_package(root, units, jobs=jobs, reference=reference)
     checked = perf_counter_ns()
     report = independent_report(verdict, units)
     checkers = {"minicic": file_sha256(Path(minicic_checker.__file__))}

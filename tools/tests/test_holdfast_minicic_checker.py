@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+from concurrent.futures import CancelledError, ProcessPoolExecutor
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -33,6 +34,7 @@ from toolchain.minicic_checker import (
     PropSort,
     Rel,
     TypeSort,
+    _GallinaKernelModuleParser,
     _Memo,
     check_gallina_package,
     convertible,
@@ -485,13 +487,71 @@ def _package_scope_and_identity() -> None:
         ensure(not refused.accepted and expected in refused.error, f"expected {expected}: {refused}")
 
 
+def _worker_equivalence() -> None:
+    source = """Inductive n : Type := z : n | s (x : n) : n.
+Definition first : n := s z.
+Definition second : n := z.
+Definition third : n := first.
+Lemma copy : n. Proof. exact second. Qed.
+Definition use : n := copy.
+"""
+    reference = parse_and_check_gallina(source, reference=True)
+    ensure(reference.accepted, reference.error)
+    ensure(reference == parse_and_check_gallina(source, jobs=2), "parallel join changed source order")
+    for bad in (
+        source.replace("s z.", "Prop.").replace("third : n := first", "third : n := absent"),
+        source.replace("second : n := z", "second : n := Prop"),
+        source.replace("second : n", "first : n"),
+        source.replace("second : n := z", "second : n := third"),
+        source.replace("Definition second : n := z.", "Fixpoint loop (x : n) : n := loop x."),
+    ):
+        serial = parse_and_check_gallina(bad, reference=True)
+        ensure(serial.status == "rejected" and not serial.digest_sha256, f"invalid serial control: {serial}")
+        ensure(parse_and_check_gallina(bad, jobs=2) == serial, f"worker diagnostic changed: {serial}")
+
+    # A diamond allows both siblings to see the base, but not each other.
+    units = {
+        "Base": _PACKAGE_UNITS["Base"],
+        "Left": b"Require Base. Definition a : Base.count := Base.zero. Definition b : Base.count := Base.seed.",
+        "Right": b"Require Base. Definition a : Base.count := Base.seed.",
+        "Root": b"Require Base Left Right. Definition l : Base.count := Left.b. Definition r : Base.count := Right.a.",
+    }
+    baseline = check_gallina_package("Root", units, reference=True)
+    ensure(baseline.accepted, baseline.error)
+    ensure(check_gallina_package("Root", units, jobs=3) == baseline, "parallel package identity changed")
+    units["Right"] = units["Right"].replace(b"Base.seed", b"Left.a")
+    refused = check_gallina_package("Root", units, jobs=2)
+    ensure(not refused.accepted and "unbound identifier" in refused.error, "sibling leaked from another unit")
+
+
+def _pending_failure() -> None:
+    source = "Definition a : Type := Prop. Definition b : Type := Prop."
+    a = DefDecl("a", TypeSort(0), PropSort())
+    b = DefDecl("b", TypeSort(0), PropSort())
+    changed = DefDecl("b", TypeSort(0), Const("a"))
+    for jobs in ([a], [b, a], [a, a], [a, changed]):
+        with patch.object(ProcessPoolExecutor, "map", return_value=iter(jobs)):
+            result = parse_and_check_gallina(source, jobs=2)
+            ensure(result.status == "exhausted" and not result.digest_sha256, f"bad join: {result}")
+    for failure in (CancelledError(), TimeoutError()):
+        with patch.object(ProcessPoolExecutor, "map", side_effect=failure):
+            result = parse_and_check_gallina(source, jobs=2)
+            ensure(result.status == "exhausted" and not result.checked_declarations, f"lost job: {result}")
+    env = MiniCicEnv()
+    with ProcessPoolExecutor(2) as pool:
+        parser = _GallinaKernelModuleParser(source.replace("b : Type", "b : Prop"), env, pool=pool)
+        with raises(MiniCicError):
+            parser.parse_module()
+    ensure(not env.defs and not env.order, "worker failure published a partial group")
+
+
 def _dual_kernel_package() -> None:
     units = {**_PACKAGE_UNITS, "Base": _PACKAGE_UNITS["Base"].replace(b"\n", b"\r\n")}
     with tempfile.TemporaryDirectory(prefix="holdfast-dual-package-") as tmp:
         directory = Path(tmp)
         for name, data in units.items():
             (directory / f"{name}.v").write_bytes(data)
-        args = ["check-minicic", str(directory / "Consumer.v"), "--dual",
+        args = ["check-minicic", str(directory / "Consumer.v"), "--dual", "--jobs", "2",
                 "--dependency", str(directory / "Shift.v"), "--dependency", str(directory / "Base.v")]
         code, payload = _run_cli(args)
         ensure(code == 0 and payload.get("rocq_verified") is True, f"dual package replay failed: {payload}")
@@ -534,6 +594,8 @@ def _cli_extension_subcommands() -> None:
         src_path.write_text(_DUAL_CHECK_GALLINA, encoding="utf-8")
         c_ok, p_ok = _run_cli(["check-minicic", str(src_path)])
         ensure(c_ok == 0 and p_ok.get("accepted") is True, f"check-minicic CLI failed: {p_ok}")
+        ensure(_run_cli(["check-minicic", str(src_path), "--reference"]) == (c_ok, p_ok),
+               "reference and optimized checks must agree")
 
         modal_spec = tmp_dir / "modal.json"
         modal_spec.write_text(json.dumps({"name": "hdr", "shape": "immutable_flat", "loan": "in", "local": True}), encoding="utf-8")
@@ -559,6 +621,8 @@ def cases() -> list[Case]:
         Case("dual-kernel agreement between independent minicic_checker and Rocq", _dual_kernel_rocq_and_minicic_agreement, lane="toolchain"),
         Case("independent minimal-CIC package scope and input identity", _package_scope_and_identity),
         Case("bounded conversion cache respects fuel and transparency", _conversion_scope),
+        Case("ordered parallel MiniCIC joins respect imports and serial refusals", _worker_equivalence),
+        Case("cancelled or incomplete definition groups cannot publish", _pending_failure),
         Case("exact-byte minimal-CIC package replay in two kernels", _dual_kernel_package, lane="toolchain"),
         Case("independent kernel universe, positivity, guard, and profile refusals", _kernel_ast_and_soundness_refusals),
         Case("CLI dispatch for Q25en-Q25ew extension subcommands", _cli_extension_subcommands),
