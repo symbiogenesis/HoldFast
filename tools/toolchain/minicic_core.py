@@ -11,38 +11,98 @@ _CORE = Path(__file__).resolve().parents[1] / "rocq" / "minicic_core.v"
 _MAP = Path(__file__).with_name("MapCore.v")
 _CORE_THEOREMS = (
     "normal_exact", "conversion_exact", "checker_exact", "optimization_exact",
+    "checks_ext", "lookup_in", "hit_exact", "memo_exact", "reduction_reuse", "with_indices_exact",
+    "conversion_reuse", "cached_checker_exact", "reuse_both_answers",
     "model_sound", "accepted_valid", "consistency", "round_trip", "canonical",
     "encode_injective", "replay_exact", "replay_valid", "unpack_pack", "byte_round_trip",
     "replay_bytes_exact", "replay_bytes_valid", "refuse_truncated_word",
+    "take_sound", "take_complete", "discharge_sound", "pending_sound", "discharge_complete",
+    "batch_exact", "batch_order_independent", "batch_refusals",
     "compose_open_equalities", "apply_bound_congruence", "refuse_bad_chain",
     "refuse_convertible_replacement", "refuse_bad_stream",
+    "Dependent.conv_refl", "Dependent.conv_sym", "Dependent.conv_trans", "Dependent.transport",
+    "Dependent.symmetric", "Dependent.expose_conversion", "Dependent.product_inversion",
+    "Dependent.product_not_sort", "Dependent.abstract_inversion", "Dependent.beta_preservation",
+    "Dependent.weak_head_preservation", "Dependent.converted_beta",
+    "Dependent.head_step_exact", "Dependent.whnf_exact", "Dependent.apply_step", "Dependent.apply_stuck",
+    "Dependent.whnf_total", "Dependent.whnf_more_fuel", "Dependent.cached_whnf_exact",
+    "Dependent.cached_whnf_preserves_type", "Dependent.refuse_stale_whnf",
 )
 _MAP_THEOREMS = (
     "numeral_exact", "code_exact", "truth_exact", "unit_exact", "product_exact", "pair_exact",
     "same_iff", "choose_exact", "and_exact", "not_exact", "add_exact", "leb_exact", "ltb_exact",
     "eqb_exact", "ne_exact", "read_repeat", "read_fill", "read_set", "read_roster",
+    "reify_add", "reify_leb", "reify_ltb", "reify_eqb", "closed_arithmetic_exact",
     "off_shift_exact", "native_frame", "checked_join", "frame", "read_correct", "at_eight", "at_twelve",
     "at_thirteen", "at_seventeen", "at_six", "at_seven",
-    "changed_hour_refused", "changed_result_refused",
+    "changed_hour_refused", "changed_result_refused", "roster_batch",
 )
 
 # Instantiate the independent statements before the assumption audit.
-_STATEMENTS = """From Stdlib Require Import Lists.List.
+_STATEMENTS = """From Stdlib Require Import Lists.List Sorting.Permutation.
 Require Import minicic_core.
 Import MiniCore ListNotations.
 Definition audit_types :
   forall g p a, checks compare_types g p a = true <-> HasType g p a := checker_exact.
 Definition audit_optimization :
   forall g p a, checks fast_compare g p a = checks compare_types g p a := optimization_exact.
+Definition audit_reduction : forall c x, ValidCache normal c ->
+  let '(y, next) := reduce_index c x in
+  y = normal x /\\ ValidCache normal next /\\ incl c next /\\ lookup index_dec next x = Some y
+  := reduction_reuse.
+Definition audit_conversion : forall n c a b,
+  ValidCache normal n -> ValidCache compare_pair c ->
+  let '(v, next) := compare_memo n c (a, b) in
+  (v = true <-> Conv a b) /\\ ValidCache compare_pair next /\\ incl c next /\\
+    lookup pair_dec next (a, b) = Some v := conversion_reuse.
+Definition audit_cached : forall n c,
+  ValidCache normal n -> ValidCache compare_pair c ->
+  forall g p a, checks (cached_compare n c) g p a = checks compare_types g p a
+  := cached_checker_exact.
 Definition audit_consistency :
   forall p, checks fast_compare [] p Bot = false := consistency.
 Definition audit_wire :
   forall a w, replay_bytes a w = true <-> exists p, w = pack (encode a p) /\\ HasType [] p a := replay_bytes_exact.
 Definition audit_validity :
   forall a w, replay_bytes a w = true -> forall rho sigma, holds rho sigma a := replay_bytes_valid.
+Definition audit_pending : forall finished pending rest,
+  discharge finished pending = Some rest ->
+  (Forall Verified pending <-> Forall Verified rest) := pending_sound.
+Definition audit_batch : forall requested finished published,
+  batch requested finished = Some published <-> published = requested /\\
+    Permutation requested finished /\\ Forall (fun t => exists p,
+      evidence t = pack (encode (goal t) p) /\\ HasType [] p (goal t)) requested := batch_exact.
+Definition audit_schedules : forall requested xs ys, Permutation xs ys ->
+  batch requested xs = batch requested ys := batch_order_independent.
+Module AuditDependent.
+Import MiniCore.Dependent.
+Definition audit_products : forall a b c d, Converts (Pi a b) (Pi c d) ->
+  (forall i, Conv (a i) (c i)) /\\ (forall i, Converts (b i) (d i)) := product_inversion.
+Definition audit_disjoint : forall a b, ~ Converts (Pi a b) Sort := product_not_sort.
+Definition audit_beta : forall g body a b i p,
+  Typed g (Abstract body) (Pi a b) -> HasType g p (a i) -> Typed g (body i p) (b i)
+  := beta_preservation.
+Definition audit_preservation : forall g e t, Typed g e t ->
+  forall next, WeakHead e next -> Typed g next t := weak_head_preservation.
+Definition audit_head_step : forall e u, head_step e = Some u <-> WeakHead e u := head_step_exact.
+Definition audit_whnf : forall n e v, whnf n e = Some v <-> NormalWithin n e v := whnf_exact.
+Definition audit_total : forall e, exists n v, whnf n e = Some v := whnf_total.
+Definition audit_fuel : forall n e v, whnf n e = Some v ->
+  forall m, n <= m -> whnf m e = Some v := whnf_more_fuel.
+Definition audit_whnf_cache : forall env c q, HeadCache env c ->
+  let '(answer, next) := cached_whnf env c q in
+  answer = whnf (budget q) (source env q) /\\ HeadCache env next /\\ incl c next /\\
+    match answer with Some v => lookup request_dec next q = Some v | None => next = c end
+  := cached_whnf_exact.
+Definition audit_whnf_type : forall env c q g t v,
+  HeadCache env c -> Typed g (source env q) t ->
+  fst (cached_whnf env c q) = Some v -> Typed g v t := cached_whnf_preserves_type.
+End AuditDependent.
 """
 _MAP_STATEMENTS = r"""Require Import MapKernel Provider Roster MapCore.
 Import MapBridge.
+Definition audit_roster_batch :
+  batch roster_jobs (rev roster_jobs) = Some roster_jobs := roster_batch.
 Definition audit_same :
   forall (A : Type) (x y : A), same A x y <-> x = y := same_iff.
 Definition audit_choose :
@@ -59,6 +119,16 @@ Definition audit_ltb :
   forall x y, truth (mltb x y) = Nat.ltb (code x) (code y) := ltb_exact.
 Definition audit_eqb :
   forall x y, truth (meqb x y) = Nat.eqb (code x) (code y) := eqb_exact.
+Definition audit_reify_add :
+  forall x y, numeral (Nat.add x y) = madd (numeral x) (numeral y) := reify_add.
+Definition audit_reify_leb :
+  forall x y, bit (Nat.leb x y) = mleb (numeral x) (numeral y) := reify_leb.
+Definition audit_reify_ltb :
+  forall x y, bit (Nat.ltb x y) = mltb (numeral x) (numeral y) := reify_ltb.
+Definition audit_reify_eqb :
+  forall x y, bit (Nat.eqb x y) = meqb (numeral x) (numeral y) := reify_eqb.
+Definition audit_closed_arithmetic : forall k (e : closed k),
+  reify k (eval_native e) = eval_compact e := closed_arithmetic_exact.
 Definition audit_roster : forall m s a b h,
   Provider_Read mnat (Roster_AssignDay m s a b) h =
   if andb (Nat.leb (code s + 5) (code h)) (Nat.ltb (code h) (code s + 9)) then b

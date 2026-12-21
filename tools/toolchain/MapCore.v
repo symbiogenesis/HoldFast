@@ -74,6 +74,78 @@ Proof. intros x y. apply (leb_exact (ms x) y). Qed.
 Theorem eqb_exact : forall x y, truth (meqb x y) = Nat.eqb (code x) (code y).
 Proof. induction x; destruct y; cbn; auto. Qed.
 
+Theorem reify_add : forall x y, numeral (x + y) = madd (numeral x) (numeral y).
+Proof.
+  intros x y. rewrite <- (code_exact (madd _ _)), add_exact, !numeral_exact. reflexivity.
+Qed.
+
+Theorem reify_leb : forall x y, bit (Nat.leb x y) = mleb (numeral x) (numeral y).
+Proof.
+  intros x y. rewrite <- (proj1 truth_exact (mleb _ _)), leb_exact, !numeral_exact. reflexivity.
+Qed.
+
+Theorem reify_ltb : forall x y, bit (Nat.ltb x y) = mltb (numeral x) (numeral y).
+Proof.
+  intros x y. rewrite <- (proj1 truth_exact (mltb _ _)), ltb_exact, !numeral_exact. reflexivity.
+Qed.
+
+Theorem reify_eqb : forall x y, bit (Nat.eqb x y) = meqb (numeral x) (numeral y).
+Proof.
+  intros x y. rewrite <- (proj1 truth_exact (meqb _ _)), eqb_exact, !numeral_exact. reflexivity.
+Qed.
+
+(* A transparent alias carries its already resolved body. Recognition of
+   declarations and resource limits belong to the [checker](minicic_checker.py). *)
+Inductive kind := NumberKind | BitKind.
+Inductive closed : kind -> Type :=
+| Zero : closed NumberKind
+| Next : closed NumberKind -> closed NumberKind
+| Alias : closed NumberKind -> closed NumberKind
+| Add : closed NumberKind -> closed NumberKind -> closed NumberKind
+| Le : closed NumberKind -> closed NumberKind -> closed BitKind
+| Lt : closed NumberKind -> closed NumberKind -> closed BitKind
+| Eq : closed NumberKind -> closed NumberKind -> closed BitKind.
+
+Definition compact_type (k : kind) := match k with NumberKind => mnat | BitKind => mbool end.
+Definition native_type (k : kind) := match k with NumberKind => nat | BitKind => bool end.
+Definition reify (k : kind) : native_type k -> compact_type k :=
+  match k with NumberKind => numeral | BitKind => bit end.
+
+Fixpoint eval_compact {k} (e : closed k) : compact_type k :=
+  match e with
+  | Zero => mz
+  | Next a => ms (eval_compact a)
+  | Alias a => eval_compact a
+  | Add a b => madd (eval_compact a) (eval_compact b)
+  | Le a b => mleb (eval_compact a) (eval_compact b)
+  | Lt a b => mltb (eval_compact a) (eval_compact b)
+  | Eq a b => meqb (eval_compact a) (eval_compact b)
+  end.
+
+Fixpoint eval_native {k} (e : closed k) : native_type k :=
+  match e with
+  | Zero => 0
+  | Next a => S (eval_native a)
+  | Alias a => eval_native a
+  | Add a b => Nat.add (eval_native a) (eval_native b)
+  | Le a b => Nat.leb (eval_native a) (eval_native b)
+  | Lt a b => Nat.ltb (eval_native a) (eval_native b)
+  | Eq a b => Nat.eqb (eval_native a) (eval_native b)
+  end.
+
+Theorem closed_arithmetic_exact : forall k (e : closed k),
+  reify k (eval_native e) = eval_compact e.
+Proof.
+  intros k e. induction e; cbn [reify eval_native eval_compact numeral] in *.
+  - reflexivity.
+  - now rewrite IHe.
+  - exact IHe.
+  - now rewrite reify_add, IHe1, IHe2.
+  - now rewrite reify_leb, IHe1, IHe2.
+  - now rewrite reify_ltb, IHe1, IHe2.
+  - now rewrite reify_eqb, IHe1, IHe2.
+Qed.
+
 Theorem ne_exact : forall x y, truth (holdfast_ne_nat x y) = negb (Nat.eqb (code x) (code y)).
 Proof. intros x y. unfold holdfast_ne_nat. now rewrite not_exact, eqb_exact. Qed.
 
@@ -209,6 +281,20 @@ Proof. reflexivity. Qed.
 
 Theorem changed_result_refused :
   replay_bytes (claim (Roster_Tuesday mt) twelve one) changed_result = false.
+Proof. reflexivity. Qed.
+
+(* Exercise the complete batch with the independently supplied certificates.
+   The last slot to finish is the first one in the published order. *)
+Definition roster_jobs :=
+  [Task 0 join_goal join_evidence;
+   Task 1 (claim (Roster_Tuesday mt) eight one) first_evidence;
+   Task 2 (claim (Roster_Tuesday mt) twelve mz) gap_evidence;
+   Task 3 (claim (Roster_Tuesday mt) thirteen two) second_evidence;
+   Task 4 (claim (Roster_Tuesday mt) seventeen mz) end_evidence;
+   Task 5 (claim other (ms five) five) before_evidence;
+   Task 6 (claim other (ms (ms five)) four) start_evidence].
+
+Theorem roster_batch : batch roster_jobs (rev roster_jobs) = Some roster_jobs.
 Proof. reflexivity. Qed.
 
 End MapBridge.

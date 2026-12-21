@@ -3,7 +3,7 @@
 (* A proof-term fragment for the [map replay](../../docs/tooling/map-replay.md).
    Free indices denote naturals. Only proof variables use de Bruijn indices.
    Conversion folds ground addition and respects every formula constructor. *)
-From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List Strings.Byte.
+From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List Sorting.Permutation Strings.Byte.
 Import ListNotations.
 
 Module MiniCore.
@@ -96,27 +96,32 @@ Proof. decide equality; apply Nat.eq_dec. Defined.
 Definition formula_dec (a b : formula) : {a = b} + {a <> b}.
 Proof. decide equality; first [apply index_dec | apply Nat.eq_dec]. Defined.
 
-Definition same_index (x y : index) : bool :=
-  if index_dec (normal x) (normal y) then true else false.
+Definition index_equal (nf : index -> index) (x y : index) : bool :=
+  if index_dec (nf x) (nf y) then true else false.
+
+Definition same_index := index_equal normal.
 
 Lemma same_index_spec : forall x y, same_index x y = true <-> Equiv x y.
 Proof.
-  intros x y. rewrite normal_exact. unfold same_index.
+  intros x y. rewrite normal_exact. unfold same_index, index_equal.
   destruct (index_dec (normal x) (normal y)); intuition discriminate.
 Qed.
 
-Fixpoint compare_types (a b : formula) : bool :=
+Fixpoint compare_with (eq : index -> index -> bool) (a b : formula) : bool :=
   match a, b with
   | Bot, Bot => true
   | Atom n, Atom m => n =? m
-  | Equal x y, Equal u v => same_index x u && same_index y v
-  | Arrow x y, Arrow u v => compare_types x u && compare_types y v
+  | Equal x y, Equal u v => eq x u && eq y v
+  | Arrow x y, Arrow u v => compare_with eq x u && compare_with eq y v
   | _, _ => false
   end.
 
+Definition compare_types := compare_with same_index.
+
 Theorem conversion_exact : forall a b, compare_types a b = true <-> Conv a b.
 Proof.
-  induction a; destruct b; cbn; try solve [split; [discriminate | inversion 1]].
+  unfold compare_types. induction a; destruct b; cbn [compare_with];
+    try solve [split; [discriminate | inversion 1]].
   - split; [constructor | reflexivity].
   - rewrite Nat.eqb_eq. split; [intros ->; constructor | inversion 1; reflexivity].
   - rewrite andb_true_iff, !same_index_spec.
@@ -222,17 +227,129 @@ Proof.
   - intros [b [D C]]. rewrite (infer_complete _ _ _ D). now apply conversion_exact.
 Qed.
 
-Theorem optimization_exact : forall g p a, checks fast_compare g p a = checks compare_types g p a.
+Lemma checks_ext : forall cmp, (forall a b, cmp a b = compare_types a b) ->
+  forall g p a, checks cmp g p a = checks compare_types g p a.
 Proof.
-  assert (H : forall p g, infer fast_compare g p = infer compare_types g p).
+  intros cmp E.
+  assert (H : forall p g, infer cmp g p = infer compare_types g p).
   { induction p; intro g; cbn; try rewrite IHp; try rewrite IHp1; try rewrite IHp2;
       try reflexivity.
     - destruct (infer compare_types g p1) as [[| | |a b]|]; try reflexivity.
-      destruct (infer compare_types g p2); [rewrite fast_compare_exact |]; reflexivity.
+      destruct (infer compare_types g p2); [rewrite E |]; reflexivity.
     - destruct (infer compare_types g p1); [apply IHp2 | reflexivity]. }
   intros g p a. unfold checks. rewrite H.
-  destruct (infer compare_types g p); [apply fast_compare_exact | reflexivity].
+  destruct (infer compare_types g p); [apply E | reflexivity].
 Qed.
+
+Theorem optimization_exact : forall g p a, checks fast_compare g p a = checks compare_types g p a.
+Proof. apply checks_ext, fast_compare_exact. Qed.
+
+(* Both caches contain completed results. Their types distinguish a normal
+   index from a conversion verdict. A false verdict is a reusable answer. *)
+Section Memo.
+  Context {K V : Type}.
+  Context (dec : forall x y : K, {x = y} + {x <> y}).
+
+  Fixpoint lookup (c : list (K * V)) (k : K) : option V :=
+    match c with
+    | [] => None
+    | (x, v) :: tail => if dec k x then Some v else lookup tail k
+    end.
+
+  Definition ValidCache (f : K -> V) (c : list (K * V)) :=
+    forall k v, In (k, v) c -> v = f k.
+
+  Lemma lookup_in : forall c k v, lookup c k = Some v -> In (k, v) c.
+  Proof.
+    intros c k v H. induction c as [|[x u] tail IH]; cbn in *; [discriminate |].
+    destruct (dec k x) as [->|]; [inversion H; now left | auto].
+  Qed.
+
+  Theorem hit_exact : forall f c k v,
+    ValidCache f c -> lookup c k = Some v -> v = f k.
+  Proof. intros f c k v C H. now apply C, lookup_in. Qed.
+
+  Definition memo (run : K -> V) (c : list (K * V)) (k : K) :=
+    match lookup c k with
+    | Some v => (v, c)
+    | None => let v := run k in (v, (k, v) :: c)
+    end.
+
+  Theorem memo_exact : forall f run c k,
+    ValidCache f c -> (forall x, run x = f x) ->
+    let '(v, next) := memo run c k in
+    v = f k /\ ValidCache f next /\ incl c next /\ lookup next k = Some v.
+  Proof.
+    intros f run c k C E. unfold memo. destruct (lookup c k) eqn:H.
+    - split; [eapply hit_exact; eauto |]. auto using incl_refl.
+    - split; [apply E |]. split.
+      + intros x y [Hxy|Hxy]; [inversion Hxy; subst; apply E | now apply C].
+      + split; [apply incl_tl, incl_refl |]. cbn. destruct (dec k k); congruence.
+  Qed.
+End Memo.
+
+Definition reduce_index := memo index_dec normal.
+
+Theorem reduction_reuse : forall c x, ValidCache normal c ->
+  let '(y, next) := reduce_index c x in
+  y = normal x /\ ValidCache normal next /\ incl c next /\ lookup index_dec next x = Some y.
+Proof. intros c x H. apply memo_exact; auto. Qed.
+
+Definition pair_dec (a b : formula * formula) : {a = b} + {a <> b}.
+Proof. decide equality; apply formula_dec. Defined.
+
+Definition compare_pair (p : formula * formula) := compare_types (fst p) (snd p).
+Definition with_indices (c : list (index * index)) (p : formula * formula) :=
+  compare_with (index_equal (fun x => fst (reduce_index c x))) (fst p) (snd p).
+
+Lemma with_indices_exact : forall c, ValidCache normal c ->
+  forall p, with_indices c p = compare_pair p.
+Proof.
+  intros c C [a b]. unfold with_indices, compare_pair, compare_types. cbn [fst snd].
+  assert (E : forall x y, index_equal (fun z => fst (reduce_index c z)) x y = same_index x y).
+  { assert (R : forall z, fst (reduce_index c z) = normal z).
+    { intro z. pose proof (reduction_reuse c z C) as H. destruct (reduce_index c z). exact (proj1 H). }
+    intros x y. unfold index_equal, same_index. now rewrite !R. }
+  revert b. induction a; destruct b; cbn [compare_with]; try reflexivity.
+  - now rewrite !E.
+  - now rewrite IHa1, IHa2.
+Qed.
+
+Definition compare_memo n := memo pair_dec (with_indices n).
+
+Theorem conversion_reuse : forall n c a b,
+  ValidCache normal n -> ValidCache compare_pair c ->
+  let '(v, next) := compare_memo n c (a, b) in
+  (v = true <-> Conv a b) /\ ValidCache compare_pair next /\ incl c next /\
+    lookup pair_dec next (a, b) = Some v.
+Proof.
+  intros n c a b N C. unfold compare_memo.
+  pose proof (memo_exact pair_dec _ _ c (a, b) C (with_indices_exact n N)) as H.
+  destruct (memo _ _ _ _) as [v next]. destruct H as [-> H].
+  split; [apply conversion_exact | exact H].
+Qed.
+
+Definition cached_compare n c a b := fst (compare_memo n c (a, b)).
+
+Theorem cached_checker_exact : forall n c,
+  ValidCache normal n -> ValidCache compare_pair c ->
+  forall g p a, checks (cached_compare n c) g p a = checks compare_types g p a.
+Proof.
+  intros n c N C. apply checks_ext. intros a b. unfold cached_compare, compare_memo.
+  pose proof (memo_exact pair_dec _ _ c (a, b) C (with_indices_exact n N)) as H.
+  destruct (memo _ _ _ _). exact (proj1 H).
+Qed.
+
+Example reuse_both_answers :
+  let x := Plus (Lit 2) (Lit 3) in
+  let a := Equal x (Name 0) in
+  let b := Equal (Lit 5) (Name 0) in
+  let n := snd (reduce_index [] x) in
+  let c := snd (compare_memo n [] (a, b)) in
+  let d := snd (compare_memo n c (a, Bot)) in
+  compare_memo n d (a, b) = (true, d) /\ compare_memo n d (a, Bot) = (false, d) /\
+    checks (cached_compare n d) [] (Lam a (Ref 0)) (Arrow a b) = true.
+Proof. repeat split. Qed.
 
 Fixpoint value (rho : nat -> nat) (x : index) : nat :=
   match x with
@@ -550,6 +667,125 @@ Proof.
   apply (accepted_valid p). now rewrite optimization_exact, checker_exact.
 Qed.
 
+(* Independent closed certificates may finish in any order. Match each
+   completion once against the reviewed slot, statement and exact bytes. *)
+Record task := Task { slot : nat; goal : formula; evidence : list byte }.
+
+Definition task_dec (x y : task) : {x = y} + {x <> y}.
+Proof. decide equality; [apply list_eq_dec, byte_dec | apply formula_dec | apply Nat.eq_dec]. Defined.
+
+Definition Verified (t : task) :=
+  exists p, evidence t = pack (encode (goal t) p) /\ HasType [] p (goal t).
+
+Fixpoint take_one (t : task) (pending : list task) : option (list task) :=
+  match pending with
+  | [] => None
+  | x :: xs =>
+      if task_dec t x then Some xs else option_map (cons x) (take_one t xs)
+  end.
+
+Lemma take_sound : forall t pending rest, take_one t pending = Some rest ->
+  Permutation pending (t :: rest).
+Proof.
+  intros t pending. induction pending as [|x xs IH]; intros rest H; cbn in H; [discriminate |].
+  destruct (task_dec t x) as [->|]; [inversion H; reflexivity |].
+  destruct (take_one t xs) eqn:E; inversion H; subst.
+  eapply Permutation_trans; [apply perm_skip, IH; reflexivity | apply perm_swap].
+Qed.
+
+Lemma take_complete : forall t pending, In t pending -> exists rest, take_one t pending = Some rest.
+Proof.
+  intros t pending. induction pending as [|x xs IH]; cbn; [contradiction |].
+  destruct (task_dec t x); [intro; exists xs; reflexivity |]. intros [H|H]; [congruence |].
+  destruct (IH H) as [rest ->]. exists (x :: rest). reflexivity.
+Qed.
+
+Fixpoint discharge (finished pending : list task) : option (list task) :=
+  match finished with
+  | [] => Some pending
+  | t :: tail =>
+      match take_one t pending with
+      | None => None
+      | Some rest =>
+          if replay_bytes (goal t) (evidence t) then discharge tail rest else None
+      end
+  end.
+
+Lemma discharge_sound : forall finished pending rest,
+  discharge finished pending = Some rest ->
+  Permutation pending (finished ++ rest) /\ Forall Verified finished.
+Proof.
+  induction finished as [|t tail IH]; intros pending rest H; cbn in *.
+  - inversion H. split; [reflexivity | constructor].
+  - destruct (take_one t pending) as [xs|] eqn:E; [|discriminate].
+    destruct (replay_bytes _ _) eqn:V; [|discriminate].
+    destruct (IH xs rest H) as [P F]. split.
+    + eapply Permutation_trans; [exact (take_sound _ _ _ E) | now apply perm_skip].
+    + constructor; [now apply replay_bytes_exact | exact F].
+Qed.
+
+Theorem pending_sound : forall finished pending rest,
+  discharge finished pending = Some rest ->
+  (Forall Verified pending <-> Forall Verified rest).
+Proof.
+  intros finished pending rest H. destruct (discharge_sound _ _ _ H) as [P F].
+  split; intro R.
+  - apply (Permutation_Forall P) in R. now apply Forall_app in R as [_ R].
+  - symmetry in P. apply (Permutation_Forall P), Forall_app. auto.
+Qed.
+
+Lemma discharge_complete : forall finished pending,
+  Permutation pending finished -> Forall Verified pending ->
+  discharge finished pending = Some [].
+Proof.
+  induction finished as [|t tail IH]; intros pending P F.
+  - symmetry in P. now apply Permutation_nil in P as ->.
+  - assert (M : In t pending) by (eapply Permutation_in; [symmetry; exact P | now left]).
+    destruct (take_complete _ _ M) as [xs E]. cbn. rewrite E.
+    apply take_sound in E. apply (Permutation_Forall E) in F.
+    inversion F as [|? ? V R]; subst.
+    unfold Verified in V. apply replay_bytes_exact in V. rewrite V.
+    apply IH; [|exact R]. apply Permutation_cons_inv with t.
+    transitivity pending; [now symmetry | exact P].
+Qed.
+
+Definition batch (requested finished : list task) :=
+  match discharge finished requested with Some [] => Some requested | _ => None end.
+
+Theorem batch_exact : forall requested finished published,
+  batch requested finished = Some published <->
+  published = requested /\ Permutation requested finished /\ Forall Verified requested.
+Proof.
+  intros requested finished published. unfold batch. split.
+  - destruct (discharge finished requested) as [[|t xs]|] eqn:E; try discriminate.
+    inversion 1; subst. destruct (discharge_sound _ _ _ E) as [P F]. rewrite app_nil_r in P.
+    split; [reflexivity |]. split; [exact P |]. symmetry in P. exact (Permutation_Forall P F).
+  - intros [-> [P F]]. now rewrite (discharge_complete _ _ P F).
+Qed.
+
+Theorem batch_order_independent : forall requested xs ys, Permutation xs ys ->
+  batch requested xs = batch requested ys.
+Proof.
+  assert (E : forall requested xs ys pub, Permutation xs ys ->
+    batch requested xs = Some pub -> batch requested ys = Some pub).
+  { intros requested xs ys pub P. rewrite !batch_exact.
+    intros [-> [Q F]]. split; [reflexivity |]. split; [now transitivity xs | exact F]. }
+  intros requested xs ys P.
+  destruct (batch requested xs) as [pub|] eqn:X; [symmetry; now apply (E _ _ _ _ P) |].
+  destruct (batch requested ys) as [pub|] eqn:Y; [|reflexivity].
+  symmetry in P. now rewrite (E _ _ _ _ P Y) in X.
+Qed.
+
+Example batch_refusals :
+  let a := Equal (Lit 0) (Lit 0) in
+  let w := pack (encode a (Refl (Lit 0))) in
+  let x := Task 0 a w in let y := Task 1 a w in
+  let bad := Task 1 a (pack (encode a (Ref 0))) in
+  batch [x; y] [y; x] = Some [x; y] /\
+  batch [x; y] [x] = None /\ batch [x; y] [x; x] = None /\
+  batch [x; y] [x; bad] = None /\ batch [x; bad] [bad; x] = None.
+Proof. repeat split. Qed.
+
 Example refuse_truncated_word : parse_bytes [Byte.xff] = None.
 Proof. reflexivity. Qed.
 
@@ -582,5 +818,310 @@ Example refuse_bad_stream :
   replay Bot (encode Bot (Ref 0)) = false /\
   decode [3; 7] = None /\ decode [3; 7; 16; 3] = None /\ decode [3; 7; 3] = None.
 Proof. repeat split. Qed.
+
+(* Products over natural indices. A caller supplies an index and a MiniCore
+   proof of the domain predicate at that index. Rocq functions bind the
+   index in the result and both arguments in the body. This extension is
+   independent of the certificate encoding and of the normalizer. *)
+Module Dependent.
+
+Lemma conv_refl : forall a, Conv a a.
+Proof. induction a; constructor; auto using EId. Qed.
+
+Lemma conv_sym : forall a b, Conv a b -> Conv b a.
+Proof. induction 1; constructor; auto using ERev. Qed.
+
+Lemma conv_trans : forall a b c, Conv a b -> Conv b c -> Conv a c.
+Proof.
+  intros a b c H. revert c. induction H; intros c K; inversion K; subst;
+    constructor; eauto using EChain.
+Qed.
+
+Lemma transport : forall g p a b, HasType g p a -> Conv a b -> HasType g p b.
+Proof.
+  intros g p a b [c [H E]] F. exists c. split; [exact H | eapply conv_trans; eauto].
+Qed.
+
+Inductive ty :=
+| Sort
+| Claim (a : formula)
+| Pi (dom : index -> formula) (cod : index -> ty)
+| LetTy (i : index) (body : index -> ty).
+
+Inductive Converts : ty -> ty -> Prop :=
+| Id : forall a, Converts a a
+| Trans : forall a b c, Converts a b -> Converts b c -> Converts a c
+| UnderClaim : forall a b, Conv a b -> Converts (Claim a) (Claim b)
+| UnderPi : forall a b c d, (forall i, Conv (a i) (c i)) ->
+    (forall i, Converts (b i) (d i)) -> Converts (Pi a b) (Pi c d)
+| UnfoldLet : forall i b, Converts (LetTy i b) (b i)
+| FoldLet : forall i b, Converts (b i) (LetTy i b).
+
+Lemma symmetric : forall x y, Converts x y -> Converts y x.
+Proof.
+  induction 1; eauto using Id, Trans, UnderClaim, UnderPi, conv_sym, FoldLet, UnfoldLet.
+Qed.
+
+(* Expose a product through local bindings. In particular, the intermediate
+   type in a transitive conversion need not be a syntactic product. *)
+Inductive Exposes : ty -> (index -> formula) -> (index -> ty) -> Prop :=
+| Direct : forall a b, Exposes (Pi a b) a b
+| UnderLet : forall i body a b, Exposes (body i) a b -> Exposes (LetTy i body) a b.
+
+Lemma expose_conversion : forall x y, Converts x y ->
+  forall a b, Exposes x a b ->
+  exists c d, Exposes y c d /\ (forall i, Conv (a i) (c i)) /\ (forall i, Converts (b i) (d i)).
+Proof.
+  intros x y H. induction H; intros u v P.
+  - exists u, v. auto using conv_refl, Id.
+  - destruct (IHConverts1 _ _ P) as [m [n [Q [A B]]]].
+    destruct (IHConverts2 _ _ Q) as [r [s [R [C D]]]].
+    exists r, s. split; [exact R |]. split; intro i; eauto using conv_trans, Trans.
+  - inversion P.
+  - inversion P; subst. exists c, d. auto using Direct.
+  - inversion P; subst. exists u, v. auto using conv_refl, Id.
+  - exists u, v. eauto using UnderLet, conv_refl, Id.
+Qed.
+
+Theorem product_inversion : forall a b c d, Converts (Pi a b) (Pi c d) ->
+  (forall i, Conv (a i) (c i)) /\ (forall i, Converts (b i) (d i)).
+Proof.
+  intros a b c d E. destruct (expose_conversion _ _ E _ _ (Direct a b)) as [u [v [P R]]].
+  now inversion P; subst.
+Qed.
+
+Theorem product_not_sort : forall a b, ~ Converts (Pi a b) Sort.
+Proof.
+  intros a b E. destruct (expose_conversion _ _ E _ _ (Direct a b)) as [u [v [P _]]].
+  inversion P.
+Qed.
+
+Inductive expr :=
+| Quote (a : formula)
+| Provide (p : term)
+| Abstract (body : index -> term -> expr)
+| Call (f : expr) (i : index) (p : term)
+| LocalIndex (i : index) (body : index -> expr).
+
+Inductive Typed (g : list formula) : expr -> ty -> Prop :=
+| TQuote : forall a, Typed g (Quote a) Sort
+| TProof : forall p a, HasType g p a -> Typed g (Provide p) (Claim a)
+| TAbstract : forall a b body,
+    (forall i p, HasType g p (a i) -> Typed g (body i p) (b i)) ->
+    Typed g (Abstract body) (Pi a b)
+| TCall : forall f a b i p, Typed g f (Pi a b) -> HasType g p (a i) ->
+    Typed g (Call f i p) (b i)
+| TLocal : forall i body b, Typed g (body i) (b i) -> Typed g (LocalIndex i body) (LetTy i b)
+| TConvert : forall e x y, Typed g e x -> Converts x y -> Typed g e y.
+
+Inductive WeakHead : expr -> expr -> Prop :=
+| Beta : forall body i p, WeakHead (Call (Abstract body) i p) (body i p)
+| FunctionStep : forall f f' i p, WeakHead f f' -> WeakHead (Call f i p) (Call f' i p)
+| LocalStep : forall i body, WeakHead (LocalIndex i body) (body i).
+
+Lemma abstract_inversion : forall g body t, Typed g (Abstract body) t ->
+  exists a b, (forall i p, HasType g p (a i) -> Typed g (body i p) (b i)) /\
+    Converts (Pi a b) t.
+Proof.
+  intros g body t H. remember (Abstract body) as e. induction H; inversion Heqe; subst.
+  - exists a, b. auto using Id.
+  - destruct (IHTyped eq_refl) as [a [b [D C]]]. exists a, b. eauto using Trans.
+Qed.
+
+Theorem beta_preservation : forall g body a b i p,
+  Typed g (Abstract body) (Pi a b) -> HasType g p (a i) -> Typed g (body i p) (b i).
+Proof.
+  intros g body a b i p H P. destruct (abstract_inversion _ _ _ H) as [c [d [D E]]].
+  destruct (product_inversion _ _ _ _ E) as [A B].
+  eapply TConvert; [apply D | apply B]. eapply transport; [exact P | now apply conv_sym].
+Qed.
+
+Theorem weak_head_preservation : forall g e t, Typed g e t ->
+  forall next, WeakHead e next -> Typed g next t.
+Proof.
+  intros g e t H. induction H; intros next S.
+  - inversion S.
+  - inversion S.
+  - inversion S.
+  - inversion S; subst; eauto using beta_preservation, TCall.
+  - inversion S; subst. eauto using TConvert, FoldLet.
+  - eauto using TConvert.
+Qed.
+
+(* Change the domain through a literal sum and a type abbreviation. The
+   result after beta still contains the actual index supplied by the caller. *)
+Example converted_beta :
+  let a := fun i => Equal i (Plus (Lit 1) (Lit 2)) in
+  let b := fun i => Equal i (Lit 3) in
+  let body := fun (_ : index) p => Provide p in
+  let result := fun i => Claim (a i) in
+  Typed [] (Abstract body) (Pi b result) /\
+  Typed [] (body (Lit 3) (Refl (Lit 3))) (result (Lit 3)).
+Proof.
+  intros a b body result.
+  assert (F : Typed [] (Abstract body) (Pi b result)).
+  { eapply TConvert with (x := Pi a result).
+    - apply TAbstract. intros i p H. now apply TProof.
+    - eapply Trans with (b := LetTy (Lit 0) (fun _ => Pi b result)).
+      + eapply Trans; [|apply FoldLet]. apply UnderPi; [|intro; apply Id].
+        intro i. constructor; [apply EId | apply EFold].
+      + apply UnfoldLet. }
+  split; [exact F |]. eapply beta_preservation; [exact F |].
+  apply checker_exact. reflexivity.
+Qed.
+
+Fixpoint head_step (e : expr) : option expr :=
+  match e with
+  | LocalIndex i body => Some (body i)
+  | Call f i p =>
+      match head_step f with
+      | Some f' => Some (Call f' i p)
+      | None => match f with Abstract body => Some (body i p) | _ => None end
+      end
+  | _ => None
+  end.
+
+Lemma head_step_exact : forall e u, head_step e = Some u <-> WeakHead e u.
+Proof.
+  split.
+  - revert u. induction e; intros u EStep; cbn [head_step] in EStep; try discriminate.
+    + destruct (head_step e) eqn:E.
+      * inversion EStep; subst. apply FunctionStep, IHe. reflexivity.
+      * destruct e; inversion EStep; subst. apply Beta.
+    + inversion EStep; subst. apply LocalStep.
+  - induction 1; cbn [head_step]; [reflexivity | now rewrite IHWeakHead | reflexivity].
+Qed.
+
+Inductive NormalWithin : nat -> expr -> expr -> Prop :=
+| Stop : forall n e, (forall u, ~ WeakHead e u) -> NormalWithin n e e
+| More : forall n e u v, WeakHead e u -> NormalWithin n u v -> NormalWithin (S n) e v.
+
+(* A unit of fuel pays for a contraction. Checking that the head is already
+   irreducible consumes no fuel. Only exhaustion returns None. *)
+Fixpoint whnf (fuel : nat) (e : expr) : option expr :=
+  match head_step e with
+  | None => Some e
+  | Some u => match fuel with 0 => None | S k => whnf k u end
+  end.
+
+Theorem whnf_exact : forall n e v, whnf n e = Some v <-> NormalWithin n e v.
+Proof.
+  assert (N : forall e, head_step e = None <-> (forall u, ~ WeakHead e u)).
+  { intro e. split.
+    - intros H u W. apply head_step_exact in W. congruence.
+    - intro H. destruct (head_step e) eqn:E; [|reflexivity].
+      exfalso. eapply H, head_step_exact. exact E. }
+  intros n e v. split.
+  - revert e. induction n; intros e H; cbn [whnf] in H; destruct (head_step e) eqn:E;
+      try discriminate; try (inversion H; subst; apply Stop, N; exact E).
+    eapply More; [apply head_step_exact; exact E | now apply IHn].
+  - induction 1.
+    + apply N in H. destruct n; cbn [whnf]; now rewrite H.
+    + apply head_step_exact in H. cbn [whnf]. now rewrite H.
+Qed.
+
+(* Accumulate arguments while descending the function of a call. A beta
+   or local step then enters a structurally smaller body. *)
+Fixpoint apply_args (e : expr) (args : list (index * term)) : expr :=
+  match args with
+  | [] => e
+  | (i, p) :: tail => apply_args (Call e i p) tail
+  end.
+
+Lemma apply_step : forall args e u, WeakHead e u ->
+  WeakHead (apply_args e args) (apply_args u args).
+Proof.
+  induction args as [|[i p] args IH]; intros e u S; cbn; [exact S | now apply IH, FunctionStep].
+Qed.
+
+Lemma apply_stuck : forall args e, head_step e = None -> (forall body, e <> Abstract body) ->
+  head_step (apply_args e args) = None.
+Proof.
+  induction args as [|[i p] args IH]; intros e S N; cbn [apply_args]; [exact S |].
+  apply IH; [|discriminate]. cbn [head_step]. rewrite S. destruct e; try reflexivity.
+  exfalso. eapply N. reflexivity.
+Qed.
+
+Theorem whnf_total : forall e, exists n v, whnf n e = Some v.
+Proof.
+  assert (halt : forall e, head_step e = None -> exists n v, NormalWithin n e v).
+  { intros e S. exists 0, e. apply Stop. intros v W. apply head_step_exact in W. congruence. }
+  assert (total : forall e args, exists n v, NormalWithin n (apply_args e args) v).
+  { induction e as [a|p|body IH|f IH i p|i body IH]; intro args.
+    - apply halt, apply_stuck; [reflexivity | discriminate].
+    - apply halt, apply_stuck; [reflexivity | discriminate].
+    - destruct args as [|[i p] tail]; [apply halt; reflexivity |].
+      destruct (IH i p tail) as [n [v H]]. exists (S n), v. cbn [apply_args].
+      eapply More; [apply apply_step, Beta | exact H].
+    - exact (IH ((i, p) :: args)).
+    - destruct (IH i args) as [n [v H]]. exists (S n), v.
+      eapply More; [apply apply_step, LocalStep | exact H]. }
+  intro e. destruct (total e []) as [n [v H]]. exists n, v. now apply whnf_exact.
+Qed.
+
+Theorem whnf_more_fuel : forall n e v, whnf n e = Some v ->
+  forall m, n <= m -> whnf m e = Some v.
+Proof.
+  intros n e v H. apply whnf_exact in H. induction H; intros m L; apply whnf_exact.
+  - now apply Stop.
+  - destruct m; [inversion L |]. eapply More; [exact H |].
+    now apply whnf_exact, IHNormalWithin, Nat.succ_le_mono.
+Qed.
+
+(* The environment fixes the expression at each revision and slot. A hit
+   at one budget cannot discharge a request at a different budget. *)
+Record request := Request { revision : nat; position : nat; budget : nat }.
+Definition request_dec (x y : request) : {x = y} + {x <> y}.
+Proof. decide equality; apply Nat.eq_dec. Defined.
+
+Definition source (env : nat -> nat -> expr) (q : request) := env (revision q) (position q).
+Definition HeadCache env c :=
+  forall q v, In (q, v) c -> NormalWithin (budget q) (source env q) v.
+
+Definition cached_whnf env (c : list (request * expr)) q :=
+  match lookup request_dec c q with
+  | Some v => (Some v, c)
+  | None =>
+      match whnf (budget q) (source env q) with
+      | Some v => (Some v, (q, v) :: c)
+      | None => (None, c)
+      end
+  end.
+
+Theorem cached_whnf_exact : forall env c q, HeadCache env c ->
+  let '(answer, next) := cached_whnf env c q in
+  answer = whnf (budget q) (source env q) /\ HeadCache env next /\ incl c next /\
+    match answer with Some v => lookup request_dec next q = Some v | None => next = c end.
+Proof.
+  intros env c q C. unfold cached_whnf. destruct (lookup request_dec c q) as [v|] eqn:E.
+  - split; [symmetry; apply whnf_exact, C; now apply lookup_in in E |]. auto using incl_refl.
+  - destruct (whnf _ _) as [v|] eqn:H; [|auto using incl_refl].
+    split; [reflexivity |]. split.
+    + intros r u [P|P]; [inversion P; subst; now apply whnf_exact | now apply C].
+    + split; [apply incl_tl, incl_refl |]. cbn. destruct (request_dec q q); congruence.
+Qed.
+
+Theorem cached_whnf_preserves_type : forall env c q g t v,
+  HeadCache env c -> Typed g (source env q) t ->
+  fst (cached_whnf env c q) = Some v -> Typed g v t.
+Proof.
+  assert (N : forall n e v, NormalWithin n e v -> forall g t, Typed g e t -> Typed g v t).
+  { induction 1; eauto using weak_head_preservation. }
+  intros env c q g t v C T H. pose proof (cached_whnf_exact env c q C) as E.
+  destruct (cached_whnf env c q) as [answer next]. cbn in H. rewrite (proj1 E) in H.
+  apply whnf_exact in H. eapply N; eauto.
+Qed.
+
+Example refuse_stale_whnf :
+  let env := fun rev pos => LocalIndex (Name pos) (fun i => Provide (Refl (Plus (Lit rev) i))) in
+  let good := Request 0 2 1 in
+  let c := snd (cached_whnf env [] good) in
+  cached_whnf env c good = (Some (Provide (Refl (Plus (Lit 0) (Name 2)))), c) /\
+  cached_whnf env c (Request 0 2 0) = (None, c) /\
+  fst (cached_whnf env c (Request 1 2 1)) = Some (Provide (Refl (Plus (Lit 1) (Name 2)))) /\
+  fst (cached_whnf env c (Request 0 3 1)) = Some (Provide (Refl (Plus (Lit 0) (Name 3)))).
+Proof. repeat split. Qed.
+
+End Dependent.
 
 End MiniCore.
