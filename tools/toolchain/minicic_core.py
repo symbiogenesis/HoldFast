@@ -20,6 +20,10 @@ _CORE_THEOREMS = (
     "batch_exact", "batch_order_independent", "batch_refusals",
     "compose_open_equalities", "apply_bound_congruence", "refuse_bad_chain",
     "refuse_convertible_replacement", "refuse_bad_stream",
+    "Dependent.conv_refl", "Dependent.conv_sym", "Dependent.conv_trans", "Dependent.transport",
+    "Dependent.symmetric", "Dependent.expose_conversion", "Dependent.product_inversion",
+    "Dependent.product_not_sort", "Dependent.abstract_inversion", "Dependent.beta_preservation",
+    "Dependent.weak_head_preservation", "Dependent.converted_beta",
 )
 _MAP_THEOREMS = (
     "numeral_exact", "code_exact", "truth_exact", "unit_exact", "product_exact", "pair_exact",
@@ -67,6 +71,17 @@ Definition audit_batch : forall requested finished published,
       evidence t = pack (encode (goal t) p) /\\ HasType [] p (goal t)) requested := batch_exact.
 Definition audit_schedules : forall requested xs ys, Permutation xs ys ->
   batch requested xs = batch requested ys := batch_order_independent.
+Module AuditDependent.
+Import MiniCore.Dependent.
+Definition audit_products : forall a b c d, Converts (Pi a b) (Pi c d) ->
+  (forall i, Conv (a i) (c i)) /\\ (forall i, Converts (b i) (d i)) := product_inversion.
+Definition audit_disjoint : forall a b, ~ Converts (Pi a b) Sort := product_not_sort.
+Definition audit_beta : forall g body a b i p,
+  Typed g (Abstract body) (Pi a b) -> HasType g p (a i) -> Typed g (body i p) (b i)
+  := beta_preservation.
+Definition audit_preservation : forall g e t, Typed g e t ->
+  forall next, WeakHead e next -> Typed g next t := weak_head_preservation.
+End AuditDependent.
 """
 _MAP_STATEMENTS = r"""Require Import MapKernel Provider Roster MapCore.
 Import MapBridge.

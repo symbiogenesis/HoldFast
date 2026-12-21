@@ -817,4 +817,157 @@ Example refuse_bad_stream :
   decode [3; 7] = None /\ decode [3; 7; 16; 3] = None /\ decode [3; 7; 3] = None.
 Proof. repeat split. Qed.
 
+(* Products over natural indices. A caller supplies an index and a MiniCore
+   proof of the domain predicate at that index. Rocq functions bind the
+   index in the result and both arguments in the body. This extension is
+   independent of the certificate encoding and of the normalizer. *)
+Module Dependent.
+
+Lemma conv_refl : forall a, Conv a a.
+Proof. induction a; constructor; auto using EId. Qed.
+
+Lemma conv_sym : forall a b, Conv a b -> Conv b a.
+Proof. induction 1; constructor; auto using ERev. Qed.
+
+Lemma conv_trans : forall a b c, Conv a b -> Conv b c -> Conv a c.
+Proof.
+  intros a b c H. revert c. induction H; intros c K; inversion K; subst;
+    constructor; eauto using EChain.
+Qed.
+
+Lemma transport : forall g p a b, HasType g p a -> Conv a b -> HasType g p b.
+Proof.
+  intros g p a b [c [H E]] F. exists c. split; [exact H | eapply conv_trans; eauto].
+Qed.
+
+Inductive ty :=
+| Sort
+| Claim (a : formula)
+| Pi (dom : index -> formula) (cod : index -> ty)
+| LetTy (i : index) (body : index -> ty).
+
+Inductive Converts : ty -> ty -> Prop :=
+| Id : forall a, Converts a a
+| Trans : forall a b c, Converts a b -> Converts b c -> Converts a c
+| UnderClaim : forall a b, Conv a b -> Converts (Claim a) (Claim b)
+| UnderPi : forall a b c d, (forall i, Conv (a i) (c i)) ->
+    (forall i, Converts (b i) (d i)) -> Converts (Pi a b) (Pi c d)
+| UnfoldLet : forall i b, Converts (LetTy i b) (b i)
+| FoldLet : forall i b, Converts (b i) (LetTy i b).
+
+Lemma symmetric : forall x y, Converts x y -> Converts y x.
+Proof.
+  induction 1; eauto using Id, Trans, UnderClaim, UnderPi, conv_sym, FoldLet, UnfoldLet.
+Qed.
+
+(* Expose a product through local bindings. In particular, the intermediate
+   type in a transitive conversion need not be a syntactic product. *)
+Inductive Exposes : ty -> (index -> formula) -> (index -> ty) -> Prop :=
+| Direct : forall a b, Exposes (Pi a b) a b
+| UnderLet : forall i body a b, Exposes (body i) a b -> Exposes (LetTy i body) a b.
+
+Lemma expose_conversion : forall x y, Converts x y ->
+  forall a b, Exposes x a b ->
+  exists c d, Exposes y c d /\ (forall i, Conv (a i) (c i)) /\ (forall i, Converts (b i) (d i)).
+Proof.
+  intros x y H. induction H; intros u v P.
+  - exists u, v. auto using conv_refl, Id.
+  - destruct (IHConverts1 _ _ P) as [m [n [Q [A B]]]].
+    destruct (IHConverts2 _ _ Q) as [r [s [R [C D]]]].
+    exists r, s. split; [exact R |]. split; intro i; eauto using conv_trans, Trans.
+  - inversion P.
+  - inversion P; subst. exists c, d. auto using Direct.
+  - inversion P; subst. exists u, v. auto using conv_refl, Id.
+  - exists u, v. eauto using UnderLet, conv_refl, Id.
+Qed.
+
+Theorem product_inversion : forall a b c d, Converts (Pi a b) (Pi c d) ->
+  (forall i, Conv (a i) (c i)) /\ (forall i, Converts (b i) (d i)).
+Proof.
+  intros a b c d E. destruct (expose_conversion _ _ E _ _ (Direct a b)) as [u [v [P R]]].
+  now inversion P; subst.
+Qed.
+
+Theorem product_not_sort : forall a b, ~ Converts (Pi a b) Sort.
+Proof.
+  intros a b E. destruct (expose_conversion _ _ E _ _ (Direct a b)) as [u [v [P _]]].
+  inversion P.
+Qed.
+
+Inductive expr :=
+| Quote (a : formula)
+| Provide (p : term)
+| Abstract (body : index -> term -> expr)
+| Call (f : expr) (i : index) (p : term)
+| LocalIndex (i : index) (body : index -> expr).
+
+Inductive Typed (g : list formula) : expr -> ty -> Prop :=
+| TQuote : forall a, Typed g (Quote a) Sort
+| TProof : forall p a, HasType g p a -> Typed g (Provide p) (Claim a)
+| TAbstract : forall a b body,
+    (forall i p, HasType g p (a i) -> Typed g (body i p) (b i)) ->
+    Typed g (Abstract body) (Pi a b)
+| TCall : forall f a b i p, Typed g f (Pi a b) -> HasType g p (a i) ->
+    Typed g (Call f i p) (b i)
+| TLocal : forall i body b, Typed g (body i) (b i) -> Typed g (LocalIndex i body) (LetTy i b)
+| TConvert : forall e x y, Typed g e x -> Converts x y -> Typed g e y.
+
+Inductive WeakHead : expr -> expr -> Prop :=
+| Beta : forall body i p, WeakHead (Call (Abstract body) i p) (body i p)
+| FunctionStep : forall f f' i p, WeakHead f f' -> WeakHead (Call f i p) (Call f' i p)
+| LocalStep : forall i body, WeakHead (LocalIndex i body) (body i).
+
+Lemma abstract_inversion : forall g body t, Typed g (Abstract body) t ->
+  exists a b, (forall i p, HasType g p (a i) -> Typed g (body i p) (b i)) /\
+    Converts (Pi a b) t.
+Proof.
+  intros g body t H. remember (Abstract body) as e. induction H; inversion Heqe; subst.
+  - exists a, b. auto using Id.
+  - destruct (IHTyped eq_refl) as [a [b [D C]]]. exists a, b. eauto using Trans.
+Qed.
+
+Theorem beta_preservation : forall g body a b i p,
+  Typed g (Abstract body) (Pi a b) -> HasType g p (a i) -> Typed g (body i p) (b i).
+Proof.
+  intros g body a b i p H P. destruct (abstract_inversion _ _ _ H) as [c [d [D E]]].
+  destruct (product_inversion _ _ _ _ E) as [A B].
+  eapply TConvert; [apply D | apply B]. eapply transport; [exact P | now apply conv_sym].
+Qed.
+
+Theorem weak_head_preservation : forall g e t, Typed g e t ->
+  forall next, WeakHead e next -> Typed g next t.
+Proof.
+  intros g e t H. induction H; intros next S.
+  - inversion S.
+  - inversion S.
+  - inversion S.
+  - inversion S; subst; eauto using beta_preservation, TCall.
+  - inversion S; subst. eauto using TConvert, FoldLet.
+  - eauto using TConvert.
+Qed.
+
+(* Change the domain through a literal sum and a type abbreviation. The
+   result after beta still contains the actual index supplied by the caller. *)
+Example converted_beta :
+  let a := fun i => Equal i (Plus (Lit 1) (Lit 2)) in
+  let b := fun i => Equal i (Lit 3) in
+  let body := fun (_ : index) p => Provide p in
+  let result := fun i => Claim (a i) in
+  Typed [] (Abstract body) (Pi b result) /\
+  Typed [] (body (Lit 3) (Refl (Lit 3))) (result (Lit 3)).
+Proof.
+  intros a b body result.
+  assert (F : Typed [] (Abstract body) (Pi b result)).
+  { eapply TConvert with (x := Pi a result).
+    - apply TAbstract. intros i p H. now apply TProof.
+    - eapply Trans with (b := LetTy (Lit 0) (fun _ => Pi b result)).
+      + eapply Trans; [|apply FoldLet]. apply UnderPi; [|intro; apply Id].
+        intro i. constructor; [apply EId | apply EFold].
+      + apply UnfoldLet. }
+  split; [exact F |]. eapply beta_preservation; [exact F |].
+  apply checker_exact. reflexivity.
+Qed.
+
+End Dependent.
+
 End MiniCore.
