@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter_ns
 
-from toolchain import parser, rocq_cache, solver_ledger
+from toolchain import parser, rocq_cache, solver_ledger, sync_lowering
 from toolchain.ast import HoldFastError
 from toolchain.elaborate import elaborate
 from toolchain.hashing import sha256_bytes
@@ -137,6 +137,20 @@ Local Definition pair_run limit duplicate :=
     return body
 
 
+def _span_replay(build: parser.Build, source: bytes, driver: bytes) -> dict[str, object]:
+    # The associated-item cursor has a separate mathematical endpoint.
+    prefix, _ = source.split(b"public record RackCursor")
+    parsed = parser.parse_source(build, prefix, surface=True)
+    lowered = sync_lowering.lower_module(prefix, parsed)
+    start = perf_counter_ns()
+    native = sync_lowering.verify_lowered_c(lowered, driver.decode())
+    if native["stdout"] != "32 cases\n":
+        raise ValueError("incomplete span observations")
+    return {"source_sha256": sha256_bytes(prefix), "driver_sha256": sha256_bytes(driver),
+            "c_sha256": sha256_bytes(lowered.c_source.encode()), "build_and_run_ns": perf_counter_ns() - start,
+            "optimizations": native["optimizations"], "observations": 32}
+
+
 def replay(root: Path) -> dict[str, object]:
     path = root / "tools" / "tests" / "fixtures" / FIXTURE
     source = path.read_bytes()
@@ -145,6 +159,7 @@ def replay(root: Path) -> dict[str, object]:
         gallina = elaborate(source, parser.parse_source(compiled, source, surface=True)).gallina
         elapsed = perf_counter_ns() - start
         controls = [_control(compiled, source.decode(), edit) for edit in EDITS]
+        represented = _span_replay(compiled, source, path.with_name("sample_rack.c").read_bytes())
     groups = _observations()
     proof = _proof(gallina, groups)
     exports = [*solver_ledger.math_exports(gallina), *groups]
@@ -154,6 +169,7 @@ def replay(root: Path) -> dict[str, object]:
                               expected_reports=len(exports), audit_module="HoldFast_SampleRack")
     return {"fixture": FIXTURE, "source_sha256": sha256_bytes(source),
             "gallina_sha256": sha256_bytes(gallina.encode()), "proof_sha256": sha256_bytes(proof.encode()),
-            "endpoint": "mathematical model", "controls": controls, "checking_ns": elapsed,
+            "endpoint": "mathematical model", "span_c11": represented,
+            "controls": controls, "checking_ns": elapsed,
             "observations": {name: len(rows) for name, rows in groups.items()},
             "kernel_replay_ns": perf_counter_ns() - start, "assumption_reports": len(exports)}

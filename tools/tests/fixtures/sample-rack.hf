@@ -33,6 +33,15 @@ public Result<Reading<'rack>, bool> SelectOrReset<region 'rack>(ref<'rack> Span<
     return Err(false);
 }
 
+public Unit ReuseBin(ref Span<byte> rack, usize i)
+    ~> writes(rack)
+    requires rack.CanRead && rack.CanWrite
+    requires rack.Length == 4usize
+    requires i < 4usize
+{
+    rack[i] = 222u8;
+}
+
 public record RackCursor(byte Left, byte First, byte Second, byte Right, bool Started);
 
 public interface Lender {
@@ -69,15 +78,6 @@ public Result<byte, bool> SamplePair(ref RackCursor rack, byte limit, bool dupli
         second = saved;
     }
     return Ok(prior);
-}
-
-public Unit ReuseBin(ref Span<byte> rack, usize i)
-    ~> writes(rack)
-    requires rack.CanRead && rack.CanWrite
-    requires rack.Length == 4usize
-    requires i < 4usize
-{
-    rack[i] = 222u8;
 }
 
 public Unit ReuseCursor(ref RackCursor rack)

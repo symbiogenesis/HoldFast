@@ -244,6 +244,28 @@ program 60 seconds per case and the kernel 180 seconds. A timeout gives no
 decision. Keep measured checking times separate from proof and execution
 times. These trials make no claim about speed or final-image behavior.
 
+Run the following commands from the same revision. Supply the
+[pinned Ante checkout](../../tools/README.md#ante-borrow-comparison) in
+the guest. Each command checks the expected decisions and prints a JSON
+report with fixture digests and timings.
+
+```console
+python tools/run.py holdfast-borrow-compare --rack-holdfast
+python tools/run.py holdfast-borrow-compare --rack-rust
+python tools/run.py holdfast-borrow-compare --rack-ante /path/to/ante
+```
+
+The [HoldFast replay](../../tools/toolchain/sample_rack.py) checks the
+[whole module](../../tools/tests/fixtures/sample-rack.hf) in Rocq.
+It also lowers the span declarations before `RackCursor` and runs the
+[C11 caller](../../tools/tests/fixtures/sample_rack.c) with guard bytes and
+different cursor and base offsets. The lending cursor uses the model only.
+The [Rust controls](../../tools/tests/fixtures/sample_rack.rs) isolate each
+invalid edit from the rejected direct rotation. The
+[Ante rewrite](../../tools/tests/fixtures/sample_rack_rewrite.an) dispatches
+on the two indices and gives the helper separate owners.
+See the [results and checking costs](../assurance/completion-log.md#q25cc-compare-borrow-checking-alternatives-on-held-out-clients).
+
 ### Nested row invalidation
 
 The nested-row client starts with three nonempty rows. It borrows row `i`,
