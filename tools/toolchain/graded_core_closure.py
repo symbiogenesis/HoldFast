@@ -179,16 +179,25 @@ def _toposort_rocq_units(sources: dict[str, bytes]) -> list[str]:
     return ordered
 
 
-def bounded_bytes_gallina(root: Path) -> bytes:
-    """Build the [collection laws](../rocq/bounded_collections.v) against the public provider alone."""
-    source = holdfast_parser.read_source(root / "examples/math-packages/collections/v1/Bytes.hf")
+def _provider_gallina(root: Path, relative: str) -> bytes:
+    source = holdfast_parser.read_source(root / relative)
     with holdfast_parser.cached_build(root) as compiled:
         parsed = holdfast_parser.parse_source(compiled, source, surface=True)
     generated = elaborate.elaborate(source, parsed).gallina
     solver_ledger.check_kernel_profile(generated)
     if solver_ledger.ledger(generated):
-        raise ValueError("byte collection provider declares solver-trust axioms")
+        raise ValueError(f"{relative} declares solver-trust axioms")
     return generated.encode("utf-8")
+
+
+def bounded_bytes_gallina(root: Path) -> bytes:
+    """Build the [collection laws](../rocq/bounded_collections.v) against the public provider alone."""
+    return _provider_gallina(root, "examples/math-packages/collections/v1/Bytes.hf")
+
+
+def rain_gallina(root: Path) -> bytes:
+    """Check both rain proofs against the [shared operations](../tests/fixtures/rain.hf)."""
+    return _provider_gallina(root, "tools/tests/fixtures/rain.hf")
 
 
 def bounded_words_gallina() -> bytes:
@@ -209,11 +218,13 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
     packet_src = first_slice.packet_gallina(root)
     search_src = lower_bound.word_prelude()
     collection_src = bounded_bytes_gallina(root)
+    rain_src = rain_gallina(root)
     words_src = bounded_words_gallina()
     _, slots_src = native_slot_replay.project_source(root)
     generated = {
         f"{CARRIER_UNIT}.v": carrier_src,
         "FirstSlice.v": packet_src,
+        "Rain.v": rain_src,
         "WordSearchPrelude.v": search_src,
         "bounded_bytes.v": collection_src,
         "bounded_words.v": words_src,
@@ -259,6 +270,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
         "unit_names": unit_names,
         "carrier_sha256": expected_sha256,
         "first_slice_gallina_sha256": sha256_bytes(packet_src),
+        "rain_gallina_sha256": sha256_bytes(rain_src),
         "word_search_prelude_sha256": sha256_bytes(search_src),
         "bounded_bytes_gallina_sha256": sha256_bytes(collection_src),
         "bounded_words_gallina_sha256": sha256_bytes(words_src),
@@ -285,6 +297,7 @@ def audit_rocq_tree(root: Path, *, shadow: Path | None = None) -> dict[str, obje
 def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
     carrier_importers: list[str] = []
     packet_importers: list[str] = []
+    rain_importers: list[str] = []
     search_importers: list[str] = []
     collection_importers: list[str] = []
     fifo_importers: list[str] = []
@@ -300,6 +313,8 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
             carrier_importers.append(rel)
         if "FirstSlice" in imports:
             packet_importers.append(rel)
+        if "Rain" in imports:
+            rain_importers.append(rel)
         if "WordSearchPrelude" in imports:
             search_importers.append(rel)
         if "bounded_bytes" in imports:
@@ -309,13 +324,14 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
         if "emitted_slots" in imports:
             slot_importers.append(rel)
     importers = set(carrier_importers).union(
-        packet_importers, search_importers, collection_importers, fifo_importers, slot_importers,
+        packet_importers, rain_importers, search_importers, collection_importers, fifo_importers, slot_importers,
     )
     return {
         "tracked_count": len(sources),
         "tracked_files": list(sources),
         "carrier_importers": carrier_importers,
         "first_slice_importers": packet_importers,
+        "rain_importers": rain_importers,
         "word_search_importers": search_importers,
         "bounded_bytes_importers": collection_importers,
         "bounded_words_importers": fifo_importers,

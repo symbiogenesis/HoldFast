@@ -49,6 +49,8 @@ def _static_audit_and_carrier_digest() -> None:
            f"unexpected FIFO word dependencies: {tree_audit['bounded_words_importers']!r}")
     ensure(tree_audit["emitted_slots_importers"] == ["tools/rocq/native_slot_check.v"],
            f"unexpected slot dependencies: {tree_audit['emitted_slots_importers']!r}")
+    ensure(tree_audit["rain_importers"] == ["tools/rocq/rain_binding.v", "tools/rocq/rain_classification.v"],
+           f"unexpected rain dependencies: {tree_audit['rain_importers']!r}")
     ensure(tree_audit["first_slice_importers"] == [
         "tools/rocq/packet_auxiliary.v",
         "tools/rocq/packet_laws.v",
@@ -166,11 +168,13 @@ def _native_rocq_closure_replay() -> None:
     tracked_files = cast("list[str]", tree_audit["tracked_files"])
     unit_names = cast("list[str]", full_tree["unit_names"])
     expected_units = {Path(rel).stem for rel in tracked_files} | {
-        gcc.CARRIER_UNIT, "FirstSlice", "WordSearchPrelude", "bounded_bytes", "bounded_words", "emitted_slots",
+        gcc.CARRIER_UNIT, "FirstSlice", "Rain", "WordSearchPrelude", "bounded_bytes", "bounded_words", "emitted_slots",
     }
     ensure(set(unit_names) == expected_units, f"unexpected full-tree unit set: {unit_names!r}")
     ensure(full_tree["first_slice_gallina_sha256"] == sha256_bytes(first_slice.packet_gallina(root)),
            "full-tree replay checked different Gallina from the validator producer")
+    ensure(full_tree["rain_gallina_sha256"] == sha256_bytes(gcc.rain_gallina(root)),
+           "full-tree replay checked different rain gauge definitions")
     ensure(full_tree["word_search_prelude_sha256"] == sha256_bytes(lower_bound.word_prelude()),
            "full-tree replay checked different word definitions from the search proof")
     ensure(full_tree["bounded_bytes_gallina_sha256"] == sha256_bytes(gcc.bounded_bytes_gallina(root)),
