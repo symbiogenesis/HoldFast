@@ -110,6 +110,14 @@ def _validate_anchor(root: Path, entry: GuardEntry) -> str:
     return text
 
 
+def substitute_at[T: (str, bytes)](source: T, start: int, before: T, after: T) -> T:
+    """Change one validated site, retaining every other input byte."""
+    stop = start + len(before)
+    if start < 0 or not before or source[start:stop] != before:
+        raise ValueError("missing or stale mutation site")
+    return source[:start] + after + source[stop:]
+
+
 def _run_python_probe(tools_dir: Path, override_rel_to_tools: str | None, mutated_source: str | None, code: str) -> tuple[bool, str]:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -219,7 +227,7 @@ def _evaluate_python_guard(root: Path, entry: GuardEntry, original: str) -> dict
             "status": "baseline_error",
             "detail": "unmodified negative probe unexpectedly succeeded",
         }
-    mutated = original.replace(entry.anchor, entry.replacement, 1)
+    mutated = substitute_at(original, original.index(entry.anchor), entry.anchor, entry.replacement)
     mut_pos_ok, mut_pos_err = _run_python_probe(tools_dir, rel_to_tools, mutated, entry.positive_code)
     if not mut_pos_ok:
         return {
@@ -257,7 +265,7 @@ def _evaluate_rocq_guard(entry: GuardEntry, original: str, rocq_cmd: list[str]) 
             "status": "baseline_error",
             "detail": f"unmodified Rocq file failed: {base_err}",
         }
-    mutated = original.replace(entry.anchor, entry.replacement, 1)
+    mutated = substitute_at(original, original.index(entry.anchor), entry.anchor, entry.replacement)
     # Remove the targeted refutation theorem (plus any subsequent theorem in the same module section
     # that relies on the weakened helper) and verify positive sanity snippet still compiles cleanly.
     pos_source = _strip_rocq_theorem(mutated, entry.negative_theorem, entry.positive_snippet)
