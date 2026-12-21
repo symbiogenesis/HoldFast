@@ -65,7 +65,7 @@ _PACKET_COMPOSITION_PROOFS: Final = (
     "tools/rocq/packet_package_syntax.v", "tools/rocq/packet_outcome_syntax.v",
     "tools/rocq/sync_core.v", "tools/rocq/packet_caller.v", "tools/rocq/packet_contract.v",
     "tools/rocq/packet_auxiliary.v", "tools/rocq/packet_laws.v", "tools/rocq/packet_resources.v",
-    "tools/rocq/packet_guarded_resources.v",
+    "tools/rocq/packet_guarded_resources.v", "tools/rocq/packet_result_storage.v",
 )
 _FRONTEND_EQUIVALENCE_PAIRS: Final = ("width_boundaries_and_range", "first_slice_contextual_literals")
 _FRONTEND_PARTIAL_WORD_OPERATORS: Final = ("%", "*", "+", "-", "/", "ShiftLeft", "ShiftRight", "unary-")

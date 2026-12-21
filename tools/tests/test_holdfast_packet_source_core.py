@@ -412,7 +412,8 @@ def _qualify_packet_source_core_case() -> None:
         "binding_retained_resolution", "binding_retained_contract",
         "binding_auxiliary_erasure", "binding_packet_laws", "binding_resource_restoration",
         "binding_typed_file_erasure", "binding_erased_execution", "binding_erased_header",
-        "binding_erased_scenarios", "binding_erased_resources", "binding_guarded_resources", "binding_reconstructed_packet",
+        "binding_erased_scenarios", "binding_erased_resources", "binding_guarded_resources",
+        "binding_stored_result", "binding_entry_scenarios", "binding_reconstructed_packet",
     ], "packet file audit must connect the exact source, classifier, caller and changed-specification control")
     ensure(rocq["reconstruction_theorems"] == [
         "PacketTyping.resolve_sound", "PacketTyping.typing_controls",
@@ -428,6 +429,8 @@ def _qualify_packet_source_core_case() -> None:
         "PacketGuardedResources.checked_descriptors", "PacketGuardedResources.resource_inputs",
         "PacketGuardedResources.metadata_refusal", "PacketGuardedResources.metadata_frame",
         "PacketGuardedResources.guarded_execution", "PacketGuardedResources.history_controls",
+        "PacketResultStorage.published_fields", "PacketResultStorage.publication_frame",
+        "PacketResultStorage.read_view_descriptor", "PacketResultStorage.stored_result", "PacketResultStorage.result_controls",
     ], "the reconstruction audit must include both proofs and controls")
     ensure(rocq["outcome_theorems"] == [
         "checked_outcome_classifier", "checked_outcome_equality", "changed_outcome_refused", "reduced_limit_breaks_equality",
@@ -455,7 +458,7 @@ def _qualify_packet_source_core_case() -> None:
                    "packet_elaborated_execution.v", "packet_package_syntax.v", "packet_outcome_syntax.v",
                    "sync_core.v", "packet_caller.v", "packet_contract.v",
                    "packet_auxiliary.v", "packet_laws.v", "packet_resources.v",
-                   "packet_entry_exclusion.v", "packet_entry_bridge.v", "packet_guarded_resources.v")
+                   "packet_entry_exclusion.v", "packet_entry_bridge.v", "packet_guarded_resources.v", "packet_result_storage.v")
     module_erasure = cast("dict[str, object]", report["module_erasure"])
     module_units = cast("dict[str, str]", module_erasure["unit_sha256"])
     original = first_slice.packet_gallina(ROOT)
@@ -472,6 +475,8 @@ def _qualify_packet_source_core_case() -> None:
            "packet execution evidence must bind the exact elaboration, proof dependencies and generated binding")
     ensure(core["expected_checksum_offset"] == 2, "checksum comparison must use the authored declaration byte")
     binding = packet_source_core._render_binding_rocq(core)
+    ensure(binding.count("PacketResultStorage.scenario extracted_model erased_run ") == 9,
+           "the erased validator must replay every entry observer scenario")
     for key in ("source_sha256", "syntax_sha256", "elaboration_sha256", "lowered_c_sha256"):
         digest = package[key]
         ensure(f"Definition extracted_{key} : N := {int(digest, 16)}%N." in binding, f"binding omits full {key}")
