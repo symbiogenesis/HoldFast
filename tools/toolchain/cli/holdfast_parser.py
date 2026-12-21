@@ -26,7 +26,7 @@ from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.atomic import atomic_path, publish_report
 from toolchain.authoring import MATHEMATICAL_LINT_CODES, OPT_IN_MATHEMATICAL_LINTS, Finding
 from toolchain.cli import report_findings
-from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.hashing import file_sha256
 from toolchain.source_file import check_destination, ensure_unchanged, read_source, rewrite_source
 
 if TYPE_CHECKING:
@@ -1109,60 +1109,13 @@ def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, objec
             if len(data) > MAX_SOURCE_BYTES:
                 raise ValueError(f"{path} exceeds {MAX_SOURCE_BYTES} bytes")
             units[path.stem] = data
+        if args.dual:
+            with tempfile.TemporaryDirectory(prefix="holdfast-minicic-package-") as tmp:
+                return kernel_verdict.replay(source.stem, units, Path(tmp)).report
         verdict = minicic_checker.check_gallina_package(source.stem, units)
     else:
         verdict = minicic_checker.parse_and_check_gallina(source.read_bytes().decode("utf-8"))
-    result: dict[str, object] = {
-        "accepted": verdict.accepted,
-        "minicic_status": verdict.status,
-        "checked_declarations": list(verdict.checked_declarations),
-        "assumptions": list(verdict.assumptions),
-        "digest_sha256": verdict.digest_sha256,
-        "error": verdict.error,
-    }
-    if package_mode:
-        result["checked_units"] = list(verdict.checked_units)
-        result["source_sha256"] = {unit: sha256_bytes(data) for unit, data in units.items()}
-    if args.dual:
-        checkers = {"minicic": file_sha256(Path(minicic_checker.__file__))}
-        rocq_status = "not_run"
-        if verdict.accepted:
-            try:
-                checkers.update(_replay_minicic_package([(unit, units[unit]) for unit in verdict.checked_units]))
-            except (subprocess.TimeoutExpired, TimeoutError) as error:
-                rocq_status = "exhausted"
-                result["error"] = str(error) or "Rocq replay timed out"
-            except (OSError, RuntimeError, ValueError, SystemExit) as error:
-                rocq_status = "failed"
-                result["error"] = str(error) or "Rocq replay failed"
-            else:
-                rocq_status = "accepted"
-        flags = kernel_verdict.outcomes(verdict.accepted, rocq_status == "accepted")
-        result.update(flags)
-        result.update(schema=kernel_verdict.SCHEMA, root_unit=source.stem, checker_sha256=checkers,
-                      rocq_status=rocq_status, accepted=flags["agreed"], rocq_verified=flags["rocqchk_ok"])
-        return kernel_verdict.validate(result)
-    return result
-
-
-def _replay_minicic_package(units: list[tuple[str, bytes]]) -> dict[str, str]:
-    from toolchain import proofenv, rocq_cache
-
-    compiler = [*proofenv.rocq_command(), "-q"]
-    compiler_digest = rocq_cache.compiler_sha256(compiler)
-    checker_digest = rocq_cache.compiler_sha256(proofenv.rocqchk_command())
-    if compiler_digest is None or checker_digest is None:
-        raise RuntimeError("cannot identify the Rocq compiler and checker")
-    with tempfile.TemporaryDirectory(prefix="holdfast-minicic-package-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory, [(f"{name}.v", data) for name, data in units],
-            compiler=compiler,
-            compile_fn=rocq_cache.compile_minicic_unit, use_default_cache=False,
-        )
-        if rocq_cache.check_kernel(directory, [name for name, _ in units], use_cache=False):
-            raise RuntimeError("Rocq replay reported assumptions")
-    return {"rocq": compiler_digest, "rocqchk": checker_digest}
+    return kernel_verdict.independent_report(verdict, units)
 
 
 def _run_check_core_soundness(_root: Path, args: argparse.Namespace) -> dict[str, object]:

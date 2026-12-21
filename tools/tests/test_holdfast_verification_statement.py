@@ -12,7 +12,7 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
-from toolchain import minicic_checker
+from toolchain import kernel_verdict, minicic_checker
 from toolchain import verification_statement as vs
 from toolchain.cli import holdfast_parser as cli
 from toolchain.hashing import sha256_bytes
@@ -159,7 +159,7 @@ def _replay_statement_round_trip() -> None:
         sidecar = Path(tmp) / "dual.json"
         receipt = Path(tmp) / "receipt.json"
         source.write_bytes(b"Definition value : Type := Prop.\r\n")
-        with patch.object(cli, "_replay_minicic_package", return_value={"rocq": "1" * 64, "rocqchk": "2" * 64}):
+        with patch.object(kernel_verdict, "_replay_rocq", return_value={"rocq": "1" * 64, "rocqchk": "2" * 64}):
             raw = _replay(source, sidecar, success=True)
         digest = sha256_bytes(sidecar.read_bytes())
         receipt.write_text(json.dumps({"accepted": True, "dual_kernel_sha256": digest}), encoding="utf-8")
@@ -174,7 +174,7 @@ def _replay_statement_round_trip() -> None:
 
         receipt.write_text("{}", encoding="utf-8")
         for failure, status in ((RuntimeError("compilation failed"), "failed"), (TimeoutError(), "exhausted")):
-            with patch.object(cli, "_replay_minicic_package", side_effect=failure):
+            with patch.object(kernel_verdict, "_replay_rocq", side_effect=failure):
                 failed = _replay(source, sidecar, success=False)
             ensure(failed["rocq_status"] == status and failed["minicic_ok"] is True
                    and failed["agreed"] is False and failed["digest_sha256"] == raw["digest_sha256"],
@@ -183,7 +183,7 @@ def _replay_statement_round_trip() -> None:
             diff = vs.diff_statements(stmt, head)
             ensure("dual-kernel agreement lost" in cast("list[str]", diff["regressions"]), "lost replay accepted")
 
-        with patch.object(cli, "_replay_minicic_package") as replay:
+        with patch.object(kernel_verdict, "_replay_rocq") as replay:
             for program, reason in ((b"Definition bad : Prop := Prop.", "rejected"),
                                     (b"Definition bad : SProp := Prop.", "unsupported")):
                 source.write_bytes(program)

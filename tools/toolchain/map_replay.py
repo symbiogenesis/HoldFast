@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
-from toolchain import minicic_checker, packages, proofenv, rocq_cache
+from toolchain import kernel_verdict, minicic_checker, packages, proofenv, rocq_cache
 from toolchain.atomic import write_report
 from toolchain.elaborate_types import (
     PROOF_PRELUDE,
@@ -141,30 +141,23 @@ def _refuse_false_claim(directory: Path, units: dict[str, bytes]) -> None:
 
 
 def replay(units: dict[str, bytes]) -> dict[str, object]:
-    started = perf_counter_ns()
-    result = minicic_checker.check_gallina_package("MapClaims", units)
-    if not result.accepted or result.assumptions:
-        raise ValueError(f"independent checker refused map proofs: {result.error}")
-    checked = perf_counter_ns()
     with TemporaryDirectory() as temp:
-        sources = [(f"{unit}.v", units[unit]) for unit in result.checked_units]
-        rocq_cache.materialize_units(
-            Path(temp), sources, compile_fn=rocq_cache.compile_minicic_unit, use_default_cache=False,
-        )
-        rocq_cache.check_kernel(Path(temp), result.checked_units, use_cache=False)
-        audited = perf_counter_ns()
+        result = kernel_verdict.replay("MapClaims", units, Path(temp))
+        if not result.report["accepted"]:
+            raise ValueError(f"dual replay refused map proofs: {result.report['error']}")
         _refuse_false_claim(Path(temp), units)
-    claims = [d.removeprefix("Definition:MapClaims.") for d in result.checked_declarations
+    claims = [d.removeprefix("Definition:MapClaims.") for d in result.declarations
               if d.startswith("Definition:MapClaims.")]
     if set(claims) != set(_CLAIMS):
         raise ValueError("incomplete map or roster claim inventory")
     return {
-        "digest": result.digest_sha256, "assumptions": list(result.assumptions),
-        "units": {unit: sha256_bytes(data) for unit, data in units.items()},
-        "claims": claims, "generated": [d for d in result.checked_declarations
+        "dual_kernel": result.report,
+        "digest": result.report["digest_sha256"], "assumptions": result.report["assumptions"],
+        "units": result.report["source_sha256"],
+        "claims": claims, "generated": [d for d in result.declarations
                                         if d.startswith(("Definition:Provider.", "Definition:Roster."))],
-        "checked_declarations": len(result.checked_declarations),
-        "minicic_ns": checked - started, "rocq_and_rocqchk_ns": audited - checked,
+        "checked_declarations": len(result.declarations),
+        "minicic_ns": result.minicic_ns, "rocq_and_rocqchk_ns": result.rocq_and_rocqchk_ns,
         "wrong_gap_refused": ["minicic", "rocq"],
     }
 
@@ -224,12 +217,15 @@ def qualify(root: Path, output: Path | None = None) -> dict[str, object]:
                 raise ValueError("expected two applications of the public frame law in each client")
             report = replay(units)
             packages.recheck_locked_inputs(root, workspace, lock, raw)
+            sidecar = destination / "dual-kernel.json"
+            write_report(sidecar, report["dual_kernel"])
             (destination / "WrongGap.v").write_bytes(_FALSE_CLAIM)
             (destination / packages.MANIFEST).write_bytes((caller.parent / packages.MANIFEST).read_bytes())
             for unit, data in units.items():
                 (destination / f"{unit}.v").write_bytes(data)
             reports[version] = {
                 **report, "lock_sha256": sha256_bytes(raw),
+                "dual_kernel_sha256": file_sha256(sidecar),
                 "source_sha256": {name: sha256_bytes(data) for name, data in closure.sources.items()},
                 "linked_gallina_sha256": {name: sha256_bytes(m.gallina.encode()) for name, m in linked.items()},
                 "elaboration_and_emission_ns": elaborated - started,

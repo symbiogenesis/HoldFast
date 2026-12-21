@@ -3,13 +3,25 @@
 
 import json
 import shutil
+from contextlib import redirect_stdout
 from dataclasses import replace
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import assurance_presets, map_replay, minicic_checker, packages
+from toolchain import (
+    assurance_presets,
+    map_replay,
+    minicic_checker,
+    packages,
+    proofenv,
+    rocq_cache,
+    verification_statement,
+)
 from toolchain.ast import HoldFastError
+from toolchain.cli import holdfast_parser as cli
 from toolchain.hashing import file_sha256
 
 ROOT = TOOLS.parent
@@ -52,13 +64,21 @@ def _replay() -> None:
 def _dual_replay() -> None:
     with TemporaryDirectory() as temp:
         output = Path(temp) / "retained"
-        report = map_replay.qualify(ROOT, output)
+        with patch.object(rocq_cache, "compile_minicic_unit", wraps=rocq_cache.compile_minicic_unit) as compile_unit:
+            report = map_replay.qualify(ROOT, output)
         saved = json.loads((output / "report.json").read_bytes())
         ensure(saved == report and saved["accepted"] and saved["stale_lock_refused"], "incomplete map trial")
         ensure(saved["changed_units"] == ["Provider"], "caller changed after provider upgrade")
         with raises(ValueError) as collision:
             map_replay.qualify(ROOT, output)
         ensure("new output directory" in str(collision.exception), "expected a fresh destination")
+        expected_compilations: list[str] = []
+        checkers = {
+            "minicic": saved["minicic_sha256"],
+            "rocq": rocq_cache.compiler_sha256(proofenv.rocq_command()),
+            "rocqchk": rocq_cache.compiler_sha256(proofenv.rocqchk_command()),
+        }
+        receipt = Path(temp) / "receipt.json"
         for version, count in (("v1", 22), ("v2", 27)):
             row = saved["versions"][version]
             base = output / version
@@ -68,6 +88,26 @@ def _dual_replay() -> None:
             ensure(row["wrong_gap_refused"] == ["minicic", "rocq"], "false gap assignment survived")
             for name, digest in row["units"].items():
                 ensure(file_sha256(base / f"{name}.v") == digest, "retained unit differs from checked bytes")
+            sidecar = base / "dual-kernel.json"
+            dual = json.loads(sidecar.read_bytes())
+            ensure(row["dual_kernel_sha256"] == file_sha256(sidecar) and row["dual_kernel"] == dual,
+                   "retained dual report differs from the map trial")
+            ensure(dual["agreed"] is True and dual["source_sha256"] == row["units"]
+                   and dual["digest_sha256"] == row["digest"] and dual["checker_sha256"] == checkers,
+                   "replay identities changed between reports")
+            expected_compilations.extend(f"{unit}.v" for unit in [*dual["checked_units"], "WrongGap"])
+            receipt.write_text(json.dumps(row), encoding="utf-8")
+            buf = StringIO()
+            with redirect_stdout(buf):
+                code = cli.main(["statement", "--receipt", str(receipt), "--dual-kernel", str(sidecar)])
+            ensure(code == 0, f"statement rejected the {version} sidecar")
+            stmt = json.loads(buf.getvalue())
+            ensure(stmt["dual_kernel"] == dual and stmt["field_provenance"]["dual_kernel"] == "sidecar-bound",
+                   "map statement lost the bound dual replay")
+        ensure([call.args[2] for call in compile_unit.call_args_list] == expected_compilations,
+               "each map version must compile its closure and negative control once")
+        with raises(ValueError, msg="accepted the old roster report after the provider upgrade"):
+            verification_statement.render_statement(receipt, dual_kernel_path=output / "v1/dual-kernel.json")
 
         # The mutant applies the same proof terms to an inclusive update.
         changed = (output / "v2/Provider.v").read_bytes().replace(b"(mltb ", b"(mleb ", 1)

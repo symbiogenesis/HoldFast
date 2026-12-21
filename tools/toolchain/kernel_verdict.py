@@ -2,9 +2,14 @@
 """Shared dual replay contract for [verification statements](../../docs/assurance/workflow-contract.md#dual-kernel-replay)."""
 
 import re
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from time import perf_counter_ns
 from typing import cast
 
-from toolchain.minicic_checker import package_digest
+from toolchain import minicic_checker
+from toolchain.hashing import file_sha256, sha256_bytes
 
 SCHEMA = "holdfast-kernel-replay/1"
 _SHA256 = re.compile("[0-9a-f]{64}")
@@ -88,8 +93,77 @@ def validate(value: object) -> dict[str, object]:
                 or not all(isinstance(n, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_']*", n) for n in order)
                 or set(order) != sources.keys() or order[-1] != root):
             raise ValueError("dual-kernel closure differs from source inventory")
-        if package_digest(order, sources) != record.get("digest_sha256"):
+        if minicic_checker.package_digest(order, sources) != record.get("digest_sha256"):
             raise ValueError("dual-kernel closure digest mismatch")
     elif order != [] or declarations or record.get("digest_sha256") != "":
         raise ValueError("unchecked package claims a checked closure")
     return {**record, **flags}
+
+
+def independent_report(verdict: minicic_checker.MiniCicVerdict, units: dict[str, bytes]) -> dict[str, object]:
+    report: dict[str, object] = {
+        "accepted": verdict.accepted,
+        "minicic_status": verdict.status,
+        "checked_declarations": list(verdict.checked_declarations),
+        "assumptions": list(verdict.assumptions),
+        "digest_sha256": verdict.digest_sha256,
+        "error": verdict.error,
+    }
+    if units:
+        report["checked_units"] = list(verdict.checked_units)
+        report["source_sha256"] = {unit: sha256_bytes(data) for unit, data in units.items()}
+    return report
+
+
+def _replay_rocq(directory: Path, units: list[tuple[str, bytes]]) -> dict[str, str]:
+    from toolchain import proofenv, rocq_cache
+
+    compiler = [*proofenv.rocq_command(), "-q"]
+    compiler_digest = rocq_cache.compiler_sha256(compiler)
+    checker_digest = rocq_cache.compiler_sha256(proofenv.rocqchk_command())
+    if compiler_digest is None or checker_digest is None:
+        raise RuntimeError("cannot identify the Rocq compiler and checker")
+    rocq_cache.materialize_units(
+        directory, [(f"{name}.v", data) for name, data in units],
+        compiler=compiler, compile_fn=rocq_cache.compile_minicic_unit, use_default_cache=False,
+    )
+    if rocq_cache.check_kernel(directory, [name for name, _ in units], use_cache=False):
+        raise RuntimeError("Rocq replay reported assumptions")
+    return {"rocq": compiler_digest, "rocqchk": checker_digest}
+
+
+@dataclass(frozen=True)
+class Replay:
+    report: dict[str, object]
+    declarations: tuple[str, ...]
+    minicic_ns: int
+    rocq_and_rocqchk_ns: int
+
+
+def replay(root: str, units: dict[str, bytes], directory: Path) -> Replay:
+    """Check both kernels once, leaving compiled units in the caller's fresh directory."""
+    started = perf_counter_ns()
+    verdict = minicic_checker.check_gallina_package(root, units)
+    checked = perf_counter_ns()
+    report = independent_report(verdict, units)
+    checkers = {"minicic": file_sha256(Path(minicic_checker.__file__))}
+    rocq_status = "not_run"
+    rocq_ns = 0
+    if verdict.accepted:
+        before_rocq = perf_counter_ns()
+        try:
+            checkers.update(_replay_rocq(directory, [(unit, units[unit]) for unit in verdict.checked_units]))
+        except (subprocess.TimeoutExpired, TimeoutError) as error:
+            rocq_status = "exhausted"
+            report["error"] = str(error) or "Rocq replay timed out"
+        except (OSError, RuntimeError, ValueError, SystemExit) as error:
+            rocq_status = "failed"
+            report["error"] = str(error) or "Rocq replay failed"
+        else:
+            rocq_status = "accepted"
+        rocq_ns = perf_counter_ns() - before_rocq
+    flags = outcomes(verdict.accepted, rocq_status == "accepted")
+    report.update(flags)
+    report.update(schema=SCHEMA, root_unit=root, checker_sha256=checkers,
+                  rocq_status=rocq_status, accepted=flags["agreed"], rocq_verified=flags["rocqchk_ok"])
+    return Replay(validate(report), verdict.checked_declarations, checked - started, rocq_ns)
