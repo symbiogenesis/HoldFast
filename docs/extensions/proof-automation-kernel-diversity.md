@@ -156,6 +156,14 @@ build accepts an unchanged recursive call that both reference checks
 refuse. Its results are diagnostic only. The trial leaves Rocq, `rocqchk`
 and the independent checker in place.
 
+The reported upstream revision defines both a
+[structural guard](https://github.com/MetaRocq/Rocq4All/blob/6cf8df87f9ed492f864550796a539d05c5d10616/safechecker/theories/template-typechecker/GuardChecker/PCUICStructuralGuard.v)
+and an [opt-in unchecked guard](https://github.com/MetaRocq/Rocq4All/blob/6cf8df87f9ed492f864550796a539d05c5d10616/safechecker/theories/template-typechecker/GuardChecker/PCUICUncheckedGuard.v).
+The observed verdict alone cannot identify which code the demo uses.
+The [native build](https://github.com/MetaRocq/Rocq4All/blob/6cf8df87f9ed492f864550796a539d05c5d10616/README.md)
+requires a development Rocq 9.4 and OCaml 4.14. Evaluating it requires
+a separate toolchain and an explicit guard selection.
+
 Supply the two [pinned external files](../../THIRD-PARTY.md#rocq4all)
 in one directory. Run with Node.js 22.22.1 in Linux or the WSL guest.
 The comparison works offline. Omit `--output` for a disposable run.
