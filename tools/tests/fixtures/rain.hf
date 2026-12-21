@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+// [Shared rain gauge operations](../../../docs/language/application-profile.md#rain-gauge-application).
+module Rain;
+
+public distinct Tenths = u16;
+
+public bool ValidRain(u16 raw)
+    ensures result == (Tenths(raw).Value <= 999u16)
+    => raw <= 999u16;
+
+public u8 RainBand(u16 raw)
+    requires raw <= 999u16
+    ensures result <= 2u8
+{
+    if (raw == 0u16)
+    {
+        return 0u8;
+    }
+    if (raw < 100u16)
+    {
+        return 1u8;
+    }
+    return 2u8;
+}
+
+public u8 EchoU8(u8 x) => x;
+public u16 EchoU16(u16 x) => x;
+public u32 EchoU32(u32 x) => x;
+public u64 EchoU64(u64 x) => x;
+public usize EchoSize(usize x) => x;
+public i8 EchoI8(i8 x) => x;
+public i16 EchoI16(i16 x) => x;
+public i32 EchoI32(i32 x) => x;
+public i64 EchoI64(i64 x) => x;
