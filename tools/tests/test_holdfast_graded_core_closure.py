@@ -13,7 +13,13 @@ from typing import cast
 from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import first_slice, lower_bound, native_slot_replay
+from toolchain import (
+    first_slice,
+    lower_bound,
+    native_packet_replay,
+    native_payload_replay,
+    native_slot_replay,
+)
 from toolchain import graded_core_closure as gcc
 from toolchain.hashing import sha256_bytes
 
@@ -49,6 +55,10 @@ def _static_audit_and_carrier_digest() -> None:
            f"unexpected FIFO word dependencies: {tree_audit['bounded_words_importers']!r}")
     ensure(tree_audit["emitted_slots_importers"] == ["tools/rocq/native_slot_check.v"],
            f"unexpected slot dependencies: {tree_audit['emitted_slots_importers']!r}")
+    ensure(tree_audit["emitted_packet_importers"] == ["tools/rocq/native_packet.v"],
+           f"unexpected packet dependencies: {tree_audit['emitted_packet_importers']!r}")
+    ensure(tree_audit["emitted_payload_importers"] == ["tools/rocq/native_payload.v"],
+           f"unexpected payload dependencies: {tree_audit['emitted_payload_importers']!r}")
     ensure(tree_audit["rain_importers"] == ["tools/rocq/rain_binding.v", "tools/rocq/rain_classification.v"],
            f"unexpected rain dependencies: {tree_audit['rain_importers']!r}")
     ensure(tree_audit["first_slice_importers"] == [
@@ -169,6 +179,7 @@ def _native_rocq_closure_replay() -> None:
     unit_names = cast("list[str]", full_tree["unit_names"])
     expected_units = {Path(rel).stem for rel in tracked_files} | {
         gcc.CARRIER_UNIT, "FirstSlice", "Rain", "WordSearchPrelude", "bounded_bytes", "bounded_words", "emitted_slots",
+        "emitted_packet", "emitted_payload",
     }
     ensure(set(unit_names) == expected_units, f"unexpected full-tree unit set: {unit_names!r}")
     ensure(full_tree["first_slice_gallina_sha256"] == sha256_bytes(first_slice.packet_gallina(root)),
@@ -181,8 +192,14 @@ def _native_rocq_closure_replay() -> None:
            "full-tree replay checked different byte definitions from the public provider")
     ensure(full_tree["bounded_words_gallina_sha256"] == sha256_bytes(gcc.bounded_words_gallina()),
            "full-tree replay checked different word definitions from the FIFO proof")
-    ensure(full_tree["emitted_slots_sha256"] == sha256_bytes(native_slot_replay.project_source(root)[1]),
+    service, slots = native_slot_replay.project_source(root)
+    ensure(full_tree["emitted_slots_sha256"] == sha256_bytes(slots),
            "full-tree replay checked different slot commands from the copy service")
+    payload = native_payload_replay.project(cast("native_payload_replay.Row", service["erased_ir"]))
+    ensure(full_tree["emitted_payload_sha256"] == sha256_bytes(payload),
+           "full-tree replay checked different transfers from the copy service")
+    ensure(full_tree["emitted_packet_sha256"] == sha256_bytes(native_packet_replay.project_source(root)[1]),
+           "full-tree replay checked a different packet validator")
     ensure(full_tree["unit_count"] == len(unit_names), f"unit_count mismatch: {full_tree!r}")
     ensure(full_tree["tracked_count"] == len(tracked_files), f"tracked_count mismatch: {full_tree!r}")
     elapsed_s = full_tree["elapsed_s"]

@@ -12,7 +12,14 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import native_slot_replay, native_stage0_ir, rocq_cache, solver_ledger
+from toolchain import (
+    native_packet_replay,
+    native_payload_replay,
+    native_slot_replay,
+    native_stage0_ir,
+    rocq_cache,
+    solver_ledger,
+)
 from toolchain.cli import holdfast_parser
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
@@ -198,6 +205,99 @@ def _copy_export_case() -> None:
         ensure(slot == frames[name]["spill_slots"][slot["slot"]] and slot["type"] == rep
                and slot["slot_kind"] == "int" and returned(ok)["name"] == slot["name"], f"lost {name} payload")
         ensure(err["bindings"] == [None] and returned(err)["literal"] == "0", f"wrong {name} fallback")
+
+
+def _projected_packet_case() -> None:
+    output = io.StringIO()
+    with redirect_stdout(output):
+        status = holdfast_parser.main(["check-native-ir", "--packet"])
+    ensure(status == 0, "packet replay failed")
+    report = json.loads(output.getvalue())
+    packet = _export("first_slice.hf")
+    projection = native_packet_replay.project(packet)
+    ensure(
+        report["accepted"] and report["axioms"] == [] and not report["production_admission"]
+        and report["erased_ir_sha256"] == sha256_bytes(canonical_bytes(packet))
+        and report["projection_sha256"] == sha256_bytes(projection)
+        and report["functions"] == ["ComputePacketChecksum", "CopyPacketToDst", "PrepareAndValidatePacket"]
+        and report["theorems"] == [
+            "validator_execution", "classifier_agrees", "authored_execution", "destination_bytes",
+            "untouched_frame", "packet_unchanged", "view_authority",
+        ],
+        f"incomplete packet replay: {report}",
+    )
+    for control in ("source mode", "borrow mode", "width", "wrong checksum", "aliased copy", "writable view"):
+        mutant = copy.deepcopy(packet)
+        functions = {fn["name"]: fn for fn in mutant["functions"]}
+        body = functions["PrepareAndValidatePacket"]["frame"]["body"]["stmts"]
+        copy_body = functions["CopyPacketToDst"]["frame"]["body"]["stmts"]
+        if control == "source mode":
+            functions["CopyPacketToDst"]["parameters"][1]["mode"] = "ref"
+        elif control == "borrow mode":
+            body[-2]["expr"]["args"][0]["mode"] = "in"
+        elif control == "width":
+            copy_body[0]["expr"]["args"][1]["name"] = "pkt"
+        elif control == "wrong checksum":
+            functions["ComputePacketChecksum"]["frame"]["body"]["stmts"][0]["expr"]["left"]["literal"] = "0x5B"
+        elif control == "aliased copy":
+            copy_body[2]["expr"]["cap"]["name"] = "dst"
+        else:
+            body[-1]["value"]["args"][0]["args"][1]["expr"]["keep_write"] = True
+        if control in ("source mode", "borrow mode", "width"):
+            with raises(ValueError) as refused:
+                native_packet_replay.project(mutant)
+            ensure("Stage 0 packet projection" in str(refused.exception), f"wrong refusal for {control}")
+            continue
+        changed = native_packet_replay.project(mutant)
+        ensure(changed != projection, f"packet projector dropped changed {control}")
+        with raises(RuntimeError, msg=f"Rocq accepted {control}") as refusal:
+            native_packet_replay.verify_projection(ROOT, changed)
+        detail = str(refusal.exception)
+        ensure("native_packet.v" in detail and "Unable to unify" in detail,
+               f"{control} missed the execution theorem: {detail[:700]}")
+
+
+def _payload_case() -> None:
+    output = io.StringIO()
+    with redirect_stdout(output):
+        status = holdfast_parser.main(["check-native-ir", "--payload"])
+    ensure(status == 0, "payload replay failed")
+    report = json.loads(output.getvalue())
+    service = _export("copy_service.hf")
+    projection = native_payload_replay.project(service)
+    ensure(
+        report["accepted"] and report["axioms"] == [] and not report["production_admission"]
+        and report["erased_ir_sha256"] == sha256_bytes(canonical_bytes(service))
+        and report["projection_sha256"] == sha256_bytes(projection)
+        and report["theorems"] == [
+            "copy_loop", "submit_copy", "take_copy", "round_trip", "short_stage", "short_destination",
+        ],
+        f"incomplete payload replay: {report}",
+    )
+    for control in ("width", "mode", "arguments", "alias", "stage"):
+        mutant = copy.deepcopy(service)
+        frames = {fn["name"]: fn["frame"]["body"]["stmts"] for fn in mutant["functions"]}
+        if control == "width":
+            frames["Submit"][13]["expr"]["args"][1]["name"] = "extent"
+        elif control == "mode":
+            frames["Take"][15]["expr"]["args"][0]["mode"] = "in"
+        elif control == "arguments":
+            args = frames["Take"][15]["expr"]["args"]
+            args[2], args[3] = args[3], args[2]
+        elif control == "alias":
+            frames["Submit"][17]["expr"]["args"][0]["name"] = "stageSub"
+        else:
+            frames["CopyStagedPrefix"][2]["expr"]["args"][0] = {"op": "const_nat", "literal": "0", "rule_family": "value"}
+        if control in ("width", "mode", "arguments"):
+            with raises(ValueError) as refused:
+                native_payload_replay.project(mutant)
+            ensure("Stage 0 payload projection" in str(refused.exception), f"wrong refusal for {control}")
+            continue
+        changed = native_payload_replay.project(mutant)
+        ensure(changed != projection, f"payload projector dropped changed {control}")
+        with raises(RuntimeError, msg=f"Rocq accepted {control}") as refusal:
+            native_payload_replay.verify_projection(ROOT, changed)
+        ensure("native_payload.v" in str(refusal.exception), f"wrong consumer refusal: {refusal.exception}")
 
 
 def _projected_slot_case() -> None:
@@ -485,6 +585,8 @@ def cases() -> list[Case]:
         Case("Q25dd Stage-0 IR lowering, closed 9-family census, and proof erasure", _clients_lowering_and_erasure_case, lane="toolchain"),
         Case("Q25dd schema 2 copy constants, slot transitions and conversion arms", _copy_export_case, lane="toolchain"),
         Case("Q25dd schema 2 slot interpretation, frame and caller controls", _projected_slot_case, lane="toolchain"),
+        Case("Q25dd schema 2 packet and source execution agree on all exits", _projected_packet_case, lane="toolchain"),
+        Case("Q25dd schema 2 staging and retrieval round trip", _payload_case, lane="toolchain"),
         Case("Q25dd schema 2 refuses unsupported constants, payloads and guards", _export_refusals_case, lane="toolchain"),
         Case("Q25dd Stage-0 IR 5 independent negative controls", _negative_controls_case, lane="toolchain"),
         Case("Q25dd qualify_native_stage0_ir end-to-end", _qualify_end_to_end_case, lane="toolchain"),

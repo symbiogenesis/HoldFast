@@ -125,6 +125,37 @@ matching debug artifact and a qualified execution backend, preserving lifecycle
 authorization and CHERI authority. These interfaces have separate plan owners;
 compiler correctness and self-hosting alone do not qualify them.
 
+### Stage 0 packet validator
+
+Run `python tools/run.py holdfast-parser check-native-ir --packet` for
+the [packet validator](../../examples/first_slice.hf) and both static
+callees. The [projector](../../tools/toolchain/native_packet_replay.py)
+reads the erased [schema 2 export](../../tools/README.md#stage-0-client-exports).
+It preserves short-circuit branches and expands the fill to eight stores.
+The checksum loop runs four iterations. The copy and return each select
+a slice width from zero to four using the checked payload register.
+The report binds the source, erased module and emitted Rocq terms by digest.
+
+The [execution proof](../../tools/rocq/native_packet.v) runs the projected
+frames in the [Stage 0 evaluator](../../tools/rocq/native_stage0_ir.v)
+at depth 48. The destination and packet are tagged capabilities with
+their cursors at their bases. Both grant reads and only the destination
+grants writes. For all bases, lengths and initial memories, execution
+terminates without a trap and preserves caller slots and loan flags.
+Framing refusal leaves all memory unchanged. The other errors clear eight
+destination bytes. Success copies the header and declared payload,
+leaves the rest of those eight bytes zero and returns a read-only capability
+to the destination payload.
+
+When the packet bytes agree at the logical addresses, Rocq relates the
+result and each destination byte to the [authored core](../../tools/rocq/packet_authored_core.v)
+with the canonical erased steps. It proves packet preservation, the frame
+outside the work area and the contents of the returned view.
+The [controls](../../tools/tests/test_holdfast_native_stage0_ir.py) change the
+checksum seed, copy source and returned write permission independently.
+Each breaks the execution proof. The Python projection and the mapping
+from logical addresses to machine memory remain outside the proof.
+
 ### Stage 0 copy-service slots
 
 Run `python tools/run.py holdfast-parser check-native-ir --slots` to replay
@@ -197,6 +228,34 @@ These results trust the projection from exported instructions. They
 cover the selected frames and client fragments under the evaluator's memory model.
 Whole-client execution, source correspondence and concrete CHERI machine
 state require separate proofs.
+
+### Stage 0 staged payloads
+
+Run `python tools/run.py holdfast-parser check-native-ir --payload` for
+the [copy service](../../examples/copy_service.hf) payload transfers.
+The [projection](../../tools/toolchain/native_payload_replay.py) keeps
+the exported slots, both slice operations and their spills in each
+transfer. It specializes offsets and counts to the arguments of the
+selected fragments. The `Submit` fragment starts after the state change
+to Writing and stops before the request ID store. The `Take` fragment
+calls the complete `CopyStagedPrefix` helper after the reclamation guard.
+
+The [loop proof](../../tools/rocq/native_payload.v) follows the two
+transfers for every count, including zero. Each span starts at its
+base. The selected ranges must fit and the staging range must be
+disjoint from each client range. At evaluation depths of count plus
+12 and count plus 13 respectively, the two fragments return normally.
+Every destination byte in the prefix equals its original source byte.
+All bytes outside the staging and destination prefixes, caller slots
+and loan flags survive. A short staging area on submission or a short
+destination on retrieval traps before any write. The
+[controls](../../tools/tests/test_holdfast_native_stage0_ir.py) change
+the count, borrow mode, argument order, source slice and staging offset.
+
+This round trip runs the transfers consecutively with the same offset
+and count. It assumes the Python projection. The surrounding guards,
+live ID scan, metadata and ring updates and the relation to machine
+memory still require a composed service proof.
 
 ### Stage 0 optimizer replay
 
