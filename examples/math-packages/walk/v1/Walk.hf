@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Walk;
+
+/// Every counter obeying these three transitions counts the same cells.
+public theorem Count(Fn(Nat, Nat) -> Nat visit, Nat width, Nat rows, Nat cells)
+    requires visit(0, 0) == 0
+    requires forall (Nat i) => visit(Succ(i), 0) == visit(i, width)
+    requires forall (Nat i, Nat j) => visit(i, Succ(j)) == visit(i, j) + 1
+    decreases (rows, cells)
+    ensures visit(rows, cells) == rows * width + cells
+proof
+{
+    match (cells)
+    {
+        0 => match (rows)
+        {
+            0 => assert visit(0, 0) == 0 * width + 0;
+            Succ(r) => calc
+            {
+                visit(Succ(r), 0);
+                == visit(r, width);
+                == r * width + width by Count(visit, width, r, width);
+                == Succ(r) * width + 0;
+            }
+        }
+        Succ(c) => calc
+        {
+            visit(rows, Succ(c));
+            == visit(rows, c) + 1;
+            == rows * width + c + 1 by Count(visit, width, rows, c);
+            == rows * width + Succ(c);
+        }
+    }
+}

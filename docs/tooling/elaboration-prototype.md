@@ -640,10 +640,29 @@ measure. Other arguments can change. In the [triangular sum proof](../../example
 sum by one, even if `right` is larger than `left`. Using just
 `decreases left` would fail in that case.
 
-The emitted proof recurses structurally on a natural upper bound.
-Each recursive call carries evidence for the smaller bound. This rule
-applies to proof blocks with immutable parameters. Definitions and
-functions retain their structural recursion check.
+When a step can reset another counter, use a tuple of two to four natural
+measures. The [row walk](../../examples/row_walk.hf) proves that a partial
+row followed by `rows` full rows has `rows * width + cells` cells left.
+With `decreases (rows, cells)`, a step can consume one cell while keeping
+`rows` fixed. At zero cells it can open a full row and reset `cells` to
+`width`, because `rows` drops by one. The sum of the counters can increase.
+Reversing the tuple fails at the reset.
+
+The [elaborator](../../tools/toolchain/elaborate_declarations.py#_NatInduction)
+emits one nested structural induction per natural upper bound. Each call
+supplies evidence for a strictly smaller bound at one position and weak
+bounds for every earlier position. No constraint remains on later positions.
+The bounds are local to the proof. The exported theorem has its authored
+parameters and premises. This rule applies to proof blocks with immutable
+parameters. Definitions and functions retain their structural recursion check.
+
+The [walk library](../../examples/math-packages/walk/v1/Walk.hf) derives
+the count for any function satisfying the empty, reset and single-cell
+equations. The [raster client](../../examples/math-packages/raster/v1/Scan.hf)
+uses that theorem to bound a clipped scan. Run the [package checks](#locked-mathematical-packages)
+with `raster v1` or run `python3 tools/run.py test --only holdfast_induction --require-toolchain`
+in Linux or WSL to replay both packages and the
+[invalid variants](../../tools/tests/test_holdfast_induction.py).
 
 ## Using universal premises
 

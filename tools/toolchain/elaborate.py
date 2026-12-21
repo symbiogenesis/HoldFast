@@ -2758,8 +2758,8 @@ class _Elaborator(
             if premise.kind != "pi":
                 raise self.fail("type", "missing induction premise", call_site)
             try:
-                decrease = self._prove_proposition(
-                    premise.args[0], environment, self.induction_facts, call_site or arguments[0],
+                decrease = self.current_induction.decrease_proof(
+                    self, premise.args[0], environment, call_site or arguments[0],
                 )
             except HoldFastError as error:
                 if error.kind != "type":

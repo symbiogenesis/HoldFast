@@ -97,6 +97,7 @@ Try these proofs by replacing `examples/arithmetic.hf` in the audit command.
 | To prove | Example |
 | --- | --- |
 | Splitting a triangular sum at any point gives two smaller sums and a rectangle | [Induction on the sum of two arguments](examples/induction.hf) |
+| Counting a partial row and all remaining full rows agrees with multiplication and addition | [Induction on two counters](examples/row_walk.hf) |
 | Two items cost at most twice the price limit, given a bound on every valid item | [Guarded universal claims](examples/quantifiers.hf) |
 | Reducing a rolling checksum at each step preserves the final remainder | [Modular arithmetic](examples/number_theory.hf) |
 
