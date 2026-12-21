@@ -276,7 +276,7 @@ def verify_projection(root: Path, projection: bytes) -> list[str]:
     return axioms
 
 
-def qualify(root: Path) -> Row:
+def qualify(root: Path) -> dict[str, object]:
     packet, projection = project_source(root)
     axioms = verify_projection(root, projection)
     return {

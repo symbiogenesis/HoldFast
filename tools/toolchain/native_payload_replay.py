@@ -140,7 +140,7 @@ def verify_projection(root: Path, projection: bytes) -> list[str]:
     return axioms
 
 
-def qualify(root: Path) -> Row:
+def qualify(root: Path) -> dict[str, object]:
     service = native_stage0_ir.lower_source_to_stage0_ir(root, Path("examples/copy_service.hf"), schema=2)
     projection = project(cast("Row", service["erased_ir"]))
     return {
