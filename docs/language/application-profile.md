@@ -213,6 +213,46 @@ the run. These observations describe that machine and workload. Shared OS
 caches, disk flushes and other processes can affect the ratios.
 [Measurement policy](../assurance/workflow-contract.md#measurement-record-and-sampling)
 
+### Application maintenance comparison
+
+Use the [TypeScript reference](../../tools/tests/fixtures/rain_reference.mts)
+and [hosted server](../../tools/toolchain/rain_host.mts) at `4f5eec4f` with
+the same host, add-on and HTTP contract as the paired runs. Work on clean
+installed copies. For both servers, route insertion through a local SQLite
+library, extract a sequential asynchronous persistence helper and upgrade
+the library from positional arguments to a checked reading with bounded
+failure context. Keep Node.js and SQLite fixed. The two library versions
+are HoldFast trial code. No external package manager is involved.
+
+Require the following observations in the original control flow and after
+each change.
+
+- Abort an incomplete body. Disconnect after admission before the statement,
+  inside a blocked SQLite write and after commit before acknowledgement.
+  Prove the middle case holds the write lock by probing a second connection.
+  Withhold the release until the client stops waiting. Never reuse a resource
+  still accessible by the blocked call.
+- Force rollback after insertion. Inspect all rows independently, restart
+  the process and reconcile with at most one same-key retry per lost reply.
+  Check conflict, continued service, subscription release and database close.
+  Require identical checkpoint order, status, body and durable effects across
+  the three versions. Check an old key under the new library.
+- Reject a missing helper input and an obsolete import at their actual source
+  sites. Check the hosted calibration boundary with an invalid callback.
+  Require the upgraded context to preserve the primary failure on truncation,
+  handle repeated and cyclic causes and disclose no key, reading or free text.
+
+Run five alternating pairs. Record installation from local inputs, edited
+lines, each failing edit and repair, time from completed edit to the
+diagnostic or successful request, and the binding resources. Report raw
+samples, median, nearest-rank p95 and maximum. Apply the
+[diagnostic limit](../assurance/workflow-contract.md#accounting-and-decision-thresholds)
+to the failing edits. Any wrong result invalidates the run. Keep the
+original [latency and memory limits](#rain-gauge-application) on the
+uninstrumented workload. Machine replay times do not measure human repair
+time. Missing authoring history leaves the effort and adoption comparison
+undecided.
+
 ## Static service providers
 
 A caller takes service operations as explicit callable
