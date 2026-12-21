@@ -314,6 +314,30 @@ input pairs in [lowered C](../../tools/toolchain/graded_fold_source.py) at
 describe source operands. Optimized instruction counts and machine costs
 require the [target interpretation](#proof-and-qualification-obligations).
 
+The [exchange fixture](../../tools/tests/fixtures/graded-exchange.hf) uses
+three successive loans of the same two-byte slice. Each exchange reads and
+overwrites its first byte, then restores the owner. The caller discards the
+second result. If the stop byte matches the first replacement, cancellation
+preserves the second write and skips the last call. On success the caller
+uses the first result twice and the last once.
+
+Given a usable slice, [Rocq](../../tools/toolchain/GradedExchange.v) checks
+the ordered borrow, write and restoration trace in the call-by-value model
+with exact allowances `(2, 0, 1)` and bounds `(3, 0, 1)`. The model groups
+the cancellation test with the second argument. Both erasures agree with
+the elaborated owner poststate and with the represented result modulo 256.
+The descriptor and all other indices survive both exits.
+
+The same command [runs the lowered C](../../tools/toolchain/graded_exchange.py)
+for every prior byte and second replacement on both exits. The first and last
+replacements are the respective successors modulo 256. At both optimization
+levels the driver checks the result, framed bytes, descriptor and caller
+reuse. A separate instrumented build checks the writes in order. The
+[duplicate middle call](../../tools/tests/test_holdfast_graded_exchange.py)
+preserves the final bytes and result but fails that trace check. This is a
+finite execution comparison. The Rocq agreement concerns the emitted
+mathematical definitions.
+
 ## Resource and computation interface
 
 ```text

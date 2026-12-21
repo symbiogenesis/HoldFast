@@ -61,6 +61,16 @@ def _qualify_end_to_end_case() -> None:
     ensure(report.get("axioms") == [], f"unexpected axioms: {report.get('axioms')!r}")
     theorems = cast("list[str]", report.get("theorems"))
     ensure(len(theorems) >= 10, f"expected >= 10 theorems, got {len(theorems)}")
+    exchange = cast("dict[str, object]", report["exchange"])
+    ensure(exchange["rocq_verified"] is True and exchange["cases"] == 131072, "missing exchange replay")
+    ensure(exchange["theorems"] == [
+        "retained_arguments", "erase_sequence", "ordered_trace", "emitted_writes",
+        "last_write", "erased_result", "zero_use_and_reuse",
+    ], "missing exchange obligation")
+    for key in ("execution", "trace_execution"):
+        run = cast("dict[str, object]", exchange[key])
+        passes = cast("dict[str, dict[str, object]]", run["optimizations"])
+        ensure(passes["-O0"]["returncode"] == passes["-O2"]["returncode"] == 0, "exchange execution failed")
 
     pending = report.get("pending_external_producers")
     ensure(
