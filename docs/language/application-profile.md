@@ -213,6 +213,113 @@ the run. These observations describe that machine and workload. Shared OS
 caches, disk flushes and other processes can affect the ratios.
 [Measurement policy](../assurance/workflow-contract.md#measurement-record-and-sampling)
 
+### Application maintenance comparison
+
+Use the [TypeScript reference](../../tools/tests/fixtures/rain_reference.mts)
+and [hosted server](../../tools/toolchain/rain_host.mts) at `4f5eec4f` with
+the same host, add-on and HTTP contract as the paired runs. Work on clean
+installed copies. For both servers, route insertion through a local SQLite
+library, extract a sequential asynchronous persistence helper and upgrade
+the library from positional arguments to a checked reading with bounded
+failure context. Keep Node.js and SQLite fixed. The two library versions
+are HoldFast trial code. No external package manager is involved.
+
+Require the following observations in the original control flow and after
+each change.
+
+- Abort an incomplete body. Disconnect after admission before the statement,
+  inside a blocked SQLite write and after commit before acknowledgement.
+  Prove the middle case holds the write lock by probing a second connection.
+  Withhold the release until the client stops waiting. Never reuse a resource
+  still accessible by the blocked call.
+- Force rollback after insertion. Inspect all rows independently, restart
+  the process and reconcile with at most one same-key retry per lost reply.
+  Check conflict, continued service, subscription release and database close.
+  Require identical checkpoint order, status, body and durable effects across
+  the three versions. Check an old key under the new library.
+- Reject a missing helper input and an obsolete import at their actual source
+  sites. Check the hosted calibration boundary with an invalid callback.
+  Require the upgraded context to preserve the primary failure on truncation,
+  handle repeated and cyclic causes and disclose no key, reading or free text.
+
+Run five alternating pairs. Record installation from local inputs, edited
+lines, each failing edit and repair, time from completed edit to the
+diagnostic or successful request, and the binding resources. Report raw
+samples, median, nearest-rank p95 and maximum. Apply the
+[diagnostic limit](../assurance/workflow-contract.md#accounting-and-decision-thresholds)
+to the failing edits. Any wrong result invalidates the run. Keep the
+original [latency and memory limits](#rain-gauge-application) on the
+uninstrumented workload. Machine replay times do not measure human repair
+time. Missing authoring history leaves the effort and adoption comparison
+undecided.
+
+#### Replaying the edits and recovery
+
+Run the [comparison](../../tools/toolchain/rain_maintenance.py) on Linux
+or in WSL with the [pinned Node distribution](../../THIRD-PARTY.md#independent-nodejs-runtime).
+Keep the output separate from the binding receipt and paired HTTP samples.
+
+```text
+python3 tools/run.py holdfast-parser check-hosted-rain --node NODE --maintenance maintenance.json
+```
+
+The command checks the binding once. In each fresh installation it copies
+the server, [instrumentation](../../tools/tests/fixtures/rain_watch.mts)
+and [first library](../../tools/tests/fixtures/rain_store_v1.mts). Only
+the hosted installation includes the compiled add-on. Both servers record
+the failing statement and return `503 Indeterminate` on an insertion error.
+The reference needs this exception handler for the injected storage failure.
+Neither original server file changes.
+
+The [driver](../../tools/tests/fixtures/rain_maintenance.mts) runs the server
+in a dedicated Node worker. Each installation uses one SQLite file throughout
+the edits, including failed edits. It tests the following stops in order.
+
+| Stop | Last observed event before the client disconnects | Durable result after release |
+| --- | --- | --- |
+| Incomplete | The server received a body fragment. The client waits for the server to observe the abort. | No submission or row |
+| Queued | The add-on published the native record and the server has yet to take it. The reference has validated its reading and is about to issue the insert. | One row |
+| Writing | A SQLite trigger is executing. The client reaches a 25 ms socket timeout. After it closes, a second connection can read the old state and fails to start a write transaction. | One row |
+| Committed | The statement has returned. A second connection sees the new row and can acquire the write lock. | One row |
+
+At each post-submission stop a barrier keeps the server from replying until
+the client's socket closes. The server owns its subscription, database and
+pending record until the synchronous operation returns. The client may
+abandon the wait. The worker may stall indefinitely if the host stops making
+progress. Completion requires the scheduler to run both sides, the transport
+to deliver admitted bytes, SQLite to return and the harness to release the
+barrier. The trial watchdog invalidates a stalled run. The socket timeout
+establishes no server deadline. [Progress premises](../assurance/verification-strategy.md#progress-at-a-component-boundary)
+
+An additional trigger aborts after insertion. Python checks the ordered
+rows directly before and after the server restarts in a new process. A
+single retry recovers each committed band. A different reading for that
+key fails. Each server must still accept a new reading. For the hosted
+server the driver first returns an invalid calibration, locates the
+submission in the callback stack, checks the empty native queue and
+retries the same key with the correct callback result.
+
+The helper edit leaves a free `key` in the new function. The driver checks
+the failing line in the exception stack before repairing the parameter.
+The [second library](../../tools/tests/fixtures/rain_store_v2.mts) removes
+the positional entry point. The obsolete import must fail at module load.
+After the import and call change, the library validates the key, rainfall
+and band again and captures a [bounded context](#typed-error-context) on
+SQLite failure. At most four nodes and six edges contain only category
+tags and local identities. The underlying error stays local and survives a
+zero-node budget. Node strips TypeScript annotations for this trial.
+The runtime checks and the original [proof boundary](#binding-operation-costs-and-evidence)
+apply to distinct parts of the application.
+
+The JSON report binds the runner and fixtures, includes the exact diffs and
+separates the initial proof and native builds from copying local files.
+Installation assumes the toolchain is present. Feedback uses the Linux
+monotonic clock from file close to the checked diagnostic or the first
+successful response in a new process. The batch time includes that interval,
+cleanup and any recovery exercises. Byte totals count the frames submitted
+to the add-on and the buffers returned by `take`. Host-side and internal
+copies have separate [storage costs](#binding-operation-costs-and-evidence).
+
 ## Static service providers
 
 A caller takes service operations as explicit callable
