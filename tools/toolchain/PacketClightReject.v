@@ -148,9 +148,9 @@ Definition contents span r x :=
   match x with
   | Error => Vint (Int.repr (Z.of_nat (reason r)))
   | Count => Vlong Int64.zero
-  | Cursor => packet_field span Layout.CursorField
-  | Base => packet_field span Layout.LogicalBaseField
-  | Extent => packet_field span Layout.LengthField
+  | Cursor => packet_field span true Layout.CursorField
+  | Base => packet_field span true Layout.LogicalBaseField
+  | Extent => packet_field span true Layout.LengthField
   | _ => Vint Int.zero
   end.
 Definition result_ready cp o m := forall x, Mem.valid_access m (chunk x) o (position x) Writable cp.
@@ -617,7 +617,8 @@ Theorem framing_to_rejection h m capacity before k r dst pkt :
   Archi.ptr64 = true -> fill_definition p f -> reader_definition p cp -> checksum_definition p cp ->
   implements_fill ge cp -> implements_guards ge cp -> implements_header ge cp -> implements_decision ge cp ->
   (arena + capacity <= 2 ^ 36)%N -> @R.initialized (bank b cp) h arena capacity inp before ->
-  s <> b -> descriptor_stores cp s off (pi_packet inp) h m ->
+  s <> b -> put_fields cp s off (pi_packet inp)
+    (HoldFastPrelude.holdfast_Span_PermWrite R.E.byte pkt) descriptor_fields h = Some m ->
   d <> b -> coordinates cp d (pi_destination inp) m ->
   (Ptrofs.unsigned off + 16 <= Ptrofs.max_unsigned)%Z ->
   disjoint_definition p cp -> implements_disjoint ge cp ->
@@ -648,8 +649,9 @@ Theorem framing_to_rejection h m capacity before k r dst pkt :
          Some (octet (packet_byte inp i))).
 Proof.
   intros wide fill_link read_link check_link fill_laws guard_laws header_laws decision_laws
-    bound entry other written separate coords pkt_bound disjoint_link disjoint_laws present
+    bound entry other initialized_fields separate coords pkt_bound disjoint_link disjoint_laws present
     distinct bo do' so ds ready inv_link inv_laws rep rejected.
+  assert (written : descriptor_stores cp s off (pi_packet inp) h m) by (eexists; exact initialized_fields).
   assert (db : (Ptrofs.unsigned Ptrofs.zero + 16 <= Ptrofs.max_unsigned)%Z).
   { rewrite Ptrofs.unsigned_zero. pose proof (Ptrofs.unsigned_range off). lia. }
   assert (ptr : PTree.get 43%positive le = Some backing) by
