@@ -13,6 +13,7 @@ from unittest.mock import patch
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     assurance_presets,
+    map_binding,
     map_replay,
     minicic_checker,
     packages,
@@ -61,6 +62,55 @@ def _replay() -> None:
         ensure(expected <= checked, f"missing kernel proofs: {sorted(expected - checked)}")
 
 
+def _translation() -> None:
+    with TemporaryDirectory() as directory:
+        lock = Path(directory) / "roster.lock"
+        packages.lock_package(ROOT, WORKSPACE, "roster", "v1", lock)
+        _, closure, linked = packages.checked_modules(ROOT, WORKSPACE, lock, linked_proofs=True)
+        units = map_replay.emit(linked)
+        client = linked["Roster.Shifts"]
+
+        # Both 17 and 18 read as zero. Conversion even accepts the changed
+        # proof at the original [claim type](../toolchain/MapClaims.v#match_after).
+        earlier, declaration, last = client.gallina.rpartition("Definition ")
+        moved = earlier + declaration + last.replace("(17 : Corelib.Init.Datatypes.nat)", "(18 : Corelib.Init.Datatypes.nat)")
+        changed = {**linked, client.module: replace(client, gallina=moved)}
+        shifted = map_replay.emit(changed)
+        ensure(shifted["Roster"] != units["Roster"], "the shifted boundary did not change")
+        ensure(not map_replay.replay(shifted)["assumptions"], "changed proof required an assumption")
+        with raises(ValueError) as altered:
+            map_binding.verify(closure.sources, linked, shifted)
+        ensure("ShiftBoundaries_ensures_3 signature" in str(altered.exception), str(altered.exception))
+        with raises(ValueError) as coordinated:
+            map_binding.verify(closure.sources, changed, shifted)
+        ensure("differs from its source boundary" in str(coordinated.exception), str(coordinated.exception))
+
+        header, assignment, _ = units["Roster"].rpartition(b":=\n")
+        proof_only = header + assignment + shifted["Roster"].rpartition(b":=\n")[2]
+        with raises(ValueError) as proof:
+            map_binding.verify(closure.sources, linked, {**units, "Roster": proof_only})
+        ensure("ShiftBoundaries_ensures_3 body" in str(proof.exception), str(proof.exception))
+        with raises(ValueError) as truncated:
+            map_binding.verify(closure.sources, linked, {**units, "Roster": header.rpartition(b"Definition ")[0]})
+        ensure("incomplete or extra map declarations" in str(truncated.exception), str(truncated.exception))
+        with raises(ValueError) as stale:
+            map_binding.verify({**closure.sources, client.module: b""}, linked, units)
+        ensure("map source digest mismatch" in str(stale.exception), str(stale.exception))
+
+        for unit, before, after, reason in (
+            ("Roster", b"Provider_ReadOutside", b"Provider_ReadInside", "OtherShiftsUnchanged body"),
+            ("Provider", b"mltb", b"mleb", "Fill body"),
+            ("Provider", b"v0 : Type", b"v1 : Type", "Map body"),
+            ("Provider", b"choose v", b"choose mnat v", "Fill body"),
+            ("Roster", b"MapKernel Provider.", b"MapKernel.", "changed imports"),
+            ("MapClaims", b"tuesday seventeen", b"tuesday twelve", "changed map replay input"),
+        ):
+            candidate = {**units, unit: units[unit].replace(before, after, 1)}
+            with raises(ValueError) as failure:
+                map_binding.verify(closure.sources, linked, candidate)
+            ensure(reason in str(failure.exception), f"wrong translation refusal: {failure.exception}")
+
+
 def _dual_replay() -> None:
     with TemporaryDirectory() as temp:
         output = Path(temp) / "retained"
@@ -84,6 +134,11 @@ def _dual_replay() -> None:
             base = output / version
             ensure(row["lock_sha256"] == file_sha256(base / "roster.lock"), "wrong retained package lock")
             ensure(len(row["generated"]) == count, "missing definitions or proofs in the dual replay")
+            translated = [item.split(".", 1)[1] for item in row["generated"]]
+            ensure(row["translation"]["declarations"] == translated, "unchecked translated declaration")
+            ensure(row["translation"]["boundaries"] == [
+                {"hour": hour, "value": value} for hour, value in ((8, 1), (12, 0), (13, 2), (17, 0))
+            ], "incorrect source boundary observations")
             ensure(len(row["claims"]) == 12 and not row["assumptions"], "missing or conditional claim")
             ensure(row["wrong_gap_refused"] == ["minicic", "rocq"], "false gap assignment survived")
             for name, digest in row["units"].items():
@@ -154,6 +209,7 @@ def _refusals() -> None:
 def cases() -> list[Case]:
     return [
         Case("generic finite map laws and quantified two-shift frame", _replay, lane="toolchain"),
+        Case("map translations preserve exact terms even under conversion", _translation, lane="toolchain"),
         Case("dual replay of retained roster proofs across shifted storage", _dual_replay, lane="toolchain"),
         Case("stale maps, changed bounds and invalid client assertions", _refusals, lane="toolchain"),
     ]

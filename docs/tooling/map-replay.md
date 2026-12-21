@@ -53,7 +53,7 @@ It is kept outside the accepted closure. To try it, add
 `--dependency out/maps/v2/MapClaims.v` and change the root to
 `out/maps/v2/WrongGap.v`.
 
-## What the kernels check
+## Translation check
 
 The [producer](../../tools/toolchain/map_replay.py) consumes all linked
 definitions from the locked frontend, including private helpers, lambda
@@ -65,12 +65,43 @@ preservation of every proposition about the value (Leibniz equality).
 The checker needs no tactics or library imports. Unsupported declarations,
 unresolved names and changed imports refuse replay.
 
+Before either kernel runs, a [separate checker](../../tools/toolchain/map_binding.py)
+reads the locked source bytes and the frontend's syntax. It checks the
+declaration order, including record projections and each postcondition.
+It then compares each compact signature and body with the linked Gallina
+as trees, preserving binder references, application order and the exact
+number of successors in a numeral. The check allows consistent renaming
+and checks each conditional's result type against its enclosing binder.
+It also compares the three handwritten units with the repository copies.
+
+For each of the four [Tuesday guarantees](../../examples/math-packages/roster/v1/Shifts.hf),
+the checker reads the hour and value directly from the source clause and
+compares them with the compact proposition. Both hours 17 and 18 evaluate
+to zero. The [substitution test](../../tools/tests/test_holdfast_finite_maps.py#_translation)
+changes the last guarantee and its proof to use 18. Both kernels accept
+the change by conversion. The translation check rejects the changed
+signature even if the linked Gallina makes the same substitution.
+
+Each version's `translation` report lists the checked declarations and the
+four source observations. Standalone `check-minicic` checks the retained
+terms alone. Run `check-map-replay` to repeat the source and translation
+checks.
+
+## What the kernels check
+
 Both kernels receive the same five files. The [handwritten client](../../tools/toolchain/MapReference.v)
 imports just the support and provider. The [claim checks](../../tools/toolchain/MapClaims.v)
 consume the generated proofs at independently stated types. They check five
 provider laws, one general frame, the four Tuesday boundaries and a second
 schedule. This schedule starts at 2 with initial value 5. The assignment
 at 6 stays 5 and the one at 7 becomes 4.
+
+Each version's `verified_fragment` records a supplemental Rocq check
+over the same five compiled units. [MapCore](../../tools/toolchain/MapCore.v)
+uses a [fragment with implication and equality](../../tools/rocq/minicic_core.v)
+to derive the frame from the public `ReadOutside` proofs and check all six
+observations at their specified hours and values. This evidence covers
+those claims. The Python checker's general soundness remains unproved.
 
 The [second provider](../../examples/math-packages/finite-maps/v2/Maps.hf)
 uses a private shifted lookup. Shifting the public lookup directly would
@@ -85,6 +116,6 @@ in nanoseconds. The upgrade checks the old lock's refusal and regenerates
 the new closure before replaying the retained caller bytes. Both clients
 name the frame lemma twice. Both require zero caller proof edits, a tie
 under the selected measure. These checks cover the closed emitter for the
-two selected packages. Translation to this fragment has no general
-correspondence proof, and ordinary Gallina packages still use their
+two selected packages. The frontend's translation of HoldFast expressions
+has no general correspondence proof. Ordinary Gallina packages still use their
 own [assurance checks](elaboration-prototype.md#locked-mathematical-packages).
