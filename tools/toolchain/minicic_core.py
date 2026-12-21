@@ -11,7 +11,7 @@ _CORE = Path(__file__).resolve().parents[1] / "rocq" / "minicic_core.v"
 _MAP = Path(__file__).with_name("MapCore.v")
 _CORE_THEOREMS = (
     "normal_exact", "conversion_exact", "checker_exact", "optimization_exact",
-    "checks_ext", "hit_exact", "memo_exact", "reduction_reuse", "with_indices_exact",
+    "checks_ext", "lookup_in", "hit_exact", "memo_exact", "reduction_reuse", "with_indices_exact",
     "conversion_reuse", "cached_checker_exact", "reuse_both_answers",
     "model_sound", "accepted_valid", "consistency", "round_trip", "canonical",
     "encode_injective", "replay_exact", "replay_valid", "unpack_pack", "byte_round_trip",
@@ -24,6 +24,9 @@ _CORE_THEOREMS = (
     "Dependent.symmetric", "Dependent.expose_conversion", "Dependent.product_inversion",
     "Dependent.product_not_sort", "Dependent.abstract_inversion", "Dependent.beta_preservation",
     "Dependent.weak_head_preservation", "Dependent.converted_beta",
+    "Dependent.head_step_exact", "Dependent.whnf_exact", "Dependent.apply_step", "Dependent.apply_stuck",
+    "Dependent.whnf_total", "Dependent.whnf_more_fuel", "Dependent.cached_whnf_exact",
+    "Dependent.cached_whnf_preserves_type", "Dependent.refuse_stale_whnf",
 )
 _MAP_THEOREMS = (
     "numeral_exact", "code_exact", "truth_exact", "unit_exact", "product_exact", "pair_exact",
@@ -81,6 +84,19 @@ Definition audit_beta : forall g body a b i p,
   := beta_preservation.
 Definition audit_preservation : forall g e t, Typed g e t ->
   forall next, WeakHead e next -> Typed g next t := weak_head_preservation.
+Definition audit_head_step : forall e u, head_step e = Some u <-> WeakHead e u := head_step_exact.
+Definition audit_whnf : forall n e v, whnf n e = Some v <-> NormalWithin n e v := whnf_exact.
+Definition audit_total : forall e, exists n v, whnf n e = Some v := whnf_total.
+Definition audit_fuel : forall n e v, whnf n e = Some v ->
+  forall m, n <= m -> whnf m e = Some v := whnf_more_fuel.
+Definition audit_whnf_cache : forall env c q, HeadCache env c ->
+  let '(answer, next) := cached_whnf env c q in
+  answer = whnf (budget q) (source env q) /\\ HeadCache env next /\\ incl c next /\\
+    match answer with Some v => lookup request_dec next q = Some v | None => next = c end
+  := cached_whnf_exact.
+Definition audit_whnf_type : forall env c q g t v,
+  HeadCache env c -> Typed g (source env q) t ->
+  fst (cached_whnf env c q) = Some v -> Typed g v t := cached_whnf_preserves_type.
 End AuditDependent.
 """
 _MAP_STATEMENTS = r"""Require Import MapKernel Provider Roster MapCore.

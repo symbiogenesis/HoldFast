@@ -259,13 +259,15 @@ Section Memo.
   Definition ValidCache (f : K -> V) (c : list (K * V)) :=
     forall k v, In (k, v) c -> v = f k.
 
-  Theorem hit_exact : forall f c k v,
-    ValidCache f c -> lookup c k = Some v -> v = f k.
+  Lemma lookup_in : forall c k v, lookup c k = Some v -> In (k, v) c.
   Proof.
-    intros f c k v C H. apply C. clear C.
-    induction c as [|[x u] tail IH]; cbn in *; [discriminate |].
+    intros c k v H. induction c as [|[x u] tail IH]; cbn in *; [discriminate |].
     destruct (dec k x) as [->|]; [inversion H; now left | auto].
   Qed.
+
+  Theorem hit_exact : forall f c k v,
+    ValidCache f c -> lookup c k = Some v -> v = f k.
+  Proof. intros f c k v C H. now apply C, lookup_in. Qed.
 
   Definition memo (run : K -> V) (c : list (K * V)) (k : K) :=
     match lookup c k with
@@ -967,6 +969,158 @@ Proof.
   split; [exact F |]. eapply beta_preservation; [exact F |].
   apply checker_exact. reflexivity.
 Qed.
+
+Fixpoint head_step (e : expr) : option expr :=
+  match e with
+  | LocalIndex i body => Some (body i)
+  | Call f i p =>
+      match head_step f with
+      | Some f' => Some (Call f' i p)
+      | None => match f with Abstract body => Some (body i p) | _ => None end
+      end
+  | _ => None
+  end.
+
+Lemma head_step_exact : forall e u, head_step e = Some u <-> WeakHead e u.
+Proof.
+  split.
+  - revert u. induction e; intros u EStep; cbn [head_step] in EStep; try discriminate.
+    + destruct (head_step e) eqn:E.
+      * inversion EStep; subst. apply FunctionStep, IHe. reflexivity.
+      * destruct e; inversion EStep; subst. apply Beta.
+    + inversion EStep; subst. apply LocalStep.
+  - induction 1; cbn [head_step]; [reflexivity | now rewrite IHWeakHead | reflexivity].
+Qed.
+
+Inductive NormalWithin : nat -> expr -> expr -> Prop :=
+| Stop : forall n e, (forall u, ~ WeakHead e u) -> NormalWithin n e e
+| More : forall n e u v, WeakHead e u -> NormalWithin n u v -> NormalWithin (S n) e v.
+
+(* A unit of fuel pays for a contraction. Checking that the head is already
+   irreducible consumes no fuel. Only exhaustion returns None. *)
+Fixpoint whnf (fuel : nat) (e : expr) : option expr :=
+  match head_step e with
+  | None => Some e
+  | Some u => match fuel with 0 => None | S k => whnf k u end
+  end.
+
+Theorem whnf_exact : forall n e v, whnf n e = Some v <-> NormalWithin n e v.
+Proof.
+  assert (N : forall e, head_step e = None <-> (forall u, ~ WeakHead e u)).
+  { intro e. split.
+    - intros H u W. apply head_step_exact in W. congruence.
+    - intro H. destruct (head_step e) eqn:E; [|reflexivity].
+      exfalso. eapply H, head_step_exact. exact E. }
+  intros n e v. split.
+  - revert e. induction n; intros e H; cbn [whnf] in H; destruct (head_step e) eqn:E;
+      try discriminate; try (inversion H; subst; apply Stop, N; exact E).
+    eapply More; [apply head_step_exact; exact E | now apply IHn].
+  - induction 1.
+    + apply N in H. destruct n; cbn [whnf]; now rewrite H.
+    + apply head_step_exact in H. cbn [whnf]. now rewrite H.
+Qed.
+
+(* Accumulate arguments while descending the function of a call. A beta
+   or local step then enters a structurally smaller body. *)
+Fixpoint apply_args (e : expr) (args : list (index * term)) : expr :=
+  match args with
+  | [] => e
+  | (i, p) :: tail => apply_args (Call e i p) tail
+  end.
+
+Lemma apply_step : forall args e u, WeakHead e u ->
+  WeakHead (apply_args e args) (apply_args u args).
+Proof.
+  induction args as [|[i p] args IH]; intros e u S; cbn; [exact S | now apply IH, FunctionStep].
+Qed.
+
+Lemma apply_stuck : forall args e, head_step e = None -> (forall body, e <> Abstract body) ->
+  head_step (apply_args e args) = None.
+Proof.
+  induction args as [|[i p] args IH]; intros e S N; cbn [apply_args]; [exact S |].
+  apply IH; [|discriminate]. cbn [head_step]. rewrite S. destruct e; try reflexivity.
+  exfalso. eapply N. reflexivity.
+Qed.
+
+Theorem whnf_total : forall e, exists n v, whnf n e = Some v.
+Proof.
+  assert (halt : forall e, head_step e = None -> exists n v, NormalWithin n e v).
+  { intros e S. exists 0, e. apply Stop. intros v W. apply head_step_exact in W. congruence. }
+  assert (total : forall e args, exists n v, NormalWithin n (apply_args e args) v).
+  { induction e as [a|p|body IH|f IH i p|i body IH]; intro args.
+    - apply halt, apply_stuck; [reflexivity | discriminate].
+    - apply halt, apply_stuck; [reflexivity | discriminate].
+    - destruct args as [|[i p] tail]; [apply halt; reflexivity |].
+      destruct (IH i p tail) as [n [v H]]. exists (S n), v. cbn [apply_args].
+      eapply More; [apply apply_step, Beta | exact H].
+    - exact (IH ((i, p) :: args)).
+    - destruct (IH i args) as [n [v H]]. exists (S n), v.
+      eapply More; [apply apply_step, LocalStep | exact H]. }
+  intro e. destruct (total e []) as [n [v H]]. exists n, v. now apply whnf_exact.
+Qed.
+
+Theorem whnf_more_fuel : forall n e v, whnf n e = Some v ->
+  forall m, n <= m -> whnf m e = Some v.
+Proof.
+  intros n e v H. apply whnf_exact in H. induction H; intros m L; apply whnf_exact.
+  - now apply Stop.
+  - destruct m; [inversion L |]. eapply More; [exact H |].
+    now apply whnf_exact, IHNormalWithin, Nat.succ_le_mono.
+Qed.
+
+(* The environment fixes the expression at each revision and slot. A hit
+   at one budget cannot discharge a request at a different budget. *)
+Record request := Request { revision : nat; position : nat; budget : nat }.
+Definition request_dec (x y : request) : {x = y} + {x <> y}.
+Proof. decide equality; apply Nat.eq_dec. Defined.
+
+Definition source (env : nat -> nat -> expr) (q : request) := env (revision q) (position q).
+Definition HeadCache env c :=
+  forall q v, In (q, v) c -> NormalWithin (budget q) (source env q) v.
+
+Definition cached_whnf env (c : list (request * expr)) q :=
+  match lookup request_dec c q with
+  | Some v => (Some v, c)
+  | None =>
+      match whnf (budget q) (source env q) with
+      | Some v => (Some v, (q, v) :: c)
+      | None => (None, c)
+      end
+  end.
+
+Theorem cached_whnf_exact : forall env c q, HeadCache env c ->
+  let '(answer, next) := cached_whnf env c q in
+  answer = whnf (budget q) (source env q) /\ HeadCache env next /\ incl c next /\
+    match answer with Some v => lookup request_dec next q = Some v | None => next = c end.
+Proof.
+  intros env c q C. unfold cached_whnf. destruct (lookup request_dec c q) as [v|] eqn:E.
+  - split; [symmetry; apply whnf_exact, C; now apply lookup_in in E |]. auto using incl_refl.
+  - destruct (whnf _ _) as [v|] eqn:H; [|auto using incl_refl].
+    split; [reflexivity |]. split.
+    + intros r u [P|P]; [inversion P; subst; now apply whnf_exact | now apply C].
+    + split; [apply incl_tl, incl_refl |]. cbn. destruct (request_dec q q); congruence.
+Qed.
+
+Theorem cached_whnf_preserves_type : forall env c q g t v,
+  HeadCache env c -> Typed g (source env q) t ->
+  fst (cached_whnf env c q) = Some v -> Typed g v t.
+Proof.
+  assert (N : forall n e v, NormalWithin n e v -> forall g t, Typed g e t -> Typed g v t).
+  { induction 1; eauto using weak_head_preservation. }
+  intros env c q g t v C T H. pose proof (cached_whnf_exact env c q C) as E.
+  destruct (cached_whnf env c q) as [answer next]. cbn in H. rewrite (proj1 E) in H.
+  apply whnf_exact in H. eapply N; eauto.
+Qed.
+
+Example refuse_stale_whnf :
+  let env := fun rev pos => LocalIndex (Name pos) (fun i => Provide (Refl (Plus (Lit rev) i))) in
+  let good := Request 0 2 1 in
+  let c := snd (cached_whnf env [] good) in
+  cached_whnf env c good = (Some (Provide (Refl (Plus (Lit 0) (Name 2)))), c) /\
+  cached_whnf env c (Request 0 2 0) = (None, c) /\
+  fst (cached_whnf env c (Request 1 2 1)) = Some (Provide (Refl (Plus (Lit 1) (Name 2)))) /\
+  fst (cached_whnf env c (Request 0 3 1)) = Some (Provide (Refl (Plus (Lit 0) (Name 3)))).
+Proof. repeat split. Qed.
 
 End Dependent.
 
