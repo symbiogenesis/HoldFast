@@ -1086,6 +1086,12 @@ def _run_saturate_slotted(_root: Path, args: argparse.Namespace) -> dict[str, ob
     }
 
 
+def _run_check_map_replay(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import map_replay
+
+    return map_replay.qualify(root, args.output)
+
+
 def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import minicic_checker
 
@@ -1131,18 +1137,12 @@ def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, objec
 def _replay_minicic_package(units: list[tuple[str, bytes]]) -> None:
     from toolchain import proofenv, rocq_cache
 
-    def compile_unit(compiler: list[str], directory: Path, name: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [*compiler, name], cwd=directory, env=rocq_cache.scrubbed_checker_env(),
-            capture_output=True, text=True, encoding="utf-8", check=False, timeout=180,
-        )
-
     with tempfile.TemporaryDirectory(prefix="holdfast-minicic-package-") as tmp:
         directory = Path(tmp)
         rocq_cache.materialize_units(
             directory, [(f"{name}.v", data) for name, data in units],
             compiler=[*proofenv.rocq_command(), "-q"],
-            compile_fn=compile_unit, use_default_cache=False,
+            compile_fn=rocq_cache.compile_minicic_unit, use_default_cache=False,
         )
         rocq_cache.check_kernel(directory, [name for name, _ in units])
 
@@ -2148,6 +2148,9 @@ def main(argv: list[str] | None = None) -> int:
     c_slot = commands.add_parser("saturate-slotted", help="run binder-aware slotted e-graph alpha/beta saturation")
     c_slot.set_defaults(report=_run_saturate_slotted)
     c_slot.add_argument("--spec", type=Path, help="optional JSON input specification")
+    maps = commands.add_parser("check-map-replay", help="replay locked map and roster proofs with both kernels")
+    maps.set_defaults(report=_run_check_map_replay)
+    maps.add_argument("--output", type=Path, help="retain both locks and checked proof units in a new directory")
     c_minicic = commands.add_parser("check-minicic", help="independently verify a minimal-CIC Gallina file")
     c_minicic.set_defaults(report=_run_check_minicic)
     c_minicic.add_argument("source", type=Path)
