@@ -598,6 +598,10 @@ their own capture and lowering derivations.
 
 ### Opaque loan interfaces
 
+For a record with two shared fields returned by a locked package,
+the [indexed window trial](indexed-windows.md#replay-and-interpretation)
+checks a fixed interval for each field against later writes to its input.
+
 The [minimum outcome tag study](loan-disclosure.md) derives how many public
 cleanup orders a caller needs and how that number changes when a producer
 combines independent returns.

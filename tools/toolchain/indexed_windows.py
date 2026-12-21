@@ -152,6 +152,17 @@ def _binding(outputs: dict[str, packages.CheckedElaboration], pair: Pair) -> tup
         equation(f"shared_{field}", f"forall s, holdfast_Span_CanWrite B {span} = false")
         equation(f"index_{field}", f"forall s (v : holdfast_Vec nat (width {span})), "
                  f"{names[field + 'Index']} 2 v = v")
+    right = pair[1].start
+    lines.extend([
+        "Local Definition value n := holdfast_mk_int 0 (holdfast_nat_to_bits 8 n).",
+        "Local Definition blank := holdfast_Span_AllocZeroed B (idx 0) (idx 8).",
+        "Local Definition write s i n := holdfast_Span_Write B s (idx i) (value n).",
+        f"Local Definition initial := write (write blank 0 1) {right} {right + 1}.",
+    ])
+    for client, first, last in (("Consume", "0 20", "4 21"), ("Reverse", "4 21", "0 20")):
+        equation(f"read_{client}", f"{names[client]} initial = value {1 ^ (right + 1)}")
+        equation(f"post_{client}", f"{names[client + '_post_owner']} initial = "
+                 f"write (write (write initial 2 19) {first}) {last}")
     lines.append(f"Local Opaque {select} {names['FirstIndex']} {names['SecondIndex']}.")
     for field, client, view in zip(fields, ("Left", "Right"), pair, strict=True):
         equation(f"forward_{field}", f"forall v : holdfast_Vec nat {view.width}, "
@@ -186,9 +197,14 @@ def _build(root: Path, compiled: parser.Build, directory: Path, source: str, cli
     provider, _ = opaque_loan_trial._write_trial_package(
         root, directory, "provider", "v1", "Windows.Provider", source, {}, compiled,
     )
+    if client is None:
+        fixtures = root / "tools/tests/fixtures"
+        client = (fixtures / "window-client.hf").read_text(encoding="utf-8")
+        consumers = (fixtures / "window-consume.hf").read_text(encoding="utf-8")
+        client += "\npublic byte Consume" + consumers.split("public byte Consume")[1]
     _, lock = opaque_loan_trial._write_trial_package(
         root, directory, "client", "v1", "Windows.Client",
-        client if client is not None else (root / "tools/tests/fixtures/window-client.hf").read_text(encoding="utf-8"),
+        client,
         {"provider": "v1"}, compiled,
     )
     contents, _, outputs = packages.checked_modules(
@@ -264,12 +280,14 @@ def _case(root: Path, compiled: parser.Build, directory: Path, source: str, righ
     }
 
 
-def _compare(root: Path, compiled: parser.Build, directory: Path, original: str, right: int) -> dict[str, object]:
+def _compare(
+    root: Path, compiled: parser.Build, directory: Path, original: str, right: int,
+) -> dict[str, dict[str, object]]:
     baseline = original.replace("Slice(3usize", f"Slice({right}usize")
     alias = baseline.replace("let b = samples.Slice", "let source = samples.ReadOnly();\n    let b = source.Slice")
     witness = baseline.replace("(n + n)", "(n + 2)")
-    reports = {}
-    pairs = {}
+    reports: dict[str, dict[str, object]] = {}
+    pairs: dict[str, Pair] = {}
     for label, source in (("original", baseline), ("alias", alias), ("index", witness)):
         pairs[label], reports[label] = _case(root, compiled, directory / label, source, right)
     if len({r["lock_sha256"] for r in reports.values()}) != 3:

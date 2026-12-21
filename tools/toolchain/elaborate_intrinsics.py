@@ -2512,6 +2512,57 @@ class _IntrinsicsMixin:
                     rule=DiagnosticRule.SPAN_ARGUMENT_DISJOINTNESS,
                 )
 
+    def _record_returned_span_slices(
+        self: _Elaborator, emitted: str, variables: list[_Term], result: _Term, body: _Term,
+    ) -> None:
+        """Publish constant footprints of shared fields without importing the sealed implementation."""
+        ty, _ = self.spine(self.whnf(result))
+        record = self.records_by_type.get(str(ty.value))
+        if record is None or not any(field.readonly_span for field in record.fields):
+            return
+        self.returned_span_fields[emitted] = tuple(field.proj_const for field in record.fields if field.readonly_span)
+        ctor, args = self.spine(self.whnf(body))
+        if ctor != _constant(record.ctor_const):
+            return
+        values = args[len(record.generic_vars):]
+        for field, value in zip(record.fields, values, strict=True):
+            if not field.readonly_span:
+                continue
+            view = self.whnf(value)
+            owner = self._root_span(view)
+            if owner not in variables or not self._is_readonly_span(owner):
+                continue
+            extent = self._span_extent_in_owner(view, owner)
+            if extent is None:
+                continue
+            offset, width = map(self.whnf, extent)
+            if offset.kind == width.kind == "int":
+                self.returned_span_slices[emitted, field.proj_const] = (
+                    len(variables), variables.index(owner), offset, width,
+                )
+
+    def _check_projected_span(
+        self: _Elaborator, term: _Term, changed: dict[_Term, tuple[str, _Term]],
+        environment: dict[str, _Binding], site: Node, use: Literal["read", "return"],
+    ) -> None:
+        projection, operands = self.spine(self._root_span(term))
+        info = self.record_projections.get(str(projection.value))
+        if info is None or not operands or not info[0].fields[info[1]].readonly_span:
+            return
+        producer, inputs = self.spine(self.whnf(operands[-1]))
+        if producer.kind != "const" or str(producer.value) not in self.sealed_bodies:
+            return
+        summary = self.returned_span_slices.get((str(producer.value), str(projection.value)))
+        if summary is not None and len(inputs) == summary[0]:
+            _, index, offset, width = summary
+            self._check_slice_use(inputs[index], offset, width, changed, environment, site, use=use)
+            return
+        # Without a precise footprint the entire input may be live.
+        for arg in inputs:
+            length = _apps(_constant("Span_Length"), _U8, arg)
+            self._check_slice_use(arg, _int_term(_INT_SPECS["usize"], 0), length,
+                                  changed, environment, site, use=use)
+
     def _check_span_view_use(
         self: _Elaborator, value: _Term, environment: dict[str, _Binding], site: Node, *,
         use: Literal["read", "return"],
@@ -2546,10 +2597,7 @@ class _IntrinsicsMixin:
                 self.active_facts[saved_facts:] = guards
                 term = self.whnf(payload)
                 head, args = self.spine(term)
-                if head.kind == "const" and str(head.value) in self.record_projections and args:
-                    producer, inputs = self.spine(self.whnf(args[-1]))
-                    if producer.value in self.sealed_bodies and any(x in changed_owners for x in inputs):
-                        raise self.fail("type", "[PHASE0_TRIPWIRE:LOAN-OPAQUE_VIEW-404f9625] opaque view", site)
+                self._check_projected_span(term, changed_owners, environment, site, use)
                 if head == _constant("Span_ReadOnly") and len(args) == 2:
                     children = (args[1],)
                     readonly = True
@@ -2577,6 +2625,9 @@ class _IntrinsicsMixin:
                     continue
                 elif term.kind in {"pair", "existT", "inl", "inr"}:
                     children = term.args[2:]
+                elif (fields := self.returned_span_fields.get(str(head.value))) is not None:
+                    # Returning the entire record also forwards every live shared field.
+                    children = tuple(_app(_constant(field), term) for field in fields)
                 elif record := self.records_by_ctor.get(str(head.value)):
                     children = args[len(record.generic_vars):]
                 elif union_ctor := self.unions_by_ctor.get(str(head.value)):

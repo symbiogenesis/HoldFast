@@ -14,7 +14,24 @@ public byte Consume<region 'r>(ref<'r> Span<byte> owner)
         let a = pair.First[0usize];
         owner[0usize] = 20u8;
         let b = pair.Second[0usize];
-        owner[3usize] = 21u8;
+        owner[4usize] = 21u8;
+        return a ^ b;
+    }
+    return 0u8;
+}
+
+public byte Reverse<region 'r>(ref<'r> Span<byte> owner)
+    ~> writes(owner), calls(P.Select)
+    requires owner.CanRead && owner.CanWrite
+    requires owner.Length == 8usize
+{
+    let pair = P.Select(in owner);
+    if (pair.First.CanRead && pair.First.Length > 0usize && pair.Second.CanRead && pair.Second.Length > 0usize) {
+        owner[2usize] = 19u8;
+        let b = pair.Second[0usize];
+        owner[4usize] = 21u8;
+        let a = pair.First[0usize];
+        owner[0usize] = 20u8;
         return a ^ b;
     }
     return 0u8;

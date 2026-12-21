@@ -27,13 +27,7 @@ class Tripwire:
 
 
 # Active Phase-0 containment guards (must be empty when all soundness issues have Phase-1 fixes).
-ACTIVE_TRIPWIRES: tuple[Tripwire, ...] = (
-    Tripwire(
-        "LOAN-OPAQUE_VIEW-404f9625", "loans", "2026-12-20", "borrow-comparison",
-        "An opaque record field can hide a shared slice of an updated input.",
-        "tools/tests/test_holdfast_indexed_windows.py::_controls", "Q25hy",
-    ),
-)
+ACTIVE_TRIPWIRES: tuple[Tripwire, ...] = ()
 
 
 def _default_scan_roots(root: Path) -> tuple[Path, ...]:
