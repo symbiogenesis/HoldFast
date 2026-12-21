@@ -95,8 +95,8 @@ def _observations() -> dict[str, list[str]]:
 
 def _proof(gallina: str, groups: dict[str, list[str]]) -> str:
     def symbol(label: str) -> str:
-        [name] = re.findall(rf"^Definition (holdfast_d\d+_{label}) :", gallina, re.MULTILINE)
-        return name
+        [match] = re.finditer(rf"^Definition (holdfast_d\d+_{label}) :", gallina, re.MULTILINE)
+        return str(match[1])
 
     body = rf"""
 Import HoldFast_SampleRack.
