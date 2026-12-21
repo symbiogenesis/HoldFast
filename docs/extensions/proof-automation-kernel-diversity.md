@@ -135,9 +135,14 @@ involving free indices symbolic.
 The [replay producer](../../tools/toolchain/minicic_core.py) supplies certificate
 bytes independently. [MapCore](../../tools/toolchain/MapCore.v) interprets the
 proof of equality composition at the two range updates and checks six reads
-at the specified hours. Rocq checks the expected theorem types and assumptions
-and `rocqchk` rechecks the compiled units. The [map replay](../tooling/map-replay.md)
-runs this check for both representations.
+at the specified hours. It relates the compact equality, data types,
+conditionals, arithmetic and comparisons to Rocq primitives. For arbitrary
+inputs, `read_roster` gives the value after both updates and `native_frame`
+proves that every in-range read outside both half-open intervals stays
+unchanged, using Rocq's own inequalities and equality. Rocq checks the
+expected theorem types and assumptions and `rocqchk` rechecks the compiled
+units. The [map replay](../tooling/map-replay.md) runs this check for both
+representations.
 
 The results apply to the Rocq functions on these terms and lists of bytes.
 The Python Gallina checker, its parser, general dependent conversion,

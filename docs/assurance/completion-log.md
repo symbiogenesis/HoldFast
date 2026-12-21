@@ -7211,12 +7211,14 @@ reject contradictory outcomes and broken identities, including when
 comparing statements. Rocq failure preserves the independent verdict.
 
 The [verified fragment](../extensions/proof-automation-kernel-diversity.md#what-the-verified-checker-proves)
-has 22 audited core results and 11 map results on each representation.
+has 22 audited core results and 32 map results on each representation.
 Rocq and `rocqchk` replay the byte certificates without assumptions.
 Seven certificates establish the equality composition and six concrete
 observations. Changing the hour or result fails replay. The proofs include
 soundness, completeness, a consistency model, conversion optimization
-equivalence and a canonical byte encoding for the fragment.
+equivalence and a canonical byte encoding for the fragment. The map proofs
+relate the compact primitives to Rocq operations and establish the result
+of a roster read for arbitrary inputs on both implementations.
 
 The [Rocq4All trial](../extensions/proof-automation-kernel-diversity.md#rocq4all-trial)
 used the [pinned Galilei files](../../THIRD-PARTY.md#rocq4all) under
