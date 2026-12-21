@@ -40,6 +40,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser optimize-native-ir SOURCE` | guest | Apply verified `NativeStage0Opt` passes to a Stage-0 schema 2 IR export |
 | `python tools/run.py holdfast-parser check-native-opt [--no-rocq]` | guest | Qualify `NativeStage0Opt` with zero-axiom Rocq and `rocqchk` proofs, differential replay of Python optimizer output, clients and negative controls |
 | `python tools/run.py holdfast-borrow-compare` | host / guest | Replay pinned Rust and optional Ante decisions and execute accepted observations for the [borrowing comparison](../docs/language/loan-analysis.md#conditional-borrowing-comparison) |
+| `python tools/run.py holdfast-borrow-compare --rack-holdfast`, `--rack-rust` or `--rack-ante CHECKOUT` | host / guest | Replay a [held-out sample rack](../docs/language/loan-analysis.md#held-out-sample-rack) using the checked model and emitted C11, pinned Rust modes or the pinned Ante compiler |
 | `python tools/run.py holdfast-borrow-compare --mfdd [CHOICES]` or `--research-origins` | host / guest | Run the [bounded join, projection and origin comparisons](../docs/language/loan-analysis.md#borrow-research-trials) |
 | `python tools/run.py holdfast-borrow-compare --cleanup-tags FILE` or `--cleanup-batch WIDTH CHILD ...` | host / guest | Synthesize a minimum cleanup alphabet for explicit loan routes or encode an [independent batch of rings](../docs/language/loan-disclosure.md) |
 | `python tools/run.py holdfast-borrow-compare --swiftc PATH` | host / guest | Replay the [Swift 6.4.2 lending comparison](../docs/language/loan-analysis.md#borrow-research-trials) |
@@ -141,7 +142,8 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-packet-caller RECEIPT --ccomp FILE` | guest | Replay both paths of the [checksum payload test](#packet-clight-caller) and the selected read through the byte cast |
 | `python tools/run.py holdfast-parser check-packet-loop RECEIPT --ccomp FILE` | guest | Replay the [complete checksum function](#packet-clight-loop) from entry through the fourth iteration and return |
 | `python tools/run.py holdfast-parser check-packet-decision RECEIPT --ccomp FILE` | guest | Check the [validator's checksum decision](#packet-clight-decision) against its source exit |
-| `python tools/run.py holdfast-parser check-packet-header RECEIPT --ccomp FILE` | guest | Derive the [validator's four header bytes](#packet-clight-header) and replay their use in the checksum decision |
+| `python tools/run.py holdfast-parser check-packet-header RECEIPT --ccomp FILE` | guest | Replay [validator framing, header reads and guards](#packet-clight-header) through the checksum decision |
+| `python tools/run.py holdfast-parser check-hosted-rain --node PATH [--measure FILE]` | guest | Check the [rain gauge](../docs/language/application-profile.md#rain-gauge-application) on the bounded and hosted paths. Supply the pinned Linux ARM64 Node.js executable with its distribution headers. Optionally measure 30 paired HTTP runs. |
 | `python tools/run.py holdfast-parser audit-packet-entry [--ccomp FILE] [--simulator FILE] [--profile FILE] [--no-rocq]` | guest | Run the [Q25ap](../PLAN.md#q25ap)/[Q25aq](../PLAN.md#q25aq) protected-entry exclusion audit across Rocq (`PacketEntryExclusion`), ELF `.symtab`, scalar profile, and Sail |
 | `python tools/run.py holdfast-parser check-secret-tag [--ccomp FILE] [--no-rocq]` | guest | Check tag equality, modeled execution traces, zeroization and disclosure policy. [Target timing and leakage requirements](../PLAN.md#q25ek) |
 | `python tools/run.py holdfast-parser check-arena-trial [--ccomp FILE] [--no-rocq]` | guest | Exercise a fixed-capacity bump arena and model-check the device-grant lifecycle. [Driver and target qualification](../PLAN.md#q25bs) |
@@ -158,6 +160,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser spec-closure SOURCE [--format json\|text] [--write GOLDEN \| --check GOLDEN]` | guest | Extract, write, or drift-check a [canonical golden specification closure](../docs/assurance/workflow-contract.md#two-phase-soundness-bug-containment) |
 | `python tools/run.py holdfast-parser obligations --scope NAME [--source FILE ...] [--receipt FILE ...] [--audit-assumptions] [--format json\|text] [--ratchet BASELINE]` | guest | Build a per-declaration [evidence ledger and monotonic CI ratchet](../docs/assurance/workflow-contract.md#two-phase-soundness-bug-containment) |
 | `python tools/run.py holdfast-parser check-guard-mutation [--suite all\|python\|rocq] [--catalog FILE]` | guest | Mutate cataloged soundness and policy guards and verify a 100% kill rate |
+| `python tools/run.py holdfast-parser check-package-mutation [--replay-equivalence FILE]` | guest | Replay [typed dispatch edits](../docs/tooling/tooling-protocols.md#replaying-the-dispatch-trial) against the locked client and optionally recheck an earlier equivalence report |
 | `python tools/run.py holdfast-parser check-tripwires [--mode tree\|phase1-cleanup] [--resolved-bug ID] [--test-ref FILE]` | guest | Enforce [two-phase soundness bug containment](../docs/assurance/workflow-contract.md#two-phase-soundness-bug-containment) |
 | `python tools/run.py holdfast-parser redteam [--list-scenarios \| --self-test \| --scenario NAME --submission-dir DIR] [--sandbox auto\|require\|off]` | guest | Run [adversarial red-teaming scenarios](../docs/assurance/workflow-contract.md#two-phase-soundness-bug-containment) against pinned broken targets |
 | `python tools/run.py holdfast-parser statement (--receipt FILE [--spec-closure FILE] [--obligations FILE] [--dual-kernel FILE] [--unbound-notes FILE] [--passive] \| --diff --base FILE --head FILE [--no-regressions]) [--format json\|markdown]` | guest | Render or diff [provenance-tagged verification statements](../docs/assurance/workflow-contract.md#two-phase-soundness-bug-containment) |
@@ -890,8 +893,16 @@ The [observer](toolchain/PacketHeader.ml) selects the four consecutive
 calls immediately before length widening. The [reader](toolchain/packet_clight_header.py)
 checks their indices, argument types, result casts and twelve typed moves.
 Changing the checksum index from 2 to 3 must also break the generated
-Rocq equality. The command checks eight units together and keeps the
+Rocq equality. The command checks nine units together and keeps the
 earlier decision report format available through `check-packet-decision`.
+
+The [guard reader](toolchain/packet_clight_guards.py) records the framing
+branch and six later statements in `internal_clight.guards`. The
+[framing proof](toolchain/PacketClightGuards.v#framing_execution) reads
+the destination length before testing for eight bytes. Only then does
+it need the packet length. When there are at least four packet bytes,
+the helper must silently return the source disjointness bit and preserve
+memory. Execution reaches either the framing rejection or the clear.
 
 The [execution proof](toolchain/PacketClightHeader.v#header_execution)
 starts after successful framing and the modeled eight-byte scrub.
@@ -902,14 +913,20 @@ flags, then widens the length. The reads and conversion preserve memory
 and emit an empty trace even for a malformed header.
 
 The [composition](toolchain/PacketClightHeader.v#header_to_decision)
-requires the six intervening statements to reach the checksum call
-without changing memory or the five input registers. Under that premise
-and the successful source guards, both decision paths use the bytes
-just read. Execution of those guards, the external semantics of all 39
-typed operations and the exit blocks remain open. The `header` record
-lists the six statements and their assumptions, the checked modules and
-the recursive audit. Match the producer revision, source closure,
-compiler and packet receipt to the decision report before using it.
+requires the backing, packet and destination pointers, the complete
+packet prefix and the destination length field. Both descriptor offsets
+must admit adding 16. The [guard proof](toolchain/PacketClightGuards.v#guard_execution)
+checks magic and flags, the payload limit and both extents. It derives
+the packet length from the descriptor stores. The validator selects the
+source header or length rejection, or runs the checksum loop and takes
+the rejection or success branch. The report records the guard audit under
+`guards` and the module list and recursive audit under `header`.
+
+The 14 framing operations, 20 later guard operations and 39 operations
+for the header, call, loop and decision still require external semantic
+laws. The helper body, actual clear and exit blocks remain open. Match
+the producer revision, source closure, compiler and packet receipt to the
+decision report before using it.
 
 ### Copy-service trial replay
 
@@ -1187,4 +1204,4 @@ findings, and the validation performed with the release evidence.
 
 ## Checked references in source comments
 
-Inline Markdown links in source comments and Python docstrings (`[label](target)` and `[label](target#fragment)`) are checked by `python tools/run.py check` across tracked `.py`, `.hf`, `.ml`, `.mli`, `.mll`, `.mly`, `.v`, `.c`, `.scm`, `.mjs`, `.js`, `.css`, `.yml`, and `.yaml` files. Relative paths resolve from the containing source file's directory against the Git index, and `#fragment` anchors resolve against the target Markdown document's headings and `<a id="...">` bookmarks.
+Inline Markdown links in source comments and Python docstrings (`[label](target)` and `[label](target#fragment)`) are checked by `python tools/run.py check` across tracked `.py`, `.hf`, `.ml`, `.mli`, `.mll`, `.mly`, `.v`, `.c`, `.scm`, `.mjs`, `.mts`, `.js`, `.css`, `.yml`, and `.yaml` files. Relative paths resolve from the containing source file's directory against the Git index, and `#fragment` anchors resolve against the target Markdown document's headings and `<a id="...">` bookmarks.

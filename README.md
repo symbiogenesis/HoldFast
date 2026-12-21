@@ -131,19 +131,22 @@ must first close the returned view.
 
 Checks also cover some [operations](tools/README.md#packet-clight-additions)
 and [types](tools/README.md#packet-clight-representation) in the compiler's
-internal form of C. A [header proof](tools/README.md#packet-clight-header)
-follows four reads from the packet after the destination is cleared.
-It shows how the validator obtains the magic byte, payload length, expected
-checksum and flags. A [checksum proof](tools/README.md#packet-clight-loop)
+internal form of C. The [framing proof](tools/README.md#packet-clight-header)
+checks the two buffer lengths in order and reaches the disjointness test
+only when both suffice. After the modeled clear, the validator reads
+the magic byte, payload length, expected checksum and flags. It checks
+the header and both extents before calling the checksum helper.
+A [checksum proof](tools/README.md#packet-clight-loop)
 follows the function from entry through all four iterations. It reads only
 the declared payload and returns the same checksum as the source helper.
 The [validator proof](tools/README.md#packet-clight-decision) follows the
 call and checks that the comparison selects the same branch as the source.
-This assumes the intervening checks pass and preserve the inputs.
 On a checksum mismatch, the memory at the start of the rejection block
 already matches the source result. The first eight destination bytes are
 zero and the remaining bytes and input packet are unchanged.
-This assumes the stated memory layout, call arguments and compiler operations.
+The proofs assume the stated memory layout, disjointness helper behavior
+and compiler operations. They still need to execute the clear between
+framing and the header reads.
 
 Three properties still need proof for the [deployed executable](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
 
