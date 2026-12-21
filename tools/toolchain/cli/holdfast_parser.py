@@ -1103,6 +1103,9 @@ def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, objec
 
     source = Path(args.source)
     dependencies = cast("list[Path]", args.dependency)
+    jobs = args.jobs
+    if not 1 <= jobs <= minicic_checker.MAX_CHECK_JOBS:
+        raise ValueError(f"expected between 1 and {minicic_checker.MAX_CHECK_JOBS} checker jobs")
     package_mode = bool(dependencies or args.dual)
     if len(dependencies) >= 64:
         raise ValueError("minimal-CIC packages accept at most 64 Gallina units")
@@ -1117,10 +1120,12 @@ def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, objec
             units[path.stem] = data
         if args.dual:
             with tempfile.TemporaryDirectory(prefix="holdfast-minicic-package-") as tmp:
-                return kernel_verdict.replay(source.stem, units, Path(tmp)).report
-        verdict = minicic_checker.check_gallina_package(source.stem, units)
+                return kernel_verdict.replay(source.stem, units, Path(tmp), jobs=jobs, reference=args.reference).report
+        verdict = minicic_checker.check_gallina_package(source.stem, units, jobs=jobs, reference=args.reference)
     else:
-        verdict = minicic_checker.parse_and_check_gallina(source.read_bytes().decode("utf-8"))
+        verdict = minicic_checker.parse_and_check_gallina(
+            source.read_bytes().decode("utf-8"), jobs=jobs, reference=args.reference,
+        )
     return kernel_verdict.independent_report(verdict, units)
 
 
@@ -2150,6 +2155,8 @@ def main(argv: list[str] | None = None) -> int:
     c_minicic.add_argument("source", type=Path)
     c_minicic.add_argument("--dependency", type=Path, action="append", default=[], help="local Gallina dependency unit")
     c_minicic.add_argument("--dual", action="store_true", help="also compile and audit the exact closure in Rocq")
+    c_minicic.add_argument("--jobs", type=int, default=1, help="check independent definitions in parallel")
+    c_minicic.add_argument("--reference", action="store_true", help="use uncached ordinary reduction")
     mutation = commands.add_parser(
         "check-package-mutation", help="replay typed mutations of the frozen dispatch package",
     )

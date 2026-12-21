@@ -7,12 +7,17 @@ alpha/beta/delta/iota/zeta/eta conversion and bidirectional dependent typing.
 from __future__ import annotations
 
 import hashlib
+import multiprocessing
 import re
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Generator, Mapping, Sequence
+from concurrent.futures import BrokenExecutor, CancelledError, ProcessPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from itertools import repeat
 from typing import Literal
 
 MAX_CONV_FUEL = 20_000
+MAX_CHECK_JOBS = 8
 
 
 class MiniCicError(ValueError):
@@ -202,6 +207,10 @@ class MiniCicVerdict:
     digest_sha256: str
     error: str = ""
     checked_units: tuple[str, ...] = ()
+    # Execution counts are observations, outside the semantic verdict.
+    memo_hits: int = field(default=0, compare=False)
+    arithmetic_hits: int = field(default=0, compare=False)
+    parallel_bodies: int = field(default=0, compare=False)
 
     @property
     def accepted(self) -> bool:
@@ -343,14 +352,35 @@ def _peel_ctor_args(env: MiniCicEnv, ctor_ty: Term, param_count: int) -> tuple[l
         cur = cur_nf.body
 
 
+@dataclass
+class _Memo:
+    """Completed computations within one fixed declaration environment.
+
+    Retain the input nodes so object identities cannot be recycled. Neither
+    operation consults a local context (open indices remain neutral). Fuel
+    is part of the question, and an exception never populates either table.
+    """
+
+    reductions: dict[tuple[int, int], tuple[Term, Term]] = field(default_factory=dict)
+    conversions: dict[tuple[int, int, int], tuple[Term, Term, bool]] = field(default_factory=dict)
+    hits: int = 0
+
+
+_MAX_MEMO_ENTRIES = 4096
+
+
 class MiniCicEnv:
-    def __init__(self) -> None:
+    def __init__(self, *, reference: bool = False) -> None:
         self.inductives: dict[str, InductiveDecl] = {}
         self.ctor_to_ind: dict[str, tuple[str, int]] = {}
         self.defs: dict[str, DefDecl] = {}
-        self.arithmetic = True
-        self.arithmetic_hits = 0
         self.order: list[str] = []
+        self.memoize = not reference
+        self.memo_hits = 0
+        self.arithmetic = not reference
+        self.arithmetic_hits = 0
+        self.parallel_bodies = 0
+        self._memo: _Memo | None = None
 
     def add_inductive(self, decl: InductiveDecl) -> None:
         if self.contains(decl.name):
@@ -411,8 +441,20 @@ class MiniCicEnv:
     def add_definition(self, decl: DefDecl) -> None:
         if self.contains(decl.name):
             raise MiniCicError(f"duplicate declaration {decl.name!r}")
-        check_well_formed_type(self, (), decl.ty)
-        check(self, (), decl.body, decl.ty)
+        self._check_definition(decl)
+        self._publish(decl)
+
+    def _check_definition(self, decl: DefDecl) -> None:
+        self._memo = _Memo() if self.memoize else None
+        try:
+            check_well_formed_type(self, (), decl.ty)
+            check(self, (), decl.body, decl.ty)
+        finally:
+            if self._memo is not None:
+                self.memo_hits += self._memo.hits
+            self._memo = None
+
+    def _publish(self, decl: DefDecl) -> None:
         self.defs[decl.name] = decl
         self.order.append(f"Definition:{decl.name}")
 
@@ -699,6 +741,21 @@ def check_fix_guard(
 
 
 def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
+    cache = env._memo
+    if cache is None or not isinstance(term, (Const, App, LetIn, Match)):
+        return _reduce(env, term, fuel)
+    key = (id(term), fuel)
+    found = cache.reductions.get(key)
+    if found is not None:
+        cache.hits += 1
+        return found[1]
+    result = _reduce(env, term, fuel)
+    if len(cache.reductions) < _MAX_MEMO_ENTRIES:
+        cache.reductions[key] = (term, result)
+    return result
+
+
+def _reduce(env: MiniCicEnv, term: Term, fuel: int) -> Term:
     cur = term
     for remaining in range(fuel, 0, -1):
         if isinstance(cur, Const) and cur.name in env.defs and not env.defs[cur.name].opaque:
@@ -756,6 +813,21 @@ def convertible(env: MiniCicEnv, a: Term, b: Term, fuel: int = MAX_CONV_FUEL) ->
         raise ExhaustedError("conversion fuel exhausted")
     if a == b:
         return True
+    cache = env._memo
+    if cache is None:
+        return _compare(env, a, b, fuel)
+    key = (id(a), id(b), fuel)
+    found = cache.conversions.get(key)
+    if found is not None:
+        cache.hits += 1
+        return found[2]
+    result = _compare(env, a, b, fuel)
+    if len(cache.conversions) < _MAX_MEMO_ENTRIES:
+        cache.conversions[key] = (a, b, result)
+    return result
+
+
+def _compare(env: MiniCicEnv, a: Term, b: Term, fuel: int) -> bool:
     na = whnf(env, a, fuel)
     nb = whnf(env, b, fuel)
     if na == nb:
@@ -1040,17 +1112,44 @@ def _tokenize(source: str) -> list[str]:
     return tokens
 
 
-def parse_and_check_gallina(source: str) -> MiniCicVerdict:
+@contextmanager
+def _workers(jobs: int) -> Generator[ProcessPoolExecutor | None]:
+    if not 1 <= jobs <= MAX_CHECK_JOBS:
+        raise ValueError(f"expected between 1 and {MAX_CHECK_JOBS} checker jobs")
+    if jobs == 1:
+        yield None
+        return
+    try:
+        with ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("spawn")) as pool:
+            try:
+                yield pool
+            except (MiniCicError, RecursionError, CancelledError, TimeoutError):
+                # Never wait on a later speculative body after an earlier failure.
+                pool.terminate_workers()
+                raise
+    except (BrokenExecutor, CancelledError, OSError) as exc:
+        raise ExhaustedError(f"definition worker unavailable: {exc}") from exc
+
+
+def _check_body(env: MiniCicEnv, decl: DefDecl) -> tuple[DefDecl, int, int]:
+    env.memo_hits = env.arithmetic_hits = 0
+    env._check_definition(decl)
+    return decl, env.memo_hits, env.arithmetic_hits
+
+
+def parse_and_check_gallina(source: str, *, jobs: int = 1, reference: bool = False) -> MiniCicVerdict:
     """Independently check a minimal-CIC Gallina module with `minicic_checker`."""
     try:
-        env = MiniCicEnv()
-        _GallinaKernelModuleParser(source, env).parse_module()
+        env = MiniCicEnv(reference=reference)
+        with _workers(jobs) as pool:
+            _GallinaKernelModuleParser(source, env, pool=pool).parse_module()
         return MiniCicVerdict(
             status="accepted",
             checked_declarations=tuple(f"{kind}:{name.rsplit('.', 1)[-1]}"
                                        for kind, name in (row.split(":", 1) for row in env.order)),
             assumptions=(),
             digest_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
+            memo_hits=env.memo_hits, arithmetic_hits=env.arithmetic_hits, parallel_bodies=env.parallel_bodies,
         )
     except (MiniCicError, RecursionError) as exc:
         return MiniCicVerdict.failure(exc)
@@ -1064,12 +1163,15 @@ def package_digest(order: Sequence[str], source_sha256: Mapping[str, str]) -> st
     return digest.hexdigest()
 
 
-def check_gallina_package(root: str, units: Mapping[str, bytes]) -> MiniCicVerdict:
+def check_gallina_package(
+    root: str, units: Mapping[str, bytes], *, jobs: int = 1, reference: bool = False,
+) -> MiniCicVerdict:
     """Check a closed package of named Gallina compilation units, without Rocq."""
+    units = dict(units)
     if any(re.fullmatch(_IDENTIFIER, unit) is None for unit in units):
         return MiniCicVerdict("rejected", (), (), "", "Gallina unit names must be unqualified identifiers")
 
-    env = MiniCicEnv()
+    env = MiniCicEnv(reference=reference)
     checked: dict[str, None] = {}
     active: set[str] = set()
 
@@ -1082,7 +1184,7 @@ def check_gallina_package(root: str, units: Mapping[str, bytes]) -> MiniCicVerdi
             raise MiniCicError(f"missing Gallina unit {unit!r}")
         active.add(unit)
         try:
-            parser = _GallinaKernelModuleParser(units[unit].decode("utf-8"), env, unit=unit)
+            parser = _GallinaKernelModuleParser(units[unit].decode("utf-8"), env, unit=unit, pool=pool)
             for dependency in parser.parse_requires():
                 visit(dependency)
             parser.parse_module()
@@ -1094,7 +1196,8 @@ def check_gallina_package(root: str, units: Mapping[str, bytes]) -> MiniCicVerdi
         checked[unit] = None
 
     try:
-        visit(root)
+        with _workers(jobs) as pool:
+            visit(root)
     except (MiniCicError, RecursionError) as exc:
         return MiniCicVerdict.failure(exc)
     if unused := units.keys() - checked.keys():
@@ -1102,13 +1205,16 @@ def check_gallina_package(root: str, units: Mapping[str, bytes]) -> MiniCicVerdi
 
     order = tuple(checked)
     digest = package_digest(order, {unit: hashlib.sha256(units[unit]).hexdigest() for unit in order})
-    return MiniCicVerdict("accepted", tuple(env.order), (), digest, checked_units=order)
+    return MiniCicVerdict("accepted", tuple(env.order), (), digest, checked_units=order,
+                          memo_hits=env.memo_hits, arithmetic_hits=env.arithmetic_hits, parallel_bodies=env.parallel_bodies)
 
 
 class _GallinaKernelModuleParser:
     """Clean recursive-descent parser for minimal-CIC Gallina declarations."""
 
-    def __init__(self, source: str, env: MiniCicEnv, *, unit: str = "") -> None:
+    def __init__(
+        self, source: str, env: MiniCicEnv, *, unit: str = "", pool: ProcessPoolExecutor | None = None,
+    ) -> None:
         self.tokens = _tokenize(_profile_source(source))
         self.pos = 0
         self.env = env
@@ -1118,6 +1224,41 @@ class _GallinaKernelModuleParser:
         self.modules: set[str] = set()
         self.required: set[str] = set()
         self.imported: list[str] = []
+        self.pool = pool
+        self.pending: dict[str, DefDecl] = {}
+
+    def _define(self, decl: DefDecl) -> None:
+        if self.pool is None:
+            self.env.add_definition(decl)
+            return
+        self.pending[decl.name] = decl
+        if len(self.pending) == MAX_CHECK_JOBS:
+            self._settle()
+
+    def _settle(self) -> None:
+        """Check independent declarations against one prefix, joining in source order."""
+        if not self.pending:
+            return
+        batch, self.pending = self.pending, {}
+        if self.pool is None or len(batch) == 1:
+            for decl in batch.values():
+                self.env.add_definition(decl)
+            return
+        # Workers receive a private copy. No unverified definition can reduce
+        # in another check, even if its structural guard is invalid.
+        checked = tuple(self.pool.map(_check_body, repeat(self.env), batch.values(), timeout=180))
+        if tuple(item[0] for item in checked) != tuple(batch.values()):
+            raise ExhaustedError("incomplete or mismatched definition worker results")
+        self.env.parallel_bodies += len(checked)
+        self.env.memo_hits += sum(item[1] for item in checked)
+        self.env.arithmetic_hits += sum(item[2] for item in checked)
+        for decl in batch.values():
+            self.env._publish(decl)
+
+    def _defined(self, name: str) -> bool:
+        if name in self.pending:
+            self._settle()
+        return self.env.contains(name)
 
     def peek(self, offset: int = 0) -> str | None:
         idx = self.pos + offset
@@ -1161,7 +1302,14 @@ class _GallinaKernelModuleParser:
                     break
         return tuple(dependencies)
 
-    def parse_module(self, *, closing: str = "") -> None:
+    def parse_module(self) -> None:
+        try:
+            self._parse_scope("")
+        finally:
+            # An earlier body failure takes precedence over a later parse error.
+            self._settle()
+
+    def _parse_scope(self, closing: str) -> None:
         while (head := self.peek()) is not None and head != "End":
             if head == "Module":
                 self.next()
@@ -1170,10 +1318,11 @@ class _GallinaKernelModuleParser:
                 full_name = self._declaration_name(name)
                 self.modules.add(full_name)
                 self.scope.append(name)
-                self.parse_module(closing=name)
+                self._parse_scope(name)
                 self.scope.pop()
                 continue
             if head == "Inductive":
+                self._settle()
                 self._parse_inductive()
                 continue
             if head == "Definition":
@@ -1195,21 +1344,21 @@ class _GallinaKernelModuleParser:
 
     def _declaration_name(self, name: str) -> str:
         full_name = ".".join((*self.scope, name))
-        if full_name in self.modules or self.env.contains(full_name):
+        if full_name in self.modules or self._defined(full_name):
             raise MiniCicError(f"duplicate declaration {full_name!r}")
         return full_name
 
     def _global_name(self, symbol: str) -> str:
         for depth in range(len(self.scope), int(bool(self.unit)) - 1, -1):
             name = ".".join((*self.scope[:depth], symbol))
-            if name == self.temp_ind or self.env.contains(name):
+            if name == self.temp_ind or self._defined(name):
                 return name
         qualifier = symbol.partition(".")[0]
-        if (qualifier in self.required or qualifier == self.unit) and self.env.contains(symbol):
+        if (qualifier in self.required or qualifier == self.unit) and self._defined(symbol):
             return symbol
         for unit in reversed(self.imported):
             name = f"{unit}.{symbol}"
-            if self.env.contains(name):
+            if self._defined(name):
                 return name
         raise MiniCicError(f"unbound identifier {symbol!r}")
 
@@ -1437,7 +1586,7 @@ class _GallinaKernelModuleParser:
         for b_name, dom in reversed(binders):
             full_ty = Prod(b_name, dom, full_ty)
             full_body = Lam(b_name, dom, full_body)
-        self.env.add_definition(DefDecl(name, full_ty, full_body))
+        self._define(DefDecl(name, full_ty, full_body))
 
     def _parse_fixpoint(self) -> None:
         self.expect("Fixpoint")
@@ -1469,7 +1618,7 @@ class _GallinaKernelModuleParser:
             full_ty = Prod(b_name, dom, full_ty)
             lam_body = Lam(b_name, shift(1, 0, dom), lam_body)
         fix_term = Fix(name, rec_arg, full_ty, lam_body)
-        self.env.add_definition(DefDecl(name, full_ty, fix_term))
+        self._define(DefDecl(name, full_ty, fix_term))
 
     def _parse_theorem(self) -> None:
         self.next()  # Lemma or Theorem
@@ -1486,4 +1635,4 @@ class _GallinaKernelModuleParser:
         self.expect(".")
         self.expect("Qed")
         self.expect(".")
-        self.env.add_definition(DefDecl(name, stmt_ty, proof_term, opaque=True))
+        self._define(DefDecl(name, stmt_ty, proof_term, opaque=True))

@@ -245,6 +245,7 @@ carry no completed hours.
 | Q25kv | X | 24 | 12–36 | n/a | n/a |
 | Q25kw | X | 48 | 26–70 | n/a | n/a |
 | Q25kx | X | 16 | 8–24 | n/a | n/a |
+| Q25ky | X | 32 | 18–46 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -10522,3 +10523,22 @@ The 16 h covers the [consecutive transfers](../extensions/unified-source-contrac
 [Q25dd](../../PLAN.md#q25dd) retains 44 h after both splits, including
 the live ID scan, composition of the surrounding service operations and
 the machine interpretation.
+
+<a id="q25ky-check-minicic-optimizations-and-export-correspondence-on-locked-maps"></a>
+
+## Q25ky · Check MiniCIC optimizations and export correspondence on locked maps
+
+The [map comparison](../tooling/map-replay.md#checker-comparison) checks
+both providers and the same roster with ordinary, optimized and two-worker
+checking. [MiniCore](../../tools/rocq/minicic_core.v) proves cache reuse,
+ordered certificate publication, dependent product inversion and preservation
+of typing in the stated fragments. [MapCore](../../tools/toolchain/MapCore.v)
+checks closed arithmetic and replay in reverse completion order.
+The [mutations](../tooling/map-replay.md#export-mutations) distinguish
+changes to the source claim from invalid proofs and stale imports.
+
+The [Metalean checker](https://github.com/intgrah/metalean/tree/a235a1cf77dd2cc6140209f9325406819e029da2/Metalean/Checker)
+and a [reported export disagreement](https://github.com/intgrah/metalean/issues/1)
+informed the design. The implementation uses the existing Python and Rocq
+tools. The 32 h covers this fragment and comparison. [Q25dk](../../PLAN.md#q25dk)
+retains 328 h for the full kernel, executable correspondence and bootstrap.

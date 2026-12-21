@@ -387,6 +387,16 @@ elimination. Report unsupported input and exhausted budgets separately from
 refutations. Require each optimization, including cached answers and lazy
 unfolding, to preserve both directions.
 
+Establish inversion of dependent products and preservation of typing through
+weak-head reduction without assuming the normalizer correct. For accelerated
+operations, prove recognition of the exact declaration and its dependencies,
+then prove that reifying the computed result preserves conversion. A cache hit
+must establish the same judgment in the current context, with its transparency
+and resource limits. Prove that completing independent checks in any order
+preserves the exact ordered result, including failures. A pending, missing
+or substituted result cannot authorize publication.
+[Checker rules and tests](proof-automation-kernel-diversity.md#conversion-and-parallel-checking)
+
 Prove the file decoder and canonical encoder agree. Connect the decoded
 statement, proof and ordered dependency closure to the reviewed source and
 to the exact checker executable. Reject replacement by a different statement

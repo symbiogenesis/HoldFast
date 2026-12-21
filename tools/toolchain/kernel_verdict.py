@@ -135,18 +135,31 @@ def _replay_rocq(directory: Path, units: list[tuple[str, bytes]]) -> dict[str, s
 @dataclass(frozen=True)
 class Replay:
     report: dict[str, object]
-    declarations: tuple[str, ...]
+    verdict: minicic_checker.MiniCicVerdict
     minicic_ns: int
     rocq_and_rocqchk_ns: int
 
+    @property
+    def declarations(self) -> tuple[str, ...]:
+        return self.verdict.checked_declarations
 
-def replay(root: str, units: dict[str, bytes], directory: Path) -> Replay:
+
+def minicic_digest() -> str:
+    """Bind the independent checker and its guarded arithmetic implementation in order."""
+    paths = (Path(minicic_checker.__file__), Path(__file__).with_name("minicic_arithmetic.py"))
+    sources = {path.name: file_sha256(path) for path in paths}
+    return minicic_checker.package_digest(tuple(sources), sources)
+
+
+def replay(
+    root: str, units: dict[str, bytes], directory: Path, *, jobs: int = 1, reference: bool = False,
+) -> Replay:
     """Check both kernels once, leaving compiled units in the caller's fresh directory."""
     started = perf_counter_ns()
-    verdict = minicic_checker.check_gallina_package(root, units)
+    verdict = minicic_checker.check_gallina_package(root, units, jobs=jobs, reference=reference)
     checked = perf_counter_ns()
     report = independent_report(verdict, units)
-    checkers = {"minicic": file_sha256(Path(minicic_checker.__file__))}
+    checkers = {"minicic": minicic_digest()}
     rocq_status = "not_run"
     rocq_ns = 0
     if verdict.accepted:
@@ -166,4 +179,4 @@ def replay(root: str, units: dict[str, bytes], directory: Path) -> Replay:
     report.update(flags)
     report.update(schema=SCHEMA, root_unit=root, checker_sha256=checkers,
                   rocq_status=rocq_status, accepted=flags["agreed"], rocq_verified=flags["rocqchk_ok"])
-    return Replay(validate(report), verdict.checked_declarations, checked - started, rocq_ns)
+    return Replay(validate(report), verdict, checked - started, rocq_ns)

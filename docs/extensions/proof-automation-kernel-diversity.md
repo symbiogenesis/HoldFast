@@ -116,6 +116,38 @@ The [finite map replay](../tooling/map-replay.md) supplies such a producer
 for the locked map library and its roster client.
 [Locked mathematical packages](../tooling/elaboration-prototype.md#locked-mathematical-packages)
 
+### Conversion and parallel checking
+
+The default checker runs serially. Use `--reference` to disable both shortcuts
+below. Either mode accepts `--jobs N` for one to eight workers and `--dual`
+for independent Rocq replay. The [map trial](../tooling/map-replay.md#checker-comparison)
+compares the same inputs, including a false claim.
+
+- The [arithmetic reducer](../../tools/toolchain/minicic_arithmetic.py)
+  recognizes closed calls to `madd`, `mleb`, `mltb` and `meqb`. It checks the
+  transparent definition, constructor layout and required helpers against
+  the [map definitions](../../tools/toolchain/MapKernel.v). It follows
+  transparent numeral aliases and nested additions. Each operand may visit
+  at most 256 nodes. Operands and numeric results may have up to 128
+  successors. An unmatched definition, open operand, opaque alias, larger
+  input or insufficient fuel for the shortcut resumes ordinary reduction.
+- The [checker](../../tools/toolchain/minicic_checker.py) keeps at most
+  4,096 reductions and 4,096 conversion answers during one definition check.
+  It retains the exact input nodes and keys each computation by node identity
+  and fuel. Open indices stay neutral. Both equality and inequality can be
+  reused. Exhaustion produces no answer. Success and failure both discard
+  the tables before the environment changes.
+
+With multiple workers, the parser collects up to eight independent definitions
+or proofs. A reference to a pending name, an inductive declaration or the end
+of a unit closes the group. Separate processes check each type and body
+against a copy of the same checked declarations. The parent reads results
+in source order and compares each complete declaration with the one it sent.
+Only a complete successful group extends the environment. A missing, cancelled,
+substituted or timed-out result leaves the check unresolved. Each group has
+180 seconds. A later parser error cannot hide an earlier failed proof.
+[Failure controls](../../tools/tests/test_holdfast_minicic_checker.py#_pending_failure)
+
 ## What the verified checker proves
 
 [MiniCore](../../tools/rocq/minicic_core.v) has independent inductive rules for
@@ -129,6 +161,8 @@ involving free indices symbolic.
 | --- | --- |
 | Which proof terms does the checker accept? | `checker_exact` proves both directions between acceptance and `HasType` for every context, proof term and expected formula. `conversion_exact` connects comparison to the conversion rules. |
 | Can an optimization change a verdict? | `optimization_exact` proves that checking for syntactic equality before normalization preserves every answer. |
+| When can a result be reused? | `reduction_reuse` and `conversion_reuse` preserve the invariant that every entry agrees with the reference function. `cached_checker_exact` preserves every typing answer with valid tables. |
+| Which jobs can publish together? | `pending_sound` reduces the remaining proof obligation after each checked completion. `batch_exact` requires a permutation of the requested jobs and a valid proof for each. `batch_order_independent` preserves the requested output order. |
 | What do accepted proofs mean? | `model_sound` interprets free indices as naturals and atoms as arbitrary propositions. `consistency` rules out closed proofs of falsehood. |
 | What does a byte stream certify? | `replay_bytes_exact` accepts exactly canonical encodings of the expected formula paired with a derivable closed proof. `replay_bytes_valid` gives the semantic result. The claimed formula must match even when another formula converts to it. |
 
@@ -144,8 +178,27 @@ expected theorem types and assumptions and `rocqchk` rechecks the compiled
 units. The [map replay](../tooling/map-replay.md) runs this check for both
 representations.
 
+For arbitrary expressions built from zero, successors, resolved aliases,
+addition and the three comparisons, `closed_arithmetic_exact` proves that
+converting the native result back into constructors gives the original
+map operation's value. `roster_batch` checks all seven positive certificate
+jobs in reverse completion order.
+
+The dependent fragment in [MiniCore](../../tools/rocq/minicic_core.v)
+binds a natural index and evidence of its domain predicate. It proves
+product inversion and disjointness from sorts directly from conversion.
+Convertible products have pointwise convertible domain predicates and
+result types. This justifies passing a proof to a function after a change
+of domain by conversion. Weak-head reduction preserves typing.
+`whnf_exact` relates evaluation with fuel to reduction to an irreducible
+head. `whnf_total` supplies a sufficient budget for every expression in
+this fragment and `whnf_more_fuel` preserves the answer at larger budgets.
+`cached_whnf_exact` covers both completion and exhaustion for an
+expression slot, environment version and budget. These rules are separate
+from the byte decoder.
+
 The results apply to the Rocq functions on these terms and lists of bytes.
-The Python Gallina checker, its parser, general dependent conversion,
+The Python matcher, cache keys, worker protocol, Gallina parser, general dependent conversion,
 positivity, recursive guards, compiled executables and the translation from
 HoldFast need their own correspondence proofs. The
 [resident checker contract](unified-source-contract.md#bootstrap-and-qualification)

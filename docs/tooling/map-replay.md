@@ -73,6 +73,10 @@ as trees, preserving binder references, application order and the exact
 number of successors in a numeral. The check allows consistent renaming
 and checks each conditional's result type against its enclosing binder.
 It also compares the three handwritten units with the repository copies.
+The locked instance determines the expected module name and proof imports.
+Binders must be in scope in each branch. For `SizePreserved`, the checker
+reads the parameter order and the arguments of `Fill` from the source and
+matches each reference with its binder in the compact signature.
 
 For each of the four [Tuesday guarantees](../../examples/math-packages/roster/v1/Shifts.hf),
 the checker reads the hour and value directly from the source clause and
@@ -86,6 +90,36 @@ Each version's `translation` report lists the checked declarations and the
 four source observations. Standalone `check-minicic` checks the retained
 terms alone. Run `check-map-replay` to repeat the source and translation
 checks.
+
+## Export mutations
+
+For each representation, `mutations` records seven changes. The translation
+checker must refuse each one at the expected check. Kernel outcomes are
+measured separately on the changed inputs.
+
+| Change | Expected outcome |
+| --- | --- |
+| Exchange the two limits of `Fill` in the size law, move the last observation from 17 to 18 with its proof, or use the after-shift proof for the gap | Both kernels accept. The changed statement or proof still typechecks. |
+| Change a natural parameter to a Boolean or import a missing provider | MiniCIC and Rocq each report the expected error. A timeout or an unrelated failure invalidates the trial. |
+| Replace the dependency in the proof metadata or change its linked `Require` | The metadata or header check refuses. The compact input is unchanged. |
+
+The `hour_substitutions` trial retains the final proof and tries all 23
+other hours in the statement alone. The source check must refuse every
+change. MiniCIC and Rocq accept the 15 other unassigned hours and reject
+the eight assigned ones. This distinguishes the intended observation from all
+the other observations with the same result.
+
+## Checker comparison
+
+The [MiniCIC modes](../extensions/proof-automation-kernel-diversity.md#conversion-and-parallel-checking)
+replay the five units with ordinary reduction, with shortcuts in one process,
+and with shortcuts and two workers. The trial compares the complete verdict,
+including declaration order and the digest of the input closure. It also
+requires the same rejection and diagnostic for `WrongGap`. The `checker_modes`
+record gives the three elapsed times in nanoseconds, the number of definitions
+sent to workers, and cache and arithmetic hits in the optimized serial run.
+Parallel timing includes process startup and transmission of the checked
+environment. Each time is a single observation.
 
 ## What the kernels check
 

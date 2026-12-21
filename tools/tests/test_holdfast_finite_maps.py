@@ -176,6 +176,10 @@ def _dual_replay() -> None:
             "rocq": rocq_cache.compiler_sha256(proofenv.rocq_command()),
             "rocqchk": rocq_cache.compiler_sha256(proofenv.rocqchk_command()),
         }
+        sources = {name: file_sha256(TOOLS / "toolchain" / name)
+                   for name in ("minicic_checker.py", "minicic_arithmetic.py")}
+        ensure(saved["minicic_sha256"] == minicic_checker.package_digest(tuple(sources), sources),
+               "checker identity omitted a reduction implementation")
         receipt = Path(temp) / "receipt.json"
         for version, count in (("v1", 22), ("v2", 27)):
             row = saved["versions"][version]
@@ -190,6 +194,11 @@ def _dual_replay() -> None:
             ensure(len(row["claims"]) == 12 and not row["assumptions"], "missing or conditional claim")
             ensure(row["wrong_gap_refused"] == ["minicic", "rocq"], "false gap assignment survived")
             ensure(row["wrong_gap_minicic_status"] == "rejected", "wrong gap did not reach a decision")
+            modes = row["checker_modes"]
+            ensure(modes["serial_ns"] == row["minicic_ns"] and modes["parallel_bodies"] > 0
+                   and modes["memo_hits"] > 0 and modes["arithmetic_hits"] > 0
+                   and modes["reference_ns"] > 0 and modes["parallel_ns"] > 0,
+                   f"incomplete checker comparison: {modes}")
             for name, digest in row["units"].items():
                 ensure(file_sha256(base / f"{name}.v") == digest, "retained unit differs from checked bytes")
             sidecar = base / "dual-kernel.json"
@@ -264,6 +273,16 @@ def _dual_replay() -> None:
                    "map statement lost the bound dual replay")
             fragment = row["verified_fragment"]
             ensure(not fragment["assumptions"], "map fragment introduced assumptions")
+            required = {
+                "MiniCore.reduction_reuse", "MiniCore.conversion_reuse", "MiniCore.cached_checker_exact",
+                "MiniCore.batch_exact", "MiniCore.pending_sound", "MiniCore.batch_order_independent",
+                "MiniCore.Dependent.product_inversion", "MiniCore.Dependent.product_not_sort",
+                "MiniCore.Dependent.weak_head_preservation", "MiniCore.Dependent.whnf_total",
+                "MiniCore.Dependent.whnf_more_fuel", "MiniCore.Dependent.cached_whnf_exact",
+                "MiniCore.Dependent.cached_whnf_preserves_type", "MiniCore.Dependent.refuse_stale_whnf",
+                "MapBridge.closed_arithmetic_exact", "MapBridge.roster_batch",
+            }
+            ensure(required <= set(fragment["theorems"]), "missing checker or arithmetic audit")
             ensure({"MiniCore.replay_bytes_exact", "MapBridge.frame", "MapBridge.changed_hour_refused",
                     "MapBridge.changed_result_refused"} <= set(fragment["theorems"]), "missing fragment audit")
             ensure({"MapBridge.same_iff", "MapBridge.product_exact", "MapBridge.choose_exact",

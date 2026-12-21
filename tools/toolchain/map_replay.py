@@ -152,6 +152,31 @@ def _require_refusal(directory: Path, units: dict[str, bytes], root: str,
     return bad
 
 
+def _compare_modes(
+    units: dict[str, bytes], result: kernel_verdict.Replay, expected: minicic_checker.MiniCicVerdict,
+) -> dict[str, int]:
+    """Exercise all three paths on identical proof inputs and one false claim."""
+    wrong = {**units, "WrongGap": _FALSE_CLAIM}
+    timings: dict[str, int] = {}
+    for mode, jobs, reference in (("reference", 1, True), ("parallel", 2, False)):
+        start = perf_counter_ns()
+        verdict = minicic_checker.check_gallina_package("MapClaims", units, jobs=jobs, reference=reference)
+        timings[mode + "_ns"] = perf_counter_ns() - start
+        if verdict != result.verdict:
+            raise ValueError(f"{mode} map replay differs from serial checking: {verdict}")
+        if reference and (verdict.arithmetic_hits or verdict.memo_hits):
+            raise ValueError("reference replay used a shortcut")
+        if jobs > 1:
+            if not verdict.parallel_bodies:
+                raise ValueError("map replay exercised no parallel bodies")
+            timings["parallel_bodies"] = verdict.parallel_bodies
+        refusal = minicic_checker.check_gallina_package("WrongGap", wrong, jobs=jobs, reference=reference)
+        if refusal != expected:
+            raise ValueError(f"{mode} wrong gap diagnosis changed: {refusal}")
+    return {**timings, "serial_ns": result.minicic_ns, "memo_hits": result.verdict.memo_hits,
+            "arithmetic_hits": result.verdict.arithmetic_hits}
+
+
 def replay(units: dict[str, bytes]) -> dict[str, object]:
     with TemporaryDirectory() as temp:
         result = kernel_verdict.replay("MapClaims", units, Path(temp))
@@ -175,6 +200,7 @@ def replay(units: dict[str, bytes]) -> dict[str, object]:
         "wrong_gap_refused": ["minicic", "rocq"],
         "wrong_gap_minicic_status": wrong_gap.status,
         "verified_fragment": fragment,
+        "checker_modes": _compare_modes(units, result, wrong_gap),
     }
 
 
@@ -412,7 +438,7 @@ def qualify(root: Path, output: Path | None = None) -> dict[str, object]:
             },
             "producer_sha256": file_sha256(Path(__file__)),
             "translation_checker_sha256": file_sha256(Path(map_binding.__file__)),
-            "minicic_sha256": file_sha256(Path(minicic_checker.__file__)),
+            "minicic_sha256": kernel_verdict.minicic_digest(),
         }
         if output is not None:
             write_report(retained / "report.json", result)
