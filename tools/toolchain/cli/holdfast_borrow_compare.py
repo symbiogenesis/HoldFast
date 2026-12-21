@@ -166,6 +166,16 @@ def trials(mode: str) -> tuple[Trial, ...]:
     return common
 
 
+def window_trials(_mode: str) -> tuple[Trial, ...]:
+    fixture = "indexed_windows.rs"
+    return (
+        Trial(fixture, "direct", (("E0506", "write-gap"),)),
+        Trial(fixture, "overlap", (("E0506", "write-live"),)),
+        Trial(fixture, "early", (("E0506", "write-released"),)),
+        Trial(fixture, None),
+    )
+
+
 def rack_trials(mode: str) -> tuple[Trial, ...]:
     fixture = "sample_rack.rs"
     reset = (("E0506", "reset"),) if mode == "off" else ()
@@ -344,7 +354,7 @@ def resolve_rustc_command() -> list[str]:
 
 def compare(
     root: Path, *, measure: bool = False, ante_checkout: Path | None = None, nested_rows_only: bool = False,
-    rack: bool = False,
+    rack: bool = False, windows: bool = False,
 ) -> dict[str, object]:
     compiler = resolve_rustc_command()
     version = subprocess.run([*compiler, "-vV"], cwd=root, capture_output=True, text=True,
@@ -356,7 +366,7 @@ def compare(
     if host is None:
         raise ValueError("rustc did not identify its host")
     fixtures = root / "tools" / "tests" / "fixtures"
-    cases = rack_trials if rack else trials
+    cases = window_trials if windows else rack_trials if rack else trials
     selected = [(mode, trial) for mode in MODES for trial in cases(mode)
                 if not nested_rows_only or trial.fixture == NESTED_ROWS]
     with tempfile.TemporaryDirectory(prefix="holdfast-borrow-compare-") as temporary:
@@ -387,7 +397,7 @@ def compare(
         "sources_sha256": sources,
         "results": results,
     }
-    if not rack:
+    if not rack and not windows:
         report["comparison_matrix"] = _comparison_matrix(results)
     if ante is not None:
         report["ante"] = ante
@@ -407,6 +417,9 @@ def main(argv: list[str]) -> int:
                         help="build pinned Ante from this checkout and replay the nested-row comparison")
     parser.add_argument("--nested-rows-only", action="store_true", help="select the nested-row Rust trials")
     parser.add_argument("--rack-holdfast", action="store_true", help="replay the sample rack in Rocq")
+    parser.add_argument("--windows", action="store_true", help="replay locked indexed windows in Rocq and C11")
+    parser.add_argument("--windows-rust", action="store_true", help="check the indexed windows in pinned Rust modes")
+    parser.add_argument("--windows-ante", type=Path, metavar="CHECKOUT", help="compare indexed invalidation in Ante")
     parser.add_argument("--rack-rust", action="store_true", help="compare Rust modes on the sample rack")
     parser.add_argument("--rack-ante", type=Path, metavar="CHECKOUT", help="check sample rack invalidation in Ante")
     parser.add_argument("--mfdd", nargs="?", const=6, type=int, metavar="CHOICES",
@@ -421,16 +434,27 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     standalone_modes = sum((args.mfdd is not None, args.research_origins, args.swiftc is not None,
                             args.cleanup_tags is not None, args.cleanup_batch is not None,
+                            args.windows, args.windows_rust, args.windows_ante is not None,
                             args.rack_holdfast, args.rack_rust, args.rack_ante is not None))
     if standalone_modes > 1 or (standalone_modes and (
-        (args.measure and not args.rack_rust) or args.ante_checkout or args.nested_rows_only
+        (args.measure and not (args.rack_rust or args.windows_rust)) or args.ante_checkout or args.nested_rows_only
     )):
         parser.error("select one standalone comparison or the Rust and Ante comparison options")
     try:
-        if args.rack_holdfast:
+        if args.windows:
+            from toolchain import indexed_windows
+
+            report = indexed_windows.replay(corpus.find_root())
+        elif args.rack_holdfast:
             from toolchain import sample_rack
 
             report = sample_rack.replay(corpus.find_root())
+        elif args.windows_ante is not None:
+            fixtures = corpus.find_root() / "tools" / "tests" / "fixtures"
+            window_sources: dict[str, str] = {}
+            with tempfile.TemporaryDirectory(prefix="holdfast-window-ante-") as temporary:
+                ante = compare_ante(args.windows_ante, fixtures, Path(temporary), window_sources, windows=True)
+            report = {"ante": ante, "sources_sha256": window_sources, "scope": "indexed row invalidation"}
         elif args.rack_ante is not None:
             fixtures = corpus.find_root() / "tools" / "tests" / "fixtures"
             sources: dict[str, str] = {}
@@ -452,7 +476,7 @@ def main(argv: list[str]) -> int:
             report = loan_research_compare.compare()
         else:
             report = compare(corpus.find_root(), measure=args.measure, ante_checkout=args.ante_checkout,
-                             nested_rows_only=args.nested_rows_only, rack=args.rack_rust)
+                             nested_rows_only=args.nested_rows_only, rack=args.rack_rust, windows=args.windows_rust)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"FAIL holdfast-borrow-compare: {error}", file=sys.stderr)
         return 1

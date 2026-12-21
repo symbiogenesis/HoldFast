@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import Std.Collections.Vec.module, type
+
+observe (rows: mut Vec (Vec U8)) (i: Usz) (j: Usz): U8 can Panic, Mutate 'rows! =
+    if i == 2 and j == 1 then
+        earlier = rows.[0].[0]
+        selected = rows.[i].[0]
+        saved = earlier.*
+        Vec.clear rows.[j]
+        saved + selected.*
+    else 0u8
+
+main () = ()
