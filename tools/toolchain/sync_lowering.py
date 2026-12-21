@@ -1828,6 +1828,7 @@ class _FunctionLowerer:
         self.ptr_params: set[str] = set()
         self.const_ptr_params: set[str] = set()
         self.ref_locals: set[str] = set()
+        self.shared_aliases: dict[str, str] = {}
         self.type_subst: dict[str, _TypeRef] = dict(type_subst or {})
         self.param_types: dict[str, _TypeRef] = {}
         self.local_types: dict[str, _TypeRef] = {}
@@ -2296,6 +2297,59 @@ class _FunctionLowerer:
             return tref
         return self._expr_type(_unwrap_arg(stmt["value"]))
 
+    def _plain_integer_record(self, tref: _TypeRef) -> bool:
+        record = self.owner.records.get(tref.canonical)
+        return (record is not None and not record.generic_names and bool(record.fields)
+                and all(field.modifier is None and field.type_ref.canonical in _INT_WIDTH_NAMES
+                        for field in record.fields))
+
+    def _claim_shared_alias(self, name: str, target: dict[str, object], stmt: dict[str, object]) -> None:
+        """Capture a [stable record loan](../../docs/language/core-design.md#borrow-analysis-promotion)."""
+        if stmt["kind"] != "let" or target["kind"] != "name":
+            raise self._refuse("local shared ref requires a fixed named record binding", stmt)
+        parent = _node_text(target)
+        if parent not in self.shared_aliases and not any(
+            pname == parent and mode == "ref" for pname, _, mode in self.param_order
+        ):
+            raise self._refuse("local shared ref must descend from a ref parameter", target)
+        tref = self._lookup_type(parent, target)
+        if not self._plain_integer_record(tref):
+            raise self._refuse("local shared ref needs a plain record of fixed-width integers", target)
+        if self.owner._param_modifier(self.decl.get("result")) in {"ref", "in", "shared_ref"}:
+            raise self._refuse("borrowed results are outside local shared ref lowering", stmt)
+        if (self.result_type.canonical not in _INT_WIDTH_NAMES | {"bool", "Unit"}
+                and not self._plain_integer_record(self.result_type)):
+            raise self._refuse("local shared ref requires a scalar or plain integer record result", stmt)
+        self._claim_ref_local(name, tref, stmt)
+        self.shared_aliases[name] = parent
+
+    def _check_shared_uses(self, node: object, roots: set[str]) -> None:
+        """Keep shared handles local and their original owner out of use during the trial."""
+        if isinstance(node, list):
+            for item in node:
+                self._check_shared_uses(item, roots)
+            return
+        if not isinstance(node, dict):
+            return
+        kind = node.get("kind")
+        if kind == "let" and _node_text(node["name"]) in self.shared_aliases:
+            return
+        if kind == "unary" and _node_text(node["operator"]) in _PURE_UNARY_MODES | {"shared_ref"}:
+            raise self._refuse("further address passing or moves are outside local shared ref lowering", node)
+        if kind == "member":
+            base = _unwrap_group(_unwrap_arg(node["value"]))
+            if base.get("kind") == "name" and (name := _node_text(base)) in self.shared_aliases:
+                record = self.owner.records[self.local_types[name].canonical]
+                if any(field.name == _node_text(node["name"]) for field in record.fields):
+                    return
+        if kind == "name":
+            if _node_text(node) in roots:
+                raise self._refuse("use the local shared ref instead of the borrowed root", node)
+            if _node_text(node) in self.shared_aliases:
+                raise self._refuse("local shared ref only supports scalar field access", node)
+        for child in node.values():
+            self._check_shared_uses(child, roots)
+
     def _collect_locals(self, stmts: list[dict[str, object]]) -> None:
         for st in stmts:
             skind = str(st.get("kind", ""))
@@ -2303,13 +2357,15 @@ class _FunctionLowerer:
                 continue
             if skind in {"let", "var", "typed_local"}:
                 vname = _node_text(st["name"])
-                tref = self._binding_type(st)
                 lmod = self.owner._param_modifier(st.get("type"))
-                if lmod is None and st.get("value") is not None:
-                    val_n = _unwrap_group(_unwrap_arg(st["value"]))
-                    if val_n.get("kind") == "unary" and _node_text(val_n.get("operator")) == "ref":
-                        lmod = "ref"
-                if lmod == "ref":
+                val_n = _unwrap_group(_unwrap_arg(st["value"])) if st.get("value") is not None else {}
+                marker = _node_text(val_n.get("operator")) if val_n.get("kind") == "unary" else None
+                if "shared_ref" in {lmod, marker}:
+                    target = _unwrap_group(_unwrap_arg(val_n["value"])) if marker == "shared_ref" else val_n
+                    self._claim_shared_alias(vname, target, st)
+                    continue
+                tref = self._binding_type(st)
+                if (lmod or marker) == "ref":
                     self._claim_ref_local(vname, tref, st)
                 else:
                     self._claim_local(vname, tref, st)
@@ -3879,7 +3935,9 @@ class _FunctionLowerer:
                     vname = _node_text(st["name"])
                     vtype = self.local_types[vname]
                     val = _unwrap_arg(st["value"])
-                    if vname in self.ref_locals:
+                    if vname in self.shared_aliases:
+                        out.append(f"{indent}{vname} = {self.shared_aliases[vname]};")
+                    elif vname in self.ref_locals:
                         out.append(f"{indent}{vname} = {self._ptr_expr(val)};")
                     elif vtype.canonical == "Span":
                         self._emit_span_init(f"&{vname}", val, prefix, pending_ops=pending_ops)
@@ -4398,6 +4456,8 @@ class _FunctionLowerer:
             raise self._refuse(f"unsupported body kind {bkind!r}", body)
 
         self._collect_locals(stmts)
+        if self.shared_aliases:
+            self._check_shared_uses(stmts, set(self.shared_aliases.values()) - self.shared_aliases.keys())
         self._lower_block_stmts(stmts, self.body_lines, "    ")
 
         # Build C signature
