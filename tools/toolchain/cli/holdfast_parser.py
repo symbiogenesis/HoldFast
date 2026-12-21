@@ -1223,9 +1223,13 @@ def _run_check_cells(root: Path, args: argparse.Namespace) -> dict[str, object]:
 def _run_check_hosted_rain(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import hosted_rain
 
-    report = hosted_rain.qualify(args.node, check=args.check, output=args.output)
+    report, results = hosted_rain.qualify(args.node, check=args.check, output=args.output, measure=args.measure)
     if args.output is not None:
         _publish_json_report(args.output, report)
+    if results is not None:
+        _publish_json_report(args.measure, results)
+        summary = cast("dict[str, object]", results["summary"])
+        return {"accepted": summary["within_limits"], "qualification": report, "runtime": summary}
     return report
 
 
@@ -2225,6 +2229,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     rain.set_defaults(report=_run_check_hosted_rain)
     rain.add_argument("--node", required=True, type=Path, help="pinned Linux ARM64 Node.js from its release tree")
+    rain.add_argument("--measure", type=Path, help="run 30 HTTP pairs and separately publish raw samples and ratios")
     rain_receipt = rain.add_mutually_exclusive_group()
     rain_receipt.add_argument("--output", type=Path, help="publish the qualification receipt")
     rain_receipt.add_argument("--check", type=Path, help="require an unchanged qualification receipt")

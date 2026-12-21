@@ -29,7 +29,7 @@ target lowering maps HoldFast fixed-width scalars (`u8`–`u64`, `i8`–`i64`,
 `usize`) directly to native host primitive types with zero implicit `BigInt` or
 arbitrary-precision leakage of mathematical `Nat` into runtime code, and exposes
 idiomatic host-facing ABI signatures without mangled wrappers.
-[Hosted runtime and binding qualification](../../PLAN.md#q25eh) ·
+[Hosted runtime and binding qualification](../assurance/completion-log.md#q25eh-qualify-a-hosted-application-runtime-and-foreign-bindings) ·
 [Application usability and recovery trial](../../PLAN.md#q25ei)
 
 The hosted standard library supplies owned text, growable collections,
@@ -183,6 +183,31 @@ statement atomicity and local persistence. The server assumes one writer,
 ordinary host progress and no hostile code in its process. No unvalidated
 callback result becomes a proof premise. This endpoint supplies neither a
 machine-code preservation theorem nor a process-wide memory bound.
+
+### Timing the paired HTTP runs
+
+Run the [comparison](../../tools/toolchain/rain_measurement.py) separately
+on an otherwise idle host. Each side starts a [fresh server
+process](../../tools/tests/fixtures/rain_measure.mts) with an empty database.
+The first pair starts with the reference. Reverse the order each pair.
+Use sequential decimal keys from 0 through 255. A separate Python client
+times each loopback POST through reading the full response, including the
+first connection. It checks every status and band. After shutdown it reads
+the database independently and verifies all 256 rows in order.
+
+```text
+python3 tools/run.py holdfast-parser check-hosted-rain --node NODE --measure paired.json
+```
+
+The report includes the qualification, host versions, individual nanosecond
+durations, totals, medians and Linux `VmHWM` in KiB at server shutdown.
+This high-water mark includes startup and excludes the client. Compare the
+median of all 7,680 requests per side and the highest of its 30 memory peaks.
+Reject either ratio above two. Nearest-rank p95 and maximum latencies are
+diagnostic. Any missing sample, bad response or incorrect store invalidates
+the run. These observations describe that machine and workload. Shared OS
+caches, disk flushes and other processes can affect the ratios.
+[Measurement policy](../assurance/workflow-contract.md#measurement-record-and-sampling)
 
 ## Static service providers
 

@@ -114,25 +114,34 @@ def _build(directory: Path, compiler: Path, lowered: sync_lowering.LoweredModule
     return products
 
 
-def qualify(node: Path, *, check: Path | None = None, output: Path | None = None) -> dict[str, object]:
+def qualify(
+    node: Path, *, check: Path | None = None, output: Path | None = None, measure: Path | None = None,
+) -> tuple[dict[str, object], dict[str, object] | None]:
     node = node_runtime.require(node)
     found = shutil.which("cc")
     if found is None:
         raise ValueError("rain gauge qualification requires a C11 compiler")
     compiler = Path(found).resolve()
     headers = node.parent.parent / "include" / "node"
-    if output is not None:
-        for path in (node, compiler, *SOURCES, *(headers / name for name in HEADERS)):
-            check_destination(path, output)
+    measurement_files = (FIXTURES / "rain_measure.mts", TOOLS / "toolchain/rain_measurement.py")
+    for destination in (output, measure):
+        if destination is not None:
+            for path in (node, compiler, *SOURCES, *measurement_files, *(headers / name for name in HEADERS)):
+                check_destination(path, destination)
+    if measure is not None:
+        for receipt in (check, output):
+            if receipt is not None and (receipt.exists() or receipt.resolve() == measure.resolve()):
+                check_destination(receipt, measure)
     previous = read_source(check, max_bytes=65536) if check is not None else None
     if previous is not None and len(previous.data) > 65536:
         raise ValueError("rain gauge receipt exceeds 64 KiB")
     sources = [read_source(path, max_bytes=1 << 20) for path in SOURCES]
+    extra = [read_source(path) for path in measurement_files] if measure is not None else []
     if any(len(source.data) > 1 << 20 for source in sources):
         raise ValueError("rain gauge qualification input exceeds 1 MiB")
     with TemporaryDirectory(prefix="holdfast-hosted-rain-") as tmp:
         directory = Path(tmp)
-        for source in sources:
+        for source in (*sources, *extra):
             target = directory / source.path.relative_to(TOOLS)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(source.data)
@@ -171,9 +180,14 @@ def qualify(node: Path, *, check: Path | None = None, output: Path | None = None
             ], directory)
             if observation != f"rain {phase} passed":
                 raise ValueError(f"missing {phase} rain gauge observations")
-        for source in sources:
+        results = None
+        if measure is not None:
+            from toolchain import rain_measurement
+
+            results = rain_measurement.measure(node, directory, report)
+        for source in (*sources, *extra):
             ensure_unchanged(source)
         if previous:
             ensure_unchanged(previous)
         node_runtime.require(node)
-        return report
+        return report, results
