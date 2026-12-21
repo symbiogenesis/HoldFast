@@ -58,6 +58,61 @@ other. Closing the subscription releases its registration and permits
 reclamation. Files, sockets, subscriptions, and tasks have deterministic close
 or join contracts independent of heap reclamation.
 
+## Rain gauge application
+
+The hosted runtime trial uses a rain gauge log. An instrument sends a sample
+to `POST /rain` on a loopback HTTP server. Its body is one byte giving the
+length of an observation key, that many UTF-8 bytes and exactly two bytes
+giving rainfall in tenths of a millimetre, most significant byte first.
+Keys are 1 through 16 bytes and compare byte for byte. Rainfall ranges from
+0 through 999. The response band is 0 for dry, 1 for 1 through 99 and 2
+for 100 through 999. The calibration callback for HTTP is the identity.
+
+| Request | HTTP status | Body | Persistent effect |
+| --- | --- | --- | --- |
+| New reading | 201 | Decimal band | Insert key, rainfall and band atomically |
+| Same key and reading | 200 | Original band | None, including after restart |
+| Same key and different reading | 409 | `Conflict` | None |
+| Missing, overlong or inconsistent fields | 400 | `Shape` | None |
+| Invalid key encoding | 400 | `Key` | None |
+| Invalid rainfall | 400 | `Rain` | None |
+
+Check fields in table order starting with shape, before touching the store.
+The [TypeScript reference](../../tools/tests/fixtures/rain_reference.mts)
+uses the built-in HTTP and SQLite libraries of [Node.js 22.23.5 on Linux
+ARM64](../../THIRD-PARTY.md#independent-nodejs-runtime). SQLite 3.54.1
+retains keys for the lifetime of the database. The server processes writes
+serially. Only the server owns the database connection and listening socket.
+It closes both on shutdown. A request cancelled before submission cannot
+change the database. After submission, retry the identical frame once with
+the same key to reconcile a missing reply.
+
+The selected binding uses Node-API 10 and C11 on little-endian LP64.
+The shared operations validate the readings and compute the bands. Test
+every 16-bit input against the bounded driver and hosted code. Probe both
+ends and zero for each signed and unsigned scalar width and `usize`.
+No mathematical value or arbitrary-precision runtime may cross this ABI.
+Under [Safe](../extensions/assurance-profiles.md#the-three-presets) require
+source replay, a checked range test on callback output, no undeclared premise,
+and observable agreement at the selected native endpoints.
+
+The one active subscription holds a strong reference to a same-executor
+callback. It receives an immutable copy of the key and the validated rainfall.
+It can run inline and unsubscribe. Reentrant submission must fail while the
+callback is active. No pending result may publish after close. A later
+registration receives a fresh handle. Test invalid results, thrown
+exceptions, collection during a call, late delivery and a cycle through
+the subscription. The hosted queue grows to four readings. Require exact
+contents in order, atomic refusal on allocation failure or exhaustion and
+release of every retained reference and buffer at close.
+
+For the [application comparison](#application-acceptance), require all
+observations above and zero duplicate effects. On identical fresh stores
+use 30 paired runs of 256 requests with sequential keys, rotating through
+0, 1, 99, 100 and 999. Alternate implementation order. Reject a median
+request latency or peak resident memory above twice the reference. Report
+setup, repair and upgrade time separately from execution.
+
 ## Static service providers
 
 A caller takes service operations as explicit callable
