@@ -7,8 +7,9 @@ import json
 from pathlib import Path
 from typing import Literal, cast
 
+from toolchain import kernel_verdict
 from toolchain.hashing import sha256_bytes
-from toolchain.jsonutil import canonical_bytes
+from toolchain.jsonutil import canonical_bytes, unique_object
 
 Provenance = Literal["receipt", "sidecar-bound", "sidecar-unbound"]
 PROVENANCE_RANK: dict[str, int] = {
@@ -21,10 +22,14 @@ SCHEMA = "holdfast-verification-statement/1"
 
 def _load_json_object(path: Path, label: str) -> tuple[bytes, dict[str, object]]:
     raw = path.read_bytes()
-    data = json.loads(raw.decode("utf-8"))
+    data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_object)
     if not isinstance(data, dict):
         raise TypeError(f"{label} {path} must be a JSON object")
     return raw, cast("dict[str, object]", data)
+
+
+def read_statement(path: Path) -> dict[str, object]:
+    return _load_json_object(path, "statement")[1]
 
 
 def _bind_sidecar(
@@ -38,7 +43,7 @@ def _bind_sidecar(
     raw, parsed = _load_json_object(sidecar_path, label)
     actual_sha = sha256_bytes(raw)
     expected = receipt.get(digest_key)
-    if isinstance(expected, str) and expected:
+    if digest_key in receipt:
         if actual_sha != expected:
             raise ValueError(
                 f"bound sidecar {label} digest mismatch: receipt commits {expected}, file has {actual_sha}",
@@ -52,18 +57,15 @@ def _extract_dual_kernel(
     sidecar: dict[str, object] | None,
     sidecar_prov: Provenance | None,
 ) -> tuple[dict[str, object], Provenance]:
+    embedded = kernel_verdict.validate(receipt["dual_kernel"]) if "dual_kernel" in receipt else None
     if sidecar is not None and sidecar_prov is not None:
-        rocq_ok = bool(sidecar.get("rocqchk_ok", sidecar.get("rocq_ok", False)))
-        minicic_ok = bool(sidecar.get("minicic_ok", sidecar.get("accepted", False)))
-        agreed = bool(sidecar.get("agreed", rocq_ok and minicic_ok))
-        return {"rocqchk_ok": rocq_ok, "minicic_ok": minicic_ok, "agreed": agreed}, sidecar_prov
-    raw_dk = receipt.get("dual_kernel")
-    if isinstance(raw_dk, dict):
-        rocq_ok = bool(raw_dk.get("rocqchk_ok", False))
-        minicic_ok = bool(raw_dk.get("minicic_ok", False))
-        agreed = bool(raw_dk.get("agreed", rocq_ok and minicic_ok))
-        return {"rocqchk_ok": rocq_ok, "minicic_ok": minicic_ok, "agreed": agreed}, "receipt"
-    return {"rocqchk_ok": False, "minicic_ok": False, "agreed": False}, "receipt"
+        replay = kernel_verdict.validate(sidecar)
+        if embedded is not None and any(replay.get(k) != v for k, v in embedded.items()):
+            raise ValueError("dual-kernel sidecar contradicts receipt")
+        return replay, sidecar_prov
+    if embedded is not None:
+        return embedded, "receipt"
+    return dict(kernel_verdict.outcomes(False, False)), "receipt"
 
 
 def render_statement(
@@ -181,12 +183,14 @@ def format_markdown(statement: dict[str, object]) -> str:
         + (", ".join(f"`{a}`" for a in assumptions) if assumptions else "none"),
     )
 
-    dk = cast("dict[str, object]", statement.get("dual_kernel", {}))
+    dk = kernel_verdict.validate(statement.get("dual_kernel"))
     lines.append(
-        f"- **Dual-kernel replay** {tag('dual_kernel')}: "
-        f"`agreed={dk.get('agreed', False)}` (`rocqchk={dk.get('rocqchk_ok', False)}`, "
-        f"`minicic={dk.get('minicic_ok', False)}`)",
+        f"- **Dual-kernel replay** {tag('dual_kernel')} "
+        f"`agreed={dk['agreed']}` (`rocq={dk.get('rocq_status', dk['rocqchk_ok'])}`, "
+        f"`minicic={dk.get('minicic_status', dk['minicic_ok'])}`)",
     )
+    if dk.get("digest_sha256"):
+        lines.append(f"- **Checked Gallina closure** {tag('dual_kernel')} `{dk['digest_sha256']}`")
 
     spec_closure = statement.get("spec_closure")
     if isinstance(spec_closure, dict):
@@ -208,6 +212,15 @@ def format_markdown(statement: dict[str, object]) -> str:
 
 def diff_statements(base: dict[str, object], head: dict[str, object]) -> dict[str, object]:
     """Compare two verification statements and flag assurance/provenance regressions."""
+    for statement in (base, head):
+        if statement.get("schema") != SCHEMA:
+            raise ValueError("unsupported verification statement schema")
+        core = {k: v for k, v in statement.items() if k != "statement_sha256"}
+        if sha256_bytes(canonical_bytes(core)) != statement.get("statement_sha256"):
+            raise ValueError("verification statement digest mismatch")
+        provenance = statement.get("field_provenance")
+        if not isinstance(provenance, dict) or provenance.get("dual_kernel") not in PROVENANCE_RANK:
+            raise ValueError("missing or invalid dual-kernel provenance")
     regressions: list[str] = []
 
     base_tainted = bool(base.get("tainted", False))
@@ -227,10 +240,12 @@ def diff_statements(base: dict[str, object], head: dict[str, object]) -> dict[st
     if added_assumptions:
         regressions.append(f"added assumptions: {', '.join(added_assumptions)}")
 
-    base_dk = cast("dict[str, object]", base.get("dual_kernel", {}))
-    head_dk = cast("dict[str, object]", head.get("dual_kernel", {}))
-    if bool(base_dk.get("agreed")) and not bool(head_dk.get("agreed")):
+    base_dk = kernel_verdict.validate(base.get("dual_kernel"))
+    head_dk = kernel_verdict.validate(head.get("dual_kernel"))
+    if base_dk["agreed"] and not head_dk["agreed"]:
         regressions.append("dual-kernel agreement lost")
+    if base_dk.get("digest_sha256") and not head_dk.get("digest_sha256"):
+        regressions.append("dual-kernel closure identity lost")
 
     base_prov = cast("dict[str, str]", base.get("field_provenance", {}))
     head_prov = cast("dict[str, str]", head.get("field_provenance", {}))
@@ -253,6 +268,8 @@ def diff_statements(base: dict[str, object], head: dict[str, object]) -> dict[st
         "has_regressions": bool(regressions),
         "regressions": regressions,
         "spec_closure_changed": spec_closure_changed,
+        "kernel_closure_changed": base_dk.get("digest_sha256") != head_dk.get("digest_sha256"),
+        "kernel_checkers_changed": base_dk.get("checker_sha256") != head_dk.get("checker_sha256"),
         "added_assumptions": added_assumptions,
         "added_taints": added_taints,
         "base_statement_sha256": base.get("statement_sha256"),

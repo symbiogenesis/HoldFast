@@ -9,11 +9,14 @@ from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
+from toolchain import kernel_verdict, minicic_checker
 from toolchain import verification_statement as vs
 from toolchain.cli import holdfast_parser as cli
 from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import json_digest
 
 
 def _provenance_tags_and_digest_binding() -> None:
@@ -123,9 +126,9 @@ def _tainted_passive_and_diff_regressions() -> None:
         )
 
         # Provenance downgrade (receipt -> sidecar-unbound) also triggers regression
-        base_prov = cast("dict[str, str]", base_stmt["field_provenance"])
-        downgraded_head = dict(base_stmt)
-        downgraded_head["field_provenance"] = {**base_prov, "dual_kernel": "sidecar-unbound"}
+        sidecar = work / "replay.json"
+        sidecar.write_text(json.dumps(base_stmt["dual_kernel"]), encoding="utf-8")
+        downgraded_head = vs.render_statement(clean_receipt, dual_kernel_path=sidecar)
         prov_diff = vs.diff_statements(base_stmt, downgraded_head)
         prov_regressions = cast("list[str]", prov_diff["regressions"])
         ensure(
@@ -141,8 +144,97 @@ def _tainted_passive_and_diff_regressions() -> None:
         ensure(code == 0, f"identical statement diff failed: {buf.getvalue()}")
 
 
+def _replay(source: Path, sidecar: Path, *, success: bool) -> dict[str, object]:
+    buf = StringIO()
+    with redirect_stdout(buf):
+        code = cli.main(["check-minicic", str(source), "--dual"])
+    ensure(code == (0 if success else 1), f"unexpected replay exit {code}: {buf.getvalue()}")
+    sidecar.write_bytes(buf.getvalue().encode())
+    return cast("dict[str, object]", json.loads(buf.getvalue()))
+
+
+def _replay_statement_round_trip() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        source = Path(tmp) / "Demo.v"
+        sidecar = Path(tmp) / "dual.json"
+        receipt = Path(tmp) / "receipt.json"
+        source.write_bytes(b"Definition value : Type := Prop.\r\n")
+        with patch.object(kernel_verdict, "_replay_rocq", return_value={"rocq": "1" * 64, "rocqchk": "2" * 64}):
+            raw = _replay(source, sidecar, success=True)
+        digest = sha256_bytes(sidecar.read_bytes())
+        receipt.write_text(json.dumps({"accepted": True, "dual_kernel_sha256": digest}), encoding="utf-8")
+        buf = StringIO()
+        with redirect_stdout(buf):
+            code = cli.main(["statement", "--receipt", str(receipt), "--dual-kernel", str(sidecar)])
+        ensure(code == 0, "raw replay sidecar refused")
+        stmt = json.loads(buf.getvalue())
+        ensure(stmt["dual_kernel"] == raw and raw["agreed"] is True, "replay was lost on render")
+        ensure(stmt["field_provenance"]["dual_kernel"] == "sidecar-bound", "replay binding lost")
+        ensure(str(raw["digest_sha256"]) in vs.format_markdown(stmt), "closure missing in Markdown")
+
+        receipt.write_text("{}", encoding="utf-8")
+        for failure, status in ((RuntimeError("compilation failed"), "failed"), (TimeoutError(), "exhausted")):
+            with patch.object(kernel_verdict, "_replay_rocq", side_effect=failure):
+                failed = _replay(source, sidecar, success=False)
+            ensure(failed["rocq_status"] == status and failed["minicic_ok"] is True
+                   and failed["agreed"] is False and failed["digest_sha256"] == raw["digest_sha256"],
+                   "Rocq failure erased the independent verdict")
+            head = vs.render_statement(receipt, dual_kernel_path=sidecar)
+            diff = vs.diff_statements(stmt, head)
+            ensure("dual-kernel agreement lost" in cast("list[str]", diff["regressions"]), "lost replay accepted")
+
+        with patch.object(kernel_verdict, "_replay_rocq") as replay:
+            for program, reason in ((b"Definition bad : Prop := Prop.", "rejected"),
+                                    (b"Definition bad : SProp := Prop.", "unsupported")):
+                source.write_bytes(program)
+                refusal = _replay(source, sidecar, success=False)
+                ensure(refusal["minicic_status"] == reason and refusal["rocq_status"] == "not_run"
+                       and refusal["source_sha256"] == {"Demo": sha256_bytes(program)}, "wrong refusal evidence")
+            source.write_bytes(b"Definition value : Type := Prop.")
+            with patch.object(minicic_checker, "convertible", side_effect=minicic_checker.ExhaustedError("fuel")):
+                exhausted = _replay(source, sidecar, success=False)
+            ensure(exhausted["minicic_status"] == "exhausted", "fuel exhaustion treated as type refusal")
+            replay.assert_not_called()
+
+        for changes in (
+            {"minicic_ok": "false"}, {"agreed": False}, {"rocq_verified": 1}, {"accepted": False},
+            {"rocq_status": "not_run"}, {"assumptions": ["unexpected"]}, {"source_sha256": {"Demo": "0" * 64}},
+            {"digest_sha256": "1" * 64}, {"checked_units": ["Demo", "Demo"]}, {"checker_sha256": {}},
+        ):
+            sidecar.write_text(json.dumps({**raw, **changes}), encoding="utf-8")
+            with raises(ValueError, msg=f"accepted bad replay: {changes}"):
+                vs.render_statement(receipt, dual_kernel_path=sidecar)
+
+
+def _invalid_summaries() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        receipt = Path(tmp) / "receipt.json"
+        receipt.write_text("{}", encoding="utf-8")
+        valid = vs.render_statement(receipt)
+        with raises(ValueError, msg="stale statement digest accepted"):
+            vs.diff_statements(valid, {**valid, "dual_kernel": {"minicic_ok": True, "rocqchk_ok": True}})
+        for bad in (None, {}, {"agreed": True}, {"minicic_ok": True, "rocqchk_ok": "false"},
+                    {"minicic_ok": True, "rocqchk_ok": False, "agreed": True},
+                    {"minicic_ok": True, "rocqchk_ok": True, "rocq_ok": False}):
+            receipt.write_text(json.dumps({"dual_kernel": bad}), encoding="utf-8")
+            with raises((ValueError, TypeError), msg="malformed receipt accepted"):
+                vs.render_statement(receipt)
+            core = {k: v for k, v in valid.items() if k != "statement_sha256"}
+            core["dual_kernel"] = bad
+            signed = {**core, "statement_sha256": json_digest(core)}
+            with raises((ValueError, TypeError), msg="malformed base accepted"):
+                vs.diff_statements(signed, valid)
+            with raises((ValueError, TypeError), msg="malformed head accepted"):
+                vs.diff_statements(valid, signed)
+        receipt.write_text('{"dual_kernel":{"rocqchk_ok":false,"rocqchk_ok":true,"minicic_ok":true}}', encoding="utf-8")
+        with raises(ValueError, msg="duplicate verdict keys accepted"):
+            vs.render_statement(receipt)
+
+
 def cases() -> list[Case]:
     return [
         Case("statement provenance tags and bound-sidecar digest checks", _provenance_tags_and_digest_binding),
         Case("statement passive taint banner and diff regressions", _tainted_passive_and_diff_regressions),
+        Case("raw dual replay to verification statement preserves outcomes and identities", _replay_statement_round_trip),
+        Case("malformed dual results refuse rendering and comparison", _invalid_summaries),
     ]

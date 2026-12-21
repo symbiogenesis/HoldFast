@@ -26,7 +26,7 @@ from toolchain.ast import MAX_SOURCE_BYTES
 from toolchain.atomic import atomic_path, publish_report
 from toolchain.authoring import MATHEMATICAL_LINT_CODES, OPT_IN_MATHEMATICAL_LINTS, Finding
 from toolchain.cli import report_findings
-from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.hashing import file_sha256
 from toolchain.source_file import check_destination, ensure_unchanged, read_source, rewrite_source
 
 if TYPE_CHECKING:
@@ -1093,7 +1093,7 @@ def _run_check_map_replay(root: Path, args: argparse.Namespace) -> dict[str, obj
 
 
 def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, object]:
-    from toolchain import minicic_checker
+    from toolchain import kernel_verdict, minicic_checker
 
     source = Path(args.source)
     dependencies = cast("list[Path]", args.dependency)
@@ -1109,42 +1109,13 @@ def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, objec
             if len(data) > MAX_SOURCE_BYTES:
                 raise ValueError(f"{path} exceeds {MAX_SOURCE_BYTES} bytes")
             units[path.stem] = data
+        if args.dual:
+            with tempfile.TemporaryDirectory(prefix="holdfast-minicic-package-") as tmp:
+                return kernel_verdict.replay(source.stem, units, Path(tmp)).report
         verdict = minicic_checker.check_gallina_package(source.stem, units)
     else:
         verdict = minicic_checker.parse_and_check_gallina(source.read_bytes().decode("utf-8"))
-    result: dict[str, object] = {
-        "accepted": verdict.accepted,
-        "checked_declarations": list(verdict.checked_declarations),
-        "assumptions": list(verdict.assumptions),
-        "digest_sha256": verdict.digest_sha256,
-        "error": verdict.error,
-    }
-    if package_mode:
-        result["checked_units"] = list(verdict.checked_units)
-        result["source_sha256"] = {unit: sha256_bytes(data) for unit, data in units.items()}
-    if args.dual:
-        result["rocq_verified"] = False
-        if verdict.accepted:
-            try:
-                _replay_minicic_package([(unit, units[unit]) for unit in verdict.checked_units])
-            except RuntimeError as error:
-                result.update(accepted=False, error=str(error))
-            else:
-                result["rocq_verified"] = True
-    return result
-
-
-def _replay_minicic_package(units: list[tuple[str, bytes]]) -> None:
-    from toolchain import proofenv, rocq_cache
-
-    with tempfile.TemporaryDirectory(prefix="holdfast-minicic-package-") as tmp:
-        directory = Path(tmp)
-        rocq_cache.materialize_units(
-            directory, [(f"{name}.v", data) for name, data in units],
-            compiler=[*proofenv.rocq_command(), "-q"],
-            compile_fn=rocq_cache.compile_minicic_unit, use_default_cache=False,
-        )
-        rocq_cache.check_kernel(directory, [name for name, _ in units])
+    return kernel_verdict.independent_report(verdict, units)
 
 
 def _run_check_core_soundness(_root: Path, args: argparse.Namespace) -> dict[str, object]:
@@ -1552,8 +1523,8 @@ def _handle_statement_command(args: argparse.Namespace) -> int:
     if args.diff:
         if args.base is None or args.head is None:
             raise ValueError("statement --diff requires --base and --head")
-        base_doc = json.loads(args.base.read_text(encoding="utf-8"))
-        head_doc = json.loads(args.head.read_text(encoding="utf-8"))
+        base_doc = verification_statement.read_statement(args.base)
+        head_doc = verification_statement.read_statement(args.head)
         diff_doc = verification_statement.diff_statements(base_doc, head_doc)
         print(json.dumps(diff_doc, indent=2, sort_keys=True))
         if args.no_regressions and diff_doc["has_regressions"]:
