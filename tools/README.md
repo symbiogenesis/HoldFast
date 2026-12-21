@@ -457,6 +457,15 @@ The verifier regenerates the proof units and checks the recorded replay mode.
 Whole-file correspondence, general erasure and deployed behavior have separate
 acceptance criteria. [Packet proof and receipt contract](../docs/language/first-release.md#qualification-and-receipt-binding)
 
+In `rocq.reconstruction_theorems`, `binding_guarded_resources` applies the
+[caller history proof](rocq/packet_guarded_resources.v#guarded_execution)
+to the erased validator. `binding_stored_result` checks the
+[result fields](rocq/packet_result_storage.v#stored_result) and caller
+rights after publication. `binding_entry_scenarios` checks all nine
+[caller scenarios](toolchain/packet_entry.py). These results require the
+guard inputs and writes in the model. The installed caller and canonical
+machine still have to supply them.
+
 The live handoff also retains the abstract guard-to-layout bridge audit under
 `local_producers.Q25ap.live_check.entry_bridge`, with its three proof source
 digests and explicit entry premises. Its `store_history` record names the
@@ -579,7 +588,11 @@ creation and verification reassemble the images from retained assembly and
 check the retained Sail logs against those images. The `--verify` result
 prints the recovered scope as `protected_entry_scope` with
 `retained-trace-replay` validation. Fresh compiler and Sail execution use
-`packet-protected-entry`.
+`packet-protected-entry`. For the short and overlapping spans, the
+[observer](toolchain/packet_protected.py) requires fresh stores for
+all 52 result bytes, reads of initialized descriptor fields and no
+descriptor writes or arena access. A truncated descriptor must fail
+in the guard before the validator runs.
 
 ```sh
 python3 tools/run.py holdfast-parser freehold-handoff --live \
@@ -895,7 +908,7 @@ The [observer](toolchain/PacketHeader.ml) selects the four consecutive
 calls immediately before length widening. The [reader](toolchain/packet_clight_header.py)
 checks their indices, argument types, result casts and twelve typed moves.
 Changing the checksum index from 2 to 3 must also break the generated
-Rocq equality. The command checks eleven units together and keeps the
+Rocq equality. The command checks twelve units together and keeps the
 earlier decision report format available through `check-packet-decision`.
 
 The [guard reader](toolchain/packet_clight_guards.py) records the framing
@@ -938,13 +951,28 @@ source header or length rejection, or runs the checksum loop and takes
 the rejection or success branch. The report records the guard audit under
 `guards`, the helper and composition audits under `disjoint` and `fill`,
 and the module list and recursive audit under `header`. Each unit's flags
-describe its own coverage. The combined result is `fill.framing_to_decision_proved`.
+describe its own coverage. The combined branch result is `fill.framing_to_decision_proved`.
 
-The 34 guard operations, 31 disjointness operations, 14 clear operations
-and 39 operations for the header, call, loop and decision still require
-external semantic laws. One store token must implement a silent unsigned
-byte store. The other 117 tokens must preserve memory and emit no events.
-Execution stops before the exit blocks. Match
+The [rejection proof](toolchain/PacketClightReject.v#framing_to_rejection)
+starts at the internal Clight call. It binds the validator's four
+arguments in the observed parameter order. On any of the four errors,
+it follows the call to symbol 57, which invalidates the view, and checks
+the nine result fields through return. The error code and every byte of
+both spans agree with the erased validator. The result fields occupy 52
+bytes of the 56-byte object. Other loads outside those fields and the
+destination scrub are preserved. The proof requires separate blocks
+for the two descriptors, backing store and result, zero destination and
+result offsets, readable descriptor fields and writable result fields.
+The packet descriptor stores the source span's write bit at offset 32.
+Either value is allowed. The validator still only reads the packet.
+The report binds the observed blocks in `internal_clight.rejections` and
+records the result in `rejections.framing_to_rejection_proved`.
+
+The 34 guard operations, 31 disjointness operations, 14 clear operations,
+39 operations for the header, call, loop and decision, and 87 rejection
+operations still require external semantic laws. Nineteen store tokens
+must implement silent stores. The other 186 tokens must preserve memory
+and emit no events. Execution on success stops before the copy. Match
 the producer revision, source closure, compiler and packet receipt to the
 decision report before using it.
 
@@ -1008,6 +1036,14 @@ evaluator proof. FreeHold's [schema 2 replay](../docs/assurance/completion-log.m
 interprets both clients against retained observations. The
 [client controls](tests/test_holdfast_native_stage0_ir.py) check both
 exports, the six slot transitions and the conversion branches.
+Run `holdfast-parser check-native-ir --packet` to check the
+[packet validator](../docs/extensions/unified-source-contract.md#stage-0-packet-validator)
+against the source classifier and byte effects. The replay uses abstract
+tagged spans and trusts the Python projection of the exported terms.
+Run `holdfast-parser check-native-ir --payload` to replay the
+[staged payload proofs](../docs/extensions/unified-source-contract.md#stage-0-staged-payloads).
+They check the two copy fragments at a common offset and count, including
+the short-buffer traps. The surrounding service control flow remains open.
 The [native compiler contract](../docs/extensions/unified-source-contract.md#native-verified-compiler-and-self-hosting)
 governs execution and qualification.
 
