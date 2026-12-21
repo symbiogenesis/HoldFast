@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import proofenv, rocq_cache, solver_ledger
+from toolchain import minicic_core, proofenv, rocq_cache, solver_ledger
 from toolchain.cli import holdfast_parser as cli
 from toolchain.hashing import sha256_bytes
 from toolchain.minicic_checker import (
@@ -196,6 +196,10 @@ def _rocq_minicic_spec_proofs() -> None:
     rocq_source = (TOOLS / "rocq" / "minicic_spec.v").read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(rocq_source)
     ensure(not solver_ledger.ledger(rocq_source), "minicic_spec.v must declare zero axioms")
+
+    with tempfile.TemporaryDirectory(prefix="holdfast-minicic-core-") as core:
+        checked = minicic_core.replay(Path(core), maps=False)
+        ensure(not checked["assumptions"], "verified proof fragment introduced assumptions")
 
     compiler = [*proofenv.rocq_command(), "-q"]
     with tempfile.TemporaryDirectory(prefix="holdfast-minicic-spec-") as tmp:

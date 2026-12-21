@@ -68,6 +68,14 @@ def _dual_replay() -> None:
             ensure(row["wrong_gap_refused"] == ["minicic", "rocq"], "false gap assignment survived")
             for name, digest in row["units"].items():
                 ensure(file_sha256(base / f"{name}.v") == digest, "retained unit differs from checked bytes")
+            fragment = row["verified_fragment"]
+            ensure(not fragment["assumptions"], "map fragment introduced assumptions")
+            ensure({"MiniCore.replay_bytes_exact", "MapBridge.frame", "MapBridge.changed_hour_refused",
+                    "MapBridge.changed_result_refused"} <= set(fragment["theorems"]), "missing fragment audit")
+            ensure(len(fragment["certificates_hex"]) == 9, "incomplete map certificates")
+        original = saved["versions"]["v1"]["verified_fragment"]["certificates_hex"]
+        ensure(saved["versions"]["v2"]["verified_fragment"]["certificates_hex"] == original,
+               "provider representation changed the replay certificates")
 
         # The mutant applies the same proof terms to an inclusive update.
         changed = (output / "v2/Provider.v").read_bytes().replace(b"(mltb ", b"(mleb ", 1)

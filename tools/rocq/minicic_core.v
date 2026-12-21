@@ -1,0 +1,586 @@
+(* SPDX-License-Identifier: Apache-2.0 *)
+
+(* A proof-term fragment for the [map replay](../../docs/tooling/map-replay.md).
+   Free indices denote naturals. Only proof variables use de Bruijn indices.
+   Conversion folds ground addition and respects every formula constructor. *)
+From Stdlib Require Import Arith.PeanoNat Bool.Bool Lists.List Strings.Byte.
+Import ListNotations.
+
+Module MiniCore.
+
+Inductive index : Type :=
+| Name (n : nat)
+| Lit (n : nat)
+| Plus (x y : index).
+
+Inductive formula : Type :=
+| Bot
+| Atom (n : nat)
+| Equal (x y : index)
+| Arrow (a b : formula).
+
+Inductive term : Type :=
+| Ref (n : nat)
+| Lam (a : formula) (body : term)
+| App (f x : term)
+| Bind (x body : term)
+| Refl (x : index)
+| Sym (p : term)
+| Chain (p q : term)
+| AddCongr (p q : term)
+| Absurd (a : formula) (p : term).
+
+(* The specification does not appeal to the normalizer, equality tests or
+   inference. Open additions only reduce when both operands reduce to literals. *)
+Inductive Equiv : index -> index -> Prop :=
+| EId : forall x, Equiv x x
+| ERev : forall x y, Equiv x y -> Equiv y x
+| EChain : forall x y z, Equiv x y -> Equiv y z -> Equiv x z
+| EPlus : forall a b x y, Equiv a x -> Equiv b y -> Equiv (Plus a b) (Plus x y)
+| EFold : forall i j, Equiv (Plus (Lit i) (Lit j)) (Lit (i + j)).
+
+Inductive Conv : formula -> formula -> Prop :=
+| CBot : Conv Bot Bot
+| CAtom : forall n, Conv (Atom n) (Atom n)
+| CEqual : forall a b x y, Equiv a x -> Equiv b y -> Conv (Equal a b) (Equal x y)
+| CArrow : forall a b x y, Conv a x -> Conv b y -> Conv (Arrow a b) (Arrow x y).
+
+Inductive Derives : list formula -> term -> formula -> Prop :=
+| DRef : forall g n a, nth_error g n = Some a -> Derives g (Ref n) a
+| DLam : forall g a p b, Derives (a :: g) p b -> Derives g (Lam a p) (Arrow a b)
+| DApp : forall g f p a b c, Derives g f (Arrow a b) -> Derives g p c ->
+    Conv a c -> Derives g (App f p) b
+| DBind : forall g p q a b, Derives g p a -> Derives (a :: g) q b ->
+    Derives g (Bind p q) b
+| DRefl : forall g x, Derives g (Refl x) (Equal x x)
+| DSym : forall g p x y, Derives g p (Equal x y) -> Derives g (Sym p) (Equal y x)
+| DChain : forall g p q x y u z, Derives g p (Equal x y) ->
+    Derives g q (Equal u z) -> Equiv y u -> Derives g (Chain p q) (Equal x z)
+| DAdd : forall g p q x y u v, Derives g p (Equal x y) ->
+    Derives g q (Equal u v) -> Derives g (AddCongr p q) (Equal (Plus x u) (Plus y v))
+| DAbsurd : forall g a p, Derives g p Bot -> Derives g (Absurd a p) a.
+
+Definition HasType (g : list formula) (t : term) (a : formula) : Prop :=
+  exists b, Derives g t b /\ Conv b a.
+
+Definition fold_add (x y : index) : index :=
+  match x, y with
+  | Lit n, Lit m => Lit (n + m)
+  | _, _ => Plus x y
+  end.
+
+Fixpoint normal (x : index) : index :=
+  match x with
+  | Plus a b => fold_add (normal a) (normal b)
+  | _ => x
+  end.
+
+Lemma normal_related : forall x, Equiv x (normal x).
+Proof.
+  induction x as [n|n|x IHx y IHy]; cbn; try apply EId.
+  eapply EChain; [exact (EPlus _ _ _ _ IHx IHy) |].
+  destruct (normal x), (normal y); cbn; first [apply EId | apply EFold].
+Qed.
+
+Theorem normal_exact : forall x y, Equiv x y <-> normal x = normal y.
+Proof.
+  intros x y. split.
+  - intro H. induction H; cbn; congruence.
+  - intro H. eapply EChain; [apply normal_related |].
+    rewrite H. apply ERev, normal_related.
+Qed.
+
+Definition index_dec (x y : index) : {x = y} + {x <> y}.
+Proof. decide equality; apply Nat.eq_dec. Defined.
+
+Definition formula_dec (a b : formula) : {a = b} + {a <> b}.
+Proof. decide equality; first [apply index_dec | apply Nat.eq_dec]. Defined.
+
+Definition same_index (x y : index) : bool :=
+  if index_dec (normal x) (normal y) then true else false.
+
+Lemma same_index_spec : forall x y, same_index x y = true <-> Equiv x y.
+Proof.
+  intros x y. rewrite normal_exact. unfold same_index.
+  destruct (index_dec (normal x) (normal y)); intuition discriminate.
+Qed.
+
+Fixpoint compare_types (a b : formula) : bool :=
+  match a, b with
+  | Bot, Bot => true
+  | Atom n, Atom m => n =? m
+  | Equal x y, Equal u v => same_index x u && same_index y v
+  | Arrow x y, Arrow u v => compare_types x u && compare_types y v
+  | _, _ => false
+  end.
+
+Theorem conversion_exact : forall a b, compare_types a b = true <-> Conv a b.
+Proof.
+  induction a; destruct b; cbn; try solve [split; [discriminate | inversion 1]].
+  - split; [constructor | reflexivity].
+  - rewrite Nat.eqb_eq. split; [intros ->; constructor | inversion 1; reflexivity].
+  - rewrite andb_true_iff, !same_index_spec.
+    split; [intros [H K]; constructor; assumption | inversion 1; auto].
+  - rewrite andb_true_iff, IHa1, IHa2.
+    split; [intros [H K]; constructor; assumption | inversion 1; auto].
+Qed.
+
+(* The shortcut avoids reducing the indices of identical formulas. *)
+Definition fast_compare (a b : formula) : bool :=
+  if formula_dec a b then true else compare_types a b.
+
+Lemma fast_compare_exact : forall a b, fast_compare a b = compare_types a b.
+Proof.
+  intros a b. unfold fast_compare. destruct (formula_dec a b) as [->|]; [|reflexivity].
+  symmetry. apply conversion_exact. induction b; constructor; auto using EId.
+Qed.
+
+Fixpoint infer (cmp : formula -> formula -> bool) (g : list formula) (p : term)
+  : option formula :=
+  match p with
+  | Ref n => nth_error g n
+  | Lam a body => option_map (Arrow a) (infer cmp (a :: g) body)
+  | App f x =>
+      match infer cmp g f, infer cmp g x with
+      | Some (Arrow a b), Some c => if cmp a c then Some b else None
+      | _, _ => None
+      end
+  | Bind x body =>
+      match infer cmp g x with
+      | Some a => infer cmp (a :: g) body
+      | None => None
+      end
+  | Refl x => Some (Equal x x)
+  | Sym t =>
+      match infer cmp g t with
+      | Some (Equal x y) => Some (Equal y x)
+      | _ => None
+      end
+  | Chain t u =>
+      match infer cmp g t, infer cmp g u with
+      | Some (Equal x y), Some (Equal z w) => if same_index y z then Some (Equal x w) else None
+      | _, _ => None
+      end
+  | AddCongr t u =>
+      match infer cmp g t, infer cmp g u with
+      | Some (Equal x y), Some (Equal z w) => Some (Equal (Plus x z) (Plus y w))
+      | _, _ => None
+      end
+  | Absurd a t =>
+      match infer cmp g t with
+      | Some Bot => Some a
+      | _ => None
+      end
+  end.
+
+Lemma infer_sound : forall p g a, infer compare_types g p = Some a -> Derives g p a.
+Proof.
+  induction p; intros g r H; cbn in H.
+  - constructor. exact H.
+  - destruct (infer _ _ p) as [b|] eqn:E; inversion H; subst. constructor. now apply IHp.
+  - destruct (infer _ _ p1) as [[| | |a b]|] eqn:E; try discriminate.
+    destruct (infer _ _ p2) as [c|] eqn:F; try discriminate.
+    destruct (compare_types a c) eqn:K; inversion H; subst.
+    eapply DApp; [apply IHp1; exact E | apply IHp2; exact F | now apply conversion_exact].
+  - destruct (infer _ _ p1) as [a|] eqn:E; try discriminate.
+    eapply DBind; [apply IHp1; exact E | now apply IHp2].
+  - inversion H; subst. constructor.
+  - destruct (infer _ _ p) as [[| |x y|]|] eqn:E; inversion H; subst.
+    constructor. now apply IHp.
+  - destruct (infer _ _ p1) as [[| |x y|]|] eqn:E; try discriminate.
+    destruct (infer _ _ p2) as [[| |u z|]|] eqn:F; try discriminate.
+    destruct (same_index y u) eqn:K; inversion H; subst.
+    eapply DChain; [apply IHp1; exact E | apply IHp2; exact F | now apply same_index_spec].
+  - destruct (infer _ _ p1) as [[| |x y|]|] eqn:E; try discriminate.
+    destruct (infer _ _ p2) as [[| |u z|]|] eqn:F; inversion H; subst.
+    constructor; [now apply IHp1 | now apply IHp2].
+  - destruct (infer _ _ p) as [[| | |]|] eqn:E; inversion H; subst.
+    constructor. now apply IHp.
+Qed.
+
+Lemma infer_complete : forall g p a, Derives g p a -> infer compare_types g p = Some a.
+Proof.
+  intros g p a H. induction H; cbn; try rewrite IHDerives; try rewrite IHDerives1;
+    try rewrite IHDerives2; try reflexivity.
+  - assumption.
+  - now rewrite (proj2 (conversion_exact _ _) H1).
+  - now rewrite (proj2 (same_index_spec _ _) H1).
+Qed.
+
+Definition checks (cmp : formula -> formula -> bool) (g : list formula)
+  (p : term) (a : formula) : bool :=
+  match infer cmp g p with
+  | Some b => cmp b a
+  | None => false
+  end.
+
+Theorem checker_exact : forall g p a, checks compare_types g p a = true <-> HasType g p a.
+Proof.
+  intros g p a. unfold checks, HasType. split.
+  - destruct (infer compare_types g p) as [b|] eqn:E; [|discriminate].
+    intro H. exists b. split; [now apply infer_sound | now apply conversion_exact].
+  - intros [b [D C]]. rewrite (infer_complete _ _ _ D). now apply conversion_exact.
+Qed.
+
+Theorem optimization_exact : forall g p a, checks fast_compare g p a = checks compare_types g p a.
+Proof.
+  assert (H : forall p g, infer fast_compare g p = infer compare_types g p).
+  { induction p; intro g; cbn; try rewrite IHp; try rewrite IHp1; try rewrite IHp2;
+      try reflexivity.
+    - destruct (infer compare_types g p1) as [[| | |a b]|]; try reflexivity.
+      destruct (infer compare_types g p2); [rewrite fast_compare_exact |]; reflexivity.
+    - destruct (infer compare_types g p1); [apply IHp2 | reflexivity]. }
+  intros g p a. unfold checks. rewrite H.
+  destruct (infer compare_types g p); [apply fast_compare_exact | reflexivity].
+Qed.
+
+Fixpoint value (rho : nat -> nat) (x : index) : nat :=
+  match x with
+  | Name n => rho n
+  | Lit n => n
+  | Plus x y => value rho x + value rho y
+  end.
+
+Fixpoint holds (rho : nat -> nat) (sigma : nat -> Prop) (a : formula) : Prop :=
+  match a with
+  | Bot => False
+  | Atom n => sigma n
+  | Equal x y => value rho x = value rho y
+  | Arrow b c => holds rho sigma b -> holds rho sigma c
+  end.
+
+Lemma equiv_value : forall x y, Equiv x y -> forall rho, value rho x = value rho y.
+Proof.
+  intros x y H. induction H; intro rho; cbn; try reflexivity.
+  - symmetry; auto.
+  - transitivity (value rho y); auto.
+  - now rewrite IHEquiv1, IHEquiv2.
+Qed.
+
+Lemma conv_holds : forall a b, Conv a b ->
+  forall rho sigma, holds rho sigma a <-> holds rho sigma b.
+Proof.
+  intros a b H. induction H; intros rho sigma; cbn; try reflexivity.
+  - now rewrite (equiv_value _ _ H), (equiv_value _ _ H0).
+  - now rewrite IHConv1, IHConv2.
+Qed.
+
+Theorem model_sound : forall g p a, Derives g p a ->
+  forall rho sigma, Forall (holds rho sigma) g -> holds rho sigma a.
+Proof.
+  intros g p a D. induction D; intros rho sigma G; cbn.
+  - rewrite Forall_forall in G. apply G. eapply nth_error_In. exact H.
+  - intro H. apply IHD. now constructor.
+  - apply (IHD1 rho sigma G). apply (proj2 (conv_holds _ _ H rho sigma)). now apply IHD2.
+  - apply IHD2. constructor; [now apply IHD1 | exact G].
+  - reflexivity.
+  - symmetry; exact (IHD rho sigma G).
+  - transitivity (value rho y); [exact (IHD1 rho sigma G) |].
+    rewrite (equiv_value _ _ H). exact (IHD2 rho sigma G).
+  - f_equal; [exact (IHD1 rho sigma G) | exact (IHD2 rho sigma G)].
+  - exact (False_rect _ (IHD rho sigma G)).
+Qed.
+
+Theorem accepted_valid : forall p a, checks fast_compare [] p a = true ->
+  forall rho sigma, holds rho sigma a.
+Proof.
+  intros p a. rewrite optimization_exact, checker_exact.
+  intros [b [D C]] rho sigma. apply (proj1 (conv_holds _ _ C rho sigma)).
+  apply (model_sound _ _ _ D). constructor.
+Qed.
+
+Theorem consistency : forall p, checks fast_compare [] p Bot = false.
+Proof.
+  intro p. destruct (checks fast_compare [] p Bot) eqn:E; [|reflexivity].
+  exact (False_rect _ (accepted_valid _ _ E (fun _ => 0) (fun _ => False))).
+Qed.
+
+(* A prefix stream of natural words. Tags 0 through 15 are instructions.
+   Larger words encode operands. Reading right to left makes a single pass,
+   with underflow, wrong sorts and surplus stack entries refused. *)
+Inductive item : Type :=
+| Number (n : nat)
+| Idx (x : index)
+| Ty (a : formula)
+| ProofTerm (p : term).
+
+Definition step (tag : nat) (s : list item) : option (list item) :=
+  match tag, s with
+  | 0, Number n :: r => Some (Idx (Name n) :: r)
+  | 1, Number n :: r => Some (Idx (Lit n) :: r)
+  | 2, Idx x :: Idx y :: r => Some (Idx (Plus x y) :: r)
+  | 3, r => Some (Ty Bot :: r)
+  | 4, Number n :: r => Some (Ty (Atom n) :: r)
+  | 5, Idx x :: Idx y :: r => Some (Ty (Equal x y) :: r)
+  | 6, Ty a :: Ty b :: r => Some (Ty (Arrow a b) :: r)
+  | 7, Number n :: r => Some (ProofTerm (Ref n) :: r)
+  | 8, Ty a :: ProofTerm p :: r => Some (ProofTerm (Lam a p) :: r)
+  | 9, ProofTerm f :: ProofTerm x :: r => Some (ProofTerm (App f x) :: r)
+  | 10, ProofTerm x :: ProofTerm p :: r => Some (ProofTerm (Bind x p) :: r)
+  | 11, Idx x :: r => Some (ProofTerm (Refl x) :: r)
+  | 12, ProofTerm p :: r => Some (ProofTerm (Sym p) :: r)
+  | 13, ProofTerm p :: ProofTerm q :: r => Some (ProofTerm (Chain p q) :: r)
+  | 14, ProofTerm p :: ProofTerm q :: r => Some (ProofTerm (AddCongr p q) :: r)
+  | 15, Ty a :: ProofTerm p :: r => Some (ProofTerm (Absurd a p) :: r)
+  | _, _ => if tag <? 16 then None else Some (Number (tag - 16) :: s)
+  end.
+
+Fixpoint read_words (w : list nat) : option (list item) :=
+  match w with
+  | [] => Some []
+  | tag :: rest =>
+      match read_words rest with
+      | Some s => step tag s
+      | None => None
+      end
+  end.
+
+Fixpoint put_index (x : index) (rest : list nat) : list nat :=
+  match x with
+  | Name n => 0 :: (16 + n) :: rest
+  | Lit n => 1 :: (16 + n) :: rest
+  | Plus a b => 2 :: put_index a (put_index b rest)
+  end.
+
+Fixpoint put_type (a : formula) (rest : list nat) : list nat :=
+  match a with
+  | Bot => 3 :: rest
+  | Atom n => 4 :: (16 + n) :: rest
+  | Equal x y => 5 :: put_index x (put_index y rest)
+  | Arrow b c => 6 :: put_type b (put_type c rest)
+  end.
+
+Fixpoint put_term (p : term) (rest : list nat) : list nat :=
+  match p with
+  | Ref n => 7 :: (16 + n) :: rest
+  | Lam a t => 8 :: put_type a (put_term t rest)
+  | App t u => 9 :: put_term t (put_term u rest)
+  | Bind t u => 10 :: put_term t (put_term u rest)
+  | Refl x => 11 :: put_index x rest
+  | Sym t => 12 :: put_term t rest
+  | Chain t u => 13 :: put_term t (put_term u rest)
+  | AddCongr t u => 14 :: put_term t (put_term u rest)
+  | Absurd a t => 15 :: put_type a (put_term t rest)
+  end.
+
+Lemma read_index : forall x tail s, read_words tail = Some s ->
+  read_words (put_index x tail) = Some (Idx x :: s).
+Proof.
+  induction x; intros tail s H; cbn [put_index read_words].
+  - rewrite H. destruct n; reflexivity.
+  - rewrite H. destruct n; reflexivity.
+  - now rewrite (IHx1 _ _ (IHx2 _ _ H)).
+Qed.
+
+Lemma read_type : forall a tail s, read_words tail = Some s ->
+  read_words (put_type a tail) = Some (Ty a :: s).
+Proof.
+  induction a; intros tail s H; cbn [put_type read_words].
+  - now rewrite H.
+  - rewrite H. destruct n; reflexivity.
+  - now rewrite (read_index x _ _ (read_index y _ _ H)).
+  - now rewrite (IHa1 _ _ (IHa2 _ _ H)).
+Qed.
+
+Lemma read_term : forall p tail s, read_words tail = Some s ->
+  read_words (put_term p tail) = Some (ProofTerm p :: s).
+Proof.
+  induction p; intros tail s H; cbn [put_term read_words].
+  - rewrite H. destruct n; reflexivity.
+  - now rewrite (read_type a _ _ (IHp _ _ H)).
+  - now rewrite (IHp1 _ _ (IHp2 _ _ H)).
+  - now rewrite (IHp1 _ _ (IHp2 _ _ H)).
+  - now rewrite (read_index x _ _ H).
+  - now rewrite (IHp _ _ H).
+  - now rewrite (IHp1 _ _ (IHp2 _ _ H)).
+  - now rewrite (IHp1 _ _ (IHp2 _ _ H)).
+  - now rewrite (read_type a _ _ (IHp _ _ H)).
+Qed.
+
+Definition encode (a : formula) (p : term) := put_type a (put_term p []).
+
+Definition decode (w : list nat) : option (formula * term) :=
+  match read_words w with
+  | Some [Ty a; ProofTerm p] =>
+      if list_eq_dec Nat.eq_dec w (encode a p) then Some (a, p) else None
+  | _ => None
+  end.
+
+Theorem round_trip : forall a p, decode (encode a p) = Some (a, p).
+Proof.
+  intros a p. unfold decode.
+  assert (H : read_words (encode a p) = Some [Ty a; ProofTerm p]).
+  { apply read_type, read_term. reflexivity. }
+  rewrite H. destruct (list_eq_dec Nat.eq_dec (encode a p) (encode a p)); congruence.
+Qed.
+
+Theorem canonical : forall w a p, decode w = Some (a, p) -> w = encode a p.
+Proof.
+  intros w a p. unfold decode.
+  destruct (read_words w) as [[|[| |b|] [|[| | |q] [|]]]|]; try discriminate.
+  destruct (list_eq_dec Nat.eq_dec w (encode b q)); inversion 1; subst; reflexivity.
+Qed.
+
+Theorem encode_injective : forall a p b q, encode a p = encode b q -> a = b /\ p = q.
+Proof.
+  intros a p b q E. pose proof (round_trip a p) as H.
+  rewrite E, round_trip in H. inversion H. auto.
+Qed.
+
+(* Pin the reviewed statement by syntax before comparing the inferred type.
+   Two convertible claims can still refer to different source operations. *)
+Definition replay (expected : formula) (w : list nat) : bool :=
+  match decode w with
+  | Some (a, p) => if formula_dec a expected then checks fast_compare [] p a else false
+  | None => false
+  end.
+
+Theorem replay_exact : forall a w, replay a w = true <->
+  exists p, w = encode a p /\ HasType [] p a.
+Proof.
+  intros a w. unfold replay. split.
+  - destruct (decode w) as [[b p]|] eqn:E; [|discriminate].
+    destruct (formula_dec b a) as [->|]; [|discriminate].
+    rewrite optimization_exact, checker_exact. intro D.
+    exists p. split; [now apply canonical | exact D].
+  - intros [p [-> D]]. rewrite round_trip. destruct (formula_dec a a); [|contradiction].
+    now rewrite optimization_exact, checker_exact.
+Qed.
+
+Theorem replay_valid : forall a w, replay a w = true ->
+  forall rho sigma, holds rho sigma a.
+Proof.
+  intros a w H. apply replay_exact in H as [p [_ D]].
+  apply (accepted_valid p). now rewrite optimization_exact, checker_exact.
+Qed.
+
+(* Values below 255 take one byte. Each leading 255 adds 255 to the
+   following word, so an unbounded operand needs no target integer casts. *)
+Definition low_byte (n : nat) :=
+  match Byte.of_nat (n mod 255) with Some b => b | None => Byte.x00 end.
+
+Definition put_word (n : nat) (tail : list byte) :=
+  repeat Byte.xff (n / 255) ++ low_byte n :: tail.
+
+Definition pack (w : list nat) := fold_right put_word [] w.
+
+Fixpoint unpack (bs : list byte) : option (list nat) :=
+  match bs with
+  | [] => Some []
+  | b :: rest =>
+      match unpack rest with
+      | None => None
+      | Some ns =>
+          if Byte.to_nat b =? 255 then
+            match ns with
+            | [] => None
+            | n :: tail => Some ((255 + n) :: tail)
+            end
+          else Some (Byte.to_nat b :: ns)
+      end
+  end.
+
+Lemma low_byte_exact : forall n, Byte.to_nat (low_byte n) = n mod 255.
+Proof.
+  intro n. unfold low_byte. destruct (Byte.of_nat (n mod 255)) as [b|] eqn:E.
+  - now apply Byte.to_of_nat.
+  - apply Byte.of_nat_None_iff in E.
+    exfalso. apply (Nat.lt_asymm _ _ E), Nat.mod_upper_bound. discriminate.
+Qed.
+
+Lemma unpack_prefix : forall k n tail bs, unpack bs = Some (n :: tail) ->
+  unpack (repeat Byte.xff k ++ bs) = Some ((k * 255 + n) :: tail).
+Proof.
+  induction k; intros n tail bs H; [exact H |].
+  cbn [repeat app unpack]. rewrite (IHk _ _ _ H). reflexivity.
+Qed.
+
+Theorem unpack_pack : forall w, unpack (pack w) = Some w.
+Proof.
+  induction w as [|n w IH]; [reflexivity |].
+  assert (B : unpack (low_byte n :: pack w) = Some ((n mod 255) :: w)).
+  { cbn [unpack]. rewrite IH, low_byte_exact.
+    assert (L : n mod 255 < 255) by (apply Nat.mod_upper_bound; discriminate).
+    rewrite (proj2 (Nat.eqb_neq _ _) (Nat.lt_neq _ _ L)). reflexivity. }
+  change (unpack (repeat Byte.xff (n / 255) ++ low_byte n :: pack w) = Some (n :: w)).
+  rewrite (unpack_prefix _ _ _ _ B), Nat.mul_comm, <- Nat.div_mod by discriminate.
+  reflexivity.
+Qed.
+
+Definition byte_dec (x y : byte) : {x = y} + {x <> y}.
+Proof.
+  destruct (Nat.eq_dec (Byte.to_nat x) (Byte.to_nat y)) as [H|H].
+  - left. apply (f_equal Byte.of_nat) in H. now rewrite !Byte.of_to_nat in H; inversion H.
+  - right. congruence.
+Defined.
+
+Definition parse_bytes (bs : list byte) : option (list nat) :=
+  match unpack bs with
+  | None => None
+  | Some w => if list_eq_dec byte_dec bs (pack w) then Some w else None
+  end.
+
+Theorem byte_round_trip : forall w bs, parse_bytes bs = Some w <-> bs = pack w.
+Proof.
+  intros w bs. unfold parse_bytes. split.
+  - destruct (unpack bs) as [ns|]; [|discriminate].
+    destruct (list_eq_dec byte_dec bs (pack ns)); congruence.
+  - intros ->. rewrite unpack_pack. destruct (list_eq_dec byte_dec _ _); congruence.
+Qed.
+
+Definition replay_bytes (a : formula) (bs : list byte) : bool :=
+  match parse_bytes bs with
+  | Some w => replay a w
+  | None => false
+  end.
+
+Theorem replay_bytes_exact : forall a bs, replay_bytes a bs = true <->
+  exists p, bs = pack (encode a p) /\ HasType [] p a.
+Proof.
+  intros a bs. unfold replay_bytes. split.
+  - destruct (parse_bytes bs) as [w|] eqn:E; [|discriminate].
+    apply byte_round_trip in E. rewrite replay_exact. intros [p [-> D]]. now exists p.
+  - intros [p [E D]]. apply byte_round_trip in E. rewrite E, replay_exact. now exists p.
+Qed.
+
+Theorem replay_bytes_valid : forall a bs, replay_bytes a bs = true ->
+  forall rho sigma, holds rho sigma a.
+Proof.
+  intros a bs H. apply replay_bytes_exact in H as [p [_ D]].
+  apply (accepted_valid p). now rewrite optimization_exact, checker_exact.
+Qed.
+
+Example refuse_truncated_word : parse_bytes [Byte.xff] = None.
+Proof. reflexivity. Qed.
+
+Example compose_open_equalities :
+  let h := Equal (Name 0) (Plus (Lit 8) (Lit 9)) in
+  let k := Equal (Lit 17) (Name 1) in
+  let goal := Arrow h (Arrow k (Equal (Name 0) (Name 1))) in
+  replay goal (encode goal (Lam h (Lam k (Chain (Ref 1) (Ref 0))))) = true.
+Proof. reflexivity. Qed.
+
+Example apply_bound_congruence :
+  let h := Equal (Name 0) (Name 1) in
+  let goal := Arrow h (Equal (Plus (Name 1) (Lit 1)) (Plus (Name 0) (Lit 1))) in
+  let p := Lam h (Bind (App (Lam h (Sym (Ref 0))) (Ref 0)) (AddCongr (Ref 0) (Refl (Lit 1)))) in
+  replay goal (encode goal p) = true.
+Proof. reflexivity. Qed.
+
+Example refuse_bad_chain :
+  let h := Equal (Name 0) (Lit 17) in
+  let goal := Arrow h (Equal (Name 0) (Lit 18)) in
+  replay goal (encode goal (Lam h (Chain (Ref 0) (Refl (Lit 18))))) = false.
+Proof. reflexivity. Qed.
+
+Example refuse_convertible_replacement :
+  replay (Equal (Plus (Lit 8) (Lit 9)) (Lit 17))
+    (encode (Equal (Lit 17) (Lit 17)) (Refl (Lit 17))) = false.
+Proof. reflexivity. Qed.
+
+Example refuse_bad_stream :
+  replay Bot (encode Bot (Ref 0)) = false /\
+  decode [3; 7] = None /\ decode [3; 7; 16; 3] = None /\ decode [3; 7; 3] = None.
+Proof. repeat split. Qed.
+
+End MiniCore.

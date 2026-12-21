@@ -16,6 +16,7 @@ from toolchain.elaborate_types import (
     CheckedElaboration,
 )
 from toolchain.hashing import file_sha256, sha256_bytes
+from toolchain.minicic_core import replay as replay_fragment
 
 _PROVIDER = "Math.Maps"
 _CLIENT = "Roster.Shifts"
@@ -154,6 +155,7 @@ def replay(units: dict[str, bytes]) -> dict[str, object]:
         rocq_cache.check_kernel(Path(temp), result.checked_units, use_cache=False)
         audited = perf_counter_ns()
         _refuse_false_claim(Path(temp), units)
+        fragment = replay_fragment(Path(temp), maps=True)
     claims = [d.removeprefix("Definition:MapClaims.") for d in result.checked_declarations
               if d.startswith("Definition:MapClaims.")]
     if set(claims) != set(_CLAIMS):
@@ -166,6 +168,7 @@ def replay(units: dict[str, bytes]) -> dict[str, object]:
         "checked_declarations": len(result.checked_declarations),
         "minicic_ns": checked - started, "rocq_and_rocqchk_ns": audited - checked,
         "wrong_gap_refused": ["minicic", "rocq"],
+        "verified_fragment": fragment,
     }
 
 
