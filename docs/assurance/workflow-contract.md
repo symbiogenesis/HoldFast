@@ -598,7 +598,11 @@ Supporting release-hardening gates compose cleanly with existing locks:
 Pass the JSON output of [`check-minicic --dual`](../extensions/proof-automation-kernel-diversity.md#local-gallina-packages)
 directly to `statement --dual-kernel`. The [replay contract](../../tools/toolchain/kernel_verdict.py)
 records the root unit, SHA-256 of each supplied file and the independent
-checker's source digest. When that checker accepts, the report also binds the
+checker's source digest. For `checker_sha256.minicic` the producer hashes
+the ordered filenames `minicic_checker.py` and `minicic_arithmetic.py`,
+each followed by a zero byte and its 32-byte SHA-256, using the
+[package digest](../../tools/toolchain/minicic_checker.py#package_digest).
+When that checker accepts, the report also binds the
 ordered dependency closure. Rocq then compiles those same bytes and
 `rocqchk` audits the closure with an empty assumption allowance. A successful
 replay records both executable digests.

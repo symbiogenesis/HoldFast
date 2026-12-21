@@ -1084,11 +1084,12 @@ dependencies. Keep independent expected outcomes and [fault cases](docs/extensio
 
 <a id="q25dk"></a>
 
-- [ ] **Q25dk · Qualify verified self-hosting and resident rebuilding** · 360 h, range 200–520 · X
+- [ ] **Q25dk · Qualify verified self-hosting and resident rebuilding** · 328 h, range 182–474 · X
   - **Owner:** `holdfast-bootstrap`. **Start:** Qualified native compiler definition and sufficient HoldFast proof authorship. **Check:** Under the [bootstrap contract](docs/extensions/unified-source-contract.md#bootstrap-and-qualification), connect the proved definition, reviewed seed and successive exact binaries. Qualify self-compilation of the declared closure, reproducibility, runtime/helper/licence closure and resident rebuilding with Menhir unavailable after the seed stage. Reproducibility alone is not the compiler theorem.
   - Bootstrap the resident compiler with the unoptimized direct backend. Self-host the compact `minicic_checker` and clean-room Apache-2.0 reflective certificate checker. Qualify the replacement and audit the full rebuild closure before claiming a CompCert-independent resident build. Host CI dual-kernel replay pairs `rocqchk` with `minicic_checker` (`check-minicic --dual`) alongside resident bootstrap qualification.
   - If resident rebuilding needs new proof automation, compare a bounded HoldFast certificate checker or arithmetic procedure against retained-evidence replay before selecting a helper.
   - Extend the [verified proof fragment](docs/extensions/proof-automation-kernel-diversity.md#what-the-verified-checker-proves) to the full admitted kernel. Under the [bootstrap contract](docs/extensions/unified-source-contract.md#bootstrap-and-qualification), prove typing and conversion sound and complete, optimization equivalence, consistency under explicit assumptions and exact source-to-file-to-executable correspondence. Retain the [guard disagreement](docs/extensions/proof-automation-kernel-diversity.md#rocq4all-trial) as a refusal control for any replacement. Require independent reconstruction of the same statements and dependencies, including rejection of a well-typed substitution.
+  - Extend [the MiniCore results](docs/assurance/completion-log.md#q25ky-check-minicic-optimizations-and-export-correspondence-on-locked-maps) to the resident term representation. Prove dependent inversion before relying on normalization. Connect the arithmetic recognizer, cache and ordered worker results to the executable, including exhaustion, stale environments and changed dependencies. Repeat the [export mutations](docs/tooling/map-replay.md#export-mutations) across the admitted declaration forms.
 
 <a id="q25dl"></a>
 
