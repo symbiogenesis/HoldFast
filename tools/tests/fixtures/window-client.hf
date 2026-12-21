@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: Apache-2.0
+module Windows.Client;
+
+import Windows.Provider as P;
+
+public byte Observe<region 'r>(in<'r> Span<byte> owner)
+    ~> reads(owner), calls(P.Select)
+    requires owner.CanRead
+    requires owner.Length == 8usize
+{
+    let pair = P.Select(in owner);
+    if (pair.First.CanRead && pair.First.Length > 0usize && pair.Second.CanRead && pair.Second.Length > 0usize) {
+        return pair.First[0usize] ^ pair.Second[0usize];
+    }
+    return 0u8;
+}
+
+public definition Vec<Nat, 2> Left(Vec<Nat, 2> values @ NatExact(1)) => P.FirstIndex(2, values);
+
+public definition Vec<Nat, (2 + 2)> Right(Vec<Nat, (2 + 2)> values @ NatExact(1)) => P.SecondIndex(2, values);

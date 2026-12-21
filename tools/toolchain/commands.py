@@ -52,7 +52,7 @@ COMMANDS: tuple[Command, ...] = (
             guest_first_args=frozenset({"audit"})),
     Command("holdfast-borrow-compare", "toolchain.cli.holdfast_borrow_compare",
             "replay pinned Rust and optional Ante borrow decisions and observation tests",
-            guest_flags=frozenset({"--rack-holdfast", "--rack-ante"})),
+            guest_flags=frozenset({"--rack-holdfast", "--rack-ante", "--windows", "--windows-ante"})),
     Command("holdfast-copy-trial", "toolchain.cli.holdfast_copy_trial",
             "replay the frozen copy-service trial observations with a native C compiler", lane="guest"),
     Command("holdfast-lsp", "toolchain.cli.holdfast_lsp",

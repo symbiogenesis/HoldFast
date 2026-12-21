@@ -43,6 +43,16 @@ class AnteTrial:
     rewrite_output: str = "verified 16 cases"
 
 
+WINDOWS = AnteTrial(
+    direct="indexed_windows.an",
+    rewrite="indexed_windows_rewrite.an",
+    coincident="indexed_windows_overlap.an",
+    direct_mutation="Vec.clear rows.[j]",
+    coincident_mutation="Vec.clear rows.[i]",
+    invalidation_line="        saved + selected.*",
+    rewrite_output="verified 2 cases",
+)
+
 RACK = AnteTrial(
     direct="sample_rack.an",
     rewrite="sample_rack_rewrite.an",
@@ -148,9 +158,12 @@ def _check_invalidation(
                             capture_output=True, text=True, encoding="utf-8", check=False, timeout=TIMEOUT, env=env)
     elapsed = perf_counter_ns() - start
     diagnostics = re.findall(rf"(?m)^{re.escape(fixture)}:(\d+):(\d+)$", result.stderr)
-    expected = f"{line} | {line_text}\t// error: {trial.invalidation_message}"
+    at_site = f"{line} | {line_text}"
+    message = f"// error: {trial.invalidation_message}"
+    inline = f"{at_site}\t{message}"
+    above = f"|         {message}\n{at_site}\n"
     if (result.returncode != 1 or diagnostics != [(str(line), str(column))]
-            or expected not in result.stderr or result.stderr.count("// error:") != 1
+            or (inline not in result.stderr and above not in result.stderr) or result.stderr.count("// error:") != 1
             or "Found 1 error and 0 warnings" not in result.stderr.splitlines()):
         raise ValueError(
             f"{fixture}: expected single invalidation at {line}:{column}, exit={result.returncode}\n{result.stderr}"
@@ -219,12 +232,13 @@ def compare_ante(
     *,
     nested_rows_only: bool = False,
     rack: bool = False,
+    windows: bool = False,
 ) -> dict[str, object]:
     executable, identity = _build_compiler(checkout.resolve(), work)
     env = os.environ.copy()
     env.pop("ANTE_STDLIB_DIR", None)
     env.pop("ANTE_MINICORO_PATH", None)
-    selected = (RACK,) if rack else TRIALS[:1] if nested_rows_only else TRIALS
+    selected = (WINDOWS,) if windows else (RACK,) if rack else TRIALS[:1] if nested_rows_only else TRIALS
 
     def run_isolated(item: tuple[int, AnteTrial]) -> tuple[dict[str, str], list[dict[str, object]]]:
         idx, trial = item

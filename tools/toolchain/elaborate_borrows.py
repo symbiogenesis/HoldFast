@@ -114,6 +114,9 @@ class _BorrowMixin:
         self.type_region_variances: dict[str, tuple[tuple[str, regions.Variance], ...]] = {}
         self.type_region_params: dict[str, tuple[str, ...]] = {}
         self.record_field_borrows: dict[str, tuple[tuple[str, str | None, str | None], ...]] = {}
+        # Per sealed function and field, retain just the arity, input position and literal interval.
+        self.returned_span_slices: dict[tuple[str, str], tuple[int, int, _Term, _Term]] = {}
+        self.returned_span_fields: dict[str, tuple[str, ...]] = {}
         self.union_ctor_borrows: dict[str, dict[str, tuple[tuple[str, str | None, str | None], ...]]] = {}
         self.term_type_regions: dict[int, _TypeRegionQualifiers] = {}
         self.local_type_regions: dict[str, _TypeRegionQualifiers] = {}
@@ -230,6 +233,8 @@ class _BorrowMixin:
         self.type_region_variances.update(mod.type_region_variances)
         self.type_region_params.update(mod.type_region_params)
         self.record_field_borrows.update(mod.record_field_borrows)
+        self.returned_span_slices.update(mod.returned_span_slices)
+        self.returned_span_fields.update(mod.returned_span_fields)
         self.union_ctor_borrows.update(mod.union_ctor_borrows)
         self.interface_assoc_types.update(mod.interface_assoc_types)
         self.impl_assoc_types.update(mod.impl_assoc_types)

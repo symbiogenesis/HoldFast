@@ -4130,6 +4130,8 @@ class _DeclarationsMixin:
             sealed = kind == "function" and "const" not in modifiers
             if sealed:
                 self.sealed_bodies.add(emitted)
+                if not is_recursive:
+                    self._record_returned_span_slices(emitted, variables, result, body)
             for post_idx, (post_prop, post_proof, post_contract) in enumerate(post_env_obligations[1:], start=1):
                 self._emit_obligation(
                     f"{emitted}_ensures_{post_idx}",

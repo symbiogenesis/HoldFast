@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import Std.Collections.Vec.module, type
+import Std.Fail.abort_on_fail
+
+observe (first: ref Vec U8) (second: ref Vec U8) (gap: mut Vec U8): U8 can Panic, Mutate 'gap =
+    earlier = first.[0]
+    selected = second.[0]
+    saved = earlier.*
+    Vec.clear gap
+    saved + selected.*
+
+main () =
+    print_to_stdout do
+    abort_on_panic do
+    abort_on_fail do
+    for width in 1usz .. 3 do
+        var left = Vec.of [1u8, 2u8]
+        var gap = Vec.of [3u8]
+        if width == 2 then Vec.push gap 4u8
+        var right = Vec.of [5u8, 6u8, 7u8, 8u8]
+        result = observe left right gap
+        assert <| result == 6u8
+        assert <| Vec.is_empty gap
+        assert <| left == Vec.of [1u8, 2u8]
+        assert <| right == Vec.of [5u8, 6u8, 7u8, 8u8]
+        Vec.clear left
+        Vec.clear right
+        assert <| Vec.is_empty left and Vec.is_empty right
+    println "verified 2 cases"

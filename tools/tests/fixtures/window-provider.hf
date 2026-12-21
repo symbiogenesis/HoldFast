@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: Apache-2.0
+module Windows.Provider;
+
+public record Windows<region 'r>(in<'r> Span<byte> First, in<'r> Span<byte> Second);
+
+public Windows<'r> Select<region 'r>(in<'r> Span<byte> samples)
+    ~> reads(samples)
+    requires samples.CanRead
+    requires samples.Length == 8usize
+{
+    let a = samples.Slice(0usize, 2usize).ReadOnly();
+    let b = samples.Slice(3usize, 4usize).ReadOnly();
+    return Windows(in a, in b);
+}
+
+public definition Vec<Nat, n> FirstIndex(
+    Nat n @ NatExact(0), Vec<Nat, n> values @ NatExact(1)
+) => values;
+
+public definition Vec<Nat, (n + n)> SecondIndex(
+    Nat n @ NatExact(0), Vec<Nat, (n + n)> values @ NatExact(1)
+) => values;
