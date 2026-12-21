@@ -348,6 +348,8 @@ class MiniCicEnv:
         self.inductives: dict[str, InductiveDecl] = {}
         self.ctor_to_ind: dict[str, tuple[str, int]] = {}
         self.defs: dict[str, DefDecl] = {}
+        self.arithmetic = True
+        self.arithmetic_hits = 0
         self.order: list[str] = []
 
     def add_inductive(self, decl: InductiveDecl) -> None:
@@ -419,6 +421,7 @@ class MiniCicEnv:
 
     def _clone_with_ind(self, decl: InductiveDecl) -> MiniCicEnv:
         clone = MiniCicEnv()
+        clone.arithmetic = self.arithmetic
         clone.inductives = dict(self.inductives)
         clone.inductives[decl.name] = decl
         clone.ctor_to_ind = dict(self.ctor_to_ind)
@@ -697,7 +700,7 @@ def check_fix_guard(
 
 def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
     cur = term
-    for _ in range(fuel):
+    for remaining in range(fuel, 0, -1):
         if isinstance(cur, Const) and cur.name in env.defs and not env.defs[cur.name].opaque:
             cur = env.defs[cur.name].body
             continue
@@ -717,6 +720,13 @@ def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
         if isinstance(cur, App):
             head, args = _decompose_app(cur)
             if isinstance(head, Const) and head.name in env.defs and not env.defs[head.name].opaque:
+                if env.arithmetic and len(args) == 2 and head.name.startswith("MapKernel."):
+                    from toolchain.minicic_arithmetic import reduce_closed
+
+                    folded = reduce_closed(env, head.name, args[0], args[1], remaining)
+                    if folded is not None:
+                        env.arithmetic_hits += 1
+                        return folded
                 cur = _rebuild_app(env.defs[head.name].body, args)
                 continue
             head_nf = whnf(env, head, fuel - 1)
