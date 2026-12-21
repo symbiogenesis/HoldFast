@@ -7212,6 +7212,36 @@ package bundles require a producer within this Gallina profile.
 [Package checker contract](../extensions/proof-automation-kernel-diversity.md#independent-minimal-cic-second-checker) ·
 [Package replay controls](../../tools/tests/test_holdfast_minicic_checker.py)
 
+The [dual verdict](workflow-contract.md#dual-kernel-replay) round-trips
+the raw checker report through a bound verification statement. The
+[controls](../../tools/tests/test_holdfast_verification_statement.py)
+reject contradictory outcomes and broken identities, including when
+comparing statements. Rocq failure preserves the independent verdict.
+
+The [verified fragment](../extensions/proof-automation-kernel-diversity.md#what-the-verified-checker-proves)
+has 22 audited core results and 32 map results on each representation.
+Rocq and `rocqchk` replay the byte certificates without assumptions.
+Seven certificates establish the equality composition and six concrete
+observations. Changing the hour or result fails replay. The proofs include
+soundness, completeness, a consistency model, conversion optimization
+equivalence and a canonical byte encoding for the fragment. The map proofs
+relate the compact primitives to Rocq operations and establish the result
+of a roster read for arbitrary inputs on both implementations.
+
+The [Rocq4All trial](../extensions/proof-automation-kernel-diversity.md#rocq4all-trial)
+used the [pinned Galilei files](../../THIRD-PARTY.md#rocq4all) under
+WSL ARM64 with Node.js 22.22.1. A single original package exceeded the
+WebAssembly heap. With separate roots, 19 and 22 successful exports
+covered all 87 and 92 declarations of the [map comparison](#q25km-replay-locked-finite-maps-and-a-retained-roster-across-both-kernels),
+including all 12 claims per version. Each returned type matched its
+expected bytes. The false gap and the mistyped dependency each produced
+type errors on both versions. Truncated input produced a parse error.
+The checker accepted the exported nondecreasing recursive call rejected
+by Rocq and the Python checker.
+This disqualifies the tested build for independent guard checking.
+The finding applies to this export and executable. The native build
+and the proof of the generic checker have separate assumptions.
+
 <a id="q25as-prove-the-synchronous-core-interpretation-and-composition-laws"></a>
 
 ## Q25as · Prove the synchronous core interpretation and composition laws
@@ -10297,6 +10327,16 @@ independent minimal-CIC checker accepted the same five files per version,
 claim checks each and no assumptions. The closure digests were
 `c497325ad2b19a29f4204ee066088ebfc7dc6f027de69dc1e6017246baa040d6`
 and `9a9a888d277c0791234b3f20818be1187e6006eb920b40b3ed0b93230bde1b88`.
+
+The [translation check](../tooling/map-replay.md#translation-check)
+compares all 22 and 27 emitted signatures and bodies with the linked
+terms, and all four concrete boundary statements with their source.
+Both kernels accepted a replacement of hour 17 with 18 because the
+two reads reduce to zero. The check refused the changed signature even
+when both translations contained the same edit.
+Each version retains its [dual-kernel report](workflow-contract.md#dual-kernel-replay)
+and SHA-256. The [supplemental checker and Rocq4All results](#q25ew-qualify-independent-minimal-cic-second-proof-checker)
+use the same two closures.
 
 Both clients used `ReadOutside` twice and required zero edits. Both
 kernels rejected the false frame. The old lock failed before replay.

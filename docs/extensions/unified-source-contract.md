@@ -378,6 +378,25 @@ compiler correspondence; reproducible stages are an additional check. Resident
 compiler/helpers meet storage, runtime and admission rules. Declare initial
 checker/bootstrap trust boundaries; self-compilation alone proves no soundness.
 
+For each resident proof rule, state typing and conversion independently of
+the algorithm. Prove that acceptance implies derivability in the declared
+context and that every supported derivation is accepted given sufficient
+resources. Prove a semantic interpretation and consistency for the admitted
+rules and assumptions. Include universes, positivity, recursive guards and
+elimination. Report unsupported input and exhausted budgets separately from
+refutations. Require each optimization, including cached answers and lazy
+unfolding, to preserve both directions.
+
+Prove the file decoder and canonical encoder agree. Connect the decoded
+statement, proof and ordered dependency closure to the reviewed source and
+to the exact checker executable. Reject replacement by a different statement
+even when both reduce to the same value. Record separately the assumptions
+of the object proof, checker theorems, model, extraction and host runtime.
+The [verified fragment](proof-automation-kernel-diversity.md#what-the-verified-checker-proves)
+illustrates these obligations for a subset. An additional checker must
+independently enforce the applicable guards before its verdict can count
+towards acceptance.
+
 Record any Menhir dependency used by the seed. Qualify the successor's resident
 rebuild of the declared compiler closure with Menhir unavailable, including any
 parser generation the rebuild requires. Before retiring Menhir from development,

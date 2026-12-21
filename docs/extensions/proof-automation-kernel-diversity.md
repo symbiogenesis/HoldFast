@@ -116,6 +116,100 @@ The [finite map replay](../tooling/map-replay.md) supplies such a producer
 for the locked map library and its roster client.
 [Locked mathematical packages](../tooling/elaboration-prototype.md#locked-mathematical-packages)
 
+## What the verified checker proves
+
+[MiniCore](../../tools/rocq/minicic_core.v) has independent inductive rules for
+conversion and typing. Its formulas have implication, falsehood, atomic
+propositions and equality of natural number expressions. Proofs use bound
+variables, functions, application, local bindings, equality rules and
+elimination of falsehood. Conversion folds sums of literals. It leaves sums
+involving free indices symbolic.
+
+| Question | Result for this fragment |
+| --- | --- |
+| Which proof terms does the checker accept? | `checker_exact` proves both directions between acceptance and `HasType` for every context, proof term and expected formula. `conversion_exact` connects comparison to the conversion rules. |
+| Can an optimization change a verdict? | `optimization_exact` proves that checking for syntactic equality before normalization preserves every answer. |
+| What do accepted proofs mean? | `model_sound` interprets free indices as naturals and atoms as arbitrary propositions. `consistency` rules out closed proofs of falsehood. |
+| What does a byte stream certify? | `replay_bytes_exact` accepts exactly canonical encodings of the expected formula paired with a derivable closed proof. `replay_bytes_valid` gives the semantic result. The claimed formula must match even when another formula converts to it. |
+
+The [replay producer](../../tools/toolchain/minicic_core.py) supplies certificate
+bytes independently. [MapCore](../../tools/toolchain/MapCore.v) interprets the
+proof of equality composition at the two range updates and checks six reads
+at the specified hours. It relates the compact equality, data types,
+conditionals, arithmetic and comparisons to Rocq primitives. For arbitrary
+inputs, `read_roster` gives the value after both updates and `native_frame`
+proves that every in-range read outside both half-open intervals stays
+unchanged, using Rocq's own inequalities and equality. Rocq checks the
+expected theorem types and assumptions and `rocqchk` rechecks the compiled
+units. The [map replay](../tooling/map-replay.md) runs this check for both
+representations.
+
+The results apply to the Rocq functions on these terms and lists of bytes.
+The Python Gallina checker, its parser, general dependent conversion,
+positivity, recursive guards, compiled executables and the translation from
+HoldFast need their own correspondence proofs. The
+[resident checker contract](unified-source-contract.md#bootstrap-and-qualification)
+governs promotion.
+
+## Rocq4All trial
+
+The [Galilei article](https://galilei.com/research/who-specs-the-provers/)
+separates the typing specification, correctness of the algorithm and
+consistency of the rules. HoldFast also separates those results from the
+behavior of a particular executable. The published Rocq4All WebAssembly
+build accepts an unchanged recursive call that both reference checks
+refuse. Its results are diagnostic only. The trial leaves Rocq, `rocqchk`
+and the independent checker in place.
+
+The reported upstream revision defines both a
+[structural guard](https://github.com/MetaRocq/Rocq4All/blob/6cf8df87f9ed492f864550796a539d05c5d10616/safechecker/theories/template-typechecker/GuardChecker/PCUICStructuralGuard.v)
+and an [opt-in unchecked guard](https://github.com/MetaRocq/Rocq4All/blob/6cf8df87f9ed492f864550796a539d05c5d10616/safechecker/theories/template-typechecker/GuardChecker/PCUICUncheckedGuard.v).
+The observed verdict alone cannot identify which code the demo uses.
+The [native build](https://github.com/MetaRocq/Rocq4All/blob/6cf8df87f9ed492f864550796a539d05c5d10616/README.md)
+requires a development Rocq 9.4 and OCaml 4.14. Evaluating it requires
+a separate toolchain and an explicit guard selection.
+
+Supply the two [pinned external files](../../THIRD-PARTY.md#rocq4all)
+in one directory. Run with Node.js 22.22.1 in Linux or the WSL guest.
+The comparison works offline. Omit `--output` for a disposable run.
+
+```console
+python tools/run.py holdfast-parser check-rocq4all --runtime out/rocq4all --output out/comparison
+```
+
+1. Regenerate the [locked map packages](../tooling/map-replay.md) and require
+   successful dual replay. Check the exact unit digests and empty assumption
+   lists before exporting anything.
+2. The [exporter](../../tools/toolchain/rocq4all.py) uses the independent
+   Python parser to translate the closed, monomorphic fragment to the
+   [Rocq4All version 2 dialect](https://github.com/MetaRocq/Rocq4All/blob/6cf8df87f9ed492f864550796a539d05c5d10616/export/FORMAT.md).
+   It represents `Type` at level zero, uses nameless binders, passes explicit
+   match parameters and shares repeated subterms. It supplies a body for
+   every constant. This route shares parsing with the Python checker and
+   does not use Rocq4All's Rocq plugin.
+3. Check one dependency closure per claim with additional roots for any
+   uncovered declarations. A single environment can exhaust this build's
+   WebAssembly memory. The union must cover all five units. Each fresh
+   [worker](../../tools/toolchain/rocq4all.mjs) receives one export and
+   returns a standalone type. Require byte equality with the expected
+   type printed without subterm sharing.
+4. Require type errors for the false gap and for a dependency whose body
+   changes from a Boolean function to zero while its declared type and
+   final reference stay fixed. Require a parse error for truncated input.
+   Compare the structural guard on a nondecreasing call separately.
+   A timeout, worker failure, or missing result stops the comparison.
+   Only an explicit checker answer counts as a verdict.
+
+The optional output retains the original map evidence, exported environments,
+expected types and `comparison.json`. It records the runtime file hashes,
+each package digest and `dual-kernel.json` hash, declaration coverage,
+returned type digests, per-run heap use and elapsed time. Each version's
+sidecar is the [dual-kernel report](../assurance/workflow-contract.md#dual-kernel-replay)
+that `statement --dual-kernel` reads. A completed comparison always
+reports `qualified_for_acceptance=false`. No external verdict supplies
+[dual-kernel evidence](../assurance/workflow-contract.md#dual-kernel-replay).
+[Local findings](../assurance/completion-log.md#q25ew-qualify-independent-minimal-cic-second-proof-checker)
+
 ## Proof obligations
 
 | Obligation | Required artifact and refusal predicate |

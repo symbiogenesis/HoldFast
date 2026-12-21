@@ -52,7 +52,7 @@ If any component below contains a defect, affected guarantees may fail:
 | Component | Role and mitigation |
 | --- | --- |
 | **Rocq 9.3.0 (`rocq c` / `rocqchk`)** | Primary proof kernel. Mitigated for the minimal-CIC subset by dual checking via [minicic_checker.py](../../tools/toolchain/minicic_checker.py). |
-| **Independent minimal-CIC checker** | Separate Python implementation sharing no Rocq code. Covers the declared minimal-CIC subset only. |
+| **Independent minimal-CIC checker** | Separate Python implementation sharing no Rocq code. The [verified checker](../extensions/proof-automation-kernel-diversity.md#what-the-verified-checker-proves) covers a narrower proof fragment. The optional [Rocq4All comparison](../extensions/proof-automation-kernel-diversity.md#rocq4all-trial) shares the Python parser and fails a recursion control. Its verdict supplies no acceptance evidence. |
 | **Menhir parser and mathematical elaborator** | Translate authored `.hf` syntax to Gallina prior to whole-frontend source correspondence. Mitigated by pure-parser extraction, located syntax checks, and source-map/inspection bindings. |
 | **Sail ISA and target definitions** | Anchor hardware refinement and simulator observations; target mismatches invalidate deployed claims. |
 | **Persistent Rocq caches (`rocq_cache`)** | Content-addressed `.vo`, prelude, compile, `rocqchk`, and graded-replay caches speed up iteration. They sit in the trust boundary unless bypassed with `HOLDFAST_NO_CACHE=1` or `--no-cache`. |
