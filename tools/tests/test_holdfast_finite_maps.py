@@ -141,6 +141,10 @@ def _dual_replay() -> None:
             ], "incorrect source boundary observations")
             ensure(len(row["claims"]) == 12 and not row["assumptions"], "missing or conditional claim")
             ensure(row["wrong_gap_refused"] == ["minicic", "rocq"], "false gap assignment survived")
+            modes = row["checker_modes"]
+            ensure(modes["serial_ns"] == row["minicic_ns"] and modes["parallel_bodies"] > 0
+                   and modes["memo_hits"] > 0 and modes["reference_ns"] > 0 and modes["parallel_ns"] > 0,
+                   f"incomplete checker comparison: {modes}")
             for name, digest in row["units"].items():
                 ensure(file_sha256(base / f"{name}.v") == digest, "retained unit differs from checked bytes")
             sidecar = base / "dual-kernel.json"

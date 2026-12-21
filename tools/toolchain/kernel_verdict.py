@@ -135,9 +135,13 @@ def _replay_rocq(directory: Path, units: list[tuple[str, bytes]]) -> dict[str, s
 @dataclass(frozen=True)
 class Replay:
     report: dict[str, object]
-    declarations: tuple[str, ...]
+    verdict: minicic_checker.MiniCicVerdict
     minicic_ns: int
     rocq_and_rocqchk_ns: int
+
+    @property
+    def declarations(self) -> tuple[str, ...]:
+        return self.verdict.checked_declarations
 
 
 def replay(
@@ -168,4 +172,4 @@ def replay(
     report.update(flags)
     report.update(schema=SCHEMA, root_unit=root, checker_sha256=checkers,
                   rocq_status=rocq_status, accepted=flags["agreed"], rocq_verified=flags["rocqchk_ok"])
-    return Replay(validate(report), verdict.checked_declarations, checked - started, rocq_ns)
+    return Replay(validate(report), verdict, checked - started, rocq_ns)

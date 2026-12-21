@@ -497,7 +497,8 @@ Definition use : n := copy.
 """
     reference = parse_and_check_gallina(source, reference=True)
     ensure(reference.accepted, reference.error)
-    ensure(reference == parse_and_check_gallina(source, jobs=2), "parallel join changed source order")
+    parallel = parse_and_check_gallina(source, jobs=2)
+    ensure(reference == parallel and parallel.parallel_bodies == 4, "parallel join changed source order")
     for bad in (
         source.replace("s z.", "Prop.").replace("third : n := first", "third : n := absent"),
         source.replace("second : n := z", "second : n := Prop"),
@@ -530,7 +531,7 @@ def _pending_failure() -> None:
     b = DefDecl("b", TypeSort(0), PropSort())
     changed = DefDecl("b", TypeSort(0), Const("a"))
     for jobs in ([a], [b, a], [a, a], [a, changed]):
-        with patch.object(ProcessPoolExecutor, "map", return_value=iter(jobs)):
+        with patch.object(ProcessPoolExecutor, "map", return_value=((decl, 0, 0) for decl in jobs)):
             result = parse_and_check_gallina(source, jobs=2)
             ensure(result.status == "exhausted" and not result.digest_sha256, f"bad join: {result}")
     for failure in (CancelledError(), TimeoutError()):

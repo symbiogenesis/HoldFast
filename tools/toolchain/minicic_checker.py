@@ -207,6 +207,10 @@ class MiniCicVerdict:
     digest_sha256: str
     error: str = ""
     checked_units: tuple[str, ...] = ()
+    # Execution counts are observations, outside the semantic verdict.
+    memo_hits: int = field(default=0, compare=False)
+    arithmetic_hits: int = field(default=0, compare=False)
+    parallel_bodies: int = field(default=0, compare=False)
 
     @property
     def accepted(self) -> bool:
@@ -366,12 +370,16 @@ _MAX_MEMO_ENTRIES = 4096
 
 
 class MiniCicEnv:
-    def __init__(self) -> None:
+    def __init__(self, *, reference: bool = False) -> None:
         self.inductives: dict[str, InductiveDecl] = {}
         self.ctor_to_ind: dict[str, tuple[str, int]] = {}
         self.defs: dict[str, DefDecl] = {}
         self.order: list[str] = []
-        self.memoize = True
+        self.memoize = not reference
+        self.memo_hits = 0
+        self.arithmetic = not reference
+        self.arithmetic_hits = 0
+        self.parallel_bodies = 0
         self._memo: _Memo | None = None
 
     def add_inductive(self, decl: InductiveDecl) -> None:
@@ -442,6 +450,8 @@ class MiniCicEnv:
             check_well_formed_type(self, (), decl.ty)
             check(self, (), decl.body, decl.ty)
         finally:
+            if self._memo is not None:
+                self.memo_hits += self._memo.hits
             self._memo = None
 
     def _publish(self, decl: DefDecl) -> None:
@@ -1112,16 +1122,16 @@ def _workers(jobs: int) -> Generator[ProcessPoolExecutor | None]:
         raise ExhaustedError(f"definition worker unavailable: {exc}") from exc
 
 
-def _check_body(env: MiniCicEnv, decl: DefDecl) -> DefDecl:
+def _check_body(env: MiniCicEnv, decl: DefDecl) -> tuple[DefDecl, int, int]:
+    env.memo_hits = env.arithmetic_hits = 0
     env._check_definition(decl)
-    return decl
+    return decl, env.memo_hits, env.arithmetic_hits
 
 
 def parse_and_check_gallina(source: str, *, jobs: int = 1, reference: bool = False) -> MiniCicVerdict:
     """Independently check a minimal-CIC Gallina module with `minicic_checker`."""
     try:
-        env = MiniCicEnv()
-        env.memoize = not reference
+        env = MiniCicEnv(reference=reference)
         with _workers(jobs) as pool:
             _GallinaKernelModuleParser(source, env, pool=pool).parse_module()
         return MiniCicVerdict(
@@ -1130,6 +1140,7 @@ def parse_and_check_gallina(source: str, *, jobs: int = 1, reference: bool = Fal
                                        for kind, name in (row.split(":", 1) for row in env.order)),
             assumptions=(),
             digest_sha256=hashlib.sha256(source.encode("utf-8")).hexdigest(),
+            memo_hits=env.memo_hits, arithmetic_hits=env.arithmetic_hits, parallel_bodies=env.parallel_bodies,
         )
     except (MiniCicError, RecursionError) as exc:
         return MiniCicVerdict.failure(exc)
@@ -1151,8 +1162,7 @@ def check_gallina_package(
     if any(re.fullmatch(_IDENTIFIER, unit) is None for unit in units):
         return MiniCicVerdict("rejected", (), (), "", "Gallina unit names must be unqualified identifiers")
 
-    env = MiniCicEnv()
-    env.memoize = not reference
+    env = MiniCicEnv(reference=reference)
     checked: dict[str, None] = {}
     active: set[str] = set()
 
@@ -1186,7 +1196,8 @@ def check_gallina_package(
 
     order = tuple(checked)
     digest = package_digest(order, {unit: hashlib.sha256(units[unit]).hexdigest() for unit in order})
-    return MiniCicVerdict("accepted", tuple(env.order), (), digest, checked_units=order)
+    return MiniCicVerdict("accepted", tuple(env.order), (), digest, checked_units=order,
+                          memo_hits=env.memo_hits, arithmetic_hits=env.arithmetic_hits, parallel_bodies=env.parallel_bodies)
 
 
 class _GallinaKernelModuleParser:
@@ -1227,8 +1238,11 @@ class _GallinaKernelModuleParser:
         # Workers receive a private copy. No unverified definition can reduce
         # in another check, even if its structural guard is invalid.
         checked = tuple(self.pool.map(_check_body, repeat(self.env), batch.values(), timeout=180))
-        if checked != tuple(batch.values()):
+        if tuple(item[0] for item in checked) != tuple(batch.values()):
             raise ExhaustedError("incomplete or mismatched definition worker results")
+        self.env.parallel_bodies += len(checked)
+        self.env.memo_hits += sum(item[1] for item in checked)
+        self.env.arithmetic_hits += sum(item[2] for item in checked)
         for decl in batch.values():
             self.env._publish(decl)
 
