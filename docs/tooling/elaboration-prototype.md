@@ -1091,6 +1091,9 @@ The [package tests](../../tools/tests/test_holdfast_finite_maps.py) replay
 the linked proof units and reject a stale lock, a changed endpoint and a
 missing guard. The library models mathematical values. Its claims cover
 lookup results and domain size.
+The [two-kernel replay](map-replay.md) also checks the unchanged client
+against a provider with a shifted lookup and compares it with a handwritten
+Rocq client.
 
 ### Encoding a field
 
