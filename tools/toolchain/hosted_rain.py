@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -56,6 +57,11 @@ THEOREMS = (
     "RainQueue.fifo_append",
 )
 PHASES = ("faults", "fresh", "restart")
+MEASUREMENT = (FIXTURES / "rain_measure.mts", TOOLS / "toolchain/rain_measurement.py")
+MAINTENANCE = (
+    TOOLS / "toolchain/rain_maintenance.py", TOOLS / "toolchain/rain_measurement.py", FIXTURES / "rain_maintenance.mts",
+    FIXTURES / "rain_watch.mts", FIXTURES / "rain_store_v1.mts", FIXTURES / "rain_store_v2.mts",
+)
 
 
 def checked_source(inputs: dict[str, bytes]) -> sync_lowering.LoweredModule:
@@ -124,6 +130,7 @@ def _build(directory: Path, compiler: Path, lowered: sync_lowering.LoweredModule
 
 def qualify(
     node: Path, *, check: Path | None = None, output: Path | None = None, measure: Path | None = None,
+    maintenance: Path | None = None,
 ) -> tuple[dict[str, object], dict[str, object] | None]:
     node = node_runtime.require(node)
     found = shutil.which("cc")
@@ -131,21 +138,24 @@ def qualify(
         raise ValueError("rain gauge qualification requires a C11 compiler")
     compiler = Path(found).resolve()
     headers = node.parent.parent / "include" / "node"
-    measurement_files = (FIXTURES / "rain_measure.mts", TOOLS / "toolchain/rain_measurement.py")
-    for destination in (output, measure):
+    if measure and maintenance:
+        raise ValueError("run the rain maintenance and paired HTTP workloads separately")
+    measurement_files = MAINTENANCE if maintenance else MEASUREMENT
+    samples = measure or maintenance
+    for destination in (output, samples):
         if destination is not None:
-            for path in (node, compiler, *SOURCES, *measurement_files, *(headers / name for name in HEADERS)):
+            for path in (node, compiler, *SOURCES, *MAINTENANCE, *MEASUREMENT, *(headers / name for name in HEADERS)):
                 check_destination(path, destination)
-    if measure is not None:
+    if samples is not None:
         for receipt in (check, output):
-            if receipt is not None and (receipt.exists() or receipt.resolve() == measure.resolve()):
-                check_destination(receipt, measure)
+            if receipt is not None and (receipt.exists() or receipt.resolve() == samples.resolve()):
+                check_destination(receipt, samples)
     previous = read_source(check, max_bytes=65536) if check is not None else None
     if previous is not None and len(previous.data) > 65536:
         raise ValueError("rain gauge receipt exceeds 64 KiB")
     sources = [read_source(path, max_bytes=1 << 20) for path in SOURCES]
-    extra = [read_source(path) for path in measurement_files] if measure is not None else []
-    if any(len(source.data) > 1 << 20 for source in sources):
+    extra = [read_source(path, max_bytes=1 << 20) for path in measurement_files] if samples else []
+    if any(len(source.data) > 1 << 20 for source in (*sources, *extra)):
         raise ValueError("rain gauge qualification input exceeds 1 MiB")
     work = proofenv.lane_root(proofenv.lane_of(TOOLS.parent))
     storage = proofenv.filesystem(work)
@@ -165,8 +175,11 @@ def qualify(
                 raise ValueError(f"unexpected Node-API header {name}")
             (directory / "headers" / name).write_bytes(header)
         inputs = {source.path.name: source.data for source in sources}
+        started = time.monotonic_ns()
         lowered = checked_source(inputs)
+        proved = time.monotonic_ns()
         products = _build(directory, compiler, lowered)
+        built = time.monotonic_ns()
         report: dict[str, object] = {
             "schema": 1, "accepted": True, "policy": "Safe", "endpoint": "source and host execution",
             "node": node_runtime.VERSION, "node_sha256": node_runtime.LINUX_ARM64_SHA256,
@@ -199,6 +212,11 @@ def qualify(
             from toolchain import rain_measurement
 
             results = rain_measurement.measure(node, directory, report)
+        if maintenance is not None:
+            from toolchain import rain_maintenance
+
+            results = rain_maintenance.compare(node, directory, report, products["application.node"], extra)
+            results["preparation_ns"] = {"checked_source": proved - started, "build_both_addons": built - proved}
         for source in (*sources, *extra):
             ensure_unchanged(source)
         if previous:
