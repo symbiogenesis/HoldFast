@@ -1207,6 +1207,45 @@ applicable. Reserve sampling for finding differences and require checked proofs
 to certify equivalence.
 [Artifact mutation requirements](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 
+#### Replaying the dispatch trial
+
+The [trial](../../tools/toolchain/package_mutation.py) checks one
+[dispatch policy](../../examples/mutation/dispatch/v1/Policy.hf) against
+[an importing client](../../examples/mutation/dispatch/v1/Checks.hf).
+Run it from the repository root with the [native tools](../../tools/README.md#native-tooling).
+The second command rechecks a retained equivalence claim.
+
+```console
+python tools/run.py holdfast-parser check-package-mutation > dispatch.json
+python tools/run.py holdfast-parser check-package-mutation --replay-equivalence dispatch.json
+```
+
+The trial freezes the manifest and both modules by digest. It locks and
+replays the original package first. Each edit selects a single operand
+or operator in the checked body, records the original half-open UTF-8 byte
+range, declaration and representation, then locks a separate copy. The
+client, contracts, compiler inputs and prohibition on solver assumptions
+stay fixed. Each successful proof replay uses the emitted linked Gallina,
+an assumptions audit and `rocqchk` with the proof cache disabled.
+
+| Edit | Decisive check |
+| --- | --- |
+| Invert the width guard in `Count` | The call to `FullChunks` fails its precondition. |
+| Divide by size instead of width | The divisor can be zero. |
+| Start the destination at byte one | The exclusive and shared slices overlap at the call. |
+| Return true offline | The first assertion in `Offline` fails. Rocq confirms the two results differ with both inputs false. |
+| Ignore readiness online | Both client theorems still pass. Rocq proves that the result changes when online but unready. |
+| Return the online flag in the offline branch | Rocq proves equality of both emitted `Send` functions on every Boolean pair. |
+| Compare width with a Boolean | The type error precedes the intended call check. This edit is invalid. |
+| Return false online with a zero-second audit budget | The expired Rocq audit leaves the result inconclusive. |
+
+The trial passes when it reproduces these outcomes. A survivor identifies a
+gap in the client's requirements. The equality proof covers the pure Boolean
+result. The replay command regenerates the proof and compares the baseline
+and `results.offline-flag` entries with the retained report, including both
+locks and the witness digest. A stale witness fails the command.
+[Replay and refusal tests](../../tools/tests/test_holdfast_package_mutation.py)
+
 ### Selecting affected checks, proofs and tests
 
 Run a complete passing manifest once, then preview edits or execute the

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "dispatch"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Dispatch.Policy" = "Policy.hf"
+"Dispatch.Checks" = "Checks.hf"
+
+[dependencies]

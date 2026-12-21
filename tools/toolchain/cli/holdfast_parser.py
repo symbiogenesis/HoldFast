@@ -1654,6 +1654,12 @@ def _run_check_tripwires(root: Path, args: argparse.Namespace) -> dict[str, obje
     return tripwires.check_tree(root)
 
 
+def _run_check_package_mutation(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import package_mutation
+
+    return package_mutation.qualify(root, replay=args.replay_equivalence)
+
+
 def _run_check_guard_mutation(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import guard_mutation
 
@@ -2134,6 +2140,11 @@ def main(argv: list[str] | None = None) -> int:
     c_minicic.add_argument("source", type=Path)
     c_minicic.add_argument("--dependency", type=Path, action="append", default=[], help="local Gallina dependency unit")
     c_minicic.add_argument("--dual", action="store_true", help="also compile and audit the exact closure in Rocq")
+    mutation = commands.add_parser(
+        "check-package-mutation", help="replay typed mutations of the frozen dispatch package",
+    )
+    mutation.set_defaults(report=_run_check_package_mutation)
+    mutation.add_argument("--replay-equivalence", type=Path, help="recheck the witness in an earlier trial report")
     c_gm = commands.add_parser(
         "check-guard-mutation",
         help="mutate cataloged soundness and policy guards and verify 100%% kill rate",
