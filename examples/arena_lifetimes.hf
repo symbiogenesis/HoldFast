@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+// The device may retain b0 after cancellation. Scratch b2 starts after release.
+module ArenaLifetimes;
+
+/// Number of independently placed objects.
+public const Nat Buffers = 3;
+/// Normal completion or cancellation followed by delayed drain.
+public const Nat Scenarios = 2;
+/// Exclusive bound on each trace.
+public const Nat Ticks = 6;
+/// Number of available bytes in the arena.
+public const Nat Capacity = 12;
+
+/// No new work. A live grant stays live.
+public const Nat Idle = 0;
+/// A direct CPU use during this tick.
+public const Nat Access = 1;
+/// Transfer the buffer to a device.
+public const Nat Submit = 2;
+/// Request cancellation while the device still holds the buffer.
+public const Nat Cancel = 3;
+/// Observe quiescence and reclaim exclusive ownership.
+public const Nat Release = 4;
+
+/// Report the byte size of one buffer.
+public Nat Size(Nat slot)
+{
+    if (slot == 1)
+    {
+        return 3;
+    }
+    else
+    {
+        return 4;
+    }
+}
+
+/// Report the required alignment in bytes.
+public Nat Alignment(Nat slot)
+{
+    if (slot == 1)
+    {
+        return 1;
+    }
+    else
+    {
+        return 4;
+    }
+}
+
+/// Emit the device contract for b0.
+public Nat Transfer(Nat scenario, Nat tick)
+{
+    if (tick == 0)
+    {
+        return Access;
+    }
+    else
+    {
+        if (tick == 1)
+        {
+            return Submit;
+        }
+        else
+        {
+            if (scenario == 1 && tick == 2)
+            {
+                return Cancel;
+            }
+            else
+            {
+                if (tick == 3 + scenario)
+                {
+                    return Release;
+                }
+                else
+                {
+                    return Idle;
+                }
+            }
+        }
+    }
+}
+
+/// Emit exactly one action per buffer, scenario and tick.
+public Nat Event(Nat slot, Nat scenario, Nat tick)
+{
+    if (slot == 0)
+    {
+        return Transfer(scenario, tick);
+    }
+    else
+    {
+        if ((slot == 1 && 2 <= tick && tick < 4) || (slot == 2 && tick == 5))
+        {
+            return Access;
+        }
+        else
+        {
+            return Idle;
+        }
+    }
+}
