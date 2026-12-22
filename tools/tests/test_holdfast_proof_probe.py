@@ -163,6 +163,31 @@ def _forks() -> None:
                "proof fork lost a valid decrease or accepted an invalid one")
 
 
+def _nested_recursion() -> None:
+    data = b"module M; lemma Id(Nat n) ensures n == n + 1 proof by ?step;"
+    offset = data.index(b"?step")
+    conditional = "(if (true) Id else Id)"
+    match = "(match (n) { 0 => Id, Succ(k) => Id, })"
+    indirect = f"{conditional}(n)"
+    candidates = ["Id", conditional, match, f"({conditional}, {match})", indirect, f"{match}(n)",
+                  f"if (true) {indirect} else {indirect}"]
+    with parser.cached_build(_ROOT) as compiled:
+        snapshot = capture_goal(data, offset, compiled.executable)
+        response = probe_candidates(snapshot, candidates)
+        release_goal(snapshot)
+        results = cast("list[Node]", response.pop("results"))
+        for candidate, result in zip(candidates, results, strict=True):
+            source = data.replace(b"?step", candidate.encode())
+            with raises(HoldFastError) as refused:
+                elaborate.elaborate(source, parser.parse_source(compiled, source, surface=True))
+            error = refused.exception
+            ensure(error.kind == "type" and "must be a direct call" in error.message,
+                   f"wrong recursive reference refusal for {candidate}: {error}")
+            ensure(result["fits"] is False and result["diagnostic"] == {"kind": error.kind, "message": error.message}
+                   and {**response, **result} == probe(data, offset, candidate, compiled.executable),
+                   f"probe missed an indirect recursive reference in {candidate}: {result}")
+
+
 def _pending_cleanup() -> None:
     data = b"""module Cleanup;
 public interface IDispose { Unit Dispose(in This v); }
@@ -217,6 +242,8 @@ def cases() -> list[Case]:
     return [
         Case("MCP probes exact proof occurrences without accepting open goals", _probe, lane="toolchain"),
         Case("Snapshot branches match reordered cold probes without rechecking the prefix", _forks, lane="toolchain"),
+        Case("Cold and forked probes refuse nested self-references like full declarations", _nested_recursion,
+             lane="toolchain"),
         Case("Proof branches retain independent pending cleanup callbacks", _pending_cleanup, lane="toolchain"),
         Case("MCP validates all proof candidates against a single open goal", _batch_protocol, lane="toolchain"),
     ]

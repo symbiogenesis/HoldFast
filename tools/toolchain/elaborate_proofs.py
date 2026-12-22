@@ -14,6 +14,7 @@ from toolchain.elaborate_ranges import prove_range
 from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
+    _HAS_META,
     _INT_SPECS,
     _NAT,
     _PROP,
@@ -1762,6 +1763,14 @@ class _ProofsMixin:
     def asserted_proposition(self: _Elaborator, node: Node, environment: dict[str, _Binding]) -> _Term:
         return self._elaborate_proposition(node, environment, promote_bool=True)
 
+    def _check_proof_recursion(self: _Elaborator, term: _Term, site: Node) -> None:
+        """Apply the [direct call check](elaborate_declarations.py) to a whole candidate, including nested branches."""
+        recursive = self.current_rec_var
+        if recursive is None or not term._var_mask & (recursive._var_mask | _HAS_META):
+            return
+        if self._has_unapplied_rec_var(term, cast("int", recursive.value)):
+            raise self.fail("type", f"recursive reference to '{self.current_rec_name}' must be a direct call", site)
+
     def _instantiate_by_justification(
         self: _Elaborator,
         justification: _Binding,
@@ -1770,15 +1779,15 @@ class _ProofsMixin:
         environment: dict[str, _Binding],
         facts: tuple[_Binding, ...],
     ) -> _Binding:
-        # Implicit arguments would hide a bare self-reference from the [recursive call check](elaborate_declarations.py).
-        recursive = self.current_rec_var
-        if (recursive is not None and self.spine(justification.term)[0] == recursive
-                and self._has_unapplied_rec_var(justification.term, cast("int", recursive.value))):
-            raise self.fail("type", f"recursive reference to '{self.current_rec_name}' must be a direct call", by_node)
+        # Check once before inserting any implicit arguments that could hide a bare self-reference.
+        inserting_arguments = False
         while self.whnf(justification.type).kind == "pi" and goal_whnf.kind != "pi":
             pi_type = self.whnf(justification.type)
             if cast("int", pi_type.value) in self.nullary_parameters:
                 break
+            if not inserting_arguments:
+                self._check_proof_recursion(justification.term, by_node)
+                inserting_arguments = True
             domain = pi_type.args[0]
             if self._is_prop_type(domain):
                 saved_pi = self.snapshot_metas()

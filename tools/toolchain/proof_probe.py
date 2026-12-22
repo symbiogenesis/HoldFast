@@ -137,6 +137,8 @@ class _Probe(elaborate._Elaborator):
                     state.goal, by_node, state.environment, state.facts, state.assertion,
                 )
                 self.complete(proof)
+                # A probe stops before the declaration's final recursive-reference check.
+                self._check_proof_recursion(proof, by_node)
             except HoldFastError as error:
                 diagnostic = {"kind": error.kind, "message": error.message}
                 if failures and failures[0].error is error and failures[0].role == "precondition":
