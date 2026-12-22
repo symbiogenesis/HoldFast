@@ -112,6 +112,16 @@ run `python tools/run.py holdfast-playground` and open the URL it prints.
 For the Monaco editor, run `python tools/run.py holdfast-site --prepare-monaco`
 before starting the Playground.
 
+## Plan scratch memory
+
+The [scheduling example](examples/arena_lifetimes.hf) covers a transfer that
+can finish late after cancellation. [Export its lifetimes](docs/assurance/arena-lifetimes.md)
+to [ArenaPlan](https://github.com/symbiogenesis/ArenaPlan), then
+[check the offsets](docs/assurance/arena-placement.md) and generate a
+freestanding C11 header. You can also check the supplied layout without
+installing a planner. Rocq checks coverage of the declared scenarios and
+the placement and access rules. The device still has to obey that schedule.
+
 ## Development tools
 
 | Tool | What it does |

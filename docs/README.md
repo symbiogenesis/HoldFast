@@ -81,5 +81,7 @@ copy, find an event ordering bug and repair a proof.
 | [First-release contract](language/first-release.md) | First-release boundary, primitive semantics, module/package rules, ownership libraries, and first-slice qualification |
 | [Project plan](../PLAN.md) | Implementation and release qualification |
 | [Extension designs](extensions/README.md) | First-release foundations, proposed language extensions and target profiles |
+| [ArenaPlan lifetime export](assurance/arena-lifetimes.md) | Check device grants and export conservative lifetimes from a bounded HoldFast event contract |
+| [Arena placement](assurance/arena-placement.md) | Check proposed offsets independently and generate a freestanding C11 consumer |
 | [Workflow contract](assurance/workflow-contract.md) | Release adoption and workflow comparison criteria |
 | [Completion log](assurance/completion-log.md) | Landing evidence, partial qualifications, and the completed estimates used in the plan |
