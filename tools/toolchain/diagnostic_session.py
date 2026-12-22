@@ -24,6 +24,7 @@ from toolchain import (
     elaborate_proofs,
     elaborate_types,
     graded_replay,
+    import_reads,
     loans,
     parser,
     proof_certificates,
@@ -820,6 +821,8 @@ class DiagnosticSession:
         self._rediscovered_count: int = 0
         self._dropped_stale_replies: int = 0
         self._last_root: Path | None = None
+        self._client_revision: import_reads.Revision | None = None
+        self._client_run: import_reads.ClientRun | None = None
         self._verified_certificates: dict[tuple[str, str, tuple[str, ...]], dict[str, str]] = {}
 
     @property
@@ -914,7 +917,8 @@ class DiagnosticSession:
             )
             if parsed_deps:
                 modules = elaborate.elaborate_package([*parsed_deps, (self.source, parsed_main)],
-                                                      synchronous_controls=self._synchronous_controls)
+                                                      synchronous_controls=self._synchronous_controls,
+                                                      _client=self._client_run)
                 return parsed_main, modules, _ast_module_name(parsed_main)
             checked = elaborate.elaborate(self.source, parsed_main, synchronous_controls=self._synchronous_controls)
             return parsed_main, {checked.module: checked}, checked.module
@@ -1275,14 +1279,17 @@ class DiagnosticSession:
             worker.source = self.source
             worker.dependencies = self.dependencies.copy()
             worker.closure_sha256 = self.closure_sha256
+            worker._client_revision = self._client_revision
 
         result = worker._check_current(root, replay_rocq=replay_rocq)
         with self._lock:
-            self.submit_worker_result(replace(
+            current = self.submit_worker_result(replace(
                 result,
                 replayed_count=self._replayed_count,
                 rediscovered_count=self._rediscovered_count + result.rediscovered_count,
             ))
+            if current and result.status == "discharged":
+                self._client_revision = worker._client_run.revision if worker._client_run is not None else None
             return self._snapshot()
 
     def _check_current(self, root: Path, *, replay_rocq: bool) -> SessionResult:
@@ -1298,6 +1305,10 @@ class DiagnosticSession:
                     return self._handle_failure(error, {}, label, gen, closure)
         parsed_main = parsed_inputs[self.source]
         parsed_deps = [(data, parsed_inputs[data]) for _, data in sorted(self.dependencies.items())]
+        if parsed_deps and not rocq_cache.cache_disabled():
+            self._client_run = import_reads.ClientRun(
+                _ast_module_name(parsed_main), (self.budget, producer_digest(root)), self._client_revision,
+            )
         try:
             parsed_main, modules, main_name = self._elaborate_current(parsed_main, parsed_deps)
         except HoldFastError as err:
