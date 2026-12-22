@@ -174,9 +174,13 @@ class _WhnfMixin:
         ):
             return term
         if self.static_forbidden is None and self._unsolved_metas == 0:
+            trace = self.unfolding_trace
+            shadow = trace.shadow if trace is not None else None
             tid = id(term)
             cached = self.whnf_cache.get(tid)
             if cached is not None:
+                if shadow is not None and not shadow.reference:
+                    return shadow.recheck(self, term, cached)
                 return cached[1]
             res = self._whnf_core(term)
             self.whnf_cache[tid] = (term, res)

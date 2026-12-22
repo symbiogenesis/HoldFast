@@ -83,16 +83,22 @@ class _ProofsMixin:
             self.static_forbidden = previous
 
     def _try_unify(self: _Elaborator, left: _Term, right: _Term) -> bool:
+        trace = self.unfolding_trace
+        if trace is not None and trace.shadow is not None and not trace.shadow.reference:
+            return trace.shadow.unify(self, left, right)
+        error = self._unification_error(left, right)
+        if error is not None and error.kind != "type":
+            raise error
+        return error is None
+
+    def _unification_error(self: _Elaborator, left: _Term, right: _Term) -> HoldFastError | None:
         saved = self.snapshot_metas()
         try:
             self.unify(left, right)
         except HoldFastError as error:
-            if error.kind != "type":
-                raise
             self.restore_metas(saved)
-            return False
-        else:
-            return True
+            return error
+        return None
 
     def convertible(self: _Elaborator, left: _Term, right: _Term) -> bool:
         if left == right:

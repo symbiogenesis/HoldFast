@@ -2727,6 +2727,7 @@ def main(argv: list[str] | None = None) -> int:
     unfoldings.add_argument("source", type=Path)
     unfoldings.add_argument("--infer-grades", action="store_true")
     unfoldings.add_argument("--measure-terms", action="store_true", help="measure sharing in emitted typed terms")
+    unfoldings.add_argument("--shadow", action="store_true", help="compare normalization and inference with cold replay")
     words = commands.add_parser("benchmark-word-count", help="measure key copies, native size and word updates")
     words.set_defaults(report=_run_word_benchmark)
     words.add_argument("--replay-rocq", action="store_true", help="time uncached source proofs separately")
@@ -2857,7 +2858,7 @@ def _dispatch_parsed(
             snapshot = read_source(args.source)
             with holdfast_parser.cached_build(root) as compiled:
                 output = elaboration_trace.report(compiled, snapshot.data, infer_grades=args.infer_grades,
-                                                  measure_terms=args.measure_terms)
+                                                  measure_terms=args.measure_terms, shadow=args.shadow)
             ensure_unchanged(snapshot)
         elif args.command == "benchmark-elaboration":
             from toolchain import elaboration_benchmark

@@ -918,6 +918,23 @@ comparison trial interleaves unfolding and structural comparison on closed pure
 terms. The standard elaborator continues to make the compilation decision.
 [Performance controls](../../tools/tests/test_holdfast_elaboration_trace.py)
 
+Add `--shadow` to `trace-elaboration` for a development check. The
+[recorder](../../tools/toolchain/elaboration_trace.py) runs speculative
+unification on a private copy and repeats it with cold normalization tables
+and a full inference snapshot. It compares diagnostics, solutions, scopes,
+pending capacities, rollback state, bindings, proof obligations and output.
+The reference result determines the next inference state. The checker also
+recomputes weak-head cache hits outside these attempts with an empty table.
+It stops on the first disagreement and compares the complete checked module
+or refusal with a separate ordinary elaboration.
+
+The report counts memo hits, speculative attempts and rollbacks. A paid
+lookup can fit a budget too small to repeat the original computation.
+Each such recomputation has a fresh bounded allowance. `budget_saves`
+counts hits whose replay cost exceeded the caller's remaining allowance.
+`extra_work` and `extra_reductions` report the additional charges separately.
+This check supplies no kernel acceptance.
+
 ### Measuring bounded updates
 
 Run `python tools/run.py holdfast-parser benchmark-word-count --replay-rocq`

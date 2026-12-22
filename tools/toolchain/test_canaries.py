@@ -24,6 +24,7 @@ PORTABLE: tuple[Failure, ...] = (
     ("test_holdfast_incremental", "incremental-transitive-static-and-divisor-reads"),
     ("test_holdfast_minicic_arithmetic", "changed map arithmetic invalidates a dependent claim"),
     ("test_holdfast_minicic_arithmetic", "shadow catches corrupted memos, arithmetic and leaking declines"),
+    ("test_holdfast_elaboration_trace", "shadow isolates speculative unification and checks rollback"),
 )
 NATIVE: tuple[Failure, ...] = (
     ("test_holdfast_packet_erasure", "inline proofs erase from the compiled packet"),
