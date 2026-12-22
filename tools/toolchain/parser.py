@@ -283,9 +283,9 @@ def _cache_root(root: Path) -> Path:
     return cache
 
 
-def _file_lock(path: Path, timeout: int) -> contextlib.AbstractContextManager[object]:
+def _file_lock(path: Path, timeout: int, *, poll_interval: float = 0.05) -> contextlib.AbstractContextManager[object]:
     lock_cls = import_module("filelock").FileLock
-    return cast("contextlib.AbstractContextManager[object]", lock_cls(path, timeout=timeout))
+    return cast("contextlib.AbstractContextManager[object]", lock_cls(path, timeout=timeout, poll_interval=poll_interval))
 
 
 def build(root: Path) -> Build:
@@ -388,7 +388,8 @@ def cached_build(root: Path) -> Generator[Build]:
     """
     cache = _cache_root(root)
     with contextlib.ExitStack() as lease:
-        with _file_lock(cache / "cache.lock", timeout=BUILD_TIMEOUT):
+        # A warm lookup holds the lock for milliseconds. Avoid a 50 ms sleep per waiting reader.
+        with _file_lock(cache / "cache.lock", timeout=BUILD_TIMEOUT, poll_interval=0.005):
             inputs, tools = _inputs(root), _cached_toolchain(root)
             identity = json.dumps({"inputs": inputs,
                                    "toolchain": tools, "commands": _commands(tools)}, sort_keys=True)
@@ -418,9 +419,9 @@ def cached_build(root: Path) -> Generator[Build]:
                         _prune_cache(cache, _current_cache_entry(cache))
                     raise
             entry = compiled.directory
+            _prune_cache(cache, entry)
             marker = cache / f"lease-{entry.name}-{uuid.uuid4().hex}.lock"
             lease.enter_context(_file_lock(marker, timeout=0))
-            _prune_cache(cache, entry)
         try:
             yield compiled
         finally:
