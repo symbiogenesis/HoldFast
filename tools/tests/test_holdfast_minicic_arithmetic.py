@@ -2,8 +2,10 @@
 """Compare [map shortcuts](../toolchain/minicic_arithmetic.py) with ordinary reduction."""
 
 from itertools import product
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import minicic_arithmetic
 from toolchain import minicic_checker as cic
 
 INDEPENDENT_CASES = True
@@ -126,9 +128,62 @@ Lemma hidden : mnat. Proof. exact two. Qed.
         ensure(env.arithmetic_hits == 0, "shortcut trusted a changed constructor layout")
 
 
+def _shadow() -> None:
+    source = _support()
+    env = _environment(source)
+    env.shadow = True
+    ordinary = _environment(source, arithmetic=False)
+    term = _call("madd", _numeral(3), _numeral(1))
+    normal = cic.whnf(ordinary, term)
+    ensure(normal != _numeral(4) and cic.whnf(env, term) == normal and env.arithmetic_hits == 1,
+           "shadow failed to return the ordinary suspended addition")
+    with patch.object(minicic_arithmetic, "reduce_closed", return_value=_numeral(5)), raises(cic.ShadowError):
+        cic.whnf(env, term)
+
+    def leaking_decline(branch: cic.MiniCicEnv, *_args: object) -> None:
+        branch.defs.clear()
+
+    with patch.object(minicic_arithmetic, "reduce_closed", leaking_decline), raises(cic.ShadowError):
+        cic.whnf(env, term)
+    ensure(env.defs == ordinary.defs, "declined fold touched live declarations")
+    with raises(cic.ExhaustedError):
+        cic.whnf(env, term, fuel=1)
+    with patch.object(minicic_arithmetic, "reduce_closed", return_value=_numeral(4)), raises(cic.ShadowError):
+        cic.whnf(env, term, fuel=1)
+
+    cache = cic._Memo()
+    env._memo = cache
+    zero = _numeral(0)
+    ensure(not cic.convertible(env, term, zero), "bad negative decision")
+    cache.conversions[id(term), id(zero), cic.MAX_CONV_FUEL] = (term, zero, True)
+    with raises(cic.ShadowError):
+        cic.convertible(env, term, zero)
+    cache.reductions[id(term), cic.MAX_CONV_FUEL] = (term, zero)
+    with raises(cic.ShadowError):
+        cic.whnf(env, term)
+
+    client = b"Require Import MapKernel. Definition right : same mbool (meqb mz mz) yes := same_refl mbool yes."
+    units = {"MapKernel": source.encode(), "Client": client}
+    checked = cic.check_gallina_package("Client", units, shadow=True)
+    ensure(checked.accepted and checked.arithmetic_hits > 0
+           and checked == cic.check_gallina_package("Client", units, reference=True), "lost the checked package")
+    reduce = minicic_arithmetic.reduce_closed
+
+    def wrong_equality(branch: cic.MiniCicEnv, op: str, a: cic.Term, b: cic.Term, fuel: int) -> cic.Term | None:
+        answer = reduce(branch, op, a, b, fuel)
+        return cic.Ctor(_BOOL, 1) if answer == cic.Ctor(_BOOL, 0) and op == "MapKernel.meqb" else answer
+
+    with (patch.object(minicic_arithmetic, "reduce_closed", wrong_equality),
+          raises(cic.ShadowError) as mismatch):
+        cic.check_gallina_package("Client", units, shadow=True)
+    ensure("Client.right" in str(mismatch.exception) and "MapKernel.meqb" in str(mismatch.exception),
+           f"lost the first divergent site: {mismatch.exception}")
+
+
 def cases() -> list[Case]:
     return [
         Case("closed map arithmetic agrees with ordinary conversion", _closed_equivalence),
         Case("changed map arithmetic invalidates a dependent claim", _changed_operations),
         Case("map arithmetic checks scope, constructor layout and work bounds", _boundaries),
+        Case("shadow catches corrupted memos, arithmetic and leaking declines", _shadow),
     ]

@@ -26,6 +26,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py prepare markdown --path FILE` | host / guest | Format the selected `.md` files with locked `rumdl` |
 | `python tools/run.py test [--no-cache]` | host / guest | Run the `test_*.py` behavioral test suite, reusing verified unchanged [cached verdicts](#test-and-digest-caching) unless `--no-cache` is passed |
 | `python tools/run.py test --affected [--list]` | host / guest | Run or preview [local test selection](#affected-test-selection) against the last complete passing run |
+| `python tools/run.py test --canary [--list]` | host / guest | Run or preview [regression canaries](#regression-canaries) and local full-suite failures |
 | `python tools/run.py test --only holdfast_hosted_recovery` | host / guest | Check [recovery across providers](../docs/language/application-profile.md#testing-recovery-across-providers) in memory and on SQLite. The guest adds locked binding and effect checks. |
 | `python3 tools/run.py test --only holdfast_common_laws --require-toolchain` | guest | Replay [half-open ranges and comparison laws](../examples/math-packages/common/v1/Common.hf) and an importing client |
 | `python3 tools/run.py test --only holdfast_key_policies --require-toolchain` | guest | Replay [exact and folded key comparisons](../docs/extensions/metaprogramming.md#named-dictionaries-and-explicit-selection), bucket laws and collision checks |
@@ -99,7 +100,8 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-itree` | guest | Check cofixpoint-free copattern guardedness and finite-horizon ITree traces ([guarded ITrees](../docs/extensions/credits-reactive-layouts.md#guarded-interaction-trees)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser check-layout` | guest | Check declarative bitfield disjointness and CHERI 128-bit granule alignment ([bit-level layouts](../docs/extensions/credits-reactive-layouts.md#declarative-bit-level-layouts)); accepts optional `--spec FILE` |
 | `python tools/run.py holdfast-parser saturate-slotted` | guest | Run binder-aware slotted e-graph alpha/beta equality saturation ([slotted e-graphs](../docs/extensions/proof-automation-kernel-diversity.md#slotted-e-graphs-for-binders)); accepts optional `--spec FILE` |
-| `python tools/run.py holdfast-parser check-minicic SOURCE [--dependency UNIT ...] [--reference] [--jobs N] [--dual]` | guest | Check a [minimal-CIC Gallina unit or package](../docs/extensions/proof-automation-kernel-diversity.md#local-gallina-packages). Compare [ordinary and optimized reduction](../docs/extensions/proof-automation-kernel-diversity.md#conversion-and-parallel-checking) or require exact-byte Rocq replay. |
+| `python tools/run.py holdfast-parser check-minicic SOURCE [--dependency UNIT ...] [--reference\|--shadow] [--jobs N] [--dual]` | guest | Check a [minimal-CIC Gallina unit or package](../docs/extensions/proof-automation-kernel-diversity.md#local-gallina-packages). Compare [ordinary and optimized reduction](../docs/extensions/proof-automation-kernel-diversity.md#conversion-and-parallel-checking) or require exact-byte Rocq replay. |
+| `python tools/run.py holdfast-parser trace-elaboration SOURCE --shadow` | guest | [Compare speculative inference and normalization](../docs/tooling/elaboration-prototype.md#elaboration-performance-trials) with fresh replay, including refused attempts and the final output. |
 | `python tools/run.py holdfast-parser check-core-soundness [--spec FILE \| --packet-validator]` | guest | Check synchronous core judgments, inline proof isolation, kinded authority, and all-exit loan restoration. `--packet-validator` replays the packet exit models in Rocq. [Core obligations](../docs/language/core-design.md#proof-obligations-and-proposed-work-packages) |
 | `python tools/run.py holdfast-parser run-repair-trial [--spec FILE] [--replay-rocq]` | guest | Run the `PrepareAndInspect` positive oracle, intended negative neighbors, and 3-scenario repair trial ([composed fixture](../docs/language/core-design.md#composed-qualification-fixture)) |
 | `python tools/run.py holdfast-parser check-handlers [--spec FILE]` | guest | Check lexical handler capture, one-shot disposal, incarnation bounds, and async cancellation laws ([handler contract](../docs/extensions/handlers-async.md#proof-and-admission-obligations)) |
@@ -235,6 +237,31 @@ alignment, and resource accounting belong to the asynchronous systems-resource
 trial. [Model semantics](../docs/language/reference.md#finite-state-model-checking) ·
 [Arena trial](../docs/language/systems-profile.md#fixed-capacity-arena-trial) ·
 [Model-checking extension contract](../docs/tooling/model-checking.md#extension-contract)
+
+### Regression canaries
+
+Use `test --canary` for quick feedback while changing a checker. The
+[pinned cases](toolchain/test_canaries.py) exercise packet evidence,
+erasure, optimizer traps, incremental reads and conversion. Linux and WSL
+also run the native cases, including locked map clients, stale provider
+inputs and proof probes. Run `python3 tools/run.py test --canary` inside
+WSL for that coverage. Add `--list` to check the case names and prerequisites
+without executing the cases.
+
+After an unfiltered behavioral suite fails, the runner adds the failing
+module and case names to `out/test-canaries/host-v1.json` or
+`out/test-canaries/guest-v1.json` in that checkout. A shared final check
+retains every contributing case. Each subsequent canary run includes
+these cases even after repair, including slow cases. Workers also read
+the primary checkout's history for the same platform. Promote a recurring
+failure to the pinned list to cover other checkouts. When renaming or
+retiring a test, review and update its entry in the list and local history.
+
+Canaries require exactly one match and a runnable lane for every case.
+Missing or ambiguous cases, unreadable history and incomplete execution
+fail the run. Canaries always run fresh and leave the complete suite's
+timing hints, passing verdicts and affected-test baseline alone.
+Keep using [candidate validation](#validation-profiles) for landing.
 
 ### Affected test selection
 

@@ -155,22 +155,27 @@ def _require_refusal(directory: Path, units: dict[str, bytes], root: str,
 def _compare_modes(
     units: dict[str, bytes], result: kernel_verdict.Replay, expected: minicic_checker.MiniCicVerdict,
 ) -> dict[str, int]:
-    """Exercise all three paths on identical proof inputs and one false claim."""
+    """Exercise all checking modes on identical proof inputs and one false claim."""
     wrong = {**units, "WrongGap": _FALSE_CLAIM}
     timings: dict[str, int] = {}
-    for mode, jobs, reference in (("reference", 1, True), ("parallel", 2, False)):
+    for mode, jobs, reference in (("reference", 1, True), ("parallel", 2, False), ("shadow", 1, False)):
         start = perf_counter_ns()
-        verdict = minicic_checker.check_gallina_package("MapClaims", units, jobs=jobs, reference=reference)
+        shadow = mode == "shadow"
+        verdict = minicic_checker.check_gallina_package("MapClaims", units, jobs=jobs, reference=reference, shadow=shadow)
         timings[mode + "_ns"] = perf_counter_ns() - start
         if verdict != result.verdict:
             raise ValueError(f"{mode} map replay differs from serial checking: {verdict}")
         if reference and (verdict.arithmetic_hits or verdict.memo_hits):
             raise ValueError("reference replay used a shortcut")
+        if shadow:
+            if not verdict.arithmetic_hits or not verdict.memo_hits:
+                raise ValueError("shadow replay missed an optimization")
+            timings.update(shadow_memo_hits=verdict.memo_hits, shadow_arithmetic_hits=verdict.arithmetic_hits)
         if jobs > 1:
             if not verdict.parallel_bodies:
                 raise ValueError("map replay exercised no parallel bodies")
             timings["parallel_bodies"] = verdict.parallel_bodies
-        refusal = minicic_checker.check_gallina_package("WrongGap", wrong, jobs=jobs, reference=reference)
+        refusal = minicic_checker.check_gallina_package("WrongGap", wrong, jobs=jobs, reference=reference, shadow=shadow)
         if refusal != expected:
             raise ValueError(f"{mode} wrong gap diagnosis changed: {refusal}")
     return {**timings, "serial_ns": result.minicic_ns, "memo_hits": result.verdict.memo_hits,

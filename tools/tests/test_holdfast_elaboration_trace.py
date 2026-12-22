@@ -14,7 +14,7 @@ from toolchain import (
 )
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_protocol import _SurfaceSyntaxDecoder
-from toolchain.elaborate_types import _term
+from toolchain.elaborate_types import _NAT, _apps, _constant, _Term, _term
 from toolchain.hashing import sha256_bytes
 
 
@@ -98,6 +98,48 @@ def _lazy_trial() -> None:
            "trial reported a semantic result before it finished")
 
 
+def _shadow() -> None:
+    checker = elaborate._Elaborator(_SurfaceSyntaxDecoder(b""))
+    trace = elaboration_trace.Recorder(shadow=True)
+    checker.unfolding_trace = trace
+    x = checker.meta(_NAT, {})
+    zero, one, two = (_term("nat", value=i) for i in range(3))
+    plus = _apps(_constant("+"), x, zero)
+    left = _term("pair", _NAT, _NAT, x, plus)
+    right = _term("pair", _NAT, _NAT, one, two)
+    ensure(not checker._try_unify(left, right) and checker.resolve(x) == x, "rollback leaked a solution")
+    ensure(checker._try_unify(x, two) and checker.resolve(x) == two, "lost committed solution")
+    ensure(checker.whnf(plus) == two and checker.whnf(plus) == two, "lost the ordinary result")
+    ensure(trace.shadow is not None and trace.shadow.memo_hits > 0 and trace.shadow.unifications == 2
+           and trace.shadow.rollbacks == 1, "skipped a shadow comparison")
+    checker.work = 2
+    ensure(checker.whnf(plus) == two and checker.work == 0 and trace.shadow is not None
+           and trace.shadow.budget_saves == 1, "audit exhausted a paid lookup's remaining allowance")
+    checker.reset_budget()
+    checker.whnf_cache[id(plus)] = (plus, one)
+    with raises(RuntimeError, msg="blindly used a poisoned weak head"):
+        checker.whnf(plus)
+    with raises(RuntimeError, msg="stale cache changed speculative acceptance"):
+        checker._try_unify(plus, one)
+    checker.whnf_cache.clear()
+
+    attempt = elaborate._Elaborator._unification_error
+
+    def leak(branch: elaborate._Elaborator, a: _Term, b: _Term) -> HoldFastError | None:
+        failure = attempt(branch, a, b)
+        branch.pending_text_builder_capacities.clear()
+        branch.output.append("unverified")
+        return failure
+
+    with patch.object(elaborate._Elaborator, "_unification_error", leak), raises(RuntimeError):
+        checker._try_unify(one, two)
+    ensure(not checker.output, "failed fast branch emitted proof text")
+    checker.work = 0
+    with raises(HoldFastError) as error:
+        checker._try_unify(one, two)
+    ensure(error.exception.kind == "limit", "exhaustion became an ordinary mismatch")
+
+
 def _source_bound() -> None:
     source = ("// café\nmodule Trace;\n"
               "definition Nat Identity(Nat value) => value;\n"
@@ -106,8 +148,11 @@ def _source_bound() -> None:
         syntax = parser.parse_source(compiled, source, surface=True)
         baseline = elaborate.elaborate(source, syntax)
         report = elaboration_trace.report(compiled, source, infer_grades=False, measure_terms=True)
+        replayed = elaboration_trace.report(compiled, source, infer_grades=False, measure_terms=True, shadow=True)
         refused = elaboration_trace.report(compiled, source + b"definition Nat Bad() => true;\n",
-                                           infer_grades=False, measure_terms=False)
+                                           infer_grades=False, measure_terms=False, shadow=True)
+    ensure(replayed["gallina_sha256"] == report["gallina_sha256"] and "shadow" in replayed
+           and "shadow" not in report, "opt-in shadow lost the production result")
     ensure(report["accepted"] is True and report["complete"] is True, "trace lost a checked module")
     ensure(report["source_sha256"] == sha256_bytes(source)
            and report["syntax_sha256"] == sha256_bytes(baseline.syntax)
@@ -132,4 +177,5 @@ def cases() -> list[Case]:
             Case("weak-head reduction retains exact entry and resolution charges", _weak_head_work_charge),
             Case("unfolding truncation preserves retained counters", _limits),
             Case("isolated lazy conversion returns independently expected outcomes", _lazy_trial),
+            Case("shadow isolates speculative unification and checks rollback", _shadow),
             Case("native trace binds source, output, and actual unfolding", _source_bound, lane="toolchain")]

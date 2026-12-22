@@ -197,6 +197,7 @@ def _dual_replay() -> None:
             modes = row["checker_modes"]
             ensure(modes["serial_ns"] == row["minicic_ns"] and modes["parallel_bodies"] > 0
                    and modes["memo_hits"] > 0 and modes["arithmetic_hits"] > 0
+                   and modes["shadow_memo_hits"] > 0 and modes["shadow_arithmetic_hits"] > 0
                    and modes["reference_ns"] > 0 and modes["parallel_ns"] > 0,
                    f"incomplete checker comparison: {modes}")
             for name, digest in row["units"].items():
