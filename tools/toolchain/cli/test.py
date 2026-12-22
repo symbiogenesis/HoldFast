@@ -25,7 +25,17 @@ from io import StringIO
 from pathlib import Path
 
 from tests.harness import Case, Lane
-from toolchain import corpus, env, hashing, proofenv, sharding, test_cache, test_selection, timings
+from toolchain import (
+    corpus,
+    env,
+    hashing,
+    proofenv,
+    sharding,
+    test_cache,
+    test_canaries,
+    test_selection,
+    timings,
+)
 from toolchain.atomic import publish_report
 from toolchain.report import Reporter
 from toolchain.sharding import Shard
@@ -54,6 +64,7 @@ class ModuleReport(Reporter):
         self.seconds = 0.0
         self.worker_seconds = 0.0
         self.failure_messages: list[str] = []
+        self.failed_cases: set[str] = set()
         self.captured_lines: list[str] = []
         self.provenance: test_cache.ModuleProvenance | None = None
 
@@ -251,6 +262,7 @@ def _run_cases(name: str, cases: list[Case] | str, slow: bool,
         try:
             case.fn()
         except (Exception, SystemExit) as err:  # an unexpected exit is a failed case
+            rep.failed_cases.add(case.name)
             failures.append(f"{case.name}: {err}")
         else:
             if case.final_check is not None:
@@ -259,6 +271,7 @@ def _run_cases(name: str, cases: list[Case] | str, slow: bool,
         try:
             check()
         except (Exception, SystemExit) as err:
+            rep.failed_cases.update(names)
             failures.append(f"shared check for {', '.join(names)}: {err}")
     rep.failure_messages.extend(failures)
     if emit:
@@ -327,8 +340,30 @@ def _run_work_item(
     splits: frozenset[str],
     record_provenance: bool = False,
     repo_root: Path | None = None,
+    canaries: test_canaries.Selection | None = None,
+    preview: bool = False,
 ) -> ModuleReport:
     name, worker_shard = item
+    if canaries is not None:
+        started = time.perf_counter()
+        output = StringIO()
+        with redirect_stdout(output), redirect_stderr(output):
+            cases = _load(name)
+            if isinstance(cases, list):
+                try:
+                    cases = test_canaries.resolve(cases, canaries[name], lanes)
+                except ValueError as error:
+                    cases = str(error)
+            if preview and isinstance(cases, list):
+                report = ModuleReport()
+                for case in cases:
+                    report.line(f"run {name}: {case.name} ({case.lane})")
+            else:
+                report = _run_cases(name, cases, True, lanes)
+        if report.findings:
+            report.out.extend(output.getvalue().splitlines())
+        report.seconds = report.worker_seconds = time.perf_counter() - started
+        return report
     return _run_module(
         name,
         slow,
@@ -349,6 +384,7 @@ def _merge_reports(name: str, parts: list[ModuleReport]) -> ModuleReport:
     seen_failures: set[str] = set()
     provs: list[test_cache.ModuleProvenance] = []
     for part in parts:
+        merged.failed_cases.update(part.failed_cases)
         merged.cases += part.cases
         merged.skipped_slow += part.skipped_slow
         merged.skipped_lane += part.skipped_lane
@@ -375,7 +411,7 @@ def _merge_reports(name: str, parts: list[ModuleReport]) -> ModuleReport:
 def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         shard: Shard | None = None, record: Path | None = None,
         require_toolchain: bool = False, *, baseline_root: Path | None = None,
-        affected: bool = False, preview: bool = False, use_cache: bool = False,
+        affected: bool = False, preview: bool = False, use_cache: bool = False, canary: bool = False,
         progress: Callable[[str], None] | None = None) -> Reporter:
     """Run the suite and aggregate its verdicts. Optional record gets module counts and durations."""
     if jobs is not None and jobs < 1:
@@ -384,14 +420,25 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         raise ValueError("--only cannot be combined with --shard")
     if affected and (baseline_root is None or only is not None or shard is not None):
         raise ValueError("affected selection requires an unfiltered checkout")
-    if preview and not affected:
-        raise ValueError("preview requires affected selection")
+    if canary and (affected or baseline_root is None or only is not None or shard is not None or use_cache):
+        raise ValueError("canary selection requires an unfiltered checkout without verdict reuse")
+    if preview and not (affected or canary):
+        raise ValueError("preview requires affected or canary selection")
     if use_cache and affected:
         raise ValueError("verdict cache cannot be combined with --affected")
     rep = Reporter()
     rep.line("=== tests ===")
 
     names = _module_names(only)
+    canaries = None
+    if canary and baseline_root is not None:
+        try:
+            canaries = test_canaries.select(baseline_root, LANE, names)
+        except (OSError, ValueError, RecursionError) as error:
+            rep.report("canaries", "invalid selection:", [str(error)])
+            return rep
+        names = list(canaries)
+        rep.line(f"{LANE} canaries: {sum(map(len, canaries.values()))} required case(s), fresh execution")
     splits = frozenset[str]()
     sources: dict[str, str] = {}
     if shard is not None:
@@ -430,7 +477,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             rep.report("tests", "required lane unavailable:",
                        [f"native toolchain requires {', '.join(missing)}"])
             return rep
-        if baseline_root is not None and only is None and shard is None:
+        if baseline_root is not None and only is None and shard is None and not canary:
             baseline = test_selection.baseline_path(baseline_root, slow=slow, require_toolchain=require_toolchain)
             previous = test_selection.load(baseline) if affected else None
             if not affected or previous is not None:
@@ -483,7 +530,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                     weight = len(raw) * (6 if heavy else 1)
                 fanout = (
                     _fanout_count(raw, len(run_names), worker_budget, heavy=heavy, hint_seconds=hint_seconds)
-                    if shard is None else 1
+                    if shard is None and not canary else 1
                 )
                 if fanout > 1:
                     per_slice = max(1, weight // fanout)
@@ -526,6 +573,8 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                         splits=splits,
                         record_provenance=cache_ctx is not None,
                         repo_root=cache_ctx.root if cache_ctx is not None else None,
+                        canaries=canaries,
+                        preview=preview,
                     ), scheduled_items))
             finally:
                 if previous_workers is None:
@@ -543,6 +592,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         else:
             sources.clear()
         measured_modules: dict[str, float] = {}
+        failures: set[test_canaries.Failure] = set()
         to_store: dict[str, tuple[int, int, int, float, test_cache.ModuleProvenance]] = {}
         for name in names:
             if name in cached_hits:
@@ -570,6 +620,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                     passed.add(name)
                 continue
             part = _merge_reports(name, grouped[name])
+            failures.update((name, case) for case in part.failed_cases)
             if part.cases and not part.findings and not part.skipped_lane:
                 passed.add(name)
             if (
@@ -603,7 +654,20 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             else:
                 rep.line("       test-verdict cache not updated: tracked inputs changed during run")
         hashing.flush_persistent_cache()
-        if not affected and not rep.findings and only is None and shard is None:
+        if canaries is not None:
+            if preview:
+                return rep
+            required = sum(map(len, canaries.values()))
+            if not required or executed != required or skipped_lane or skipped_slow:
+                rep.report("canaries", "incomplete execution:", [f"ran {executed} of {required} required cases"])
+        elif not affected and only is None and shard is None and baseline_root is not None and failures:
+            history = test_canaries.history(baseline_root, LANE)
+            try:
+                test_canaries.remember(history, failures)
+                rep.line(f"       retained {len(failures)} failed case(s) for test --canary in {history}")
+            except (OSError, ValueError, RecursionError) as error:
+                rep.line(f"       failed cases could not be retained in {history}: {error}")
+        if not affected and not canary and not rep.findings and only is None and shard is None:
             _save_timing_hints(timing_hints_path, measured_modules)
             if primary_hints_path is not None and primary_hints_path != timing_hints_path:
                 _save_timing_hints(primary_hints_path, measured_modules)
@@ -641,8 +705,10 @@ def main(argv: list[str] | None = None) -> int:
                                 "INDEPENDENT_CASES = True")
     selection.add_argument("--affected", action="store_true",
                            help="run modules affected since the last complete passing local run")
+    selection.add_argument("--canary", action="store_true",
+                           help="run pinned regression cases and all local full-suite failures fresh")
     parser.add_argument("--list", dest="preview", action="store_true",
-                        help="show --affected decisions without running tests")
+                        help="show --affected or --canary selection without running tests")
     parser.add_argument("--slow", action="store_true",
                         help="include the cases marked slow")
     parser.add_argument("--require-toolchain", action="store_true",
@@ -656,14 +722,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--jobs must be positive")
     if args.only is not None and not args.only.strip():
         parser.error("--only requires a nonempty module-name substring")
-    if args.preview and not args.affected:
-        parser.error("--list requires --affected")
+    if args.preview and not (args.affected or args.canary):
+        parser.error("--list requires --affected or --canary")
 
     report = run(only=args.only, slow=args.slow, jobs=args.jobs, shard=args.shard,
                  record=None if args.preview else timings.take_output_path(), require_toolchain=args.require_toolchain,
                  baseline_root=corpus.find_root() if args.only is None and args.shard is None else None,
-                 affected=args.affected, preview=args.preview,
+                 affected=args.affected, preview=args.preview, canary=args.canary,
                  progress=partial(print, file=sys.stderr, flush=True) if args.only is None and args.shard is None else None,
-                 use_cache=not args.no_cache and args.only is None and args.shard is None and not args.affected)
+                 use_cache=not args.no_cache and args.only is None and args.shard is None
+                 and not args.affected and not args.canary)
     print("\n".join(report.out))
     return 1 if report.findings else 0
