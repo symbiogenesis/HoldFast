@@ -806,7 +806,6 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
     except (OSError, ValueError, RuntimeError) as err:
         rep.report("corpus", "load error(s):", [f"cannot load repository corpus: {err}"])
         return rep
-    raw_cache, text_cache = _load_tracked_caches(root, loaded)
     plan = loaded.get("PLAN.md")
     completion_log = loaded.get(estimates.COMPLETION_LOG)
     missing = [
@@ -816,7 +815,20 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
     ]
     has_editor_syntax = "tools/editor/tree-sitter/grammar.js" in loaded.tracked
     with ThreadPoolExecutor(max_workers=4) as pool:
+        # Start independent checks, including external tools, while reading the files.
+        js_future = pool.submit(javascript_findings, root, loaded, native_examples=native_examples)
+        docs_future = (
+            pool.submit(holdfast_documentation_findings, loaded.docs)
+            if native_examples
+            else None
+        )
         licensing_future = pool.submit(licensing.findings, root, loaded)
+        syntax_future = (
+            pool.submit(highlight_qualification.check_generated, root)
+            if has_editor_syntax
+            else None
+        )
+        raw_cache, text_cache = _load_tracked_caches(root, loaded)
         marks_future = pool.submit(licensing.marks_findings, root, loaded, text_cache=text_cache)
         editorconfig_future = pool.submit(
             editorconfig_findings,
@@ -831,17 +843,6 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
         examples_future = (
             pool.submit(holdfast_example_findings, root, loaded.tracked, raw_cache=raw_cache)
             if native_examples
-            else None
-        )
-        docs_future = (
-            pool.submit(holdfast_documentation_findings, loaded.docs)
-            if native_examples
-            else None
-        )
-        js_future = pool.submit(javascript_findings, root, loaded, native_examples=native_examples)
-        syntax_future = (
-            pool.submit(highlight_qualification.check_generated, root)
-            if has_editor_syntax
             else None
         )
         rocq_future = pool.submit(

@@ -647,10 +647,10 @@ def run(root: Path, *, on_parse: Callable[[str, ast.Module], None] | None = None
                     f"tracks: {err}"])
 
     ty_rep, ruff_rep, imports_rep = Reporter(), Reporter(), Reporter()
-    sources = _read_sources(root / "tools", tracked) if tracked is not None else None
     with ThreadPoolExecutor(max_workers=3) as pool:
-        tasks = [pool.submit(_run_ty, ty_rep, root, tracked),
-                 pool.submit(_run_ruff, ruff_rep, root, tracked, sources=sources)]
+        tasks = [pool.submit(_run_ty, ty_rep, root, tracked)]
+        sources = _read_sources(root / "tools", tracked) if tracked is not None else None
+        tasks.append(pool.submit(_run_ruff, ruff_rep, root, tracked, sources=sources))
         if tracked is not None:
             tasks.append(pool.submit(_run_imports, imports_rep, root, tracked, sources=sources,
                                      on_parse=on_parse))
