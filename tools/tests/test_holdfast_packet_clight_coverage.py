@@ -1,0 +1,140 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Check the [operation inventory](../toolchain/packet_clight_coverage.py) across all execution fragments."""
+
+from copy import deepcopy
+from pathlib import Path
+from typing import cast
+from unittest.mock import patch
+
+import tests.test_holdfast_packet_clight_caller as caller
+import tests.test_holdfast_packet_clight_decision as decision
+import tests.test_holdfast_packet_clight_disjoint as disjoint
+import tests.test_holdfast_packet_clight_fill as fill
+import tests.test_holdfast_packet_clight_guards as guards
+import tests.test_holdfast_packet_clight_header as header
+import tests.test_holdfast_packet_clight_reject as reject
+import toolchain.packet_clight_representation as representation
+from tests.harness import TOOLS, Case, ensure, raises
+from toolchain import (
+    packet_clight_caller,
+    packet_clight_coverage,
+    packet_clight_decision,
+    packet_clight_disjoint,
+    packet_clight_dump,
+    packet_clight_fill,
+    packet_clight_guards,
+    packet_clight_header,
+    packet_clight_loop,
+    packet_clight_reader,
+    packet_clight_reject,
+)
+from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import json_digest
+
+type Record = dict[str, object]
+
+
+def _fixture() -> tuple[Record, Record, dict[str, Record]]:
+    """Exercise the real fragment binders, substituting only the separate kernel subprocesses."""
+    _, checksum = caller._fixture()
+    rows = packet_clight_dump._records(checksum, "operations")[:19]
+    for module in (decision, disjoint, fill, guards, header, reject):
+        rows.extend(packet_clight_dump._records(module._manifest(), "operations"))
+    for row in rows:
+        row["label"] = f"{row['token']}_site"
+    manifest: Record = {"operations": rows}
+    internal: Record = {"reader": {"nodes": list(packet_clight_reader.NODES)}}
+    reports = {}
+
+    def unit(_work: Path, _name: str, _source: bytes, expected: dict[str, tuple[str, ...]], *_controls: object) -> Record:
+        return {"statement_sha256": dict.fromkeys(expected, "a" * 64), "theorem_assumptions": expected}
+
+    with patch.object(representation, "_unit", side_effect=unit):
+        for group, run, nodes in (
+            ("caller", representation._caller, packet_clight_caller.NODES),
+            ("loop", representation._loop, packet_clight_loop.NODES),
+            ("decision", representation._decision, packet_clight_decision.NODES),
+            ("header", representation._header, packet_clight_header.NODES),
+            ("guards", representation._guards, packet_clight_guards.NODES),
+            ("disjoint", representation._disjoint, packet_clight_disjoint.NODES),
+            ("fill", representation._fill, packet_clight_fill.NODES),
+            ("rejections", representation._rejections, packet_clight_reject.NODES),
+        ):
+            observation: Record = {"nodes": list(nodes), "nodes_sha256": sha256_bytes(("\n".join(nodes) + "\n").encode())}
+            internal[group] = observation
+            reports[group] = run(Path(), b"proof", observation, manifest)
+    return manifest, internal, reports
+
+
+def _coverage() -> None:
+    manifest, internal, reports = _fixture()
+    sources = packet_clight_dump._records(manifest, "operations")
+    sources.append({**sources[0], "token": "__vos_typed_94_117", "label": "__vos_typed_94_117_site",
+                    "function_id": 94, "operation_id": 117})
+    coverage, binding = packet_clight_coverage.observed_coverage(manifest, internal, reports)
+    rows = packet_clight_dump._records(coverage, "rows")
+    by_token = {row["token"]: row for row in rows}
+    ensure(len(by_token) == len(rows) == coverage["assumed"] == 205 and coverage["discharged"] == 0
+           and coverage["rows_sha256"] == json_digest(rows) and coverage["silent_stores"] == 19
+           and coverage["silent_preserving"] == 186 and coverage["outside_fragment"] == ["__vos_typed_94_117"],
+           "the obligation inventory must cover each observed token once and distinguish unproved code")
+    ensure(all(row["trace"] == "E0" and row["law_status"] == "assumed" and row["implementation_theorem"] is None
+               and row["type_theorem"] in cast("Record", reports[str(row["group"])]["statement_sha256"])
+               for row in rows), "type checks do not prove the required semantic laws")
+    ensure(by_token["__vos_typed_94_45"]["clight_signature"] == "u8(u8)"
+           and by_token["__vos_typed_94_47"]["clight_signature"] == "i32(i32)"
+           and by_token["__vos_typed_55_11"]["type_theorem"] == "fill_store_types"
+           and by_token["__vos_typed_94_28"]["primitive"] == "FieldAddr"
+           and by_token["__vos_typed_94_29"]["primitive"] == "CopyPtr",
+           "lost the operation kind, width or Clight signature")
+    ensure(binding.count('(op "__vos_typed_') == 205, "missing generated obligations")
+    proof = (TOOLS / "toolchain/PacketClightCoverage.v").read_bytes()
+    with patch.object(representation, "_unit", return_value={}) as replay:
+        report = representation._coverage(Path(), proof, manifest, internal, reports)
+    _, name, unit, assumptions, scrub, address = replay.call_args.args
+    ensure(name == "PacketClightCoverage.v" and unit == proof + binding.encode()
+           and report["binding_sha256"] == sha256_bytes(binding.encode()), "wrong coverage replay")
+    ensure({key: len(value) for key, value in assumptions.items()} == {
+        "observed_coverage": 0, "distinct_operations": 0, "required_laws": 6, "covered_rejection": 7,
+    }, "unexpected coverage theorem inventory")
+    for (original, replacement, token), role in ((scrub, "WriteInt"), (address, "CopyPtr")):
+        ensure(binding.count(original) == 1 and replacement not in binding and role in replacement
+               and token in original and token in replacement, "operation mutation must keep its token and signature")
+
+
+def _refusals() -> None:
+    manifest, internal, reports = _fixture()
+    for mutation in ("duplicate", "omission", "same_signature", "wrong_width", "wrong_effect",
+                     "lost_statement", "lost_assumptions", "promoted", "duplicate_source", "extra_node"):
+        sources, nodes, proofs = deepcopy((manifest, internal, reports))
+        operations = packet_clight_dump._records(sources, "operations")
+        selected = packet_clight_dump._records(proofs["rejections"], "additional_operations")
+        if mutation == "duplicate":
+            selected[-1] = selected[-2]
+        elif mutation == "omission":
+            selected.pop()
+        elif mutation == "same_signature":
+            selected[-2]["primitive"] = "CopyPtr"
+        elif mutation == "wrong_width":
+            store, = (op for op in operations if op["function_id"] == 55 and not op["result_kind"])
+            cast("Record", store["operation"])["width"] = 4
+        elif mutation == "wrong_effect":
+            operations[0]["ordered_effects"] = ["memory_write"]
+        elif mutation in ("lost_statement", "lost_assumptions"):
+            field = "statement_sha256" if mutation == "lost_statement" else "theorem_assumptions"
+            del cast("Record", proofs["fill"][field])["fill_store_types"]
+        elif mutation == "promoted":
+            proofs["rejections"]["external_call_laws_proved"] = True
+        elif mutation == "duplicate_source":
+            operations.append(operations[0])
+        else:
+            cast("list[str]", cast("Record", nodes["loop"])["nodes"]).append("move 501 __vos_typed_81_13 i#45:u64")
+        with raises(ValueError, msg=f"accepted packet coverage mutation {mutation}"):
+            packet_clight_coverage.observed_coverage(sources, nodes, proofs)
+
+
+def cases() -> list[Case]:
+    return [
+        Case("Clight packet operation laws cover the exact observed fragment", _coverage),
+        Case("Clight packet cross-unit coverage fails closed on missing, stale and promoted laws", _refusals),
+    ]
