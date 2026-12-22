@@ -583,7 +583,8 @@ def _unfound(names: list[str]) -> list[str]:
 
 
 def _run_imports(rep: Reporter, root: Path, tracked: frozenset[str], *,
-                 sources: Mapping[str, str | OSError | UnicodeDecodeError] | None = None) -> None:
+                 sources: Mapping[str, str | OSError | UnicodeDecodeError] | None = None,
+                 on_parse: Callable[[str, ast.Module], None] | None = None) -> None:
     """Check banned imports outside functions, including class and if bodies missed by TID253/PLC0415.
     Recognized guards can exclude a platform.
     """
@@ -610,6 +611,8 @@ def _run_imports(rep: Reporter, root: Path, tracked: frozenset[str], *,
         except (SyntaxError, ValueError) as err:
             findings.append(f"{module} cannot be parsed: {err}")
             continue
+        if on_parse is not None:
+            on_parse(text, tree)
         for site in _platform_imports(tree, banned):
             behind = "no sys.platform check" if site.test is None else \
                 f"`{ast.unparse(site.test)}`"
@@ -630,7 +633,7 @@ def _run_imports(rep: Reporter, root: Path, tracked: frozenset[str], *,
                "body or where a sys.platform check keeps a platform from it")
 
 
-def run(root: Path) -> Reporter:
+def run(root: Path, *, on_parse: Callable[[str, ast.Module], None] | None = None) -> Reporter:
     """Run `ty`, `ruff`, and the platform-import scan concurrently across `root` and merge their reports."""
     rep = Reporter()
     rep.line("=== tools ===")
@@ -649,7 +652,8 @@ def run(root: Path) -> Reporter:
         tasks = [pool.submit(_run_ty, ty_rep, root, tracked),
                  pool.submit(_run_ruff, ruff_rep, root, tracked, sources=sources)]
         if tracked is not None:
-            tasks.append(pool.submit(_run_imports, imports_rep, root, tracked, sources=sources))
+            tasks.append(pool.submit(_run_imports, imports_rep, root, tracked, sources=sources,
+                                     on_parse=on_parse))
         for done in tasks:
             done.result()
     for part in (ty_rep, ruff_rep, imports_rep):

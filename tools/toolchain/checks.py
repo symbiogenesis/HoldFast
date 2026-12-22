@@ -193,26 +193,34 @@ def glyph_findings(
     return findings
 
 
-def _comment_and_docstring_chunks(rel: str, text: str) -> list[tuple[int, str]]:
+type _Docstrings = list[tuple[int, str]]
+
+
+def _docstrings(tree: ast.Module) -> _Docstrings:
+    """Collect document text and locations without retaining the syntax tree."""
+    chunks: _Docstrings = []
+    pending = deque[ast.AST]([tree])
+    while pending:
+        node = pending.popleft()
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            doc = ast.get_docstring(node, clean=False)
+            if doc is not None and "](" in doc:
+                chunks.append((node.body[0].lineno, doc))
+        # Only suites can contain declarations. Follow their statement lists in AST order.
+        for field, children in ast.iter_fields(node):
+            if field in {"body", "orelse", "handlers", "finalbody", "cases"}:
+                pending.extend(children)
+    return chunks
+
+
+def _comment_and_docstring_chunks(
+    rel: str, text: str, docstrings: Mapping[str, _Docstrings] | None = None,
+) -> list[tuple[int, str]]:
     chunks: list[tuple[int, str]] = []
     if rel.endswith(".py"):
         try:
-            tree = ast.parse(text, filename=rel)
-            pending = deque[ast.AST]([tree])
-            while pending:
-                node = pending.popleft()
-                if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                    body = node.body
-                    if (
-                        body
-                        and isinstance(body[0], ast.Expr)
-                        and isinstance(body[0].value, ast.Constant)
-                        and isinstance(body[0].value.value, str)
-                    ):
-                        chunks.append((body[0].lineno, body[0].value.value))
-                # Only suites can contain declarations with docstrings.
-                pending.extend(child for child in ast.iter_child_nodes(node)
-                               if isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)))
+            shared = docstrings.get(text) if docstrings is not None else None
+            chunks.extend(shared if shared is not None else _docstrings(ast.parse(text, filename=rel)))
             # Every comment link has a # before its ]( on the same physical line.
             if _PYTHON_COMMENT_LINK_RE.search(text):
                 chunks.extend(
@@ -241,6 +249,7 @@ def source_ref_findings(
     loaded: corpus.Corpus,
     *,
     text_cache: Mapping[str, str] | None = None,
+    docstrings: Mapping[str, _Docstrings] | None = None,
 ) -> list[str]:
     """Verify relative Markdown links and #fragments in source comments and docstrings."""
     findings: list[str] = []
@@ -262,7 +271,7 @@ def source_ref_findings(
         if "](" not in text:
             continue
         parent_rel = posixpath.dirname(rel)
-        for lineno, chunk in _comment_and_docstring_chunks(rel, text):
+        for lineno, chunk in _comment_and_docstring_chunks(rel, text, docstrings):
             for match in _LINK_RE.finditer(chunk):
                 url = match.group(2)
                 if (
@@ -790,7 +799,8 @@ def _load_tracked_caches(root: Path, loaded: corpus.Corpus) -> tuple[dict[str, b
     return raw_cache, text_cache
 
 
-def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, native_examples: bool = True) -> Reporter:
+def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, native_examples: bool = True,
+        docstrings: Mapping[str, _Docstrings] | None = None) -> Reporter:
     """Run all repository hygiene, licensing, source-reference, and plan-summary checks."""
     rep = Reporter()
     rep.line("=== check ===" if native_examples else "=== check (portable) ===")
@@ -822,7 +832,8 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
             text_cache=text_cache,
         )
         glyphs_future = pool.submit(glyph_findings, root, loaded.tracked, text_cache=text_cache)
-        source_refs_future = pool.submit(source_ref_findings, root, loaded, text_cache=text_cache)
+        source_refs_future = pool.submit(source_ref_findings, root, loaded, text_cache=text_cache,
+                                         docstrings=docstrings)
         examples_future = (
             pool.submit(holdfast_example_findings, root, loaded.tracked, raw_cache=raw_cache)
             if native_examples
@@ -923,13 +934,21 @@ def run(root: Path, *, loaded: corpus.Corpus | RuntimeError | None = None, nativ
 
 def run_gate(root: Path, *, native_examples: bool = True) -> Reporter:
     """Run check, markdown, and typecheck in one unified static gate."""
+    docstrings: dict[str, _Docstrings] = {}
+
+    def collect(text: str, tree: ast.Module) -> None:
+        # Share completed results by exact source text. A miss still parses independently.
+        if "](" in text:
+            docstrings[text] = _docstrings(tree)
+
     with ThreadPoolExecutor(max_workers=3) as pool:
-        type_future = pool.submit(typecheck.run, root)
+        type_future = pool.submit(typecheck.run, root, on_parse=collect)
         try:
             loaded: corpus.Corpus | RuntimeError = corpus.load(root)
         except (OSError, ValueError, RuntimeError) as error:
             loaded = RuntimeError(str(error))
-        check_future = pool.submit(run, root, loaded=loaded, native_examples=native_examples)
+        check_future = pool.submit(run, root, loaded=loaded, native_examples=native_examples,
+                                   docstrings=docstrings)
         markdown_future = pool.submit(markdown.run, root, loaded=loaded)
         rep = check_future.result()
         rep.extend(markdown_future.result())

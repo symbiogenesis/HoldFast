@@ -27,15 +27,37 @@ def _shared_corpus_and_verdicts() -> None:
     with patch.object(corpus, "load", return_value=loaded) as load, \
             patch.object(checks, "run", return_value=check_report) as check, \
             patch.object(markdown, "run", return_value=markdown_report) as lint, \
-            patch.object(checks.typecheck, "run", return_value=type_report):
+            patch.object(checks.typecheck, "run", return_value=type_report) as analyze:
         report = checks.run_gate(root, native_examples=False)
     load.assert_called_once_with(root)
-    check.assert_called_once_with(root, loaded=loaded, native_examples=False)
+    shared = check.call_args.kwargs["docstrings"]
+    check.assert_called_once_with(root, loaded=loaded, native_examples=False, docstrings=shared)
     lint.assert_called_once_with(root, loaded=loaded)
     ensure(report.findings == 3 and report.out == expected,
            "sharing the corpus lost an independent verdict or changed report ordering")
     ensure("first" in report.out[1] and "second" in report.out[3] and "third" in report.out[5],
            "the static gate must retain all three components' findings in order")
+
+    # Supply the same callbacks in a fixed order so this tests reuse even under load.
+    text = ('import fcntl\n'
+            'try:\n    pass\nfinally:\n'
+            '    class Guard:\n        """[doc](old.md)"""\n'
+            '# [comment](also.md)\n')
+    imports = Reporter()
+    with patch.object(checks.typecheck, "_banned", return_value=(frozenset({"fcntl"}), [])):
+        checks.typecheck._run_imports(imports, root, frozenset({"guard.py"}),
+                                     sources={"guard.py": text}, on_parse=analyze.call_args.kwargs["on_parse"])
+    ensure(imports.findings == 1, "sharing the parse lost the banned import")
+    name = "tools/guard.py"
+    source = corpus.Corpus(root, [], {}, [name])
+    with patch.object(checks.ast, "parse", side_effect=AssertionError("reparsed shared source")):
+        links = checks.source_ref_findings(root, source, text_cache={name: text}, docstrings=shared)
+    ensure(len(links) == 2 and ":6:" in links[0] and "old.md" in links[0] and "also.md" in links[1],
+           f"sharing docstrings lost locations or comments: {links!r}")
+    current = {name: text.replace("old.md", "new.md")}
+    changed = checks.source_ref_findings(root, source, text_cache=current, docstrings=shared)
+    ensure(changed == checks.source_ref_findings(root, source, text_cache=current) and "new.md" in changed[0],
+           "a changed source reused stale docstrings")
 
 
 def _shared_load_failure() -> None:
