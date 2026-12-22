@@ -182,6 +182,17 @@ private union SecretMsg
            "freeze_description_protocol failed internal validation")
     ensure(frozen_external.descriptors["Alpha.Net.SecretKey"].opaque,
            "frozen external protocol failed to preserve opacity")
+    ensure([f.name for f in frozen_external.fields_for("Alpha.Net.Packet")] == ["Tag", "Length"],
+           "record fields changed order")
+    for opaque in ("Alpha.Net.Envelope", "Alpha.Net.SecretKey"):
+        with raises(ValueError, msg="a partial field list could be mistaken for complete structure"):
+            frozen_external.fields_for(opaque)
+    with raises(ValueError):
+        frozen_external.fields_for("Packet")
+    with raises(ValueError):
+        frozen_external.fields_for("Alpha.Net.Packet", variant="Tag")
+    with raises(ValueError):
+        freeze_description_protocol(reify_module_descriptors(ROOT, mod_b.replace(b"u8 Length", b"u8 Tag")))
     ensure(
         frozen_internal.protocol_sha256
         == freeze_description_protocol(internal_a, requester_module="Alpha.Net").protocol_sha256,
@@ -415,6 +426,17 @@ private union HiddenPacket
             requester_module="Client.Mod",
         )
     ensure(opaque_err.exception.kind == "opaque_type", f"expected opaque_type refusal: {opaque_err.exception}")
+    protocol = freeze_description_protocol(reify_module_descriptors(ROOT, source, requester_module="Client.Mod"),
+                                           requester_module="Client.Mod")
+    ensure(protocol.fields_for("Net.Wire.Packet", variant="TagPing") == (), "nullary constructor acquired fields")
+    ensure([(f.name, f.type_repr) for f in protocol.fields_for("Net.Wire.Packet", variant="TagData")]
+           == [("Length", "u8"), ("Payload", "Span<byte>")], "constructor fields crossed arms or lost types")
+    for variant in (None, "Missing"):
+        with raises(ValueError):
+            protocol.fields_for("Net.Wire.Packet", variant=variant)
+    with raises(HygienicError) as payload_error:
+        derive_indexed_codec(ROOT, source.replace(b"Span<byte>", b"u32"), "Packet", wire_format, capacity=4)
+    ensure("requires a byte span" in str(payload_error.exception), str(payload_error.exception))
 
     # 2. Mismatched field order must be refused.
     swapped_format = WireFormat(

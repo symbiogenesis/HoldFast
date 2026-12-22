@@ -16,14 +16,15 @@ _THEOREMS = (
 )
 
 
-def _run(directory: Path, *command: str) -> str:
+def run_native(directory: Path, *command: str) -> str:
     process = subprocess.run(command, cwd=directory, timeout=30, capture_output=True, text=True, check=False)
     if process.returncode:
         raise ValueError(f"{command[0]} exited {process.returncode}: {process.stderr}")
     return process.stdout
 
 
-def _measure(directory: Path, unit: str, names: tuple[str, str]) -> dict[str, dict[str, int]]:
+def measure_functions(directory: Path, unit: str, names: tuple[str, ...]) -> dict[str, dict[str, int]]:
+    """Read static frames and code sizes for selected external symbols in a C object."""
     stack = {}
     for line in (directory / f"{unit}.su").read_text(encoding="utf-8").splitlines():
         location, size, category = line.split("\t")
@@ -33,7 +34,7 @@ def _measure(directory: Path, unit: str, names: tuple[str, str]) -> dict[str, di
                 raise ValueError(f"{name} has a variable stack frame")
             stack[name] = int(size)
     code = {}
-    for line in _run(directory, "nm", "-S", "--defined-only", f"{unit}.o").splitlines():
+    for line in run_native(directory, "nm", "-S", "--defined-only", f"{unit}.o").splitlines():
         parts = line.split()
         if len(parts) == 4 and parts[2] == "T" and parts[3] in names:
             code[parts[3]] = int(parts[1], 16)
@@ -47,18 +48,18 @@ def replay_c(code: str, baseline: bytes) -> dict[str, object]:
         directory = Path(tmp)
         (directory / "loops.c").write_text(code, encoding="utf-8")
         (directory / "baseline.c").write_bytes(baseline)
-        results: dict[str, object] = {"compiler": _run(directory, "cc", "--version").splitlines()[0]}
+        results: dict[str, object] = {"compiler": run_native(directory, "cc", "--version").splitlines()[0]}
         for level in ("-O0", "-O2"):
             for unit in ("loops", "baseline"):
-                _run(directory, "cc", "-std=c11", "-pedantic", "-Wall", "-Wextra", "-Werror",
-                     level, "-fno-inline", "-fstack-usage", "-c", f"{unit}.c")
-            _run(directory, "cc", "baseline.o", "loops.o", "-o", "compare")
-            output = _run(directory, "./compare")
+                run_native(directory, "cc", "-std=c11", "-pedantic", "-Wall", "-Wextra", "-Werror",
+                           level, "-fno-inline", "-fstack-usage", "-c", f"{unit}.c")
+            run_native(directory, "cc", "baseline.o", "loops.o", "-o", "compare")
+            output = run_native(directory, "./compare")
             if output != "worker and publication traces agree\n":
                 raise ValueError("missing bounded-call replay")
             results[level] = {
-                **_measure(directory, "loops", ("Work", "Publish")),
-                **_measure(directory, "baseline", ("BaselineWork", "BaselinePublish")),
+                **measure_functions(directory, "loops", ("Work", "Publish")),
+                **measure_functions(directory, "baseline", ("BaselineWork", "BaselinePublish")),
                 "observations": output.strip(),
             }
         return results

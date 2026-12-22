@@ -322,7 +322,7 @@ public Nat Groups(Nat count, Nat size)
 | Conditional statement | `if (c) { ... } else { ... }` | P (final statement, both branches return), M |
 | Match statement | `match (e) { Pattern [when cond] => { ... }, ... }`, exhaustive; `== expr` pins an outer value and `Pattern as name` binds whole plus parts | M |
 | Range loop | `foreach (let i in low..high) invariant P { ... }` | M |
-| Collection loop | `foreach (let x in xs)`, `foreach (in x in xs)`, `foreach (ref x in xs)` select value, shared-read, and exclusive element iteration | M (selected models), D ([represented iteration](first-release.md#ownership-libraries)) |
+| Collection loop | `foreach (let x in xs)`, `foreach (in x in xs)`, `foreach (ref x in xs)` select value, shared-read, and exclusive element iteration. Add `, let i` as in `foreach (in x, let i in xs)` for the [zero-based position](first-release.md#sequence-models-and-iteration). | M (selected models), D ([represented iteration](first-release.md#ownership-libraries)) |
 | While loop | `while (c) invariant P decreases m { ... }` | M |
 | [Ownership loop](#ownership-loops) | `loop (T x = move seed) invariant P decreases m { ... }` yields a value | S |
 | Scoped disposal | `using let h = init;` invokes `IDispose.Dispose(in h)` returning `Unit` on fallthrough, `return`, and `?` for the rest of the enclosing block (skipping disposal if `?` exits from `init`) | M |
@@ -452,6 +452,11 @@ Repeat the mode of each ordinary loan argument at the call site. The
 flow facts. The [synchronous core](core-design.md#loans-and-control-flow) defines
 restoration, iteration boundaries and escapes. An implicit `ref` receiver
 reserves before argument evaluation and becomes exclusive at the call.
+For a local, scoped or exclusive loan that escapes illegally, the flow
+checker points to the return and, when available, the borrow site.
+Local storage ends on return. Return an owned value or borrow storage
+supplied by the caller. An exclusive loan needs a permitted result origin
+or restoration before the exit.
 [Receiver rule](core-design.md#two-phase-receiver-borrows) ·
 [Source acceptance evidence](core-design.md#borrow-analysis-promotion)
 
@@ -657,6 +662,15 @@ transfer obligations to the selected payload bindings. Returning the aggregate
 forwards them. The prototype accepts transfers to constructors and executable
 parameters of checked verdict type. Abstract type parameters need a resource
 constraint outside the current fragment.
+
+Use [`MapError`](../../examples/math-packages/helpers/v1/Values.hf) to
+change the error type before propagation. The success branch preserves
+the value and skips the conversion. The failure branch applies the
+specified conversion once. The [frame-size client](../../examples/math-packages/encoding/v1/Frames.hf)
+maps a length conversion and a size overflow to separate cases. Its
+mathematical definition uses `MapError` directly. The executable adapters
+match on concrete verdict types and prove agreement with that definition.
+The `?` operator propagates the resulting case with the same exit duties.
 
 **Parsed example** (propagation and a checked operation):
 

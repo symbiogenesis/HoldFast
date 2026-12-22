@@ -454,6 +454,8 @@ def reify_module_descriptors(
         if kind not in {"record", "union"}:
             continue
         name = _located_text(decl.get("name"), f"{kind} name")
+        if name in descriptors:
+            raise ValueError(f"duplicate descriptor for '{module_name}.{name}'")
         visibility = _visibility_from_modifiers(decl.get("modifiers"))
         generics = tuple(
             _format_generic_param(g) for g in _as_list(decl.get("generics"), f"{kind} generics")
@@ -619,6 +621,24 @@ class FrozenDescriptionProtocol:
     coherence_verified: bool
     privacy_verified: bool
 
+    def fields_for(self, type_id: str, *, variant: str | None = None) -> tuple[FieldDescriptor, ...]:
+        """Visit a visible record or a single union constructor in declaration order."""
+        descriptor = self.descriptors.get(type_id)
+        if descriptor is None:
+            raise ValueError(f"unknown qualified type '{type_id}'")
+        if descriptor.opaque:
+            raise ValueError(f"opaque descriptor '{type_id}' cannot be traversed")
+        if descriptor.kind == "record":
+            if variant is not None:
+                raise ValueError(f"record '{type_id}' has no constructors to select")
+            return descriptor.fields
+        if variant is None:
+            raise ValueError(f"union '{type_id}' requires an explicit constructor")
+        for case in descriptor.variants:
+            if case.name == variant:
+                return case.fields
+        raise ValueError(f"unknown constructor '{variant}' on '{type_id}'")
+
     def to_dict(self) -> dict[str, object]:
         return {
             "schema_version": self.schema_version,
@@ -653,18 +673,18 @@ def _validate_descriptor_entry(
             f"non-deterministic or tampered descriptor_sha256 for '{descriptor.type_id}': "
             f"expected {expected_sha256}, got {descriptor.descriptor_sha256}"
         )
-    if requester_module is not None and requester_module != descriptor.module:
-        if descriptor.visibility != "public":
-            if (
-                not descriptor.opaque
-                or descriptor.fields
-                or descriptor.variants
-                or descriptor.public_contracts
-            ):
-                raise ValueError(
-                    f"non-public descriptor '{descriptor.type_id}' leaked structure to '{requester_module}'"
-                )
-        elif any(f.visibility != "public" for f in descriptor.fields):
+    if len({v.name for v in descriptor.variants}) != len(descriptor.variants):
+        raise ValueError(f"duplicate constructor on '{descriptor.type_id}'")
+    external = requester_module is not None and requester_module != descriptor.module
+    if (external and descriptor.visibility != "public" and
+            (not descriptor.opaque or descriptor.fields or descriptor.variants or descriptor.public_contracts)):
+        raise ValueError(
+            f"non-public descriptor '{descriptor.type_id}' leaked structure to '{requester_module}'"
+        )
+    for fields in (descriptor.fields, *(v.fields for v in descriptor.variants)):
+        if len({f.name for f in fields}) != len(fields):
+            raise ValueError(f"duplicate field on '{descriptor.type_id}'")
+        if external and any(f.visibility != "public" for f in fields):
             raise ValueError(
                 f"descriptor '{descriptor.type_id}' leaked private field(s) to '{requester_module}'"
             )

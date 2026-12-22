@@ -1038,6 +1038,7 @@ def _validate_wire_against_descriptor(
             f"only 1-byte u8 length prefixes are supported, got {wire_format.length_prefix_bytes}",
         )
     by_name = {v.name: v for v in descriptor.variants}
+    frozen = freeze_description_protocol((descriptor,))
     seen_tags: set[int] = set()
     seen_variants: set[str] = set()
 
@@ -1067,7 +1068,8 @@ def _validate_wire_against_descriptor(
 
         dv = by_name[wv.variant_name]
         wire_names = tuple(wf.name for wf in wv.fields)
-        desc_names = tuple(df.name for df in dv.fields)
+        fields = frozen.fields_for(descriptor.type_id, variant=dv.name)
+        desc_names = tuple(df.name for df in fields)
         if wire_names != desc_names:
             raise HygienicError(
                 "wire_mismatch",
@@ -1075,8 +1077,12 @@ def _validate_wire_against_descriptor(
             )
 
         preceding_scalar_fields: set[str] = set()
-        for wf, df in zip(wv.fields, dv.fields, strict=True):
+        for wf, df in zip(wv.fields, fields, strict=True):
             if wf.wire_type in {"bytes", "length_prefixed_bytes"}:
+                if df.type_repr not in {"Span<byte>", "Span<u8>"}:
+                    raise HygienicError(
+                        "wire_mismatch", f"payload '{wf.name}' requires a byte span, got '{df.type_repr}'",
+                    )
                 if wf.length_field is None and wf.max_length is None:
                     raise HygienicError(
                         "wire_mismatch",

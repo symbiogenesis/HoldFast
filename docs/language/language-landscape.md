@@ -60,6 +60,27 @@ separates computation use from type use. HoldFast can infer type use for
 Inferring a permission or a security label from a use count would conflate
 [different properties](../assurance/verification-strategy.md#reading-the-graded-type-claims).
 
+## Valk
+
+Valk's [indexed borrows](https://valk-lang.dev/docs/borrows) let one loop
+bind an element and its position. HoldFast's [indexed collection loop](loan-analysis.md#indexed-collection-iteration)
+exposes the index used by the iteration proof. In the
+[search client](../../examples/math-packages/sequences/v1/Search.hf),
+`foreach (in item, let i in keys)` returns the first matching position
+without maintaining a separate counter.
+
+Several other conveniences have a natural home in libraries and tools.
+
+| Valk design | HoldFast decision |
+| --- | --- |
+| [Error wrapping](https://valk-lang.dev/docs/errors) | [Map the error](reference.md#errors-and-failure) at the layer that understands it, then propagate with `?`. Distinguish a bad length from overflow when computing the frame size. |
+| [In-place map updates](https://valk-lang.dev/docs/maps) | [Increment a frequency](../tooling/bounded-collections.md#counting-by-key) with one scan. Missing keys, exhausted capacity and overflow have explicit outcomes. |
+| [Buffer reuse](https://valk-lang.dev/blog/valk-0-11) | [Transcode into caller storage](../tooling/elaboration-prototype.md#encoding-a-field) with disjoint spans. Preserve the destination on short input or insufficient space. |
+| [Modes](https://valk-lang.dev/docs/modes) | Pass an [explicit key policy](../extensions/metaprogramming.md#named-dictionaries-and-explicit-selection) so equality and bucket selection agree across a package boundary. |
+| [Arenas and links](https://valk-lang.dev/docs/arenas) | [Publish a self-link](first-release.md#typed-links-in-a-bounded-pool) with the initialized node. Check pool identity and generation on traversal, even when the index still fits. |
+| [Compile-time field iteration](https://valk-lang.dev/docs/compile-time) | Visit [visible descriptors](../extensions/metaprogramming.md#frozen-schema-1-description-protocol) in declaration order and check a separate wire format against them. |
+| [Test failures and benchmarks](https://valk-lang.dev/docs/testing) | Show [replayed operand values](../tooling/tooling-protocols.md#standalone-clause-diagnostics) on failed checks. Separate setup, copy counting and proof replay from [timed operations](../tooling/elaboration-prototype.md#measuring-bounded-updates). |
+
 ## Rattle and AnTT
 
 [Rattle](https://github.com/anthropics/rattle) and HoldFast both let a

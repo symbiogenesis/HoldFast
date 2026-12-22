@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: Apache-2.0
+module Math.Keys;
+
+/// Pick one canonical key for equality and bucket selection.
+public record Policy<T>(Fn(T) -> Nat Canonical);
+
+/// Preserve the exact numeric key.
+public definition Policy<Nat> Exact() => Policy<Nat>(key => key);
+
+/// Treat only the ASCII capitals A through Z as their lowercase equivalents.
+public definition Policy<Nat> AsciiFold() => Policy<Nat>(key => if (65 <= key && key <= 90) key + 32
+else key);
+
+/// Project a key through the caller's selected policy.
+public definition Nat Code<T>(Policy<T> policy, T key) => let project = policy.Canonical in project(key);
+
+/// Two keys are equivalent exactly when their codes agree.
+public definition bool Equal<T>(Policy<T> policy, T a, T b) => Code(policy, a) == Code(policy, b);
+
+/// Compute a bucket in a nonempty table. Collisions still need an equality check.
+public definition Nat Bucket<T>(Policy<T> policy, T key, Nat capacity)
+    requires capacity > 0
+=> Code(policy, key) % capacity;
+
+private lemma Remainder(Nat a, Nat b, Nat capacity)
+    requires capacity > 0
+    requires a == b
+    ensures a % capacity == b % capacity
+proof
+{
+    assert a % capacity == b % capacity;
+}
+
+/// Equivalent keys always select the same bucket under this policy.
+public lemma SameBucket<T>(Policy<T> policy, T a, T b, Nat capacity)
+    requires capacity > 0
+    requires Code(policy, a) == Code(policy, b)
+    ensures Bucket(policy, a, capacity) == Bucket(policy, b, capacity)
+proof
+{
+    assert Bucket(policy, a, capacity) == Bucket(policy, b, capacity) by Remainder(Code(policy, a), Code(policy, b), capacity);
+}
+
+/// The projected index is safe even for a one-bucket table.
+public lemma InBounds<T>(Policy<T> policy, T key, Nat capacity)
+    requires capacity > 0
+    ensures Bucket(policy, key, capacity) < capacity
+proof
+{
+    assert Code(policy, key) % capacity < capacity;
+}

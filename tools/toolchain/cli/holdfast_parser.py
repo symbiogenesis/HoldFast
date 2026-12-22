@@ -513,6 +513,25 @@ def _run_test_package(root: Path, args: argparse.Namespace) -> dict[str, object]
     return package_cases.run_manifest(root, args.manifest, names=args.case, list_only=args.list)
 
 
+def _run_inspect_fields(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import meta_descriptors
+
+    source = read_source(args.source)
+    descriptors = meta_descriptors.reify_module_descriptors(
+        root, source.data, requester_module=args.requester_module,
+    )
+    frozen = meta_descriptors.freeze_description_protocol(descriptors, requester_module=args.requester_module)
+    fields = frozen.fields_for(args.type_id, variant=args.variant)
+    target = frozen.descriptors[args.type_id]
+    ensure_unchanged(source)
+    return {
+        "schema": frozen.schema_version, "type_id": target.type_id, "variant": args.variant,
+        "requester_module": args.requester_module, "source_sha256": target.source_sha256,
+        "descriptor_sha256": target.descriptor_sha256, "protocol_sha256": frozen.protocol_sha256,
+        "fields": [field.to_dict() for field in fields],
+    }
+
+
 def _run_derive_codec(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import meta_construction, meta_descriptors
 
@@ -1218,6 +1237,12 @@ def _run_check_hosted_rain(_root: Path, args: argparse.Namespace) -> dict[str, o
     return report
 
 
+def _run_word_benchmark(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import word_benchmark
+
+    return word_benchmark.measure(root, replay=args.replay_rocq)
+
+
 def _run_check_pool(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import bounded_pool
 
@@ -1240,6 +1265,7 @@ def _run_check_pool(_root: Path, args: argparse.Namespace) -> dict[str, object]:
         }
     verdicts = checker.qualify_builtin(verify_rocq=args.rocq)
     return {
+        "link_proofs": list(bounded_pool.verify_links()) if args.rocq else None,
         "accepted": all(v.matches(s) for v, s in zip(verdicts, checker.builtin_qualification_specs(), strict=True)),
         "results": [
             {
@@ -2040,6 +2066,12 @@ def main(argv: list[str] | None = None) -> int:
     selection.add_argument("--save-baseline", type=Path, help="record a complete passing run for local selection")
     selection.add_argument("--affected", type=Path, help="select affected cases against a complete local baseline")
     package_tests.add_argument("--list", action="store_true", help="list selected cases without executing them")
+    fields = commands.add_parser("inspect-fields", help="visit reified fields in declaration order")
+    fields.set_defaults(report=_run_inspect_fields)
+    fields.add_argument("source", type=Path)
+    fields.add_argument("type_id", help="qualified Module.Type name")
+    fields.add_argument("--variant", help="required for a union")
+    fields.add_argument("--requester-module", required=True, help="module whose visibility rules apply")
     codec = commands.add_parser(
         "derive-codec", help="reify a union descriptor and derive a bounded HoldFast codec hygienically",
     )
@@ -2682,6 +2714,9 @@ def main(argv: list[str] | None = None) -> int:
     unfoldings.add_argument("source", type=Path)
     unfoldings.add_argument("--infer-grades", action="store_true")
     unfoldings.add_argument("--measure-terms", action="store_true", help="measure sharing in emitted typed terms")
+    words = commands.add_parser("benchmark-word-count", help="measure key copies, native size and word updates")
+    words.set_defaults(report=_run_word_benchmark)
+    words.add_argument("--replay-rocq", action="store_true", help="time uncached source proofs separately")
     benchmark = commands.add_parser("benchmark-elaboration", help="measure dependent elaboration and term sharing")
     benchmark.add_argument("--size", type=int, choices=range(1, 65), action="append", metavar="1..64",
                            help="workload size (repeatable, defaults to 8, 16, and 32)")

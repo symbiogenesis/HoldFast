@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: Apache-2.0
+module Client.Tags;
+
+import Math.Keys;
+
+/// A bucket match filters candidates. Compare the full key before reporting a hit.
+public definition bool Matches(Keys.Policy<Nat> policy, Nat stored, Nat query) => Keys.Bucket(policy, stored, 16) == Keys.Bucket(policy, query, 16) && Keys.Equal(policy, stored, query);
+
+/// The bucket filter keeps every equivalent key.
+public lemma NoFalseMiss(Keys.Policy<Nat> policy, Nat stored, Nat query)
+    requires Keys.Code(policy, stored) == Keys.Code(policy, query)
+    ensures Matches(policy, stored, query)
+proof
+{
+    assert Keys.Bucket(policy, stored, 16) == Keys.Bucket(policy, query, 16) by Keys.SameBucket(policy, stored, query, 16);
+    assert Keys.Equal(policy, stored, query);
+    assert Matches(policy, stored, query);
+}
+
+/// Compare A/a and Z/z, check the adjacent punctuation and reject an A/Q collision.
+public lemma TagExamples()
+    ensures !Matches(Keys.Exact(), 65, 97)
+    ensures Matches(Keys.AsciiFold(), 65, 97)
+    ensures Matches(Keys.AsciiFold(), 90, 122)
+    ensures !Matches(Keys.AsciiFold(), 64, 96)
+    ensures !Matches(Keys.AsciiFold(), 91, 123)
+    ensures Keys.Bucket(Keys.Exact(), 65, 16) == 1
+    ensures Keys.Bucket(Keys.Exact(), 65, 16) == Keys.Bucket(Keys.Exact(), 81, 16)
+    ensures !Matches(Keys.Exact(), 65, 81)
+proof
+{
+    assert !Matches(Keys.Exact(), 65, 97);
+    assert Matches(Keys.AsciiFold(), 65, 97);
+    assert Matches(Keys.AsciiFold(), 90, 122);
+    assert !Matches(Keys.AsciiFold(), 64, 96);
+    assert !Matches(Keys.AsciiFold(), 91, 123);
+    assert Keys.Bucket(Keys.Exact(), 65, 16) == 1;
+    assert Keys.Bucket(Keys.Exact(), 65, 16) == Keys.Bucket(Keys.Exact(), 81, 16);
+    assert !Matches(Keys.Exact(), 65, 81);
+}

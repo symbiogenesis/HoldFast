@@ -134,6 +134,18 @@ and [independent descriptor review](https://github.com/symbiogenesis/FreeHold/bl
 
 ### Named dictionaries and explicit selection
 
+The [key library](../../examples/math-packages/key-policies/v1/Keys.hf)
+uses an ordinary `Policy<T>` record today. A pure projection from `T` to
+`Nat` supplies both equality and the code reduced modulo the table size.
+`SameBucket` and `InBounds` cover any projection and positive capacity.
+The [locked tag client](../../examples/math-packages/key-client/v1/Tags.hf)
+passes `Keys.Exact()` or `Keys.AsciiFold()` explicitly. The latter equates
+ASCII capitals with their lowercase forms. In a 16-bucket table, A and Q
+collide under exact comparison. The client compares their codes and
+rejects the match. Selecting a different policy for an existing table
+requires rebuilding the table or proving that its placements and equality
+classes still agree.
+
 The proposed extension lets a library publish several named dictionaries for
 one interface and implementing type. Each dictionary checks the interface's
 methods, laws, effects and resource contracts under the normal package rules.
@@ -152,6 +164,22 @@ change to the list or chosen dictionary must recheck the dependent uses.
 [Cinch signatures and instances](https://cinch.systems/reference/07-modules-and-packages/)
 
 ### Frozen schema-1 description protocol
+
+Use `inspect-fields` to walk a record in declaration order. For example,
+this prints the offset, length and count fields of the word counter.
+
+```console
+python tools/run.py holdfast-parser inspect-fields examples/word_count_spans.hf Examples.WordCountSpans.Entry --requester-module Client.Audit
+```
+
+For a union, supply `--variant NAME`. A nullary case gives an empty list.
+An unknown or missing case, duplicate name or opaque representation fails.
+The requester's module determines the descriptor view. The report binds
+the source, descriptor and frozen protocol and includes the fields' types,
+modifiers and grades. It describes source declarations before elaboration.
+It cannot grant access or determine byte offsets. The codec derivation
+uses the same `fields_for` traversal to check field order and require byte
+spans for payloads.
 
 [meta_descriptors.py](../../tools/toolchain/meta_descriptors.py) freezes the
 schema-1 typed introspection protocol (`DESCRIPTION_PROTOCOL_SCHEMA = 1`) over

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "key-client"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Client.Tags" = "Tags.hf"
+
+[dependencies]
+key-policies = "v1"

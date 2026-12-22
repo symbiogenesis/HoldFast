@@ -13,6 +13,7 @@ from toolchain import (
     rocq_cache,
     solver_ledger,
     sync_lowering,
+    word_benchmark,
 )
 from toolchain.ast import HoldFastError
 
@@ -118,8 +119,25 @@ def _native() -> None:
         ensure("word step " in str(rejected.exception), str(rejected.exception))
 
 
+def _benchmark() -> None:
+    result = word_benchmark.measure(_ROOT)
+    native = cast("dict[str, object]", result["native"])
+    cases = cast("dict[str, dict[str, list[int]]]", native["cases"])
+    ensure(native["entry_capacity"] == 2 and native["key_capacity_bytes"] == 3
+           and native["calls_per_batch"] == 1024 and result["uncached_source_proof"] is None,
+           "wrong benchmark capacity or unexpected proof timing")
+    for name, copies in (("insert", 1024), ("hit_at_capacity", 0), ("refuse_at_capacity", 0)):
+        ensure(cases[name]["copied_bytes_per_batch"] == [copies] * 7 and len(cases[name]["batch_ns"]) == 7,
+               f"wrong copy count or warmup retained for {name}")
+    with raises(ValueError):
+        word_benchmark._samples("1024 7 56 40\n" + "0 0\n" * 21)
+    with raises(ValueError):
+        word_benchmark._samples("1024 7 56 40\n1 1\n")
+
+
 def cases() -> list[Case]:
     return [
         Case("mathematical word-count and represented descriptor proofs, alias refusal", _source_proofs, lane="toolchain"),
         Case("word-count paths, full keys, scratch reuse, overflow and three mutants", _native, lane="toolchain"),
+        Case("separate word update timing and key-store counts", _benchmark, lane="toolchain"),
     ]

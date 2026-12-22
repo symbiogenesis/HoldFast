@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Review changes against the compiler's public inventory, including the examples.
 [exports]
+"Math.Keys" = ["Policy", "Exact", "AsciiFold", "Code", "Equal", "Bucket", "SameBucket", "InBounds"]
+"Client.Tags" = ["Matches", "NoFalseMiss", "TagExamples"]
 "Math.Common" = [
     "Contains", "Length", "IntersectsAt", "Less", "Min", "Max", "IntersectionLength",
     "InRange", "LengthEnd", "EmptyLength", "SplitLength", "OffsetBound", "InIntersection",
@@ -29,6 +31,8 @@
 "Find a proof" = "Math.Common.OffsetBound"
 
 [laws]
+"Math.Keys.Bucket" = ["Math.Keys.SameBucket", "Math.Keys.InBounds"]
+"Client.Tags.Matches" = ["Client.Tags.NoFalseMiss", "Client.Tags.TagExamples"]
 "Math.Common.Contains" = ["Math.Common.InRange"]
 "Math.Common.Length" = ["Math.Common.LengthEnd", "Math.Common.EmptyLength", "Math.Common.SplitLength", "Math.Common.OffsetBound", "Client.Slices.SplitSlice"]
 "Math.Common.IntersectionLength" = ["Client.Slices.WindowEdges"]
@@ -47,6 +51,8 @@
 "Math.Text.Append" = ["Client.Encoding.CapacityCases"]
 
 [related]
+"Math.Keys.Policy" = ["Math.Keys.Exact", "Math.Keys.AsciiFold", "Math.Keys.Code", "Math.Keys.Equal", "Math.Keys.Bucket"]
+"Math.Keys.Equal" = ["Client.Tags.Matches", "Collections.Bytes.Lookup"]
 "Math.Common.OffsetBound" = ["Client.Slices.SliceIndex", "Sequences.Order.SliceIndex"]
 "Math.Common.Before" = ["Client.Slices.PrefixMiss"]
 "Sequences.Search.LowerBound" = ["Settings.Lookup.Locate", "Settings.Lookup.FirstMatch", "Settings.Lookup.Gap", "Settings.Lookup.PastEnd", "Sequences.Search.BinarySearch"]

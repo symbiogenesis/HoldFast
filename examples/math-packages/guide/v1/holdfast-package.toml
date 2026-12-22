@@ -11,6 +11,7 @@ inputs = ["catalog.toml"]
 [dependencies]
 containers = "v1"
 encoding = "v1"
+key-client = "v1"
 sequences = "v1"
 settings = "v1"
 slices = "v1"
