@@ -5322,6 +5322,30 @@ def _postfix_indexing_and_indexed_assignment() -> None:
     _refuses(oob_vec_write, "type", "in bounds")
 
 
+def _nested_assignment_permissions() -> None:
+    singleton = _member(_variable("Seq"), "Singleton")
+    grid = _call(singleton, _call(singleton, _call("Cell", _int_lit("3", "u32"))))
+    item = _index_expr(_index_expr(_variable("grid"), _natural(0)), _natural(0))
+    field = _member(item, "X")
+    value = _int_lit("4", "u32")
+    for target, rhs, refusal in (
+        (item, _call("Cell", value), "immutable binding 'grid'"),
+        (field, value, "immutable record 'grid'"),
+    ):
+        for declare in (_var_stmt, _let_stmt):
+            fixture = _Fixture("Assignment")
+            fixture.record("Cell", (("X", _type("u32")),))
+            fixture.function(
+                "Write", _type("u32"), (),
+                _block_stmts(declare("grid", grid), _assign_stmt(target, "=", rhs), _return_stmt(field)),
+                block=True, contracts=(_contract("ensures", _binary("==", _variable("result"), value)),),
+            )
+            if declare is _var_stmt:
+                elaborate(*fixture.response())
+            else:
+                _refuses(fixture, "type", refusal)
+
+
 def _bounded_while_loops_and_decreases_contracts() -> None:
     fixture = _Fixture("BoundedWhile")
     fixture.function(
@@ -7687,6 +7711,7 @@ def cases() -> list[Case]:
             Case("characters-conversions-patterns-and-formatting", _characters_conversions_patterns_and_formatting),
             Case("structural-equality-and-seq-contains", _structural_equality_and_seq_contains),
             Case("postfix-indexing-and-indexed-assignment", _postfix_indexing_and_indexed_assignment),
+            Case("nested element and field write permissions", _nested_assignment_permissions),
             Case("bounded-while-loops-and-decreases-contracts", _bounded_while_loops_and_decreases_contracts),
             Case("proof-blocks-requires-and-multi-ensures", _proof_blocks_requires_and_multi_ensures),
             Case("record-member-methods-and-contracts", _record_member_methods_and_contracts),

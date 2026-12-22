@@ -870,6 +870,44 @@ class _StatementsMixin:
                 span_write_val=span_write_val,
             )
 
+    def _check_slots_write(
+        self: _Elaborator,
+        slots: _Term,
+        elem_t: _Term,
+        cap_t: _Term,
+        idx_t: _Term,
+        updated: dict[str, _Binding],
+        site: Node,
+    ) -> None:
+        can_w = _apps(_constant("Slots_CanWrite"), elem_t, cap_t, slots)
+        if not self._prove_bool_precondition(can_w, updated):
+            raise self.fail(
+                "type",
+                "cannot prove Slots has valid tag and write permission (Slots.CanWrite)",
+                site,
+            )
+        live_t = _apps(_constant("Slots_LiveCount"), elem_t, cap_t, slots)
+        lt_live = _apps(_constant("int_lt_usize"), idx_t, live_t)
+        eq_live = _apps(_constant("int_eq_usize"), idx_t, live_t)
+        cap_u = self._slots_cap_usize_term(cap_t)
+        lt_cap = (
+            _apps(_constant("int_lt_usize"), idx_t, cap_u)
+            if self.whnf(cap_u).kind == "int"
+            else _apps(_constant("<"), _app(_constant("int_to_nat_usize"), idx_t), cap_t)
+        )
+        if not (
+            self._prove_bool_precondition(lt_live, updated)
+            or (
+                self._prove_bool_precondition(eq_live, updated)
+                and self._prove_bool_precondition(lt_cap, updated)
+            )
+        ):
+            raise self.fail(
+                "type",
+                "cannot prove Slots indexed write is in bounds (index < LiveCount or (index == LiveCount and index < capacity))",
+                site,
+            )
+
     def _build_collection_element_write(
         self: _Elaborator,
         col_b: _Binding,
@@ -897,34 +935,7 @@ class _StatementsMixin:
         if head == _constant("Slots") and len(type_args) == 2:
             elem_t, cap_t = type_args[0], type_args[1]
             idx_t = self._slots_usize_arg(idx_node, updated)
-            can_w = _apps(_constant("Slots_CanWrite"), elem_t, cap_t, col_b.term)
-            if not self._prove_bool_precondition(can_w, updated):
-                raise self.fail(
-                    "type",
-                    "cannot prove Slots has valid tag and write permission (Slots.CanWrite)",
-                    site,
-                )
-            live_t = _apps(_constant("Slots_LiveCount"), elem_t, cap_t, col_b.term)
-            lt_live = _apps(_constant("int_lt_usize"), idx_t, live_t)
-            eq_live = _apps(_constant("int_eq_usize"), idx_t, live_t)
-            cap_u = self._slots_cap_usize_term(cap_t)
-            lt_cap = (
-                _apps(_constant("int_lt_usize"), idx_t, cap_u)
-                if self.whnf(cap_u).kind == "int"
-                else _apps(_constant("<"), _app(_constant("int_to_nat_usize"), idx_t), cap_t)
-            )
-            if not (
-                self._prove_bool_precondition(lt_live, updated)
-                or (
-                    self._prove_bool_precondition(eq_live, updated)
-                    and self._prove_bool_precondition(lt_cap, updated)
-                )
-            ):
-                raise self.fail(
-                    "type",
-                    "cannot prove Slots indexed write is in bounds (index < LiveCount or (index == LiveCount and index < capacity))",
-                    site,
-                )
+            self._check_slots_write(col_b.term, elem_t, cap_t, idx_t, updated, site)
             d_val = self._sequence_lookup_default(elem_t, _apps(_constant("Slots_Model"), elem_t, cap_t, col_b.term))
             old_elem = _apps(_constant("Slots_Read"), elem_t, cap_t, d_val, col_b.term, idx_t)
             rhs_t = rhs_b_fn(old_elem)
@@ -1102,51 +1113,52 @@ class _StatementsMixin:
         if target["kind"] == "member":
             recv_node = self._unwrap_group(self.node(target["value"]))
             fname = self.name(target["name"])
+            index_chain: list[Node] | None = None
             if recv_node["kind"] == "index":
-                index_chain: list[Node] = []
-                cur_idx_n = recv_node
-                while cur_idx_n["kind"] == "index":
-                    index_chain.append(cur_idx_n)
-                    cur_idx_n = self._unwrap_group(self.node(cur_idx_n["value"]))
+                index_chain = []
+                while recv_node["kind"] == "index":
+                    index_chain.append(recv_node)
+                    recv_node = self._unwrap_group(self.node(recv_node["value"]))
                 index_chain.reverse()
-                if cur_idx_n["kind"] != "name":
-                    raise self.fail("type", "member assignment requires a named record variable target", target)
-                rname = self.name(cur_idx_n["name"])
-                if rname not in updated:
-                    raise self.fail("name", f"unknown identifier '{rname}'", cur_idx_n)
-                if rname in self.frozen_collections:
-                    raise self.fail("type", f"cannot mutate collection '{rname}' while iterating over it", statement)
-                if rname in self.uninitialized_out_params:
-                    raise self.fail(
-                        "type",
-                        f"cannot mutate field '{fname}' of uninitialized 'out' parameter '{rname}'; initialize the whole value first",
-                        target,
-                    )
-                if rname in self.local_borrows and self.local_borrows[rname][0] != "ref":
-                    raise self.fail(
-                        "type",
-                        f"cannot mutate field '{fname}' through shared 'in' borrow '{rname}' (write-through-shared)",
-                        target,
-                    )
-                if rname in self.indexed_local_borrows and self.indexed_local_borrows[rname].mode != "ref":
-                    raise self.fail(
-                        "type",
-                        f"cannot mutate field '{fname}' through shared 'in' borrow '{rname}' (write-through-shared)",
-                        target,
-                    )
-                if rname not in self.mutable_locals:
-                    raise self.fail(
-                        "type",
-                        f"cannot mutate field '{fname}' of immutable record '{rname}'; declare it with 'var' or 'ref'",
-                        target,
-                    )
-                if rname in self.local_borrows:
-                    self._refresh_local_borrows(updated, target)
-                elif rname in self.indexed_local_borrows:
-                    self._check_indexed_local_borrow_access(rname, updated, target)
-                cur_b = updated[rname]
-                if self._is_readonly_span(cur_b.term):
-                    raise self.fail("type", f"cannot mutate a read-only 'in' parameter '{rname}'", target)
+            if recv_node["kind"] != "name":
+                raise self.fail("type", "member assignment requires a named record variable target", target)
+            rname = self.name(recv_node["name"])
+            if rname not in updated:
+                raise self.fail("name", f"unknown identifier '{rname}'", recv_node)
+            if rname in self.frozen_collections:
+                raise self.fail("type", f"cannot mutate collection '{rname}' while iterating over it", statement)
+            if rname in self.uninitialized_out_params:
+                raise self.fail(
+                    "type",
+                    f"cannot mutate field '{fname}' of uninitialized 'out' parameter '{rname}'; initialize the whole value first",
+                    target,
+                )
+            # Only a direct field write can use the shared ref alias refresh below.
+            writable_modes = ("ref", "shared_ref") if index_chain is None else ("ref",)
+            if (
+                rname in self.local_borrows and self.local_borrows[rname][0] not in writable_modes
+            ) or (
+                rname in self.indexed_local_borrows and self.indexed_local_borrows[rname].mode != "ref"
+            ):
+                raise self.fail(
+                    "type",
+                    f"cannot mutate field '{fname}' through shared 'in' borrow '{rname}' (write-through-shared)",
+                    target,
+                )
+            if rname not in self.mutable_locals and not (index_chain is None and rname in self.shared_ref_locals):
+                raise self.fail(
+                    "type",
+                    f"cannot mutate field '{fname}' of immutable record '{rname}'; declare it with 'var' or 'ref'",
+                    target,
+                )
+            if rname in self.local_borrows:
+                self._refresh_local_borrows(updated, target)
+            elif rname in self.indexed_local_borrows:
+                self._check_indexed_local_borrow_access(rname, updated, target)
+            cur_b = updated[rname]
+            if self._is_readonly_span(cur_b.term):
+                raise self.fail("type", f"cannot mutate a read-only 'in' parameter '{rname}'", target)
+            if index_chain is not None:
                 rhs_b_val = self.expression(rhs_expr, updated)
                 self._consume_call_updates(updated, statement)
 
@@ -1208,44 +1220,6 @@ class _StatementsMixin:
                 updated[rname] = new_col_m
                 self._refresh_local_borrows(updated, statement)
                 return updated
-            if recv_node["kind"] != "name":
-                raise self.fail("type", "member assignment requires a named record variable target", target)
-            rname = self.name(recv_node["name"])
-            if rname not in updated:
-                raise self.fail("name", f"unknown identifier '{rname}'", recv_node)
-            if rname in self.frozen_collections:
-                raise self.fail("type", f"cannot mutate collection '{rname}' while iterating over it", statement)
-            if rname in self.uninitialized_out_params:
-                raise self.fail(
-                    "type",
-                    f"cannot mutate field '{fname}' of uninitialized 'out' parameter '{rname}'; initialize the whole value first",
-                    target,
-                )
-            if rname in self.local_borrows and self.local_borrows[rname][0] not in {"ref", "shared_ref"}:
-                raise self.fail(
-                    "type",
-                    f"cannot mutate field '{fname}' through shared 'in' borrow '{rname}' (write-through-shared)",
-                    target,
-                )
-            if rname in self.indexed_local_borrows and self.indexed_local_borrows[rname].mode != "ref":
-                raise self.fail(
-                    "type",
-                    f"cannot mutate field '{fname}' through shared 'in' borrow '{rname}' (write-through-shared)",
-                    target,
-                )
-            if rname not in self.mutable_locals and rname not in self.shared_ref_locals:
-                raise self.fail(
-                    "type",
-                    f"cannot mutate field '{fname}' of immutable record '{rname}'; declare it with 'var' or 'ref'",
-                    target,
-                )
-            if rname in self.local_borrows:
-                self._refresh_local_borrows(updated, target)
-            elif rname in self.indexed_local_borrows:
-                self._check_indexed_local_borrow_access(rname, updated, target)
-            cur_b = updated[rname]
-            if self._is_readonly_span(cur_b.term):
-                raise self.fail("type", f"cannot mutate a read-only 'in' parameter '{rname}'", target)
             rec_type = self.whnf(cur_b.type)
             head, type_args = self.spine(rec_type)
             if head.kind != "const" or not isinstance(head.value, str) or head.value not in self.records_by_type:
@@ -1287,76 +1261,13 @@ class _StatementsMixin:
         if target["kind"] == "index":
             recv_node = self._unwrap_group(self.node(target["value"]))
             idx_node = self.node(target["index"])
+            index_chain_i: list[Node] | None = None
             if recv_node["kind"] == "index":
-                index_chain_i: list[Node] = [target]
-                cur_in = recv_node
-                while cur_in["kind"] == "index":
-                    index_chain_i.append(cur_in)
-                    cur_in = self._unwrap_group(self.node(cur_in["value"]))
+                index_chain_i = [target]
+                while recv_node["kind"] == "index":
+                    index_chain_i.append(recv_node)
+                    recv_node = self._unwrap_group(self.node(recv_node["value"]))
                 index_chain_i.reverse()
-                if cur_in["kind"] != "name":
-                    raise self.fail("type", "indexed assignment requires a named mutable variable target", target)
-                rname = self.name(cur_in["name"])
-                if rname not in updated:
-                    raise self.fail("name", f"unknown identifier '{rname}'", cur_in)
-                if rname in self.frozen_collections:
-                    raise self.fail("type", f"cannot mutate collection '{rname}' while iterating over it", statement)
-                if rname in self.uninitialized_out_params:
-                    raise self.fail(
-                        "type",
-                        f"cannot mutate indexed element of uninitialized 'out' parameter '{rname}'; initialize the whole value first",
-                        target,
-                    )
-                if rname in self.indexed_local_borrows:
-                    if self.indexed_local_borrows[rname].mode != "ref":
-                        raise self.fail(
-                            "type",
-                            f"cannot mutate indexed element through shared 'in' borrow '{rname}' (write-through-shared)",
-                            target,
-                        )
-                    self._check_indexed_local_borrow_access(rname, updated, target)
-                if rname not in self.mutable_locals:
-                    raise self.fail(
-                        "type",
-                        f"cannot mutate indexed element of immutable binding '{rname}'; declare it with 'var' or 'ref'",
-                        target,
-                    )
-                cur_b = updated[rname]
-                if self._is_readonly_span(cur_b.term):
-                    raise self.fail("type", f"cannot mutate a read-only 'in' parameter '{rname}'", target)
-                rhs_b_i = self.expression(rhs_expr, updated)
-                self._consume_call_updates(updated, statement)
-
-                def apply_nested_write(col_b: _Binding, chain_idx: int) -> _Binding:
-                    idx_cur = self.node(index_chain_i[chain_idx]["index"])
-                    if chain_idx == len(index_chain_i) - 1:
-                        cur_h, cur_ta = self.spine(self.whnf(col_b.type))
-                        expected_elem = _U8 if cur_h == _constant("Span") else cur_ta[0]
-                        self.unify(rhs_b_i.type, expected_elem)
-                        return self._build_collection_element_write(
-                            col_b, idx_cur, lambda _old: rhs_b_i.term, updated, statement
-                        )
-                    cur_h, cur_ta = self.spine(self.whnf(col_b.type))
-                    if cur_h not in {_constant("Vec"), _constant("Seq"), _constant("Slots")}:
-                        raise self.fail(
-                            "type",
-                            "nested indexed assignment target must have outer type Vec, Seq, or Slots",
-                            target,
-                        )
-                    sub_ty = cur_ta[0]
-                    return self._build_collection_element_write(
-                        col_b,
-                        idx_cur,
-                        lambda old_elem: apply_nested_write(_Binding(old_elem, sub_ty), chain_idx + 1).term,
-                        updated,
-                        statement,
-                    )
-
-                new_nested = apply_nested_write(cur_b, 0)
-                if self._write_through_borrow(rname, new_nested, updated, statement):
-                    return updated
-                updated[rname] = new_nested
-                return updated
             if recv_node["kind"] != "name":
                 raise self.fail("type", "indexed assignment requires a named mutable variable target", target)
             rname = self.name(recv_node["name"])
@@ -1387,6 +1298,39 @@ class _StatementsMixin:
             cur_b = updated[rname]
             if self._is_readonly_span(cur_b.term):
                 raise self.fail("type", f"cannot mutate a read-only 'in' parameter '{rname}'", target)
+            if index_chain_i is not None:
+                rhs_b_i = self.expression(rhs_expr, updated)
+                self._consume_call_updates(updated, statement)
+
+                def apply_nested_write(col_b: _Binding, chain_idx: int) -> _Binding:
+                    idx_cur = self.node(index_chain_i[chain_idx]["index"])
+                    cur_h, cur_ta = self.spine(self.whnf(col_b.type))
+                    if chain_idx == len(index_chain_i) - 1:
+                        expected_elem = _U8 if cur_h == _constant("Span") else cur_ta[0]
+                        self.unify(rhs_b_i.type, expected_elem)
+                        return self._build_collection_element_write(
+                            col_b, idx_cur, lambda _old: rhs_b_i.term, updated, statement
+                        )
+                    if cur_h not in {_constant("Vec"), _constant("Seq"), _constant("Slots")}:
+                        raise self.fail(
+                            "type",
+                            "nested indexed assignment target must have outer type Vec, Seq, or Slots",
+                            target,
+                        )
+                    sub_ty = cur_ta[0]
+                    return self._build_collection_element_write(
+                        col_b,
+                        idx_cur,
+                        lambda old_elem: apply_nested_write(_Binding(old_elem, sub_ty), chain_idx + 1).term,
+                        updated,
+                        statement,
+                    )
+
+                new_nested = apply_nested_write(cur_b, 0)
+                if self._write_through_borrow(rname, new_nested, updated, statement):
+                    return updated
+                updated[rname] = new_nested
+                return updated
             cur_type = self.whnf(cur_b.type)
             head, type_args = self.spine(cur_type)
             span_idx_t: _Term | None = None
@@ -1418,34 +1362,7 @@ class _StatementsMixin:
                 elem_t, cap_t = type_args[0], type_args[1]
                 idx_t = self._slots_usize_arg(idx_node, updated)
                 rhs_t = self.check(rhs_expr, elem_t, updated)
-                can_w = _apps(_constant("Slots_CanWrite"), elem_t, cap_t, cur_b.term)
-                if not self._prove_bool_precondition(can_w, updated):
-                    raise self.fail(
-                        "type",
-                        "cannot prove Slots has valid tag and write permission (Slots.CanWrite)",
-                        statement,
-                    )
-                live_t = _apps(_constant("Slots_LiveCount"), elem_t, cap_t, cur_b.term)
-                lt_live = _apps(_constant("int_lt_usize"), idx_t, live_t)
-                eq_live = _apps(_constant("int_eq_usize"), idx_t, live_t)
-                cap_u = self._slots_cap_usize_term(cap_t)
-                lt_cap = (
-                    _apps(_constant("int_lt_usize"), idx_t, cap_u)
-                    if self.whnf(cap_u).kind == "int"
-                    else _apps(_constant("<"), _app(_constant("int_to_nat_usize"), idx_t), cap_t)
-                )
-                if not (
-                    self._prove_bool_precondition(lt_live, updated)
-                    or (
-                        self._prove_bool_precondition(eq_live, updated)
-                        and self._prove_bool_precondition(lt_cap, updated)
-                    )
-                ):
-                    raise self.fail(
-                        "type",
-                        "cannot prove Slots indexed write is in bounds (index < LiveCount or (index == LiveCount and index < capacity))",
-                        statement,
-                    )
+                self._check_slots_write(cur_b.term, elem_t, cap_t, idx_t, updated, statement)
                 new_col_b = _Binding(
                     _apps(_constant("Slots_Write"), elem_t, cap_t, cur_b.term, idx_t, rhs_t), cur_b.type
                 )

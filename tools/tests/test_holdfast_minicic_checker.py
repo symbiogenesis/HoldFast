@@ -28,6 +28,7 @@ from toolchain.minicic_checker import (
     Ind,
     InductiveDecl,
     Lam,
+    LetIn,
     MiniCicEnv,
     MiniCicError,
     Prod,
@@ -36,6 +37,7 @@ from toolchain.minicic_checker import (
     TypeSort,
     _GallinaKernelModuleParser,
     _Memo,
+    check_fix_guard,
     check_gallina_package,
     convertible,
     parse_and_check_gallina,
@@ -273,6 +275,31 @@ def _dual_kernel_rocq_and_minicic_agreement() -> None:
         solver_ledger.audit(report.stdout, 7, "DualKernelCorpus", ())
         reported_axioms = rocq_cache.check_kernel(directory, ["dual_corpus"])
         ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+
+
+def _structural_guard_traversal() -> None:
+    env = MiniCicEnv()
+    nat = Ind("nat")
+    # Under one more binder the recursive function and its strict subterm move to 3 and 1.
+    call = App(Rel(3), Rel(1))
+    for binder in (Prod("x", nat, call), Lam("x", nat, call), LetIn("x", Rel(0), nat, call), Fix("g", 0, nat, call)):
+        check_fix_guard(env, binder, fix_rel=2, rec_arg=0, rec_ind="nat", rec_roots={1}, strict_subterms={0})
+
+    bare = Rel(2)
+    loop = App(bare, Rel(1))
+    for term, reason in (
+        (Prod("x", bare, nat), "bare unapplied"),
+        (Lam("x", nat, Rel(3)), "bare unapplied"),
+        (Fix("g", 0, bare, nat), "bare unapplied"),
+        (LetIn("x", bare, loop, nat), "bare unapplied"),
+        (LetIn("x", Rel(0), loop, nat), "strict structural subterm"),
+        (App(App(Lam("x", nat, Rel(3)), loop), nat), "bare unapplied"),
+        (App(App(Const("f"), loop), bare), "strict structural subterm"),
+        (App(App(bare, Rel(0)), loop), "strict structural subterm"),
+    ):
+        with raises(MiniCicError) as refused:
+            check_fix_guard(env, term, fix_rel=2, rec_arg=0, rec_ind="nat", rec_roots={1}, strict_subterms={0})
+        ensure(reason in str(refused.exception), f"wrong first guard refusal for {term}")
 
 
 def _kernel_ast_and_soundness_refusals() -> None:
@@ -625,6 +652,7 @@ def cases() -> list[Case]:
         Case("ordered parallel MiniCIC joins respect imports and serial refusals", _worker_equivalence),
         Case("cancelled or incomplete definition groups cannot publish", _pending_failure),
         Case("exact-byte minimal-CIC package replay in two kernels", _dual_kernel_package, lane="toolchain"),
+        Case("structural recursion checks binder scope and application order", _structural_guard_traversal),
         Case("independent kernel universe, positivity, guard, and profile refusals", _kernel_ast_and_soundness_refusals),
         Case("CLI dispatch for Q25en-Q25ew extension subcommands", _cli_extension_subcommands),
     ]

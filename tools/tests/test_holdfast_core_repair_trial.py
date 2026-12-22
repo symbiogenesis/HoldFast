@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import tempfile
 from contextlib import redirect_stdout
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 from typing import cast
@@ -76,20 +77,7 @@ def _positive_oracle_agreement() -> None:
         verdict = verify_fixture_variant(pos, ref)
         assert_oracle_agreement(pos, verdict)
         # Noninterference under unused secret variation
-        alt = type(pos)(
-            case_id=pos.case_id,
-            description=pos.description,
-            capacity=pos.capacity,
-            initial_bytes=pos.initial_bytes,
-            initial_audit=pos.initial_audit,
-            source_bytes=pos.source_bytes,
-            n=pos.n,
-            controls=pos.controls,
-            keep_view=pos.keep_view,
-            secret=pos.secret + 137,
-            frame=pos.frame,
-            propagated=pos.propagated,
-        )
+        alt = replace(pos, secret=pos.secret + 137)
         verdict_alt = verify_fixture_variant(alt, ref)
         ensure(
             verdict == verdict_alt,
@@ -132,23 +120,27 @@ def _negative_neighbors_and_secret_probe() -> None:
         )
 
     probe = next(n for n in neighbors if n.neighbor_id == "secret_dependence_branch_probe")
-    v0 = verify_fixture_variant(
-        type(probe.case)(
-            case_id=probe.case.case_id,
-            description=probe.case.description,
-            capacity=probe.case.capacity,
-            initial_bytes=probe.case.initial_bytes,
-            initial_audit=probe.case.initial_audit,
-            source_bytes=probe.case.source_bytes,
-            n=probe.case.n,
-            controls=probe.case.controls,
-            keep_view=probe.case.keep_view,
-            secret=0,
-            frame=probe.case.frame,
-        ),
-        probe.spec,
-    )
-    ensure(not v0.accepted and v0.failed_rule == "observation-noninterference", "probe must fail IFC")
+    for secret in (0, 1, 42):
+        case = replace(probe.case, secret=secret)
+        verdict = verify_fixture_variant(case, probe.spec)
+        ensure(not verdict.accepted and verdict.failed_rule == "observation-noninterference", "probe must fail IFC")
+        expected = verify_fixture_variant(replace(case, keep_view=secret == 0), FixtureSpec("reference"))
+        ensure(replace(verdict, accepted=True, failed_rule=None, diagnostic="") == expected,
+               "noninterference failure lost the original run's observations")
+
+
+def _failure_snapshots() -> None:
+    case = frozen_positive_cases()[0]
+    invalid = verify_fixture_variant(replace(case, n=-1), FixtureSpec("invalid"))
+    ensure(invalid.failed_rule == "entry-nonnegative-lengths" and not invalid.trace
+           and invalid.final_bytes == case.initial_bytes and invalid.final_audit == case.initial_audit,
+           "entry refusal must preserve the original workspace")
+
+    for count, state in ((0, "PreparationOpen"), (2, "PreparationClosed")):
+        verdict = verify_fixture_variant(case, FixtureSpec("finish", finish_count_on_ready=count))
+        ensure(verdict.failed_rule == "linear-token-consumption" and verdict.final_prep_state == state
+               and verdict.final_audit == case.n and verdict.returned_len is None,
+               "wrong state at token consumption failure")
 
 
 def _three_scenario_repair_trial_measurements() -> None:
@@ -235,6 +227,7 @@ def cases() -> list[Case]:
         Case("compiled scenario proofs replay against prepare_and_inspect.v in Rocq and rocqchk", _compiled_scenario_rocq_replay, lane="toolchain"),
         Case("independent oracle agreement on all frozen inhabited positive cases", _positive_oracle_agreement),
         Case("exact-rule refusal on all intended negative neighbors and secret probe", _negative_neighbors_and_secret_probe),
+        Case("entry and token failure snapshots", _failure_snapshots),
         Case("3-scenario repair trial replay, review, and repair measurements", _three_scenario_repair_trial_measurements),
         Case("JSON --spec load_spec/run_spec and CLI roundtrip", _spec_json_roundtrip),
     ]

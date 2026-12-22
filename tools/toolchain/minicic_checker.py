@@ -568,114 +568,28 @@ def check_fix_guard(
         return
     if isinstance(term, (PropSort, TypeSort, Const, Ind, Ctor)):
         return
-    if isinstance(term, Prod):
+    if isinstance(term, (Prod, Lam, LetIn, Fix)):
+        if isinstance(term, LetIn):
+            check_fix_guard(
+                env, term.val, fix_rel=fix_rel, rec_arg=rec_arg, rec_ind=rec_ind,
+                rec_roots=rec_roots, strict_subterms=strict_subterms,
+            )
+        domain = term.dom if isinstance(term, (Prod, Lam)) else term.ty
         check_fix_guard(
-            env,
-            term.dom,
-            fix_rel=fix_rel,
-            rec_arg=rec_arg,
-            rec_ind=rec_ind,
-            rec_roots=rec_roots,
-            strict_subterms=strict_subterms,
+            env, domain, fix_rel=fix_rel, rec_arg=rec_arg, rec_ind=rec_ind,
+            rec_roots=rec_roots, strict_subterms=strict_subterms,
         )
         check_fix_guard(
-            env,
-            term.body,
-            fix_rel=fix_rel + 1,
-            rec_arg=rec_arg,
-            rec_ind=rec_ind,
-            rec_roots=_shift_subterms(rec_roots, 1),
-            strict_subterms=_shift_subterms(strict_subterms, 1),
-        )
-        return
-    if isinstance(term, Lam):
-        check_fix_guard(
-            env,
-            term.dom,
-            fix_rel=fix_rel,
-            rec_arg=rec_arg,
-            rec_ind=rec_ind,
-            rec_roots=rec_roots,
-            strict_subterms=strict_subterms,
-        )
-        check_fix_guard(
-            env,
-            term.body,
-            fix_rel=fix_rel + 1,
-            rec_arg=rec_arg,
-            rec_ind=rec_ind,
-            rec_roots=_shift_subterms(rec_roots, 1),
-            strict_subterms=_shift_subterms(strict_subterms, 1),
-        )
-        return
-    if isinstance(term, LetIn):
-        check_fix_guard(
-            env,
-            term.val,
-            fix_rel=fix_rel,
-            rec_arg=rec_arg,
-            rec_ind=rec_ind,
-            rec_roots=rec_roots,
-            strict_subterms=strict_subterms,
-        )
-        check_fix_guard(
-            env,
-            term.ty,
-            fix_rel=fix_rel,
-            rec_arg=rec_arg,
-            rec_ind=rec_ind,
-            rec_roots=rec_roots,
-            strict_subterms=strict_subterms,
-        )
-        check_fix_guard(
-            env,
-            term.body,
-            fix_rel=fix_rel + 1,
-            rec_arg=rec_arg,
-            rec_ind=rec_ind,
-            rec_roots=_shift_subterms(rec_roots, 1),
-            strict_subterms=_shift_subterms(strict_subterms, 1),
-        )
-        return
-    if isinstance(term, Fix):
-        check_fix_guard(
-            env,
-            term.ty,
-            fix_rel=fix_rel,
-            rec_arg=rec_arg,
-            rec_ind=rec_ind,
-            rec_roots=rec_roots,
-            strict_subterms=strict_subterms,
-        )
-        check_fix_guard(
-            env,
-            term.body,
-            fix_rel=fix_rel + 1,
-            rec_arg=rec_arg,
-            rec_ind=rec_ind,
-            rec_roots=_shift_subterms(rec_roots, 1),
-            strict_subterms=_shift_subterms(strict_subterms, 1),
+            env, term.body, fix_rel=fix_rel + 1, rec_arg=rec_arg, rec_ind=rec_ind,
+            rec_roots=_shift_subterms(rec_roots, 1), strict_subterms=_shift_subterms(strict_subterms, 1),
         )
         return
     if isinstance(term, Match):
-        check_fix_guard(
-            env,
-            term.scrut,
-            fix_rel=fix_rel,
-            rec_arg=rec_arg,
-            rec_ind=rec_ind,
-            rec_roots=rec_roots,
-            strict_subterms=strict_subterms,
-        )
-        check_fix_guard(
-            env,
-            term.motive,
-            fix_rel=fix_rel,
-            rec_arg=rec_arg,
-            rec_ind=rec_ind,
-            rec_roots=rec_roots,
-            strict_subterms=strict_subterms,
-        )
+        for part in (term.scrut, term.motive):
+            check_fix_guard(
+                env, part, fix_rel=fix_rel, rec_arg=rec_arg, rec_ind=rec_ind,
+                rec_roots=rec_roots, strict_subterms=strict_subterms,
+            )
         scrut_is_decreasing = (
             term.ind == rec_ind
             and isinstance(term.scrut, Rel)
@@ -690,16 +604,12 @@ def check_fix_guard(
                     if is_rec and pos < b.arity:
                         next_strict.add(b.arity - 1 - pos)
             check_fix_guard(
-                env,
-                b.body,
-                fix_rel=fix_rel + b.arity,
-                rec_arg=rec_arg,
-                rec_ind=rec_ind,
-                rec_roots=next_roots,
-                strict_subterms=next_strict,
+                env, b.body, fix_rel=fix_rel + b.arity, rec_arg=rec_arg, rec_ind=rec_ind,
+                rec_roots=next_roots, strict_subterms=next_strict,
             )
         return
-    # App node: require `Fix_f` applied to >= rec_arg+1 args with `args[rec_arg]` in `strict_subterms`
+
+    # Inspect the whole application once. Only a guarded call may use the recursive head.
     head, args = _decompose_app(term)
     if isinstance(head, Rel) and head.idx == fix_rel:
         if len(args) <= rec_arg:
@@ -709,35 +619,16 @@ def check_fix_guard(
             raise MiniCicError(
                 f"recursive call arg {rec_arg} does not apply to a strict structural subterm of {rec_ind!r}"
             )
-        for a in args:
-            check_fix_guard(
-                env,
-                a,
-                fix_rel=fix_rel,
-                rec_arg=rec_arg,
-                rec_ind=rec_ind,
-                rec_roots=rec_roots,
-                strict_subterms=strict_subterms,
-            )
-        return
-    check_fix_guard(
-        env,
-        term.fn,
-        fix_rel=fix_rel,
-        rec_arg=rec_arg,
-        rec_ind=rec_ind,
-        rec_roots=rec_roots,
-        strict_subterms=strict_subterms,
-    )
-    check_fix_guard(
-        env,
-        term.arg,
-        fix_rel=fix_rel,
-        rec_arg=rec_arg,
-        rec_ind=rec_ind,
-        rec_roots=rec_roots,
-        strict_subterms=strict_subterms,
-    )
+    else:
+        check_fix_guard(
+            env, head, fix_rel=fix_rel, rec_arg=rec_arg, rec_ind=rec_ind,
+            rec_roots=rec_roots, strict_subterms=strict_subterms,
+        )
+    for arg in args:
+        check_fix_guard(
+            env, arg, fix_rel=fix_rel, rec_arg=rec_arg, rec_ind=rec_ind,
+            rec_roots=rec_roots, strict_subterms=strict_subterms,
+        )
 
 
 def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
@@ -944,13 +835,11 @@ def infer(env: MiniCicEnv, ctx: tuple[Term, ...], term: Term) -> Term:
         check_sort(env, ctx, term.ty)
         # Peel rec_arg binders to identify initial decreasing parameter and its inductive type
         cur_ty = whnf(env, term.ty)
-        fix_ctx = ctx
         arg_count = 0
         rec_dom: Term | None = None
         while isinstance(cur_ty, Prod) and arg_count <= term.rec_arg:
             if arg_count == term.rec_arg:
                 rec_dom = cur_ty.dom
-            fix_ctx = (cur_ty.dom, *fix_ctx)
             cur_ty = whnf(env, cur_ty.body)
             arg_count += 1
         if arg_count <= term.rec_arg or rec_dom is None:
