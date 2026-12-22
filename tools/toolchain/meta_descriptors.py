@@ -675,25 +675,19 @@ def _validate_descriptor_entry(
         )
     if len({v.name for v in descriptor.variants}) != len(descriptor.variants):
         raise ValueError(f"duplicate constructor on '{descriptor.type_id}'")
+    external = requester_module is not None and requester_module != descriptor.module
+    if (external and descriptor.visibility != "public" and
+            (not descriptor.opaque or descriptor.fields or descriptor.variants or descriptor.public_contracts)):
+        raise ValueError(
+            f"non-public descriptor '{descriptor.type_id}' leaked structure to '{requester_module}'"
+        )
     for fields in (descriptor.fields, *(v.fields for v in descriptor.variants)):
         if len({f.name for f in fields}) != len(fields):
             raise ValueError(f"duplicate field on '{descriptor.type_id}'")
-        if (requester_module is not None and requester_module != descriptor.module
-                and any(f.visibility != "public" for f in fields)):
+        if external and any(f.visibility != "public" for f in fields):
             raise ValueError(
                 f"descriptor '{descriptor.type_id}' leaked private field(s) to '{requester_module}'"
             )
-    if requester_module is not None and requester_module != descriptor.module:
-        if descriptor.visibility != "public":
-            if (
-                not descriptor.opaque
-                or descriptor.fields
-                or descriptor.variants
-                or descriptor.public_contracts
-            ):
-                raise ValueError(
-                    f"non-public descriptor '{descriptor.type_id}' leaked structure to '{requester_module}'"
-                )
 
 
 def freeze_description_protocol(

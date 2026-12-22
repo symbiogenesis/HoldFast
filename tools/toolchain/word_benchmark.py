@@ -4,7 +4,14 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from toolchain import elaborate, gallina_module_name, parser, rocq_cache, solver_ledger, sync_lowering
+from toolchain import (
+    elaborate,
+    gallina_module_name,
+    parser,
+    rocq_cache,
+    solver_ledger,
+    sync_lowering,
+)
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.ownership_trial import measure_functions, run_native
 from toolchain.source_file import ensure_unchanged, read_source
