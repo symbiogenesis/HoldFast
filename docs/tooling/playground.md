@@ -153,6 +153,12 @@ Gallina translation. Replies bind source and connection. Console replies also
 bind the expression and result type.
 
 The local Problems panel shows goal position, status, expected type and context.
+After a clause failure, the local compiler can show
+[replayed operand values](tooling-protocols.md#standalone-clause-diagnostics)
+in the error message. It checks up to 128 assignments against the typed
+premises and failed goal of that same compilation. This diagnostic uses no
+external solver and gives no proof authority.
+
 Unproved assertions are marked at `assert` with their proposition, local facts
 and exhausted search limit when applicable. When a single guard line changes
 above an unchanged assertion, the panel can show branch facts lost since the

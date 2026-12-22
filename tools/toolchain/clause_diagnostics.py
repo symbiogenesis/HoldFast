@@ -15,6 +15,10 @@ type Object = dict[str, object]
 type Span = tuple[int, int]
 
 
+def _operands(observed: Object) -> str:
+    return f"{observed['left']} {observed['operator']} {observed['right']}".lower()
+
+
 @dataclass(frozen=True)
 class Finding:
     span: Span
@@ -34,8 +38,25 @@ class Finding:
         if self.witness is not None:
             values = cast("Object", self.witness.get("values", self.witness.get("model", {})))
             assignment = ", ".join(f"{name} = {value}" for name, value in values.items())
-            detail = f" with {assignment}" if assignment else ""
-            return f"Refuted{label} — {self.goal}{detail}"[:4096]
+            observed = cast("Object", self.witness["observed"])
+            details = []
+            if "operator" in observed:
+                operation = _operands(observed)
+                if "mathematical_result" in observed:
+                    details.append(f"{operation} = {observed['mathematical_result']} falls outside "
+                                   f"{observed['type']} [{observed['minimum']}, {observed['maximum']}]")
+                elif "type" in observed:
+                    details.append(f"{operation} has a zero divisor")
+                else:
+                    details.append(f"{operation} is false")
+            elif self.witness["producer"] == "search-step":
+                details.append(", ".join(f"{name} = {value}" for name, value in observed.items()))
+            if assignment:
+                details.append(assignment)
+            details.extend(f"{fact['expression']} gives {_operands(fact)} (true)"
+                           for fact in cast("list[Object]", observed.get("hypotheses", [])))
+            goal = observed.get("expression", self.goal)
+            return "\n".join([f"Refuted{label} — {goal}", *details])[:4096]
         context = " given " + ", ".join(self.hypotheses) if self.hypotheses else ""
         return f"{self.status}{label} ({self.reason}) — {self.goal}{context}"[:4096]
 
@@ -43,24 +64,27 @@ class Finding:
         return "HOLDFAST-" + (self.role or self.reason).upper()
 
 
+def diagnose_clause(clause: FailedClause, *, max_models: int, smt: bool) -> Finding:
+    clause.checker.reset_budget()
+    try:
+        premises = (binding.type for binding in clause.environment.values()
+                    if clause.checker._is_prop_type(binding.type))
+        clause = replace(clause, hypotheses=tuple(dict.fromkeys((*clause.hypotheses, *premises))))
+        goal, hypotheses = clause_models.residual(clause)
+    except (HoldFastError, RecursionError):
+        return Finding(clause.span, "Incomplete", clause.role, "diagnostic-limit", clause.error.message, [],
+                       clause_name=clause.clause_name)
+    witness, reason = clause_models.search(clause, max_models=max_models, smt=smt)
+    return Finding(clause.span, "Refuted" if witness is not None else "Unproved", clause.role, reason, goal,
+                   hypotheses, witness, clause.operation, clause.clause_name)
+
+
 def _failure(snapshot: SourceSnapshot, error: HoldFastError, observed: list[FailedClause],
              max_models: int, smt: bool) -> Finding:
     if isinstance(error, OpenGoalsError) and error.stopped is not None:
         error = error.stopped
     if observed and observed[0].error is error:
-        clause = observed[0]
-        clause.checker.reset_budget()
-        try:
-            premises = (binding.type for binding in clause.environment.values()
-                        if clause.checker._is_prop_type(binding.type))
-            clause = replace(clause, hypotheses=tuple(dict.fromkeys((*clause.hypotheses, *premises))))
-            goal, hypotheses = clause_models.residual(clause)
-        except (HoldFastError, RecursionError):
-            return Finding(clause.span, "Incomplete", clause.role, "diagnostic-limit", error.message, [],
-                           clause_name=clause.clause_name)
-        witness, reason = clause_models.search(clause, max_models=max_models, smt=smt)
-        return Finding(clause.span, "Refuted" if witness is not None else "Unproved", clause.role, reason, goal,
-                       hypotheses, witness, clause.operation, clause.clause_name)
+        return diagnose_clause(observed[0], max_models=max_models, smt=smt)
     if error.source_span:
         span = error.source_span
     else:

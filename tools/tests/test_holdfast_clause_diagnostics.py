@@ -52,6 +52,11 @@ public usize Visit(usize limit)
 _ADD = """module Add;
 public usize Plus(usize x, usize y) => x + y;
 """
+_GROUPS = """module Grouping;
+public Nat Groups(Nat count, Nat size) {
+    if (count != 0) { return count / size; } else { return 0; }
+}
+"""
 _CHAIN = """module Budget;
 public Nat Bound(Nat x, Nat y, Nat z) {
     if (x <= y) {
@@ -98,6 +103,35 @@ def _scalar() -> None:
                "repaired postcondition retained a finding")
         failure, = clauses.diagnose(compiled, _snapshot(_POST.replace("=> x;", "=> undeclared;")))
         ensure(failure.role is None and failure.status == "Rejected", str(failure))
+
+
+def _operands() -> None:
+    with parser.cached_build(TOOLS.parent) as compiled:
+        cases = (
+            (_GROUPS, "0 != 0 is false", "count != 0 gives 1 != 0 (true)"),
+            (_POST.replace("result < 4 => x", "result < 5 => x + 1"), "5 < 5 is false", "x <= 4 gives 4 <= 4 (true)"),
+            ("module M; public Nat F(Nat x) { assert x == 0; return x; }", "1 == 0 is false", "x = 1"),
+            (_ADD.replace("usize", "u8"), "1 + 255 = 256 falls outside u8 [0, 255]", "x = 1, y = 255"),
+            (_ADD.replace("x + y", "x % y"), "0 % 0 has a zero divisor", "x = 0, y = 0"),
+            (_ADD.replace("usize", "i8").replace("=> x + y", "requires y != 0i8 => x / y"),
+             "-128 / -1 = 128 falls outside i8 [-128, 127]", "y != 0i8 gives -1 != 0 (true)"),
+        )
+        for text, failed, context in cases:
+            finding, = clauses.diagnose(compiled, _snapshot(text))
+            message = finding.message()
+            ensure(finding.witness is not None and failed in message and message.count(context) == 1, str(finding))
+            pending, = clauses.diagnose(compiled, _snapshot(text), max_models=0)
+            ensure(pending.status == "Unproved" and pending.witness is None and failed not in pending.message(),
+                   str(pending))
+        diagnostics = clauses.lsp_diagnostics(compiled, _snapshot(_GROUPS))
+        data = cast("dict[str, object]", diagnostics[0]["data"])
+        witness = cast("dict[str, object]", data["witness"])
+        ensure(witness["observed"] == {
+            "goal": False, "expression": "size != 0", "left": 0, "operator": "!=", "right": 0,
+            "hypotheses": [{"expression": "count != 0", "left": 1, "operator": "!=", "right": 0, "result": True}],
+        } and data["message"] == diagnostics[0]["message"], str(diagnostics))
+        ensure(not clauses.lsp_diagnostics(compiled, _snapshot(_GROUPS.replace("count !=", "size !="))),
+               "repaired guard retained the counterexample")
 
 
 def _named_clauses() -> None:
@@ -156,6 +190,10 @@ def _smt() -> None:
             ensure(live.status == "Unproved" and live.reason in {"solver-mismatch", "solver-unavailable"}, str(live))
         with (patch.object(smt_trial, "_resolve_tool_path", return_value=Path(__file__)),
               patch.object(clause_models, "file_sha256", return_value=pinned)):
+            with patch.object(clause_models, "_query", return_value=subprocess.CompletedProcess([], 0, "sat\n((x0 4))")):
+                replayed, = clauses.diagnose(compiled, snapshot, smt=True)
+            ensure(replayed.status == "Refuted" and "4 < 4 is false" in replayed.message()
+                   and "4 <= 4 (true)" in replayed.message(), str(replayed))
             for response in ("sat\n((x0 3))", "sat\n((x0 5))", "sat\n((x1 4))", "unsat\n", "unknown\n"):
                 reply = subprocess.CompletedProcess([], 0, response)
                 with patch.object(clause_models, "_query", return_value=reply):
@@ -190,6 +228,8 @@ def _command() -> None:
             ensure(region == {"startLine": 2, "endLine": 2, "startColumn": column,
                               "endColumn": column + len("requires x < 3")}, str(region))
             ensure(diagnostic["status"] == status and diagnostic["role"] == "precondition"
+                   and ("3 < 3 is false" in diagnostic["message"]) == (status == "Refuted")
+                   and diagnostic["message"] == finding["message"]["text"]
                    and diagnostic["proof_authority"] is False and diagnostic["source_sha256"] == sha256_bytes(raw)
                    and diagnostic == finding["properties"]["holdfast"] and len(finding["relatedLocations"]) == 1
                    and run["invocations"][0]["executionSuccessful"] == (status == "Refuted")
@@ -235,7 +275,9 @@ def _wire() -> None:
                 ensure(data["status"] == "Unproved" and data["hypotheses"] == ["<=(x, 12)"]
                        and data["witness"] is None, str(diagnostic))
             else:
-                ensure(data["status"] == "Refuted" and data["witness"] is not None, str(diagnostic))
+                observation = ("sum = ", "next_measure = ", "a[i] = ")[version - 1]
+                ensure(data["status"] == "Refuted" and data["witness"] is not None
+                       and observation in str(diagnostic["message"]), str(diagnostic))
                 if version > 1:
                     ensure("relatedInformation" in diagnostic, "missing failing update")
 
@@ -243,6 +285,7 @@ def _wire() -> None:
 def cases() -> list[Case]:
     return [
         Case("refuted and pending obligations for all six clause roles", _scalar, lane="toolchain"),
+        Case("evaluated operands and premises survive only validated replay", _operands, lane="toolchain"),
         Case("named contracts preserve proof and failure sites", _named_clauses, lane="toolchain"),
         Case("real proof-budget residual and branch facts", _limits, lane="toolchain"),
         Case("linear SMT candidate and rejected models", _smt, lane="toolchain"),

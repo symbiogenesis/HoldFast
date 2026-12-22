@@ -581,6 +581,22 @@ every active premise and the negation of the goal before reporting
 leaves the obligation `Unproved`. Check the reason and the residual goal.
 Neither status nor an empty report establishes a proof.
 
+For a replayed scalar comparison, `witness.observed` includes the expression,
+operator and values of the left and right operands. For example, when
+`requires x <= 4` permits `x = 4` and the function returns `x + 1`, the
+diagnostic for `ensures result < 5` shows both `5 < 5 is false` and
+`x <= 4 gives 4 <= 4 (true)`. The `hypotheses` array in this observation
+shows distinct comparisons from the first eight premises. Every premise
+must pass replay, including those omitted from the display. Displaying
+operands uses the remaining checker budget and up to 16 KiB for term
+rendering. If that runs out, the assignment still stands.
+
+For fixed-width operations the witness includes the operand values and
+representable range. Overflow reports the exact mathematical result.
+Division or remainder by zero reports the divisor without computing a
+quotient or remainder. The [local Playground](playground.md#browser-behavior)
+uses the same replay on compile errors with no SMT query.
+
 Use `--format sarif` for SARIF 2.1.0. Supply `--schema FILE --reader DIRECTORY`
 to check the [pinned schema and independent reader](#qualified-pure-batch-sarif)
 before publication. The result's `properties.holdfast` contains the same

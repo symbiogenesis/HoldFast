@@ -342,6 +342,7 @@ class PlaygroundServer(HTTPServer):
         self.compiler_inputs = [tools / name for name in (*FRONTEND_SOURCES, "parser.py",
                                                           "_isolated_worker.py", "mathematical.py",
                                                           "diagnostic_session.py", "solver_ledger.py",
+                                                          "clause_diagnostics.py", "clause_models.py",
                                                           "playground_worker.py", "proofenv.py")]
         self.compiler_inputs.extend(tools.parent / "rocq" / name for name in SUPPORT_FILES)
         self.compiler_inputs.append(tools.parent / "opam" / "rocq.lock")

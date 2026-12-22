@@ -1738,6 +1738,24 @@ def _native_goal_diagnostics() -> None:
                f"repair retained stale diagnostics: {reply.get('error')}")
 
 
+def _native_counterexample() -> None:
+    source = """module Grouping;
+public Nat Groups(Nat count, Nat size) {
+    if (count != 0) { return count / size; } else { return 0; }
+}
+"""
+    with _native_running() as server:
+        broken = _post(server, "/api/compile", {"source": source})
+        fixed = _post(server, "/api/compile", {"source": source.replace("count !=", "size !=")})
+        assertion = _post(server, "/api/compile", {"source": "module M; public Nat F(Nat n) { assert n == 0; return n; }"})
+    error = cast("dict[str, object]", broken["error"])
+    message = str(error["message"])
+    ensure(broken["ok"] is False and "nonzero divisor" in message and "size != 0" in message
+           and "0 != 0 is false" in message and "count != 0 gives 1 != 0 (true)" in message, str(broken))
+    ensure(fixed["ok"] is True and "error" not in fixed, "repair did not clear the witness")
+    ensure("1 == 0 is false" in str(assertion["error"]) and "assertionGoal" in assertion, str(assertion))
+
+
 def _native_pending_assertion() -> None:
     count = 9
     parameters = ", ".join(f"Nat n{index}" for index in range(count + 1))
@@ -1891,6 +1909,7 @@ def cases() -> list[Case]:
             Case("changed-graded-checker-refuses-before-worker", _changed_grade_support_refuses),
             Case("native-http-default-grade-checking-and-source-refusal", _native_grade_diagnostics, lane="toolchain"),
             Case("native-http-named-goals-bound-edit-and-repair", _native_goal_diagnostics, lane="toolchain"),
+            Case("native-http-replayed-comparisons-and-repair", _native_counterexample, lane="toolchain"),
             Case("native-http-pending-assertion-budget-context-and-replay", _native_pending_assertion,
                  lane="toolchain"),
             Case("native-http-guard-edit-assertion-comparison", _native_assertion_comparison, lane="toolchain"),

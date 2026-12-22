@@ -20,7 +20,12 @@ from toolchain import (
 )
 from toolchain._isolated_worker import decode_header_pair, read_exact, write_batch_reply
 from toolchain.authoring import OPT_IN_MATHEMATICAL_LINTS, lint_source, preview_bindings
-from toolchain.elaborate_holes import AssertionGoalError, OpenGoalsError
+from toolchain.elaborate_holes import (
+    AssertionGoalError,
+    FailedClause,
+    OpenGoalsError,
+    clause_observer,
+)
 from toolchain.graded_source import REPLAY_DEADLINE
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.protocol_json import MAX_BODY_BYTES, FrameError, decode_message, encode_body
@@ -51,6 +56,7 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
     digest = sha256_bytes(source)
     if "mode" in request:
         raise ValueError("The playground does not accept a language mode")
+    observed: list[FailedClause] = []
     try:
         if request["action"] == "probe":
             from toolchain.proof_probe import probe
@@ -65,7 +71,8 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
                                  for finding in findings],
                     "bindingPreview": preview.decode("utf-8")}
         if request["action"] == "compile":
-            compiled = holdfast_mathematical.compile_source(source, mathematical_parser, inspect_assertions=True)
+            with clause_observer.set(observed):
+                compiled = holdfast_mathematical.compile_source(source, mathematical_parser, inspect_assertions=True)
             pure_result = _translate_pure_source(source)
             result: dict[str, object] = {
                 "ok": True, "sourceHash": digest, "module": compiled.module,
@@ -86,9 +93,16 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
             source, cast("str", request["expression"]), cast("ValueType", request["valueType"]), mathematical_parser)
         value = ("true" if evaluated.value else "false") if evaluated.value_type == "bool" else str(evaluated.value)
     except HoldFastError as error:
+        message = error.message
+        if observed and observed[0].error is error and error.kind == "type":
+            from toolchain.clause_diagnostics import diagnose_clause
+
+            finding = diagnose_clause(observed[0], max_models=128, smt=False)
+            if finding.witness is not None:
+                message += "\n" + finding.message()
         response: dict[str, object] = {
             "ok": False, "sourceHash": digest,
-            "error": {"kind": error.kind, "message": error.message,
+            "error": {"kind": error.kind, "message": message,
                       "line": error.line, "column": error.column}}
         if request["action"] == "compile":
             if isinstance(error, OpenGoalsError):

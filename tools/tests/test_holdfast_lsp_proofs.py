@@ -69,7 +69,8 @@ def _proof_overlay() -> None:
     ensure(isinstance(pending, dict), f"changed guard returned no assertion hover: {replies[7]}")
     contents = cast("dict[str, str]", pending["contents"])
     ensure(contents["value"].startswith("Assertion unresolved\nExpected Eq(Nat, n, 5)\n")
-           and "branch fact eq_nat(n, 6)" in contents["value"], f"stale branch fact: {pending}")
+           and "branch fact eq_nat(n, 6)" in contents["value"] and "6 == 5 is false" in contents["value"]
+           and "n == 6 gives 6 == 6 (true)" in contents["value"], f"stale branch fact or witness: {pending}")
     for identity, start, width, status in ((8, 19, 1, "reconstructed"), (10, 13, 2, "unresolved")):
         step = cast("dict[str, object]", replies[identity]["result"])
         ensure(isinstance(step, dict) and step.get("range") == {

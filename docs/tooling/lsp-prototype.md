@@ -255,7 +255,9 @@ mathematical modules. In inline `proof` blocks, hover on the operator of a
 comparison. The server sends the current open buffer to the bounded
 mathematical compiler worker. Hover reports the expected proposition and local
 context for an open goal, or the proposition and branch facts for a reconstructed
-assertion. Its range selects the hole, keyword or operator in UTF-16 coordinates.
+assertion. When [clause replay](tooling-protocols.md#standalone-clause-diagnostics)
+finds a counterexample, the unresolved proof also shows which comparison failed
+and the values on both sides. Its range selects the hole, keyword or operator in UTF-16 coordinates.
 [Mathematical diagnostic rules](../language/core-design.md#typed-holes-and-invalidation)
 
 These observations describe elaboration of the current buffer. Batch proof
