@@ -26,6 +26,10 @@ can check them across reachable model states. Testing provides execution evidenc
 from selected inputs to the implementation.
 [TLA+ model checking and proof tools](https://lamport.azurewebsites.net/tla/tools.html)
 
+For a HoldFast example, [weaken the guard on a publication event](../tooling/feature-tour.md#find-a-broken-event-order).
+The model checker finds the shortest sequence that lets a reader see a
+request before initialization.
+
 <a id="contracts"></a>
 
 ## How function contracts generate proof obligations
@@ -152,6 +156,19 @@ audits their assumptions and independently rechecks the compiled modules.
 python tools/run.py holdfast-parser elaborate examples/dependent.hf
 python tools/run.py holdfast-parser elaborate-qualify
 ```
+
+## From one calculation to a proof for every input
+
+In the [recursive sum example](../index.html?example=triangle#playground),
+run `SumTo(5)` to get `15`. Pairing the rows of two triangles makes five
+rows of six. Change `(3 + 3)` to `(3 + 2)` in the `calc` block and select
+**Compile**. The browser points to the first false equality, where the
+right side now totals 29.
+
+The [general proof](../tooling/elaboration-prototype.md#calculational-proofs)
+uses induction to establish `2 * SumTo(n) == n * (n + 1)` for every
+natural number `n`. Try [repairing a missing step](../tooling/feature-tour.md#repair-a-proof)
+and replay the result in Rocq.
 
 <a id="compiled-artifacts"></a>
 
