@@ -534,6 +534,140 @@ public lemma GuardAndBranchRefinement()
 // Try Advance(Counter(Value: 2, Limit: 5), DefaultStep).Remaining and Unpack(Counter(Value: 2, Limit: 5)).
 `,
   },
+  grid: {
+    summary: "Find a cell in a 4-by-8 grid. Divide its offset by 8 to recover the row and take the remainder to recover the column.",
+    label: "Grid offsets & contracts",
+    expression: "Offset(2, 3, 4, 8)",
+    valueType: "Nat",
+    suggestions: [
+      { expression: "Offset(2, 3, 4, 8)", valueType: "Nat" },
+      { expression: "Offset(2, 3, 4, 8) / 8", valueType: "Nat" },
+      { expression: "Offset(2, 3, 4, 8) % 8", valueType: "Nat" },
+      { expression: "Offset(3, 7, 4, 8)", valueType: "Nat" },
+    ],
+    source: `module Grid;
+
+/// Row and column numbers start at zero. Store each row after the previous one.
+public definition Nat Offset(Nat row, Nat column, Nat rows, Nat width)
+    requires row < rows
+    requires column < width
+    ensures result < rows * width
+=> row * width + column;
+
+/// Both coordinates survive the round trip for every positive width.
+public theorem RecoverCoordinates(Nat row, Nat column, Nat width)
+    requires width != 0
+    requires column < width
+    ensures (row * width + column) / width == row
+    ensures (row * width + column) % width == column
+proof
+{
+    assert (row * width + column) / width == row;
+    assert (row * width + column) % width == column;
+}
+
+// Try Offset(3, 8, 4, 8) to see which input breaks the contract.
+`,
+  },
+  modular: {
+    summary: "Move five slots from slot 6 in an eight-slot buffer. Add a full turn and compare the two destinations.",
+    label: "Circular buffers & modular arithmetic",
+    expression: "Slot(6, 5, 8)",
+    valueType: "Nat",
+    suggestions: [
+      { expression: "Slot(6, 5, 8)", valueType: "Nat" },
+      { expression: "Slot(6, 13, 8)", valueType: "Nat" },
+      { expression: "Slot(6, 8 * 3, 8) == 6", valueType: "bool" },
+      { expression: "Slot(6, 8 * 3 + 1, 8) == 6", valueType: "bool" },
+    ],
+    source: `module CircularBuffer;
+
+/// The remainder wraps a position back into the buffer.
+public definition Nat Slot(Nat start, Nat steps, Nat size)
+    requires size != 0
+    ensures result < size
+=> (start + steps) % size;
+
+/// Any number of full turns leaves the starting slot unchanged.
+public theorem FullTurns(Nat start, Nat turns, Nat size)
+    requires size != 0
+    ensures (start + size * turns) % size == start % size
+proof {}
+
+// The local compiler tries to prove the single guarantee in proof {}.
+// Change size * turns to size * turns + 1 and compile locally to see it fail.
+`,
+  },
+  quantifiers: {
+    summary: "Items 0 through 3 cost at most 5 each. Try two items, then see how a guarded forall gives a bound for any price list.",
+    label: "Price limits & guarded forall",
+    expression: "PairCost(1, 3)",
+    valueType: "Nat",
+    suggestions: [
+      { expression: "PairCost(1, 3)", valueType: "Nat" },
+      { expression: "PairCost(3, 3)", valueType: "Nat" },
+      { expression: "PairCost(3, 3) <= 2 * 5", valueType: "bool" },
+      { expression: "PairCost(3, 4) <= 2 * 5", valueType: "bool" },
+    ],
+    source: `module PriceList;
+
+/// Only the first four items qualify for the price limit of 5.
+public definition Nat Price(Nat item) => item + 2;
+
+/// The console can also try pairs outside the guaranteed range.
+public definition Nat PairCost(Nat first, Nat second) => Price(first) + Price(second);
+
+/// Apply the price limit once for each item, then add the two bounds.
+public theorem PairBudget(Fn(Nat) -> Nat price, Nat size, Nat limit, Nat first, Nat second)
+    requires forall (Nat i) when i < size => price(i) <= limit
+    requires first < size
+    requires second < size
+    ensures price(first) + price(second) <= 2 * limit
+proof
+{
+    assert price(first) + price(second) <= 2 * limit;
+}
+
+// In Local compiler mode, change second < size to second <= size.
+// The guard no longer gives a price limit for every allowed second item.
+`,
+  },
+  triangle: {
+    summary: "Count dots in five rows of lengths 1 to 5. Pair two copies in opposite order to make a rectangle.",
+    label: "Recursion & calc proofs",
+    expression: "SumTo(5)",
+    valueType: "Nat",
+    suggestions: [
+      { expression: "SumTo(5)", valueType: "Nat" },
+      { expression: "SumTo(0)", valueType: "Nat" },
+      { expression: "2 * SumTo(5) == 5 * 6", valueType: "bool" },
+      { expression: "2 * SumTo(8) == 8 * 9", valueType: "bool" },
+    ],
+    source: `module Triangle;
+
+/// Each call removes the last row until no rows remain.
+public definition Nat SumTo(Nat n) => match (n)
+{
+    0 => 0, Succ(k) => SumTo(k) + Succ(k),
+};
+
+/// Put the shortest row next to the longest to get five rows of six.
+public lemma DoubleTriangle()
+    ensures 2 * SumTo(5) == 5 * 6
+proof
+{
+    calc
+    {
+        2 * SumTo(5);
+        == SumTo(5) + SumTo(5);
+        == (1 + 5) + (2 + 4) + (3 + 3) + (4 + 2) + (5 + 1);
+        == 5 * 6;
+    }
+}
+
+// Change (3 + 3) to (3 + 2) and compile to find the first false step.
+`,
+  },
 };
 
 const UTF8_ENCODER = new TextEncoder();
