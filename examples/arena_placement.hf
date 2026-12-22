@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: Apache-2.0
+// [Checked placement and exclusive byte access](../docs/assurance/arena-placement.md).
+module ArenaPlacement;
+
+/// Each extent must have a live interval and fit the single backing array.
+public bool Extent(Nat capacity, Nat offset, Nat size, Nat alignment, Nat start, Nat limit)
+{
+    return 0 < size && start < limit && offset + size <= capacity && alignment != 0 && offset % alignment == 0;
+}
+
+/// A direct alias uses the indicated subrange of its root.
+public bool Alias(Nat root, Nat rootSize, Nat delta, Nat offset, Nat size)
+{
+    return delta + size <= rootSize && offset == root + delta;
+}
+
+/// An explicit conflict always needs separation. Only members of one alias family may share live bytes.
+public bool Pair(bool sameRoot, bool conflict, Nat a, Nat aSize, Nat aStart, Nat aLimit, Nat b, Nat bSize, Nat bStart, Nat bLimit)
+{
+    if (sameRoot)
+    {
+        return !conflict;
+    }
+    else
+    {
+        return (!conflict && (aLimit <= bStart || bLimit <= aStart)) || a + aSize <= b || b + bSize <= a;
+    }
+}
+
+/// A nonzero result is a fresh exclusive ticket. Zero means refusal.
+public Nat Claim(Nat holder, Nat epoch, Nat maximum, Nat previous, Nat tick, Nat start, Nat limit)
+{
+    if (holder == 0 && epoch < maximum && previous <= tick && start <= tick && tick < limit)
+    {
+        return epoch + 1;
+    }
+    else
+    {
+        return 0;
+    }
+}
+
+/// The live ticket is the only one that can release the current slot.
+public bool Current(Nat holder, Nat epoch, Nat ticket)
+{
+    return holder != 0 && ticket != 0 && epoch == ticket;
+}
+
+/// Capacity is the sentinel, one past the last addressable byte.
+public Nat Address(Nat holder, Nat epoch, Nat ticket, Nat capacity, Nat offset, Nat size, Nat index)
+{
+    if (Current(holder, epoch, ticket) && index < size && offset + size <= capacity)
+    {
+        return offset + index;
+    }
+    else
+    {
+        return capacity;
+    }
+}
