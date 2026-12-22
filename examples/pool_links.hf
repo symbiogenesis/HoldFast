@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: Apache-2.0
+// A caller supplies slot identities, live state and loan counts from its [pool](../docs/language/first-release.md#bounded-pool-accounting).
+module Examples.PoolLinks;
+
+public record Link<T>(byte Pool, byte Index, byte Generation);
+
+public record Node(byte Value);
+
+public record Slot(byte Pool, byte Index, byte Generation, bool Live, byte Readers, bool Pinned, Node Item, Link<Node> Child);
+
+/// A link conveys an identity. A read still needs the actual slot from this pool.
+public bool Resolves(in Slot slot, Link<Node> key)
+    ensures result == (slot.Live && slot.Pool == key.Pool && slot.Index == key.Index && slot.Generation == key.Generation)
+{
+    return slot.Live && slot.Pool == key.Pool && slot.Index == key.Index && slot.Generation == key.Generation;
+}
+
+/// Publish a self-linked node only after the value and its link are initialized.
+public bool Initialize(ref Slot slot, byte value)
+    ensures result == !(old(slot).Live || old(slot).Readers != 0u8 || old(slot).Pinned)
+    ensures !result ==> slot == old(slot)
+    ensures result ==> slot == (old(slot) with
+{
+    Live = true, Item = Node(value), Child = Link<Node>(old(slot).Pool, old(slot).Index, old(slot).Generation)
+})
+{
+    if (slot.Live || slot.Readers != 0u8 || slot.Pinned)
+    {
+        return false;
+    }
+    let self = Link<Node>(slot.Pool, slot.Index, slot.Generation);
+    slot = slot with
+    {
+        Live = true, Item = Node(value), Child = self
+    };
+    return true;
+}
+
+/// Select a distinct live target in this pool. A weak edge does not pin it.
+public bool SetChild(ref Slot slot, Link<Node> root, in Slot target, Link<Node> child)
+    ensures result == !(!old(Resolves(in slot, root)) || old(slot).Readers != 0u8 || old(slot).Pinned || old(slot).Pool != target.Pool || old(slot).Index == target.Index || !Resolves(in target, child))
+    ensures !result ==> slot == old(slot)
+    ensures result ==> slot == (old(slot) with
+{
+    Child = child
+})
+{
+    if (!Resolves(in slot, root) || slot.Readers != 0u8 || slot.Pinned)
+    {
+        return false;
+    }
+    if (slot.Pool != target.Pool || slot.Index == target.Index || !Resolves(in target, child))
+    {
+        return false;
+    }
+    slot = slot with
+    {
+        Child = child
+    };
+    return true;
+}
+
+/// Revalidate both endpoints on every traversal. A failed read preserves the output.
+public bool Follow(in Slot slot, Link<Node> root, in Slot target, ref byte value)
+    ensures result == !(!Resolves(in slot, root) || slot.Pool != target.Pool || !Resolves(in target, slot.Child))
+    ensures !result ==> value == old(value)
+    ensures result ==> value == target.Item.Value
+{
+    if (!Resolves(in slot, root) || slot.Pool != target.Pool || !Resolves(in target, slot.Child))
+    {
+        return false;
+    }
+    value = target.Item.Value;
+    return true;
+}
+
+/// Reclaim a quiescent node in one step. Refuse a saturated generation.
+public bool Recycle(ref Slot slot, Link<Node> key)
+    ensures result == !(!old(Resolves(in slot, key)) || old(slot).Readers != 0u8 || old(slot).Pinned || old(slot).Generation == 255u8)
+    ensures !result ==> slot == old(slot)
+    ensures result ==> slot == (old(slot) with
+{
+    Generation = old(slot).Generation.WrappingAdd(1u8), Live = false
+})
+{
+    if (!Resolves(in slot, key) || slot.Readers != 0u8 || slot.Pinned || slot.Generation == 255u8)
+    {
+        return false;
+    }
+    slot = slot with
+    {
+        Generation = slot.Generation.WrappingAdd(1u8), Live = false
+    };
+    return true;
+}

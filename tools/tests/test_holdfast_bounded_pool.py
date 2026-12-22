@@ -11,7 +11,8 @@ from dataclasses import replace
 from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import rocq_cache, solver_ledger
+from toolchain import elaborate, gallina_module_name, parser, rocq_cache, solver_ledger, sync_lowering
+from toolchain.ast import HoldFastError
 from toolchain.bounded_pool import (
     BoundedPoolChecker,
     HandleSpec,
@@ -70,6 +71,44 @@ def _typed_links() -> None:
     ensure({"PoolLinks.published_initialization", "PoolLinks.replacement_readback",
             "PoolLinks.graph_reuse", "PoolLinks.guarded_publication"} <= set(proofs),
            "missing typed initialization, write or graph evidence")
+
+
+def _link_client() -> None:
+    source = (TOOLS.parent / "examples/pool_links.hf").read_bytes()
+    with parser.cached_build(TOOLS.parent) as compiled:
+        parsed = parser.parse_source(compiled, source, surface=True)
+        checked = elaborate.elaborate(source, parsed)
+        unit = sync_lowering.lower_module(source, parsed, checked=checked)
+        for old, new in (
+            (b" && slot.Generation == key.Generation;", b";"),
+            (b"Link<Node> child)", b"Link<byte> child)"),
+            (b" || slot.Generation == 255u8)", b")"),
+            (b"        Child = child\n", b"        Child = root\n"),
+        ):
+            changed = source.replace(old, new)
+            ensure(changed != source, f"missing link control: {old}")
+            with raises(HoldFastError) as fault:
+                elaborate.elaborate(changed, parser.parse_source(compiled, changed, surface=True))
+            ensure(fault.exception.kind == "type", str(fault.exception))
+    solver_ledger.check_kernel_profile(checked.gallina)
+    ensure(not solver_ledger.ledger(checked.gallina), "solver trust in pool links")
+    module = gallina_module_name("Examples.PoolLinks")
+    exports = solver_ledger.math_exports(checked.gallina)
+    ensure(all(any(name.endswith("_" + op) for name in exports)
+               for op in ("Initialize", "Resolves", "SetChild", "Follow", "Recycle")), "missing link operations")
+    axioms, _, _ = rocq_cache.verify_gallina_units(
+        [("Links.v", checked.gallina.encode())], audit_imports=("Links",),
+        theorem_refs=[f"{module}.{name}" for name in exports], module_name=module,
+    )
+    ensure(not axioms, f"unexpected link assumptions: {axioms}")
+    driver = (TOOLS / "tests/fixtures/pool_links.c").read_text(encoding="utf-8")
+    sync_lowering.verify_lowered_c(unit, driver)
+    for site, replacement in (("key->Generation", "slot->Generation"),
+                               ("slot->Pinned", "0"), ("target->Item", "slot->Item")):
+        ensure(site in unit.c_source, f"missing lowered link guard: {site}")
+        with raises(RuntimeError) as rejected:
+            sync_lowering.verify_lowered_c(replace(unit, c_source=unit.c_source.replace(site, replacement)), driver)
+        ensure("C11 execution exited" in str(rejected.exception), str(rejected.exception))
 
 
 def _emitted_pool_trace_rocq_replay() -> None:
@@ -406,6 +445,7 @@ def cases() -> list[Case]:
     return [
         Case("Rocq BoundedPool proofs under minimal CIC and rocqchk", _rocq_bounded_pool_proofs, lane="toolchain"),
         Case("typed weak links, cyclic initialization, refusals and reuse", _typed_links, lane="toolchain"),
+        Case("HoldFast node graph, source contracts and C11 reuse through generation 255", _link_client, lane="toolchain"),
         Case("compiled restore-hazard and owned-copy trace replay in Rocq and rocqchk", _emitted_pool_trace_rocq_replay, lane="toolchain"),
         Case("capacity exhaustion leaves inputs and live slots unchanged", _capacity_exhaustion_unchanged_inputs),
         Case("double-free and stale-generation read/write refusals", _double_free_and_stale_generation_refusals),
