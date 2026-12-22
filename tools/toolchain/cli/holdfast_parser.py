@@ -513,6 +513,25 @@ def _run_test_package(root: Path, args: argparse.Namespace) -> dict[str, object]
     return package_cases.run_manifest(root, args.manifest, names=args.case, list_only=args.list)
 
 
+def _run_inspect_fields(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import meta_descriptors
+
+    source = read_source(args.source)
+    descriptors = meta_descriptors.reify_module_descriptors(
+        root, source.data, requester_module=args.requester_module,
+    )
+    frozen = meta_descriptors.freeze_description_protocol(descriptors, requester_module=args.requester_module)
+    fields = frozen.fields_for(args.type_id, variant=args.variant)
+    target = frozen.descriptors[args.type_id]
+    ensure_unchanged(source)
+    return {
+        "schema": frozen.schema_version, "type_id": target.type_id, "variant": args.variant,
+        "requester_module": args.requester_module, "source_sha256": target.source_sha256,
+        "descriptor_sha256": target.descriptor_sha256, "protocol_sha256": frozen.protocol_sha256,
+        "fields": [field.to_dict() for field in fields],
+    }
+
+
 def _run_derive_codec(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import meta_construction, meta_descriptors
 
@@ -2041,6 +2060,12 @@ def main(argv: list[str] | None = None) -> int:
     selection.add_argument("--save-baseline", type=Path, help="record a complete passing run for local selection")
     selection.add_argument("--affected", type=Path, help="select affected cases against a complete local baseline")
     package_tests.add_argument("--list", action="store_true", help="list selected cases without executing them")
+    fields = commands.add_parser("inspect-fields", help="visit reified fields in declaration order")
+    fields.set_defaults(report=_run_inspect_fields)
+    fields.add_argument("source", type=Path)
+    fields.add_argument("type_id", help="qualified Module.Type name")
+    fields.add_argument("--variant", help="required for a union")
+    fields.add_argument("--requester-module", required=True, help="module whose visibility rules apply")
     codec = commands.add_parser(
         "derive-codec", help="reify a union descriptor and derive a bounded HoldFast codec hygienically",
     )
