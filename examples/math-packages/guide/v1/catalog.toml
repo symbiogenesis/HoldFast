@@ -17,10 +17,15 @@
     "Lookup", "Put", "Remove", "Contains", "Insert", "Erase",
 ]
 "Containers.Client" = ["Record", "Schedule", "Dispatch", "ReadSetting", "SaveSetting", "Register"]
-"Math.Values" = ["Option", "MapOption", "MapResult", "Missing", "PreserveError", "Lookup", "Narrow", "TryByte", "AddBytes"]
+"Math.Values" = [
+    "Option", "MapOption", "MapResult", "MapError", "PreserveSuccess", "TransformError",
+    "Missing", "PreserveError", "Lookup", "Narrow", "TryByte", "AddBytes",
+]
 "Math.Wire" = ["Word", "ReadLittleEndian", "ReadBigEndian", "WriteBigEndian", "WriteLittleEndian"]
 "Math.Text" = ["SliceError", "Slice", "Append"]
-"Client.Encoding" = ["LookupByte", "Transcode", "ConversionCases", "TextCases", "CapacityCases"]
+"Client.Encoding" = [
+    "LookupByte", "FrameError", "FrameSize", "FrameCases", "Transcode", "ConversionCases", "TextCases", "CapacityCases",
+]
 
 [tasks]
 "Look up a key" = "Sequences.Search.BinarySearch"
@@ -40,6 +45,8 @@
 "Sequences.Search.LowerBound" = ["Sequences.Order.BeforeCut", "Sequences.Order.AfterGap"]
 "Math.Values.MapOption" = ["Math.Values.Missing"]
 "Math.Values.MapResult" = ["Math.Values.PreserveError"]
+"Math.Values.MapError" = ["Math.Values.PreserveSuccess", "Math.Values.TransformError"]
+"Client.Encoding.FrameSize" = ["Client.Encoding.FrameCases"]
 "Client.Encoding.LookupByte" = ["Client.Encoding.ConversionCases"]
 "Math.Values.TryByte" = ["Client.Encoding.ConversionCases"]
 "Math.Values.AddBytes" = ["Client.Encoding.ConversionCases"]
@@ -53,6 +60,7 @@
 "PairedSort.Sort" = ["Settings.Lookup.Prepare"]
 "Sequences.Search.Find" = ["Sequences.Search.Any", "Guide.Buffer.Fill"]
 "Client.Encoding.LookupByte" = ["Math.Values.Lookup", "Math.Values.Narrow"]
+"Math.Values.MapError" = ["Client.Encoding.FrameSize", "Math.Values.MapResult"]
 "Client.Encoding.Transcode" = ["Math.Wire.ReadLittleEndian", "Math.Wire.WriteBigEndian"]
 "Collections.Bytes.Append" = ["Containers.Client.Record", "Collections.Bytes.Pop", "Collections.Bytes.VectorAt"]
 "Collections.Bytes.Enqueue" = ["Containers.Client.Schedule", "Collections.Bytes.Front", "Collections.Bytes.Dequeue", "Collections.Bytes.MoveFifo"]

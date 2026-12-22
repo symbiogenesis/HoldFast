@@ -3,7 +3,7 @@ module Client.Encoding;
 
 import Math.Values
 {
-    Narrow, Lookup, TryByte, AddBytes, Option, None, Some
+    Narrow, Lookup, TryByte, AddBytes, MapError, Option, None, Some
 };
 
 import Math.Wire
@@ -18,6 +18,32 @@ import Math.Text
 
 /// A missing word, an out-of-range word and an encodable byte give distinct results.
 public definition Option<Result<u8, ConversionError>> LookupByte(Seq<u16> values, Nat index) => Narrow(Lookup(values, index));
+
+/// Distinguish an invalid payload length from overflow when adding the header.
+public union FrameError
+{
+    InvalidLength(ConversionError reason);
+    FrameTooLarge(ArithmeticError reason);
+}
+
+/// Check a one-byte payload length before charging the header against the frame budget.
+public definition Result<u8, FrameError> FrameSize(u16 raw, u8 header)
+{
+    let length = MapError(u8.TryFrom(raw), reason => InvalidLength(reason))?;
+    return MapError(u8.CheckedAdd(length, header), reason => FrameTooLarge(reason));
+}
+
+/// An exact fit, a header overflow and an invalid length have different results.
+public lemma FrameCases()
+    ensures FrameSize(254u16, 1u8) == Ok<u8, FrameError>(255u8)
+    ensures FrameSize(255u16, 1u8) == Err<u8, FrameError>(FrameTooLarge(Overflow))
+    ensures FrameSize(256u16, 255u8) == Err<u8, FrameError>(InvalidLength(OutOfRange))
+proof
+{
+    assert FrameSize(254u16, 1u8) == Ok<u8, FrameError>(255u8);
+    assert FrameSize(255u16, 1u8) == Err<u8, FrameError>(FrameTooLarge(Overflow));
+    assert FrameSize(256u16, 255u8) == Err<u8, FrameError>(InvalidLength(OutOfRange));
+}
 
 /// Decode a little-endian field, then write network order into a distinct destination.
 /// Return the status, both destination bytes and an untouched suffix byte.

@@ -55,6 +55,7 @@ Print Assumptions short_write.
                and not report.coverage["assumptions"], f"invalid assurance: {report.violations}")
         proved = {claim.declaration for claim in report.claims if claim.establishing_outcome == "kernel-proof"}
         required = {"ConversionCases", "CapacityCases", "TextCases", "Missing", "PreserveError",
+                    "PreserveSuccess", "TransformError", "FrameCases",
                     "TryByte", "AddBytes", "WriteBigEndian", "WriteLittleEndian", "Append"}
         ensure(required <= proved, f"missing kernel proofs: {sorted(required - proved)}")
 
@@ -131,10 +132,15 @@ def _refusals() -> None:
         client = workspace / "encoding/v1/Encoding.hf"
         caller = client.read_bytes()
         for old, new in (
+            (b"FrameSize(254u16, 1u8)", b"FrameSize(253u16, 1u8)"),
+            (b"FrameTooLarge(Overflow)", b"InvalidLength(OutOfRange)"),
+            (b"MapError(u8.TryFrom(raw), reason => InvalidLength(reason))?", b"u8.TryFrom(raw)?"),
+            (b"definition Result<u8, FrameError> FrameSize", b"Result<u8, FrameError> FrameSize"),
             (b"256u16", b"255u16"),
             (b"TextBuilder<5>", b"TextBuilder<6>"),
             (b"255u8, 1u8", b"254u8, 1u8"),
         ):
+            ensure(old in caller, f"missing encoding mutation: {old!r}")
             client.write_bytes(caller.replace(old, new))
             refuse("Client.Encoding")
 
