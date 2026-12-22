@@ -598,6 +598,11 @@ loan, wraparound, cost and lowering proofs.
 
 ### Remaining HoldFast ergonomics
 
+Carry the [indexed borrowing and bounded library clients](docs/assurance/completion-log.md#indexed-borrowing-and-bounded-library-clients)
+through [represented iteration](#q25ay) and [collection checks](#q25hk). Keep the
+[diagnostic examples](docs/assurance/completion-log.md#replayed-diagnostics-and-field-inspection)
+in the editor and installation trials.
+
 Qualify the [authoring surface](docs/language/surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration)
 on its actual clients. Checked inference belongs to [Q25as](#q25as) and [Q25at](#q25at),
 represented scalars and formatting to [Q25aw](#q25aw), and iteration and relocation
@@ -825,6 +830,7 @@ observation model and executable at its declared endpoint.
   - The modeled pool now distinguishes peak payload from backing awaiting reclamation and checks the full reservation. Reader cleanup and reuse replay after release. The fixed C11 arrays match the modeled reservation. Carry these checks through actual client cancellation, stack usage and target layout. [Q25jg](docs/assurance/completion-log.md#q25jg-prove-pool-cleanup-and-reuse-after-outstanding-loans-drain) [Q25jh](docs/assurance/completion-log.md#q25jh-measure-fixed-c11-pool-storage-and-replay-usage-at-each-step) [Q25iw](docs/assurance/completion-log.md#q25iw-check-bounded-pool-peaks-and-reservation-budgets)
   - Mixed-epoch restoration preserves older and quarantined slots, accounts for the backing released, and refuses atomically when a scratch reader blocks restoration. [Q25jj](docs/assurance/completion-log.md#q25jj-qualify-mixed-epoch-pool-restore-and-refusal)
   - Nested checkpoint restoration, cross-pool handle isolation and monotonic slot generations replay in Rocq and C11 across 28 traces and 15 mutation controls. [Q25ka](docs/assurance/completion-log.md#q25ka-qualify-nested-checkpoints-cross-pool-isolation-and-generation-monotonicity)
+  - For a client using [typed links](docs/assurance/completion-log.md#typed-pool-links), connect each slot identity and loan count to the allocator and prove that resetting or replacing a pool cannot resurrect an old link. Account for identity exhaustion, backing and metadata at the selected layout.
 
 <a id="q25ea"></a>
 

@@ -460,6 +460,13 @@ defines the corresponding services that require an allocator or a host.
 Collection capacity counts entries. Popping an empty vector or dequeuing an
 empty FIFO returns absence. Wrapping the FIFO's indices preserves arrival
 order. A map and set use their declared key equality for every operation.
+When a lookup uses buckets, equivalent keys must choose the same bucket.
+Always check key equality on a collision. The [key policies](../extensions/metaprogramming.md#named-dictionaries-and-explicit-selection)
+derive both operations from one explicit projection. The
+[byte histogram](../tooling/bounded-collections.md#counting-by-key)
+uses a single linear scan with exact byte equality. It distinguishes
+insertion, increment, capacity exhaustion and count overflow.
+
 Replacing an existing binding returns its old value, and inserting an existing
 set member succeeds with membership unchanged, even at full capacity.
 Inserting a new entry into a full collection reports exhaustion and preserves
@@ -513,10 +520,22 @@ expression evaluates once. Value iteration requires copy permission.
 `Model.Skip(k)`. Every exit returns or restores its promised resources. The
 loop uses no runtime enumerator allocation or implicit disposal.
 
+In `foreach (in item, let i in keys)`, `i` names the same zero-based step
+`k` that selects `item`. The immutable position advances with the traversal,
+including on `continue`. A `break` or `return` visits no further element.
+Spans and initialized slots use `usize`. Mathematical vectors and sequences
+use `Nat`. A position carries no permission to access another element or
+collection. Indexing a second span still requires the appropriate bound
+and permissions. The [first-match scan](../../examples/math-packages/sequences/v1/Search.hf)
+returns the current index on a hit and the original length on exhaustion.
+
 The mathematical prototype checks selected collection loops, including
 [symbolic lending over `Span<byte>`](loan-analysis.md#lending-filtering-loops-with-borrowed-returns).
-Release qualification also requires the represented iterator and its lowering
-laws.
+For [indexed collection iteration](loan-analysis.md#indexed-collection-iteration),
+each mutable step writes the element back to its span, vector or initialized
+slot before restoring the owner, including on early return. C11 lowering
+supports named `Span<byte>` owners. Release qualification also requires the
+represented iterator and its lowering laws.
 
 For a selected client needing paired iteration or reductions, qualify reusable
 laws for the corresponding pairwise, zip, or fold operation before extending
@@ -595,6 +614,13 @@ An `out T` loan allows the callee to initialize caller-supplied storage. Every
 normal return, including `Err` or propagation with `?`, must leave that
 storage fully initialized. Reads require prior initialization. Use a
 `Result<T, E>` factory when the caller supplies no storage.
+
+For operations on an initialized caller buffer, the `Into` suffix
+identifies the destination-taking form. [`TranscodeInto`](../../examples/math-packages/helpers/v1/Wire.hf)
+takes a readable source and a disjoint `ref` destination. A short span
+leaves the destination unchanged. Success writes precisely two bytes and
+preserves the suffix. The contract specifies these effects independently
+of the function name.
 
 A fallible builder takes ownership of storage. Each outcome returns a
 completed value, a retained initialized prefix, or empty storage restored
@@ -730,6 +756,35 @@ after each step. The total covers those arrays. The caller's views,
 driver stack and other retained storage need separate entries in the
 [deployment budget](../extensions/assurance-profiles.md#what-complete-coverage-must-mean)
 using the actual target layout.
+
+### Typed links in a bounded pool
+
+The [node client](../../examples/pool_links.hf) stores a `Link<Node>` as a
+weak edge. It can name a node without extending its lifetime. Traversal
+requires the caller's actual slots. `Follow` checks both endpoints for a
+live allocation with the expected pool, index and generation before
+copying the value. Failure preserves the caller's output. Reusing the same
+index cannot redirect an old edge to the new occupant.
+
+`Initialize` publishes an initialized value and its self-link together.
+`SetChild` redirects the edge to a distinct live slot in the same pool.
+Writes and recycling require no readers or pinned references at the
+modified slot. This client can reclaim a quiescent node directly. It
+refuses recycling at generation 255. The [general pool](#bounded-pool-accounting)
+also supports quarantine while loans drain.
+
+The [Rocq model](../../tools/rocq/pool_links.v) gives a pure initializer
+the candidate identity of the first free slot. Only a successful, bounded
+encoding publishes a link and a new pool. A full pool, cancellation or an
+unrepresentable value leaves the original pool in force. Every layout
+supplies its round-trip law. Run `python tools/run.py holdfast-parser check-pool --rocq`
+to audit these laws and the graph examples.
+
+The caller supplies trustworthy, unique pool identities, current slot and
+loan metadata, and one fixed layout for each pool. Access to a link alone
+cannot establish these premises. The [source and native checks](../../tools/tests/test_holdfast_bounded_pool.py)
+exercise the slot operations. Allocator correspondence, protected metadata
+and concrete storage admission belong to [pool qualification](../../PLAN.md#q25bx).
 
 ### Scoped cleanup and receiver calls
 

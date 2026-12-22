@@ -918,6 +918,24 @@ comparison trial interleaves unfolding and structural comparison on closed pure
 terms. The standard elaborator continues to make the compilation decision.
 [Performance controls](../../tools/tests/test_holdfast_elaboration_trace.py)
 
+### Measuring bounded updates
+
+Run `python tools/run.py holdfast-parser benchmark-word-count --replay-rocq`
+for the [word counter](bounded-collections.md#counting-words-in-borrowed-storage).
+The [driver](../../tools/toolchain/word_benchmark.c) prepares 1,024
+independent tables before starting the clock. It rotates among insertion,
+a hit in a full table and a refused insertion. Each case has one warmup
+and seven measured batches. The clock covers the call loop and result
+stores. The driver checks every outcome, table and key buffer afterward.
+
+The [report](../../tools/toolchain/word_benchmark.py) counts key bytes
+copied in a separate instrumented run. It records capacities, table and
+descriptor sizes, compiler flags, the entry wrapper's static stack frame
+and code size, and the size of the whole test executable. The optional
+uncached replay reports source compilation and assumption audit time
+separately from `rocqchk`. Without replay that field is null. Local
+timings and per-function frames provide no deployed time or stack bound.
+
 ## Named goals
 
 The native checker reports `?name` sites with an expected type and the

@@ -10542,3 +10542,43 @@ and a [reported export disagreement](https://github.com/intgrah/metalean/issues/
 informed the design. The implementation uses the existing Python and Rocq
 tools. The 32 h covers this fragment and comparison. [Q25dk](../../PLAN.md#q25dk)
 retains 328 h for the full kernel, executable correspondence and bootstrap.
+
+## Indexed borrowing and bounded library clients
+
+The [indexed lending checks](../../tools/tests/test_holdfast_indexed_iteration.py)
+cover the current position, early return, element writeback, loop exits
+and refusal of conflicting accesses. The [first-match client](../../examples/math-packages/sequences/v1/Search.hf)
+uses a shared element loan and its index. [Loan escape diagnostics](../../tools/tests/test_holdfast_elaborate.py)
+locate the borrow and return.
+
+The [encoding checks](../../tools/tests/test_holdfast_encoding.py) replay
+both `MapError` branches, a checked frame-size client and caller-buffer
+transcoding. The native cases cover all 16,777,216 payload and header
+pairs and 65,536 input words. The [collection controls](../../tools/tests/test_holdfast_bounded_collections.py)
+check all four increment outcomes. A [separate consumer](../../tools/tests/test_holdfast_key_policies.py)
+replays key projection and bucket laws and rejects collision and lock
+mutations. The [word trials](../../tools/tests/test_holdfast_word_count_spans.py)
+measure insertion, update and refusal with setup and copy counting outside
+the timed loop.
+
+## Typed pool links
+
+The [pool proofs](../../tools/rocq/pool_links.v) relate successful
+initialization to the existing allocator, establish live origin, require
+quiescence for writes and preserve other slots. The graph cases cover
+cycles, cancellation, invalid encodings, checkpoints and stale edges.
+[HoldFast and C11 checks](../../tools/tests/test_holdfast_bounded_pool.py)
+audit the source contracts without solver assumptions and compare all
+65,536 pairs of stored and supplied byte generations. They reject changes
+to generation, element type, target selection and pinned-write checks.
+The [allocator milestone](../../PLAN.md#q25bx) remains open.
+
+## Replayed diagnostics and field inspection
+
+The [diagnostic controls](../../tools/tests/test_holdfast_clause_diagnostics.py)
+check replayed values for failed scalar comparisons and arithmetic.
+The [Playground checks](../../tools/tests/test_holdfast_playground_math.py)
+include a guard that allows division by zero. The
+[descriptor controls](../../tools/tests/test_holdfast_metaprogramming.py)
+check field order, opaque and missing cases, and a non-span payload
+substituted into a byte codec.
