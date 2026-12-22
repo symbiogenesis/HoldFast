@@ -399,6 +399,27 @@ completion and empty iteration, and the frame outside the iterated range.
 [Mixed exit source](../../tools/tests/fixtures/lending-span-mixed-exits.hf) ·
 [Mixed exit replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_mixed_exits)
 
+### Indexed collection iteration
+
+`foreach (in item, let i in keys)` lends the element at `i` and makes the
+index available for bounds checks and early returns. The index starts at
+zero and runs up to the entry length, using only the live prefix of slots.
+Invariants see zero at entry, the next index after a normal step or
+`continue`, and the current index on `break`. Loop bindings expire at exit.
+The [sequence search](../../examples/math-packages/sequences/v1/Search.hf)
+returns the matching position directly.
+
+During `foreach (ref item, let i in dst)`, the owner is suspended.
+Access to a second span requires proof of disjointness. For example,
+`item = src[i];` also needs proof that the source covers the destination
+length. Every exit writes back the current element and restores the owner
+before the next grant or caller access. Mutable iteration requires a
+direct span, vector or slots owner. Pure sequences are immutable. Native C11
+lowering supports named byte spans in all three element modes.
+[Loop syntax](surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration) ·
+[Source](../../tools/tests/fixtures/indexed-lending.hf) ·
+[Rocq and C11 replay](../../tools/tests/test_holdfast_indexed_iteration.py#_lending)
+
 ### Symbolic Span separation
 
 For indexed call arguments into the same collection, any exclusive loan needs

@@ -810,11 +810,11 @@ s_nonempty_simple_statement:
     { let contracts, body = loop in
       make "while" $startpos $endpos [("condition", condition.syntax); ("contracts", array contracts); ("body", body.syntax)]
         (condition :: body :: contracts) }
-| FOREACH LPAREN mode=s_iteration_mode binding=s_iteration_binding IN collection=s_expression RPAREN
-  loop=s_loop_tail
+| FOREACH LPAREN mode=s_iteration_mode binding=s_iteration_binding index=option(s_iteration_index)
+  IN collection=s_expression RPAREN loop=s_loop_tail
     { let contracts, body = loop in
       let binding_name, annotation, grade = binding in
-      if mode = "value" && annotation = None && is_range collection.syntax then
+      if mode = "value" && annotation = None && index = None && is_range collection.syntax then
         make "foreach" $startpos $endpos
           ([("name", binding_name); ("range", collection.syntax);
             ("contracts", array contracts); ("body", body.syntax)] @ grade_fields grade)
@@ -822,7 +822,7 @@ s_nonempty_simple_statement:
       else make "foreach_collection" $startpos $endpos
         ([("name", binding_name); ("type", optional annotation); ("mode", String mode);
           ("collection", collection.syntax); ("contracts", array contracts); ("body", body.syntax)]
-         @ grade_fields grade)
+         @ grade_fields grade @ (match index with None -> [] | Some name -> [("index", name)]))
         (children annotation @ collection :: body :: contracts @ children grade) }
 | kind=s_local_kind binding=s_local_initializer SEMICOLON
     { local_binding $startpos $endpos kind binding }
@@ -890,6 +890,8 @@ s_iteration_mode:
 s_iteration_binding:
   binding_name=s_identifier grade=option(s_grade) { binding_name, None, grade }
 | annotation=s_type binding_name=s_identifier grade=option(s_grade) { binding_name, Some annotation, grade }
+s_iteration_index:
+  COMMA LET index=s_identifier { index }
 s_calc_open:
   keyword=IDENT LBRACE
     { if keyword <> "calc" then refuse_syntax $startpos "expected 'calc' before a calculation block" }

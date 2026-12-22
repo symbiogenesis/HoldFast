@@ -188,7 +188,8 @@ class _IntrinsicsMixin:
             )
 
     def _check_span_disjoint(
-        self: _Elaborator, dst_term: _Term, src_term: _Term, environment: dict[str, _Binding], site: Node
+        self: _Elaborator, dst_term: _Term, src_term: _Term, environment: dict[str, _Binding], site: Node,
+        *, operation: str = "Span.CopyPrefix",
     ) -> None:
         direct_ab = _apps(_constant("Span_Disjoint"), _U8, dst_term, src_term)
         direct_ba = _apps(_constant("Span_Disjoint"), _U8, src_term, dst_term)
@@ -207,7 +208,7 @@ class _IntrinsicsMixin:
                 return
         raise self.fail(
             "type",
-            "cannot prove Span.CopyPrefix source and destination extents are disjoint",
+            f"cannot prove {operation} source and destination extents are disjoint",
             site,
         )
 

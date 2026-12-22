@@ -857,6 +857,8 @@ foreach (let item in values) { ConsumeValue(item); }
 foreach (let byte item in values) { ConsumeByte(item); }
 foreach (in item in values) { Inspect(in item); }
 foreach (ref byte item in values) { Update(ref item); }
+foreach (in item, let i in keys) { if (item == key) { return i; } }
+foreach (ref byte item, let i in dst) { item = src[i]; }
 ```
 
 An untyped value binder over a range, including a parenthesized range, emits
@@ -866,6 +868,13 @@ An untyped value binder over a range, including a parenthesized range, emits
 authored. Contracts precede the body. An explicit type or loan mode on a range
 is kept for semantic checking. Value iteration requires copy permission and
 `in` and `ref` grant scoped element loans. [Iterator laws and release qualification](first-release.md#ownership-libraries)
+
+Any collection element binder can be followed by `, let` and one fresh name.
+The `foreach_collection` node then includes the located name as `index`.
+The immutable zero-based index is in scope in the loop contracts and body.
+It has type `usize` for spans and slots and `Nat` for vectors and sequences.
+Ranges already bind the range value and reject an additional index.
+[Indexed lending](loan-analysis.md#indexed-collection-iteration)
 
 Sequence model expressions such as `items.Model.All(x => x > 0)` reuse
 ordinary member, call, and lambda syntax in contracts.

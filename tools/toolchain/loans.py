@@ -4981,13 +4981,14 @@ class _FunctionLowerer:
                     exit_edge = header
                 exit_node = self._fresh_node("loop_exit")
                 self._connect(exit_edge, exit_node)
-                if kind == "foreach":
-                    iname = _id_text(stmt["name"])
+                if kind == "foreach" or (kind == "foreach_collection" and "index" in stmt):
+                    iname = _id_text(stmt["name" if kind == "foreach" else "index"])
                     self._record_index_shadow(iname)
+                    self.handles.pop(iname, None)
                     self._register_owner(iname, borrowed=False)
                     if _NAME.fullmatch(iname):
                         body_curr = self._emit(body_curr, InvalidateSymbol(f"@{iname}"), f"iter_sym_{iname}")
-                elif kind == "foreach_collection":
+                if kind == "foreach_collection":
                     iname = _id_text(stmt["name"])
                     self._record_index_shadow(iname)
                     imode = str(stmt.get("mode", "value"))

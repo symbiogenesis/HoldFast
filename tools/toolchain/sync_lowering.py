@@ -2424,6 +2424,15 @@ class _FunctionLowerer:
                 self._scan_expr_locals(start_node)
                 self._scan_expr_locals(end_node)
                 self._collect_locals(cast("list[dict[str, object]]", cast("dict[str, object]", st["body"]).get("statements", [])))
+            elif skind == "foreach_collection":
+                collection = _unwrap_group(_unwrap_arg(st["collection"]))
+                if collection.get("kind") != "name" or self._expr_type(collection).canonical != "Span":
+                    raise self._refuse("native collection iteration requires a named Span<byte>", st)
+                if "index" in st:
+                    self._claim_local(_node_text(st["index"]), _TypeRef("usize"), st)
+                claim = self._claim_ref_local if st["mode"] == "ref" else self._claim_local
+                claim(_node_text(st["name"]), _TypeRef("u8"), st)
+                self._collect_locals(cast("list[dict[str, object]]", cast("dict[str, object]", st["body"])["statements"]))
             elif skind == "while":
                 self._scan_expr_locals(st.get("condition"))
                 self._collect_locals(cast("list[dict[str, object]]", cast("dict[str, object]", st["body"]).get("statements", [])))
@@ -4136,20 +4145,41 @@ class _FunctionLowerer:
                     if match_term:
                         terminated = True
 
-                elif skind == "foreach":
-                    iname = _node_text(st["name"])
-                    rng = cast("dict[str, object]", st["range"])
-                    first = _unwrap_arg(rng["start"])
-                    last = _unwrap_arg(rng["end"])
-                    iter_t = self.local_types[iname]
-                    start_c = self._lower_expr(first, prefix, pending_ops=pending_ops)
-                    if first.get("kind") != "nat":
-                        start_c = self._hoist_eval(start_c, iter_t, prefix)
-                    end_c = self._lower_expr(last, prefix, pending_ops=pending_ops)
-                    if last.get("kind") != "nat":
-                        end_c = self._hoist_eval(end_c, iter_t, prefix)
+                elif skind in {"foreach", "foreach_collection"}:
+                    bind_element = None
+                    if skind == "foreach_collection":
+                        item = _node_text(st["name"])
+                        collection = _unwrap_group(_unwrap_arg(st["collection"]))
+                        ptr = self._ptr_expr(collection)
+                        iter_t = _TypeRef("usize")
+                        iname = _node_text(st["index"]) if "index" in st else self._new_temp(iter_t)
+                        start_c = "0UL"
+                        end_c = self._hoist_eval(f"({ptr})->length", iter_t, prefix)
+                        if st["mode"] == "ref":
+                            # Lending the byte directly preserves writes on every control-flow edge.
+                            bind_element = f"{item} = &{self.backing_name}[({ptr})->cursor + {iname}];"
+                            symbol = "&"
+                        else:
+                            bind_element = f"{item} = holdfast_span_read({self.backing_name}, {ptr}, {iname});"
+                            symbol = "holdfast_span_read"
+                        pending_ops.append((collection, "PacketSpanLayout.represented_backing_byte", symbol))
+                    else:
+                        iname = _node_text(st["name"])
+                        rng = cast("dict[str, object]", st["range"])
+                        first = _unwrap_arg(rng["start"])
+                        last = _unwrap_arg(rng["end"])
+                        iter_t = self.local_types[iname]
+                        start_c = self._lower_expr(first, prefix, pending_ops=pending_ops)
+                        if first.get("kind") != "nat":
+                            start_c = self._hoist_eval(start_c, iter_t, prefix)
+                        end_c = self._lower_expr(last, prefix, pending_ops=pending_ops)
+                        if last.get("kind") != "nat":
+                            end_c = self._hoist_eval(end_c, iter_t, prefix)
                     self._emit_control_prefix(out, prefix, indent)
                     out.append(f"{indent}for ({iname} = {start_c}; {iname} < {end_c}; {iname} += 1) {{")
+                    if bind_element is not None:
+                        out.append(f"{indent}    {bind_element}")
+                        out.append(f"{indent}    (void){_node_text(st['name'])};")
                     self.loop_using_depths.append(len(self.active_usings))
                     try:
                         self._lower_block_stmts(cast("list[dict[str, object]]", cast("dict[str, object]", st["body"]).get("statements", [])), out, indent + "    ")
