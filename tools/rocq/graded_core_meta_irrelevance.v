@@ -96,27 +96,16 @@ Qed.
 
 Lemma nth_grade_vec_single_eq : forall (D : JoinDomain) n x (q : grade D),
   x < n -> nth_grade (vec_single n x q) x = q.
-Proof.
-  intros D n. induction n as [| n IH]; intros [| x] q Hlt; cbn; try lia; [reflexivity |].
-  apply IH; lia.
-Qed.
+Proof. exact nth_grade_single_same. Qed.
 
 Lemma nth_grade_vec_add : forall (D : JoinDomain) (u v : list (grade D)) k,
   length u = length v ->
   nth_grade (vec_add u v) k = add (nth_grade u k) (nth_grade v k).
-Proof.
-  intros D u. induction u as [| a u IH]; intros [| b v] [| k] Hlen; unfold nth_grade, nth_default in *; cbn in *; try lia;
-    try (rewrite add_zero; reflexivity); try reflexivity.
-  apply IH; lia.
-Qed.
+Proof. exact nth_grade_add. Qed.
 
 Lemma nth_grade_vec_scale : forall (D : JoinDomain) (q : grade D) (u : list (grade D)) k,
   nth_grade (vec_scale q u) k = mul q (nth_grade u k).
-Proof.
-  intros D q u. induction u as [| a u IH]; intros [| k]; unfold nth_grade, nth_default in *; cbn in *;
-    try (rewrite mul_zero_r; reflexivity); try reflexivity.
-  apply IH.
-Qed.
+Proof. exact nth_grade_scale. Qed.
 
 Lemma BranchVec_nth_zero : forall (D : JoinDomain),
   ErasureDomain D ->

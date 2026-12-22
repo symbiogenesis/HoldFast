@@ -11,68 +11,6 @@ Module GradedCoreErasure.
 Local Arguments Nat.ltb !_ !_ : simpl nomatch.
 Local Arguments Nat.eqb !_ !_ : simpl nomatch.
 
-Local Ltac fast_nat :=
-  match goal with
-  | |- ?G => tryif has_evar G then fail else idtac
-  end;
-  solve
-  [ apply Nat.le_refl
-  | apply Nat.le_0_l
-  | apply Nat.lt_0_succ
-  | apply Nat.lt_succ_diag_r
-  | match goal with
-    | |- @eq nat ?a ?a => exact eq_refl
-    | H : @eq nat ?a ?b |- @eq nat ?a ?b => exact H
-    | H : @eq nat ?a ?b |- @eq nat ?b ?a => exact (eq_sym H)
-    | H : @eq nat (S _) 0 |- _ => discriminate H
-    | H : @eq nat 0 (S _) |- _ => discriminate H
-    | |- ~ @eq nat (S _) 0 => discriminate
-    | |- ~ @eq nat 0 (S _) => discriminate
-    | H : ?a < ?b |- ?a < ?b => exact H
-    | H : ?a <= ?b |- ?a <= ?b => exact H
-    | H : _ < 0 |- _ => exfalso; exact (Nat.nlt_0_r _ H)
-    | H : S _ <= 0 |- _ => exfalso; exact (Nat.nle_succ_0 _ H)
-    | H : ?x < ?x |- _ => exfalso; exact (Nat.lt_irrefl _ H)
-    | H : ~ @eq nat ?x ?x |- _ => exfalso; exact (H eq_refl)
-    | H : S ?a < S ?b |- ?a < ?b => exact (proj1 (Nat.succ_lt_mono _ _) H)
-    | H : ?a < ?b |- S ?a < S ?b => exact (proj2 (Nat.succ_lt_mono _ _) H)
-    | H : S ?a <= S ?b |- ?a <= ?b => exact (proj1 (Nat.succ_le_mono _ _) H)
-    | H : ?a <= ?b |- S ?a <= S ?b => exact (proj2 (Nat.succ_le_mono _ _) H)
-    | H : ?a < ?b |- ?a <= ?b => exact (Nat.lt_le_incl _ _ H)
-    | H : ?a < ?b |- ?a < S ?b => exact (Nat.lt_lt_succ_r _ _ H)
-    | H : ?a <= ?b |- ?a <= S ?b => exact (Nat.le_le_succ_r _ _ H)
-    | H : ?a <= ?b |- ?a < S ?b => exact (proj2 (Nat.lt_succ_r _ _) H)
-    | H : ?a < S ?b |- ?a <= ?b => exact (proj1 (Nat.lt_succ_r _ _) H)
-    | H : S ?a <= ?b |- ?a < ?b => exact H
-    | H : ?a < ?b |- S ?a <= ?b => exact H
-    | H : ?a < ?b |- ?a <> ?b => exact (Nat.lt_neq _ _ H)
-    | H : ?a < ?b |- ?b <> ?a => exact (Nat.neq_sym _ _ (Nat.lt_neq _ _ H))
-    | H : ?a < ?b, H2 : ?b <= ?a |- _ => exfalso; exact (Nat.lt_nge _ _ H H2)
-    | H : ?a < ?b, H2 : ?b < ?a |- _ => exfalso; exact (Nat.lt_asymm _ _ H H2)
-    | H : @eq nat (S ?a) (S ?b) |- @eq nat ?a ?b => exact (Nat.succ_inj _ _ H)
-    | H : @eq nat (S (S ?a)) (S (S ?b)) |- @eq nat ?a ?b => exact (Nat.succ_inj _ _ (Nat.succ_inj _ _ H))
-    | H : @eq nat ?a ?b |- @eq nat (S ?a) (S ?b) => exact (f_equal S H)
-    | H : ~ @eq nat (S ?a) (S ?b) |- ~ @eq nat ?a ?b => exact (fun Hneq => H (f_equal S Hneq))
-    | H : ~ @eq nat ?a ?b |- ~ @eq nat (S ?a) (S ?b) => exact (fun Hneq => H (Nat.succ_inj _ _ Hneq))
-    | |- @eq nat (?a + 0) ?a => exact (Nat.add_0_r a)
-    | |- @eq nat ?a (?a + 0) => exact (eq_sym (Nat.add_0_r a))
-    | |- @eq nat (?a - 0) ?a => exact (Nat.sub_0_r a)
-    | |- @eq nat ?a (?a - 0) => exact (eq_sym (Nat.sub_0_r a))
-    | |- @eq nat (?a - ?a) 0 => exact (Nat.sub_diag a)
-    | |- @eq nat (?a + S ?b) (S (?a + ?b)) => exact (Nat.add_succ_r a b)
-    | |- @eq nat (S (?a + ?b)) (?a + S ?b) => exact (eq_sym (Nat.add_succ_r a b))
-    | |- @eq nat (?a + ?b) (?b + ?a) => exact (Nat.add_comm a b)
-    | |- ?a <= ?a + ?b => exact (Nat.le_add_r a b)
-    | |- ?b <= ?a + ?b => exact (Nat.le_add_l b a)
-    | H : ?a < ?b |- ?a < ?b + _ => exact (Nat.lt_le_trans _ _ _ H (Nat.le_add_r _ _))
-    | H : ?a <= ?b |- ?a <= ?b + _ => exact (Nat.le_trans _ _ _ H (Nat.le_add_r _ _))
-    | H : ?a < ?b, H2 : ?b < ?c |- ?a < ?c => exact (Nat.lt_trans _ _ _ H H2)
-    | H : ?a <= ?b, H2 : ?b <= ?c |- ?a <= ?c => exact (Nat.le_trans _ _ _ H H2)
-    | H : ?a < ?b, H2 : ?b <= ?c |- ?a < ?c => exact (Nat.lt_le_trans _ _ _ H H2)
-    | H : ?a <= ?b, H2 : ?b < ?c |- ?a < ?c => exact (Nat.le_lt_trans _ _ _ H H2)
-    end
-  ].
-
 Local Ltac lia := first [ fast_nat | Lia.lia ].
 
 Lemma nat_eqb_trans : forall a b c : nat,
@@ -2376,12 +2314,7 @@ Qed.
 Lemma nth_grade_vec_add_safe : forall (D : JoinDomain) (u1 u2 : list (grade D)) y,
   length u1 = length u2 ->
   nth_grade (vec_add u1 u2) y = add (nth_grade u1 y) (nth_grade u2 y).
-Proof.
-  intros D u1. induction u1 as [| a1 r1 IH]; intros [| a2 r2] y Hlen; cbn in *; try lia;
-    [destruct y; cbn; rewrite add_zero; reflexivity |].
-  unfold nth_grade, nth_default in *.
-  destruct y as [| y']; cbn; [reflexivity | apply IH; lia].
-Qed.
+Proof. exact nth_grade_add. Qed.
 
 Lemma env_rel_add_l : forall (D : JoinDomain) (theta : list (@dcty D)) env u1 u2 rho erho,
   ErasureDomain D ->
@@ -4042,22 +3975,7 @@ Qed.
 Lemma cty_uses_var_0_no_kinds : forall (D : JoinDomain) (T : cty D) k,
   cty_uses_var k T = false ->
   cty_uses_kinds true false false true true true true k T = false.
-Proof.
-  intros D T. induction T using cty_ind_nested; intros k Huv; cbn in *; try reflexivity;
-    try (apply orb_false_iff in Huv as [H1 H2]); try (apply (IHT k Huv));
-    try (rewrite (IHT1 k H1), (IHT2 k H2); reflexivity).
-  - rewrite (IHT k H1), cidx_uses_kinds_all_true. reflexivity.
-  - exact Huv.
-  - exact Huv.
-  - rewrite (IHT1 k H1), (IHT2 (S k) H2). reflexivity.
-  - rewrite (IHT1 k H1), (IHT2 (S k) H2). reflexivity.
-  - induction fields as [| [[fn fg] ft] rest IH]; cbn in *; [reflexivity |].
-    inversion H as [| ? ? Hhd Htl]; subst; cbn in Hhd. apply orb_false_iff in Huv as [H1 H2].
-    rewrite (Hhd k H1), (IH Htl H2). reflexivity.
-  - induction indices as [| idx0 rest IH]; cbn in *; [reflexivity |].
-    apply orb_false_iff in Huv as [H1 H2].
-    rewrite cidx_uses_kinds_all_true, (IH H2). reflexivity.
-Qed.
+Proof. exact cty_uses_var_0_uses_kinds. Qed.
 
 Lemma app_result_ty_no_unbox_0 : forall (D : JoinDomain) env x (dom : cty D) a cod b arg res,
   CTypeDemand ({| cbinder := x; cannotation := dom; ctype_uses := a |} :: env) cod b ->

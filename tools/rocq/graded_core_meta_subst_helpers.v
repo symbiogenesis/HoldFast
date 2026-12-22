@@ -1914,14 +1914,7 @@ Qed.
 
 Lemma erase_hints_subst_cidx : forall (D : JoinDomain) k (val : cidx D) (T : cty D),
   erase_hints (subst_cidx_in_cty k val T) = subst_cidx_in_cty k val (erase_hints T).
-Proof.
-  intros D k val T. revert k val.
-  induction T using cty_ind_nested; intros k val; cbn; try reflexivity;
-    try (rewrite IHT; reflexivity);
-    try (rewrite IHT1, IHT2; reflexivity).
-  f_equal. induction fields as [| [[fn fg] ft] rest IHf]; cbn; [reflexivity |].
-  inversion H; subst; cbn in H2. rewrite H2, (IHf H3). reflexivity.
-Qed.
+Proof. exact erase_hints_subst_cidx_in_cty. Qed.
 
 Lemma cty_alpha_eq_subst_cidx_val : forall (D : JoinDomain) k (v1 v2 : cidx D) (T1 T2 : cty D),
   v1 = v2 -> cty_alpha_eq T1 T2 ->
@@ -2155,75 +2148,14 @@ Lemma subst_cidx_lift_1_comm_gen : forall (D : JoinDomain) (i val : cidx D) c k,
   cidx_uses_kinds true false false false false k i = false ->
   subst_cidx (S k) (lift_cidx c 1 val) (lift_cidx c 1 i) =
   lift_cidx c 1 (subst_cidx k val i).
-Proof.
-  intros D i. induction i; intros val c k Hck Hk; cbn in *; try reflexivity;
-    try (apply orb_false_iff in Hk as [Hk1 Hk2]; rewrite (IHi1 _ _ _ Hck Hk1), (IHi2 _ _ _ Hck Hk2); reflexivity);
-    try (f_equal; apply (IHi _ _ _ Hck Hk)).
-  - unfold lift_cidx, ren_lift. cbn [ren_cidx]. destruct (Nat.ltb_spec x c).
-    + repeat (rw_nat_bool; cbv iota); cbn; rw_nat_bool; reflexivity.
-    + destruct (lt_eq_lt_dec x k) as [[Hlt | ->] | Hgt]; repeat (rw_nat_bool; cbv iota); try reflexivity;
-        cbn; rw_nat_bool; f_equal; lia.
-  - nat_bool_hyps. unfold lift_cidx, ren_lift. cbn [ren_cidx].
-    destruct (Nat.ltb_spec b c); [repeat (rw_nat_bool; cbv iota); cbn; rw_nat_bool; reflexivity |].
-    destruct (lt_eq_lt_dec b k) as [[Hlt | ->] | Hgt]; [| exfalso; lia |];
-      repeat (rw_nat_bool; cbv iota); cbn; rw_nat_bool; f_equal; lia.
-  - nat_bool_hyps. unfold lift_cidx, ren_lift. cbn [ren_cidx].
-    destruct (Nat.ltb_spec p c); [repeat (rw_nat_bool; cbv iota); cbn; rw_nat_bool; reflexivity |].
-    destruct (lt_eq_lt_dec p k) as [[Hlt | ->] | Hgt]; [| exfalso; lia |];
-      repeat (rw_nat_bool; cbv iota); cbn; rw_nat_bool; f_equal; lia.
-  - nat_bool_hyps. unfold lift_cidx, ren_lift. cbn [ren_cidx].
-    destruct (Nat.ltb_spec p c); [repeat (rw_nat_bool; cbv iota); cbn; rw_nat_bool; reflexivity |].
-    destruct (lt_eq_lt_dec p k) as [[Hlt | ->] | Hgt]; [| exfalso; lia |];
-      repeat (rw_nat_bool; cbv iota); cbn; rw_nat_bool; f_equal; lia.
-  - apply orb_false_iff in Hk as [Hk12 Hk3]; apply orb_false_iff in Hk12 as [Hk1 Hk2]; nat_bool_hyps.
-    assert (Hren : forall (u : cidx D), ren_cidx (ren_shift (ren_lift c 1)) u = lift_cidx (S c) 1 u).
-    { intro u. unfold lift_cidx. apply ren_cidx_ext. intros [| y]; unfold ren_lift; cbn; rw_nat_bool; try reflexivity; destruct (Nat.ltb_spec y c); rw_nat_bool; reflexivity. }
-    rewrite !Hren. rewrite lift_cidx_comm_01.
-    rewrite (IHi1 (lift_cidx 0 1 val) (S c) (S k) ltac:(lia) Hk2), (IHi2 (lift_cidx 0 1 val) (S c) (S k) ltac:(lia) Hk3).
-    unfold ren_lift at 1 3. destruct (Nat.ltb_spec s c);
-      [repeat (rw_nat_bool; cbv iota); unfold ren_lift; rw_nat_bool; reflexivity |].
-    destruct (lt_eq_lt_dec s k) as [[Hlt | ->] | Hgt]; [| exfalso; lia |];
-      repeat (rw_nat_bool; cbv iota); unfold ren_lift; repeat (rw_nat_bool; cbv iota); f_equal; lia.
-Qed.
+Proof. exact subst_cidx_lift_cidx_ge. Qed.
 
 Lemma subst_cidx_in_cty_lift_1_comm_gen : forall (D : JoinDomain) (T : cty D) (val : cidx D) c k,
   c <= k ->
   cty_uses_kinds true false false false false false false k T = false ->
   subst_cidx_in_cty (S k) (lift_cidx c 1 val) (lift_cty c 1 T) =
   lift_cty c 1 (subst_cidx_in_cty k val T).
-Proof.
-  intros D T. induction T using cty_ind_nested; intros val c k Hck Hk; cbn in *; try reflexivity;
-    try (f_equal; apply (IHT _ _ _ Hck Hk));
-    try (apply orb_false_iff in Hk as [Hk1 Hk2]; rewrite (IHT1 _ _ _ Hck Hk1), (IHT2 _ _ _ Hck Hk2); reflexivity).
-  - apply orb_false_iff in Hk as [Hk1 Hk2].
-    repeat match goal with |- context [ren_cidx (ren_lift c 1) ?u] => change (ren_cidx (ren_lift c 1) u) with (lift_cidx c 1 u) end.
-    rewrite (IHT _ _ _ Hck Hk1), (subst_cidx_lift_1_comm_gen D len val c k Hck Hk2). reflexivity.
-  - nat_bool_hyps. try unfold lift_cty; unfold ren_lift. cbn [ren_cty].
-    destruct (Nat.ltb_spec x c); [repeat (rw_nat_bool; cbv iota); cbn; rw_nat_bool; reflexivity |].
-    destruct (lt_eq_lt_dec x k) as [[Hlt | ->] | Hgt]; [| exfalso; lia |];
-      repeat (rw_nat_bool; cbv iota); cbn; rw_nat_bool; f_equal; lia.
-  - nat_bool_hyps. try unfold lift_cty; unfold ren_lift. cbn [ren_cty].
-    destruct (Nat.ltb_spec b c); [repeat (rw_nat_bool; cbv iota); cbn; rw_nat_bool; reflexivity |].
-    destruct (lt_eq_lt_dec b k) as [[Hlt | ->] | Hgt]; [| exfalso; lia |];
-      repeat (rw_nat_bool; cbv iota); cbn; rw_nat_bool; f_equal; lia.
-  - apply orb_false_iff in Hk as [Hk1 Hk2]. rewrite (IHT1 _ _ _ Hck Hk1).
-    assert (Hren : forall (U : cty D), ren_cty (ren_shift (ren_lift c 1)) U = lift_cty (S c) 1 U).
-    { intro U. unfold lift_cty. apply ren_cty_ext. intros [| y]; unfold ren_lift; cbn; rw_nat_bool; try reflexivity; destruct (Nat.ltb_spec y c); rw_nat_bool; reflexivity. }
-    rewrite !Hren, lift_cidx_comm_01.
-    rewrite (IHT2 (lift_cidx 0 1 val) (S c) (S k) ltac:(lia) Hk2). reflexivity.
-  - apply orb_false_iff in Hk as [Hk1 Hk2]. rewrite (IHT1 _ _ _ Hck Hk1).
-    assert (Hren : forall (U : cty D), ren_cty (ren_shift (ren_lift c 1)) U = lift_cty (S c) 1 U).
-    { intro U. unfold lift_cty. apply ren_cty_ext. intros [| y]; unfold ren_lift; cbn; rw_nat_bool; try reflexivity; destruct (Nat.ltb_spec y c); rw_nat_bool; reflexivity. }
-    rewrite !Hren, lift_cidx_comm_01.
-    rewrite (IHT2 (lift_cidx 0 1 val) (S c) (S k) ltac:(lia) Hk2). reflexivity.
-  - f_equal. induction fields as [| [[fn fg] ft] rest IHf]; cbn in *; [reflexivity |].
-    inversion H; subst; cbn in H2. apply orb_false_iff in Hk as [Hk1 Hkr].
-    rewrite (H2 _ _ _ Hck Hk1), (IHf H3 Hkr). reflexivity.
-  - f_equal. induction indices as [| idx rest IH]; cbn in *; [reflexivity |].
-    apply orb_false_iff in Hk as [Hk1 Hk2].
-    repeat match goal with |- context [ren_cidx (ren_lift c 1) ?u] => change (ren_cidx (ren_lift c 1) u) with (lift_cidx c 1 u) end.
-    rewrite (subst_cidx_lift_1_comm_gen D idx val c k Hck Hk1), (IH Hk2). reflexivity.
-Qed.
+Proof. exact subst_cidx_in_cty_lift_ge. Qed.
 
 Lemma lift_cidx_0_0 : forall {D : JoinDomain} (i : cidx D), lift_cidx 0 0 i = i.
 Proof.
@@ -5873,9 +5805,7 @@ Qed.
 
 Lemma branch_rel_vec_allows : forall (D : JoinDomain) (u v : list (grade D)),
   branch_rel u v -> vec_allows u v.
-Proof.
-  intros D u v H. unfold branch_rel in H. destruct (grade_join D); [exact H | subst; apply vec_allows_refl].
-Qed.
+Proof. exact branch_rel_allows. Qed.
 
 Lemma branch_rel_allows_trans : forall (D : JoinDomain) (u v w : list (grade D)),
   branch_rel u v -> vec_allows v w -> vec_allows u w.
@@ -6098,14 +6028,7 @@ Qed.
 
 Lemma vec_is_zero_iff : forall (D : JoinDomain) (u : list (grade D)),
   vec_is_zero u = true <-> u = vec_zero (length u).
-Proof.
-  intros D u. induction u as [| a u [IH1 IH2]]; cbn; [split; reflexivity |].
-  split; intro H.
-  - apply andb_true_iff in H as [Ha Hu]. destruct (grade_eqb_spec D a zero); [| discriminate].
-    subst a; f_equal; apply IH1; exact Hu.
-  - inversion H as [[H1 H2]]. destruct (grade_eqb_spec D zero zero); [| contradiction].
-    apply andb_true_iff; split; [reflexivity | rewrite <- H2; apply IH2; exact H2].
-Qed.
+Proof. exact vec_is_zero_spec. Qed.
 
 Lemma branch_rel_vec_is_zero : forall (D : JoinDomain),
   ErasureDomain D ->
