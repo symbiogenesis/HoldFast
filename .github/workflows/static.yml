@@ -35,13 +35,20 @@ jobs:
       - name: Set up HoldFast Python tools
         uses: $/.github/actions/setup-toolchain
 
-      - name: Audit workflow definitions
-        if: runner.os == 'Linux'
-        run: uv run --project tools --locked --only-group workflows zizmor --offline --strict-collection .github
-
       - name: Run the portable static gate
+        if: runner.os != 'Linux'
         run: python tools/run.py validate --static
 
-      - name: Check the generated documentation site
+      - name: Check workflows, the portable static gate and the generated site
         if: runner.os == 'Linux'
-        run: python tools/run.py test --only holdfast_playground_search
+        shell: bash
+        run: |
+          uv run --isolated --project tools --locked --only-group workflows zizmor --offline --strict-collection .github &
+          audit=$!
+          python tools/run.py test --only holdfast_playground_search &
+          site=$!
+          status=0
+          python tools/run.py validate --static || status=1
+          wait "$audit" || status=1
+          wait "$site" || status=1
+          exit "$status"
