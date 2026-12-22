@@ -1240,6 +1240,7 @@ def _run_check_pool(_root: Path, args: argparse.Namespace) -> dict[str, object]:
         }
     verdicts = checker.qualify_builtin(verify_rocq=args.rocq)
     return {
+        "link_proofs": list(bounded_pool.verify_links()) if args.rocq else None,
         "accepted": all(v.matches(s) for v, s in zip(verdicts, checker.builtin_qualification_specs(), strict=True)),
         "results": [
             {

@@ -15,6 +15,30 @@ from toolchain import rocq_cache, solver_ledger
 
 TOOLS_DIR = Path(__file__).resolve().parents[1]
 BOUNDED_POOL_V = TOOLS_DIR / "rocq" / "bounded_pool.v"
+LINKS_V = TOOLS_DIR / "rocq" / "pool_links.v"
+LINK_THEOREMS = (
+    "published_initialization", "resolved_origin", "replacement_requires_quiescence",
+    "replacement_readback", "graph_reuse", "guarded_publication",
+)
+
+
+def verify_links() -> tuple[str, ...]:
+    """Audit typed weak links against the same [pool](../rocq/bounded_pool.v) as trace replay."""
+    units = [(path.name, path.read_bytes()) for path in (BOUNDED_POOL_V, LINKS_V)]
+    for name, source in units:
+        text = source.decode("utf-8")
+        solver_ledger.check_kernel_profile(text)
+        if solver_ledger.ledger(text):
+            raise ValueError(f"{name} must declare zero axioms")
+    refs = tuple(f"PoolLinks.{name}" for name in LINK_THEOREMS)
+    axioms, _, _ = rocq_cache.verify_gallina_units(
+        units, audit_imports=("pool_links",), theorem_refs=refs, module_name="PoolLinks",
+        audit_filename="AuditPoolLinks.v", prefix="holdfast-pool-links-",
+    )
+    if axioms:
+        raise ValueError(f"unexpected assumptions for pool links: {axioms}")
+    return refs
+
 
 type PoolOpKind = Literal[
     "alloc",

@@ -21,6 +21,7 @@ from toolchain.bounded_pool import (
     PoolUsage,
     main,
     spec_to_dict,
+    verify_links,
 )
 
 INDEPENDENT_CASES = True
@@ -62,6 +63,13 @@ def _rocq_bounded_pool_proofs() -> None:
         prefix="holdfast-pool-proofs-",
     )
     ensure(not reported_axioms, f"rocqchk reported unexpected axioms: {reported_axioms}")
+
+
+def _typed_links() -> None:
+    proofs = verify_links()
+    ensure({"PoolLinks.published_initialization", "PoolLinks.replacement_readback",
+            "PoolLinks.graph_reuse", "PoolLinks.guarded_publication"} <= set(proofs),
+           "missing typed initialization, write or graph evidence")
 
 
 def _emitted_pool_trace_rocq_replay() -> None:
@@ -397,6 +405,7 @@ def _invalid_memory_manifest() -> None:
 def cases() -> list[Case]:
     return [
         Case("Rocq BoundedPool proofs under minimal CIC and rocqchk", _rocq_bounded_pool_proofs, lane="toolchain"),
+        Case("typed weak links, cyclic initialization, refusals and reuse", _typed_links, lane="toolchain"),
         Case("compiled restore-hazard and owned-copy trace replay in Rocq and rocqchk", _emitted_pool_trace_rocq_replay, lane="toolchain"),
         Case("capacity exhaustion leaves inputs and live slots unchanged", _capacity_exhaustion_unchanged_inputs),
         Case("double-free and stale-generation read/write refusals", _double_free_and_stale_generation_refusals),
