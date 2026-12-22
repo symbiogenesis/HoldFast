@@ -1237,6 +1237,12 @@ def _run_check_hosted_rain(_root: Path, args: argparse.Namespace) -> dict[str, o
     return report
 
 
+def _run_word_benchmark(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import word_benchmark
+
+    return word_benchmark.measure(root, replay=args.replay_rocq)
+
+
 def _run_check_pool(_root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import bounded_pool
 
@@ -2708,6 +2714,9 @@ def main(argv: list[str] | None = None) -> int:
     unfoldings.add_argument("source", type=Path)
     unfoldings.add_argument("--infer-grades", action="store_true")
     unfoldings.add_argument("--measure-terms", action="store_true", help="measure sharing in emitted typed terms")
+    words = commands.add_parser("benchmark-word-count", help="measure key copies, native size and word updates")
+    words.set_defaults(report=_run_word_benchmark)
+    words.add_argument("--replay-rocq", action="store_true", help="time uncached source proofs separately")
     benchmark = commands.add_parser("benchmark-elaboration", help="measure dependent elaboration and term sharing")
     benchmark.add_argument("--size", type=int, choices=range(1, 65), action="append", metavar="1..64",
                            help="workload size (repeatable, defaults to 8, 16, and 32)")
