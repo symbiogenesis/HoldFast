@@ -22,7 +22,7 @@ import time
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Final, cast
+from typing import Final, Literal, cast
 
 from toolchain import (
     compiler_diff,
@@ -1162,62 +1162,6 @@ public u32 BoundedStep(u32 x)
 """
 
 
-def _baseline_service_hf() -> str:
-    return """module CopyService.API;
-import CopyService.Limits as Limits;
-
-private record InternalQueue(u32 Generation, u32 Produced, u32 Consumed);
-
-public u32 PayloadLimit(u32 op)
-    ~> none
-    ensures result <= 4096u32
-{
-    let lim = Limits.PayloadLimitForOp(op);
-    if (lim <= 4096u32) {
-        return lim;
-    }
-    return 0u32;
-}
-
-public u32 CheckLimitStep(u32 x)
-    ~> none
-    requires x < 10u32
-    ensures result < 10u32
-{
-    let v = Limits.BoundedStep(x);
-    if (v < 10u32) {
-        return v;
-    }
-    return 0u32;
-}
-
-public u32 StagePrefixWord(u32 op, u32 len, u32 srcWord)
-    ~> none
-    requires op == 3u32 && len <= 64u32
-    ensures result == srcWord
-{
-    let _q = InternalQueue(1u32, 0u32, 0u32);
-    return srcWord;
-}
-
-public bool StageCopyByte(
-    u32 op,
-    u32 len,
-    in Span<byte> src,
-    ref Span<byte> dst)
-    ~> reads(src), writes(dst)
-    requires op == 3u32 && len <= 64u32
-    requires src.CanRead && dst.CanRead && dst.CanWrite && dst.Disjoint(src)
-    requires src.Length >= 1usize && dst.Length >= 2usize
-    ensures result == true
-{
-    let _q = InternalQueue(1u32, 0u32, 0u32);
-    dst[0usize] = src[0usize];
-    return true;
-}
-"""
-
-
 def _refactored_slot_table_hf() -> str:
     return """module CopyService.SlotTable;
 
@@ -1243,98 +1187,59 @@ internal u32 StageSlotWord(u32 srcWord)
 """
 
 
-def _refactored_service_hf() -> str:
-    return """module CopyService.API;
-import CopyService.Limits as Limits;
-import CopyService.SlotTable as SlotTbl;
+type _ServiceVariant = Literal["baseline", "refactored", "weakened", "tightened"]
 
-public u32 PayloadLimit(u32 op)
-    ~> none
-    ensures result <= 4096u32
-{
-    let lim = Limits.PayloadLimitForOp(op);
-    if (lim <= 4096u32) {
-        return lim;
-    }
-    return 0u32;
-}
 
-public u32 CheckLimitStep(u32 x)
-    ~> none
-    requires x < 10u32
-    ensures result < 10u32
-{
-    let v = Limits.BoundedStep(x);
-    if (v < 10u32) {
-        return v;
-    }
-    return 0u32;
-}
-
-public u32 StagePrefixWord(u32 op, u32 len, u32 srcWord)
-    ~> none
-    requires op == 3u32 && len <= 64u32
-    ensures result == srcWord
-{
-    let w = SlotTbl.StageSlotWord(srcWord);
+def _service_hf(variant: _ServiceVariant) -> str:
+    """Keep the public API common and make the differences between providers explicit."""
+    declarations = word_setup = copy_setup = ""
+    if variant == "baseline":
+        declarations = "\nprivate record InternalQueue(u32 Generation, u32 Produced, u32 Consumed);\n"
+        word_setup = copy_setup = "    let _q = InternalQueue(1u32, 0u32, 0u32);\n"
+    elif variant == "refactored":
+        declarations = "import CopyService.SlotTable as SlotTbl;\n"
+        word_setup = """    let w = SlotTbl.StageSlotWord(srcWord);
     if (w == srcWord) {
         return w;
     }
-    return srcWord;
-}
-
-public bool StageCopyByte(
-    u32 op,
-    u32 len,
-    in Span<byte> src,
-    ref Span<byte> dst)
-    ~> reads(src), writes(dst)
-    requires op == 3u32 && len <= 64u32
-    requires src.CanRead && dst.CanRead && dst.CanWrite && dst.Disjoint(src)
-    requires src.Length >= 1usize && dst.Length >= 2usize
-    ensures result == true
-{
-    let _idx = SlotTbl.WrapSlot(0u32);
-    dst[0usize] = src[0usize];
-    return true;
-}
 """
+        copy_setup = "    let _idx = SlotTbl.WrapSlot(0u32);\n"
 
-
-def _weakened_service_hf() -> str:
-    return """module CopyService.API;
+    limit = "63u32" if variant == "tightened" else "64u32"
+    promised_word = "result" if variant == "weakened" else "srcWord"
+    return f"""module CopyService.API;
 import CopyService.Limits as Limits;
-
+{declarations}
 public u32 PayloadLimit(u32 op)
     ~> none
     ensures result <= 4096u32
-{
+{{
     let lim = Limits.PayloadLimitForOp(op);
-    if (lim <= 4096u32) {
+    if (lim <= 4096u32) {{
         return lim;
-    }
+    }}
     return 0u32;
-}
+}}
 
 public u32 CheckLimitStep(u32 x)
     ~> none
     requires x < 10u32
     ensures result < 10u32
-{
+{{
     let v = Limits.BoundedStep(x);
-    if (v < 10u32) {
+    if (v < 10u32) {{
         return v;
-    }
+    }}
     return 0u32;
-}
+}}
 
 public u32 StagePrefixWord(u32 op, u32 len, u32 srcWord)
     ~> none
-    requires op == 3u32 && len <= 64u32
-    ensures result == result
-{
-    return srcWord;
-}
+    requires op == 3u32 && len <= {limit}
+    ensures result == {promised_word}
+{{
+{word_setup}    return srcWord;
+}}
 
 public bool StageCopyByte(
     u32 op,
@@ -1342,66 +1247,14 @@ public bool StageCopyByte(
     in Span<byte> src,
     ref Span<byte> dst)
     ~> reads(src), writes(dst)
-    requires op == 3u32 && len <= 64u32
+    requires op == 3u32 && len <= {limit}
     requires src.CanRead && dst.CanRead && dst.CanWrite && dst.Disjoint(src)
     requires src.Length >= 1usize && dst.Length >= 2usize
     ensures result == true
-{
-    dst[0usize] = src[0usize];
+{{
+{copy_setup}    dst[0usize] = src[0usize];
     return true;
-}
-"""
-
-
-def _tightened_service_hf() -> str:
-    return """module CopyService.API;
-import CopyService.Limits as Limits;
-
-public u32 PayloadLimit(u32 op)
-    ~> none
-    ensures result <= 4096u32
-{
-    let lim = Limits.PayloadLimitForOp(op);
-    if (lim <= 4096u32) {
-        return lim;
-    }
-    return 0u32;
-}
-
-public u32 CheckLimitStep(u32 x)
-    ~> none
-    requires x < 10u32
-    ensures result < 10u32
-{
-    let v = Limits.BoundedStep(x);
-    if (v < 10u32) {
-        return v;
-    }
-    return 0u32;
-}
-
-public u32 StagePrefixWord(u32 op, u32 len, u32 srcWord)
-    ~> none
-    requires op == 3u32 && len <= 63u32
-    ensures result == srcWord
-{
-    return srcWord;
-}
-
-public bool StageCopyByte(
-    u32 op,
-    u32 len,
-    in Span<byte> src,
-    ref Span<byte> dst)
-    ~> reads(src), writes(dst)
-    requires op == 3u32 && len <= 63u32
-    requires src.CanRead && dst.CanRead && dst.CanWrite && dst.Disjoint(src)
-    requires src.Length >= 1usize && dst.Length >= 2usize
-    ensures result == true
-{
-    dst[0usize] = src[0usize];
-    return true;
-}
+}}
 """
 
 
@@ -1468,29 +1321,22 @@ public bool BadOverlap()
         dep_ws = tmp_dir / "dep_fault"
 
         # 1. Baseline locked package closure: copy-client -> copy-service -> copy-limits
-        def _setup_ws(
-            ws: Path,
-            *,
-            limits_src: str,
-            service_src: str,
-            extra_service_mods: dict[str, str] | None = None,
-        ) -> Path:
+        def _setup_ws(ws: Path, variant: _ServiceVariant, *, faulty_dep: bool = False) -> Path:
             lim_dir = _write_pkg(ws, "copy-limits", "v1", {}, {"CopyService.Limits": "limits.hf"})
-            (lim_dir / "limits.hf").write_text(limits_src, encoding="utf-8")
+            limits = lim_dir / "limits.hf"
+            limits.write_text(_baseline_limits_hf(faulty_dep=faulty_dep), encoding="utf-8")
 
             svc_mods = {"CopyService.API": "service.hf"}
-            if extra_service_mods is not None:
-                svc_mods.update(extra_service_mods)
+            if variant == "refactored":
+                svc_mods["CopyService.SlotTable"] = "slot_table.hf"
             svc_dir = _write_pkg(ws, "copy-service", "v1", {"copy-limits": "v1"}, svc_mods)
-            (svc_dir / "service.hf").write_text(service_src, encoding="utf-8")
-            hf_files = [lim_dir / "limits.hf", svc_dir / "service.hf"]
-            if extra_service_mods is not None:
-                for rel, body in (
-                    ("slot_table.hf", _refactored_slot_table_hf()),
-                ):
-                    if rel in extra_service_mods.values():
-                        (svc_dir / rel).write_text(body, encoding="utf-8")
-                        hf_files.append(svc_dir / rel)
+            service = svc_dir / "service.hf"
+            service.write_text(_service_hf(variant), encoding="utf-8")
+            hf_files = [limits, service]
+            if variant == "refactored":
+                slots = svc_dir / "slot_table.hf"
+                slots.write_text(_refactored_slot_table_hf(), encoding="utf-8")
+                hf_files.append(slots)
 
             cli_dir = _write_pkg(ws, "copy-client", "v1", {"copy-service": "v1"}, {"CopyService.Client": "client.hf"})
             (cli_dir / "client.hf").write_text(
@@ -1519,16 +1365,11 @@ public u32 ObserveStageWord(u32 word)
             _format_and_lock(root, ws, "copy-client", "v1", lock_path, hf_files)
             return lock_path
 
-        b_lock = _setup_ws(base_ws, limits_src=_baseline_limits_hf(), service_src=_baseline_service_hf())
-        r_lock = _setup_ws(
-            ref_ws,
-            limits_src=_baseline_limits_hf(),
-            service_src=_refactored_service_hf(),
-            extra_service_mods={"CopyService.SlotTable": "slot_table.hf"},
-        )
-        w_lock = _setup_ws(weak_ws, limits_src=_baseline_limits_hf(), service_src=_weakened_service_hf())
-        t_lock = _setup_ws(tight_ws, limits_src=_baseline_limits_hf(), service_src=_tightened_service_hf())
-        d_lock = _setup_ws(dep_ws, limits_src=_baseline_limits_hf(faulty_dep=True), service_src=_baseline_service_hf())
+        b_lock = _setup_ws(base_ws, "baseline")
+        r_lock = _setup_ws(ref_ws, "refactored")
+        w_lock = _setup_ws(weak_ws, "weakened")
+        t_lock = _setup_ws(tight_ws, "tightened")
+        d_lock = _setup_ws(dep_ws, "baseline", faulty_dep=True)
 
         effect_receipt = release_effects.check_locked_release_effects(
             root, ref_ws, r_lock, lower_modules=False, replay_rocq=replay_rocq,
