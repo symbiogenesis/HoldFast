@@ -15,6 +15,7 @@ from toolchain.hashing import file_sha256
 
 type Object = dict[str, object]
 _MAX_VARIABLES = 8
+_COMPARISONS = {"lt": "<", "le": "<=", "gt": ">", "ge": ">=", "eq": "==", "ne": "!="}
 
 
 def _predicate(clause: FailedClause, term: _Term) -> _Term:
@@ -116,6 +117,38 @@ class _Model:
             result = evaluate(term)
             return bool(result.value) if result.kind == "bool" else None
 
+        def comparison(term: _Term) -> Object:
+            """Project scalar operands only after the complete candidate has passed replay."""
+            predicate = _predicate(self.clause, term)
+            if (shape := checker._parse_cmp_fact_shape(predicate)) is not None:
+                relation, _, lhs, rhs = shape
+                symbol = _COMPARISONS[relation]
+            elif (equation := checker._extract_equality(predicate)) is not None:
+                _, lhs, rhs = equation
+                symbol = "=="
+            else:
+                head, args = checker.spine(predicate)
+                if head.kind != "const" or head.value not in {"eq_bool", "ne_bool"} or len(args) != 2:
+                    return {}
+                lhs, rhs = args
+                symbol = "==" if head.value == "eq_bool" else "!="
+            left, right = evaluate(lhs), evaluate(rhs)
+            if left.kind != right.kind or left.kind not in {"int", "nat", "bool", "char"}:
+                return {}
+
+            def operand(term: _Term) -> str:
+                reduced = checker.whnf(term)
+                chunks: list[str] = []
+                if reduced.kind == "int":
+                    renderer._write(chunks, f"{reduced.value}{reduced.args[0].value}")
+                else:
+                    renderer._term(chunks, reduced, names)
+                return "".join(chunks)
+
+            return {"expression": f"{operand(lhs)} {symbol} {operand(rhs)}", "operator": symbol,
+                    "left": bool(left.value) if left.kind == "bool" else left.value,
+                    "right": bool(right.value) if right.kind == "bool" else right.value}
+
         if any(truth(fact) is not True for fact in self.clause.hypotheses):
             return None
         observed: Object = {"goal": False}
@@ -128,15 +161,32 @@ class _Model:
             if left.kind != "int" or right.kind != "int":
                 return None
             a, b = cast("int", left.value), cast("int", right.value)
-            observed.update(left=a, right=b)
+            observed.update(left=a, right=b, operator=op, type=spec.name, minimum=spec.min_val, maximum=spec.max_val)
             if op in {"/", "%"}:
                 if b and not (op == "/" and spec.signed and a == spec.min_val and b == -1):
                     return None
+                if b:
+                    observed["mathematical_result"] = -a
             else:
                 result = {"+": a + b, "-": a - b, "*": a * b}[op]
                 if spec.min_val <= result <= spec.max_val:
                     return None
                 observed["mathematical_result"] = result
+        try:
+            renderer = HoleInspection(checker, budget=16_384)
+            names = dict(zip(self.ids, self.names, strict=True))
+            if self.clause.arithmetic is None:
+                observed.update(comparison(self.goal))
+            comparisons: list[Object] = []
+            observed["hypotheses"] = comparisons
+            for fact in self.clause.hypotheses[:8]:
+                if detail := comparison(fact):
+                    detail["result"] = True
+                    if detail not in comparisons:
+                        comparisons.append(detail)
+        except (HoldFastError, RecursionError):
+            # Operand display shares the remaining replay budget. Keep the validated witness on exhaustion.
+            pass
         return {"values": dict(zip(self.names, values, strict=True)), "observed": observed}
 
     def candidates(self) -> Iterator[tuple[int, ...]]:

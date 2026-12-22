@@ -61,6 +61,7 @@ def hover(snapshot: SourceSnapshot, position: Position, compile_source: Compiler
         goal = cast("dict[str, object]", pending)
         status = "search budget exhausted" if error["kind"] == "limit" else "unresolved"
         value = f"Assertion {status}\nExpected {goal['expected']}\n{goal['context']}"
+        value += f"\n{error['message']}"
         return {"contents": {"kind": "plaintext", "value": value}, "range": span}
 
     for assertion in cast("list[dict[str, object]]", result.get("checkedAssertions", [])):

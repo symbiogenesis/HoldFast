@@ -1286,6 +1286,13 @@ function natArithmeticError(op, site) {
   return new HoldFastError("type", site.line, site.column, NAT_PREMISES.get(op));
 }
 
+function pureArithmeticError(item, left, right) {
+  const error = natArithmeticError(item.value, item.site);
+  error.operation = item;
+  if (left != null && right != null) error.operands = [left, right];
+  return error;
+}
+
 function natArithmeticResult(op, left, right) {
   if (op === "+") return left + right;
   if (op === "*") return left * right;
@@ -1584,7 +1591,10 @@ class PureStaticEvaluator {
         "if condition must have type bool"
       );
     }
-    return this.evalBlock(cond ? block.terminal.yes : block.terminal.no, localEnv, localRuntime, facts);
+    this.guards?.push([block.terminal.condition, cond]);
+    const result = this.evalBlock(cond ? block.terminal.yes : block.terminal.no, localEnv, localRuntime, facts);
+    this.guards?.pop();
+    return result;
   }
 
   evalExpr(item, env, runtimeNames, facts) {
@@ -1709,7 +1719,9 @@ class PureStaticEvaluator {
       if ((op === "&&" && !left) || (op === "||" && left)) {
         return left;
       }
+      this.guards?.push([item.children[0], left]);
       const right = this.evalExpr(item.children[1], env, runtimeNames, facts);
+      this.guards?.pop();
       if (typeof right !== "boolean") {
         throw new HoldFastError(
           "type",
@@ -1745,8 +1757,86 @@ class PureStaticEvaluator {
     if (op === ">") return left > right;
     if (op === ">=") return left >= right;
     const value = natArithmeticResult(op, left, right);
-    if (value === null) throw natArithmeticError(op, item.site);
+    if (value === null) throw pureArithmeticError(item, left, right);
     return boundedNatural(value, item.site);
+  }
+}
+
+function pureExpressionText(item) {
+  const args = item.children.map(pureExpressionText);
+  if (item.kind === "group") return `(${args[0]})`;
+  if (item.kind === "unary") return `!${args[0]}`;
+  if (item.kind === "binary") return `${args[0]} ${item.value} ${args[1]}`;
+  if (item.kind === "call") {
+    const fields = args.map((arg, i) => item.labels[i] ? `${item.labels[i].text}: ${arg}` : arg);
+    return `${item.value}(${fields.join(", ")})`;
+  }
+  return String(item.value);
+}
+
+function pureTrialNaturals(body, constants) {
+  const points = new Set([0n, 1n]);
+  const pending = [body];
+  for (let count = 0; count < 128 && pending.length; count++) {
+    const node = pending.pop();
+    if (node.kind === "nat" || node.kind === "name") {
+      const n = node.kind === "nat" ? BigInt(node.value.replace(/_/g, "")) : constants.get(node.value)?.[1];
+      if (typeof n === "bigint") {
+        points.add(n);
+        if (n > 0n) points.add(n - 1n);
+        if (n < MAX_NAT_VALUE) points.add(n + 1n);
+      }
+    } else if (node.terminal) {
+      const { value, condition, yes, no } = node.terminal;
+      pending.push(...node.bindings.map(binding => binding.value), ...(condition ? [no, yes, condition] : [value]));
+    } else {
+      pending.push(...node.children);
+    }
+  }
+  return [...points];
+}
+
+function replayPureFailure(item, evaluator, failure) {
+  if (!failure.operation || item.parameters.length > 8) return;
+  // Only previously checked callees participate. One fresh step budget covers every trial.
+  const earlier = new Map();
+  for (const [name, signature] of evaluator.functions) {
+    if (signature.capturedConstants) earlier.set(name, signature.decl);
+  }
+  const probe = new PureStaticEvaluator(evaluator.constants, evaluator.functions, earlier);
+  const naturals = pureTrialNaturals(item.body, evaluator.constants);
+  const domains = item.parameters.map(([, type]) => type === "Nat" ? naturals : [false, true]);
+  const attempts = Math.min(128, domains.reduce((product, domain) => product * domain.length, 1));
+  for (let trial = 0; trial < attempts; trial++) {
+    const args = new Map();
+    let choice = trial;
+    item.parameters.forEach(([name, type], index) => {
+      const domain = domains[index];
+      args.set(name.text, [type, domain[choice % domain.length], -1]);
+      choice = Math.floor(choice / domain.length);
+    });
+    probe.guards = [];
+    try {
+      probe.evalBlock(item.body, args, new Set(), false);
+    } catch (error) {
+      if (!(error instanceof HoldFastError) || error.kind === "limit") return;
+      if (error.operation !== failure.operation || !error.operands) continue;
+      const [left, right] = error.operands;
+      const [lhs, rhs] = error.operation.children.map(pureExpressionText);
+      const [operand, required] = error.operation.value === "-"
+        ? [`${lhs} >= ${rhs}`, `${left} >= ${right}`]
+        : [`${rhs} != 0`, `${right} != 0`];
+      const values = [...args.values()].map(([, value]) => value);
+      const guards = probe.guards.slice(-8).map(([guard, result]) => `${pureExpressionText(guard)} is ${result}`);
+      const lines = [`Counterexample ${item.name.text}(${values.join(", ")})`, ...guards,
+        `${operand} is false (${required})`, `${lhs} ${error.operation.value} ${rhs} has operands ${left} and ${right}`];
+      const message = lines.join("\n");
+      if (message.length <= 4096) {
+        failure.counterexample = message;
+        failure.message += "\n" + message;
+      }
+      return;
+    }
   }
 }
 
@@ -1948,7 +2038,7 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
         || compare("<=", b, a) || compare("<", b, a) || compare("==", a, b))) {
       const bound = closedValue(item.children[1]);
       if (bound === null || (minLeft < bound && (closedValue(item.children[0]) ?? -1n) < bound)) {
-        throw natArithmeticError(op, item.site);
+        throw pureArithmeticError(item);
       }
     }
     if (op === "/" || op === "%") {
@@ -1956,7 +2046,7 @@ function inferPureExpression(item, env, constants, functions, evaluator, runtime
       const one = gallinaStaticValue(1n);
       const proved = minRight > 0n || compare("<", zero, b) || compare("<=", one, b)
         || compare("==", one, b) || compare("!=", zero, b);
-      if (!proved && (closedValue(item.children[1]) ?? 0n) === 0n) throw natArithmeticError(op, item.site);
+      if (!proved && (closedValue(item.children[1]) ?? 0n) === 0n) throw pureArithmeticError(item);
     }
     let natural = left?.natural == null || right?.natural == null ? null
       : natArithmeticResult(op, left.natural, right.natural);
@@ -2325,16 +2415,14 @@ function translatePureSource(sourceText, collectFacts = false, { sourceHash = ""
       ...paramEnv.keys(),
       ...evaluator.constants.keys(),
     ]);
-    const bodyRendered = checkPureBlock(
-      item.body,
-      paramEnv,
-      immutableSet,
-      item.result,
-      evaluator.constants,
-      functions,
-      evaluator,
-      facts
-    );
+    let bodyRendered;
+    try {
+      bodyRendered = checkPureBlock(item.body, paramEnv, immutableSet, item.result,
+        evaluator.constants, functions, evaluator, facts);
+    } catch (error) {
+      if (error instanceof HoldFastError) replayPureFailure(item, evaluator, error);
+      throw error;
+    }
     if (item.isConst) {
       const sample = new Map();
       for (const [pName, pType] of item.parameters) {
@@ -6856,7 +6944,10 @@ function compileBrowserModule(sourceText, sourceHash) {
     const outsideEditorScope = err instanceof HoldFastError &&
       (err.kind === "syntax" || err.kind === "unsupported" || MATH_BUILTINS.has(err.unresolvedName));
     if (!outsideEditorScope) {
-      error ??= err;
+      if (!error || (err.counterexample && error.kind === err.kind && error.line === err.line
+          && error.column === err.column && error.message === NAT_PREMISES.get(err.operation.value))) {
+        error = err;
+      }
       editorServices = err instanceof HoldFastError && ["name", "type"].includes(err.kind) && err.kind === error.kind;
     }
   }
