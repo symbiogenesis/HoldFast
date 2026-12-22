@@ -101,7 +101,8 @@ The smoke check serves the generated site under a Pages-style subdirectory,
 checks styling and an actual module worker round trip, and forces editor-load
 failure in a second browser session. Both sessions check section visibility
 before scrolling, then compile and evaluate the default example using
-same-origin assets. [Smoke harness](../../tools/toolchain/playground_browser.py)
+same-origin assets. They also load each featured example and compare its
+expression and result with the homepage. [Smoke harness](../../tools/toolchain/playground_browser.py)
 
 The sitemap lists public canonical URLs. Example URLs share the home canonical.
 

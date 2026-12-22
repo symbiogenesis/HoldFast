@@ -250,7 +250,7 @@ def _published_pages() -> None:
     ensure(len(titles) == len(descriptions) == len(pages), "search titles and descriptions must be unique")
     links = {urljoin(_SITE, link) for link in pages[""].links}
     for route in ("getting-started/", "documentation/", "language/reference/", "tooling/packet-walkthrough/",
-                  "tooling/elaboration-prototype/", "plan/"):
+                  "tooling/elaboration-prototype/", "tooling/feature-tour/", "tooling/model-checking/", "plan/"):
         ensure(_SITE + route in links, f"the Playground has no crawlable link to {route}")
     for path, (topic, example) in _TOPICS.items():
         url = _SITE + path
@@ -399,7 +399,7 @@ def _agent_discovery() -> None:
            "llms.txt must have a title, summary, and sections")
     index_links = _markdown_links(index_tokens)
     index_paths = ("index.md", "getting-started/index.md", "documentation/index.md", "language/reference/index.md",
-                   "tooling/packet-walkthrough/index.md", "plan/index.md")
+                   "tooling/packet-walkthrough/index.md", "tooling/feature-tour/index.md", "plan/index.md")
     ensure({_SITE + path for path in index_paths} <= index_links,
            "llms.txt must link directly to Markdown for the Playground, documentation, language rules, and project status")
     _check_links(index_url, index_links)
@@ -425,8 +425,11 @@ def _agent_discovery() -> None:
 
     home = parser.parse(files["index.md"].body.decode("utf-8"))
     home_links = {urljoin(_SITE + "index.md", link) for link in _markdown_links(home)}
-    ensure(_SITE + "?example=squares#playground" in home_links,
-           "the Playground overview must link to its runnable example")
+    html_links = {urljoin(_SITE, link) for link in pages[""].links}
+    examples = {"iteration", "frames", "grid", "modular", "quantifiers", "triangle"}
+    featured = {_SITE + f"?example={example}#playground" for example in examples}
+    ensure(featured <= html_links and featured | {_SITE + "?example=squares#playground"} <= home_links,
+           "the Playground homepage and Markdown overview must link to the featured examples")
     ensure(any(token.type == "fence" and token.info == "hf" and "public const Nat Square(" in token.content
                for token in home), "the Playground overview must include the HoldFast example source")
 

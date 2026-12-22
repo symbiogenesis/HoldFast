@@ -981,6 +981,11 @@ for (const occurrence of guardedClaim.split("\n")[2].matchAll(/\b(item|value)\b/
   }
 }
 
+const pickerHtml = html.match(/<select\b[^>]*\bid="examples"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? "";
+const pickerKeys = Array.from(pickerHtml.matchAll(/<option\b[^>]*\bvalue="([^"]+)"/g), m => m[1]);
+if (pickerKeys.sort().join() !== Object.keys(mod.EXAMPLES).sort().join()) {
+  throw new Error("The Playground picker must offer each runnable example exactly once");
+}
 const parity = { examples: {} };
 for (const [key, example] of Object.entries(mod.EXAMPLES)) {
   const compiled = await mod.browserApi("/api/compile", { source: example.source });
@@ -1032,6 +1037,18 @@ const frameSizes = parity.examples.frames;
 if (indexed.suggestions.map(s => s.result.value).join() !== "1,0,3,false" ||
     frameSizes.suggestions.map(s => s.result.value).join() !== "true,false,true,true") {
   throw new Error("The vector search or frame error examples changed their boundary results");
+}
+const outsideGrid = await mod.browserApi("/api/evaluate", {
+  source: parity.examples.grid.source, expression: "Offset(3, 8, 4, 8)", valueType: "Nat",
+});
+if (outsideGrid.ok || !outsideGrid.error.message.includes("precondition of 'Offset' failed")) {
+  throw new Error("The grid exercise accepted a column past the last cell");
+}
+const changedSum = parity.examples.triangle.source.replace("(3 + 3)", "(3 + 2)");
+const falseStep = await mod.browserApi("/api/compile", { source: changedSum });
+if (falseStep.ok || !falseStep.error.message.includes("proof assertion failed") ||
+    !changedSum.split("\n")[falseStep.error.line - 1].includes("(3 + 2)")) {
+  throw new Error("The calculation exercise failed to locate the first false equality");
 }
 const loopTokens = mod.projectGrammarSemanticTokens(indexed.source).tokens;
 const loopLines = indexed.source.split("\n");

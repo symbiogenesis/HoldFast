@@ -8788,7 +8788,11 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     }
   });
   document.querySelectorAll("[data-load-example]").forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (button.tagName === "A") {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+      }
       const key = button.getAttribute("data-load-example");
       if (key && EXAMPLES[key]) {
         loadExample(key, { scrollIntoView: true });
