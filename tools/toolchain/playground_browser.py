@@ -125,17 +125,20 @@ def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                for route, expected in (("HoldFast", {"styled": True, "worker": True, "preloaded": True}),
-                                        ("fallback", {"fallback": True})):
+                for route, mode in (("HoldFast", {"styled": True, "worker": True, "preloaded": True}),
+                                    ("fallback", {"fallback": True})):
                     url = f"http://127.0.0.1:{server.server_port}/{route}/"
                     result = trace_browser.dump_dom(
                         executable, fixture / f"{route}-profile", url, virtual_time_ms=5000,
                         extra_args=("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",),
                     )
                     observed = trace_browser.read_observation(result.stdout)
-                    expected |= {"compiled": True, "evaluated": True, "sameOrigin": True, "visibleBeforeScroll": True,
-                                 "examples": {"iteration": "1", "frames": "true", "grid": "19",
-                                              "modular": "3", "quantifiers": "8", "triangle": "15"}}
+                    expected: dict[str, object] = {
+                        **mode,
+                        "compiled": True, "evaluated": True, "sameOrigin": True, "visibleBeforeScroll": True,
+                        "examples": {"iteration": "1", "frames": "true", "grid": "19",
+                                     "modular": "3", "quantifiers": "8", "triangle": "15"},
+                    }
                     if observed != expected:
                         raise ValueError(f"unexpected browser smoke observations on {route}: {observed}")
                     observations[route] = observed
