@@ -11,68 +11,6 @@ Module GradedCoreErasure.
 Local Arguments Nat.ltb !_ !_ : simpl nomatch.
 Local Arguments Nat.eqb !_ !_ : simpl nomatch.
 
-Local Ltac fast_nat :=
-  match goal with
-  | |- ?G => tryif has_evar G then fail else idtac
-  end;
-  solve
-  [ apply Nat.le_refl
-  | apply Nat.le_0_l
-  | apply Nat.lt_0_succ
-  | apply Nat.lt_succ_diag_r
-  | match goal with
-    | |- @eq nat ?a ?a => exact eq_refl
-    | H : @eq nat ?a ?b |- @eq nat ?a ?b => exact H
-    | H : @eq nat ?a ?b |- @eq nat ?b ?a => exact (eq_sym H)
-    | H : @eq nat (S _) 0 |- _ => discriminate H
-    | H : @eq nat 0 (S _) |- _ => discriminate H
-    | |- ~ @eq nat (S _) 0 => discriminate
-    | |- ~ @eq nat 0 (S _) => discriminate
-    | H : ?a < ?b |- ?a < ?b => exact H
-    | H : ?a <= ?b |- ?a <= ?b => exact H
-    | H : _ < 0 |- _ => exfalso; exact (Nat.nlt_0_r _ H)
-    | H : S _ <= 0 |- _ => exfalso; exact (Nat.nle_succ_0 _ H)
-    | H : ?x < ?x |- _ => exfalso; exact (Nat.lt_irrefl _ H)
-    | H : ~ @eq nat ?x ?x |- _ => exfalso; exact (H eq_refl)
-    | H : S ?a < S ?b |- ?a < ?b => exact (proj1 (Nat.succ_lt_mono _ _) H)
-    | H : ?a < ?b |- S ?a < S ?b => exact (proj2 (Nat.succ_lt_mono _ _) H)
-    | H : S ?a <= S ?b |- ?a <= ?b => exact (proj1 (Nat.succ_le_mono _ _) H)
-    | H : ?a <= ?b |- S ?a <= S ?b => exact (proj2 (Nat.succ_le_mono _ _) H)
-    | H : ?a < ?b |- ?a <= ?b => exact (Nat.lt_le_incl _ _ H)
-    | H : ?a < ?b |- ?a < S ?b => exact (Nat.lt_lt_succ_r _ _ H)
-    | H : ?a <= ?b |- ?a <= S ?b => exact (Nat.le_le_succ_r _ _ H)
-    | H : ?a <= ?b |- ?a < S ?b => exact (proj2 (Nat.lt_succ_r _ _) H)
-    | H : ?a < S ?b |- ?a <= ?b => exact (proj1 (Nat.lt_succ_r _ _) H)
-    | H : S ?a <= ?b |- ?a < ?b => exact H
-    | H : ?a < ?b |- S ?a <= ?b => exact H
-    | H : ?a < ?b |- ?a <> ?b => exact (Nat.lt_neq _ _ H)
-    | H : ?a < ?b |- ?b <> ?a => exact (Nat.neq_sym _ _ (Nat.lt_neq _ _ H))
-    | H : ?a < ?b, H2 : ?b <= ?a |- _ => exfalso; exact (Nat.lt_nge _ _ H H2)
-    | H : ?a < ?b, H2 : ?b < ?a |- _ => exfalso; exact (Nat.lt_asymm _ _ H H2)
-    | H : @eq nat (S ?a) (S ?b) |- @eq nat ?a ?b => exact (Nat.succ_inj _ _ H)
-    | H : @eq nat (S (S ?a)) (S (S ?b)) |- @eq nat ?a ?b => exact (Nat.succ_inj _ _ (Nat.succ_inj _ _ H))
-    | H : @eq nat ?a ?b |- @eq nat (S ?a) (S ?b) => exact (f_equal S H)
-    | H : ~ @eq nat (S ?a) (S ?b) |- ~ @eq nat ?a ?b => exact (fun Hneq => H (f_equal S Hneq))
-    | H : ~ @eq nat ?a ?b |- ~ @eq nat (S ?a) (S ?b) => exact (fun Hneq => H (Nat.succ_inj _ _ Hneq))
-    | |- @eq nat (?a + 0) ?a => exact (Nat.add_0_r a)
-    | |- @eq nat ?a (?a + 0) => exact (eq_sym (Nat.add_0_r a))
-    | |- @eq nat (?a - 0) ?a => exact (Nat.sub_0_r a)
-    | |- @eq nat ?a (?a - 0) => exact (eq_sym (Nat.sub_0_r a))
-    | |- @eq nat (?a - ?a) 0 => exact (Nat.sub_diag a)
-    | |- @eq nat (?a + S ?b) (S (?a + ?b)) => exact (Nat.add_succ_r a b)
-    | |- @eq nat (S (?a + ?b)) (?a + S ?b) => exact (eq_sym (Nat.add_succ_r a b))
-    | |- @eq nat (?a + ?b) (?b + ?a) => exact (Nat.add_comm a b)
-    | |- ?a <= ?a + ?b => exact (Nat.le_add_r a b)
-    | |- ?b <= ?a + ?b => exact (Nat.le_add_l b a)
-    | H : ?a < ?b |- ?a < ?b + _ => exact (Nat.lt_le_trans _ _ _ H (Nat.le_add_r _ _))
-    | H : ?a <= ?b |- ?a <= ?b + _ => exact (Nat.le_trans _ _ _ H (Nat.le_add_r _ _))
-    | H : ?a < ?b, H2 : ?b < ?c |- ?a < ?c => exact (Nat.lt_trans _ _ _ H H2)
-    | H : ?a <= ?b, H2 : ?b <= ?c |- ?a <= ?c => exact (Nat.le_trans _ _ _ H H2)
-    | H : ?a < ?b, H2 : ?b <= ?c |- ?a < ?c => exact (Nat.lt_le_trans _ _ _ H H2)
-    | H : ?a <= ?b, H2 : ?b < ?c |- ?a < ?c => exact (Nat.le_lt_trans _ _ _ H H2)
-    end
-  ].
-
 Local Ltac lia := first [ fast_nat | Lia.lia ].
 
 Lemma nat_eqb_trans : forall a b c : nat,
@@ -2376,12 +2314,7 @@ Qed.
 Lemma nth_grade_vec_add_safe : forall (D : JoinDomain) (u1 u2 : list (grade D)) y,
   length u1 = length u2 ->
   nth_grade (vec_add u1 u2) y = add (nth_grade u1 y) (nth_grade u2 y).
-Proof.
-  intros D u1. induction u1 as [| a1 r1 IH]; intros [| a2 r2] y Hlen; cbn in *; try lia;
-    [destruct y; cbn; rewrite add_zero; reflexivity |].
-  unfold nth_grade, nth_default in *.
-  destruct y as [| y']; cbn; [reflexivity | apply IH; lia].
-Qed.
+Proof. exact nth_grade_add. Qed.
 
 Lemma env_rel_add_l : forall (D : JoinDomain) (theta : list (@dcty D)) env u1 u2 rho erho,
   ErasureDomain D ->
@@ -4042,22 +3975,7 @@ Qed.
 Lemma cty_uses_var_0_no_kinds : forall (D : JoinDomain) (T : cty D) k,
   cty_uses_var k T = false ->
   cty_uses_kinds true false false true true true true k T = false.
-Proof.
-  intros D T. induction T using cty_ind_nested; intros k Huv; cbn in *; try reflexivity;
-    try (apply orb_false_iff in Huv as [H1 H2]); try (apply (IHT k Huv));
-    try (rewrite (IHT1 k H1), (IHT2 k H2); reflexivity).
-  - rewrite (IHT k H1), cidx_uses_kinds_all_true. reflexivity.
-  - exact Huv.
-  - exact Huv.
-  - rewrite (IHT1 k H1), (IHT2 (S k) H2). reflexivity.
-  - rewrite (IHT1 k H1), (IHT2 (S k) H2). reflexivity.
-  - induction fields as [| [[fn fg] ft] rest IH]; cbn in *; [reflexivity |].
-    inversion H as [| ? ? Hhd Htl]; subst; cbn in Hhd. apply orb_false_iff in Huv as [H1 H2].
-    rewrite (Hhd k H1), (IH Htl H2). reflexivity.
-  - induction indices as [| idx0 rest IH]; cbn in *; [reflexivity |].
-    apply orb_false_iff in Huv as [H1 H2].
-    rewrite cidx_uses_kinds_all_true, (IH H2). reflexivity.
-Qed.
+Proof. exact cty_uses_var_0_uses_kinds. Qed.
 
 Lemma app_result_ty_no_unbox_0 : forall (D : JoinDomain) env x (dom : cty D) a cod b arg res,
   CTypeDemand ({| cbinder := x; cannotation := dom; ctype_uses := a |} :: env) cod b ->
@@ -5557,130 +5475,27 @@ Lemma iter_ren_shift_unshift_eq : forall k x,
   x <> k ->
   Nat.iter k ren_shift (fun i => match i with 0 => 0 | S i' => i' end) x =
   if x <? k then x else x - 1.
-Proof.
-  induction k as [| k IH]; intros x Hne.
-  - change (Nat.iter 0 ren_shift (fun i => match i with 0 => 0 | S i' => i' end))
-      with (fun i => match i with 0 => 0 | S i' => i' end).
-    destruct x as [| x']; [contradiction | destruct (Nat.ltb_spec (S x') 0); lia].
-  - change (Nat.iter (S k) ren_shift (fun i => match i with 0 => 0 | S i' => i' end))
-      with (ren_shift (Nat.iter k ren_shift (fun i => match i with 0 => 0 | S i' => i' end))).
-    destruct x as [| x'].
-    + reflexivity.
-    + unfold ren_shift at 1. rewrite IH by lia.
-      destruct (Nat.ltb_spec x' k), (Nat.ltb_spec (S x') (S k)); lia.
-Qed.
+Proof. exact iter_unshift_neq. Qed.
 
 Lemma subst_cidx_skip : forall (D : JoinDomain) (i val : cidx D) k,
   cidx_uses_var k i = false ->
   subst_cidx k val i = unshift_cidx k i.
-Proof.
-  intros D i. induction i; intros val k Huv; cbn in *; try reflexivity;
-    try (apply orb_false_iff in Huv as [H1 H2]; rewrite (IHi1 val k H1), (IHi2 val k H2); reflexivity);
-    try (rewrite (IHi val k Huv); reflexivity).
-  - destruct (Nat.eq_dec x k) as [-> | Hne]; [rewrite Nat.eqb_refl in Huv; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq x k) Hne).
-    unfold unshift_cidx; cbn [ren_cidx]. rewrite iter_ren_shift_unshift_eq by exact Hne.
-    destruct (Nat.ltb_spec x k); reflexivity.
-  - destruct (Nat.eq_dec b k) as [-> | Hne]; [rewrite Nat.eqb_refl in Huv; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq b k) Hne).
-    unfold unshift_cidx; cbn [ren_cidx]. f_equal. symmetry. apply iter_ren_shift_unshift_eq; exact Hne.
-  - destruct (Nat.eq_dec p k) as [-> | Hne]; [rewrite Nat.eqb_refl in Huv; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq p k) Hne).
-    unfold unshift_cidx; cbn [ren_cidx]. f_equal. symmetry. apply iter_ren_shift_unshift_eq; exact Hne.
-  - destruct (Nat.eq_dec p k) as [-> | Hne]; [rewrite Nat.eqb_refl in Huv; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq p k) Hne).
-    unfold unshift_cidx; cbn [ren_cidx]. f_equal. symmetry. apply iter_ren_shift_unshift_eq; exact Hne.
-  - apply orb_false_iff in Huv as [H12 H3]; apply orb_false_iff in H12 as [H1 H2].
-    destruct (Nat.eq_dec s k) as [-> | Hne]; [rewrite Nat.eqb_refl in H1; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq s k) Hne).
-    rewrite (IHi1 (lift_cidx 0 1 val) (S k) H2), (IHi2 (lift_cidx 0 1 val) (S k) H3).
-    unfold unshift_cidx; cbn [ren_cidx]. f_equal. symmetry. apply iter_ren_shift_unshift_eq; exact Hne.
-Qed.
+Proof. exact subst_cidx_unused. Qed.
 
 Lemma subst_tvar_in_cidx_skip : forall (D : JoinDomain) (i : cidx D) k,
   cidx_uses_var k i = false ->
   subst_tvar_in_cidx k i = unshift_cidx k i.
-Proof.
-  intros D i. induction i; intros k Huv; cbn in *; try reflexivity;
-    try (apply orb_false_iff in Huv as [H1 H2]; rewrite (IHi1 k H1), (IHi2 k H2); reflexivity);
-    try (rewrite (IHi k Huv); reflexivity).
-  - destruct (Nat.eq_dec x k) as [-> | Hne]; [rewrite Nat.eqb_refl in Huv; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq x k) Hne).
-    unfold unshift_cidx; cbn [ren_cidx]. f_equal. symmetry. apply iter_ren_shift_unshift_eq; exact Hne.
-  - destruct (Nat.eq_dec b k) as [-> | Hne]; [rewrite Nat.eqb_refl in Huv; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq b k) Hne).
-    unfold unshift_cidx; cbn [ren_cidx]. f_equal. symmetry. apply iter_ren_shift_unshift_eq; exact Hne.
-  - destruct (Nat.eq_dec p k) as [-> | Hne]; [rewrite Nat.eqb_refl in Huv; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq p k) Hne).
-    unfold unshift_cidx; cbn [ren_cidx]. f_equal. symmetry. apply iter_ren_shift_unshift_eq; exact Hne.
-  - destruct (Nat.eq_dec p k) as [-> | Hne]; [rewrite Nat.eqb_refl in Huv; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq p k) Hne).
-    unfold unshift_cidx; cbn [ren_cidx]. f_equal. symmetry. apply iter_ren_shift_unshift_eq; exact Hne.
-  - apply orb_false_iff in Huv as [H12 H3]; apply orb_false_iff in H12 as [H1 H2].
-    destruct (Nat.eq_dec s k) as [-> | Hne]; [rewrite Nat.eqb_refl in H1; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq s k) Hne).
-    rewrite (IHi1 (S k) H2), (IHi2 (S k) H3).
-    unfold unshift_cidx; cbn [ren_cidx]. f_equal. symmetry. apply iter_ren_shift_unshift_eq; exact Hne.
-Qed.
+Proof. exact subst_tvar_in_cidx_unused. Qed.
 
 Lemma subst_cidx_in_cty_skip : forall (D : JoinDomain) (T : cty D) (val : cidx D) k,
   cty_uses_var k T = false ->
   subst_cidx_in_cty k val T = unshift_cty k T.
-Proof.
-  intros D T. induction T using cty_ind_nested; intros val k Huv; cbn in *; try reflexivity;
-    try (rewrite (IHT val k Huv); reflexivity);
-    try (apply orb_false_iff in Huv as [H1 H2]; rewrite (IHT1 val k H1), (IHT2 val k H2); reflexivity).
-  - apply orb_false_iff in Huv as [H1 H2].
-    rewrite (IHT val k H1), (subst_cidx_skip D len val k H2). reflexivity.
-  - destruct (Nat.eq_dec x k) as [-> | Hne]; [rewrite Nat.eqb_refl in Huv; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq x k) Hne).
-    unfold unshift_cty; cbn [ren_cty]. f_equal. symmetry. apply iter_ren_shift_unshift_eq; exact Hne.
-  - destruct (Nat.eq_dec b k) as [-> | Hne]; [rewrite Nat.eqb_refl in Huv; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq b k) Hne).
-    unfold unshift_cty; cbn [ren_cty]. f_equal. symmetry. apply iter_ren_shift_unshift_eq; exact Hne.
-  - apply orb_false_iff in Huv as [H1 H2].
-    rewrite (IHT1 val k H1), (IHT2 (lift_cidx 0 1 val) (S k) H2). reflexivity.
-  - apply orb_false_iff in Huv as [H1 H2].
-    rewrite (IHT1 val k H1), (IHT2 (lift_cidx 0 1 val) (S k) H2). reflexivity.
-  - unfold unshift_cty; cbn [ren_cty]; f_equal.
-    induction fields as [| [[fn fg] ft] rest IH]; cbn in *; [reflexivity |].
-    inversion H as [| ? ? Hhd Htl]; subst; cbn in Hhd. apply orb_false_iff in Huv as [H1 H2].
-    f_equal; [f_equal; apply (Hhd val k H1) | apply (IH Htl H2)].
-  - unfold unshift_cty; cbn [ren_cty]; f_equal.
-    induction indices as [| idx0 rest IH]; cbn in *; [reflexivity |].
-    apply orb_false_iff in Huv as [H1 H2].
-    f_equal; [apply (subst_cidx_skip D idx0 val k H1) | apply (IH H2)].
-Qed.
+Proof. exact subst_cidx_in_cty_unused. Qed.
 
 Lemma subst_tvar_in_cty_skip : forall (D : JoinDomain) (T U : cty D) k,
   cty_uses_var k T = false ->
   subst_tvar_in_cty k U T = unshift_cty k T.
-Proof.
-  intros D T. induction T using cty_ind_nested; intros U k Huv; cbn in *; try reflexivity;
-    try (rewrite (IHT U k Huv); reflexivity);
-    try (apply orb_false_iff in Huv as [H1 H2]; rewrite (IHT1 U k H1), (IHT2 U k H2); reflexivity).
-  - apply orb_false_iff in Huv as [H1 H2].
-    rewrite (IHT U k H1), (subst_tvar_in_cidx_skip D len k H2). reflexivity.
-  - destruct (Nat.eq_dec x k) as [-> | Hne]; [rewrite Nat.eqb_refl in Huv; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq x k) Hne).
-    unfold unshift_cty; cbn [ren_cty]. rewrite iter_ren_shift_unshift_eq by exact Hne.
-    destruct (Nat.ltb_spec x k); reflexivity.
-  - destruct (Nat.eq_dec b k) as [-> | Hne]; [rewrite Nat.eqb_refl in Huv; discriminate |].
-    rewrite (proj2 (Nat.eqb_neq b k) Hne).
-    unfold unshift_cty; cbn [ren_cty]. f_equal. symmetry. apply iter_ren_shift_unshift_eq; exact Hne.
-  - apply orb_false_iff in Huv as [H1 H2].
-    rewrite (IHT1 U k H1), (IHT2 (lift_cty 0 1 U) (S k) H2). reflexivity.
-  - apply orb_false_iff in Huv as [H1 H2].
-    rewrite (IHT1 U k H1), (IHT2 (lift_cty 0 1 U) (S k) H2). reflexivity.
-  - unfold unshift_cty; cbn [ren_cty]; f_equal.
-    induction fields as [| [[fn fg] ft] rest IH]; cbn in *; [reflexivity |].
-    inversion H as [| ? ? Hhd Htl]; subst; cbn in Hhd. apply orb_false_iff in Huv as [H1 H2].
-    f_equal; [f_equal; apply (Hhd U k H1) | apply (IH Htl H2)].
-  - unfold unshift_cty; cbn [ren_cty]; f_equal.
-    induction indices as [| idx0 rest IH]; cbn in *; [reflexivity |].
-    apply orb_false_iff in Huv as [H1 H2].
-    f_equal; [apply (subst_tvar_in_cidx_skip D idx0 k H1) | apply (IH H2)].
-Qed.
+Proof. exact subst_tvar_in_cty_unused. Qed.
 
 Definition core_apply_nat_spec {D : JoinDomain} (cod : cty D) (idx : cidx D) : cty D :=
   subst_cidx_in_cty 0 idx cod.

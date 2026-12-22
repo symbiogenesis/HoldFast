@@ -4404,9 +4404,7 @@ Qed.
 
 Lemma vec_allows_nth : forall (D : JoinDomain) (u v : list (grade D)) i,
   vec_allows u v -> allows (nth_grade u i) (nth_grade v i).
-Proof.
-  intros D u v i H. revert i. induction H; intros [| i]; cbn; [apply allows_refl | apply allows_refl | exact H | apply IHForall2].
-Qed.
+Proof. exact nth_grade_allows. Qed.
 
 Lemma weaken_lookup_ren : forall (D : JoinDomain) (b : cbinding D) env_a env_b x e,
   clookup (env_a ++ env_b) x = Some e ->
