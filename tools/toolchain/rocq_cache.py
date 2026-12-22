@@ -4,7 +4,6 @@
 import contextlib
 import json
 import os
-import re
 import shutil
 import subprocess
 import tempfile
@@ -13,7 +12,7 @@ import time
 import weakref
 from collections.abc import Callable, Generator, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from functools import cache
+from functools import cache, lru_cache
 from pathlib import Path
 
 from filelock import FileLock
@@ -197,9 +196,12 @@ def _copy_artifacts(source_dir: Path, target_dir: Path, name: str) -> None:
         _copy_atomic_file(src, target_dir / artifact)
 
 
-_REQUIRE_RE = re.compile(
-    r"\b(?:From\s+\S+\s+)?Require\s+(?:(?:Import|Export)\s+)?([^.;]+)\."
-)
+_cached_imports = lru_cache(maxsize=32)(solver_ledger.unit_imports)
+
+
+def _imports(gallina: str) -> tuple[str, ...]:
+    """Share only syntax for identical text. Each replay resolves and hashes its own files."""
+    return _cached_imports(gallina) if len(gallina) <= 512 * 1024 else solver_ledger.unit_imports(gallina)
 
 
 def _local_dependencies(
@@ -212,24 +214,16 @@ def _local_dependencies(
     local_deps: dict[str, tuple[str, ...]] = {}
     external_deps: dict[str, list[tuple[str, str]]] = {}
     for name in names:
-        text = solver_ledger.strip_rocq_comments(
-            sources[name].decode("utf-8", errors="replace"), strip_strings=True,
-        )
         seen_local: list[str] = []
         seen_ext: list[tuple[str, str]] = []
-        seen_tokens: set[str] = set()
-        for match in _REQUIRE_RE.finditer(text):
-            for tok in match.group(1).split():
-                if tok in seen_tokens:
-                    continue
-                seen_tokens.add(tok)
-                target = stem_to_name.get(tok)
-                if target is not None and target != name:
-                    seen_local.append(target)
-                elif target is None:
-                    ext_vo = directory / f"{tok}.vo"
-                    if ext_vo.is_file():
-                        seen_ext.append((f"{tok}.vo", file_sha256(ext_vo)))
+        for tok in _imports(sources[name].decode("utf-8", errors="replace")):
+            target = stem_to_name.get(tok)
+            if target is not None and target != name:
+                seen_local.append(target)
+            elif target is None:
+                ext_vo = directory / f"{tok}.vo"
+                if ext_vo.is_file():
+                    seen_ext.append((f"{tok}.vo", file_sha256(ext_vo)))
         local_deps[name] = tuple(seen_local)
         external_deps[name] = seen_ext
     return local_deps, external_deps
@@ -327,8 +321,6 @@ def materialize_units(
     unit_keys: dict[str, str] = {}
     unit_entries: dict[str, Path] = {}
     transitive: dict[str, tuple[str, ...]] = {}
-    in_degree: dict[str, int] = {}
-    dependents: dict[str, list[str]] = {name: [] for name in names}
 
     def compute_unit(name: str, visiting: set[str]) -> str:
         if name in unit_keys:
@@ -368,29 +360,29 @@ def materialize_units(
 
     for name in names:
         compute_unit(name, set())
-        in_degree[name] = len(local_deps[name])
-        for dep in local_deps[name]:
-            dependents[dep].append(name)
 
-    if len(names) == 1:
-        only = names[0]
+    def materialize(name: str) -> None:
         _materialize_unit(
-            only, unit_keys[only], sources[only], hashes[only], transitive[only],
-            unit_entries, ext_deps[only], directory, directory, active_compiler, active_compile, active_cache,
+            name, unit_keys[name], sources[name], hashes[name], transitive[name],
+            unit_entries, ext_deps[name], directory, directory, active_compiler, active_compile, active_cache,
         )
-        return hashes
 
     max_workers = inner_worker_budget(len(names))
+    if max_workers == 1:
+        # compute_unit inserts each key only after all its dependencies.
+        for name in unit_keys:
+            materialize(name)
+        return hashes
+
+    in_degree = {name: len(deps) for name, deps in local_deps.items()}
+    dependents: dict[str, list[str]] = {name: [] for name in names}
+    for name, deps in local_deps.items():
+        for dep in deps:
+            dependents[dep].append(name)
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        pending: dict[Future[None], str] = {}
-        for name in names:
-            if in_degree[name] == 0:
-                fut = pool.submit(
-                    _materialize_unit,
-                    name, unit_keys[name], sources[name], hashes[name], transitive[name],
-                    unit_entries, ext_deps[name], directory, directory, active_compiler, active_compile, active_cache,
-                )
-                pending[fut] = name
+        pending: dict[Future[None], str] = {
+            pool.submit(materialize, name): name for name, degree in in_degree.items() if degree == 0
+        }
         while pending:
             done, _ = wait(pending, return_when=FIRST_COMPLETED)
             for fut in done:
@@ -399,13 +391,7 @@ def materialize_units(
                 for child in dependents[finished]:
                     in_degree[child] -= 1
                     if in_degree[child] == 0:
-                        cfut = pool.submit(
-                            _materialize_unit,
-                            child, unit_keys[child], sources[child], hashes[child], transitive[child],
-                            unit_entries, ext_deps[child], directory, directory,
-                            active_compiler, active_compile, active_cache,
-                        )
-                        pending[cfut] = child
+                        pending[pool.submit(materialize, child)] = child
     return hashes
 
 
@@ -531,26 +517,22 @@ def _kernel_dependency_vos(directory: Path, units: Sequence[str]) -> list[tuple[
             pending.append(v_path)
     while pending:
         v_file = pending.pop()
-        text = solver_ledger.strip_rocq_comments(
-            v_file.read_text(encoding="utf-8", errors="replace"), strip_strings=True,
-        )
-        for match in _REQUIRE_RE.finditer(text):
-            for tok in match.group(1).split():
-                stem = tok.rsplit(".", 1)[-1]
-                if stem in visited:
-                    continue
-                visited.add(stem)
-                dep_vo = directory / f"{stem}.vo"
-                if dep_vo.is_file():
-                    if dep_vo.is_symlink():
-                        raise ValueError(f"refusing symlinked compiled unit during kernel check: {dep_vo}")
-                    dep_v = directory / f"{stem}.v"
-                    if not dep_v.is_file():
-                        return None
-                    if dep_v.is_symlink():
-                        raise ValueError(f"refusing symlinked source unit during kernel check: {dep_v}")
-                    needed[f"{stem}.vo"] = dep_vo
-                    pending.append(dep_v)
+        for tok in _imports(v_file.read_text(encoding="utf-8", errors="replace")):
+            stem = tok.rsplit(".", 1)[-1]
+            if stem in visited:
+                continue
+            visited.add(stem)
+            dep_vo = directory / f"{stem}.vo"
+            if dep_vo.is_file():
+                if dep_vo.is_symlink():
+                    raise ValueError(f"refusing symlinked compiled unit during kernel check: {dep_vo}")
+                dep_v = directory / f"{stem}.v"
+                if not dep_v.is_file():
+                    return None
+                if dep_v.is_symlink():
+                    raise ValueError(f"refusing symlinked source unit during kernel check: {dep_v}")
+                needed[f"{stem}.vo"] = dep_vo
+                pending.append(dep_v)
     return sorted(needed.items(), key=lambda item: item[0])
 
 
@@ -832,36 +814,26 @@ def check_kernel(
 def _compile_dependency_digests(directory: Path, name: str, src_bytes: bytes) -> list[list[str]]:
     """Collect sorted ``[rel_posix, sha256]`` digests for transitive ``.vo`` dependencies of ``name``."""
     self_vo = f"{Path(name).stem}.vo"
-    pending_sources: list[tuple[str, str]] = [(
-        Path(name).stem,
-        solver_ledger.strip_rocq_comments(src_bytes.decode("utf-8", errors="replace"), strip_strings=True),
-    )]
+    pending_sources = [src_bytes.decode("utf-8", errors="replace")]
     visited_stems: set[str] = {Path(name).stem}
     needed_vos: dict[str, Path] = {}
     opaque_dep = False
     while pending_sources:
-        _, text = pending_sources.pop()
-        for match in _REQUIRE_RE.finditer(text):
-            for tok in match.group(1).split():
-                stem = tok.rsplit(".", 1)[-1]
-                if stem in visited_stems:
-                    continue
-                visited_stems.add(stem)
-                vo_path = directory / f"{stem}.vo"
-                if vo_path.is_file():
-                    if vo_path.is_symlink():
-                        raise ValueError(f"refusing symlinked compiled unit during compile: {vo_path}")
-                    needed_vos[vo_path.name] = vo_path
-                    v_path = directory / f"{stem}.v"
-                    if v_path.is_file():
-                        pending_sources.append((
-                            stem,
-                            solver_ledger.strip_rocq_comments(
-                                v_path.read_text(encoding="utf-8", errors="replace"), strip_strings=True,
-                            ),
-                        ))
-                    else:
-                        opaque_dep = True
+        for tok in _imports(pending_sources.pop()):
+            stem = tok.rsplit(".", 1)[-1]
+            if stem in visited_stems:
+                continue
+            visited_stems.add(stem)
+            vo_path = directory / f"{stem}.vo"
+            if vo_path.is_file():
+                if vo_path.is_symlink():
+                    raise ValueError(f"refusing symlinked compiled unit during compile: {vo_path}")
+                needed_vos[vo_path.name] = vo_path
+                v_path = directory / f"{stem}.v"
+                if v_path.is_file():
+                    pending_sources.append(v_path.read_text(encoding="utf-8", errors="replace"))
+                else:
+                    opaque_dep = True
     if opaque_dep:
         return _collect_vo_digests(directory, exclude=frozenset({self_vo}))
     if not needed_vos:

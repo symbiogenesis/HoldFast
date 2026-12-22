@@ -100,6 +100,8 @@ def _static_audit_and_carrier_digest() -> None:
             "generated.v": b"Require Import tracked.",
             "tools/rocq/tracked.v": b"Require Import generated.",
         })
+    with raises(ValueError, msg="static audit accepted a forbidden kernel feature"):
+        gcc._audit_sources({"test.v": b"Definition bad := native_compute."})
 
 
 def _prior_work_and_cli() -> None:

@@ -131,6 +131,9 @@ def check_prover_flags(argv: Sequence[str]) -> None:
 _ROCQ_OUTER_RE = re.compile(r'\(\*|"')
 _ROCQ_COMMENT_RE = re.compile(r"\(\*|\*\)")
 _ROCQ_STRING_RE = re.compile(r'""|"')
+_REQUIRE_RE = re.compile(
+    r"\b(?:From\s+\S+\s+)?Require\s+(?:(?:Import|Export)\s+)?([^.;]+)\."
+)
 
 
 def _strip_rocq_scan(text: str, *, strip_strings: bool, both: bool = False) -> tuple[str, str]:
@@ -199,6 +202,12 @@ def _strip_rocq_scan(text: str, *, strip_strings: bool, both: bool = False) -> t
 def strip_rocq_comments(text: str, *, strip_strings: bool = False) -> str:
     """Remove nested Rocq ``(* ... *)`` comments (and optionally string contents) preserving newlines."""
     return _strip_rocq_scan(text, strip_strings=strip_strings)[0]
+
+
+def unit_imports(gallina: str) -> tuple[str, ...]:
+    """Return distinct Require targets in source order, ignoring comments and strings."""
+    stripped = strip_rocq_comments(gallina, strip_strings=True)
+    return tuple(dict.fromkeys(token for match in _REQUIRE_RE.finditer(stripped) for token in match[1].split()))
 
 
 def _check_profile_stripped(stripped: str, *, allow_cofixpoint: bool = False) -> None:
