@@ -159,12 +159,14 @@ def _provenance_tracking_and_refusals() -> None:
         ensure("toolchain.timings" in prov.runtime_imports, f"missing lazy import: {prov.runtime_imports!r}")
 
         with test_cache.record_module_provenance(repo) as write_holder:
-            (repo / "fixtures" / "written.txt").write_text("mutated\n", encoding="utf-8")
+            written = repo / "fixtures" / "written.txt"
+            written.write_text("mutated\n", encoding="utf-8")
+            hashing.notify_path_read(written)
         ensure(
-            write_holder.provenance is not None and any(
+            write_holder.provenance is not None and "fixtures/written.txt" in write_holder.provenance.repo_files and any(
                 r.startswith("repo-write:") for r in write_holder.provenance.uncacheable_reasons
             ),
-            f"repo write was not marked uncacheable: {write_holder.provenance!r}",
+            f"hashed read and uncacheable write were not both recorded: {write_holder.provenance!r}",
         )
 
         with test_cache.record_module_provenance(repo) as sub_holder:
@@ -231,6 +233,34 @@ def _provenance_tracking_and_refusals() -> None:
             and "child-python-reads-repo" in temp_py_repo_arg.provenance.uncacheable_reasons,
             f"temp python script reading repo path was not refused: {temp_py_repo_arg.provenance!r}",
         )
+
+
+def _batched_dependency_probes() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-dependencies-") as tmp:
+        root = Path(tmp)
+        stable, flaky, missing = (root / name for name in ("stable", "flaky", "missing"))
+        stable.write_bytes(b"stable")
+        flaky.write_bytes(b"flaky")
+        paths = [stable, missing, root, stable, flaky]
+        expected = {stable: hashing.sha256_bytes(b"stable"), flaky: hashing.sha256_bytes(b"flaky"),
+                    missing: "MISSING", root: "MISSING"}
+        if sys.platform != "win32":
+            link = root / "link"
+            link.symlink_to(stable)
+            paths.append(link)
+            expected[link] = "MISSING"
+        reads: list[Path] = []
+
+        def read(path: Path) -> str:
+            reads.append(path)
+            if path == flaky and reads.count(path) == 1:
+                raise OSError("transient read failure")
+            return hashing.file_sha256(path)
+
+        with patch.object(test_cache, "file_sha256", read):
+            ensure(test_cache._hash_paths_with_missing(paths) == expected, "wrong dependency digests")
+        ensure(reads.count(stable) == 1 and reads.count(flaky) == 2 and len(reads) == 3,
+               f"unexpected file probes: {reads}")
 
 
 def _subprocess_classifier_and_rocq_sources() -> None:
@@ -716,6 +746,7 @@ def cases() -> list[Case]:
              _persistent_digest_cache_and_observer),
         Case("provenance recorder tracks lazy imports, files, dirs, and refuses opaque operations",
              _provenance_tracking_and_refusals),
+        Case("dependency probes deduplicate reads and retry only transient errors", _batched_dependency_probes),
         Case("verdict cache invalidates across code, fixtures, dirs, untracked files, and git HEAD",
              _invalidation_across_all_dependency_surfaces),
         Case("test runner reuses cached module verdicts, bypasses on --no-cache, and skips failing saves",

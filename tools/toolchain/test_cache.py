@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -173,7 +173,6 @@ class _ActiveRecorder:
     lock: threading.Lock = field(default_factory=threading.Lock)
     raw_opens: set[tuple[str, bool]] = field(default_factory=set)
     raw_dirs: set[str] = field(default_factory=set)
-    raw_hashing_reads: set[str] = field(default_factory=set)
     raw_subprocesses: list[tuple[str | None, tuple[str, ...] | str | None, str | None]] = field(
         default_factory=list,
     )
@@ -295,8 +294,16 @@ def _has_untracked_python(root: Path, indexed: frozenset[str]) -> bool:
     return False
 
 
+def _probe_many[K, V](keys: Iterable[K], probe: Callable[[K], V]) -> dict[K, V]:
+    """Probe each input once per observation using the bounded file worker pool."""
+    unique = list(dict.fromkeys(keys))
+    if len(unique) < 2:
+        return {key: probe(key) for key in unique}
+    return dict(zip(unique, hashing._hash_executor().map(probe, unique), strict=True))
+
+
 def _probe_tool_locations() -> dict[str, str | None]:
-    probed = {name: shutil.which(name) for name in _PROBE_TOOLS}
+    probed: dict[str, str | None] = _probe_many(_PROBE_TOOLS, shutil.which)
     if sys.platform == "linux":
         q39 = Path(_Q39_CCOMP_CANDIDATE)
         probed["q39_ccomp_present"] = "1" if q39.is_file() else "0"
@@ -1081,7 +1088,7 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
 
     def observe_hash_read(path: Path) -> None:
         with recorder.lock:
-            recorder.raw_hashing_reads.add(str(path))
+            recorder.raw_opens.add((str(path), False))
 
     prev_observer = hashing.set_read_observer(observe_hash_read)
     _HOOK_STATE.active = recorder
@@ -1113,15 +1120,11 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
             "uses_repo_git_head": False,
         }
 
-        resolve_cache: dict[str, Path | None] = {}
-
-        def resolve_cached(raw: str) -> Path | None:
-            if raw not in resolve_cache:
-                resolve_cache[raw] = _resolve_candidate(raw, start_cwd)
-            return resolve_cache[raw]
+        paths = recorder.raw_dirs.union(path for path, _ in recorder.raw_opens)
+        resolved_paths = _probe_many(paths, lambda path: _resolve_candidate(path, start_cwd))
 
         for raw_path, is_write in recorder.raw_opens:
-            resolved = resolve_cached(raw_path)
+            resolved = resolved_paths[raw_path]
             if resolved is None:
                 continue
             in_repo = resolved == resolved_root or resolved.is_relative_to(resolved_root)
@@ -1144,25 +1147,8 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
             elif not _is_under_any(resolved, ignored_prefixes):
                 external_files.add(str(resolved))
 
-        for raw_path in recorder.raw_hashing_reads:
-            resolved = resolve_cached(raw_path)
-            if resolved is None:
-                continue
-            if resolved == resolved_root or resolved.is_relative_to(resolved_root):
-                rel = resolved.relative_to(resolved_root).as_posix()
-                _classify_repo_read(
-                    rel,
-                    resolved,
-                    repo_files,
-                    external_files,
-                    uncacheable,
-                    uses_repo_git_head_ref=git_head_ref,
-                )
-            elif not _is_under_any(resolved, ignored_prefixes):
-                external_files.add(str(resolved))
-
         for raw_dir in recorder.raw_dirs:
-            resolved = resolve_cached(raw_dir)
+            resolved = resolved_paths[raw_dir]
             if resolved is None:
                 continue
             if resolved == resolved_root or resolved.is_relative_to(resolved_root):
@@ -1342,25 +1328,16 @@ def _dir_listing_digest(path: Path) -> str:
 
 
 def _hash_paths_with_missing(paths: Sequence[Path]) -> dict[Path, str]:
-    unique = list(dict.fromkeys(paths))
-    existing: list[Path] = []
-    out: dict[Path, str] = {}
-    for path in unique:
-        if path.is_file() and not path.is_symlink():
-            existing.append(path)
-        else:
-            out[path] = _MISSING_SENTINEL
-    if existing:
-        try:
-            computed = file_sha256_many(existing)
-            out.update(computed)
-        except OSError:
-            for path in existing:
-                try:
-                    out[path] = file_sha256(path)
-                except OSError:
-                    out[path] = _MISSING_SENTINEL
-    return out
+    def digest(path: Path) -> str:
+        # Retry transient read errors only for the affected file.
+        for _ in range(2):
+            if not path.is_file(follow_symlinks=False):
+                break
+            with contextlib.suppress(OSError):
+                return file_sha256(path)
+        return _MISSING_SENTINEL
+
+    return _probe_many(paths, digest)
 
 
 def _entry_digest(context_key: str, module: str, entry: dict[str, object]) -> str:
@@ -1470,10 +1447,7 @@ def lookup_many(
     all_digests = _hash_paths_with_missing([*repo_paths, *ext_paths])
     live_repo_files = {rel: all_digests[ctx.root / rel] for rel in needed_repo_files}
     live_ext_files = {ext: all_digests[Path(ext)] for ext in needed_external_files}
-    live_dirs = {
-        rel: _dir_listing_digest(ctx.root if rel == "." else ctx.root / rel)
-        for rel in needed_repo_dirs
-    }
+    live_dirs = _probe_many(needed_repo_dirs, lambda rel: _dir_listing_digest(ctx.root / rel))
     live_rocq_fp: str | None = None
     if needed_rocq_fp:
         try:
@@ -1618,10 +1592,7 @@ def store_many(
 
     all_paths = [ctx.root / rel for rel in sorted(all_repo_files)] + [Path(ext) for ext in sorted(all_external_files)]
     digests = _hash_paths_with_missing(all_paths)
-    dir_digests = {
-        rel: _dir_listing_digest(ctx.root if rel == "." else ctx.root / rel)
-        for rel in all_repo_dirs
-    }
+    dir_digests = _probe_many(all_repo_dirs, lambda rel: _dir_listing_digest(ctx.root / rel))
     rocq_fp: str | None = None
     if needs_rocq_fp:
         try:
