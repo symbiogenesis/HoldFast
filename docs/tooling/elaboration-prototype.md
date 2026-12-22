@@ -374,6 +374,11 @@ and position. Clients can rely on exported proofs, public `definition` equations
 and `const` static computations. Imported ordinary function bodies and
 post-state computations are opaque.
 
+The check validates [recorded import reads](tooling-protocols.md#rechecking-after-an-edit)
+before reusing local elaboration of an unchanged final client. Both provider
+revisions and their import resolutions run fresh. Use
+`holdfast-parser --no-cache check-upgrade` to check every client from scratch.
+
 Nested imported calls match instantiated premises against local proof context
 and call guarantees in the goal, within the elaboration budget. A provider
 promising positivity can feed a function requiring and preserving it. The

@@ -133,6 +133,33 @@ and refusals with fresh checks. The
 [worker tests](../../tools/tests/test_holdfast_compiler_worker.py) count
 the declarations checked through the framed interface.
 
+For mathematical modules, the [diagnostic session](../../tools/toolchain/diagnostic_session.py)
+and [client upgrade check](elaboration-prototype.md#client-upgrade-replay)
+reparse or validate the supplied syntax and recheck every provider and import.
+The last client in dependency order can reuse its local declarations if its
+source, syntax, checking profile and [import reads](../../tools/toolchain/import_reads.py)
+still match. No other module consumes that client's elaborator state.
+
+The recorder distinguishes a missing name, a presence test, a binding and a
+body read. For example, `P.Value` may select a field of a local parameter
+named `P`. A newly private `P.Value` in an imported namespace can change the
+diagnostic even when the old check resolved no imported declaration there.
+A proof that unfolds an imported definition also depends on any transitive
+bodies it reads. The checker compares the rest of the import environment
+as a whole, including declaration kinds, binders, contracts, effects,
+instances, term sharing, remaining work and generated name counters.
+
+Enumeration of a watched table, unsupported state, more than 8,192 reads or
+more than 65,536 snapshot nodes disables reuse. Imports must precede local
+declarations. Graded replay receipts, search preludes and package-wide output
+limits require a fresh check. The compiler combines current provider output
+with the client's local Gallina and reapplies the per-module output limit.
+Only successful current generations publish a revision. An edit still
+withdraws old verdicts and any requested kernel audit runs on the current
+unit. The
+[edit controls](../../tools/tests/test_holdfast_import_reads.py) compare
+warm and cold results, refusals and certificates.
+
 [Locked package navigation](lsp-prototype.md#locked-mathematical-package-navigation)
 shares a separate immutable snapshot across editor queries. Its reuse requires
 revalidating the [complete dependency closure](elaboration-prototype.md#locked-mathematical-packages)

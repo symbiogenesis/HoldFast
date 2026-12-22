@@ -8,15 +8,15 @@ Fin is indexed, and lookup recurses on the finite index.
 import copy
 import re
 from collections import Counter
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, MutableMapping, Sequence
 from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from types import MappingProxyType
 from typing import cast
 
-from toolchain import StaticEvaluation, gallina_module_name, graded_source, loans
+from toolchain import StaticEvaluation, gallina_module_name, graded_source, loans, rocq_cache
 from toolchain.ast import MAX_SOURCE_BYTES, DiagnosticRule, HoldFastError, ValueType
 from toolchain.borrow_origins import ResultOutcome, ReturnOrigins
 from toolchain.elaborate_borrows import _BorrowMixin
@@ -104,6 +104,7 @@ from toolchain.elaborate_types import (
 from toolchain.elaborate_whnf import _WhnfMixin
 from toolchain.elaboration_trace import Recorder as UnfoldingRecorder
 from toolchain.hashing import sha256_bytes
+from toolchain.import_reads import ClientRun
 from toolchain.package_navigation import Navigation, Site
 from toolchain.surface_syntax import scoped_using_projection
 
@@ -118,7 +119,7 @@ FRONTEND_SOURCES = (
     "elaborate_lints.py", "elaborate_resource_lints.py", "graded_domains.py", "graded_ir.py", "graded_lowerer.py",
     "graded_replay.py", "graded_source.py", "graded_inference.py", "graded_combinators.py",
     "graded_demand_graph.py", "graded_synthesis.py", "rocq_cache.py", "slotted_egraph.py", "source_file.py",
-    "package_navigation.py", "proof_certificates.py", "nat_laws.py",
+    "package_navigation.py", "proof_certificates.py", "nat_laws.py", "import_reads.py",
 )
 
 __all__ = [
@@ -271,9 +272,9 @@ class _Elaborator(
         self.static_forbidden: set[int] | None = None
         self.freeze_checks: dict[tuple[str, str, str], None] = {}
         self.freeze_check_bytes = 0
-        self.globals: dict[str, _Binding] = {} if builtins is None else builtins.globals.copy()
-        self.constants: dict[str, _Binding] = {} if builtins is None else builtins.constants.copy()
-        self.definitions: dict[str, _Term] = {} if builtins is None else builtins.definitions.copy()
+        self.globals: MutableMapping[str, _Binding] = {} if builtins is None else dict(builtins.globals)
+        self.constants: MutableMapping[str, _Binding] = {} if builtins is None else dict(builtins.constants)
+        self.definitions: MutableMapping[str, _Term] = {} if builtins is None else dict(builtins.definitions)
         self.records: dict[str, _RecordInfo] = {}
         self.records_by_type: dict[str, _RecordInfo] = {}
         self.records_by_ctor: dict[str, _RecordInfo] = {}
@@ -309,7 +310,7 @@ class _Elaborator(
         self.imported_modules: set[str] = set()
         self.module_aliases: set[str] = set()
         self.interfaces_by_identity: dict[str, _InterfaceInfo] = {}
-        self.inaccessible_private_symbols: dict[str, str] = {}
+        self.inaccessible_private_symbols: MutableMapping[str, str] = {}
         self.builtin_unions: set[str] = {"Result", "ArithmeticError", "ConversionError"}
         self.builtin_union_ctors: set[str] = {
             "Err", "Ok", "Overflow", "ZeroDivisor", "InvalidShift", "OutOfRange",
@@ -1614,7 +1615,7 @@ class _Elaborator(
             value = self.specialize(term.args[1], depth + 1)
             marked = _term("static", term.args[0], value)
             return marked if self.free(marked) else self.whnf(marked)
-        if term.kind == "const" and term.value in self.definitions:
+        if term.kind == "const" and isinstance(term.value, str) and term.value in self.definitions:
             if self.definitions[term.value].kind == "fix":
                 return term
             if self.unfolding_trace is not None:
@@ -3633,12 +3634,13 @@ def _checked_elaboration(
         prepared.elaborator.assertion_inspection = AssertionInspection(prepared.elaborator)
     if observe_borrow_origins:
         prepared.elaborator.borrow_origin_observations = []
-    return _elaborate_module(
+    checked = _elaborate_module(
         prepared, available_modules=available_modules, package_scope=package_scope,
         navigation=navigation, require_word_proofs=require_word_proofs, infer_grades=infer_grades,
         enable_zero_type_use_skip=enable_zero_type_use_skip, graded_context=graded_context, phase=phase,
         origins=origins,
     )
+    return checked, prepared.elaborator
 
 
 def _elaborate_module(
@@ -3654,7 +3656,8 @@ def _elaborate_module(
     graded_context: graded_source.SharedReplayContext | None = None,
     phase: Callable[[str], AbstractContextManager[object]] = nullcontext,
     origins: list[GallinaOrigin] | None = None,
-) -> tuple[CheckedElaboration, _Elaborator]:
+    client: ClientRun | None = None,
+) -> CheckedElaboration:
     snapshot, root, elaborator = prepared.snapshot, prepared.root, prepared.elaborator
     protocol = elaborator.protocol
     source_digest = protocol.source_sha256
@@ -3745,7 +3748,22 @@ def _elaborate_module(
                 custom_domains=elaborator.custom_grade_domains,
                 shared_context=graded_context,
             )
-            for declaration in elaborator.nodes(root["declarations"]):
+            module_declarations = elaborator.nodes(root["declarations"])
+            first_local = 0
+            if client is not None:
+                first_local = next((i for i, decl in enumerate(module_declarations) if decl["kind"] != "import"), 0)
+                if not first_local or any(decl["kind"] == "import" for decl in module_declarations[first_local:]):
+                    client = None
+            for index_in_module, declaration in enumerate(module_declarations):
+                if client is not None and index_in_module == first_local:
+                    retained = client.begin(elaborator, snapshot)
+                    if retained is not None:
+                        body, _ = _proof_module_body([*elaborator.output, *retained.local_chunks])
+                        gallina = retained.header + body + f"\n\nEnd {generated_module}.\n"
+                        if len(gallina.encode("utf-8")) > MAX_OUTPUT_BYTES:
+                            raise protocol.error("limit", "generated Gallina exceeds the output bound")
+                        client.revision = retained
+                        return replace(retained.checked, gallina=gallina)
                 unfolding_trace = elaborator.unfolding_trace
                 if unfolding_trace is not None:
                     unfolding_trace.start(declaration)
@@ -3885,7 +3903,7 @@ def _elaborate_module(
                 if index in chunk_origins:
                     origins.append(GallinaOrigin(line, count, *chunk_origins[index]))
                 line += count + 1
-        return CheckedElaboration(module, gallina, source_digest, CheckedElaboration.encode_syntax(snapshot),
+        checked = CheckedElaboration(module, gallina, source_digest, CheckedElaboration.encode_syntax(snapshot),
                                   MappingProxyType(elaborator.contextual_literal_types.copy()),
                                   MappingProxyType(elaborator.call_declarations.copy()),
                                   recursive_declarations=frozenset(elaborator.recursive_declarations),
@@ -3901,9 +3919,12 @@ def _elaborate_module(
                                                         frozenset(elaborator.runtime_text_constant_sites),
                                                         MappingProxyType(elaborator.runtime_text_builder_capacities.copy())),
                                   borrow_origins=tuple(elaborator.borrow_origin_observations or ()),
-                                  proof_unit=proof_unit), elaborator
+                                  proof_unit=proof_unit)
     except RecursionError as error:
         raise protocol.error("limit", "elaboration nesting exceeds the host stack bound") from error
+    if client is not None and not search and not grade_replay.receipts:
+        client.finish(elaborator, checked, header)
+    return checked
 
 
 def elaborate(
@@ -3940,7 +3961,8 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
                       telemetry: dict[str, tuple[int, int]] | None = None,
                       observe_borrow_origins: bool = False,
                       inspection_origins: dict[str, list[GallinaOrigin]] | None = None,
-                      inspection_contexts: dict[str, _Elaborator] | None = None) -> dict[str, CheckedElaboration]:
+                      inspection_contexts: dict[str, _Elaborator] | None = None,
+                      _client: ClientRun | None = None) -> dict[str, CheckedElaboration]:
     """Check a linked module graph in dependency order, with one owner per import path."""
     decoded: dict[str, tuple[_PreparedModule, list[tuple[str, Node]]]] = {}
     for src, parsed in modules:
@@ -3988,6 +4010,14 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
         if mname not in visited:
             visit(mname)
 
+    # Only the final client can skip declarations. All providers, policies,
+    # inspections and any consumer needing the mutable elaborator always run fresh.
+    if _client is not None and (
+        not topo or topo[-1] != _client.module or scopes is not None or linked_proofs or output_limit is not None
+        or inspection_contexts is not None or inspection_origins is not None or navigation is not None
+        or observe_borrow_origins or telemetry is not None
+    ):
+        _client = None
     available: dict[str, _Elaborator] = {}
     elaborations: dict[str, CheckedElaboration] = {}
     package_instances: dict[str, list[_ImplInstance]] = {}
@@ -4000,9 +4030,13 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
                 prepared.elaborator.borrow_origin_observations = []
             if inspection_contexts is not None:
                 prepared.elaborator.runtime_call_targets = {}
-            elab, elaborator = _elaborate_module(
+            elaborator = prepared.elaborator
+            if _client is not None:
+                _client.kinds[mname] = tuple(str(decl["kind"]) for decl in elaborator.nodes(prepared.root["declarations"]))
+            elab = _elaborate_module(
                 prepared, available_modules=available, require_word_proofs=require_word_proofs,
                 linked_proofs=linked_proofs,
+                client=_client if mname == topo[-1] else None,
                 package_scope=scopes[mname] if scopes is not None else None, navigation=navigation,
                 enable_zero_type_use_skip=enable_zero_type_use_skip,
                 origins=inspection_origins.get(mname) if inspection_origins is not None else None,
@@ -4171,15 +4205,19 @@ def check_client_upgrade(
         else:
             raise HoldFastError("name", 1, 1, f"client '{client}' does not import '{owner}' directly or transitively")
 
-    def replay(phase: str, revision: tuple[bytes, object]) -> dict[str, str]:
+    def replay(phase: str, revision: tuple[bytes, object], run: ClientRun | None) -> dict[str, str]:
         try:
-            outputs = elaborate_package([revision, *fixed])
+            outputs = elaborate_package([revision, *fixed], _client=run)
             return {name: output.source_sha256 for name, output in outputs.items()}
         except HoldFastError as error:
             raise HoldFastError(error.kind, error.line, error.column, f"{phase} replay: {error.message}") from error
 
-    before = replay("baseline", baseline)
-    after = replay("candidate", candidate)
+    initial = None if rocq_cache.cache_disabled() else ClientRun(client_names[-1], "check-upgrade", None)
+    before = replay("baseline", baseline, initial)
+    comparison = None
+    if initial is not None and initial.revision is not None:
+        comparison = ClientRun(initial.module, initial.profile, initial.revision)
+    after = replay("candidate", candidate, comparison)
     return {
         "status": "clients-elaborated", "module": owner, "clients": sorted(client_names),
         "baseline_sha256": before[owner],

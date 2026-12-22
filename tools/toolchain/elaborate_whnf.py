@@ -358,7 +358,7 @@ class _WhnfMixin:
                 succ_branch = term.args[3]
                 return self.whnf(self.substitute(succ_branch.args[1], cast("int", succ_branch.value), scrutinee.args[1]))
             return term
-        if term.kind == "const" and term.value in self.definitions:
+        if term.kind == "const" and isinstance(term.value, str) and term.value in self.definitions:
             if self.definitions[term.value].kind == "fix":
                 return term
             self.tick(True)
