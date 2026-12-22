@@ -161,6 +161,44 @@ static int move_fifo(index_t cap, index_t start, index_t live, index_t room) {
     return 0;
 }
 
+static int counts(index_t cap) {
+    byte table[515], expected[515];
+    memset(table, 0x91, sizeof table);
+    memcpy(expected, table, sizeof table);
+    Span keys = storage(1, cap), counters = storage(258, cap);
+    index_t n = 0;
+    for (index_t i = 0; i < 256; ++i) {
+        byte key = (byte)(i * 73 + 11);
+        if (i < cap) {
+            PROBE(Increment(table, &keys, &counters, &n, key) == HF_TAG_CountUpdate_Added, i, 2);
+            expected[1 + i] = key;
+            expected[258 + i] = 1;
+            CHECK(n == i + 1);
+        } else {
+            PROBE(Increment(table, &keys, &counters, &n, key) == HF_TAG_CountUpdate_TableFull, cap, 0);
+            CHECK(n == cap);
+        }
+        CHECK(!memcmp(table, expected, sizeof table));
+    }
+    for (index_t i = 0; i < cap; ++i) {
+        byte key = expected[1 + i];
+        /* Include a bound zero and both sides of the overflow boundary at every capacity. */
+        for (index_t step = 0; step < 4; ++step) {
+            byte value = (byte[]){0, (byte)i, 254, 255}[step];
+            table[258 + i] = expected[258 + i] = value;
+            if (value == 255) {
+                PROBE(Increment(table, &keys, &counters, &n, key) == HF_TAG_CountUpdate_CountOverflow, i + 2, 0);
+            } else {
+                PROBE(Increment(table, &keys, &counters, &n, key) == HF_TAG_CountUpdate_Incremented, i + 2, 1);
+                ++expected[258 + i];
+            }
+            CHECK(n == cap && !memcmp(table, expected, sizeof table));
+        }
+    }
+    CHECK(intact(keys, 1, cap) && intact(counters, 258, cap));
+    return 0;
+}
+
 static int bindings(index_t cap) {
     byte old_table[515], old_set[258], new_table[515], new_set[258];
     byte *table = old_table, *set = old_set;
@@ -230,7 +268,7 @@ static int bindings(index_t cap) {
 
 int main(void) {
     for (index_t cap = 0; cap <= 256; ++cap) {
-        if (vector(cap) || bindings(cap)) return 1;
+        if (vector(cap) || counts(cap) || bindings(cap)) return 1;
         for (index_t start = 0; start == 0 || start < cap; ++start) {
             for (index_t n = 0; n <= cap; ++n) {
                 if (cap > 16 && n > 1 && n < cap - 1 &&

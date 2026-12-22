@@ -7,6 +7,7 @@ inputs = []
 
 [modules]
 "Client.Encoding" = "Encoding.hf"
+"Client.Frames" = "Frames.hf"
 
 [dependencies]
 helpers = "v1"

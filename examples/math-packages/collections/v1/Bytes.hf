@@ -313,3 +313,51 @@ public bool MoveFifo(ref Span<byte> src, ref usize srcHead, ref usize srcCount,
     dstCount = count;
     return true;
 }
+
+/// A new counter starts at one. Existing counters can grow even in a full map.
+public union CountUpdate
+{
+    Added;
+    Incremented;
+    TableFull;
+    CountOverflow;
+}
+
+/// Count one occurrence with a single key scan. Full and overflow preserve both spans and count.
+public CountUpdate Increment(ref Span<byte> keys, ref Span<byte> values, ref usize count, byte key)
+    ~> writes(keys, values, count)
+    requires keys.CanRead && keys.CanWrite && values.CanRead && values.CanWrite
+    requires keys.Disjoint(values) && count <= keys.Length && keys.Length == values.Length
+    ensures result == (if (Position(in old(keys), old(count), key) < old(count))
+        (if (old(values)[Position(in old(keys), old(count), key)] < 255u8) Incremented else CountOverflow)
+        else (if (old(count) < old(keys).Length) Added else TableFull))
+    ensures count == (if (Position(in old(keys), old(count), key) < old(count)) old(count)
+        else (if (old(count) < old(keys).Length) old(count) + 1usize else old(count)))
+    ensures keys == (if (Position(in old(keys), old(count), key) < old(count)) old(keys)
+        else (if (old(count) < old(keys).Length) old(keys).Write(old(count), key) else old(keys)))
+    ensures values == (if (Position(in old(keys), old(count), key) < old(count))
+        (if (old(values)[Position(in old(keys), old(count), key)] < 255u8)
+            old(values).Write(Position(in old(keys), old(count), key), old(values)[Position(in old(keys), old(count), key)] + 1u8)
+        else old(values))
+        else (if (old(count) < old(keys).Length) old(values).Write(old(count), 1u8) else old(values)))
+{
+    let pos = Position(in keys, count, key);
+    if (pos < count)
+    {
+        let current = values[pos];
+        if (current < 255u8)
+        {
+            values[pos] = current + 1u8;
+            return Incremented;
+        }
+        return CountOverflow;
+    }
+    if (count < keys.Length)
+    {
+        keys[count] = key;
+        values[count] = 1u8;
+        count = count + 1usize;
+        return Added;
+    }
+    return TableFull;
+}

@@ -18,6 +18,25 @@ static int values(void) {
     return 0;
 }
 
+static int frames(void) {
+    for (unsigned int raw = 0; raw < 65536; ++raw) {
+        for (unsigned int header = 0; header < 256; ++header) {
+            struct holdfast_result_u8__FrameError total;
+            CheckFrameSize(&total, raw, header);
+            if (raw > 255) {
+                if (total.is_ok || total.err.tag != HF_TAG_FrameError_InvalidLength ||
+                    total.err.data.InvalidLength.reason != HF_CONV_OUT_OF_RANGE) return 19;
+            } else if (raw + header > 255) {
+                if (total.is_ok || total.err.tag != HF_TAG_FrameError_FrameTooLarge ||
+                    total.err.data.FrameTooLarge.reason != HF_ARITH_OVERFLOW) return 20;
+            } else if (!total.is_ok || total.ok != raw + header) {
+                return 21;
+            }
+        }
+    }
+    return 0;
+}
+
 static int wire(void) {
     struct holdfast_Word value;
     for (unsigned long length = 0; length <= 3; ++length) {
@@ -52,6 +71,23 @@ static int wire(void) {
     return 0;
 }
 
+static int transcode(void) {
+    for (unsigned long available = 0; available <= 3; ++available) {
+        for (unsigned long space = 0; space <= 3; ++space) {
+            struct holdfast_span_byte src = {1, 1, available, 1, 1, 0}, dst = {5, 5, space, 1, 1, 1};
+            int fits = available >= 2 && space >= 2;
+            for (unsigned int n = 0; n < (fits ? 65536u : 1u); ++n) {
+                unsigned char hi = n / 256, lo = n % 256;
+                unsigned char bytes[] = {67, lo, hi, 8, 9, 10, 11, 12, 42};
+                unsigned char expected[] = {67, lo, hi, 8, 9, fits ? hi : 10, fits ? lo : 11, 12, 42};
+                if (TranscodeInto(bytes, &src, &dst) != fits) return 17;
+                if (memcmp(bytes, expected, sizeof bytes)) return 18;
+            }
+        }
+    }
+    return 0;
+}
+
 static int formatted(void) {
     for (unsigned int n = 0; n < 256; ++n) {
         char suffix[5];
@@ -82,7 +118,9 @@ static int formatted(void) {
 
 int main(void) {
     int status = values();
+    if (!status) status = frames();
     if (!status) status = wire();
+    if (!status) status = transcode();
     if (!status) status = formatted();
     if (status) return status;
     puts("encoding checks passed");

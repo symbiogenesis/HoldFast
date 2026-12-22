@@ -20,6 +20,28 @@ public definition Result<U, E> MapResult<T, U, E>(Result<T, E> item, Fn(T) -> U 
     Ok(value) => Ok<U, E>(transform(value)), Err(error) => Err<U, E>(error),
 };
 
+/// Transform the error once on failure. Preserve the success payload and its type.
+public definition Result<T, F> MapError<T, E, F>(Result<T, E> item, Fn(E) -> F transform) => match (item)
+{
+    Ok(value) => Ok<T, F>(value), Err(error) => Err<T, F>(transform(error)),
+};
+
+/// Success passes through regardless of the chosen error conversion.
+public lemma PreserveSuccess<T, E, F>(T value, Fn(E) -> F transform)
+    ensures MapError(Ok<T, E>(value), transform) == Ok<T, F>(value)
+proof
+{
+    assert MapError(Ok<T, E>(value), transform) == Ok<T, F>(value);
+}
+
+/// Failure carries exactly the mapped payload.
+public lemma TransformError<T, E, F>(E error, Fn(E) -> F transform)
+    ensures MapError(Err<T, E>(error), transform) == Err<T, F>(transform(error))
+proof
+{
+    assert MapError(Err<T, E>(error), transform) == Err<T, F>(transform(error));
+}
+
 /// A missing value never invokes the transformation.
 public lemma Missing<T, U>(Fn(T) -> U transform)
     ensures MapOption(None<T>, transform) == (None<U>)

@@ -1176,14 +1176,35 @@ python tools/run.py holdfast-parser check-assurance examples/math-packages encod
 | Task | Operation and outcome |
 | --- | --- |
 | Look up a byte | [`Math.Values`](../../examples/math-packages/helpers/v1/Values.hf) supplies `Lookup` and `Narrow`. The client returns `None` for a missing entry, `Some(Err(OutOfRange))` for 256 and `Some(Ok(255))` for 255. |
+| Combine failures | `FrameSize(254u16, 1u8)` returns `Ok(255)`. A payload of 255 plus one header byte gives `FrameTooLarge(Overflow)`. A payload of 256 fails earlier with `InvalidLength(OutOfRange)`. |
 | Change byte order | [`Math.Wire`](../../examples/math-packages/helpers/v1/Wire.hf) reads and writes unsigned 16-bit words. `Transcode(2usize, 2usize)` reads `34 12` in little-endian order and writes `12 34` in big-endian order. Reducing either length to one leaves all three destination bytes unchanged. |
 | Slice UTF-8 | [`Math.Text`](../../examples/math-packages/helpers/v1/Text.hf) checks the encoding and then the byte range. In `"aé!"`, two bytes starting at offset one encode `é`. Even an empty slice at offset two splits that scalar. |
 | Append a number | `Append` takes a builder by value. Appending `=255` to `é` needs six bytes in total. With five, the returned builder keeps the prefix and reports `Fits == false`. |
 
+In a mathematical definition, use `MapResult` to change the success type
+or `MapError` to change the error type. In `FrameSize`, the expression
+`MapError(u8.TryFrom(raw), reason => InvalidLength(reason))?` converts
+the failure before propagation. `PreserveSuccess` proves the success
+payload passes through unchanged. `TransformError` proves the failure
+contains the result of applying the conversion to the original error.
+The [executable client](../../examples/math-packages/encoding/v1/Frames.hf)
+uses [checked verdict parameters](../language/reference.md#errors-and-failure)
+for the two transfers. Each adapter matches both cases and proves its
+result agrees with `MapError`. `CheckFrameSize` then propagates the
+adapted failure with `?` and proves agreement with `FrameSize` for every
+input. The native test also checks all 16,777,216 pairs of payload and
+header lengths, including the original error inside each failure.
+
+`Math.Wire.TranscodeInto(in src, ref dst)` takes disjoint spans in
+caller storage. A short source or destination returns `false` before
+the first byte access. Success reverses the first two source bytes
+into the destination and preserves its suffix. The client uses two
+disjoint slices of one five-byte buffer.
+
 Lookup and slicing use immutable mathematical sequences. The
 [encoding tests](../../tools/tests/test_holdfast_encoding.py) also replay
 the client's observed bytes in Rocq and check the lowered C implementations
-of narrowing, checked byte addition, both byte orders and formatted append
+of narrowing, checked byte addition, both byte orders, transcoding and formatted append
 against [independent expected results](../../tools/tests/fixtures/encoding.c).
 [Primitive semantics](../language/first-release.md#primitive-semantics) ·
 [Bytes and text](../language/first-release.md#bytes-and-text)

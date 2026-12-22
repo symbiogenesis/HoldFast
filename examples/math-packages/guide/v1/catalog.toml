@@ -16,13 +16,17 @@
 "Guide.Buffer" = ["Fill"]
 "Collections.Bytes" = [
     "VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "MoveFifo", "Position",
-    "Lookup", "Put", "Remove", "Contains", "Insert", "Erase",
+    "Lookup", "Put", "Remove", "Contains", "Insert", "Erase", "CountUpdate", "Increment",
 ]
-"Containers.Client" = ["Record", "Schedule", "Dispatch", "ReadSetting", "SaveSetting", "Register"]
-"Math.Values" = ["Option", "MapOption", "MapResult", "Missing", "PreserveError", "Lookup", "Narrow", "TryByte", "AddBytes"]
-"Math.Wire" = ["Word", "ReadLittleEndian", "ReadBigEndian", "WriteBigEndian", "WriteLittleEndian"]
+"Containers.Client" = ["Record", "Schedule", "Dispatch", "ReadSetting", "SaveSetting", "Register", "CountRead"]
+"Math.Values" = [
+    "Option", "MapOption", "MapResult", "MapError", "PreserveSuccess", "TransformError",
+    "Missing", "PreserveError", "Lookup", "Narrow", "TryByte", "AddBytes",
+]
+"Math.Wire" = ["Word", "ReadLittleEndian", "ReadBigEndian", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto"]
 "Math.Text" = ["SliceError", "Slice", "Append"]
 "Client.Encoding" = ["LookupByte", "Transcode", "ConversionCases", "TextCases", "CapacityCases"]
+"Client.Frames" = ["FrameError", "FrameSize", "CheckFrameSize", "FrameCases"]
 
 [tasks]
 "Look up a key" = "Sequences.Search.BinarySearch"
@@ -44,6 +48,8 @@
 "Sequences.Search.LowerBound" = ["Sequences.Order.BeforeCut", "Sequences.Order.AfterGap"]
 "Math.Values.MapOption" = ["Math.Values.Missing"]
 "Math.Values.MapResult" = ["Math.Values.PreserveError"]
+"Math.Values.MapError" = ["Math.Values.PreserveSuccess", "Math.Values.TransformError"]
+"Client.Frames.FrameSize" = ["Client.Frames.FrameCases"]
 "Client.Encoding.LookupByte" = ["Client.Encoding.ConversionCases"]
 "Math.Values.TryByte" = ["Client.Encoding.ConversionCases"]
 "Math.Values.AddBytes" = ["Client.Encoding.ConversionCases"]
@@ -59,13 +65,17 @@
 "PairedSort.Sort" = ["Settings.Lookup.Prepare"]
 "Sequences.Search.Find" = ["Sequences.Search.Any", "Guide.Buffer.Fill"]
 "Client.Encoding.LookupByte" = ["Math.Values.Lookup", "Math.Values.Narrow"]
-"Client.Encoding.Transcode" = ["Math.Wire.ReadLittleEndian", "Math.Wire.WriteBigEndian"]
+"Math.Values.MapError" = ["Client.Frames.FrameSize", "Math.Values.MapResult"]
+"Client.Frames.FrameSize" = ["Client.Frames.CheckFrameSize", "Client.Frames.FrameError"]
+"Client.Encoding.Transcode" = ["Math.Wire.TranscodeInto"]
+"Math.Wire.TranscodeInto" = ["Client.Encoding.Transcode", "Math.Wire.ReadLittleEndian", "Math.Wire.WriteBigEndian"]
 "Collections.Bytes.Append" = ["Containers.Client.Record", "Collections.Bytes.Pop", "Collections.Bytes.VectorAt"]
 "Collections.Bytes.Enqueue" = ["Containers.Client.Schedule", "Collections.Bytes.Front", "Collections.Bytes.Dequeue", "Collections.Bytes.MoveFifo"]
 "Collections.Bytes.Dequeue" = ["Containers.Client.Dispatch", "Collections.Bytes.Front", "Collections.Bytes.MoveFifo"]
 "Collections.Bytes.MoveFifo" = ["Collections.Bytes.Enqueue", "Collections.Bytes.Front", "Collections.Bytes.Dequeue"]
 "Collections.Bytes.Lookup" = ["Containers.Client.ReadSetting", "Collections.Bytes.Position"]
 "Collections.Bytes.Put" = ["Containers.Client.SaveSetting", "Collections.Bytes.Remove", "Collections.Bytes.Position"]
+"Collections.Bytes.Increment" = ["Containers.Client.CountRead", "Collections.Bytes.CountUpdate", "Collections.Bytes.Position"]
 "Collections.Bytes.Insert" = ["Containers.Client.Register", "Collections.Bytes.Erase", "Collections.Bytes.Contains"]
 
 [refusal]

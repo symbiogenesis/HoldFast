@@ -55,7 +55,8 @@ Print Assumptions short_write.
                and not report.coverage["assumptions"], f"invalid assurance: {report.violations}")
         proved = {claim.declaration for claim in report.claims if claim.establishing_outcome == "kernel-proof"}
         required = {"ConversionCases", "CapacityCases", "TextCases", "Missing", "PreserveError",
-                    "TryByte", "AddBytes", "WriteBigEndian", "WriteLittleEndian", "Append"}
+                    "PreserveSuccess", "TransformError", "FrameCases", "CheckFrameSize",
+                    "TryByte", "AddBytes", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto", "Append"}
         ensure(required <= proved, f"missing kernel proofs: {sorted(required - proved)}")
 
 
@@ -63,6 +64,7 @@ def _native(closure: packages.Closure, modules: dict[str, CheckedElaboration]) -
     expected = {
         "TryByte": ("u8.TryFrom(u16)",),
         "AddBytes": ("u8.CheckedAdd",),
+        "CheckFrameSize": ("u8.TryFrom(u16)", "u8.CheckedAdd"),
         "Append": ("TextBuilder.Write", "IFormat<u8>"),
         "ByteOrZero": ("u8.TryFrom(u16)",),
         "ReadLittleEndian": ("u16.WrappingShiftLeft",),
@@ -72,7 +74,7 @@ def _native(closure: packages.Closure, modules: dict[str, CheckedElaboration]) -
     }
     units = []
     with parser.cached_build(ROOT) as compiled:
-        for name in ("Math.Values", "Math.Text", "Math.Wire"):
+        for name in ("Math.Values", "Math.Text", "Math.Wire", "Client.Frames"):
             source = closure.sources[name]
             parsed = parser.parse_source(compiled, source, surface=True)
             units.append(sync_lowering.lower_module(source, parsed, checked=modules[name]))
@@ -89,10 +91,11 @@ def _native(closure: packages.Closure, modules: dict[str, CheckedElaboration]) -
             law = runtime_primitives.PRIMITIVE_REPRESENTATIONS[key]
             ensure(any(row["holdfast_op"] == law.holdfast_op and row["rocq_theorem"] == law.rocq_theorem
                        for row in related), f"missing {declaration} receipt for {key}")
-        if declaration.startswith(("Read", "Write")):
-            op = "holdfast_span_read" if declaration.startswith("Read") else "holdfast_span_write"
-            ensure(sum(row["c_symbol"] == op and row["rocq_theorem"] == "PacketSpanLayout.represented_backing_byte"
-                       for row in related) == 2, f"missing byte sites in {declaration}")
+    for prefix, op in (("Read", "holdfast_span_read"), ("Write", "holdfast_span_write")):
+        for declaration in [name for name in expected if name.startswith(prefix)] + ["TranscodeInto"]:
+            ensure(sum(row["declaration"] == declaration and row["c_symbol"] == op
+                       and row["rocq_theorem"] == "PacketSpanLayout.represented_backing_byte"
+                       for row in operations) == 2, f"missing {op} sites in {declaration}")
 
     driver = (TOOLS / "tests/fixtures/encoding.c").read_text(encoding="utf-8")
     remaining = "\n".join(unit.c_source for unit in units[1:])
@@ -127,14 +130,32 @@ def _refusals() -> None:
         source = wire.read_bytes()
         wire.write_bytes(source.replace(b"    return false;", b"    return true;", 1))
         refuse("Math.Wire")
+        wire.write_bytes(source.replace(b"dst[0usize] = src[1usize];", b"dst[0usize] = src[0usize];"))
+        refuse("Math.Wire")
         wire.write_bytes(source)
+        frames = workspace / "encoding/v1/Frames.hf"
+        checked = frames.read_bytes()
+        for old, new in (
+            (b"FrameSize(254u16, 1u8)", b"FrameSize(253u16, 1u8)"),
+            (b"FrameTooLarge(Overflow)", b"InvalidLength(OutOfRange)"),
+            (b"MapError(u8.TryFrom(raw), reason => InvalidLength(reason))?", b"u8.TryFrom(raw)?"),
+            (b"definition Result<u8, FrameError> FrameSize", b"Result<u8, FrameError> FrameSize"),
+            (b"CheckLength(u8.TryFrom(raw))?", b"u8.TryFrom(raw)?"),
+            (b"CheckTotal(u8.CheckedAdd(length, header))", b"CheckTotal(u8.CheckedAdd(length, 1u8))"),
+        ):
+            ensure(old in checked, f"missing frame mutation: {old!r}")
+            frames.write_bytes(checked.replace(old, new))
+            refuse("Client.Frames")
+        frames.write_bytes(checked)
         client = workspace / "encoding/v1/Encoding.hf"
         caller = client.read_bytes()
         for old, new in (
+            (b"buffer.Slice(3usize, available)", b"buffer.Slice(1usize, available)"),
             (b"256u16", b"255u16"),
             (b"TextBuilder<5>", b"TextBuilder<6>"),
             (b"255u8, 1u8", b"254u8, 1u8"),
         ):
+            ensure(old in caller, f"missing encoding mutation: {old!r}")
             client.write_bytes(caller.replace(old, new))
             refuse("Client.Encoding")
 
