@@ -8,7 +8,7 @@ import hashlib
 import json
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Literal, cast
 
@@ -177,87 +177,66 @@ def independent_oracle(case: PrepareAndInspectCase, *, bound_cap: int | None = N
     """Compute expected destination bytes, audit count, and exit from the contract alone."""
     n_cap = case.capacity if bound_cap is None else min(case.capacity, bound_cap)
     s = len(case.source_bytes)
-    zeros = (0,) * case.capacity
+    reason: RejectReason | None = None
+    audit = 0
+    if case.n > s or case.n > n_cap:
+        reason = "SourceTooShort" if case.n > s else "TooLarge"
+        copied = 0
+        prefix = ()
+    else:
+        copied = case.n
+        prefix = case.source_bytes[:copied]
+        if not descriptor_check_oracle(prefix, copied):
+            reason = "InvalidHeader"
+        else:
+            audit = visited_count_oracle(copied, case.controls)
+            if not case.keep_view:
+                reason = "ViewNotRequested"
 
-    if case.n > s:
-        return OracleExpectation(
-            outcome_kind="Rejected",
-            reason="SourceTooShort",
-            returned_len=None,
-            returned_prefix=(),
-            expected_bytes=zeros,
-            expected_audit=0,
-            expected_prep_state="PreparationClosed",
-            expected_frame=case.frame,
-            expected_source=case.source_bytes,
-            expected_read_count=0,
-            expected_fill_count=case.capacity,
-            expected_copy_cb_count=0,
-        )
-    if case.n > n_cap:
-        return OracleExpectation(
-            outcome_kind="Rejected",
-            reason="TooLarge",
-            returned_len=None,
-            returned_prefix=(),
-            expected_bytes=zeros,
-            expected_audit=0,
-            expected_prep_state="PreparationClosed",
-            expected_frame=case.frame,
-            expected_source=case.source_bytes,
-            expected_read_count=0,
-            expected_fill_count=case.capacity,
-            expected_copy_cb_count=0,
-        )
-
-    prefix = tuple(case.source_bytes[: case.n])
-    full_bytes = prefix + (0,) * (case.capacity - case.n)
-
-    if not descriptor_check_oracle(prefix, case.n):
-        return OracleExpectation(
-            outcome_kind="Rejected",
-            reason="InvalidHeader",
-            returned_len=None,
-            returned_prefix=(),
-            expected_bytes=full_bytes,
-            expected_audit=0,
-            expected_prep_state="PreparationClosed",
-            expected_frame=case.frame,
-            expected_source=case.source_bytes,
-            expected_read_count=case.n,
-            expected_fill_count=case.capacity,
-            expected_copy_cb_count=case.n,
-        )
-
-    audit = visited_count_oracle(case.n, case.controls)
-    if case.keep_view:
-        return OracleExpectation(
-            outcome_kind="Ready",
-            reason=None,
-            returned_len=case.n,
-            returned_prefix=prefix,
-            expected_bytes=full_bytes,
-            expected_audit=audit,
-            expected_prep_state="PreparationClosed",
-            expected_frame=case.frame,
-            expected_source=case.source_bytes,
-            expected_read_count=case.n,
-            expected_fill_count=case.capacity,
-            expected_copy_cb_count=case.n,
-        )
     return OracleExpectation(
-        outcome_kind="Rejected",
-        reason="ViewNotRequested",
-        returned_len=None,
-        returned_prefix=(),
-        expected_bytes=full_bytes,
+        outcome_kind="Ready" if reason is None else "Rejected",
+        reason=reason,
+        returned_len=copied if reason is None else None,
+        returned_prefix=prefix if reason is None else (),
+        expected_bytes=prefix + (0,) * (case.capacity - copied),
         expected_audit=audit,
         expected_prep_state="PreparationClosed",
         expected_frame=case.frame,
         expected_source=case.source_bytes,
-        expected_read_count=case.n,
+        expected_read_count=copied,
         expected_fill_count=case.capacity,
-        expected_copy_cb_count=case.n,
+        expected_copy_cb_count=copied,
+    )
+
+
+def _verdict(
+    case: PrepareAndInspectCase,
+    dst: Sequence[int],
+    audit: int,
+    trace: Sequence[TraceEvent],
+    *,
+    failed_rule: str | None,
+    diagnostic: str = "",
+    outcome_kind: Literal["Ready", "Rejected"] | None = None,
+    reason: RejectReason | None = None,
+    view: tuple[int, ...] | None = None,
+    closed: bool = False,
+) -> VerificationVerdict:
+    """Snapshot the candidate at the first failed check or at a normal exit."""
+    return VerificationVerdict(
+        accepted=failed_rule is None,
+        failed_rule=failed_rule,
+        diagnostic=diagnostic,
+        outcome_kind=outcome_kind,
+        reason=reason,
+        returned_len=case.n if view is not None else None,
+        returned_prefix=view if view is not None else (),
+        final_bytes=tuple(dst),
+        final_audit=audit,
+        final_prep_state="PreparationClosed" if closed else "PreparationOpen",
+        final_frame=case.frame,
+        final_source=case.source_bytes,
+        trace=tuple(trace),
     )
 
 
@@ -268,36 +247,16 @@ def _run_candidate(
     secret_override: int | None = None,
 ) -> VerificationVerdict:
     if len(case.initial_bytes) != case.capacity:
-        return VerificationVerdict(
-            accepted=False,
+        return _verdict(
+            case, case.initial_bytes, case.initial_audit, (),
             failed_rule="entry-workspace-capacity",
             diagnostic="initial workspace length does not match declared capacity N",
-            outcome_kind=None,
-            reason=None,
-            returned_len=None,
-            returned_prefix=(),
-            final_bytes=case.initial_bytes,
-            final_audit=case.initial_audit,
-            final_prep_state="PreparationOpen",
-            final_frame=case.frame,
-            final_source=case.source_bytes,
-            trace=(),
         )
     if case.capacity < 0 or case.n < 0:
-        return VerificationVerdict(
-            accepted=False,
+        return _verdict(
+            case, case.initial_bytes, case.initial_audit, (),
             failed_rule="entry-nonnegative-lengths",
             diagnostic="capacity and requested length must be nonnegative",
-            outcome_kind=None,
-            reason=None,
-            returned_len=None,
-            returned_prefix=(),
-            final_bytes=case.initial_bytes,
-            final_audit=case.initial_audit,
-            final_prep_state="PreparationOpen",
-            final_frame=case.frame,
-            final_source=case.source_bytes,
-            trace=(),
         )
 
     secret_val = case.secret if secret_override is None else secret_override
@@ -317,108 +276,40 @@ def _run_candidate(
     audit = 0
 
     if spec.use_stale_entry_snapshot:
-        return VerificationVerdict(
-            accepted=False,
+        return _verdict(
+            case, dst, audit, trace,
             failed_rule="stale-entry-snapshot",
             diagnostic="candidate asserts pre-fill entry content snapshot remains current after write",
-            outcome_kind=None,
-            reason=None,
-            returned_len=None,
-            returned_prefix=(),
-            final_bytes=tuple(dst),
-            final_audit=audit,
-            final_prep_state="PreparationOpen",
-            final_frame=case.frame,
-            final_source=case.source_bytes,
-            trace=tuple(trace),
         )
 
     if spec.check_source_extent and case.n > s:
-        return VerificationVerdict(
-            accepted=True,
-            failed_rule=None,
-            diagnostic="",
-            outcome_kind="Rejected",
-            reason="SourceTooShort",
-            returned_len=None,
-            returned_prefix=(),
-            final_bytes=tuple(dst),
-            final_audit=audit,
-            final_prep_state="PreparationClosed",
-            final_frame=case.frame,
-            final_source=case.source_bytes,
-            trace=tuple(trace),
-        )
+        return _verdict(case, dst, audit, trace, failed_rule=None, outcome_kind="Rejected", reason="SourceTooShort", closed=True)
 
     if case.n > n_cap:
         if not spec.finish_on_too_large:
-            return VerificationVerdict(
-                accepted=False,
+            return _verdict(
+                case, dst, audit, trace,
                 failed_rule="required-exit-token-closed",
                 diagnostic="omitted finish on too_large leaves PreparationOpen at exit",
                 outcome_kind="Rejected",
                 reason="TooLarge",
-                returned_len=None,
-                returned_prefix=(),
-                final_bytes=tuple(dst),
-                final_audit=audit,
-                final_prep_state="PreparationOpen",
-                final_frame=case.frame,
-                final_source=case.source_bytes,
-                trace=tuple(trace),
             )
-        return VerificationVerdict(
-            accepted=True,
-            failed_rule=None,
-            diagnostic="",
-            outcome_kind="Rejected",
-            reason="TooLarge",
-            returned_len=None,
-            returned_prefix=(),
-            final_bytes=tuple(dst),
-            final_audit=audit,
-            final_prep_state="PreparationClosed",
-            final_frame=case.frame,
-            final_source=case.source_bytes,
-            trace=tuple(trace),
-        )
+        return _verdict(case, dst, audit, trace, failed_rule=None, outcome_kind="Rejected", reason="TooLarge", closed=True)
 
-    if not spec.check_source_extent and case.n > s:
-        return VerificationVerdict(
-            accepted=False,
+    if case.n > s:
+        return _verdict(
+            case, dst, audit, trace,
             failed_rule="source-extent-bounds",
-            diagnostic=(
-                f"dropped source-extent guard reaches out-of-bounds source read at s={s} < n={case.n} <= N={n_cap}"
-            ),
-            outcome_kind=None,
-            reason=None,
-            returned_len=None,
-            returned_prefix=(),
-            final_bytes=tuple(dst),
-            final_audit=audit,
-            final_prep_state="PreparationOpen",
-            final_frame=case.frame,
-            final_source=case.source_bytes,
-            trace=tuple(trace),
+            diagnostic=f"dropped source-extent guard reaches out-of-bounds source read at s={s} < n={case.n} <= N={n_cap}",
         )
 
     copy_end = case.n + 1 if spec.copy_guard_inclusive else case.n
     for idx in range(copy_end):
         if idx >= s or idx >= case.capacity:
-            return VerificationVerdict(
-                accepted=False,
+            return _verdict(
+                case, dst, audit, trace,
                 failed_rule="bounds-at-index-n",
                 diagnostic=f"inclusive copy guard overflows source/destination bounds at index {idx}",
-                outcome_kind=None,
-                reason=None,
-                returned_len=None,
-                returned_prefix=(),
-                final_bytes=tuple(dst),
-                final_audit=audit,
-                final_prep_state="PreparationOpen",
-                final_frame=case.frame,
-                final_source=case.source_bytes,
-                trace=tuple(trace),
             )
         byte = case.source_bytes[idx]
         trace.append(TraceEvent("ReadInput", idx, byte))
@@ -427,194 +318,80 @@ def _run_candidate(
         trace.append(TraceEvent("WriteDestination", idx, byte))
 
     if not spec.fill_tail_zeros and case.n < case.capacity:
-        return VerificationVerdict(
-            accepted=False,
+        return _verdict(
+            case, dst, audit, trace,
             failed_rule="initialized-whole-tail-zero",
             diagnostic="omitted tail zeroization violates initialized-whole and tail-zero exit predicate",
-            outcome_kind=None,
-            reason=None,
-            returned_len=None,
-            returned_prefix=(),
-            final_bytes=tuple(dst),
-            final_audit=audit,
-            final_prep_state="PreparationOpen",
-            final_frame=case.frame,
-            final_source=case.source_bytes,
-            trace=tuple(trace),
         )
 
     if spec.reread_input_during_validation:
         if case.source_bytes:
             trace.append(TraceEvent("ReadInput", 0, case.source_bytes[0]))
-        return VerificationVerdict(
-            accepted=False,
+        return _verdict(
+            case, dst, audit, trace,
             failed_rule="copy-once-private-source",
             diagnostic="validation re-reads external input, violating copy-once trace and private-source refinement",
-            outcome_kind=None,
-            reason=None,
-            returned_len=None,
-            returned_prefix=(),
-            final_bytes=tuple(dst),
-            final_audit=audit,
-            final_prep_state="PreparationOpen",
-            final_frame=case.frame,
-            final_source=case.source_bytes,
-            trace=tuple(trace),
         )
 
     prefix = tuple(dst[: case.n])
     if not descriptor_check_oracle(prefix, case.n):
         if case.propagated and spec.propagated_error_keeps_open_token:
-            return VerificationVerdict(
-                accepted=False,
+            return _verdict(
+                case, dst, audit, trace,
                 failed_rule="required-exit-token-closed",
                 diagnostic="propagated InvalidHeader error exits with PreparationOpen instead of PreparationClosed",
                 outcome_kind="Rejected",
                 reason="InvalidHeader",
-                returned_len=None,
-                returned_prefix=(),
-                final_bytes=tuple(dst),
-                final_audit=audit,
-                final_prep_state="PreparationOpen",
-                final_frame=case.frame,
-                final_source=case.source_bytes,
-                trace=tuple(trace),
             )
-        return VerificationVerdict(
-            accepted=True,
-            failed_rule=None,
-            diagnostic="",
-            outcome_kind="Rejected",
-            reason="InvalidHeader",
-            returned_len=None,
-            returned_prefix=(),
-            final_bytes=tuple(dst),
-            final_audit=audit,
-            final_prep_state="PreparationClosed",
-            final_frame=case.frame,
-            final_source=case.source_bytes,
-            trace=tuple(trace),
-        )
+        return _verdict(case, dst, audit, trace, failed_rule=None, outcome_kind="Rejected", reason="InvalidHeader", closed=True)
 
     for idx in range(case.n):
         act = case.controls[idx] if idx < len(case.controls) else "VisitNext"
         if spec.use_parent_while_reader_live:
-            return VerificationVerdict(
-                accepted=False,
+            return _verdict(
+                case, dst, audit, trace,
                 failed_rule="parent-suspension-liveness",
                 diagnostic="overlapping parent workspace accessed while reader closure reborrow remains live",
-                outcome_kind=None,
-                reason=None,
-                returned_len=None,
-                returned_prefix=(),
-                final_bytes=tuple(dst),
-                final_audit=audit,
-                final_prep_state="PreparationOpen",
-                final_frame=case.frame,
-                final_source=case.source_bytes,
-                trace=tuple(trace),
             )
         audit += 1
         if act == "VisitBreak":
             break
         if act == "VisitContinue" and spec.retain_loop_loan_on_continue:
-            return VerificationVerdict(
-                accepted=False,
+            return _verdict(
+                case, dst, audit, trace,
                 failed_rule="no-local-loan-back-edge",
                 diagnostic="iteration-created shared view retained across continue back edge",
-                outcome_kind=None,
-                reason=None,
-                returned_len=None,
-                returned_prefix=(),
-                final_bytes=tuple(dst),
-                final_audit=audit,
-                final_prep_state="PreparationOpen",
-                final_frame=case.frame,
-                final_source=case.source_bytes,
-                trace=tuple(trace),
             )
 
     if spec.finish_count_on_ready != 1:
-        return VerificationVerdict(
-            accepted=False,
+        return _verdict(
+            case, dst, audit, trace,
             failed_rule="linear-token-consumption",
             diagnostic=f"linear PreparationOpen consumed {spec.finish_count_on_ready} times instead of once",
-            outcome_kind=None,
-            reason=None,
-            returned_len=None,
-            returned_prefix=(),
-            final_bytes=tuple(dst),
-            final_audit=audit,
-            final_prep_state="PreparationClosed" if spec.finish_count_on_ready > 0 else "PreparationOpen",
-            final_frame=case.frame,
-            final_source=case.source_bytes,
-            trace=tuple(trace),
+            closed=spec.finish_count_on_ready > 0,
         )
 
     if effective_keep:
         if spec.return_local_view:
-            return VerificationVerdict(
-                accepted=False,
+            return _verdict(
+                case, dst, audit, trace,
                 failed_rule="capture-lifetime-exclusive-access",
                 diagnostic="returned view borrows local stack buffer whose lifetime ends at return",
-                outcome_kind=None,
-                reason=None,
-                returned_len=case.n,
-                returned_prefix=prefix,
-                final_bytes=tuple(dst),
-                final_audit=audit,
-                final_prep_state="PreparationClosed",
-                final_frame=case.frame,
-                final_source=case.source_bytes,
-                trace=tuple(trace),
+                view=prefix,
+                closed=True,
             )
         if spec.restore_owner_on_ready:
-            return VerificationVerdict(
-                accepted=False,
+            return _verdict(
+                case, dst, audit, trace,
                 failed_rule="branch-exit-resource-predicate",
                 diagnostic="exclusive owner restored on Ready while prefix view remains live",
                 outcome_kind="Ready",
-                reason=None,
-                returned_len=case.n,
-                returned_prefix=prefix,
-                final_bytes=tuple(dst),
-                final_audit=audit,
-                final_prep_state="PreparationClosed",
-                final_frame=case.frame,
-                final_source=case.source_bytes,
-                trace=tuple(trace),
+                view=prefix,
+                closed=True,
             )
-        return VerificationVerdict(
-            accepted=True,
-            failed_rule=None,
-            diagnostic="",
-            outcome_kind="Ready",
-            reason=None,
-            returned_len=case.n,
-            returned_prefix=prefix,
-            final_bytes=tuple(dst),
-            final_audit=audit,
-            final_prep_state="PreparationClosed",
-            final_frame=case.frame,
-            final_source=case.source_bytes,
-            trace=tuple(trace),
-        )
+        return _verdict(case, dst, audit, trace, failed_rule=None, outcome_kind="Ready", view=prefix, closed=True)
 
-    return VerificationVerdict(
-        accepted=True,
-        failed_rule=None,
-        diagnostic="",
-        outcome_kind="Rejected",
-        reason="ViewNotRequested",
-        returned_len=None,
-        returned_prefix=(),
-        final_bytes=tuple(dst),
-        final_audit=audit,
-        final_prep_state="PreparationClosed",
-        final_frame=case.frame,
-        final_source=case.source_bytes,
-        trace=tuple(trace),
-    )
+    return _verdict(case, dst, audit, trace, failed_rule=None, outcome_kind="Rejected", reason="ViewNotRequested", closed=True)
 
 
 def verify_fixture_variant(case: PrepareAndInspectCase, spec: FixtureSpec) -> VerificationVerdict:
@@ -624,8 +401,8 @@ def verify_fixture_variant(case: PrepareAndInspectCase, spec: FixtureSpec) -> Ve
         return primary
 
     # Relational noninterference check across two distinct secret scalar values with identical public inputs.
-    run_s0 = _run_candidate(case, spec, secret_override=0)
-    run_s1 = _run_candidate(case, spec, secret_override=1)
+    run_s0 = primary if case.secret == 0 else _run_candidate(case, spec, secret_override=0)
+    run_s1 = primary if case.secret == 1 else _run_candidate(case, spec, secret_override=1)
     if (
         run_s0.outcome_kind != run_s1.outcome_kind
         or run_s0.reason != run_s1.reason
@@ -635,7 +412,8 @@ def verify_fixture_variant(case: PrepareAndInspectCase, spec: FixtureSpec) -> Ve
         or run_s0.final_audit != run_s1.final_audit
         or run_s0.trace != run_s1.trace
     ):
-        return VerificationVerdict(
+        return replace(
+            primary,
             accepted=False,
             failed_rule="observation-noninterference",
             diagnostic=(
@@ -643,16 +421,6 @@ def verify_fixture_variant(case: PrepareAndInspectCase, spec: FixtureSpec) -> Ve
                 f"(secret=0 -> {run_s0.outcome_kind}/{run_s0.reason}, "
                 f"secret=1 -> {run_s1.outcome_kind}/{run_s1.reason})"
             ),
-            outcome_kind=primary.outcome_kind,
-            reason=primary.reason,
-            returned_len=primary.returned_len,
-            returned_prefix=primary.returned_prefix,
-            final_bytes=primary.final_bytes,
-            final_audit=primary.final_audit,
-            final_prep_state=primary.final_prep_state,
-            final_frame=primary.final_frame,
-            final_source=primary.final_source,
-            trace=primary.trace,
         )
     return primary
 
@@ -682,9 +450,17 @@ def assert_oracle_agreement(case: PrepareAndInspectCase, verdict: VerificationVe
     if verdict.final_frame != exp.expected_frame or verdict.final_source != exp.expected_source:
         raise AssertionError(f"{case.case_id}: frame or source modified")
 
-    read_count = sum(1 for ev in verdict.trace if ev.kind == "ReadInput")
-    fill_count = sum(1 for ev in verdict.trace if ev.kind == "FillCallback")
-    copy_cb_count = sum(1 for ev in verdict.trace if ev.kind == "CopyCallback")
+    read_count = fill_count = copy_cb_count = 0
+    late_fill = False
+    for ev in verdict.trace:
+        if ev.kind == "ReadInput":
+            read_count += 1
+        elif ev.kind == "CopyCallback":
+            copy_cb_count += 1
+        elif ev.kind == "FillCallback":
+            fill_count += 1
+            if copy_cb_count:
+                late_fill = True
     if (
         read_count != exp.expected_read_count
         or fill_count != exp.expected_fill_count
@@ -694,12 +470,8 @@ def assert_oracle_agreement(case: PrepareAndInspectCase, verdict: VerificationVe
             f"{case.case_id}: trace count mismatch (reads={read_count}/{exp.expected_read_count}, "
             f"fills={fill_count}/{exp.expected_fill_count}, copy_cb={copy_cb_count}/{exp.expected_copy_cb_count})"
         )
-    seen_copy = False
-    for ev in verdict.trace:
-        if ev.kind == "CopyCallback":
-            seen_copy = True
-        elif ev.kind == "FillCallback" and seen_copy:
-            raise AssertionError(f"{case.case_id}: FillCallback appeared after CopyCallback")
+    if late_fill:
+        raise AssertionError(f"{case.case_id}: FillCallback appeared after CopyCallback")
 
 
 def frozen_positive_cases() -> tuple[PrepareAndInspectCase, ...]:
