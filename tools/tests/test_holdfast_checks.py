@@ -214,6 +214,14 @@ def _editorconfig_and_glyph_controls() -> None:
         )
         ensure(len(glyph_found) == 2 and "clean.py" not in "\n".join(glyph_found),
                f"bidi and mojibake must both be reported: {glyph_found!r}")
+        for token in checks._MOJIBAKE_TOKENS:
+            mixed = f"{token[0]}\nA\tB\u200b{token}\n"
+            found = checks.glyph_findings(root, ["mix.py"], text_cache={"mix.py": mixed})
+            ensure(found == [
+                "mix.py:2:2: forbidden control or formatting character U+0009",
+                "mix.py:2:4: forbidden control or formatting character U+200B",
+                f"mix.py:2: suspected UTF-8/CP1252 mojibake {token!r}",
+            ], f"report full tokens and control locations while allowing isolated initials: {found!r}")
 
 
 def _source_reference_controls() -> None:
