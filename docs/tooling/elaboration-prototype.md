@@ -1169,9 +1169,13 @@ or `MapError` to change the error type. In `FrameSize`, the expression
 the failure before propagation. `PreserveSuccess` proves the success
 payload passes through unchanged. `TransformError` proves the failure
 contains the result of applying the conversion to the original error.
-An executable caller still needs a [checked verdict parameter](../language/reference.md#errors-and-failure)
-to transfer an unexamined result. The mathematical helper supplies no
-such transfer.
+The [executable client](../../examples/math-packages/encoding/v1/Frames.hf)
+uses [checked verdict parameters](../language/reference.md#errors-and-failure)
+for the two transfers. Each adapter matches both cases and proves its
+result agrees with `MapError`. `CheckFrameSize` then propagates the
+adapted failure with `?` and proves agreement with `FrameSize` for every
+input. The native test also checks all 16,777,216 pairs of payload and
+header lengths, including the original error inside each failure.
 
 `Math.Wire.TranscodeInto(in src, ref dst)` takes disjoint spans in
 caller storage. A short source or destination returns `false` before

@@ -18,6 +18,25 @@ static int values(void) {
     return 0;
 }
 
+static int frames(void) {
+    for (unsigned int raw = 0; raw < 65536; ++raw) {
+        for (unsigned int header = 0; header < 256; ++header) {
+            struct holdfast_result_u8__FrameError total;
+            CheckFrameSize(&total, raw, header);
+            if (raw > 255) {
+                if (total.is_ok || total.err.tag != HF_TAG_FrameError_InvalidLength ||
+                    total.err.data.InvalidLength.reason != HF_CONV_OUT_OF_RANGE) return 19;
+            } else if (raw + header > 255) {
+                if (total.is_ok || total.err.tag != HF_TAG_FrameError_FrameTooLarge ||
+                    total.err.data.FrameTooLarge.reason != HF_ARITH_OVERFLOW) return 20;
+            } else if (!total.is_ok || total.ok != raw + header) {
+                return 21;
+            }
+        }
+    }
+    return 0;
+}
+
 static int wire(void) {
     struct holdfast_Word value;
     for (unsigned long length = 0; length <= 3; ++length) {
@@ -99,6 +118,7 @@ static int formatted(void) {
 
 int main(void) {
     int status = values();
+    if (!status) status = frames();
     if (!status) status = wire();
     if (!status) status = transcode();
     if (!status) status = formatted();

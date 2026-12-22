@@ -23,9 +23,8 @@
 ]
 "Math.Wire" = ["Word", "ReadLittleEndian", "ReadBigEndian", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto"]
 "Math.Text" = ["SliceError", "Slice", "Append"]
-"Client.Encoding" = [
-    "LookupByte", "FrameError", "FrameSize", "FrameCases", "Transcode", "ConversionCases", "TextCases", "CapacityCases",
-]
+"Client.Encoding" = ["LookupByte", "Transcode", "ConversionCases", "TextCases", "CapacityCases"]
+"Client.Frames" = ["FrameError", "FrameSize", "CheckFrameSize", "FrameCases"]
 
 [tasks]
 "Look up a key" = "Sequences.Search.BinarySearch"
@@ -46,7 +45,7 @@
 "Math.Values.MapOption" = ["Math.Values.Missing"]
 "Math.Values.MapResult" = ["Math.Values.PreserveError"]
 "Math.Values.MapError" = ["Math.Values.PreserveSuccess", "Math.Values.TransformError"]
-"Client.Encoding.FrameSize" = ["Client.Encoding.FrameCases"]
+"Client.Frames.FrameSize" = ["Client.Frames.FrameCases"]
 "Client.Encoding.LookupByte" = ["Client.Encoding.ConversionCases"]
 "Math.Values.TryByte" = ["Client.Encoding.ConversionCases"]
 "Math.Values.AddBytes" = ["Client.Encoding.ConversionCases"]
@@ -60,7 +59,8 @@
 "PairedSort.Sort" = ["Settings.Lookup.Prepare"]
 "Sequences.Search.Find" = ["Sequences.Search.Any", "Guide.Buffer.Fill"]
 "Client.Encoding.LookupByte" = ["Math.Values.Lookup", "Math.Values.Narrow"]
-"Math.Values.MapError" = ["Client.Encoding.FrameSize", "Math.Values.MapResult"]
+"Math.Values.MapError" = ["Client.Frames.FrameSize", "Math.Values.MapResult"]
+"Client.Frames.FrameSize" = ["Client.Frames.CheckFrameSize", "Client.Frames.FrameError"]
 "Client.Encoding.Transcode" = ["Math.Wire.TranscodeInto"]
 "Math.Wire.TranscodeInto" = ["Client.Encoding.Transcode", "Math.Wire.ReadLittleEndian", "Math.Wire.WriteBigEndian"]
 "Collections.Bytes.Append" = ["Containers.Client.Record", "Collections.Bytes.Pop", "Collections.Bytes.VectorAt"]
