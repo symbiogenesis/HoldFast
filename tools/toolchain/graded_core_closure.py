@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import cast
 
 from toolchain import (
+    arena_placement,
     corpus,
     elaborate,
     elaborate_types,
@@ -198,6 +199,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
 
     expected_sha256 = carrier_sha256()
     carrier_src = carrier_bytes()
+    arena_src = arena_placement.Checker(root).gallina.encode()
     packet_src = first_slice.packet_gallina(root)
     search_src = lower_bound.word_prelude()
     collection_src = bounded_bytes_gallina(root)
@@ -208,6 +210,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
     _, validator_src = native_packet_replay.project_source(root)
     generated = {
         f"{CARRIER_UNIT}.v": carrier_src,
+        "ArenaSource.v": arena_src,
         "FirstSlice.v": packet_src,
         "Rain.v": rain_src,
         "WordSearchPrelude.v": search_src,
@@ -255,6 +258,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
         "tracked_count": len(tracked),
         "unit_names": unit_names,
         "carrier_sha256": expected_sha256,
+        "arena_source_sha256": sha256_bytes(arena_src),
         "first_slice_gallina_sha256": sha256_bytes(packet_src),
         "rain_gallina_sha256": sha256_bytes(rain_src),
         "word_search_prelude_sha256": sha256_bytes(search_src),
@@ -284,6 +288,7 @@ def audit_rocq_tree(root: Path, *, shadow: Path | None = None) -> dict[str, obje
 
 def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
     carrier_importers: list[str] = []
+    arena_importers: list[str] = []
     packet_importers: list[str] = []
     rain_importers: list[str] = []
     search_importers: list[str] = []
@@ -300,6 +305,8 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
         imports = solver_ledger.unit_imports(text)
         if CARRIER_UNIT in imports:
             carrier_importers.append(rel)
+        if "ArenaSource" in imports:
+            arena_importers.append(rel)
         if "FirstSlice" in imports:
             packet_importers.append(rel)
         if "Rain" in imports:
@@ -318,12 +325,13 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
             payload_importers.append(rel)
     importers = set(carrier_importers).union(
         packet_importers, rain_importers, search_importers, collection_importers, fifo_importers, slot_importers,
-        validator_importers, payload_importers,
+        validator_importers, payload_importers, arena_importers,
     )
     return {
         "tracked_count": len(sources),
         "tracked_files": list(sources),
         "carrier_importers": carrier_importers,
+        "arena_source_importers": arena_importers,
         "first_slice_importers": packet_importers,
         "rain_importers": rain_importers,
         "word_search_importers": search_importers,

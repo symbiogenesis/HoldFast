@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
+    arena_placement,
     first_slice,
     lower_bound,
     native_packet_replay,
@@ -61,6 +62,8 @@ def _static_audit_and_carrier_digest() -> None:
            f"unexpected payload dependencies: {tree_audit['emitted_payload_importers']!r}")
     ensure(tree_audit["rain_importers"] == ["tools/rocq/rain_binding.v", "tools/rocq/rain_classification.v"],
            f"unexpected rain dependencies: {tree_audit['rain_importers']!r}")
+    ensure(tree_audit["arena_source_importers"] == ["tools/rocq/arena_placement.v"],
+           f"unexpected arena dependencies: {tree_audit['arena_source_importers']!r}")
     ensure(tree_audit["first_slice_importers"] == [
         "tools/rocq/packet_auxiliary.v",
         "tools/rocq/packet_laws.v",
@@ -181,9 +184,11 @@ def _native_rocq_closure_replay() -> None:
     unit_names = cast("list[str]", full_tree["unit_names"])
     expected_units = {Path(rel).stem for rel in tracked_files} | {
         gcc.CARRIER_UNIT, "FirstSlice", "Rain", "WordSearchPrelude", "bounded_bytes", "bounded_words", "emitted_slots",
-        "emitted_packet", "emitted_payload",
+        "emitted_packet", "emitted_payload", "ArenaSource",
     }
     ensure(set(unit_names) == expected_units, f"unexpected full-tree unit set: {unit_names!r}")
+    ensure(full_tree["arena_source_sha256"] == sha256_bytes(arena_placement.Checker(root).gallina.encode()),
+           "full-tree replay checked different predicates from the placement checker")
     ensure(full_tree["first_slice_gallina_sha256"] == sha256_bytes(first_slice.packet_gallina(root)),
            "full-tree replay checked different Gallina from the validator producer")
     ensure(full_tree["rain_gallina_sha256"] == sha256_bytes(gcc.rain_gallina(root)),

@@ -16,8 +16,6 @@ from toolchain.ast import HoldFastError
 from toolchain.hashing import read_bounded, sha256_bytes
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "examples/arena_placement.hf"
-PROOFS = ROOT / "tools/rocq/arena_placement.v"
 MAX_BYTES = 1024 * 1024
 MAX_SLOTS = 64
 MAX_VALUE = (1 << 63) - 1
@@ -28,12 +26,12 @@ THEOREMS = ("extent_spec", "alias_spec", "family_spec", "pair_spec", "no_shared_
 class Checker:
     """Elaborate once. Each call uses the checked body and its own evaluation budget."""
 
-    def __init__(self) -> None:
-        self.source = SOURCE.read_bytes()
+    def __init__(self, root: Path = ROOT) -> None:
+        self.source = (root / "examples/arena_placement.hf").read_bytes()
         self.module = pure.parse_module(self.source)
         self.engine = pure._Elaborator()
         self.gallina = pure._translate(self.source, self.module, elaborator=self.engine).gallina
-        self.proofs = PROOFS.read_bytes()
+        self.proofs = (root / "tools/rocq/arena_placement.v").read_bytes()
 
     def replay(self) -> None:
         for unit in (self.gallina, self.proofs.decode("utf-8")):
