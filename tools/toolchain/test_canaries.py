@@ -19,9 +19,13 @@ PORTABLE: tuple[Failure, ...] = (
     ("test_holdfast_freehold_handoff", "Q25ar packet core live coverage binding"),
     ("test_holdfast_packet_clight_sites", "Typed packet sites match unique labels and the exact instruction registers"),
     ("test_holdfast_packet_clight_reject", "Clight packet rejections bind operation effects, kernel controls and audited assumptions"),
+    ("test_holdfast_packet_clight_coverage", "Clight packet operation laws cover the exact observed fragment"),
+    ("test_holdfast_packet_clight_coverage", "Clight packet cross-unit coverage fails closed on missing, stale and promoted laws"),
     ("test_holdfast_packet_source_core", "Q25at theorem erasure preserves contract statements across renumbering"),
     ("test_holdfast_native_stage0_opt", "NativeStage0Opt distinguishes literal zero folds from lost traps"),
     ("test_holdfast_incremental", "incremental-transitive-static-and-divisor-reads"),
+    ("test_holdfast_import_reads", "miss-added-to-imported-namespace"),
+    ("test_holdfast_import_reads", "aggregate-output-budget-preserves-refusal-location"),
     ("test_holdfast_minicic_arithmetic", "changed map arithmetic invalidates a dependent claim"),
     ("test_holdfast_minicic_arithmetic", "shadow catches corrupted memos, arithmetic and leaking declines"),
     ("test_holdfast_elaboration_trace", "shadow isolates speculative unification and checks rollback"),
@@ -32,6 +36,9 @@ NATIVE: tuple[Failure, ...] = (
     ("test_holdfast_native_stage0_opt", "NativeStage0Opt rejects a wrong Python fold through Rocq"),
     ("test_holdfast_package_selection", "affected package baseline and stale-input controls"),
     ("test_holdfast_proof_probe", "MCP probes exact proof occurrences without accepting open goals"),
+    ("test_holdfast_proof_probe", "Snapshot branches match reordered cold probes without rechecking the prefix"),
+    ("test_holdfast_proof_probe", "Cold and forked probes refuse nested self-references like full declarations"),
+    ("test_holdfast_import_reads", "diagnostic-session-rechecks-edited-provider-in-kernel"),
 )
 
 

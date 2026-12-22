@@ -10582,3 +10582,23 @@ include a guard that allows division by zero. The
 [descriptor controls](../../tools/tests/test_holdfast_metaprogramming.py)
 check field order, opaque and missing cases, and a non-span payload
 substituted into a byte codec.
+
+## Packet operation coverage and checker regressions
+
+The [packet header replay](../../tools/README.md#packet-clight-header)
+joins the observed signatures and typed operations with 205 distinct
+Rocq obligations. The [coverage theorem](../../tools/toolchain/PacketClightCoverage.v#required_laws)
+proves equivalence with the six external premises of the rejection proof.
+The checks reject a wider store and an address substitution with the same
+signature. All 205 implementation laws remain assumptions.
+
+The [map trial](../tooling/map-replay.md#checker-comparison) compares
+individual shortcuts with ordinary reduction and checks both representations
+and a false claim. The [elaboration controls](../../tools/tests/test_holdfast_elaboration_trace.py)
+compare inference rollback and cached normalization with cold replay.
+[Probe controls](../../tools/tests/test_holdfast_proof_probe.py) compare
+reordered branches with individual probes and reject direct and nested
+self-justification. The [import tests](../../tools/tests/test_holdfast_import_reads.py)
+compare reused clients with fresh checks after provider edits, including a
+missing name that becomes visible. The [regression canaries](../../tools/README.md#regression-canaries)
+include cases from each check and retain local full-suite failures.

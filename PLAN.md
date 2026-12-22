@@ -52,8 +52,9 @@ pass, the [decision](tools/README.md#packet-clight-decision) runs the
 checksum loop. The composition reaches all five source branches.
 The [rejection proof](docs/assurance/completion-log.md#q25kv-execute-all-four-packet-rejections-through-clight-return)
 follows the four errors from the internal call through the result stores
-and return. The success block and external semantics of 205 typed operations
-remain open.
+and return. The [coverage proof](tools/toolchain/PacketClightCoverage.v#required_laws)
+relates 205 distinct operation obligations to the six external premises of
+that proof. The success block and all 205 external laws remain open.
 
 **Still required for deployment.** Establish the entry memory mapping
 and call arguments, discharge the external operation laws and execute the
