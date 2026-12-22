@@ -9,6 +9,7 @@ import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
@@ -109,6 +110,26 @@ def _browser_sanitizer() -> None:
             files = site_monaco._build(work, monaco, esbuild, "package/bin/esbuild", replacement)
         ensure(files["editor.js"] == renderer and files["LICENSE.txt"] == b"reviewed notice",
                "candidate replaced a notice or propagated the obsolete editor sanitizer")
+
+
+def _rejected_bundle_input() -> None:
+    started = Barrier(4, timeout=10)
+
+    def download(_url: str, path: Path, _expected: str) -> None:
+        started.wait()
+        if path.name == "DOMPurify-LICENSE.txt.tgz":
+            raise ValueError("wrong sanitizer archive")
+        path.write_bytes(b"fixture")
+
+    with (tempfile.TemporaryDirectory() as temporary,
+          patch.object(site_monaco, "_download", download),
+          patch.object(site_monaco, "_build") as build):
+        root = Path(temporary)
+        with raises(ValueError) as rejected:
+            site_monaco.prepare(root)
+        ensure(str(rejected.exception) == "wrong sanitizer archive", "lost a parallel download failure")
+        build.assert_not_called()
+        ensure(not site_monaco._bundle_path(root).exists(), "published with a failed input")
 
 
 def _verified_esbuild_cache() -> None:
@@ -231,6 +252,7 @@ def cases() -> list[Case]:
         Case("Octicons upgrades preserve the standalone SVG notice", _octicon_upgrade),
         Case("the verified browser build swaps the embedded sanitizer", _browser_sanitizer),
         Case("Pages and Monaco share only verified esbuild archives", _verified_esbuild_cache),
+        Case("a failed parallel download stops the editor build", _rejected_bundle_input),
         Case("the npm audit independently checks maintainer advisories", _maintainer_advisory_fills_database_gap),
         Case("the npm audit falls back to rendered maintainer advisories", _rendered_advisory_fallback),
         Case("the browser smoke bootstraps the candidate's locked environment", _cold_browser_smoke),

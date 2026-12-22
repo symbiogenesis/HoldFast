@@ -10,6 +10,7 @@ import tempfile
 import urllib.request
 import zipfile
 import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from toolchain.atomic import atomic_path
@@ -226,11 +227,15 @@ def prepare(root: Path) -> Path:
     with tempfile.TemporaryDirectory(prefix="prepare-", dir=target.parent) as temporary:
         work = Path(temporary)
         monaco = work / "monaco.tgz"
-        esbuild = _esbuild_archive(root, work, package)
-        _download(f"{_REGISTRY}/monaco-editor/-/monaco-editor-{MONACO_VERSION}.tgz", monaco, _MONACO_SHA256)
         archives = {name: work / f"{name}.tgz" for name in _LICENSE_ARCHIVES}
-        for name, (url, expected) in _LICENSE_ARCHIVES.items():
-            _download(url, archives[name], expected)
+        monaco_url = f"{_REGISTRY}/monaco-editor/-/monaco-editor-{MONACO_VERSION}.tgz"
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            downloads = [pool.submit(_download, monaco_url, monaco, _MONACO_SHA256)]
+            downloads.extend(pool.submit(_download, url, archives[name], expected)
+                             for name, (url, expected) in _LICENSE_ARCHIVES.items())
+            esbuild = _esbuild_archive(root, work, package)
+            for download in downloads:
+                download.result()
         replacement = _replacement(archives, _DOMPURIFY_REPLACEMENT)
         files = _build(work, monaco, esbuild, executable, replacement)
         files.update(_notice_archives(root, work, archives))
