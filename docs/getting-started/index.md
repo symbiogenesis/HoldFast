@@ -71,8 +71,11 @@ returns zero without dividing.
 
 Change just that guard to `if (count != 0)` and select **Compile**.
 **Problems** reports `Nat division requires proof of a nonzero divisor`.
-Even with 17 items, the box size could still be zero. Restore `size != 0`
-and compile again. The **Gallina** tab shows the translated module.
+In Browser mode it also shows the [counterexample](../tooling/playground.md#browser-behavior)
+`Groups(1, 0)`. With one item and a box size of zero, `count != 0` is
+true and `size != 0` is false. The function would try to divide 1 by 0.
+Restore `size != 0` and compile again. The **Gallina** tab shows the
+translated module.
 [Division and remainder checks](../tooling/pure-prototype.md#natural-division-and-remainder)
 
 ## What did the compiler establish?

@@ -152,6 +152,17 @@ source, including diagnostics, inspection, console results and the downloadable
 Gallina translation. Replies bind source and connection. Console replies also
 bind the expression and result type.
 
+In Browser mode, a failed `Nat` subtraction, division or remainder check
+in a pure function can show a counterexample. The browser evaluates
+the function from entry, following local bindings, calls to earlier
+functions, branches and short-circuit conditions. It reports a call only
+when evaluation reaches and fails at the same operation. For example,
+[changing the guard in Groups](../getting-started/index.md#see-how-holdfast-prevents-division-by-zero)
+shows which test passed before the zero divisor. The browser tries at
+most 128 assignments to up to eight parameters, sharing 4,096 evaluation
+steps across trials. It shows up to eight active guards. When search
+finds no example the original compiler refusal still applies.
+
 The local Problems panel shows goal position, status, expected type and context.
 After a clause failure, the local compiler can show
 [replayed operand values](tooling-protocols.md#standalone-clause-diagnostics)

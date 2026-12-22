@@ -1117,6 +1117,37 @@ for (const [expression, diagnostic] of [["2 - 5", "Nat subtraction"],
     throw new Error(`Nat arithmetic preview accepted ${expression}: ${JSON.stringify(result)}`);
   }
 }
+const badDivision = mod.EXAMPLES.division.source.replace("if (size != 0)", "if (count != 0)");
+for (const [source, expected] of [
+  [badDivision, ["Counterexample Groups(1, 0)", "count != 0 is true", "size != 0 is false (0 != 0)",
+    "count / size has operands 1 and 0"]],
+  ["module C; public Nat Test(Nat n) { let limit = n + 1; return n - limit; }",
+    ["Counterexample Test(0)", "n >= limit is false (0 >= 1)"]],
+  ["module C; public bool Test(Nat n, bool flag) => flag || 3 % n == 0;",
+    ["Counterexample Test(0, false)", "flag is false", "3 % n has operands 3 and 0"]],
+  ["module C; public Nat Test(Nat n) { if (n == 23) { return 3 / (n - 23); } else { return 0; } }",
+    ["Counterexample Test(23)", "n == 23 is true", "(n - 23) != 0 is false"]],
+  ["module C; public Nat Id(Nat n) => n; public Nat Test(Nat n) { if (Id(n: n) != 0) { return 1; } else { return 3 % n; } }",
+    ["Counterexample Test(0)", "Id(n: n) != 0 is false", "3 % n has operands 3 and 0"]],
+]) {
+  const result = await mod.browserApi("/api/compile", { source });
+  if (result.ok || result.error.kind !== "type" || !expected.every(text => result.error.message.includes(text))) {
+    throw new Error(`Missing replayed operands: ${JSON.stringify(result)}`);
+  }
+}
+for (const source of [
+  "module C; public bool Test(Nat n) => false && 4 / n == 0;",
+  "module C; public Nat Test(Nat n) { if (n != n) { return 4 / n; } else { return 0; } }",
+  "module C; public Nat Test(Nat n) { if (n == 2) { return 4 / n; } else { return 4 / n; } }",
+  "module C; public Nat Test(Nat a, Nat b, Nat c, Nat d, Nat e, Nat f, Nat g, Nat h, Nat i) => 4 / a;",
+]) {
+  const result = await mod.browserApi("/api/compile", { source });
+  if (result.ok || !result.error.message.includes("nonzero divisor") || result.error.message.includes("Counterexample")) {
+    throw new Error(`An unreachable, different or over-budget operation produced evidence: ${JSON.stringify(result)}`);
+  }
+}
+const repairedDivision = await mod.browserApi("/api/compile", { source: mod.EXAMPLES.division.source });
+if (!repairedDivision.ok || repairedDivision.error) throw new Error("A repaired guard retained a counterexample");
 const staticGuardSource = [
   "module StaticGuard;",
   "public Nat Read(Nat size) => size;",
@@ -1466,6 +1497,18 @@ if (elementsById.get("binding-preview").textContent !== "No current preview.") {
   throw new Error("Reconnecting retained an authoring preview from the previous connection");
 }
 
+mockModel.setValue(badDivision);
+await elementsById.get("compile-button").dispatchEvent("click");
+if (markers.length !== 1 || !markers[0].message.includes("Counterexample Groups(1, 0)") ||
+    !markers[0].message.includes("size != 0 is false") || elementsById.get("problems-panel").hidden) {
+  throw new Error("A replayed counterexample did not reach the Problems panel");
+}
+mockModel.setValue(mod.EXAMPLES.division.source);
+if (markers.length) throw new Error("An edit retained the counterexample from a stale buffer");
+await elementsById.get("compile-button").dispatchEvent("click");
+if (markers.length || elementsById.get("download-output").disabled) {
+  throw new Error("The guard repair did not restore normal compilation");
+}
 const invalid = "module Invalid; public Nat Wrong() => true;";
 const refusal = await mod.browserApi("/api/compile", { source: invalid });
 mockModel.setValue(invalid);
