@@ -607,9 +607,8 @@ Ordinary type-first parameters pass values. The surface entry parses `in`,
 expressions, with an optional place-named lifetime on the type. The pure
 entry diagnoses loan modes as unsupported. Prefix `*` dereferences and prefix
 `&` derives an address or loan. Multiplication, bitwise conjunction, and
-parenthesized operator values use distinct AST forms. Prefixes associate right.
-Postfix indexing and calls bind
-more tightly. Pointer arithmetic uses the existing additive and indexing forms.
+parenthesized operator values use distinct AST forms. Pointer arithmetic uses
+the existing additive and indexing forms.
 Named library types carry pointer representations; no C declarator or `T*` type
 suffix is introduced. `->` remains a function-type arrow.
 
@@ -635,7 +634,8 @@ The parser still accepts incomplete option matches, immutable writes, mistyped
 arithmetic, missing/mismatched loan modifiers and forbidden sharing as located
 syntax for the semantic consumer to report the appropriate obligation.
 
-Use the symbol families consistently:
+The [operator table](reference.md#expressions-and-operators) gives precedence
+and associativity. Grammar context determines each symbol's role.
 
 | Symbols | Syntax roles |
 | --- | --- |
@@ -647,7 +647,7 @@ Use the symbol families consistently:
 | `\|`, `\|\|`, `&`, `&&`, `^`, `~` | Bitwise and Boolean operators with separate fixed precedence; prefix `&` derives an address/loan |
 | `*`, `+`, `-` | Multiplication and additive operators; prefix `*` dereferences a pointer and prefix `-` negates |
 | `@`, `'place`, `?`, `?name` | Use grade, lifetime identity, propagation and named hole respectively |
-| `\|>`, `$` | Explicit-placeholder pipeline operator (weaker than range/bitwise/arithmetic, tighter than comparisons/`is`) and LHS placeholder |
+| `\|>`, `$` | Pipeline and placeholder for the left operand |
 
 Independent fixtures must check default/explicit binding roles, nested
 `Option<Option<T>>` and exhaustive constructor matches, value/`in`/`ref`/`out`/
@@ -724,11 +724,9 @@ overlapping/shared-mutation attempts. Their acceptance is no semantic verdict.
 - **Nominal wrappers.** `distinct Name<...> = TYPE` accepts record-style
   invariant clauses and a semicolon or member body. It emits a `distinct`
   node. [Wrapper semantics](reference.md#declarations)
-- **Pipelines.** `lhs |> rhs` is left-associative and binds `$` within its
-  right operand. It binds more tightly than comparisons and `is`, and
-  more loosely than ranges and bitwise or arithmetic operators. The AST
-  uses `pipe` and `pipe_placeholder`. Unary `move $` and `in $` retain
-  their ordinary roles.
+- **Pipelines.** `lhs |> rhs` binds `$` within its right operand. The AST
+  uses `pipe` and `pipe_placeholder`. Unary `move $` and `in $` retain their
+  ordinary roles.
 - **Scoped disposal.** `using let h = init;` or `using var h = init;`
   emits a `using` node containing the local binding. The declaration can
   include the ordinary type and grade annotations. Its scope is the
@@ -899,12 +897,12 @@ a statement `if`.
 **Constructor-pattern labels and record updates.** A constructor pattern can
 start with positional subpatterns and continue with `label: pattern`.
 The parser emits a `labeled_pattern` with `label` and `pattern`. Checking
-matches labels in declaration order. A postfix `BASE with { Field = EXPR, ... }`
+matches labels in declaration order. A record update `BASE with { Field = EXPR, ... }`
 produces a `with_expression` with `value` and a nonempty array of
-`field_update` children. It accepts a trailing comma and binds at unary
-precedence, so `move base with { ... }` updates a moved value. Linear or
-affine records require the explicit move. Update expressions evaluate
-left to right in declaration order.
+`field_update` children. It accepts a trailing comma. By the
+[operator table](reference.md#expressions-and-operators), `move base with { ... }`
+groups as `(move base) with { ... }`. Linear or affine records require the
+explicit move. Update expressions evaluate left to right in declaration order.
 
 **Early-exit bindings.** A `let` or `var` constructor pattern followed by
 `= EXPR else { ... }` emits `let_else` or `var_else` with `pattern`,
