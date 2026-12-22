@@ -9,9 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
 import sys
-import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -2991,8 +2989,7 @@ _MUTATION_FAULT_CONTROLS: Final[tuple[tuple[str, str, int], ...]] = (
 
 def verify_mutation_c11_oracle(*, ccomp_path: Path | None = None) -> dict[str, object]:
     """Compile and execute the freestanding C11 mutation-laws oracle and fault controls."""
-    from toolchain import compiler_diff, first_slice
-    from toolchain.hashing import sha256_bytes
+    from toolchain import c11_oracle, first_slice
 
     resolved_ccomp = first_slice._resolve_ccomp(ccomp_path)
     if resolved_ccomp is None and ccomp_path is None:
@@ -3000,179 +2997,18 @@ def verify_mutation_c11_oracle(*, ccomp_path: Path | None = None) -> dict[str, o
         if fallback.is_file():
             resolved_ccomp = fallback.resolve()
 
-    opt_results: dict[str, dict[str, object]] = {}
-    first_stdout: str | None = None
-
-    with tempfile.TemporaryDirectory(prefix="holdfast-q25kc-c-") as tmp:
-        tmp_dir = Path(tmp)
-
-        freestanding_c = tmp_dir / "mutation_freestanding.c"
-        freestanding_o = tmp_dir / "mutation_freestanding.o"
-        freestanding_c.write_text(f"{_MUTATION_ORACLE_C}\n", encoding="utf-8", newline="\n")
-        free_comp = subprocess.run(
-            [
-                "cc",
-                "-std=c11",
-                "-ffreestanding",
-                "-O2",
-                "-Wall",
-                "-Wextra",
-                "-Werror",
-                "-c",
-                str(freestanding_c),
-                "-o",
-                str(freestanding_o),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=60,
-        )
-        if free_comp.returncode != 0:
-            raise RuntimeError(
-                f"Q25kc freestanding C11 compilation failed:\n{free_comp.stderr.strip()}"
-            )
-
-        pos_c = tmp_dir / "mutation_pos.c"
-        pos_c.write_text(
-            f"{_MUTATION_ORACLE_C}\n{_MUTATION_POS_DRIVER_C}\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        for opt in ("-O0", "-O2"):
-            exe = tmp_dir / f"mutation_pos_{opt[1:]}"
-            comp = subprocess.run(
-                [
-                    "cc",
-                    "-std=c11",
-                    opt,
-                    "-Wall",
-                    "-Wextra",
-                    "-Werror",
-                    str(pos_c),
-                    "-o",
-                    str(exe),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=60,
-            )
-            if comp.returncode != 0:
-                raise RuntimeError(f"Q25kc C11 compilation failed at {opt}:\n{comp.stderr.strip()}")
-            run = subprocess.run(
-                [str(exe)],
-                cwd=exe.parent,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=60,
-            )
-            if run.returncode != 0:
-                raise RuntimeError(
-                    f"Q25kc C11 oracle exited {run.returncode} at {opt}: {run.stderr.strip()}"
-                )
-            if run.stdout != _MUTATION_ORACLE_EXPECTED_STDOUT:
-                raise ValueError(
-                    f"Q25kc C11 stdout mismatch at {opt}: "
-                    f"expected {_MUTATION_ORACLE_EXPECTED_STDOUT!r}, got {run.stdout!r}"
-                )
-            if first_stdout is None:
-                first_stdout = run.stdout
-            opt_results[opt] = {
-                "returncode": run.returncode,
-                "stdout": run.stdout,
-                "stdout_sha256": sha256_bytes(run.stdout.encode("utf-8")),
-            }
-
-        fault_reports: list[dict[str, object]] = []
-        seen_exit_codes: set[int] = set()
-        for fault_name, fault_macro, expected_exit in _MUTATION_FAULT_CONTROLS:
-            fault_c = tmp_dir / f"mutation_fault_{fault_name}.c"
-            fault_exe = tmp_dir / f"mutation_fault_{fault_name}"
-            driver_c = (
-                f"int main(void) {{ hf_mut_obs_t obs; "
-                f"return hf_run_mutation_oracle({fault_macro}, &obs); }}\n"
-            )
-            fault_c.write_text(
-                f"{_MUTATION_ORACLE_C}\n{driver_c}",
-                encoding="utf-8",
-                newline="\n",
-            )
-            comp = subprocess.run(
-                [
-                    "cc",
-                    "-std=c11",
-                    "-O2",
-                    "-Wall",
-                    "-Wextra",
-                    "-Werror",
-                    str(fault_c),
-                    "-o",
-                    str(fault_exe),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=60,
-            )
-            if comp.returncode != 0:
-                raise RuntimeError(
-                    f"Q25kc fault control {fault_name} compile failed:\n{comp.stderr.strip()}"
-                )
-            run = subprocess.run(
-                [str(fault_exe)],
-                cwd=fault_exe.parent,
-                capture_output=True,
-                text=True,
-                check=False,
-                timeout=60,
-            )
-            if run.returncode != expected_exit or run.returncode == 0:
-                raise ValueError(
-                    f"Q25kc fault control {fault_name}: expected exit {expected_exit}, got {run.returncode}"
-                )
-            if run.returncode in seen_exit_codes:
-                raise ValueError(f"duplicate fault exit code {run.returncode} for {fault_name}")
-            seen_exit_codes.add(run.returncode)
-            fault_reports.append({
-                "name": fault_name,
-                "macro": fault_macro,
-                "caught": True,
-                "exit_code": run.returncode,
-                "expected_exit": expected_exit,
-            })
-
-        if resolved_ccomp is not None:
-            ccomp_c = tmp_dir / "mutation_ccomp.c"
-            ccomp_c.write_text(
-                f"{_MUTATION_ORACLE_C}\n{_MUTATION_CCOMP_DRIVER_C}\n",
-                encoding="utf-8",
-                newline="\n",
-            )
-            comp_res = compiler_diff.compile_c([str(resolved_ccomp)], ccomp_c, tmp_dir / "ccomp_out")
-            if comp_res.exit_code != 0:
-                raise RuntimeError(f"FreeHold CompCert failed on Q25kc oracle: {comp_res.output}")
-            compcert_sail: dict[str, object] = {
-                "available": True,
-                "ccomp": str(resolved_ccomp),
-                "exit_code": comp_res.exit_code,
-                "assembly_sha256": comp_res.stream_sha256,
-                "assembly_line_count": comp_res.assembly_line_count,
-            }
-        else:
-            compcert_sail = {
-                "available": False,
-                "reason": "FreeHold ccomp executable not available",
-            }
-
-    return {
-        "freestanding_c11_checked": True,
-        "stdout": first_stdout or "",
-        "optimizations": opt_results,
-        "fault_controls": fault_reports,
-        "compcert_sail": compcert_sail,
-    }
+    return c11_oracle.replay(
+        label="Q25kc",
+        stem="mutation",
+        prefix="holdfast-q25kc-c-",
+        oracle=_MUTATION_ORACLE_C,
+        positive_driver=_MUTATION_POS_DRIVER_C,
+        expected_stdout=_MUTATION_ORACLE_EXPECTED_STDOUT,
+        controls=_MUTATION_FAULT_CONTROLS,
+        fault_body=lambda macro: f"hf_mut_obs_t obs; return hf_run_mutation_oracle({macro}, &obs);",
+        ccomp=resolved_ccomp,
+        ccomp_driver=_MUTATION_CCOMP_DRIVER_C,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
