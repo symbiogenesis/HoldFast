@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure
-from toolchain import hashing, test_cache
+from toolchain import hashing, test_cache, test_selection
 from toolchain.cli import test as runner
 
 INDEPENDENT_CASES = True
@@ -159,12 +159,14 @@ def _provenance_tracking_and_refusals() -> None:
         ensure("toolchain.timings" in prov.runtime_imports, f"missing lazy import: {prov.runtime_imports!r}")
 
         with test_cache.record_module_provenance(repo) as write_holder:
-            (repo / "fixtures" / "written.txt").write_text("mutated\n", encoding="utf-8")
+            written = repo / "fixtures" / "written.txt"
+            written.write_text("mutated\n", encoding="utf-8")
+            hashing.notify_path_read(written)
         ensure(
-            write_holder.provenance is not None and any(
+            write_holder.provenance is not None and "fixtures/written.txt" in write_holder.provenance.repo_files and any(
                 r.startswith("repo-write:") for r in write_holder.provenance.uncacheable_reasons
             ),
-            f"repo write was not marked uncacheable: {write_holder.provenance!r}",
+            f"hashed read and uncacheable write were not both recorded: {write_holder.provenance!r}",
         )
 
         with test_cache.record_module_provenance(repo) as sub_holder:
@@ -231,6 +233,34 @@ def _provenance_tracking_and_refusals() -> None:
             and "child-python-reads-repo" in temp_py_repo_arg.provenance.uncacheable_reasons,
             f"temp python script reading repo path was not refused: {temp_py_repo_arg.provenance!r}",
         )
+
+
+def _batched_dependency_probes() -> None:
+    with tempfile.TemporaryDirectory(prefix="holdfast-dependencies-") as tmp:
+        root = Path(tmp)
+        stable, flaky, missing = (root / name for name in ("stable", "flaky", "missing"))
+        stable.write_bytes(b"stable")
+        flaky.write_bytes(b"flaky")
+        paths = [stable, missing, root, stable, flaky]
+        expected = {stable: hashing.sha256_bytes(b"stable"), flaky: hashing.sha256_bytes(b"flaky"),
+                    missing: "MISSING", root: "MISSING"}
+        if sys.platform != "win32":
+            link = root / "link"
+            link.symlink_to(stable)
+            paths.append(link)
+            expected[link] = "MISSING"
+        reads: list[Path] = []
+
+        def read(path: Path) -> str:
+            reads.append(path)
+            if path == flaky and reads.count(path) == 1:
+                raise OSError("transient read failure")
+            return hashing.file_sha256(path)
+
+        with patch.object(test_cache, "file_sha256", read):
+            ensure(test_cache._hash_paths_with_missing(paths) == expected, "wrong dependency digests")
+        ensure(reads.count(stable) == 1 and reads.count(flaky) == 2 and len(reads) == 3,
+               f"unexpected file probes: {reads}")
 
 
 def _subprocess_classifier_and_rocq_sources() -> None:
@@ -389,7 +419,7 @@ def _subprocess_classifier_and_rocq_sources() -> None:
         saved_cwd = Path.cwd()
         try:
             os.chdir(repo)
-            ctx = test_cache.capture_context(repo, _LANES, slow=False, require_toolchain=False)
+            ctx = test_cache.capture_context(test_selection.observe(repo), _LANES, slow=False, require_toolchain=False)
             if ctx is None:
                 raise AssertionError("failed to capture rocq-sources fixture context")
             rocq_prov = test_cache.ModuleProvenance(
@@ -500,7 +530,7 @@ def _invalidation_across_all_dependency_surfaces() -> None:
         _init_fixture_repo(repo, files)
         try:
             os.chdir(repo)
-            ctx = test_cache.capture_context(repo, _LANES, slow=False, require_toolchain=False)
+            ctx = test_cache.capture_context(test_selection.observe(repo), _LANES, slow=False, require_toolchain=False)
             if ctx is None:
                 raise AssertionError("failed to capture clean fixture context")
 
@@ -591,7 +621,7 @@ def _invalidation_across_all_dependency_surfaces() -> None:
             shadow = repo / "tools/tests/shadow.py"
             shadow.write_text("# untracked\n", encoding="utf-8")
             ensure(
-                test_cache.capture_context(repo, _LANES, slow=False, require_toolchain=False) is None,
+                test_cache.capture_context(test_selection.observe(repo), _LANES, slow=False, require_toolchain=False) is None,
                 "untracked Python module did not disable context capture",
             )
             shadow.unlink()
@@ -612,7 +642,7 @@ def _invalidation_across_all_dependency_surfaces() -> None:
                 "-m",
                 "update readme",
             )
-            ctx2 = test_cache.capture_context(repo, _LANES, slow=False, require_toolchain=False)
+            ctx2 = test_cache.capture_context(test_selection.observe(repo), _LANES, slow=False, require_toolchain=False)
             if ctx2 is None:
                 raise AssertionError("failed to recapture context after README commit")
             hits2 = test_cache.lookup_many(cache_dir, ctx2, ["test_sample", "test_git_user"])
@@ -670,7 +700,9 @@ def _runner_cache_lifecycle() -> None:
                 patch.object(runner, "ProcessPoolExecutor") as pool,
             ):
                 pool.return_value.__enter__.return_value.map.side_effect = map
-                first = runner.run(baseline_root=repo, use_cache=True)
+                with patch.object(test_selection, "_runtime_files", wraps=test_selection._runtime_files) as runtime:
+                    first = runner.run(baseline_root=repo, use_cache=True)
+                ensure(runtime.call_count == 3, "expected one initial inventory and fresh verdict and baseline checks")
                 ensure(first.findings == 0 and sorted(calls) == ["test_alpha", "test_beta"], f"cold failed: {first.out}")
 
                 calls.clear()
@@ -701,11 +733,15 @@ def _runner_cache_lifecycle() -> None:
 
                 should_fail = False
                 calls.clear()
-                recovered = runner.run(baseline_root=repo, use_cache=True)
+                # Even an untracked module appearing after the verdict check must prevent baseline publication.
+                shadow = repo / "tools/tests/timings.py"
+                recovered = runner.run(baseline_root=repo, use_cache=True, record=shadow)
                 ensure(
                     recovered.findings == 0 and calls == ["test_beta"],
                     f"failed module was cached or alpha was not cached: {calls!r}",
                 )
+                ensure(shadow.exists() and any("affected-test baseline not saved" in line for line in recovered.out),
+                       "baseline reused stale observations after timing publication")
         finally:
             os.chdir(saved_cwd)
 
@@ -716,6 +752,7 @@ def cases() -> list[Case]:
              _persistent_digest_cache_and_observer),
         Case("provenance recorder tracks lazy imports, files, dirs, and refuses opaque operations",
              _provenance_tracking_and_refusals),
+        Case("dependency probes deduplicate reads and retry only transient errors", _batched_dependency_probes),
         Case("verdict cache invalidates across code, fixtures, dirs, untracked files, and git HEAD",
              _invalidation_across_all_dependency_surfaces),
         Case("test runner reuses cached module verdicts, bypasses on --no-cache, and skips failing saves",

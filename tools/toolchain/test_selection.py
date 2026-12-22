@@ -17,7 +17,7 @@ from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
 
 _FORMAT = "holdfast-test-baseline-v1"
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
-_SHARED = (
+SHARED_FILES = (
     "tools/run.py", "tools/pyproject.toml", "tools/uv.lock",
     "tools/tests/__init__.py", "tools/tests/harness.py",
 )
@@ -30,6 +30,15 @@ _MODULE_INPUTS: dict[str, tuple[str, ...]] = {
     "test_holdfast_lsp_safety": (),
     "test_validate": (),
 }
+
+
+@dataclass(frozen=True)
+class Inputs:
+    """One checkout and Python inventory, shared only within one side of a test run."""
+
+    root: Path
+    index: corpus.Index
+    runtime_files: str
 
 
 @dataclass(frozen=True)
@@ -51,19 +60,10 @@ def baseline_path(root: Path, *, slow: bool, require_toolchain: bool) -> Path:
     return root / "out" / "test-baselines" / f"{sys.platform}-{profile}{required}.json"
 
 
-def _runtime_identity() -> str:
-    if bool(os.environ.get("PYTHONPATH")):
-        raise ValueError("additional Python import paths are outside the locked environment")
+def _runtime_files() -> str:
     files = trace_runtime.installation_files()
     files["python-executable"] = Path(sys.executable)
-    return json_digest({
-        "files": trace_runtime.file_identity(files),
-        "version": sys.version,
-        "flags": repr(sys.flags),
-        "path": sys.path,
-        "cwd": str(Path.cwd()),
-        "python_env": {name: value for name, value in os.environ.items() if name.startswith("PYTHON")},
-    })
+    return trace_runtime.file_identity(files)
 
 
 def _scan_py_files(directory: Path) -> list[str]:
@@ -79,6 +79,23 @@ def _scan_py_files(directory: Path) -> list[str]:
                 elif entry.name.endswith(".py"):
                     found.append(entry.path)
     return found
+
+
+def observe(root: Path) -> Inputs | None:
+    """Reject extra import paths and untracked Python modules for both reuse policies."""
+    if os.environ.get("PYTHONPATH", ""):
+        return None
+    try:
+        root = root.resolve()
+        index = corpus.read_index(root)
+        prefix_len = len(f"{root}{os.sep}")
+        for directory in (root / "tools" / "toolchain", root / "tools" / "tests"):
+            for path in _scan_py_files(directory):
+                if path[prefix_len:].replace(os.sep, "/") not in index.indexed:
+                    return None
+        return Inputs(root, index, _runtime_files())
+    except (OSError, RuntimeError, ValueError):
+        return None
 
 
 def _is_regular_file(path: Path) -> bool:
@@ -108,24 +125,16 @@ def _regular_tracked_set(root: Path, names: Iterable[str], tracked: frozenset[st
     return {name for name, ok in zip(checking, reg_flags, strict=True) if ok}
 
 
-def capture(root: Path, names: list[str], lanes: frozenset[str], profile: str) -> Snapshot | None:
+def capture(inputs: Inputs | None, names: list[str], lanes: frozenset[str], profile: str) -> Snapshot | None:
     """Read current working-tree bytes, refusing unresolved or untracked shared inputs."""
+    if inputs is None:
+        return None
+    root, index = inputs.root, inputs.index
     try:
-        root = root.resolve()
-        index = corpus.read_index(root)
-        source = set(_SHARED)
+        source = set(SHARED_FILES)
         source.update(path for path in index.files if path.startswith("tools/toolchain/"))
         with os.scandir(root / "tools") as entries:
             source.update(f"tools/{entry.name}" for entry in entries if entry.name.endswith(".py") and entry.is_file())
-        root_prefix_len = len(f"{root}{os.sep}")
-        is_posix = os.sep == "/"
-        for directory in (root / "tools" / "toolchain", root / "tools" / "tests"):
-            for raw_path in _scan_py_files(directory):
-                rel = raw_path[root_prefix_len:]
-                if not is_posix:
-                    rel = rel.replace("\\", "/")
-                if rel not in index.indexed:
-                    return None
         candidate_modules = {name: (f"tools/tests/{name}.py", *_MODULE_INPUTS[name])
                              for name in names if name in _MODULE_INPUTS}
         all_candidates = set(source).union(*candidate_modules.values())
@@ -134,8 +143,16 @@ def capture(root: Path, names: list[str], lanes: frozenset[str], profile: str) -
             return None
         modules = {name: paths for name, paths in candidate_modules.items() if all(path in valid for path in paths)}
         digests = file_sha256_many([root / path for path in sorted(source.union(*modules.values()))])
+        runtime = json_digest({
+            "files": inputs.runtime_files,
+            "version": sys.version,
+            "flags": repr(sys.flags),
+            "path": sys.path,
+            "cwd": str(Path.cwd()),
+            "python_env": {name: value for name, value in os.environ.items() if name.startswith("PYTHON")},
+        })
         return Snapshot(
-            json_digest({"runtime": _runtime_identity(), "lanes": sorted(lanes), "profile": profile,
+            json_digest({"runtime": runtime, "lanes": sorted(lanes), "profile": profile,
                          "files": {path: digests[root / path] for path in source}}),
             {name: json_digest({path: digests[root / path] for path in paths}) for name, paths in modules.items()},
         )
