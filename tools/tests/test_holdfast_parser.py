@@ -228,6 +228,16 @@ def _cli() -> None:
                "failed build emitted an AST or lost its cause")
 
 
+def _cli_options_are_local() -> None:
+    commands = cli._argument_parser()
+    first = commands.parse_args(["--no-cache", "check-minicic", "A.v", "--dependency", "B.v", "--dual"])
+    second = commands.parse_args(["check-minicic", "C.v"])
+    ensure(first.no_cache and first.dual and first.dependency == [Path("B.v")], "lost replay options")
+    ensure(not second.no_cache and not second.dual and second.dependency == [], "replay options leaked")
+    with redirect_stderr(StringIO()), raises(SystemExit, msg="missing proof input accepted"):
+        commands.parse_args(["check-minicic"])
+
+
 def _qualification_freshness() -> None:
     with tempfile.TemporaryDirectory(prefix="holdfast-parser-") as temporary:
         root = Path(temporary)
@@ -421,5 +431,6 @@ def cases() -> list[Case]:
             Case("generator-failure-without-receipt", _failed_build),
             Case("qualification-rechecks-tested-inputs", _qualification_freshness),
             Case("cli-failure-without-output", _cli),
+            Case("replay options are local to one command", _cli_options_are_local),
             Case("batch-worker-matches-single-shot-modes", _batch_worker_parity, lane="toolchain"),
             Case("qualified local constructor name spans", _qualified_local_constructor_spans, lane="toolchain")]

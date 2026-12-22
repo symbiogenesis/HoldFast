@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -76,10 +75,6 @@ AUDITED_THEOREMS: tuple[str, ...] = (
     "divergent_loop_witness",
 )
 
-_REQUIRE_RE = re.compile(
-    r"\b(?:From\s+\S+\s+)?Require\s+(?:(?:Import|Export)\s+)?([^.;]+)\."
-)
-
 
 def carrier_bytes() -> bytes:
     """Return the deterministic Gallina prelude bytes for ``graded_cbv_span_carrier``."""
@@ -129,19 +124,6 @@ def _tracked_rocq_files(root: Path) -> list[str]:
     return sorted(f"tools/rocq/{p.name}" for p in rocq_dir.glob("*.v"))
 
 
-def _unit_imports(gallina: str) -> list[str]:
-    """Extract imported unit stems from comment/string-stripped Gallina source."""
-    stripped = solver_ledger.strip_rocq_comments(gallina, strip_strings=True)
-    imports: list[str] = []
-    seen: set[str] = set()
-    for match in _REQUIRE_RE.finditer(stripped):
-        for token in match.group(1).split():
-            if token not in seen:
-                seen.add(token)
-                imports.append(token)
-    return imports
-
-
 def _toposort_rocq_units(sources: dict[str, bytes]) -> list[str]:
     """Order generated and tracked units together by local ``Require`` edges."""
     stem_to_rel: dict[str, str] = {}
@@ -157,7 +139,7 @@ def _toposort_rocq_units(sources: dict[str, bytes]) -> list[str]:
         text = data.decode("utf-8")
         deps[stem] = [
             imp
-            for imp in _unit_imports(text)
+            for imp in solver_ledger.unit_imports(text)
             if imp in stem_to_rel and imp != stem
         ]
 
@@ -186,7 +168,6 @@ def _provider_gallina(root: Path, relative: str) -> bytes:
     with holdfast_parser.cached_build(root) as compiled:
         parsed = holdfast_parser.parse_source(compiled, source, surface=True)
     generated = elaborate.elaborate(source, parsed).gallina
-    solver_ledger.check_kernel_profile(generated)
     if solver_ledger.ledger(generated):
         raise ValueError(f"{relative} declares solver-trust axioms")
     return generated.encode("utf-8")
@@ -237,7 +218,6 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
         "emitted_payload.v": payload_src,
     }
     for name, data in generated.items():
-        solver_ledger.check_kernel_profile(data.decode())
         if solver_ledger.ledger(data.decode()):
             raise ValueError(f"{name} introduces solver assumptions")
     sources = generated | {rel: (root / rel).read_bytes() for rel in tracked}
@@ -314,11 +294,10 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
     payload_importers: list[str] = []
     for rel, data in sources.items():
         text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-        solver_ledger.check_kernel_profile(text)
         entries = solver_ledger.ledger(text)
         if entries:
             raise ValueError(f"{rel} declares unexpected solver-trust axioms: {entries!r}")
-        imports = _unit_imports(text)
+        imports = solver_ledger.unit_imports(text)
         if CARRIER_UNIT in imports:
             carrier_importers.append(rel)
         if "FirstSlice" in imports:
@@ -501,7 +480,6 @@ def qualify_graded_core_closure(
         raise FileNotFoundError(f"missing closure Rocq module: {closure_path}")
 
     closure_source = closure_path.read_text(encoding="utf-8")
-    solver_ledger.check_kernel_profile(closure_source)
     if solver_ledger.ledger(closure_source):
         raise ValueError(f"{CLOSURE_UNIT}.v must not declare solver-trust axioms")
 

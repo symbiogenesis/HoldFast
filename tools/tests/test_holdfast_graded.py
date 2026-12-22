@@ -617,6 +617,14 @@ def _support_cache_controls() -> None:
         ensure(compiled_calls == ["Parent.v", "Child.v"] and (changed / "Child.vo").read_bytes() != child,
                "support source edit did not invalidate exactly the affected units")
 
+        compiled_calls.clear()
+        sources[0] = ("Parent.v", b"Definition parent := 3.\n")
+        sources.reverse()
+        with patch.object(rocq_cache, "inner_worker_budget", return_value=1):
+            serial = materialize("serial")
+        ensure(compiled_calls == ["Parent.v", "Child.v"] and (serial / "Child.vo").read_bytes() != child,
+               "serial support build did not respect dependency order")
+
 
 def _type_grades_and_presence_replay() -> None:
     source = TOOLS / "tests" / "fixtures" / "graded-type-grades.hf"
@@ -1664,6 +1672,41 @@ def _rocqchk_and_compile_cache_controls() -> None:
                    f"failed compile was cached: {compile_calls!r}")
 
 
+def _replay_imports() -> None:
+    source = (
+        '(* Require Import Hidden. *) Definition msg := "Require Import Hidden.".\n'
+        "Require Export Parent. Require Import Parent.\n"
+    )
+    ensure(solver_ledger.unit_imports(source) == ("Parent",), "incorrect imports in comments or strings")
+    with tempfile.TemporaryDirectory(prefix="holdfast-replay-imports-") as tmp:
+        work = Path(tmp)
+        (work / "Leaf.v").write_text(source, encoding="utf-8")
+        for name in ("Leaf", "First", "Other", "Hidden"):
+            (work / f"{name}.vo").write_bytes(name.encode())
+            if name != "Leaf":
+                (work / f"{name}.v").write_bytes(b"")
+        parent = work / "Parent.v"
+        parent.write_bytes(b"Require Import First.")
+
+        def dependencies(expected: set[str]) -> None:
+            kernel = rocq_cache._kernel_dependency_vos(work, ["Leaf"])
+            ensure(kernel is not None and {rel for rel, _ in kernel} == {"Leaf.vo", *expected},
+                   "kernel replay used stale imports")
+            compiled = rocq_cache._compile_dependency_digests(work, "Leaf.v", source.encode())
+            ensure({rel for rel, _ in compiled} == expected, "compilation used stale imports")
+
+        dependencies(set())
+        (work / "Parent.vo").write_bytes(b"parent")
+        dependencies({"Parent.vo", "First.vo"})
+        parent.write_bytes(b"Require Import Other.")
+        dependencies({"Parent.vo", "Other.vo"})
+        parent.unlink()
+        ensure(rocq_cache._kernel_dependency_vos(work, ["Leaf"]) is None, "opaque import was narrowed")
+        all_deps = rocq_cache._compile_dependency_digests(work, "Leaf.v", source.encode())
+        ensure({rel for rel, _ in all_deps} == {"Parent.vo", "First.vo", "Other.vo", "Hidden.vo"},
+               "opaque import did not bind all compiled dependencies")
+
+
 def _lazy_replay_context_without_prover() -> None:
     with (
         patch.object(proofenv, "rocq_command", side_effect=SystemExit("no prover")) as mock_rocq,
@@ -1685,6 +1728,7 @@ def cases() -> list[Case]:
             Case("concurrent graded proof replay shares successful work and respects caller deadlines", _concurrent_graded_replay),
             Case("rocqchk batch checker deduplicates units and cleans up", _batch_checker_controls),
             Case("rocqchk and compile caches invalidate on .vo edits and skip failures", _rocqchk_and_compile_cache_controls),
+            Case("Rocq replay re-resolves imports and follows edited transitive sources", _replay_imports),
             Case("cached HoldFastPrelude rewrites elaborate output cleanly", _cached_prelude_controls),
             Case("ModuleReplay defers prover lookup until graded replay", _lazy_replay_context_without_prover),
             Case("pure dependent usage, ordered grade domains, and kernel check",

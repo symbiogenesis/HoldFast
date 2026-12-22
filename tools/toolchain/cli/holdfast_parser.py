@@ -14,6 +14,7 @@ import sys
 import tempfile
 import tomllib
 from collections.abc import Callable, Generator
+from functools import cache
 from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -1934,7 +1935,9 @@ def _run_freehold_handoff(root: Path, args: argparse.Namespace) -> dict[str, obj
     )
 
 
-def main(argv: list[str] | None = None) -> int:
+@cache
+def _argument_parser() -> argparse.ArgumentParser:
+    """Share command definitions across invocations in the same process."""
     parser = argparse.ArgumentParser(suggest_on_error=True, description=__doc__)
     parser.add_argument(
         "--no-cache",
@@ -2760,6 +2763,11 @@ def main(argv: list[str] | None = None) -> int:
     parse = commands.add_parser("parse", help="emit a complete located syntax tree as JSON")
     parse.add_argument("--surface", action="store_true", help="parse the full development surface and emit its AST")
     parse.add_argument("source", type=Path)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = _argument_parser()
     args = parser.parse_args(argv)
     allowed = set(getattr(args, "allow", []))
     denied = set(getattr(args, "deny", []))
