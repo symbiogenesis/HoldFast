@@ -981,6 +981,11 @@ for (const occurrence of guardedClaim.split("\n")[2].matchAll(/\b(item|value)\b/
   }
 }
 
+const pickerHtml = html.match(/<select\b[^>]*\bid="examples"[^>]*>([\s\S]*?)<\/select>/)?.[1] ?? "";
+const pickerKeys = Array.from(pickerHtml.matchAll(/<option\b[^>]*\bvalue="([^"]+)"/g), m => m[1]);
+if (pickerKeys.sort().join() !== Object.keys(mod.EXAMPLES).sort().join()) {
+  throw new Error("The Playground picker must offer each runnable example exactly once");
+}
 const parity = { examples: {} };
 for (const [key, example] of Object.entries(mod.EXAMPLES)) {
   const compiled = await mod.browserApi("/api/compile", { source: example.source });
@@ -1025,6 +1030,61 @@ for (const [key, example] of Object.entries(mod.EXAMPLES)) {
     suggestions,
     authoring,
   };
+}
+
+const indexed = parity.examples.iteration;
+const frameSizes = parity.examples.frames;
+if (indexed.suggestions.map(s => s.result.value).join() !== "1,0,3,false" ||
+    frameSizes.suggestions.map(s => s.result.value).join() !== "true,false,true,true") {
+  throw new Error("The vector search or frame error examples changed their boundary results");
+}
+const outsideGrid = await mod.browserApi("/api/evaluate", {
+  source: parity.examples.grid.source, expression: "Offset(3, 8, 4, 8)", valueType: "Nat",
+});
+if (outsideGrid.ok || !outsideGrid.error.message.includes("precondition of 'Offset' failed")) {
+  throw new Error("The grid exercise accepted a column past the last cell");
+}
+const changedSum = parity.examples.triangle.source.replace("(3 + 3)", "(3 + 2)");
+const falseStep = await mod.browserApi("/api/compile", { source: changedSum });
+if (falseStep.ok || !falseStep.error.message.includes("proof assertion failed") ||
+    !changedSum.split("\n")[falseStep.error.line - 1].includes("(3 + 2)")) {
+  throw new Error("The calculation exercise failed to locate the first false equality");
+}
+const loopTokens = mod.projectGrammarSemanticTokens(indexed.source).tokens;
+const loopLines = indexed.source.split("\n");
+for (const name of ["item", "i"]) {
+  const uses = loopTokens.filter(t => t.type === "variable" &&
+    loopLines[t.line].slice(t.character, t.character + t.length) === name);
+  if (uses.length !== 2 || uses[0].modifiers !== 3 || uses[1].modifiers !== 2) {
+    throw new Error(`Expected a read-only declaration and use for ${name}`);
+  }
+}
+for (const [loop, value] of [
+  ["foreach (let n, let i in VCons(1, VCons(4, VCons(5, VNil<Nat>())))) { total += i * n; }", "14"],
+  ["foreach (let n, let i in VNil<Nat>()) { total += i * n; }", "0"],
+  ["foreach (let i in 2..5) { total += i; }", "9"],
+]) {
+  const source = `module Weight; public Nat Sum() { var total = 0; ${loop} return total; }`;
+  const result = await mod.browserApi("/api/evaluate", { source, expression: "Sum()", valueType: "Nat" });
+  if (!result.ok || result.value !== value) throw new Error(`Loop result changed: ${JSON.stringify(result)}`);
+}
+for (const [update, kind] of [["total -= 1", "type"], ["total += total", "limit"]]) {
+  const source = `module Limit; public Nat Sum() { var total = 1; foreach (let i in 0..900) { ${update}; } return total; }`;
+  const result = await mod.browserApi("/api/compile", { source });
+  if (result.ok || result.error.kind !== kind) throw new Error(`Unchecked loop arithmetic: ${JSON.stringify(result)}`);
+}
+for (const [before, after, kind] of [
+  ["let i in", "let item in", "name"],
+  ["let i in", "let key in", "name"],
+  ["let item,", "ref item,", "unsupported"],
+  ["in values)", "in 0..3)", "type"],
+  ["return i;", "i = 1; return i;", "type"],
+  ["return 3;", "return i;", "name"],
+]) {
+  const result = await mod.browserApi("/api/evaluate", {
+    source: indexed.source.replace(before, after), expression: "Find(Samples(), 9)", valueType: "Nat",
+  });
+  if (result.ok || result.error.kind !== kind) throw new Error(`Unexpected loop preview for ${after}: ${JSON.stringify(result)}`);
 }
 
 const bareLocalDiagnostic = "local declaration needs a binding keyword before its type. " +

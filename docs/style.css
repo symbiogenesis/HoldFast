@@ -258,8 +258,7 @@ h1 {
 
 .quick-label {
     font: 500 11px var(--mono);
-    color: #8292b0;
-    margin-right: 2px;
+    color: #98a4bc;
 }
 
 .quick-chip {
@@ -913,6 +912,8 @@ kbd {
 }
 
 .suggestion-chip {
+    max-width: 100%;
+    overflow-wrap: anywhere;
     border: 1px solid #2b374f;
     background: #161f30;
     color: #b4c3df;
@@ -1328,6 +1329,56 @@ kbd {
     line-height: 1.62;
 }
 
+.example-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.example-link {
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    gap: 8px;
+    padding: 16px 18px;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+}
+
+.example-link:hover,
+.example-link:focus-visible {
+    background: var(--panel-elevated);
+    border-color: var(--accent);
+    color: var(--text);
+    text-decoration: none;
+}
+
+.example-link strong {
+    color: var(--accent-bright);
+    font-size: 15px;
+    font-weight: 600;
+}
+
+.example-link:is(:hover, :focus-visible) strong {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+.example-link code {
+    color: var(--text);
+    font: 12px/1.6 var(--mono);
+    overflow-wrap: anywhere;
+}
+
+.example-link samp {
+    color: var(--mint);
+    font: inherit;
+}
+
 /* Pillars Grid */
 .pillars-grid {
     display: grid;
@@ -1577,6 +1628,10 @@ kbd {
     gap: 8px;
 }
 
+.native-exercises {
+    margin-top: 16px;
+}
+
 .spec-pills a {
     border: 1px solid #2d384f;
     background: #101623;
@@ -1710,6 +1765,7 @@ kbd {
     .check-modes {
         grid-template-columns: minmax(0, 1fr);
     }
+    .example-grid,
     .specs-compact-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -1759,6 +1815,7 @@ kbd {
 }
 
 @media (max-width: 640px) {
+    .example-grid,
     .specs-compact-grid {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -1767,6 +1824,11 @@ kbd {
 @media (max-width: 480px) {
     .topbar-nav {
         flex-wrap: wrap;
+        gap: 2px;
+    }
+    .topbar-nav .nav-item {
+        font-size: 12px;
+        padding-inline: 5px;
     }
     .pane-toolbar,
     .example-banner,
@@ -1776,8 +1838,11 @@ kbd {
     .footer-actions {
         gap: 6px;
     }
+    #filename {
+        display: none;
+    }
     #examples {
-        max-width: min(168px, 100%);
+        text-overflow: ellipsis;
     }
     .output-tab {
         padding-inline: 9px;

@@ -144,7 +144,7 @@ public Nat Main() => Remaining(total: 12, used: 5);
 `,
   },
   division: {
-    summary: "Check the group size before dividing. Use division to count complete groups and remainder to count leftover items.",
+    summary: "Try Groups(17, 5). In Groups, change size != 0 to count != 0 and compile. In Browser mode, look for the failing call in Problems.",
     expression: "Groups(count: 17, size: 5)",
     valueType: "Nat",
     suggestions: [
@@ -279,6 +279,72 @@ public Nat Total()
     let Nat amount = Combine(left: Base, right: 8);
     return amount + 16;
 }
+`,
+  },
+  iteration: {
+    summary: "Find the first 7 in [3, 7, 7]. Positions start at zero. Try 9 to see what happens when nothing matches.",
+    label: "Indexed vector loops",
+    expression: "Find(Samples(), 7)",
+    valueType: "Nat",
+    suggestions: [
+      { expression: "Find(Samples(), 7)", valueType: "Nat" },
+      { expression: "Find(Samples(), 3)", valueType: "Nat" },
+      { expression: "Find(Samples(), 9)", valueType: "Nat" },
+      { expression: "Find(Samples(), 9) < 3", valueType: "bool" },
+    ],
+    source: `module Positions;
+
+/// Two sevens let us check that the first match wins.
+public definition Vec<Nat, 3> Samples() => VCons(3, VCons(7, VCons(7, VNil<Nat>())));
+
+/// Return the zero-based position on a hit or the vector length on a miss.
+public Nat Find(Vec<Nat, 3> values, Nat key)
+{
+    foreach (let item, let i in values)
+    {
+        if (item == key)
+        {
+            return i;
+        }
+    }
+    return 3;
+}
+`,
+  },
+  frames: {
+    summary: "A frame can hold 255 bytes. Try a payload of 254, 255 or 256 with one header byte. Which check fails first?",
+    label: "Frame sizes & typed errors",
+    expression: "Fits(254, 1)",
+    valueType: "bool",
+    suggestions: [
+      { expression: "Fits(254, 1)", valueType: "bool" },
+      { expression: "Fits(255, 1)", valueType: "bool" },
+      { expression: "Size((255, 1)) == Err<Nat, FrameError>(FrameTooLarge)", valueType: "bool" },
+      { expression: "Size((256, 1)) == Err<Nat, FrameError>(InvalidLength)", valueType: "bool" },
+    ],
+    source: `module Frames;
+
+/// Distinguish a bad payload length from a frame that overflows after adding the header.
+public union FrameError
+{
+    InvalidLength;
+    FrameTooLarge;
+}
+
+/// Check a pair of byte counts before returning the total.
+public definition Result<Nat, FrameError> Size((Nat, Nat) parts)
+{
+    let (payload, header) = parts;
+    return if (payload > 255) Err<Nat, FrameError>(InvalidLength)
+    else if (payload + header > 255) Err<Nat, FrameError>(FrameTooLarge)
+    else Ok<Nat, FrameError>(payload + header);
+}
+
+/// Keep only the verdict when the caller does not need the reason.
+public definition bool Fits(Nat payload, Nat header) => match (Size((payload, header)))
+{
+    Ok(total) => total <= 255, Err(_) => false,
+};
 `,
   },
   generic: {
@@ -4340,13 +4406,28 @@ class MathParser {
     }
     if (this.match("word", "foreach")) {
       this.expect("symbol", "(");
-      this.match("word", "let");
-      this.match("word", "in");
-      this.match("word", "ref");
+      const mode = this.current;
+      if (this.match("word", "ref")) {
+        throw new HoldFastError("unsupported", mode.site.line, mode.site.column,
+          "exclusive element loans require the native compiler");
+      }
+      if (!this.match("word", "in")) this.expect("word", "let");
       const binder = this.expect("word", null, "loop variable");
+      let index = null;
+      if (this.match("symbol", ",")) {
+        this.expect("word", "let");
+        index = this.expect("word", null, "collection index");
+        if (index.text === binder.text) {
+          throw new HoldFastError("name", index.site.line, index.site.column, "duplicate collection index");
+        }
+      }
       this.expect("word", "in");
       const rangeExpr = this.parseExpression();
       this.expect("symbol", ")");
+      if (rangeExpr.kind === "range" && (index || mode.text !== "let")) {
+        const site = index?.site ?? mode.site;
+        throw new HoldFastError("type", site.line, site.column, "range iteration takes one let binding");
+      }
       const invariants = [];
       while (this.match("word", "invariant")) {
         invariants.push(this.parseExpression());
@@ -4354,8 +4435,8 @@ class MathParser {
       const body = this.parseBlock();
       return {
         kind: "foreach_stmt",
-        binder: binder.text,
-        binderSite: binder.site,
+        binder,
+        index,
         range: rangeExpr,
         invariants,
         body,
@@ -5228,12 +5309,10 @@ export function projectGrammarSemanticTokens(sourceText) {
       } else if (stmt.kind === "foreach_stmt") {
         walkExpr(stmt.range, typeParams, valueParams, blockLocals);
         const loopLocals = new Map(blockLocals);
-        loopLocals.set(stmt.binder, true);
-        if (stmt.binderSite) {
-          recordToken(stmt.binderSite, stmt.binder, "variable", {
-            declaration: true,
-            readonly: true,
-          });
+        for (const binding of [stmt.binder, stmt.index]) {
+          if (!binding) continue;
+          loopLocals.set(binding.text, true);
+          recordToken(binding.site, binding.text, "variable", { declaration: true, readonly: true });
         }
         for (const inv of stmt.invariants || []) {
           walkExpr(inv, typeParams, valueParams, loopLocals);
@@ -5893,6 +5972,11 @@ function checkScalarValue(type, value, site, binding) {
   }
 }
 
+function readLocal(env, name) {
+  const local = env.get(name);
+  return local?.__kind === "binding" ? local.value : local;
+}
+
 class MathElaborator {
   constructor(parsedModule) {
     this.module = parsedModule;
@@ -5920,7 +6004,7 @@ class MathElaborator {
     if (argNode.kind === "nat_index") return argNode.value;
     if (argNode.kind === "named_type") {
       if (env.has(argNode.name)) {
-        const v = env.get(argNode.name);
+        const v = readLocal(env, argNode.name);
         if (typeof v === "bigint") return v;
       }
       if (this.constants.has(argNode.name)) {
@@ -6086,7 +6170,8 @@ class MathElaborator {
           }
         }
         if (stmt.name !== "_") {
-          localEnv.set(stmt.name, val);
+          // A nested block copies the scope but shares the storage of an outer var.
+          localEnv.set(stmt.name, stmt.role === "var" ? { __kind: "binding", mutable: true, value: val } : val);
         }
         continue;
       }
@@ -6144,17 +6229,36 @@ class MathElaborator {
         continue;
       }
       if (stmt.kind === "foreach_stmt") {
-        if (stmt.range.kind === "range") {
-          const low = this.evalExpr(stmt.range.low, localEnv);
-          const high = this.evalExpr(stmt.range.high, localEnv);
-          if (typeof low === "bigint" && typeof high === "bigint") {
-            for (let cur = low; cur < high; cur += 1n) {
-              this.step(stmt.site);
-              localEnv.set(stmt.binder, cur);
-              const res = this.evalBlock(stmt.body, localEnv);
-              if (res.returned) return res;
-            }
+        const loopEnv = new Map(localEnv);
+        for (const binding of [stmt.binder, stmt.index]) {
+          if (binding && loopEnv.has(binding.text)) {
+            throw new HoldFastError("name", binding.site.line, binding.site.column, `duplicate loop binding '${binding.text}'`);
           }
+        }
+        let vector = null;
+        let low = 0n;
+        let high;
+        if (stmt.range.kind === "range") {
+          low = this.evalExpr(stmt.range.low, localEnv);
+          high = this.evalExpr(stmt.range.high, localEnv);
+          if (typeof low !== "bigint" || typeof high !== "bigint") {
+            throw new HoldFastError("type", stmt.site.line, stmt.site.column, "range bounds must be integers");
+          }
+        } else {
+          vector = this.evalExpr(stmt.range, localEnv);
+          if (vector?.__kind !== "vec") {
+            throw new HoldFastError("unsupported", stmt.site.line, stmt.site.column,
+              "the browser previews iteration over ranges and Vec values only");
+          }
+          high = vector.length;
+        }
+        for (let cur = low; cur < high; cur += 1n) {
+          this.step(stmt.site);
+          const value = vector ? vector.items[Number(cur)] : cur;
+          loopEnv.set(stmt.binder.text, { __kind: "binding", mutable: false, value });
+          if (stmt.index) loopEnv.set(stmt.index.text, { __kind: "binding", mutable: false, value: cur });
+          const res = this.evalBlock(stmt.body, loopEnv);
+          if (res.returned) return res;
         }
         continue;
       }
@@ -6174,17 +6278,23 @@ class MathElaborator {
         continue;
       }
       if (stmt.kind === "assign") {
-        const rhs = this.evalExpr(stmt.value, localEnv);
-        if (stmt.target.kind === "name") {
-          const name = stmt.target.name;
-          if (!localEnv.has(name)) {
-            throw new HoldFastError("name", stmt.site.line, stmt.site.column, `unknown variable '${name}'`);
-          }
-          const prev = localEnv.get(name);
-          if (stmt.op === "=") localEnv.set(name, rhs);
-          else if (stmt.op === "+=") localEnv.set(name, prev + rhs);
-          else if (stmt.op === "-=") localEnv.set(name, prev > rhs ? prev - rhs : 0n);
+        if (stmt.target.kind !== "name") {
+          throw new HoldFastError("unsupported", stmt.site.line, stmt.site.column,
+            "field and indexed assignments require the native compiler");
         }
+        const name = stmt.target.name;
+        if (!localEnv.has(name)) {
+          throw new HoldFastError("name", stmt.site.line, stmt.site.column, `unknown variable '${name}'`);
+        }
+        const binding = localEnv.get(name);
+        if (binding?.__kind === "binding" && !binding.mutable) {
+          throw new HoldFastError("type", stmt.site.line, stmt.site.column, `immutable binding '${name}'`);
+        }
+        const value = this.evalExpr(stmt.op === "=" ? stmt.value : {
+          kind: "binary", op: stmt.op[0], left: stmt.target, right: stmt.value, site: stmt.site,
+        }, localEnv);
+        if (binding?.__kind === "binding") binding.value = value;
+        else localEnv.set(name, value);
         continue;
       }
       if (stmt.kind === "expr_stmt") {
@@ -6299,7 +6409,7 @@ class MathElaborator {
       return { __kind: "tuple", items: expr.items.map((it) => this.evalExpr(it, env)) };
     }
     if (expr.kind === "name") {
-      if (env.has(expr.name)) return env.get(expr.name);
+      if (env.has(expr.name)) return readLocal(env, expr.name);
       if (this.constants.has(expr.name)) return this.constants.get(expr.name);
       if (expr.name === "Zero") return 0n;
       if (expr.name === "None") return { __kind: "ctor", name: "None", args: [] };
@@ -6748,7 +6858,7 @@ class MathElaborator {
         };
       }
       if (env.has(name)) {
-        const localCallee = env.get(name);
+        const localCallee = readLocal(env, name);
         if (localCallee && localCallee.__kind === "closure") {
           if (expr.args.length !== localCallee.params.length) {
             throw new HoldFastError("type", expr.site.line, expr.site.column, "lambda argument count mismatch");
@@ -8812,7 +8922,11 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     }
   });
   document.querySelectorAll("[data-load-example]").forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", (event) => {
+      if (button.tagName === "A") {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+      }
       const key = button.getAttribute("data-load-example");
       if (key && EXAMPLES[key]) {
         loadExample(key, { scrollIntoView: true });

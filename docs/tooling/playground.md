@@ -101,7 +101,8 @@ The smoke check serves the generated site under a Pages-style subdirectory,
 checks styling and an actual module worker round trip, and forces editor-load
 failure in a second browser session. Both sessions check section visibility
 before scrolling, then compile and evaluate the default example using
-same-origin assets. [Smoke harness](../../tools/toolchain/playground_browser.py)
+same-origin assets. They also load each featured example and compare its
+expression and result with the homepage. [Smoke harness](../../tools/toolchain/playground_browser.py)
 
 The sitemap lists public canonical URLs. Example URLs share the home canonical.
 
@@ -276,6 +277,26 @@ UTF-16 ranges for navigation.
 
 The examples and console exercise Boolean logic, comparisons, guarded natural
 subtraction and `Nat.SaturatingSub`. [Pure expressions](pure-prototype.md#extended-pure-expressions)
+
+### Search a vector by position
+
+In [Indexed vector loops](../index.html?example=iteration#playground),
+`Find(Samples(), 7)` returns `1`, the first matching position in
+`[3, 7, 7]`. Try `Find(Samples(), 9)` to get `3`, the length of the vector.
+The browser evaluates the collection once and binds a read-only element
+and zero-based position for each iteration. The loop can return early or
+update a local `var`. Use the native compiler for exclusive element loans,
+[span access and restoration](../language/loan-analysis.md#indexed-collection-iteration).
+
+### Distinguish two frame errors
+
+In [Frame sizes and typed errors](../index.html?example=frames#playground),
+`Fits(254, 1)` returns `true`. The payload and header fit in 255 bytes.
+Try the two `Size` comparisons to see which `Err` case a caller can match.
+With a payload of 255, adding the header makes the frame too large. A
+payload of 256 is already too large before the addition. This example
+uses a tuple of natural numbers. The [native frame client](elaboration-prototype.md#encoding-a-field)
+uses checked integer conversions and propagates errors with `?`.
 
 ## Division and remainder examples
 

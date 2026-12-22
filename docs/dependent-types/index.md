@@ -55,6 +55,14 @@ Two values of `Fin<n>` can still select the same element. When one loan
 permits a write, [borrowing two rows](../borrow-checking/index.md#disjoint-loans)
 also requires evidence that their indices differ.
 
+What if you need to find the index first? In the
+[vector search](../index.html?example=iteration#playground),
+`foreach (let item, let i in values)` supplies each element and its
+position. Run `Find(Samples(), 9)`. The result is `3`, the length of
+the vector. The function returns a `Nat` so it can report that miss.
+A `Fin<3>` could only report a valid position.
+[Collection loop rules](../language/first-release.md#sequence-models-and-iteration)
+
 <a id="dependent-functions"></a>
 
 ## Dependent functions preserve relationships

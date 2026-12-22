@@ -674,6 +674,10 @@ in Linux or WSL to replay both packages and the
 
 ## Using universal premises
 
+In the [price list example](../index.html?example=quantifiers#playground),
+run `PairCost(3, 3)` and `PairCost(3, 4)`. The first pair costs 10.
+The second costs 11 because item 4 falls outside the guarantee.
+
 In [PairBudget](../../examples/quantifiers.hf), a price table satisfies
 `forall (Nat i) when i < size => price(i) <= limit`. To check
 `price(first) + price(second) <= 2 * limit`, the elaborator finds the two
@@ -709,6 +713,10 @@ terms for Rocq replay. See the
 proof workflow.
 
 ## Natural arithmetic
+
+In the [Playground](../index.html?example=grid#playground), run
+`Offset(2, 3, 4, 8)` to get `19`. The next two suggestions divide by
+the width and take the remainder to recover row 2 and column 3.
 
 The [grid example](../../examples/arithmetic.hf) uses a row number and
 column number starting at zero. A row holds `width` cells. Run
@@ -757,6 +765,10 @@ up to four operations. A quotient and remainder with the same operands
 share one set of laws.
 
 ### Modular arithmetic
+
+Try [moving around a circular buffer](../index.html?example=modular#playground).
+Both `Slot(6, 5, 8)` and `Slot(6, 13, 8)` return `3`. The second move
+includes one extra turn.
 
 For a nonzero `size`, adding any number of complete turns to a circular
 buffer index leaves the slot unchanged. The [number theory example](../../examples/number_theory.hf)
@@ -1188,6 +1200,10 @@ against a provider with a shifted lookup and compares it with a handwritten
 Rocq client.
 
 ### Encoding a field
+
+Start with the [frame size example](../index.html?example=frames#playground)
+to compare the two errors using natural numbers. The native client below
+checks conversions and additions on fixed-width integers.
 
 The [encoding client](../../examples/math-packages/encoding/v1/Encoding.hf)
 uses three modules from the [helpers package](../../examples/math-packages/helpers/v1/holdfast-package.toml).

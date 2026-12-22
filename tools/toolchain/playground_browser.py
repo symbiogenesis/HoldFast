@@ -67,6 +67,20 @@ window.addEventListener('load', async () => {
     $('evaluate-button').click();
     await waitFor(() => $('console-result').textContent.includes('49'));
     result.evaluated = true;
+    const examples = document.querySelectorAll('.example-link');
+    result.examples = {};
+    for (const link of examples) {
+      const key = new URL(link.href).searchParams.get('example');
+      link.click();
+      if ($('examples').value !== key) throw new Error('Example link mismatch: ' + key);
+      $('evaluate-button').click();
+      await waitFor(() => $('console-result').querySelector('.result-value'));
+      const value = $('console-result').querySelector('.result-value').textContent;
+      if (link.querySelector(':scope > code').textContent !== $('expression').value + ' \\u2192 ' + value) {
+        throw new Error('Example output mismatch: ' + key);
+      }
+      result.examples[key] = value;
+    }
     result.sameOrigin = performance.getEntriesByType('resource')
       .every(entry => new URL(entry.name).origin === location.origin);
   } catch (error) {
@@ -119,7 +133,9 @@ def smoke(root: Path, executable: Path, sha256: str) -> dict[str, object]:
                         extra_args=("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",),
                     )
                     observed = trace_browser.read_observation(result.stdout)
-                    expected |= {"compiled": True, "evaluated": True, "sameOrigin": True, "visibleBeforeScroll": True}
+                    expected |= {"compiled": True, "evaluated": True, "sameOrigin": True, "visibleBeforeScroll": True,
+                                 "examples": {"iteration": "1", "frames": "true", "grid": "19",
+                                              "modular": "3", "quantifiers": "8", "triangle": "15"}}
                     if observed != expected:
                         raise ValueError(f"unexpected browser smoke observations on {route}: {observed}")
                     observations[route] = observed

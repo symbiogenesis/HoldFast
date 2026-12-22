@@ -141,6 +141,7 @@ defines the supported release boundary. The project plan tracks implementation a
 - [Getting started with HoldFast]({markdown_url('docs/getting-started/index.md')}): Write a function, test an edge case and fix a division guard.
 - [Playground overview]({markdown_url('docs/index.md')}): Runnable example, input and output, and what each mode checks.
 - [Interactive HoldFast Playground]({SITE_URL}): Edit and run examples in a browser.
+- [Native feature tour]({markdown_url('docs/tooling/feature-tour.md')}): Check a span copy, find a publication bug and repair a proof.
 - [Playground contract]({markdown_url('docs/tooling/playground.md')}): Local setup, editor behavior, and compiler modes.
 
 ## Syntax and semantics
