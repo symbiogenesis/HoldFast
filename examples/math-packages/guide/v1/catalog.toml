@@ -14,9 +14,9 @@
 "Guide.Buffer" = ["Fill"]
 "Collections.Bytes" = [
     "VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "MoveFifo", "Position",
-    "Lookup", "Put", "Remove", "Contains", "Insert", "Erase",
+    "Lookup", "Put", "Remove", "Contains", "Insert", "Erase", "CountUpdate", "Increment",
 ]
-"Containers.Client" = ["Record", "Schedule", "Dispatch", "ReadSetting", "SaveSetting", "Register"]
+"Containers.Client" = ["Record", "Schedule", "Dispatch", "ReadSetting", "SaveSetting", "Register", "CountRead"]
 "Math.Values" = [
     "Option", "MapOption", "MapResult", "MapError", "PreserveSuccess", "TransformError",
     "Missing", "PreserveError", "Lookup", "Narrow", "TryByte", "AddBytes",
@@ -68,6 +68,7 @@
 "Collections.Bytes.MoveFifo" = ["Collections.Bytes.Enqueue", "Collections.Bytes.Front", "Collections.Bytes.Dequeue"]
 "Collections.Bytes.Lookup" = ["Containers.Client.ReadSetting", "Collections.Bytes.Position"]
 "Collections.Bytes.Put" = ["Containers.Client.SaveSetting", "Collections.Bytes.Remove", "Collections.Bytes.Position"]
+"Collections.Bytes.Increment" = ["Containers.Client.CountRead", "Collections.Bytes.CountUpdate", "Collections.Bytes.Position"]
 "Collections.Bytes.Insert" = ["Containers.Client.Register", "Collections.Bytes.Erase", "Collections.Bytes.Contains"]
 
 [refusal]

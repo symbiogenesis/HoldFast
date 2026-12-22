@@ -63,3 +63,15 @@ public bool SaveSetting(ref Span<byte> keys, ref Span<byte> values, ref usize co
 {
     return Bytes.Put(ref keys, ref values, ref count, key, value, ref prior);
 }
+
+/// Count a setting read. Preserve the distinction between exhausted storage and an exhausted counter.
+public Bytes.CountUpdate CountRead(ref Span<byte> keys, ref Span<byte> counters, ref usize count, byte key)
+    ~> writes(keys, counters, count)
+    requires keys.CanRead && keys.CanWrite && counters.CanRead && counters.CanWrite
+    requires keys.Disjoint(counters) && count <= keys.Length && keys.Length == counters.Length
+    ensures result == (if (Bytes.Position(in old(keys), old(count), key) < old(count))
+        (if (old(counters)[Bytes.Position(in old(keys), old(count), key)] < 255u8) Bytes.Incremented else Bytes.CountOverflow)
+        else (if (old(count) < old(keys).Length) Bytes.Added else Bytes.TableFull))
+{
+    return Bytes.Increment(ref keys, ref counters, ref count, key);
+}

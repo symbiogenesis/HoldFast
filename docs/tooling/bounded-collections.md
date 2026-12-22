@@ -37,6 +37,27 @@ afterward. A shared element loan still in use blocks that update.
 [Public library contract](../language/first-release.md#public-standard-library) ·
 [Relocation rules](../language/first-release.md#relocation-and-storage-reuse)
 
+## Counting by key
+
+Use `Increment(ref keys, ref values, ref count, key)` for a byte histogram.
+The [client's `CountRead`](../../examples/math-packages/containers/v1/Client.hf)
+uses it to count setting reads. The live count tracks distinct settings.
+The associated bytes track their frequencies. The return type is `CountUpdate`.
+
+| Return case | Condition | Change |
+| --- | --- | --- |
+| `Added` | Absent key with room | Append the key with value one and increase the live count. |
+| `Incremented` | Present key with value below 255 | Increase only its value, including when the table is full. |
+| `CountOverflow` | Present key with value 255 | Preserve both spans and the live count. |
+| `TableFull` | Absent key without room | Preserve both spans and the live count. |
+
+One scan distinguishes absence from a stored zero. A hit reads one
+counter after the scan. A miss reads none. The source contracts specify
+the returned case, live count and both complete spans after each call.
+The [native checks](../../tools/tests/fixtures/bounded_collections.c)
+compare the full backing bytes and count every read and store, including
+the transition from 254 to 255 and refusal at 255.
+
 ## Moving a FIFO in arrival order
 
 `MoveFifo` transfers the queue between two disjoint, initialized byte spans.

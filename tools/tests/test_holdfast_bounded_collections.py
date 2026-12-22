@@ -28,7 +28,7 @@ _PROVIDER = Path("collections/v1/Bytes.hf")
 _CLIENT = Path("containers/v1/Client.hf")
 _SLOTS = _ROOT / "examples/collection_slots.hf"
 _OPERATIONS = {"VectorAt", "Append", "Pop", "Enqueue", "Front", "Dequeue", "MoveFifo", "Position",
-               "Lookup", "Put", "Remove", "Contains", "Insert", "Erase"}
+               "Lookup", "Put", "Remove", "Contains", "Insert", "Erase", "Increment"}
 
 
 def _client() -> None:
@@ -42,7 +42,7 @@ def _client() -> None:
                and not report.coverage["assumptions"], f"unaudited collection claims: {report.violations}")
         covered = {c.declaration for c in report.claims if c.establishing_outcome == "kernel-proof"}
         expected = (_OPERATIONS - {"Position"}) | {
-            "Record", "Schedule", "Dispatch", "Register", "ReadSetting", "SaveSetting",
+            "Record", "Schedule", "Dispatch", "Register", "ReadSetting", "SaveSetting", "CountRead",
         }
         ensure(expected <= covered, f"missing claims: {expected - covered}")
 
@@ -67,10 +67,17 @@ def _refusals() -> None:
             with raises(HoldFastError) as failed:
                 packages.checked_modules(_ROOT, workspace, lock, linked_proofs=True)
             error = failed.exception
-            ensure(error.kind == "type" and owner in error.message, str(error))
+            ensure(error.kind == "type" and owner in error.message, f"line {error.line}: {error}")
 
         reject("Collections.Bytes")
+        for site, bad in ((b"if (current < 255u8)", b"if (current <= 255u8)"),
+                          (b"return CountOverflow;", b"return TableFull;")):
+            ensure(accepted.count(site) == 1, f"missing counter mutation: {site}")
+            provider.write_bytes(accepted.replace(site, bad))
+            reject("Collections.Bytes")
         provider.write_bytes(accepted)
+        client.write_bytes(customer.replace(b"keys.Disjoint(counters) && ", b""))
+        reject("Containers.Client")
         for declaration, site in ((b"SaveSetting", b"keys.Disjoint(values) && "),
                                   (b"Schedule", b"    requires head <= items.Length\n"),
                                   (b"Dispatch", b" && count <= items.Length")):
@@ -179,7 +186,7 @@ def _bounds(unit: sync_lowering.LoweredModule) -> None:
                                               for local in locals_block), f"unexpected scratch in {name}")
         calls = set(re.findall(r"\b(\w+)\s*\(", body))
         primitives = {"return", "if", "for", "holdfast_span_read", "holdfast_span_write", "holdfast_wrappingadd_usize"}
-        if name in {"Contains", "Insert", "Erase", "Lookup", "Put", "Remove"}:
+        if name in {"Contains", "Insert", "Erase", "Lookup", "Put", "Remove", "Increment"}:
             primitives.add("Position")
             ensure(body.count("Position(") == 1, f"{name} lost the single key scan")
         ensure(calls <= primitives and "[" not in body, f"unbounded storage or unreviewed calls in {name}: {calls}")
@@ -309,6 +316,9 @@ def _native() -> None:
         ensure("C11 execution exited 1 at -O0" in str(fault.exception) and symptom in str(fault.exception),
                str(fault.exception))
     for site, wrong in (
+        ("return HF_TAG_CountUpdate_CountOverflow;", "return HF_TAG_CountUpdate_TableFull;"),
+        ("holdfast_span_write(backing, values, (*count), (unsigned char)(1U));",
+         "holdfast_span_write(backing, values, (*count), (unsigned char)(0U));"),
         ("holdfast_span_write(backing, items, start, value);", "holdfast_span_write(backing, items, head, value);"),
         ("holdfast_span_write(backing, values, pos, lastValue);", "holdfast_span_write(backing, values, pos, lastKey); (void)lastValue;"),
         ("holdfast_span_write(backing, values, pos, value);", "holdfast_span_write(backing, values, pos, *prior);"),
@@ -336,5 +346,5 @@ def cases() -> list[Case]:
         Case("stale provider and lost capacity or separation facts", _refusals, lane="toolchain"),
         Case("post-state models, ring transfer and live element conflict", _model, lane="toolchain"),
         Case("byte backing transfer, copied element and live loan refusal", _backing, lane="toolchain"),
-        Case("all byte keys and ring heads, relocation, exact access counts and seven mutants", _native, lane="toolchain"),
+        Case("all byte keys and ring heads, relocation, exact access counts and nine mutants", _native, lane="toolchain"),
     ]
