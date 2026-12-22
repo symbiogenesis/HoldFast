@@ -2098,20 +2098,118 @@ Proof.
   - apply SubVec; [apply subst_cidx_eqb; exact H | apply IHSubty; reflexivity].
 Qed.
 
+Lemma cidx_uses_var_as_kinds : forall (D : JoinDomain) (i : cidx D) c,
+  cidx_uses_kinds false false false false false c i = cidx_uses_var c i.
+Proof.
+  intros D i. induction i; intro c; cbn; try reflexivity;
+    try (rewrite IHi1, IHi2; reflexivity); apply IHi.
+Qed.
+
 Lemma cty_uses_var_as_kinds : forall (D : JoinDomain) (T : cty D) c,
   cty_uses_kinds false false false false false false false c T = cty_uses_var c T.
 Proof.
   intros D T.
-  assert (Hci : forall (i : cidx D) c, cidx_uses_kinds false false false false false c i = cidx_uses_var c i) by
-    (induction i; intro c; cbn; try reflexivity; try (rewrite IHi1, IHi2; reflexivity); apply IHi).
   induction T using cty_ind_nested; intro c; cbn; try reflexivity;
     try (apply IHT);
     try (rewrite IHT1, IHT2; reflexivity).
-  - rewrite IHT, Hci; reflexivity.
+  - rewrite IHT, cidx_uses_var_as_kinds; reflexivity.
   - induction fields as [| [[fn fg] ft] rest IHf]; cbn; [reflexivity |].
     inversion H; subst; cbn in H2. rewrite H2, (IHf H3). reflexivity.
   - induction indices as [| idx rest IH]; cbn; [reflexivity |].
-    rewrite Hci, IH. reflexivity.
+    rewrite cidx_uses_var_as_kinds, IH. reflexivity.
+Qed.
+
+Lemma iter_unshift_neq : forall k x,
+  x <> k ->
+  Nat.iter k ren_shift (fun i => match i with 0 => 0 | S i' => i' end) x =
+  if x <? k then x else x - 1.
+Proof.
+  intros k x Hne. destruct (Nat.ltb_spec x k).
+  - now apply iter_unshift_lt.
+  - apply iter_unshift_gt. lia.
+Qed.
+
+Local Lemma unshift_unused_var : forall k x,
+  (x =? k) = false ->
+  (if x <? k then x else if x =? k then 0 else x - 1) =
+  Nat.iter k ren_shift (fun i => match i with 0 => 0 | S i' => i' end) x.
+Proof.
+  intros k x H. rewrite H. symmetry. apply iter_unshift_neq. now apply Nat.eqb_neq.
+Qed.
+
+Lemma subst_cidx_unused : forall (D : JoinDomain) (i val : cidx D) k,
+  cidx_uses_var k i = false ->
+  subst_cidx k val i = unshift_cidx k i.
+Proof.
+  intros D i. induction i; intros val k Huv; unfold unshift_cidx in *; cbn in *; try reflexivity;
+    try (apply orb_false_iff in Huv as [H1 H2]; rewrite (IHi1 val k H1), (IHi2 val k H2); reflexivity);
+    try (rewrite (IHi val k Huv); reflexivity);
+    try (f_equal; apply unshift_unused_var; exact Huv).
+  - rewrite Huv, iter_unshift_neq by (now apply Nat.eqb_neq).
+    destruct (x <? k); reflexivity.
+  - apply orb_false_iff in Huv as [H12 H3]; apply orb_false_iff in H12 as [H1 H2].
+    rewrite (IHi1 (lift_cidx 0 1 val) (S k) H2), (IHi2 (lift_cidx 0 1 val) (S k) H3).
+    f_equal. now apply unshift_unused_var.
+Qed.
+
+Lemma subst_tvar_in_cidx_unused : forall (D : JoinDomain) (i : cidx D) k,
+  cidx_uses_var k i = false ->
+  subst_tvar_in_cidx k i = unshift_cidx k i.
+Proof.
+  intros D i k H. apply subst_tvar_in_cidx_as_unshift.
+  now rewrite cidx_uses_var_as_kinds.
+Qed.
+
+Lemma subst_cidx_in_cty_unused : forall (D : JoinDomain) (T : cty D) (val : cidx D) k,
+  cty_uses_var k T = false ->
+  subst_cidx_in_cty k val T = unshift_cty k T.
+Proof.
+  intros D T. induction T using cty_ind_nested; intros val k Huv; cbn in *; try reflexivity;
+    try (rewrite (IHT val k Huv); reflexivity);
+    try (apply orb_false_iff in Huv as [H1 H2]; rewrite (IHT1 val k H1), (IHT2 val k H2); reflexivity).
+  - apply orb_false_iff in Huv as [H1 H2].
+    rewrite (IHT val k H1), (subst_cidx_unused D len val k H2). reflexivity.
+  - unfold unshift_cty; cbn [ren_cty]. f_equal. now apply unshift_unused_var.
+  - unfold unshift_cty; cbn [ren_cty]. f_equal. now apply unshift_unused_var.
+  - apply orb_false_iff in Huv as [H1 H2].
+    rewrite (IHT1 val k H1), (IHT2 (lift_cidx 0 1 val) (S k) H2). reflexivity.
+  - apply orb_false_iff in Huv as [H1 H2].
+    rewrite (IHT1 val k H1), (IHT2 (lift_cidx 0 1 val) (S k) H2). reflexivity.
+  - unfold unshift_cty; cbn [ren_cty]; f_equal.
+    induction fields as [| [[fn fg] ft] rest IH]; cbn in *; [reflexivity |].
+    inversion H as [| ? ? Hhd Htl]; subst; cbn in Hhd. apply orb_false_iff in Huv as [H1 H2].
+    f_equal; [f_equal; apply (Hhd val k H1) | apply (IH Htl H2)].
+  - unfold unshift_cty; cbn [ren_cty]; f_equal.
+    induction indices as [| idx0 rest IH]; cbn in *; [reflexivity |].
+    apply orb_false_iff in Huv as [H1 H2].
+    f_equal; [apply (subst_cidx_unused D idx0 val k H1) | apply (IH H2)].
+Qed.
+
+Lemma subst_tvar_in_cty_unused : forall (D : JoinDomain) (T U : cty D) k,
+  cty_uses_var k T = false ->
+  subst_tvar_in_cty k U T = unshift_cty k T.
+Proof.
+  intros D T. induction T using cty_ind_nested; intros U k Huv; cbn in *; try reflexivity;
+    try (rewrite (IHT U k Huv); reflexivity);
+    try (apply orb_false_iff in Huv as [H1 H2]; rewrite (IHT1 U k H1), (IHT2 U k H2); reflexivity).
+  - apply orb_false_iff in Huv as [H1 H2].
+    rewrite (IHT U k H1), (subst_tvar_in_cidx_unused D len k H2). reflexivity.
+  - unfold unshift_cty; cbn [ren_cty].
+    rewrite Huv, iter_unshift_neq by (now apply Nat.eqb_neq).
+    destruct (Nat.ltb_spec x k); reflexivity.
+  - unfold unshift_cty; cbn [ren_cty]. f_equal. now apply unshift_unused_var.
+  - apply orb_false_iff in Huv as [H1 H2].
+    rewrite (IHT1 U k H1), (IHT2 (lift_cty 0 1 U) (S k) H2). reflexivity.
+  - apply orb_false_iff in Huv as [H1 H2].
+    rewrite (IHT1 U k H1), (IHT2 (lift_cty 0 1 U) (S k) H2). reflexivity.
+  - unfold unshift_cty; cbn [ren_cty]; f_equal.
+    induction fields as [| [[fn fg] ft] rest IH]; cbn in *; [reflexivity |].
+    inversion H as [| ? ? Hhd Htl]; subst; cbn in Hhd. apply orb_false_iff in Huv as [H1 H2].
+    f_equal; [f_equal; apply (Hhd U k H1) | apply (IH Htl H2)].
+  - unfold unshift_cty; cbn [ren_cty]; f_equal.
+    induction indices as [| idx0 rest IH]; cbn in *; [reflexivity |].
+    apply orb_false_iff in Huv as [H1 H2].
+    f_equal; [apply (subst_tvar_in_cidx_unused D idx0 k H1) | apply (IH H2)].
 Qed.
 
 Lemma subst_cidx_in_cty_uses_var_0 : forall (D : JoinDomain) (T : cty D) (val : cidx D) k,
@@ -3227,13 +3325,6 @@ Proof.
       rewrite (IHi1 (lift_cidx 0 1 vi) (lift_cidx 0 1 w1) (lift_cidx 0 1 w2) (S c) k ltac:(left; lia) Hvi' H2 Hw2' Hw1'),
               (IHi2 (lift_cidx 0 1 vi) (lift_cidx 0 1 w1) (lift_cidx 0 1 w2) (S c) k ltac:(left; lia) Hvi' H3 Hw2' Hw1').
       solve_pair_var s c k.
-Qed.
-
-Lemma cidx_uses_var_as_kinds : forall (D : JoinDomain) (i : cidx D) c,
-  cidx_uses_kinds false false false false false c i = cidx_uses_var c i.
-Proof.
-  intros D i. induction i; intro c; cbn; try reflexivity;
-    try (rewrite IHi1, IHi2; reflexivity); apply IHi.
 Qed.
 
 Lemma subst_sum_cidx_no_use : forall (D : JoinDomain) is_left (u v : cidx D) m,
