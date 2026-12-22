@@ -181,14 +181,21 @@ def primary(root: Path) -> Path:
     return _primary_from_records(registered(root))
 
 
-def _commit(root: Path, revision: str) -> str:
+def _commit_and_paths(root: Path, revision: str, *options: str) -> tuple[str, tuple[Path, ...]]:
+    """Ask Git for the checkout paths and the verified commit in one invocation."""
     if not revision or revision.startswith("-"):
         raise WorktreeError("--base must name a commit revision")
-    return (
-        _git(root, "rev-parse", "--verify", "--end-of-options", f"{revision}^{{commit}}")
-        .decode("ascii")
-        .strip()
-    )
+    query = ("rev-parse", "--path-format=absolute")
+    raw = _git(root, *query, *options, "--verify", "--end-of-options", f"{revision}^{{commit}}")
+    *paths, commit = raw.removesuffix(b"\n").split(b"\n")
+    if len(paths) != len(options):
+        # Git separates paths with LF, which can also be part of a filename.
+        paths = [_git(root, *query, option).removesuffix(b"\n") for option in options]
+    return commit.decode("ascii"), tuple(_path(os.fsdecode(path)) for path in paths)
+
+
+def _commit(root: Path, revision: str) -> str:
+    return _commit_and_paths(root, revision)[0]
 
 
 def _branch(root: Path, branch: str) -> None:
@@ -247,31 +254,6 @@ def _isolated(path: Path, records: list[Worktree]) -> None:
             )
 
 
-def _rev_parse_paths(path: Path) -> tuple[Path, Path, Path]:
-    """Return ``(toplevel, common_dir, git_dir)`` in one Git call when paths contain no newlines."""
-    lines = (
-        os.fsdecode(
-            _git(
-                path,
-                "rev-parse",
-                "--path-format=absolute",
-                "--show-toplevel",
-                "--git-common-dir",
-                "--absolute-git-dir",
-            )
-        )
-        .removesuffix("\n")
-        .split("\n")
-    )
-    if len(lines) == 3:
-        return _path(lines[0]), _path(lines[1]), _path(lines[2])
-    return (
-        _path(os.fsdecode(_git(path, "rev-parse", "--show-toplevel")).removesuffix("\n")),
-        _path(os.fsdecode(_git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")).removesuffix("\n")),
-        _path(os.fsdecode(_git(path, "rev-parse", "--absolute-git-dir")).removesuffix("\n")),
-    )
-
-
 def _verify_details(
     root: Path,
     path: Path,
@@ -280,7 +262,6 @@ def _verify_details(
     branch: str | None = None,
     exact: bool = False,
     _records: list[Worktree] | None = None,
-    _common_root: Path | None = None,
 ) -> tuple[dict[str, str | bool | None], Path]:
     """Verify a registered dedicated checkout and return ``(summary, admin_dir)``."""
     if not path.is_absolute():
@@ -291,16 +272,12 @@ def _verify_details(
     if found is None or found.bare:
         raise WorktreeError(f"not an available dedicated worktree of this repository: {path}")
     _isolated(path, records)
-    actual_root, common_path, admin = _rev_parse_paths(path)
+    head, (actual_root, common_path, admin) = _commit_and_paths(
+        path, "HEAD", "--show-toplevel", "--git-common-dir", "--absolute-git-dir",
+    )
     if actual_root != path:
         raise WorktreeError(f"assigned path is not a checkout root: {path}")
-    common_root = (
-        _common_root
-        if _common_root is not None
-        else _path(
-            os.fsdecode(_git(root, "rev-parse", "--path-format=absolute", "--git-common-dir")).removesuffix("\n")
-        )
-    )
+    expected, (common_root,) = _commit_and_paths(root, base, "--git-common-dir")
     if common_root != common_path:
         raise WorktreeError(f"registered path now belongs to a different repository: {path}")
     backlink = (admin / "gitdir").read_text(encoding="utf-8").removesuffix("\n")
@@ -311,8 +288,6 @@ def _verify_details(
     )
     if linked != path / ".git":
         raise WorktreeError(f"Git administrative directory points to a different checkout: {linked}")
-    expected = _commit(root, base)
-    head = _commit(path, "HEAD")
     actual_branch = (
         _git(path, "symbolic-ref", "--quiet", "--short", "HEAD", allowed=(0, 1))
         .decode("utf-8")
@@ -408,9 +383,6 @@ def _create_lanes(
     for target, name in prepared:
         _git(owner, "worktree", "add", "--relative-paths", "-b", name, "--", str(target), expected)
     post_records = registered(owner)
-    common_root = _path(
-        os.fsdecode(_git(owner, "rev-parse", "--path-format=absolute", "--git-common-dir")).removesuffix("\n")
-    )
     return [
         _verify_details(
             owner,
@@ -419,7 +391,6 @@ def _create_lanes(
             branch=name,
             exact=True,
             _records=post_records,
-            _common_root=common_root,
         )[0]
         for target, name in prepared
     ]

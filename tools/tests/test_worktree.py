@@ -374,6 +374,15 @@ def _foreign_repository() -> None:
         _refused(lambda: worktree.verify(root, foreign, base), "dedicated worktree")
 
 
+def _newline_in_checkout() -> None:
+    with committed_sandbox(FILES) as (root, base), tempfile.TemporaryDirectory() as td:
+        native = Path(td).resolve() / "two\nlines"
+        _git(root, "worktree", "add", "--detach", str(native), base)
+        verified = worktree.verify(root, native, "HEAD", exact=True)
+        ensure(verified["head"] == base and verified["path"] == str(native), "newline split a checkout path")
+        _refused(lambda: worktree.verify(root, native, "missing-revision"), "revision")
+
+
 def _replaced_registration() -> None:
     with committed_sandbox(FILES) as (root, base), committed_sandbox(FILES) as (foreign, _):
         worktree.create(root, "replaced-lane", base)
@@ -564,6 +573,7 @@ def cases() -> list[Case]:
         Case("legacy-windows-paths", _legacy_windows_paths, lane="guest"),
         Case("portable-names", _portable_names),
         Case("native-and-progressed", _native_and_progressed),
+        Case("newline-in-checkout", _newline_in_checkout, lane="guest"),
         Case("foreign-repository", _foreign_repository),
         Case("replaced-registration", _replaced_registration),
         Case("symlink", _symlink, lane="guest"),

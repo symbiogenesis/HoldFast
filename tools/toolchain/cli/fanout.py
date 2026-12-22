@@ -356,31 +356,29 @@ def _settled(root: Path, state: Batch, revision: str) -> None:
 
 
 def finish(root: Path, state: Batch, path: Path, args: argparse.Namespace) -> bool:
-    _checkout(root, state)
+    if state["status"] in {"complete", "retiring"}:
+        _checkout(root, state)
+    else:
+        integrate(root, state, path)
     if state["status"] == "complete":
         _clean(root)
         revision = state.get("revision")
         if revision is None or revision != _git(root, "rev-parse", "HEAD"):
             raise ValueError("completed batch inputs changed; initialize a new batch")
         return True
-    retiring = state["status"] == "retiring"
-    if not retiring:
-        integrate(root, state, path)
     validated = state.get("validated_revision")
-    head = _git(root, "rev-parse", "HEAD")
-    if retiring and not args.path and not args.message and validated == head:
+    if (state["status"] == "retiring" and not args.path and not args.message
+            and validated is not None and validated == _git(root, "rev-parse", "HEAD")):
         _clean(root)
-        revision = head
+        revision = validated
     else:
         _prepare(root, args.path, args.message)
         revision = _git(root, "rev-parse", "HEAD")
     state["changed_paths"] = _changed_paths(root, state["base"], revision)
     if validated != revision:
         _validate(root, state)
-        _settled(root, state, revision)
-        state["validated_revision"] = revision
-    else:
-        _settled(root, state, revision)
+    _settled(root, state, revision)
+    state["validated_revision"] = revision
     state["revision"] = revision
     state["status"] = "retiring"
     _save(path, state)
