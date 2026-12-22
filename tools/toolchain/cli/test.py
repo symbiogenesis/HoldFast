@@ -430,10 +430,13 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
     rep.line("=== tests ===")
 
     names = _module_names(only)
+    probe_start = time.monotonic()
+    primary_root = _primary_checkout(baseline_root) if names and not (affected and preview) else None
+    worker_budget = _worker_budget(jobs, time.monotonic() - probe_start if primary_root is not None else 0.0)
     canaries = None
     if canary and baseline_root is not None:
         try:
-            canaries = test_canaries.select(baseline_root, LANE, names, primary=_primary_checkout(baseline_root))
+            canaries = test_canaries.select(baseline_root, LANE, names, primary=primary_root)
         except (OSError, ValueError, RecursionError) as error:
             rep.report("canaries", "invalid selection:", [str(error)])
             return rep
@@ -449,7 +452,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             rep.report("tests", "invalid partition:", [str(err)])
             return rep
         # Partition all modules first so enabling case sharding leaves other module assignments stable.
-        sources = {name: _module_source(name) for name in names}
+        sources = test_cache._probe_many(names, _module_source)
         splits = frozenset(name for name, raw in sources.items() if _DECLARED.search(raw) is not None)
         whole = set(selected) - splits
         rep.line(f"shard {shard}: {len(whole)} of {total - len(splits)} modules"
@@ -480,8 +483,8 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         if baseline_root is not None and only is None and shard is None and not canary:
             baseline = test_selection.baseline_path(baseline_root, slow=slow, require_toolchain=require_toolchain)
             previous = test_selection.load(baseline) if affected else None
-            if not affected or previous is not None:
-                snapshot = test_selection.capture(baseline_root, names, lanes, baseline.name)
+            before = test_selection.observe(baseline_root) if not affected or previous is not None else None
+            snapshot = test_selection.capture(before, names, lanes, baseline.name)
             if affected:
                 decisions = test_selection.select(names, snapshot, previous)
                 if preview:
@@ -498,18 +501,15 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                     if not decision.run:
                         rep.line(f"       skip {decision.name}: {decision.reason}")
             elif use_cache:
-                cache_dir = test_cache.cache_root(baseline_root)
+                cache_dir = test_cache.cache_root(primary_root or baseline_root)
                 cache_ctx = test_cache.capture_context(
-                    baseline_root, lanes, slow=slow, require_toolchain=require_toolchain,
+                    before, lanes, slow=slow, require_toolchain=require_toolchain,
                 )
-                if cache_dir is not None and cache_ctx is not None:
+                if cache_ctx is not None:
                     cached_hits = test_cache.lookup_many(cache_dir, cache_ctx, names)
     run_names = [name for name in names if name not in cached_hits]
     if names:
         timing_hints_path = _timing_hints_path(baseline_root, slow=slow, require_toolchain=require_toolchain)
-        probe_start = time.monotonic()
-        primary_root = _primary_checkout(baseline_root)
-        worker_budget = _worker_budget(jobs, time.monotonic() - probe_start if primary_root is not None else 0.0)
         primary_hints_path = _timing_hints_path(primary_root, slow=slow, require_toolchain=require_toolchain)
         timing_hints = (
             _load_timing_hints(timing_hints_path) or _load_timing_hints(primary_hints_path)
@@ -517,11 +517,13 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         )
         grouped: dict[str, list[ModuleReport]] = {name: [] for name in run_names}
         if run_names:
+            if shard is None:
+                sources = test_cache._probe_many(run_names, _module_source)
             work_entries: list[tuple[int, int, str, Shard | None]] = []
             for module_index, name in enumerate(run_names):
-                raw = _module_source(name) if shard is None else sources[name]
-                heavy = _HEAVY_RE.search(raw) is not None
+                raw = sources[name]
                 hint_seconds = timing_hints.get(name)
+                heavy = hint_seconds is None and _HEAVY_RE.search(raw) is not None
                 if hint_seconds is not None:
                     weight = max(1, round(hint_seconds * 1000))
                 elif timing_hints:
@@ -648,7 +650,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                           "seconds": round(part.seconds, 3)})
         if cache_dir is not None and cache_ctx is not None and to_store and baseline_root is not None:
             if test_cache.capture_context(
-                baseline_root, lanes, slow=slow, require_toolchain=require_toolchain,
+                test_selection.observe(baseline_root), lanes, slow=slow, require_toolchain=require_toolchain,
             ) == cache_ctx:
                 test_cache.store_many(cache_dir, cache_ctx, to_store)
             else:
@@ -673,7 +675,10 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
                 _save_timing_hints(primary_hints_path, measured_modules)
     timings.write(record, timing_entries)
     if not affected and not rep.findings and baseline_root is not None and baseline is not None:
-        if snapshot is None or test_selection.capture(baseline_root, names, lanes, baseline.name) != snapshot:
+        # Recheck after verdict publication and timing outputs, including changes since the cache check.
+        if snapshot is None or test_selection.capture(
+            test_selection.observe(baseline_root), names, lanes, baseline.name,
+        ) != snapshot:
             rep.line("       affected-test baseline not saved: tracked inputs changed or could not be bound")
         else:
             try:

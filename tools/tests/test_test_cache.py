@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.harness import Case, ensure
-from toolchain import hashing, test_cache
+from toolchain import hashing, test_cache, test_selection
 from toolchain.cli import test as runner
 
 INDEPENDENT_CASES = True
@@ -419,7 +419,7 @@ def _subprocess_classifier_and_rocq_sources() -> None:
         saved_cwd = Path.cwd()
         try:
             os.chdir(repo)
-            ctx = test_cache.capture_context(repo, _LANES, slow=False, require_toolchain=False)
+            ctx = test_cache.capture_context(test_selection.observe(repo), _LANES, slow=False, require_toolchain=False)
             if ctx is None:
                 raise AssertionError("failed to capture rocq-sources fixture context")
             rocq_prov = test_cache.ModuleProvenance(
@@ -530,7 +530,7 @@ def _invalidation_across_all_dependency_surfaces() -> None:
         _init_fixture_repo(repo, files)
         try:
             os.chdir(repo)
-            ctx = test_cache.capture_context(repo, _LANES, slow=False, require_toolchain=False)
+            ctx = test_cache.capture_context(test_selection.observe(repo), _LANES, slow=False, require_toolchain=False)
             if ctx is None:
                 raise AssertionError("failed to capture clean fixture context")
 
@@ -621,7 +621,7 @@ def _invalidation_across_all_dependency_surfaces() -> None:
             shadow = repo / "tools/tests/shadow.py"
             shadow.write_text("# untracked\n", encoding="utf-8")
             ensure(
-                test_cache.capture_context(repo, _LANES, slow=False, require_toolchain=False) is None,
+                test_cache.capture_context(test_selection.observe(repo), _LANES, slow=False, require_toolchain=False) is None,
                 "untracked Python module did not disable context capture",
             )
             shadow.unlink()
@@ -642,7 +642,7 @@ def _invalidation_across_all_dependency_surfaces() -> None:
                 "-m",
                 "update readme",
             )
-            ctx2 = test_cache.capture_context(repo, _LANES, slow=False, require_toolchain=False)
+            ctx2 = test_cache.capture_context(test_selection.observe(repo), _LANES, slow=False, require_toolchain=False)
             if ctx2 is None:
                 raise AssertionError("failed to recapture context after README commit")
             hits2 = test_cache.lookup_many(cache_dir, ctx2, ["test_sample", "test_git_user"])
@@ -700,7 +700,9 @@ def _runner_cache_lifecycle() -> None:
                 patch.object(runner, "ProcessPoolExecutor") as pool,
             ):
                 pool.return_value.__enter__.return_value.map.side_effect = map
-                first = runner.run(baseline_root=repo, use_cache=True)
+                with patch.object(test_selection, "_runtime_files", wraps=test_selection._runtime_files) as runtime:
+                    first = runner.run(baseline_root=repo, use_cache=True)
+                ensure(runtime.call_count == 3, "expected one initial inventory and fresh verdict and baseline checks")
                 ensure(first.findings == 0 and sorted(calls) == ["test_alpha", "test_beta"], f"cold failed: {first.out}")
 
                 calls.clear()
@@ -731,11 +733,15 @@ def _runner_cache_lifecycle() -> None:
 
                 should_fail = False
                 calls.clear()
-                recovered = runner.run(baseline_root=repo, use_cache=True)
+                # Even an untracked module appearing after the verdict check must prevent baseline publication.
+                shadow = repo / "tools/tests/timings.py"
+                recovered = runner.run(baseline_root=repo, use_cache=True, record=shadow)
                 ensure(
                     recovered.findings == 0 and calls == ["test_beta"],
                     f"failed module was cached or alpha was not cached: {calls!r}",
                 )
+                ensure(shadow.exists() and any("affected-test baseline not saved" in line for line in recovered.out),
+                       "baseline reused stale observations after timing publication")
         finally:
             os.chdir(saved_cwd)
 

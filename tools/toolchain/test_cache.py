@@ -18,10 +18,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from toolchain import corpus, hashing, proofenv, rocq_cache, trace_runtime
+from toolchain import corpus, hashing, proofenv, rocq_cache
 from toolchain.atomic import publish_report
 from toolchain.hashing import file_sha256, file_sha256_many, read_bounded, sha256_bytes
 from toolchain.jsonutil import exceeds_nesting, json_digest, unique_object
+from toolchain.test_selection import SHARED_FILES, Inputs
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -30,13 +31,6 @@ _SCHEMA = 2
 _FORMAT = f"holdfast-test-verdict-cache-v{_SCHEMA}"
 _MAX_ENTRIES_PER_MODULE = 4
 _MAX_CACHE_FILE_BYTES = 512 * 1024
-_BASE_SHARED_FILES: tuple[str, ...] = (
-    "tools/run.py",
-    "tools/pyproject.toml",
-    "tools/uv.lock",
-    "tools/tests/__init__.py",
-    "tools/tests/harness.py",
-)
 _RELEVANT_ENV_PREFIXES: tuple[str, ...] = (
     "PYTHON",
     "VOS_",
@@ -248,50 +242,14 @@ def merge_provenance(parts: Sequence[ModuleProvenance]) -> ModuleProvenance:
     )
 
 
-def cache_root(repo_root: Path) -> Path | None:
+def cache_root(primary: Path) -> Path:
     """Return the persistent native or primary-checkout directory for verdict cache entries."""
     if sys.platform == "linux":
         base = proofenv.build_root() / "test-verdict-cache"
         kind = proofenv.filesystem(base)
         if kind and kind not in proofenv.CROSS_OS_FILESYSTEMS | proofenv.VOLATILE_FILESYSTEMS:
             return base
-    try:
-        rows = corpus._git(repo_root, "worktree", "list", "--porcelain", "-z")
-    except (OSError, RuntimeError, ValueError):
-        rows = []
-    if rows and rows[0].startswith("worktree "):
-        primary = Path(rows[0].removeprefix("worktree "))
-        if primary.is_absolute() and primary.is_dir():
-            return primary / "out" / "test-verdict-cache"
-    return repo_root / "out" / "test-verdict-cache"
-
-
-def _scan_py_files(directory: Path) -> list[str]:
-    if not directory.is_dir():
-        return []
-    found: list[str] = []
-    pending = [directory]
-    while pending:
-        with os.scandir(pending.pop()) as entries:
-            for entry in entries:
-                if entry.is_dir(follow_symlinks=False):
-                    pending.append(Path(entry.path))
-                elif entry.name.endswith(".py"):
-                    found.append(entry.path)
-    return found
-
-
-def _has_untracked_python(root: Path, indexed: frozenset[str]) -> bool:
-    prefix_len = len(f"{root}{os.sep}")
-    is_posix = os.sep == "/"
-    for directory in (root / "tools" / "toolchain", root / "tools" / "tests"):
-        for raw_path in _scan_py_files(directory):
-            rel = raw_path[prefix_len:]
-            if not is_posix:
-                rel = rel.replace("\\", "/")
-            if rel not in indexed:
-                return True
-    return False
+    return primary / "out" / "test-verdict-cache"
 
 
 def _probe_many[K, V](keys: Iterable[K], probe: Callable[[K], V]) -> dict[K, V]:
@@ -321,25 +279,22 @@ def _relevant_env() -> dict[str, str]:
 
 
 def capture_context(
-    root: Path,
+    inputs: Inputs | None,
     lanes: frozenset[str],
     *,
     slow: bool,
     require_toolchain: bool,
 ) -> ContextSnapshot | None:
     """Capture a sound context key for the current checkout, runtime, and environment."""
+    if inputs is None:
+        return None
+    resolved_root, index = inputs.root, inputs.index
     try:
-        if bool(os.environ.get("PYTHONPATH")):
-            return None
-        resolved_root = root.resolve()
         if Path.cwd().resolve() != resolved_root:
             return None
-        index = corpus.read_index(resolved_root)
-        if _has_untracked_python(resolved_root, index.indexed):
-            return None
-        for rel in _BASE_SHARED_FILES:
+        for rel in SHARED_FILES:
             candidate = resolved_root / rel
-            if rel not in index.indexed or not candidate.is_file() or candidate.is_symlink():
+            if rel not in index.indexed or not candidate.is_file(follow_symlinks=False):
                 return None
         untracked = sorted(corpus._git(resolved_root, "ls-files", "--others", "--exclude-standard", "-z"))
         try:
@@ -351,15 +306,13 @@ def capture_context(
             "gitlinks": index.gitlinks,
             "indexed": sorted(index.indexed),
         })
-        runtime_files = trace_runtime.installation_files()
-        runtime_files["python-executable"] = Path(sys.executable)
-        base_digests = file_sha256_many([resolved_root / rel for rel in _BASE_SHARED_FILES])
+        base_digests = file_sha256_many([resolved_root / rel for rel in SHARED_FILES])
         runtime_identity = json_digest({
             "version": sys.version,
             "flags": repr(sys.flags),
             "machine": platform.machine(),
-            "files": trace_runtime.file_identity(runtime_files),
-            "base": {rel: base_digests[resolved_root / rel] for rel in _BASE_SHARED_FILES},
+            "files": inputs.runtime_files,
+            "base": {rel: base_digests[resolved_root / rel] for rel in SHARED_FILES},
         })
         sorted_lanes = tuple(sorted(lanes))
         context_key = json_digest({

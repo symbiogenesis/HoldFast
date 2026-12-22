@@ -201,7 +201,7 @@ def _affected_input_capture() -> None:
     module = "tools/tests/test_holdfast_elaboration_protocol.py"
     fixture = "tools/tests/test_holdfast_elaborate.py"
     compiler = "tools/toolchain/example.py"
-    files = (*test_selection._SHARED, module, fixture, "tools/tests/test_estimates.py", compiler)
+    files = (*test_selection.SHARED_FILES, module, fixture, "tools/tests/test_estimates.py", compiler)
     with tempfile.TemporaryDirectory(prefix="holdfast-test-inputs-") as directory:
         root = Path(directory)
         for name in files:
@@ -209,8 +209,11 @@ def _affected_input_capture() -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(f"original {name}\n", encoding="utf-8")
         with (patch.object(corpus, "read_index", return_value=corpus.Index(files, {}, frozenset(files))),
-              patch.object(test_selection, "_runtime_identity", return_value="runtime") as runtime):
-            original = test_selection.capture(root, names, _LANES, "default")
+              patch.object(test_selection, "_runtime_files", return_value="runtime") as runtime):
+            def capture(profile: str = "default", lanes: frozenset[str] = _LANES) -> test_selection.Snapshot | None:
+                return test_selection.capture(test_selection.observe(root), names, lanes, profile)
+
+            original = capture()
             if original is None:
                 raise AssertionError("declared tracked inputs could not be captured")
 
@@ -219,22 +222,22 @@ def _affected_input_capture() -> None:
 
             ensure(selected(original) == ["test_host"], "undeclared host module was skipped")
             (root / fixture).write_text("updated fixture\n", encoding="utf-8")
-            ensure(selected(test_selection.capture(root, names, _LANES, "default")) == names[1:],
+            ensure(selected(capture()) == names[1:],
                    "a change in an imported fixture did not reselect just its consumers")
-            ensure(selected(test_selection.capture(root, names, _LANES, "slow")) == names,
+            ensure(selected(capture("slow")) == names,
                    "a baseline carried into a different profile was eligible")
-            ensure(selected(test_selection.capture(root, names, frozenset({"any", "guest"}), "default")) == names,
+            ensure(selected(capture(lanes=frozenset({"any", "guest"}))) == names,
                    "a baseline carried into a different lane was eligible")
             (root / "tools/tests/untracked.py").write_text("# new import\n", encoding="utf-8")
-            ensure(test_selection.capture(root, names, _LANES, "default") is None,
+            ensure(capture() is None,
                    "an untracked import was admitted into the shared closure")
             (root / "tools/tests/untracked.py").unlink()
             runtime.return_value = "other runtime"
-            ensure(selected(test_selection.capture(root, names, _LANES, "default")) == names,
+            ensure(selected(capture()) == names,
                    "a changed runtime reused the baseline")
             runtime.return_value = "runtime"
             (root / compiler).write_text("updated compiler\n", encoding="utf-8")
-            ensure(selected(test_selection.capture(root, names, _LANES, "default")) == names,
+            ensure(selected(capture()) == names,
                    "a changed shared compiler input reused the baseline")
 
 
@@ -254,6 +257,7 @@ def _affected_baseline_lifecycle() -> None:
           patch.object(runner, "_lanes", return_value=_LANES),
           patch.object(runner, "_load", side_effect=loaded) as load,
           patch.object(runner, "ProcessPoolExecutor") as pool,
+          patch.object(test_selection, "observe", return_value=None),
           patch.object(test_selection, "capture", return_value=original) as capture):
         root = Path(directory)
         baseline = test_selection.baseline_path(root, slow=False, require_toolchain=False)
@@ -344,7 +348,7 @@ def _timing_guided_lpt_and_worker_env() -> None:
               patch.object(runner, "_lanes", return_value=_LANES),
               patch.object(runner, "_load", side_effect=lambda name, *_a: fake_cases(name)),
               patch.object(runner, "ProcessPoolExecutor") as pool,
-              patch.object(test_selection, "capture", return_value=None)):
+              patch.object(test_selection, "observe", return_value=None)):
             pool.return_value.__enter__.return_value.map.side_effect = map
             progress: list[str] = []
             report = runner.run(jobs=6, baseline_root=root, progress=progress.append)
