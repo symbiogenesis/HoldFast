@@ -6144,23 +6144,23 @@ class MathElaborator {
         continue;
       }
       if (stmt.kind === "assign") {
-        const rhs = this.evalExpr(stmt.value, localEnv);
-        if (stmt.target.kind === "name") {
-          const name = stmt.target.name;
-          if (!localEnv.has(name)) {
-            throw new HoldFastError("name", stmt.site.line, stmt.site.column, `unknown variable '${name}'`);
-          }
-          const binding = localEnv.get(name);
-          if (binding?.__kind === "binding" && !binding.mutable) {
-            throw new HoldFastError("type", stmt.site.line, stmt.site.column, `immutable binding '${name}'`);
-          }
-          const prev = readLocal(localEnv, name);
-          let value = rhs;
-          if (stmt.op === "+=") value = prev + rhs;
-          else if (stmt.op === "-=") value = prev > rhs ? prev - rhs : 0n;
-          if (binding?.__kind === "binding") binding.value = value;
-          else localEnv.set(name, value);
+        if (stmt.target.kind !== "name") {
+          throw new HoldFastError("unsupported", stmt.site.line, stmt.site.column,
+            "field and indexed assignments require the native compiler");
         }
+        const name = stmt.target.name;
+        if (!localEnv.has(name)) {
+          throw new HoldFastError("name", stmt.site.line, stmt.site.column, `unknown variable '${name}'`);
+        }
+        const binding = localEnv.get(name);
+        if (binding?.__kind === "binding" && !binding.mutable) {
+          throw new HoldFastError("type", stmt.site.line, stmt.site.column, `immutable binding '${name}'`);
+        }
+        const value = this.evalExpr(stmt.op === "=" ? stmt.value : {
+          kind: "binary", op: stmt.op[0], left: stmt.target, right: stmt.value, site: stmt.site,
+        }, localEnv);
+        if (binding?.__kind === "binding") binding.value = value;
+        else localEnv.set(name, value);
         continue;
       }
       if (stmt.kind === "expr_stmt") {

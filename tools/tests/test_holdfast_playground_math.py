@@ -1051,6 +1051,11 @@ for (const [loop, value] of [
   const result = await mod.browserApi("/api/evaluate", { source, expression: "Sum()", valueType: "Nat" });
   if (!result.ok || result.value !== value) throw new Error(`Loop result changed: ${JSON.stringify(result)}`);
 }
+for (const [update, kind] of [["total -= 1", "type"], ["total += total", "limit"]]) {
+  const source = `module Limit; public Nat Sum() { var total = 1; foreach (let i in 0..900) { ${update}; } return total; }`;
+  const result = await mod.browserApi("/api/compile", { source });
+  if (result.ok || result.error.kind !== kind) throw new Error(`Unchecked loop arithmetic: ${JSON.stringify(result)}`);
+}
 for (const [before, after, kind] of [
   ["let i in", "let item in", "name"],
   ["let i in", "let key in", "name"],
