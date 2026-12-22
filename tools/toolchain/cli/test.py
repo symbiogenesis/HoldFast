@@ -433,7 +433,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
     canaries = None
     if canary and baseline_root is not None:
         try:
-            canaries = test_canaries.select(baseline_root, LANE, names)
+            canaries = test_canaries.select(baseline_root, LANE, names, primary=_primary_checkout(baseline_root))
         except (OSError, ValueError, RecursionError) as error:
             rep.report("canaries", "invalid selection:", [str(error)])
             return rep

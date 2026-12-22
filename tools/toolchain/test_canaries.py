@@ -65,12 +65,15 @@ def remember(path: Path, failures: set[Failure]) -> None:
             publish_report(path, sorted(_read(path) | failures))
 
 
-def select(root: Path, lane: Lane, discovered: list[str]) -> Selection:
+def select(root: Path, lane: Lane, discovered: list[str], *, primary: Path | None = None) -> Selection:
     seeds = PORTABLE + (NATIVE if lane == "guest" else ())
     if not seeds or len(set(seeds)) != len(seeds):
         raise ValueError("empty or duplicate regression canaries")
     selected: dict[str, set[str]] = {}
-    for name, case in sorted(set(seeds) | _read(history(root, lane))):
+    population = set(seeds) | _read(history(root, lane))
+    if primary is not None and primary != root:
+        population.update(_read(history(primary, lane)))
+    for name, case in sorted(population):
         if name not in discovered:
             raise ValueError(f"missing canary module {name!r}")
         selected.setdefault(name, set()).add(case)

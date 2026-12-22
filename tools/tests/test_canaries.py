@@ -38,6 +38,10 @@ def _selection() -> None:
             corpus.select(root, "host", names)
         selected = corpus.select(root, "host", [*names, "fixture"])
         ensure(selected["fixture"] == {"one", "two"}, "history lost an earlier failure")
+        worker = root / "worker"
+        corpus.remember(corpus.history(worker, "host"), {("fixture", "third")})
+        selected = corpus.select(worker, "host", [*names, "fixture"], primary=root)
+        ensure(selected["fixture"] == {"one", "two", "third"}, "worker missed a landing regression")
         for raw in ("[]", '[["x", "a"], ["x", "a"]]', '[[7, "a"]]', '["truncated"'):
             path.write_text(raw, encoding="utf-8")
             with raises(ValueError):

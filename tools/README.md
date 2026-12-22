@@ -251,7 +251,8 @@ After an unfiltered behavioral suite fails, the runner adds the failing
 module and case names to `out/test-canaries/host-v1.json` or
 `out/test-canaries/guest-v1.json` in that checkout. A shared final check
 retains every contributing case. Each subsequent canary run includes
-these cases even after repair, including slow cases. Promote a recurring
+these cases even after repair, including slow cases. Workers also read
+the primary checkout's history for the same platform. Promote a recurring
 failure to the pinned list to cover other checkouts. When renaming or
 retiring a test, review and update its entry in the list and local history.
 
