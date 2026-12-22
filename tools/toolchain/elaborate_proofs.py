@@ -1770,6 +1770,11 @@ class _ProofsMixin:
         environment: dict[str, _Binding],
         facts: tuple[_Binding, ...],
     ) -> _Binding:
+        # Implicit arguments would hide a bare self-reference from the [recursive call check](elaborate_declarations.py).
+        recursive = self.current_rec_var
+        if (recursive is not None and self.spine(justification.term)[0] == recursive
+                and self._has_unapplied_rec_var(justification.term, cast("int", recursive.value))):
+            raise self.fail("type", f"recursive reference to '{self.current_rec_name}' must be a direct call", by_node)
         while self.whnf(justification.type).kind == "pi" and goal_whnf.kind != "pi":
             pi_type = self.whnf(justification.type)
             if cast("int", pi_type.value) in self.nullary_parameters:

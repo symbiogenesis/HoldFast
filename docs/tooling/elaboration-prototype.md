@@ -633,8 +633,11 @@ the intermediate facts.
 ## Induction
 
 Use `decreases` on a lemma or theorem to prove a statement by induction
-on a natural number. A recursive call must establish a strictly smaller
-measure. Other arguments can change. In the [triangular sum proof](../../examples/induction.hf),
+on a natural number. Recursive references require a direct call, even in a
+`by` expression. Writing `by Triangle` would let inference choose the
+recursive argument without checking descent. Write `by Triangle(k)` so the
+elaborator can check that the measure strictly decreases.
+Other arguments can change. In the [triangular sum proof](../../examples/induction.hf),
 `SplitTriangle(left, right)` uses `decreases left + right`. When
 `left` is `Succ(k)`, the call `SplitTriangle(right, k)` decreases the
 sum by one, even if `right` is larger than `left`. Using just
