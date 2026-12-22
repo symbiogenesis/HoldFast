@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tests.harness import Case, ensure
+from tests.harness import Case, ensure, raises
 from toolchain import hashing
 
 INDEPENDENT_CASES = True
@@ -125,6 +125,25 @@ def _file_and_git_digests() -> None:
                 )
 
 
+def _bulk_probes() -> None:
+    visited: list[str] = []
+
+    def probe(name: str) -> int:
+        visited.append(name)
+        return len(name)
+
+    results = hashing.probe_many(iter(["two", "one", "two", "last"]), probe)
+    ensure(list(results.items()) == [("two", 3), ("one", 3), ("last", 4)], "probe order changed")
+    ensure(sorted(visited) == sorted(results), "repeated file probe")
+
+    def missing(name: str) -> None:
+        raise FileNotFoundError(name)
+
+    with raises(FileNotFoundError) as failure:
+        hashing.probe_many(["later", "earlier"], missing)
+    ensure(str(failure.exception) == "later", "first missing input changed")
+
+
 def _stream_failure() -> None:
     provider = Mock()
     provider.BCryptCreateHash.return_value = 0
@@ -149,6 +168,7 @@ def cases() -> list[Case]:
         Case("digest-bytes-and-streams", _digest_bytes_and_streams),
         Case("short-and-bounded-reads", _short_and_bounded_reads),
         Case("file-and-git-digests", _file_and_git_digests),
+        Case("bulk probes keep input order and surface read failures", _bulk_probes),
         Case("stream-failure", _stream_failure),
         Case("portable-fallback", _portable_fallback),
         Case("persistent-digest-widths", _persistent_digest_widths),

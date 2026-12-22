@@ -13,8 +13,8 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Generator, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable, Generator, Iterable, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal, Protocol, cast
@@ -562,26 +562,31 @@ def file_git_and_sha256(path: Path, git_algorithm: str) -> tuple[str, str]:
     return git_digest, source_digest
 
 
+def probe_many[K, V](keys: Iterable[K], probe: Callable[[K], V]) -> dict[K, V]:
+    """Run independent file probes once per key, preserving input and failure order."""
+    unique = dict.fromkeys(keys)
+    if len(unique) < 2:
+        return {key: probe(key) for key in unique}
+    pool = _hash_executor()
+    reads: dict[K, Future[V]] = {}
+    try:
+        for key in unique:
+            reads[key] = pool.submit(probe, key)
+        return {key: read.result() for key, read in reads.items()}
+    except BaseException:
+        # Callers may remove temporary inputs as soon as they receive the failure.
+        wait([read for read in reads.values() if not read.cancel()])
+        raise
+
+
 def file_git_and_sha256_many(paths: Sequence[Path], git_algorithm: str) -> dict[Path, tuple[str, str]]:
-    """Compute ``(git_object_digest, sha256_digest)`` pairs for ``paths`` in parallel."""
-    unique_paths = list(dict.fromkeys(paths))
-    if not unique_paths:
-        return {}
-    if len(unique_paths) == 1:
-        return {unique_paths[0]: file_git_and_sha256(unique_paths[0], git_algorithm)}
-    results = list(_hash_executor().map(lambda path: file_git_and_sha256(path, git_algorithm), unique_paths))
-    return dict(zip(unique_paths, results, strict=True))
+    """Compute Git object and SHA-256 digests together for each path."""
+    return probe_many(paths, lambda path: file_git_and_sha256(path, git_algorithm))
 
 
 def file_sha256_many(paths: Sequence[Path]) -> dict[Path, str]:
-    """Compute SHA-256 digests for ``paths`` in parallel, preserving ``OSError`` propagation."""
-    unique_paths = list(dict.fromkeys(paths))
-    if not unique_paths:
-        return {}
-    if len(unique_paths) == 1:
-        return {unique_paths[0]: file_sha256(unique_paths[0])}
-    digests = list(_hash_executor().map(file_sha256, unique_paths))
-    return dict(zip(unique_paths, digests, strict=True))
+    """Compute SHA-256 digests in parallel, preserving OSError propagation."""
+    return probe_many(paths, file_sha256)
 
 
 def installed_library_hashes(roots: set[Path], label: str) -> dict[str, str]:
