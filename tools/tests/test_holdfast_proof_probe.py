@@ -4,12 +4,23 @@
 import io
 import json
 from typing import cast
+from unittest.mock import patch
 
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import HoldFastError, elaborate, parser, proof_harness
 from toolchain.elaborate_holes import OpenGoalsError
+from toolchain.elaborate_types import Node
 from toolchain.hashing import sha256_bytes
-from toolchain.proof_probe import probe, validate_probe
+from toolchain.proof_probe import (
+    MAX_CANDIDATES,
+    _GoalState,
+    _Probe,
+    capture_goal,
+    probe,
+    probe_candidates,
+    release_goal,
+    validate_probe,
+)
 
 _SOURCE = """module Probe;
 public lemma Identity(Nat n) ensures n == n proof {}
@@ -80,5 +91,132 @@ def _probe() -> None:
                "batch checker lost one of the original holes")
 
 
+def _forks() -> None:
+    data = _SOURCE.encode("utf-8")
+    offset = data.rindex(b"?step")
+    first, wrong = "Four(n)", "n"
+    with parser.cached_build(_ROOT) as compiled:
+        executable = compiled.executable
+        proposals = [first, wrong, "Four(0)", first, "Unknown(n)"]
+        expected = [probe(data, offset, candidate, executable) for candidate in proposals]
+        snapshot = capture_goal(data, offset, executable)
+        with patch.object(_Probe, "declaration", side_effect=AssertionError("repeated prefix elaboration")):
+            for candidates, oracle in ((proposals, expected), (proposals[::-1], expected[::-1])):
+                response = probe_candidates(snapshot, candidates)
+                results = cast("list[dict[str, object]]", response.pop("results"))
+                ensure([{**response, **item} for item in results] == oracle,
+                       f"fork differs from independently elaborated overlays: {results}")
+                results[0]["fits"] = None
+            malformed = probe_candidates(snapshot, ["?other", "Four(", "n; assert true by n", first])
+            ensure([row["fits"] for row in cast("list[dict[str, object]]", malformed["results"])]
+                   == [False, False, False, True], "malformed expressions contaminated sibling branches")
+        with raises(HoldFastError):
+            probe_candidates(snapshot, ["x" * 4097])
+        observe = _Probe.observe
+        branches: list[_Probe] = []
+
+        def exhaust_first(checker: _Probe, state: _GoalState, by_node: Node) -> Node:
+            if not branches:
+                checker.meta(state.goal, state.environment)
+                checker.globals.clear()
+                checker.whnf_cache.clear()
+                checker.work = 0
+            else:
+                ensure(checker.work > 0 and "Four" in checker.globals
+                       and checker.metas is not branches[0].metas and checker.whnf_cache is not branches[0].whnf_cache,
+                       "siblings shared mutable inference, declarations or budgets")
+            branches.append(checker)
+            return observe(checker, state, by_node)
+
+        with patch.object(_Probe, "observe", exhaust_first):
+            response = probe_candidates(snapshot, [first, first])
+            results = cast("list[Node]", response.pop("results"))
+            ensure(results[0]["fits"] is False and cast("Node", results[0]["diagnostic"])["kind"] == "limit"
+                   and {**response, **results[1]} == expected[0],
+                   "exhausted branch budget contaminated a sibling")
+        for invalid in ([], [first] * (MAX_CANDIDATES + 1)):
+            with raises(ValueError):
+                probe_candidates(snapshot, invalid)
+        release_goal(snapshot)
+        with raises(ValueError):
+            probe_candidates(snapshot, [first])
+        for source in (b"module M; lemma Id(Nat n) ensures n == n proof by ?step;",
+                       b"module M; lemma Id(Nat n) ensures n == n proof { calc { n; == n by ?step; } }"):
+            snapshot = capture_goal(source, source.index(b"?step"), executable)
+            response = probe_candidates(snapshot, ["Id(n)", "n", "Id"])
+            release_goal(snapshot)
+            results = cast("list[dict[str, object]]", response.pop("results"))
+            ensure(results[0]["fits"] is False and "recursive call" in str(results[0]["diagnostic"]),
+                   "fork allowed a circular self-justification")
+            ensure(results[2]["fits"] is False and "direct call" in str(results[2]["diagnostic"]),
+                   "fork allowed an implicit self-justification")
+            ensure({**response, **results[1]} == probe(source, source.index(b"?step"), "n", executable),
+                   "failed recursive call contaminated a sibling")
+        induction = (_ROOT / "examples/induction.hf").read_bytes().replace(b"by Triangle(k)", b"by ?step")
+        offset = induction.index(b"?step")
+        snapshot = capture_goal(induction, offset, executable)
+        response = probe_candidates(snapshot, ["Triangle(n)", "Triangle(k)", "Triangle"])
+        release_goal(snapshot)
+        results = cast("list[Node]", response.pop("results"))
+        ensure([row["fits"] for row in results] == [False, True, False]
+               and {**response, **results[1]} == probe(induction, offset, "Triangle(k)", executable),
+               "proof fork lost a valid decrease or accepted an invalid one")
+
+
+def _pending_cleanup() -> None:
+    data = b"""module Cleanup;
+public interface IDispose { Unit Dispose(in This v); }
+public record H(Nat Id);
+public impl H : IDispose { public Unit Dispose(in H v) => (); }
+public lemma Identity(Nat n) ensures n == n proof {}
+public Nat Test(Nat n) { using let h = H(n); assert n == n by ?step; return n; }
+"""
+    observe = _Probe.observe
+
+    def check_cleanup(checker: _Probe, state: _GoalState, by_node: Node) -> Node:
+        [(name, cleanup)] = checker.active_using_cleanups
+        ensure(name == "h" and not checker.local_borrows, "stale cleanup or loan")
+        checker.local_borrows["temporary"] = ("in", name, ())
+        with raises(HoldFastError) as live:
+            cleanup({**state.environment, "temporary": state.environment["n"]}, by_node)
+        ensure("borrow 'temporary' is still live" in live.exception.message, "cleanup escaped the fork")
+        return observe(checker, state, by_node)
+
+    with parser.cached_build(_ROOT) as compiled:
+        snapshot = capture_goal(data, data.index(b"?step"), compiled.executable)
+        with patch.object(_Probe, "observe", check_cleanup):
+            response = probe_candidates(snapshot, ["Identity(n)", "n"])
+        release_goal(snapshot)
+        ensure([row["fits"] for row in cast("list[Node]", response["results"])] == [True, False],
+               f"unexpected cleanup probe results: {response}")
+
+
+def _batch_protocol() -> None:
+    offset = _SOURCE.encode("utf-8").index(b"?step")
+    arguments: Node = {"source": _SOURCE, "offset": offset, "candidates": ["Identity(n)", "n", "Identity("]}
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "probe_proof", "arguments": arguments}}
+    output = io.StringIO()
+    proof_harness.serve_mcp_stdio(io.StringIO(json.dumps(request) + "\n"), output, root=_ROOT)
+    reply = json.loads(output.getvalue())
+    ensure(reply["result"]["isError"] is False, f"batch request failed: {reply}")
+    response = cast("dict[str, object]", reply["result"]["structuredContent"])
+    validate_probe(response, arguments)
+    results = cast("list[dict[str, object]]", response["results"])
+    ensure([row["fits"] for row in results] == [True, False, False], f"incorrect batch: {response}")
+    for tampered in ({"offset": offset + 1}, {"kernelReplayed": True}, {"status": "accepted"},
+                     {"results": results[::-1]}, {"results": results[1:]},
+                     {"results": [{**results[0], "accepted": True}, *results[1:]]}):
+        with raises(ValueError):
+            validate_probe({**response, **tampered}, arguments)
+    with raises(ValueError):
+        validate_probe(response, {**arguments, "source": _SOURCE.replace("4", "5")})
+
+
 def cases() -> list[Case]:
-    return [Case("MCP probes exact proof occurrences without accepting open goals", _probe, lane="toolchain")]
+    return [
+        Case("MCP probes exact proof occurrences without accepting open goals", _probe, lane="toolchain"),
+        Case("Snapshot branches match reordered cold probes without rechecking the prefix", _forks, lane="toolchain"),
+        Case("Proof branches retain independent pending cleanup callbacks", _pending_cleanup, lane="toolchain"),
+        Case("MCP validates all proof candidates against a single open goal", _batch_protocol, lane="toolchain"),
+    ]

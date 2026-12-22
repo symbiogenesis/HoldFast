@@ -4,6 +4,7 @@
 from collections.abc import Callable, Collection, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain.ast import HoldFastError
@@ -31,6 +32,8 @@ from toolchain.elaborate_types import (
     _IndexedBorrowPeer,
     _IndexedLocalBorrow,
     _int_term,
+    _InterfaceInfo,
+    _InterfaceMethodSpec,
     _IntSpec,
     _Pattern,
     _RecordInfo,
@@ -2191,7 +2194,10 @@ class _StatementsMixin:
             self.mutable_locals.discard(h_name)
             self.var_local_depths.pop(h_name, None)
 
+        # Bind the checker and its context explicitly so a [proof fork](proof_probe.py) copies them together.
         def run_cleanup(
+            self: _Elaborator, h_name: str, iface: _InterfaceInfo, mspec: _InterfaceMethodSpec,
+            res_type: _Term, statement: Node,
             cur_env: dict[str, _Binding], exit_site: Node
         ) -> tuple[_Term, dict[str, _Binding]]:
             for bname, (_mode, owner_n, _fp) in self.local_borrows.items():
@@ -2270,7 +2276,7 @@ class _StatementsMixin:
                 outer_env[h_name] = prior_binding
             return outer_env
 
-        return h_name, body_env, run_cleanup, restore_outer
+        return h_name, body_env, partial(run_cleanup, self, h_name, iface, mspec, res_type, statement), restore_outer
 
     def _apply_using_cleanups(
         self: _Elaborator,

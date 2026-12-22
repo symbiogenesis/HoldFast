@@ -59,9 +59,23 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
     observed: list[FailedClause] = []
     try:
         if request["action"] == "probe":
-            from toolchain.proof_probe import probe
+            from toolchain.proof_probe import (
+                capture_goal,
+                checked_candidates,
+                probe,
+                probe_candidates,
+                release_goal,
+            )
 
-            return probe(source, cast("int", request["offset"]), cast("str", request["candidate"]), mathematical_parser)
+            offset = cast("int", request["offset"])
+            if "candidates" in request:
+                candidates = checked_candidates(request["candidates"])
+                snapshot = capture_goal(source, offset, mathematical_parser)
+                try:
+                    return probe_candidates(snapshot, candidates)
+                finally:
+                    release_goal(snapshot)
+            return probe(source, offset, cast("str", request["candidate"]), mathematical_parser)
         if request["action"] == "authoring":
             preview = preview_bindings(source)
             findings = lint_source(preview)
