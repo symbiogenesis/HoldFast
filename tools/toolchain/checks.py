@@ -58,12 +58,6 @@ _FORMATTED_EXAMPLES = frozenset({
     "examples/constants.hf",
 })
 
-_FORBIDDEN_CODEPOINTS = frozenset({
-    0x200B, 0x200C, 0x200D, 0x200E, 0x200F,
-    0x202A, 0x202B, 0x202C, 0x202D, 0x202E,
-    0x2060, 0x2066, 0x2067, 0x2068, 0x2069,
-    0xFEFF, 0xFFFD,
-})
 _MOJIBAKE_TOKENS = (
     "\u00e2\u20ac\u201d",
     "\u00e2\u20ac\u201c",
@@ -75,10 +69,11 @@ _MOJIBAKE_TOKENS = (
     "\u00c2\u00a7",
     "\u00c2\u00b7",
 )
-_FORBIDDEN_CHAR_RE = re.compile(
-    r"[\x00-\x09\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\ufffd]"
-)
-_MOJIBAKE_RE = re.compile("|".join(re.escape(token) for token in _MOJIBAKE_TOKENS))
+_FORBIDDEN_CHARS = r"\x00-\x09\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff\ufffd"
+_FORBIDDEN_CHAR_RE = re.compile(f"[{_FORBIDDEN_CHARS}]")
+# One scan can rule out both forbidden characters and every start of a mojibake sequence.
+_MOJIBAKE_STARTS = re.escape("".join(token[0] for token in _MOJIBAKE_TOKENS))
+_GLYPH_CANDIDATE_RE = re.compile(f"[{_FORBIDDEN_CHARS}{_MOJIBAKE_STARTS}]")
 
 _JS_REGEX_PREV_PUNC = frozenset({
     "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "${",
@@ -177,13 +172,12 @@ def glyph_findings(
         except (OSError, UnicodeDecodeError) as err:
             findings.append(f"{rel}: cannot read UTF-8 text: {err}")
             continue
-        if _FORBIDDEN_CHAR_RE.search(text) is None and _MOJIBAKE_RE.search(text) is None:
+        if _GLYPH_CANDIDATE_RE.search(text) is None:
             continue
         for lineno, line in enumerate(text.splitlines(), 1):
             findings.extend(
-                f"{rel}:{lineno}:{col}: forbidden control or formatting character U+{ord(ch):04X}"
-                for col, ch in enumerate(line, 1)
-                if ord(ch) in _FORBIDDEN_CODEPOINTS or (ord(ch) < 0x20 and ch != "\n") or ord(ch) == 0x7F
+                f"{rel}:{lineno}:{match.start() + 1}: forbidden control or formatting character U+{ord(match[0]):04X}"
+                for match in _FORBIDDEN_CHAR_RE.finditer(line)
             )
             findings.extend(
                 f"{rel}:{lineno}: suspected UTF-8/CP1252 mojibake {token!r}"
