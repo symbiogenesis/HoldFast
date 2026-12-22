@@ -775,12 +775,8 @@ def _read_optional_bytes(path: Path) -> bytes | None:
 def _load_tracked_caches(root: Path, loaded: corpus.Corpus) -> tuple[dict[str, bytes], dict[str, str]]:
     raw_cache: dict[str, bytes] = {}
     text_cache: dict[str, str] = {}
-    tracked = loaded.tracked
-    if len(tracked) > 16:
-        raw_list = list(hashing._hash_executor().map(lambda rel: _read_optional_bytes(root / rel), tracked))
-    else:
-        raw_list = [_read_optional_bytes(root / rel) for rel in tracked]
-    for rel, raw in zip(tracked, raw_list, strict=True):
+    files = hashing.probe_many(loaded.tracked, lambda rel: _read_optional_bytes(root / rel))
+    for rel, raw in files.items():
         doc = loaded.get(rel)
         if doc is not None:
             text_cache[rel] = doc.raw

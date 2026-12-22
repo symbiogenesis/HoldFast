@@ -13,7 +13,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -252,16 +252,8 @@ def cache_root(primary: Path) -> Path:
     return primary / "out" / "test-verdict-cache"
 
 
-def _probe_many[K, V](keys: Iterable[K], probe: Callable[[K], V]) -> dict[K, V]:
-    """Probe each input once per observation using the bounded file worker pool."""
-    unique = list(dict.fromkeys(keys))
-    if len(unique) < 2:
-        return {key: probe(key) for key in unique}
-    return dict(zip(unique, hashing._hash_executor().map(probe, unique), strict=True))
-
-
 def _probe_tool_locations() -> dict[str, str | None]:
-    probed: dict[str, str | None] = _probe_many(_PROBE_TOOLS, shutil.which)
+    probed: dict[str, str | None] = hashing.probe_many(_PROBE_TOOLS, shutil.which)
     if sys.platform == "linux":
         q39 = Path(_Q39_CCOMP_CANDIDATE)
         probed["q39_ccomp_present"] = "1" if q39.is_file() else "0"
@@ -1074,7 +1066,7 @@ def record_module_provenance(repo_root: Path) -> Generator[ProvenanceHolder]:
         }
 
         paths = recorder.raw_dirs.union(path for path, _ in recorder.raw_opens)
-        resolved_paths = _probe_many(paths, lambda path: _resolve_candidate(path, start_cwd))
+        resolved_paths = hashing.probe_many(paths, lambda path: _resolve_candidate(path, start_cwd))
 
         for raw_path, is_write in recorder.raw_opens:
             resolved = resolved_paths[raw_path]
@@ -1290,7 +1282,7 @@ def _hash_paths_with_missing(paths: Sequence[Path]) -> dict[Path, str]:
                 return file_sha256(path)
         return _MISSING_SENTINEL
 
-    return _probe_many(paths, digest)
+    return hashing.probe_many(paths, digest)
 
 
 def _entry_digest(context_key: str, module: str, entry: dict[str, object]) -> str:
@@ -1400,7 +1392,7 @@ def lookup_many(
     all_digests = _hash_paths_with_missing([*repo_paths, *ext_paths])
     live_repo_files = {rel: all_digests[ctx.root / rel] for rel in needed_repo_files}
     live_ext_files = {ext: all_digests[Path(ext)] for ext in needed_external_files}
-    live_dirs = _probe_many(needed_repo_dirs, lambda rel: _dir_listing_digest(ctx.root / rel))
+    live_dirs = hashing.probe_many(needed_repo_dirs, lambda rel: _dir_listing_digest(ctx.root / rel))
     live_rocq_fp: str | None = None
     if needed_rocq_fp:
         try:
@@ -1545,7 +1537,7 @@ def store_many(
 
     all_paths = [ctx.root / rel for rel in sorted(all_repo_files)] + [Path(ext) for ext in sorted(all_external_files)]
     digests = _hash_paths_with_missing(all_paths)
-    dir_digests = _probe_many(all_repo_dirs, lambda rel: _dir_listing_digest(ctx.root / rel))
+    dir_digests = hashing.probe_many(all_repo_dirs, lambda rel: _dir_listing_digest(ctx.root / rel))
     rocq_fp: str | None = None
     if needs_rocq_fp:
         try:

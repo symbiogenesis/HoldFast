@@ -298,23 +298,9 @@ def load(root: Path) -> Corpus:
     """Load tracked Markdown and gitlinks. Leave deleted paths for rule-specific reporting."""
     # One listing supplies membership and gitlink pins, even for uninitialized submodules.
     index = read_index(root)
-    if len(index.files) > 16:
-        exists = list(hashing._hash_executor().map(lambda rel: (root / rel).is_file(), index.files))
-    else:
-        exists = [(root / rel).is_file() for rel in index.files]
-    names: list[str] = []
-    tracked: list[str] = []
-    for path, present in zip(index.files, exists, strict=True):
-        if not present:
-            continue
-        tracked.append(path)
-        if path.endswith(".md") and not path.startswith(UNREAD_PREFIX):
-            names.append(path)
-
-    sorted_names = sorted(names)
-    if len(sorted_names) > 4:
-        maybe_docs = list(hashing._hash_executor().map(lambda name: _read_optional(root, name), sorted_names))
-    else:
-        maybe_docs = [_read_optional(root, name) for name in sorted_names]
-    docs = [doc for doc in maybe_docs if doc is not None]
-    return Corpus(root, docs, index.gitlinks, sorted(tracked), set(index.indexed))
+    exists = hashing.probe_many(index.files, lambda rel: (root / rel).is_file())
+    tracked = sorted(path for path, present in exists.items() if present)
+    names = (path for path in tracked if path.endswith(".md") and not path.startswith(UNREAD_PREFIX))
+    documents = hashing.probe_many(names, lambda name: _read_optional(root, name))
+    docs = [doc for doc in documents.values() if doc is not None]
+    return Corpus(root, docs, index.gitlinks, tracked, set(index.indexed))

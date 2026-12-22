@@ -452,7 +452,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
             rep.report("tests", "invalid partition:", [str(err)])
             return rep
         # Partition all modules first so enabling case sharding leaves other module assignments stable.
-        sources = test_cache._probe_many(names, _module_source)
+        sources = hashing.probe_many(names, _module_source)
         splits = frozenset(name for name, raw in sources.items() if _DECLARED.search(raw) is not None)
         whole = set(selected) - splits
         rep.line(f"shard {shard}: {len(whole)} of {total - len(splits)} modules"
@@ -518,7 +518,7 @@ def run(only: str | None = None, slow: bool = False, jobs: int | None = None,
         grouped: dict[str, list[ModuleReport]] = {name: [] for name in run_names}
         if run_names:
             if shard is None:
-                sources = test_cache._probe_many(run_names, _module_source)
+                sources = hashing.probe_many(run_names, _module_source)
             work_entries: list[tuple[int, int, str, Shard | None]] = []
             for module_index, name in enumerate(run_names):
                 raw = sources[name]

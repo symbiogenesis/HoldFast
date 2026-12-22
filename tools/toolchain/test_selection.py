@@ -107,22 +107,11 @@ def _is_regular_file(path: Path) -> bool:
 
 def _regular_tracked_set(root: Path, names: Iterable[str], tracked: frozenset[str]) -> set[str]:
     candidates = [name for name in dict.fromkeys(names) if name in tracked]
-    if not candidates:
-        return set()
-    parents = list(dict.fromkeys((root / name).parent for name in candidates))
-    if len(parents) == 1:
-        parent_flags = [parents[0].is_dir() and parents[0].resolve() == parents[0]]
-    else:
-        parent_flags = list(hashing._hash_executor().map(lambda p: p.is_dir() and p.resolve() == p, parents))
-    ok_parents = {parent for parent, ok in zip(parents, parent_flags, strict=True) if ok}
-    checking = [name for name in candidates if (root / name).parent in ok_parents]
-    if not checking:
-        return set()
-    if len(checking) == 1:
-        reg_flags = [_is_regular_file(root / checking[0])]
-    else:
-        reg_flags = list(hashing._hash_executor().map(lambda name: _is_regular_file(root / name), checking))
-    return {name for name, ok in zip(checking, reg_flags, strict=True) if ok}
+    parents = hashing.probe_many(
+        ((root / name).parent for name in candidates), lambda path: path.is_dir() and path.resolve() == path)
+    checking = (name for name in candidates if parents[(root / name).parent])
+    files = hashing.probe_many(checking, lambda name: _is_regular_file(root / name))
+    return {name for name, ok in files.items() if ok}
 
 
 def capture(inputs: Inputs | None, names: list[str], lanes: frozenset[str], profile: str) -> Snapshot | None:

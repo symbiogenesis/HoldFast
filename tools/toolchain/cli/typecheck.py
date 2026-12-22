@@ -239,12 +239,8 @@ def _run_pass(rep: Reporter, name: str, exe: str, run: Pass, cwd: Path,
               with_stderr: bool, parse: Callable[[str], list[tuple[str, str]]]) -> None:
     """Run all filename batches, preserving findings and refusing every failed batch."""
     if run.targets is not None:
-        ordered = sorted(run.targets)
-        if len(ordered) > 16:
-            present = list(hashing._hash_executor().map(lambda target: (cwd / target).is_file(), ordered))
-        else:
-            present = [(cwd / target).is_file() for target in ordered]
-        missing = [target for target, ok in zip(ordered, present, strict=True) if not ok]
+        present = hashing.probe_many(sorted(run.targets), lambda target: (cwd / target).is_file())
+        missing = [target for target, ok in present.items() if not ok]
         if missing:
             rep.report(name, "checker input error(s):",
                        [f"{run.who}: {target} is not a regular source file" for target in missing])
@@ -326,12 +322,8 @@ def _tracked(root: Path) -> frozenset[str]:
     """Existing indexed Python files relative to the tools directory."""
     candidates = [path for path in corpus_mod.read_index(root).files
                   if path.startswith(TOOLS) and path.endswith(MODULE_SUFFIXES)]
-    if len(candidates) > 16:
-        present = list(hashing._hash_executor().map(lambda path: (root / path).is_file(), candidates))
-    else:
-        present = [(root / path).is_file() for path in candidates]
-    return frozenset(path.removeprefix(TOOLS)
-                     for path, ok in zip(candidates, present, strict=True) if ok)
+    present = hashing.probe_many(candidates, lambda path: (root / path).is_file())
+    return frozenset(path.removeprefix(TOOLS) for path, ok in present.items() if ok)
 
 
 def _read_source(path: Path) -> str | OSError | UnicodeDecodeError:
@@ -342,12 +334,7 @@ def _read_source(path: Path) -> str | OSError | UnicodeDecodeError:
 
 
 def _read_sources(tools: Path, tracked: frozenset[str]) -> dict[str, str | OSError | UnicodeDecodeError]:
-    ordered = sorted(tracked)
-    if len(ordered) > 16:
-        loaded = list(hashing._hash_executor().map(lambda module: _read_source(tools / module), ordered))
-    else:
-        loaded = [_read_source(tools / module) for module in ordered]
-    return dict(zip(ordered, loaded, strict=True))
+    return hashing.probe_many(sorted(tracked), lambda module: _read_source(tools / module))
 
 
 def _run_ty(rep: Reporter, root: Path, tracked: frozenset[str] | None) -> None:
