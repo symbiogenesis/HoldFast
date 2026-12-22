@@ -241,7 +241,18 @@ A syntax- and CHERI-independent planner consumes ordinary instances and returns 
 | Optimality/approximation | Objective relation to the specified feasible set | A conservative graph's optimum may differ from the program's |
 | Preservation | Lowering/deployment preserve lifetime, representation and resources | Packing removes no retained authority, nonborrowable reservations or workload-bound duty |
 
-The [research agenda](https://github.com/symbiogenesis/FreeHold/blob/main/docs/background/static-memory-research.md) owns capacity questions, certificate checking, constraint encoding, source relation and deployment connections. These integrations need not wait for the complete language.
+The [lifetime exporter](../assurance/arena-lifetimes.md) checks every path of
+a bounded event contract. A cancelled grant still occupies its bytes until
+release. Give the resulting instance to [ArenaPlan](https://github.com/symbiogenesis/ArenaPlan)
+or another offline planner. The [placement checker](../assurance/arena-placement.md)
+independently checks a proposed layout and can emit a fixed-storage C header.
+The planner remains optional. The example includes a proposed layout for
+checking without a solver.
+
+The [research agenda](https://github.com/symbiogenesis/FreeHold/blob/main/docs/background/static-memory-research.md)
+owns the capacity and deployment questions. The proofs above require the
+program and device to follow the event contract. The generated C and its
+deployed behavior still require independent qualification.
 
 ## Erasure, compilation and the release record
 
