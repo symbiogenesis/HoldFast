@@ -56,7 +56,7 @@ Print Assumptions short_write.
         proved = {claim.declaration for claim in report.claims if claim.establishing_outcome == "kernel-proof"}
         required = {"ConversionCases", "CapacityCases", "TextCases", "Missing", "PreserveError",
                     "PreserveSuccess", "TransformError", "FrameCases",
-                    "TryByte", "AddBytes", "WriteBigEndian", "WriteLittleEndian", "Append"}
+                    "TryByte", "AddBytes", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto", "Append"}
         ensure(required <= proved, f"missing kernel proofs: {sorted(required - proved)}")
 
 
@@ -90,10 +90,11 @@ def _native(closure: packages.Closure, modules: dict[str, CheckedElaboration]) -
             law = runtime_primitives.PRIMITIVE_REPRESENTATIONS[key]
             ensure(any(row["holdfast_op"] == law.holdfast_op and row["rocq_theorem"] == law.rocq_theorem
                        for row in related), f"missing {declaration} receipt for {key}")
-        if declaration.startswith(("Read", "Write")):
-            op = "holdfast_span_read" if declaration.startswith("Read") else "holdfast_span_write"
-            ensure(sum(row["c_symbol"] == op and row["rocq_theorem"] == "PacketSpanLayout.represented_backing_byte"
-                       for row in related) == 2, f"missing byte sites in {declaration}")
+    for prefix, op in (("Read", "holdfast_span_read"), ("Write", "holdfast_span_write")):
+        for declaration in [name for name in expected if name.startswith(prefix)] + ["TranscodeInto"]:
+            ensure(sum(row["declaration"] == declaration and row["c_symbol"] == op
+                       and row["rocq_theorem"] == "PacketSpanLayout.represented_backing_byte"
+                       for row in operations) == 2, f"missing {op} sites in {declaration}")
 
     driver = (TOOLS / "tests/fixtures/encoding.c").read_text(encoding="utf-8")
     remaining = "\n".join(unit.c_source for unit in units[1:])
@@ -128,10 +129,13 @@ def _refusals() -> None:
         source = wire.read_bytes()
         wire.write_bytes(source.replace(b"    return false;", b"    return true;", 1))
         refuse("Math.Wire")
+        wire.write_bytes(source.replace(b"dst[0usize] = src[1usize];", b"dst[0usize] = src[0usize];"))
+        refuse("Math.Wire")
         wire.write_bytes(source)
         client = workspace / "encoding/v1/Encoding.hf"
         caller = client.read_bytes()
         for old, new in (
+            (b"buffer.Slice(3usize, available)", b"buffer.Slice(1usize, available)"),
             (b"FrameSize(254u16, 1u8)", b"FrameSize(253u16, 1u8)"),
             (b"FrameTooLarge(Overflow)", b"InvalidLength(OutOfRange)"),
             (b"MapError(u8.TryFrom(raw), reason => InvalidLength(reason))?", b"u8.TryFrom(raw)?"),

@@ -77,3 +77,22 @@ public bool WriteLittleEndian(ref Span<byte> dst, u16 word)
     }
     return false;
 }
+
+/// Convert a little-endian word into network byte order in caller-owned storage.
+/// No byte access on short input or output. Success changes only the two-byte prefix.
+public bool TranscodeInto(in Span<byte> src, ref Span<byte> dst)
+    ~> reads(src), writes(dst)
+    requires src.CanRead && dst.CanRead && dst.CanWrite
+    requires src.Disjoint(dst)
+    ensures result == (2usize <= src.Length && 2usize <= old(dst).Length)
+    ensures dst == (if (2usize <= src.Length && 2usize <= old(dst).Length)
+        old(dst).Write(0usize, src[1usize]).Write(1usize, src[0usize]) else old(dst))
+{
+    if (2usize <= src.Length && 2usize <= dst.Length)
+    {
+        dst[0usize] = src[1usize];
+        dst[1usize] = src[0usize];
+        return true;
+    }
+    return false;
+}

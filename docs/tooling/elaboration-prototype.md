@@ -1173,10 +1173,16 @@ An executable caller still needs a [checked verdict parameter](../language/refer
 to transfer an unexamined result. The mathematical helper supplies no
 such transfer.
 
+`Math.Wire.TranscodeInto(in src, ref dst)` takes disjoint spans in
+caller storage. A short source or destination returns `false` before
+the first byte access. Success reverses the first two source bytes
+into the destination and preserves its suffix. The client uses two
+disjoint slices of one five-byte buffer.
+
 Lookup and slicing use immutable mathematical sequences. The
 [encoding tests](../../tools/tests/test_holdfast_encoding.py) also replay
 the client's observed bytes in Rocq and check the lowered C implementations
-of narrowing, checked byte addition, both byte orders and formatted append
+of narrowing, checked byte addition, both byte orders, transcoding and formatted append
 against [independent expected results](../../tools/tests/fixtures/encoding.c).
 [Primitive semantics](../language/first-release.md#primitive-semantics) ·
 [Bytes and text](../language/first-release.md#bytes-and-text)

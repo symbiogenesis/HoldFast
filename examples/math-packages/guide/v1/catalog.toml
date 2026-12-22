@@ -21,7 +21,7 @@
     "Option", "MapOption", "MapResult", "MapError", "PreserveSuccess", "TransformError",
     "Missing", "PreserveError", "Lookup", "Narrow", "TryByte", "AddBytes",
 ]
-"Math.Wire" = ["Word", "ReadLittleEndian", "ReadBigEndian", "WriteBigEndian", "WriteLittleEndian"]
+"Math.Wire" = ["Word", "ReadLittleEndian", "ReadBigEndian", "WriteBigEndian", "WriteLittleEndian", "TranscodeInto"]
 "Math.Text" = ["SliceError", "Slice", "Append"]
 "Client.Encoding" = [
     "LookupByte", "FrameError", "FrameSize", "FrameCases", "Transcode", "ConversionCases", "TextCases", "CapacityCases",
@@ -61,7 +61,8 @@
 "Sequences.Search.Find" = ["Sequences.Search.Any", "Guide.Buffer.Fill"]
 "Client.Encoding.LookupByte" = ["Math.Values.Lookup", "Math.Values.Narrow"]
 "Math.Values.MapError" = ["Client.Encoding.FrameSize", "Math.Values.MapResult"]
-"Client.Encoding.Transcode" = ["Math.Wire.ReadLittleEndian", "Math.Wire.WriteBigEndian"]
+"Client.Encoding.Transcode" = ["Math.Wire.TranscodeInto"]
+"Math.Wire.TranscodeInto" = ["Client.Encoding.Transcode", "Math.Wire.ReadLittleEndian", "Math.Wire.WriteBigEndian"]
 "Collections.Bytes.Append" = ["Containers.Client.Record", "Collections.Bytes.Pop", "Collections.Bytes.VectorAt"]
 "Collections.Bytes.Enqueue" = ["Containers.Client.Schedule", "Collections.Bytes.Front", "Collections.Bytes.Dequeue", "Collections.Bytes.MoveFifo"]
 "Collections.Bytes.Dequeue" = ["Containers.Client.Dispatch", "Collections.Bytes.Front", "Collections.Bytes.MoveFifo"]
