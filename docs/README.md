@@ -4,6 +4,8 @@
 
 Start with the [HoldFast tutorial](getting-started/index.md) to write a
 function in the browser, test an edge case, and fix a division guard.
+Take the [native feature tour](tooling/feature-tour.md) to check a buffer
+copy, find an event ordering bug and repair a proof.
 
 <a id="language-guides"></a>
 
@@ -37,6 +39,7 @@ function in the browser, test an edge case, and fix a division guard.
 | [Dependent types](dependent-types/index.md) | Vector lengths that rule out invalid indices |
 | [Formal verification](formal-verification/index.md) | Contracts, proof obligations, and Rocq replay |
 | [Mathematical elaborator](tooling/elaboration-prototype.md) | Generic dependent mathematics, first-class proofs, and native Rocq kernel replay |
+| [Finite-state model checking](tooling/model-checking.md) | Check every reachable transition and replay a shortest counterexample |
 | [Agent proof playbook](tooling/agent-proof-playbook.md) | Stateless proof-authoring loop, firewalled MCP harness, and clean-room verification commands |
 
 <a id="toolchain-and-ide"></a>
