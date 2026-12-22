@@ -17,7 +17,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
@@ -43,10 +43,10 @@ from toolchain.ast import HoldFastError
 from toolchain.atomic import atomic_path
 from toolchain.cli import holdfast_parser as cli_parser
 from toolchain.hashing import (
-    _hash_executor,
     file_sha256,
     file_sha256_many,
     inner_worker_budget,
+    probe_many,
     sha256_bytes,
 )
 from toolchain.jsonutil import canonical_bytes, unique_object
@@ -179,19 +179,14 @@ def _as_string_list(value: object, what: str) -> list[str]:
 
 
 def _collect_closure_paths(root: Path) -> dict[str, list[str]]:
-    language_files = {
-        path.relative_to(root).as_posix()
-        for path in (root / "examples").rglob("*")
-        if path.is_file()
-    }
-    library_proofs = {
-        path.relative_to(root).as_posix()
-        for path in (root / "tools" / "rocq").glob("*.v")
-        if path.is_file()
-    }
+    def members(paths: Iterable[Path]) -> list[str]:
+        names = (path.relative_to(root).as_posix() for path in paths)
+        files = probe_many(names, lambda name: (root / name).is_file())
+        return sorted(name for name, present in files.items() if present)
+
     categories = {
-        "language_sources": sorted(language_files),
-        "library_proofs": sorted(library_proofs),
+        "language_sources": members((root / "examples").rglob("*")),
+        "library_proofs": members((root / "tools" / "rocq").glob("*.v")),
         "conformance_fixtures": sorted(CONFORMANCE_FIXTURES),
         "notices": sorted({*REQUIRED_NOTICES, *ADDITIONAL_DOCS}),
         "toolchain_locks": sorted(TOOLCHAIN_LOCK_PATHS),
@@ -203,18 +198,12 @@ def _collect_closure_paths(root: Path) -> dict[str, list[str]]:
         for rel in rel_paths:
             first_for_parent.setdefault((root / rel).parent, rel)
 
-    unique_parents = list(first_for_parent)
-    if len(unique_parents) > 1:
-        parent_ok = list(_hash_executor().map(
-            lambda p: p.resolve().is_relative_to(root) and p.is_dir(), unique_parents,
-        ))
-    else:
-        parent_ok = [unique_parents[0].resolve().is_relative_to(root) and unique_parents[0].is_dir()]
-    for parent, ok in zip(unique_parents, parent_ok, strict=True):
+    parents = probe_many(first_for_parent, lambda p: p.resolve().is_relative_to(root) and p.is_dir())
+    for parent, ok in parents.items():
         if not ok:
             raise ValueError(f"missing release closure artifact: {first_for_parent[parent]}")
 
-    for rel in sorted({rel for rels in categories.values() for rel in rels}):
+    def check_artifact(rel: str) -> None:
         candidate = root / rel
         try:
             st = os.lstat(candidate)
@@ -226,6 +215,8 @@ def _collect_closure_paths(root: Path) -> dict[str, list[str]]:
                 raise ValueError(f"missing release closure artifact: {rel}")
         elif not stat.S_ISREG(st.st_mode):
             raise ValueError(f"missing release closure artifact: {rel}")
+
+    probe_many(sorted({rel for rels in categories.values() for rel in rels}), check_artifact)
     return categories
 
 
@@ -484,12 +475,9 @@ def build_release_closure(
 
     artifacts_root = resolved_out / "artifacts"
     artifacts_root.mkdir(parents=True, exist_ok=True)
-    if len(all_paths) > 16:
-        sources_data = list(_hash_executor().map(lambda rel: (resolved_root / rel).read_bytes(), all_paths))
-    else:
-        sources_data = [(resolved_root / rel).read_bytes() for rel in all_paths]
+    sources = probe_many(all_paths, lambda rel: (resolved_root / rel).read_bytes())
     artifact_sha256: dict[str, str] = {}
-    for rel, data in zip(all_paths, sources_data, strict=True):
+    for rel, data in sources.items():
         dst = artifacts_root / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         if dst.exists():
@@ -673,27 +661,23 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
         extra = sorted(artifact_sha256.keys() - expected_paths)
         raise ValueError(f"release artifact digest coverage mismatch: missing {missing}, extra {extra}")
 
-    candidate_paths: dict[str, Path] = {}
-    root_paths: dict[str, Path] = {}
-    for rel in artifact_sha256:
+    def checked_path(rel: str) -> Path:
         candidate = (artifacts_root / rel).resolve()
         if not candidate.is_relative_to(artifacts_root) or not candidate.is_file():
             raise ValueError(f"missing or escaped release artifact: {rel}")
-        candidate_paths[rel] = candidate
-        root_file = resolved_root / rel
-        if root_file.is_file():
-            root_paths[rel] = root_file
+        return candidate
 
+    candidate_paths = probe_many(artifact_sha256, checked_path)
+    root_files = probe_many(artifact_sha256, lambda rel: (resolved_root / rel).is_file())
     candidate_digests = file_sha256_many(list(candidate_paths.values()))
-    root_digests = file_sha256_many(list(root_paths.values()))
+    root_digests = file_sha256_many([resolved_root / rel for rel, present in root_files.items() if present])
     for rel, expected_digest in artifact_sha256.items():
         actual_digest = candidate_digests[candidate_paths[rel]]
         if actual_digest != expected_digest:
             raise ValueError(
                 f"tampered release artifact {rel}: manifest has {expected_digest}, disk has {actual_digest}"
             )
-        root_file = root_paths.get(rel)
-        if root_file is not None and root_digests[root_file] != actual_digest:
+        if root_files[rel] and root_digests[resolved_root / rel] != actual_digest:
             raise ValueError(f"release artifact {rel} differs from repository checkout")
 
     if manifest.get("negative_control_fixtures") != _negative_control_inventory():

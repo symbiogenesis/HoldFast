@@ -230,12 +230,7 @@ def committed_source_closure(root: Path, revision: str) -> dict[str, str]:
         first_for_parent.setdefault(parent, relative)
         parsed.append((relative, path, object_id))
 
-    unique_parents = list(first_for_parent)
-    if len(unique_parents) == 1:
-        parent_ok = [_verified_parent(unique_parents[0])]
-    else:
-        parent_ok = list(hashing._hash_executor().map(_verified_parent, unique_parents))
-    for parent, ok in zip(unique_parents, parent_ok, strict=True):
+    for parent, ok in hashing.probe_many(first_for_parent, _verified_parent).items():
         if not ok:
             raise ValueError(f"missing or redirected source closure file: {first_for_parent[parent]}")
 

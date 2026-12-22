@@ -1176,9 +1176,9 @@ consistency, the Rocq kernel profile, and plan-summary arithmetic. The full
 `gate` also validates the pure source and marked documentation examples and
 checks embedded playground example formatting with the native checked parser,
 using WSL on Windows.
-The Linux CI job also audits GitHub Actions definitions with the locked
-`zizmor` CLI in offline mode and checks the generated documentation site with
-`test --only holdfast_playground_search`.
+The Linux CI job runs the portable gate alongside the offline workflow audit
+with locked `zizmor` and the generated site check with
+`test --only holdfast_playground_search`. All three must pass.
 [CI workflow](../.github/workflows/static.yml) · [Git workflow](../AGENTS.md#git-workflow-and-worktrees)
 
 <a id="wsl-guest-layout-and-tuning"></a>

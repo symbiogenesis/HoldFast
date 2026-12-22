@@ -6,14 +6,13 @@ import stat
 import sys
 import sysconfig
 from collections.abc import Iterator
-from concurrent.futures import Future, wait
 from pathlib import Path
 
 from toolchain.hashing import (
     DigestLimitError,
-    _hash_executor,
     cached_file_digest,
     digest_stream,
+    probe_many,
     store_file_digest,
 )
 from toolchain.jsonutil import json_digest
@@ -123,27 +122,10 @@ def file_identity(files: dict[str, Path]) -> str:
     if not 0 < len(files) <= MAX_FILES:
         raise ValueError("runtime inventory exceeds file limit or is empty")
     sorted_items = sorted(files.items())
-    unique_paths = list(dict.fromkeys(path for _, path in sorted_items))
-    if len(unique_paths) == 1:
-        results = [_hash_runtime_file(unique_paths[0])]
-    else:
-        executor = _hash_executor()
-        reads: list[Future[tuple[str, int]]] = []
-        try:
-            reads.extend(executor.submit(_hash_runtime_file, path) for path in unique_paths)
-            results = [read.result() for read in reads]
-        except BaseException:
-            # Callers can remove the files as soon as we report a refusal.
-            wait([read for read in reads if not read.cancel()])
-            raise
-    digests: dict[Path, str] = {}
-    size = 0
-    for path, (hex_digest, file_size) in zip(unique_paths, results, strict=True):
-        size += file_size
-        if size > MAX_BYTES:
-            raise ValueError("Python runtime inventory exceeds byte limit")
-        digests[path] = hex_digest
-    inventory = {label: digests[path] for label, path in sorted_items}
+    results = probe_many((path for _, path in sorted_items), _hash_runtime_file)
+    if sum(size for _, size in results.values()) > MAX_BYTES:
+        raise ValueError("Python runtime inventory exceeds byte limit")
+    inventory = {label: results[path][0] for label, path in sorted_items}
     return json_digest(inventory)
 
 
