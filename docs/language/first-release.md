@@ -513,29 +513,36 @@ Codecs must establish the intended format and meet the
 
 [Collection loops](surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration)
 use `IBoundedIterable<C, T>`, which refines `ISequenceModel<C, T>` with a
-stable iteration footprint and access and restoration laws. The collection
-expression evaluates once. Value iteration requires copy permission.
-`in` and `ref` lend each element. The laws relate step `k` to
-`Model.At(k)`, the processed prefix `Model.Take(k)`, and the remaining suffix
-`Model.Skip(k)`. Every exit returns or restores its promised resources. The
-loop uses no runtime enumerator allocation or implicit disposal.
+stable iteration footprint and laws for access and restoration. Evaluate
+the collection once and visit its elements in order up to the entry length
+(only the live prefix for slots). At step `k`, the processed prefix is
+`Model.Take(k)` and the remaining suffix is `Model.Skip(k)`. The loop copies
+`Model.At(k)` with copy permission (`let`) or lends it for shared (`in`) or
+exclusive (`ref`) access. It allocates no runtime enumerator and has no
+implicit disposal.
 
-In `foreach (in item, let i in keys)`, `i` names the same zero-based step
-`k` that selects `item`. The immutable position advances with the traversal,
-including on `continue`. A `break` or `return` visits no further element.
-Spans and initialized slots use `usize`. Mathematical vectors and sequences
-use `Nat`. A position carries no permission to access another element or
-collection. Indexing a second span still requires the appropriate bound
-and permissions. The [first-match scan](../../examples/math-packages/sequences/v1/Search.hf)
-returns the current index on a hit and the original length on exhaustion.
+In `foreach (in item, let i in keys)`, the fresh, immutable `i` names `k`
+in the loop contracts and body. It has type `usize` for spans and slots,
+`Nat` for mathematical vectors and sequences. The index grants no access.
+Indexing a second collection still requires permissions and a bounds proof.
+The [first-match scan](../../examples/math-packages/sequences/v1/Search.hf)
+returns `i` on a hit and the original length on exhaustion.
 
-The mathematical prototype checks selected collection loops, including
-[symbolic lending over `Span<byte>`](loan-analysis.md#lending-filtering-loops-with-borrowed-returns).
-For [indexed collection iteration](loan-analysis.md#indexed-collection-iteration),
-each mutable step writes the element back to its span, vector or initialized
-slot before restoring the owner, including on early return. C11 lowering
-supports named `Span<byte>` owners. Release qualification also requires the
-represented iterator and its lowering laws.
+| Control flow | Position and obligation |
+| --- | --- |
+| Entry, including empty input | Check the invariant at zero. |
+| End of body or `continue` | Check the invariant at `k + 1`. Stop at the entry length. |
+| `break` | Check the invariant at `k`. Leave later elements untouched. |
+| `return` | Check the function exit without visiting another element. |
+
+On every path out of the body, write back any `ref` element before ending
+its loan. Restore the owner before the next grant or caller access. Loop
+bindings expire on exit. Return or restore all promised resources under the
+[resource and progress rules](core-design.md#loans-and-control-flow).
+The [symbolic lending](loan-analysis.md#lending-filtering-loops-with-borrowed-returns)
+and [indexed iteration](loan-analysis.md#indexed-collection-iteration) checks
+cover selected models. Release qualification requires the represented
+iterator and its lowering laws.
 
 For a selected client needing paired iteration or reductions, qualify reusable
 laws for the corresponding pairwise, zip, or fold operation before extending

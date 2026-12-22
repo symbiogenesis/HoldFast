@@ -387,35 +387,28 @@ and caller reuse on early, ordinary and zero-iteration exits.
 [Source](../../tools/tests/fixtures/returning-while-span.hf) ·
 [Replay](../../tools/tests/test_holdfast_loan_returns.py#_returning_while_span)
 
-Symbolic mutable `Span<byte>` collection iteration supports successive
-top-level Boolean guards whose true branches end with `break` or `continue`.
-An explicit `else` can pair a `break` on one branch with a `continue` on the
-other. Both paths write back and restore the element loan before leaving the
-iteration. A `break` leaves later elements untouched. Every back edge restores
-the element loan before the next grant.
-Rocq checks the returned count, the owner bytes after either break, normal
-completion and empty iteration, and the frame outside the iterated range.
-[Guarded break source](../../tools/tests/fixtures/lending-span-guarded-break.hf) ·
-[Mixed exit source](../../tools/tests/fixtures/lending-span-mixed-exits.hf) ·
-[Mixed exit replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_mixed_exits)
+For `foreach (ref byte element in values)` over a symbolic-length `Span<byte>`,
+the [iteration rules](first-release.md#sequence-models-and-iteration) apply
+independently on each path. Rocq checks the count, owner bytes and frame
+on early exit, exhaustion and empty input.
+
+| Replay | What the checker exercises |
+| --- | --- |
+| [Element loan](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_iteration) and [early break](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_break) | Writeback, restoration and the exit invariant. Competing accesses and retained views fail. |
+| [Guarded continue](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_continue) | Only fallthrough executes the rest of the body. The loan graph records each path's last write. |
+| [Guarded break](../../tools/tests/fixtures/lending-span-guarded-break.hf) and [mixed exits](../../tools/tests/fixtures/lending-span-mixed-exits.hf) | Successive top-level Boolean guards ending in `break` or `continue`. The [replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_mixed_exits) also pairs those exits with an explicit `else`. |
 
 ### Indexed collection iteration
 
-`foreach (in item, let i in keys)` lends the element at `i` and makes the
-index available for bounds checks and early returns. The index starts at
-zero and runs up to the entry length, using only the live prefix of slots.
-Invariants see zero at entry, the next index after a normal step or
-`continue`, and the current index on `break`. Loop bindings expire at exit.
 The [sequence search](../../examples/math-packages/sequences/v1/Search.hf)
-returns the matching position directly.
+can return the [current position](first-release.md#sequence-models-and-iteration)
+directly. In `foreach (ref item, let i in dst)`, the checker suspends `dst`.
+Access to a second span requires proof of disjointness. The unconditional
+copy `item = src[i];` also needs read access and `dst.Length <= src.Length`.
 
-During `foreach (ref item, let i in dst)`, the owner is suspended.
-Access to a second span requires proof of disjointness. For example,
-`item = src[i];` also needs proof that the source covers the destination
-length. Every exit writes back the current element and restores the owner
-before the next grant or caller access. Mutable iteration requires a
-direct span, vector or slots owner. Pure sequences are immutable. Native C11
-lowering supports named byte spans in all three element modes.
+The mathematical prototype requires a direct span, vector or slots owner
+for mutable iteration. Pure sequences are immutable. Native C11 lowering
+supports named byte spans in all three element modes.
 [Loop syntax](surface-grammar.md#ergonomic-authoring-and-bounded-collection-iteration) ·
 [Source](../../tools/tests/fixtures/indexed-lending.hf) ·
 [Rocq and C11 replay](../../tools/tests/test_holdfast_indexed_iteration.py#_lending)
@@ -470,19 +463,6 @@ With only `n <= 4`, the return fails because the loop can overwrite index 3.
 Rocq checks the original byte, updated bytes, and unchanged error state.
 [HoldFast fixture](../../tools/tests/fixtures/loop-view-return.hf) ·
 [Kernel replay](../../tools/tests/test_holdfast_loan_returns.py#_loop_view_return)
-
-`foreach (ref byte element in values)` over a symbolic-length `Span<byte>`
-lends elements in order and writes back before ending each loan. `break`
-writes back the current element, checks the exit invariant, and leaves later
-elements untouched. Competing accesses and retained views fail.
-[Lending replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_iteration) ·
-[Early-break replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_break)
-
-A guarded `if (condition) { ...; continue; }` writes back the current element
-before lending the next one. Only the fallthrough path executes the rest of the
-body. The loan graph records the last write on each path, and Rocq checks the
-count, byte writeback and untouched frame for the elaborated loop.
-[Guarded continue replay](../../tools/tests/test_holdfast_loan_returns.py#_lending_span_continue)
 
 A type-qualified interface call that returns an exclusive associated item
 from one named `ref` argument retains that argument's loan until the item's

@@ -322,7 +322,7 @@ public Nat Groups(Nat count, Nat size)
 | Conditional statement | `if (c) { ... } else { ... }` | P (final statement, both branches return), M |
 | Match statement | `match (e) { Pattern [when cond] => { ... }, ... }`, exhaustive; `== expr` pins an outer value and `Pattern as name` binds whole plus parts | M |
 | Range loop | `foreach (let i in low..high) invariant P { ... }` | M |
-| Collection loop | `foreach (let x in xs)`, `foreach (in x in xs)`, `foreach (ref x in xs)` select value, shared-read, and exclusive element iteration. Add `, let i` as in `foreach (in x, let i in xs)` for the [zero-based position](first-release.md#sequence-models-and-iteration). | M (selected models), D ([represented iteration](first-release.md#ownership-libraries)) |
+| Collection loop | `foreach (let x in xs)`, `foreach (in x in xs)`, `foreach (ref x in xs)` select value, shared-read, and exclusive element iteration. Add `, let i` as in `foreach (in x, let i in xs)` for the zero-based position. | M ([selected models](loan-analysis.md#indexed-collection-iteration)), D ([iteration and exit rules](first-release.md#sequence-models-and-iteration)) |
 | While loop | `while (c) invariant P decreases m { ... }` | M |
 | [Ownership loop](#ownership-loops) | `loop (T x = move seed) invariant P decreases m { ... }` yields a value | S |
 | Scoped disposal | `using let h = init;` invokes `IDispose.Dispose(in h)` returning `Unit` on fallthrough, `return`, and `?` for the rest of the enclosing block (skipping disposal if `?` exits from `init`) | M |

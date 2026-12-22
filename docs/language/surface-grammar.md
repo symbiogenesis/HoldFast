@@ -849,8 +849,8 @@ checks arity, types, ownership and progress within its two clients.
 The parser preserves unsuffixed literals for contextual inference.
 [Contextual inference](first-release.md#contextual-inference)
 
-Collection loops accept value, shared-read, and exclusive element modes and an
-optional element type or use grade.
+Collection loops accept an optional element type, use grade and position
+(`, let` followed by a name) in all three modes.
 
 ```hf
 foreach (let item in values) { ConsumeValue(item); }
@@ -861,19 +861,13 @@ foreach (in item, let i in keys) { if (item == key) { return i; } }
 foreach (ref byte item, let i in dst) { item = src[i]; }
 ```
 
-An untyped value binder over a range, including a parenthesized range, emits
-`foreach` with `name`, `range`, `contracts`, and `body`. Other forms emit
-`foreach_collection` with `name`, nullable `type`, `mode` (`value`, `in`, or
-`ref`), `collection`, `contracts`, and `body`. Both nodes include `grade` when
-authored. Contracts precede the body. An explicit type or loan mode on a range
-is kept for semantic checking. Value iteration requires copy permission and
-`in` and `ref` grant scoped element loans. [Iterator laws and release qualification](first-release.md#ownership-libraries)
-
-Any collection element binder can be followed by `, let` and one fresh name.
-The `foreach_collection` node then includes the located name as `index`.
-The immutable zero-based index is in scope in the loop contracts and body.
-It has type `usize` for spans and slots and `Nat` for vectors and sequences.
-Ranges already bind the range value and reject an additional index.
+Both loop nodes record `name`, `contracts`, `body` and any authored `grade`.
+Contracts precede the body. An untyped `let` over a range, even in parentheses,
+emits `foreach` with `range` only when there is no position binder. All other
+forms emit `foreach_collection` with `collection`, nullable `type`, `mode`
+(`value`, `in`, or `ref`) and the located `index` if present. Semantic checking
+rejects an extra position on a range.
+[Iterator laws and release qualification](first-release.md#sequence-models-and-iteration) ·
 [Indexed lending](loan-analysis.md#indexed-collection-iteration)
 
 Sequence model expressions such as `items.Model.All(x => x > 0)` reuse
