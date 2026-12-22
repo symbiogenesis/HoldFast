@@ -912,7 +912,7 @@ The [observer](toolchain/PacketHeader.ml) selects the four consecutive
 calls immediately before length widening. The [reader](toolchain/packet_clight_header.py)
 checks their indices, argument types, result casts and twelve typed moves.
 Changing the checksum index from 2 to 3 must also break the generated
-Rocq equality. The command checks twelve units together and keeps the
+Rocq equality. The command checks thirteen units together and keeps the
 earlier decision report format available through `check-packet-decision`.
 
 The [guard reader](toolchain/packet_clight_guards.py) records the framing
@@ -972,13 +972,33 @@ Either value is allowed. The validator still only reads the packet.
 The report binds the observed blocks in `internal_clight.rejections` and
 records the result in `rejections.framing_to_rejection_proved`.
 
-The 34 guard operations, 31 disjointness operations, 14 clear operations,
-39 operations for the header, call, loop and decision, and 87 rejection
-operations still require external semantic laws. Nineteen store tokens
-must implement silent stores. The other 186 tokens must preserve memory
-and emit no events. Execution on success stops before the copy. Match
-the producer revision, source closure, compiler and packet receipt to the
-decision report before using it.
+The [coverage check](toolchain/packet_clight_coverage.py) joins each
+observed builtin to the compiler's typed record and its proof obligation.
+The report lists 205 tokens in `operation_coverage.rows`. These cover
+34 guards, 31 disjointness operations, 14 clear operations, 39 operations
+for the header, call, loop and decision, and 87 rejection operations.
+The complete loop includes the caller's four moves, which count once.
+`outside_fragment` lists the other compiler tokens. On success execution
+stops before the copy.
+
+Each row gives the Clight signature, primitive, required memory effect
+and trace, and the premise used by the execution proof. Look up the
+row's `type_theorem` in its `group` report for the checked statement digest
+and assumptions. The [Rocq proof](toolchain/PacketClightCoverage.v#required_laws)
+checks that the tokens are distinct and that satisfying every row is
+equivalent to the six operation premises. The
+[application](toolchain/PacketClightCoverage.v#covered_rejection) uses
+these rows to derive the conditional rejection result. Replacing the
+one-byte scrub with a word store or taking a field address with a
+pointer move must break the generated equality even when the scalar
+kinds agree.
+
+All 205 rows still have `law_status` set to `assumed` and a null
+`implementation_theorem`. Nineteen tokens must implement silent stores.
+The other 186 must preserve memory and emit no events. The coverage audit
+records its own theorem assumptions and binding digest. Match the producer
+revision, source closure, compiler and packet receipt to the decision
+report before using it.
 
 ### Copy-service trial replay
 

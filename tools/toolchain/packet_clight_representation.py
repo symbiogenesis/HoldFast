@@ -292,6 +292,28 @@ def _rejections(work: Path, source: bytes, observation: Record, manifest: Record
     }
 
 
+def _coverage(work: Path, source: bytes, manifest: Record, internal: Record, reports: dict[str, Record]) -> Record:
+    from toolchain import packet_clight_coverage as coverage
+
+    inventory, text = coverage.observed_coverage(manifest, internal, reports)
+    binding = text.encode()
+
+    def substitute(token: str, primitive: str) -> tuple[str, str, str]:
+        row, = (r for r in cast("list[Record]", inventory["rows"]) if r["token"] == token)
+        changed = {**row, "group": "rejections", "primitive": primitive}
+        return coverage._requirement(row), coverage._requirement(changed), token
+
+    audit = _unit(work, "PacketClightCoverage.v", source + binding, {
+        "observed_coverage": (), "distinct_operations": (),
+        "required_laws": (*packet_clight._USED, "compcert.common.Events.external_functions_sem"),
+        "covered_rejection": _CALL_ASSUMPTIONS,
+    }, substitute("__vos_typed_55_11", "WriteInt"), substitute("__vos_typed_94_28", "CopyPtr"))
+    return {
+        **inventory, **audit, "proof_source_sha256": sha256_bytes(source), "binding_sha256": sha256_bytes(binding),
+        "widened_scrub_refused": True, "address_as_move_refused": True, "conditional_execution_replayed": True,
+    }
+
+
 def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decision: Record | None = None,
            header: Record | None = None) -> None:
     """Preserve standalone context reports for the earlier consumers."""
@@ -305,7 +327,7 @@ def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decisio
         whole = decision
     if header is not None:
         roots.extend(("PacketClightGuards", "PacketClightHeader", "PacketClightDisjoint", "PacketClightFill",
-                      "PacketClightReject"))
+                      "PacketClightReject", "PacketClightCoverage"))
         whole = header
     whole["checked_modules"] = roots
     whole["context_axioms"] = packet_clight._context(work, roots)
@@ -348,6 +370,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         observer += b"\n" + _committed(root, closure, "PacketFill.ml")
         observer += b"\n" + _committed(root, closure, "PacketDisjoint.ml")
         observer += b"\n" + _committed(root, closure, "PacketReject.ml")
+    coverage = None
     rejections = None
     disjoint = None
     fill = None
@@ -431,6 +454,12 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
             observation = packet_clight_reject.observe(work)
             internal["rejections"] = observation
             rejections = _rejections(work, _committed(root, closure, "PacketClightReject.v"), observation, manifest)
+            if branch is None or whole is None or validator is None:
+                raise ValueError("packet operation coverage requires the complete decision replay")
+            coverage = _coverage(work, _committed(root, closure, "PacketClightCoverage.v"), manifest, internal, {
+                "caller": branch, "loop": whole, "decision": validator, "header": prefix, "guards": guards,
+                "disjoint": disjoint, "fill": fill, "rejections": rejections,
+            })
         _audit(work, reports, whole, validator, prefix)
     if (file_sha256(compiler) != packet_clight._CCOMP or file_sha256(path) != digest
             or packet_clight._retained_dump(directory, target) != dump
@@ -454,7 +483,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
     if prefix is not None:
         result.update(scope="holdfast-packet-clight-header", execution=execution, linkage=linkage, caller=branch,
                       loop=whole, decision=validator, guards=guards, header=prefix, disjoint=disjoint, fill=fill,
-                      rejections=rejections, premises=[
+                      rejections=rejections, operation_coverage=coverage, premises=[
             "The private rebuild faithfully observes the Q39 validator, disjointness, fill, reader, checksum "
             "and invalidation definitions. The 64-bit program resolves the helpers in the validator compartment.",
             "The initialized spans fit the bounded arena and all six packet descriptor stores succeed separately.",

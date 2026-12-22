@@ -4,7 +4,7 @@
 import json
 import re
 from pathlib import Path
-from typing import Final, cast
+from typing import Final, NamedTuple, cast
 
 from toolchain import compiler_diff, env, packet_bundle
 from toolchain.hashing import read_bounded, sha256_bytes
@@ -22,25 +22,38 @@ def _signature(operation: Record, parameters: list[str], result: list[str], effe
     })
 
 
-# Exact forms observed in this packet. Format arguments are the input registers followed by the result.
+class Instruction(NamedTuple):
+    """Each supported signature selects an instruction and its applicable Clight laws."""
+
+    assembly: str
+    primitive: str | None = None
+    rejection: str | None = None
+
+
+# Format arguments are the input registers followed by the result.
 _INSTRUCTIONS: Final = {
-    _signature({"name": "move", "payload_kind": "I32"}, ["I32"], ["I32"], "pure"): "\tmv\tx{1}, x{0}\n",
-    _signature({"name": "move", "payload_kind": "I64"}, ["I64"], ["I64"], "pure"): "\tmv\tx{1}, x{0}\n",
-    _signature({"name": "move", "payload_kind": "Cap"}, ["Cap"], ["Cap"], "pure"): "\tcmove c{1}, c{0}\n",
-    _signature({"name": "address"}, ["Cap"], ["Cap"], "pure"): "\tcmove c{1}, c{0}\n",
-    _signature({"name": "advance"}, ["Cap", "I64"], ["Cap"], "pure"): "\tcincoffset c{2}, c{0}, x{1}\n",
+    _signature({"name": "move", "payload_kind": "I32"}, ["I32"], ["I32"], "pure"):
+        Instruction("\tmv\tx{1}, x{0}\n", "Move32"),
+    _signature({"name": "move", "payload_kind": "I64"}, ["I64"], ["I64"], "pure"):
+        Instruction("\tmv\tx{1}, x{0}\n", "Move64"),
+    _signature({"name": "move", "payload_kind": "Cap"}, ["Cap"], ["Cap"], "pure"):
+        Instruction("\tcmove c{1}, c{0}\n", "MoveCap", "CopyPtr"),
+    _signature({"name": "address"}, ["Cap"], ["Cap"], "pure"):
+        Instruction("\tcmove c{1}, c{0}\n", rejection="FieldAddr"),
+    _signature({"name": "advance"}, ["Cap", "I64"], ["Cap"], "pure"):
+        Instruction("\tcincoffset c{2}, c{0}, x{1}\n", "Advance", "Shift"),
     _signature({"name": "load", "payload_kind": "I32", "width": 1, "extension": "unsigned"},
-               ["Cap"], ["I32"], "memory_read"): "\tlbu x{1}, 0(c{0})\n",
+               ["Cap"], ["I32"], "memory_read"): Instruction("\tlbu x{1}, 0(c{0})\n", "Load8"),
     _signature({"name": "load", "payload_kind": "I32", "width": 4, "extension": "none"},
-               ["Cap"], ["I32"], "memory_read"): "\tlw x{1}, 0(c{0})\n",
+               ["Cap"], ["I32"], "memory_read"): Instruction("\tlw x{1}, 0(c{0})\n"),
     _signature({"name": "load", "payload_kind": "I64", "width": 8, "extension": "none"},
-               ["Cap"], ["I64"], "memory_read"): "\tld x{1}, 0(c{0})\n",
+               ["Cap"], ["I64"], "memory_read"): Instruction("\tld x{1}, 0(c{0})\n", "Load64", "ReadLong"),
     _signature({"name": "store", "payload_kind": "I32", "width": 1},
-               ["Cap", "I32"], [], "memory_write"): "\tsb x{1}, 0(c{0})\n",
+               ["Cap", "I32"], [], "memory_write"): Instruction("\tsb x{1}, 0(c{0})\n", "Store8"),
     _signature({"name": "store", "payload_kind": "I32", "width": 4},
-               ["Cap", "I32"], [], "memory_write"): "\tsw x{1}, 0(c{0})\n",
+               ["Cap", "I32"], [], "memory_write"): Instruction("\tsw x{1}, 0(c{0})\n", rejection="WriteInt"),
     _signature({"name": "store", "payload_kind": "I64", "width": 8},
-               ["Cap", "I64"], [], "memory_write"): "\tsd x{1}, 0(c{0})\n",
+               ["Cap", "I64"], [], "memory_write"): Instruction("\tsd x{1}, 0(c{0})\n", rejection="WriteLong"),
 }
 
 
@@ -69,17 +82,24 @@ def _rows(value: object) -> list[Record]:
     return cast("list[Record]", value)
 
 
-def _instruction(operation: Record, site: Record) -> str:
+def instruction(operation: Record) -> Instruction:
     signature = {k: v for k, v in operation.items() if k not in {"function_id", "operation_id", "label", "token"}}
     pattern = _INSTRUCTIONS.get(canonical_bytes(signature))
+    if pattern is None:
+        raise ValueError(f"unsupported typed packet signature for {operation.get('token')}")
+    return pattern
+
+
+def _instruction(operation: Record, site: Record) -> str:
+    pattern = instruction(operation)
     args, result = site.get("argument_registers"), site.get("result_register")
-    if (pattern is None or not isinstance(args, list) or not isinstance(result, list)
+    if (not isinstance(args, list) or not isinstance(result, list)
             or len(args) != len(cast("list[str]", operation["parameter_kinds"]))
             or len(result) != len(cast("list[str]", operation["result_kind"]))
             or any(type(register) is not int or not 1 <= register <= 31 for register in args + result)
             or canonical_bytes(site) != canonical_bytes({**operation, "argument_registers": args, "result_register": result})):
         raise ValueError("typed packet site has a different operation, signature or registers")
-    return pattern.format(*args, *result)
+    return pattern.assembly.format(*args, *result)
 
 
 def _builtin_owners(dump: bytes) -> dict[str, str]:
