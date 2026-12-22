@@ -51,6 +51,8 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-borrow-compare --swiftc PATH` | host / guest | Replay the [Swift 6.4.2 lending comparison](../docs/language/loan-analysis.md#borrow-research-trials) |
 | `python tools/run.py holdfast sarif` | host / guest | Export source-bound pure batch diagnostics and optional format previews as [SARIF 2.1.0](../docs/tooling/tooling-protocols.md#qualified-pure-batch-sarif), with an explicit external schema |
 | `python tools/run.py holdfast-copy-trial` | Linux / WSL | Replay the [frozen Q25bb public observations](#copy-service-trial-replay) with a native C compiler |
+| `python tools/run.py arena-lifetimes SOURCE` | guest | Export a [bounded event contract](../docs/assurance/arena-lifetimes.md) to ArenaPlan with kernel-checked lifetime coverage |
+| `python tools/run.py arena-placement INSTANCE PLACEMENT [--emit-header FILE]` | guest | Check [arena placement and consumption](../docs/assurance/arena-placement.md) |
 | `python tools/run.py holdfast-lsp` | host / guest | Serve pure HoldFast editor features over stdio, with optional wire-transcript recording |
 | `python tools/run.py holdfast-lsp --proof-hover` | guest | Add [read-only mathematical proof hover](../docs/tooling/lsp-prototype.md#mathematical-proof-hover) for standalone unsaved buffers |
 | `python tools/run.py holdfast-lsp --qualify-proof-hover` | Ubuntu ARM64 / WSL | Check [proof-hover observations](../docs/tooling/lsp-prototype.md#mathematical-proof-hover) in pinned Neovim and Emacs Eglot |
