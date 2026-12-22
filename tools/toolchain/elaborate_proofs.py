@@ -1764,12 +1764,12 @@ class _ProofsMixin:
 
     def _instantiate_by_justification(
         self: _Elaborator,
+        justification: _Binding,
         by_node: Node,
         goal_whnf: _Term,
         environment: dict[str, _Binding],
         facts: tuple[_Binding, ...],
     ) -> _Binding:
-        justification = self.expression(by_node, environment)
         while self.whnf(justification.type).kind == "pi" and goal_whnf.kind != "pi":
             pi_type = self.whnf(justification.type)
             if cast("int", pi_type.value) in self.nullary_parameters:
@@ -2039,8 +2039,10 @@ class _ProofsMixin:
             if not tuple_nodes:
                 raise self.fail("type", "assert 'by' tuple justification cannot be empty", by_node)
             justifications = tuple(
-                self._instantiate_by_justification(item_node, goal_whnf, environment, facts)
-                for item_node in tuple_nodes
+                self._instantiate_by_justification(
+                    self.expression(item, environment), item, goal_whnf, environment, facts,
+                )
+                for item in tuple_nodes
             )
             for justification in justifications:
                 if self._try_unify(justification.type, goal):
@@ -2066,26 +2068,7 @@ class _ProofsMixin:
         justification = self.expression(by_node, environment)
         if goal_whnf.kind == "ex" and not self._is_prop_type(justification.type):
             return introduce(self, goal_whnf, by_node, environment, facts, assert_node)
-        while self.whnf(justification.type).kind == "pi" and goal_whnf.kind != "pi":
-            pi_type = self.whnf(justification.type)
-            if cast("int", pi_type.value) in self.nullary_parameters:
-                break
-            domain = pi_type.args[0]
-            if self._is_prop_type(domain):
-                saved_pi = self.snapshot_metas()
-                try:
-                    arg = self._prove_proposition(domain, environment, facts, by_node)
-                except HoldFastError:
-                    self.restore_metas(saved_pi)
-                    break
-            else:
-                arg = self.meta(domain, environment)
-            justification = _Binding(
-                _app(justification.term, arg),
-                self.substitute(pi_type.args[1], cast("int", pi_type.value), arg),
-            )
-        if not self._is_prop_type(justification.type):
-            raise self.fail("type", "assert 'by' justification must be a proof of a proposition", by_node)
+        justification = self._instantiate_by_justification(justification, by_node, goal_whnf, environment, facts)
         if goal_whnf.kind == "ex":
             if self._try_unify(justification.type, goal):
                 return justification.term
