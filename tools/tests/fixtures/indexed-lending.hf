@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: Apache-2.0
+module IndexedLending;
+
+public usize MarkThroughHit(ref Span<byte> values, byte key)
+    ~> writes(values)
+    requires values.CanRead && values.CanWrite
+{
+    foreach (ref byte item, let i in values)
+    {
+        if (item == key)
+        {
+            item = 9u8;
+            return i;
+        }
+        if (i == 0usize)
+        {
+            item = 7u8;
+            continue;
+        }
+        if (item == 0u8)
+        {
+            item = 8u8;
+            break;
+        }
+        item = 1u8;
+    }
+    return values.Length;
+}
+
+public Unit CopyInto(ref Span<byte> dst, in Span<byte> src)
+    ~> reads(src), writes(dst)
+    requires dst.CanRead && dst.CanWrite
+    requires src.CanRead
+    requires dst.Length <= src.Length
+    requires dst.Disjoint(src)
+{
+    foreach (ref item, let i in dst)
+    {
+        item = src[i];
+    }
+}
+
+public usize CountBefore(in Span<byte> values, byte key)
+    ~> reads(values)
+    requires values.CanRead
+{
+    var count = 0usize;
+    foreach (let item, let i in values)
+        invariant count == i
+    {
+        if (item == key)
+        {
+            break;
+        }
+        count = i + 1usize;
+    }
+    return count;
+}

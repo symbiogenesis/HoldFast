@@ -77,8 +77,8 @@ public Nat Check(
     foreach (let byte typedItem @ q + r in vec) {
         Inspect(typedItem);
     }
-    foreach (in byte inItem @ q * r in vec) {
-        Inspect(inItem);
+    foreach (in byte inItem @ q * r, let position in vec) {
+        Inspect(inItem, position);
     }
     foreach (ref byte refItem @ Domain(s, r) in vec) {
         Inspect(refItem);
@@ -178,6 +178,20 @@ public record GradedStruct<grade s : NatExact, grade r : NatExact, grade q : Nat
         ensure("grade" in ranges[name], f"foreach {name} missing grade")
     ensure("grade" not in colls["plain"], "ungraded foreach_collection should omit 'grade'")
     ensure("grade" not in ranges["plainRange"], "ungraded foreach should omit 'grade'")
+    index = cast("Node", colls["inItem"]["index"])
+    ensure(index["text"] == "position" and _span_bytes(source, index) == b"position",
+           "the index must retain its own spelling and span")
+    ensure("index" not in colls["plain"], "ordinary collection loops must omit 'index'")
+    for replacement in (None, colls["inItem"]["name"], {**index, "text": "forged"}):
+        tampered = copy.deepcopy(result)
+        target = next(n for n in _nodes(tampered["ast"], "foreach_collection") if "index" in n)
+        if replacement is None:
+            del target["index"]
+        else:
+            target["index"] = replacement
+        with raises(HoldFastError, msg="missing or forged index escaped the surface protocol") as raised:
+            _SurfaceSyntaxDecoder(source).decode(tampered)
+        ensure(raised.exception.kind == "protocol", "wrong error kind for forged index")
 
     # Protocol tamper checks for new optional grade fields
     for kind in ("binding_pattern", "match_motive", "foreach", "foreach_collection"):
@@ -309,6 +323,9 @@ def _refusals_and_surface_and_campaigns() -> None:
         (b"module M; Nat F() => match (x) { Box(y @) => 0, };", "syntax"),
         (b"module M; Nat F() => match (x) as whole @ : Nat { _ => 0, };", "syntax"),
         (b"module M; Unit F() { foreach (let x @ in xs) {} }", "syntax"),
+        (b"module M; Unit F() { foreach (in x, i in xs) {} }", "syntax"),
+        (b"module M; Unit F() { foreach (ref x, ref i in xs) {} }", "syntax"),
+        (b"module M; Unit F() { foreach (let x, let i, let j in xs) {} }", "syntax"),
         (b"module M; Unit F() { let x = shared ref; }", "syntax"),
         (b"module M; Unit F(shared ref) {}", "syntax"),
         (b"module M; Unit F(shared T x) {}", "syntax"),

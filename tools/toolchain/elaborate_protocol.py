@@ -136,7 +136,7 @@ _OPTIONAL_FIELDS = {
     "as_pattern": {"grade"},
     "match_motive": {"grade"},
     "foreach": {"grade"},
-    "foreach_collection": {"grade"},
+    "foreach_collection": {"grade", "index"},
     "case": {"guard"},
     "expression_case": {"guard"},
     "quantifier": {"guard"},
@@ -735,6 +735,14 @@ class _SurfaceSyntaxDecoder:
             if node.get("grade") is not None:
                 cursor = self._token(node, cursor, b"@")
                 cursor = self._child(node, span, cursor, node["grade"])
+            if "index" in node:
+                index = node["index"]
+                if (not isinstance(index, dict) or not isinstance(name := index.get("text"), str)
+                        or "." in name or not _IDENTIFIER.fullmatch(name)):
+                    raise self.error("protocol", "collection index requires an unqualified name", node)
+                cursor = self._token(node, cursor, b",")
+                cursor = self._token(node, cursor, b"let")
+                cursor = self._child(node, span, cursor, index)
             cursor = self._token(node, cursor, b"in")
             cursor = self._child(node, span, cursor, node["collection"])
             cursor = self._token(node, cursor, b")")

@@ -47,6 +47,56 @@ class _LendingExit:
     stop: _Term | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _CollectionIteration:
+    kind: Literal["span", "slots", "vec", "seq"]
+    owner: str | None
+    collection: _Binding
+    element_type: _Term
+    arguments: tuple[_Term, ...]
+    length: _Term
+    position: str | None
+
+    @property
+    def index_type(self) -> _Term:
+        return _USIZE if self.kind in {"span", "slots"} else _NAT
+
+    def literal(self, value: int) -> _Term:
+        return _int_term(_INT_SPECS["usize"], value) if self.index_type == _USIZE else _term("nat", value=value)
+
+    def index(self, ordinal: _Term) -> _Term:
+        return _app(_constant("nat_to_usize"), ordinal) if self.index_type == _USIZE else ordinal
+
+    def count(self) -> _Term:
+        return _app(_constant("int_to_nat_usize"), self.length) if self.index_type == _USIZE else self.length
+
+    def step(self, index: _Term) -> _Term:
+        return _apps(_constant("int_add_usize" if self.index_type == _USIZE else "+"), index, self.literal(1))
+
+    def bound(self, index: _Term) -> _Term:
+        return _apps(_constant("int_lt_usize" if self.index_type == _USIZE else "<"), index, self.length)
+
+    def at(self, environment: dict[str, _Binding], index: _Term) -> dict[str, _Binding]:
+        if self.position is None:
+            return environment
+        return {**environment, self.position: _Binding(index, self.index_type)}
+
+    def restore_slots(self, updated: _Term, *, after_tail: bool = False) -> _Term:
+        # Element writes visit only the live prefix. The code after the loop may also grow it.
+        original = self.collection.term
+        args = self.arguments
+        return _apps(
+            _constant("Slots_Mk"), *args,
+            _apps(_constant("Slots_Base"), *args, original),
+            _apps(_constant("Slots_LiveCount"), *args, updated) if after_tail else self.length,
+            _apps(_constant("Slots_Tag"), *args, original),
+            _apps(_constant("Slots_PermRead"), *args, original),
+            _apps(_constant("Slots_PermWrite"), *args, original),
+            _apps(_constant("Slots_RepModel"), *args, updated),
+            _apps(_constant("Slots_Model"), *args, updated),
+        )
+
+
 class _StatementsMixin:
     @contextmanager
     def _inline_proof_scope(self: _Elaborator) -> Generator[None]:
@@ -3532,36 +3582,25 @@ class _StatementsMixin:
             and (self._root_span(binding.term) == root or self.free(binding.term) & backing_variables)
         }
 
-    def _elaborate_foreach_collection_statement(
-        self: _Elaborator,
-        statement: Node,
-        extended: dict[str, _Binding],
-        facts: tuple[_Binding, ...],
-    ) -> dict[str, _Binding]:
+    def _collection_iteration(
+        self: _Elaborator, statement: Node, extended: dict[str, _Binding],
+    ) -> _CollectionIteration:
         self.site = statement
         mode = cast("str", statement["mode"])
         var_name = self.name(statement["name"])
+        position = self.name(statement["index"]) if "index" in statement else None
+        if position is not None and (position in extended or position in {var_name, "_"}):
+            raise self.fail("name", f"duplicate or invalid collection index '{position}'", cast("Node", statement["index"]))
+        if var_name in extended:
+            raise self.fail("name", f"duplicate collection element '{var_name}'", cast("Node", statement["name"]))
         coll_node = self._unwrap_group(self.node(statement["collection"]))
         if coll_node["kind"] == "range":
-            if mode != "value":
-                raise self.fail("type", "range iteration only supports 'let' value elements", statement)
-            return self._elaborate_foreach_statement(
-                {
-                    "kind": "foreach",
-                    "span": statement["span"],
-                    "name": statement["name"],
-                    "type": statement["type"],
-                    "range": coll_node,
-                    "contracts": statement["contracts"],
-                    "body": statement["body"],
-                },
-                extended,
-                facts,
-            )
+            raise self.fail("type", "an index binder requires collection iteration", coll_node)
         coll_name = self.name(coll_node["name"]) if coll_node["kind"] == "name" else None
         if coll_name is not None and coll_name in self.frozen_collections:
             raise self.fail("type", f"collection '{coll_name}' is already being iterated", coll_node)
         coll_b = self.expression(coll_node, extended)
+        self._consume_call_updates(extended, coll_node)
         if mode == "ref":
             if coll_name is None or coll_name not in self.mutable_locals:
                 raise self.fail(
@@ -3575,21 +3614,16 @@ class _StatementsMixin:
                     f"cannot iterate with 'ref' over read-only 'in' parameter '{coll_name}'",
                     coll_node,
                 )
-        coll_ty = self.whnf(coll_b.type)
-        c_head, c_args = self.spine(coll_ty)
-        kind_tag = ""
-        if c_head == _constant("Span") and len(c_args) == 1 and self.whnf(c_args[0]) == _U8:
-            kind_tag = "span"
-            elem_type = _U8
+        kind_tag, elem_type, c_args = self._collection_kind_and_elem(coll_b.type, coll_node)
+        if mode == "value" and self._is_non_copyable_type(elem_type):
+            raise self.fail("type", "value iteration requires a copyable element type", statement)
+        if kind_tag == "span":
             self._check_span_can_read(coll_b.term, extended, coll_node)
             self._check_span_view_use(coll_b.term, extended, coll_node, use="read")
             if mode == "ref":
                 self._check_span_can_write(coll_b.term, extended, coll_node)
             len_t = self.whnf(_apps(_constant("Span_Length"), _U8, coll_b.term))
-            concrete_len = cast("int", len_t.value) if len_t.kind == "int" else None
-        elif c_head == _constant("Slots") and len(c_args) == 2:
-            kind_tag = "slots"
-            elem_type = c_args[0]
+        elif kind_tag == "slots":
             slots_cap = c_args[1]
             can_r = _apps(_constant("Slots_CanRead"), elem_type, slots_cap, coll_b.term)
             if not self._prove_bool_precondition(can_r, extended):
@@ -3598,31 +3632,75 @@ class _StatementsMixin:
                 can_w = _apps(_constant("Slots_CanWrite"), elem_type, slots_cap, coll_b.term)
                 if not self._prove_bool_precondition(can_w, extended):
                     raise self.fail("type", "cannot prove Slots.CanWrite for 'ref' collection iteration", coll_node)
-            live_t = self.whnf(_apps(_constant("Slots_LiveCount"), elem_type, slots_cap, coll_b.term))
-            concrete_len = cast("int", live_t.value) if live_t.kind == "int" else None
-        elif c_head == _constant("Vec") and len(c_args) == 2:
-            kind_tag = "vec"
-            elem_type = c_args[0]
+            len_t = self.whnf(_apps(_constant("Slots_LiveCount"), elem_type, slots_cap, coll_b.term))
+        elif kind_tag == "vec":
             len_t = self.whnf(c_args[1])
-            concrete_len = cast("int", len_t.value) if len_t.kind == "nat" else None
-        elif c_head == _constant("Seq") and len(c_args) == 1:
+        else:
             if mode == "ref":
                 raise self.fail(
                     "type", "pure sequence 'Seq<T>' does not support mutable 'ref' element iteration", statement
                 )
-            kind_tag = "seq"
-            elem_type = c_args[0]
-            cnt_t = self.whnf(_apps(_constant("Seq_Count"), elem_type, coll_b.term))
-            concrete_len = cast("int", cnt_t.value) if cnt_t.kind == "nat" else None
-        else:
-            raise self.fail(
-                "type",
-                "foreach collection must have type Vec<T, n>, Span<byte>, Slots<T, capacity> or Seq<T>",
-                coll_node,
-            )
+            len_t = self.whnf(_apps(_constant("Seq_Count"), elem_type, coll_b.term))
         if statement["type"] is not None:
             ann_type = self.type(self.node(statement["type"]), extended)
             self.unify(elem_type, ann_type)
+        if mode == "ref" and coll_name is not None:
+            if coll_name in self.local_borrows or coll_name in self.slice_views:
+                raise self.fail("unsupported", "lending iteration requires a direct collection owner", coll_node)
+            aliases = self._symbolic_span_aliases(coll_name, extended) if kind_tag == "span" else set()
+            suspended = aliases | {coll_name}
+            checked_sources: set[str] = set()
+            for use in _walk(self.node(statement["body"])):
+                if use["kind"] != "name":
+                    continue
+                name = self.name(use["name"])
+                if name in suspended:
+                    owner = "Span owner" if kind_tag == "span" else "collection"
+                    raise self.fail("type", f"cannot access suspended {owner} '{coll_name}' during element iteration", use)
+                if kind_tag == "span" and name in extended and name not in checked_sources:
+                    source = extended[name]
+                    if self.whnf(source.type) == _app(_constant("Span"), _U8):
+                        self._check_span_disjoint(coll_b.term, source.term, extended, use, operation="foreach")
+                    checked_sources.add(name)
+            if aliases:
+                names = ", ".join(sorted(aliases))
+                raise self.fail("type", f"cannot establish exclusive iteration of '{coll_name}' with retained "
+                                f"Span views or aliases ({names})", statement)
+        return _CollectionIteration(kind_tag, coll_name, coll_b, elem_type, c_args, len_t, position)
+
+    def _iteration_element(
+        self: _Elaborator, iteration: _CollectionIteration, collection: _Term, index: _Term,
+    ) -> _Term:
+        elem = iteration.element_type
+        if iteration.kind == "span":
+            return _apps(_constant("Span_Read"), _U8, collection, index)
+        if iteration.kind == "slots":
+            model = _apps(_constant("Slots_Model"), *iteration.arguments, collection)
+            default = self._sequence_lookup_default(elem, model)
+            return _apps(_constant("Slots_Read"), *iteration.arguments, default, collection, index)
+        model = (self.whnf(_apps(_constant("Vec_Model"), *iteration.arguments, collection))
+                 if iteration.kind == "vec" else collection)
+        return _apps(_constant("Seq_At"), elem, self._sequence_lookup_default(elem, model), model, index)
+
+    def _elaborate_foreach_collection_statement(
+        self: _Elaborator,
+        statement: Node,
+        extended: dict[str, _Binding],
+        facts: tuple[_Binding, ...],
+    ) -> dict[str, _Binding]:
+        mode = cast("str", statement["mode"])
+        var_name = self.name(statement["name"])
+        coll_node = self._unwrap_group(self.node(statement["collection"]))
+        if coll_node["kind"] == "range" and "index" not in statement:
+            if mode != "value":
+                raise self.fail("type", "range iteration only supports 'let' value elements", statement)
+            return self._elaborate_foreach_statement(
+                {**statement, "kind": "foreach", "range": coll_node}, extended, facts,
+            )
+        iteration = self._collection_iteration(statement, extended)
+        kind_tag, coll_name, coll_b = iteration.kind, iteration.owner, iteration.collection
+        elem_type, c_args = iteration.element_type, iteration.arguments
+        concrete_len = cast("int", iteration.length.value) if iteration.length.kind in {"nat", "int"} else None
         contracts = self.nodes(statement["contracts"])
         body_node = self.node(statement["body"], "block")
         saved_mutable = set(self.mutable_locals)
@@ -3631,69 +3709,38 @@ class _StatementsMixin:
             self.frozen_collections.add(coll_name)
         self.in_loop_depth += 1
         try:
-            self._check_loop_invariants(contracts, extended, statement, "entry")
-            self._eval_loop_decreases(contracts, extended)
+            entry = iteration.at(extended, iteration.literal(0))
+            self._check_loop_invariants(contracts, entry, statement, "entry")
+            self._eval_loop_decreases(contracts, entry)
             cur_env = dict(extended)
-            if concrete_len is not None and 0 <= concrete_len <= 64:
+            if concrete_len is not None and 0 < concrete_len <= 64:
                 cur_coll_term = coll_b.term
                 for idx in range(concrete_len):
-                    if kind_tag == "span":
-                        idx_u = _int_term(_INT_SPECS["usize"], idx)
-                        elem_term = self.whnf(_apps(_constant("Span_Read"), _U8, cur_coll_term, idx_u))
-                    elif kind_tag == "slots":
-                        idx_u = _int_term(_INT_SPECS["usize"], idx)
-                        model = _apps(_constant("Slots_Model"), elem_type, c_args[1], cur_coll_term)
-                        d_val = self._sequence_lookup_default(elem_type, model)
-                        elem_term = self.whnf(
-                            _apps(_constant("Slots_Read"), elem_type, c_args[1], d_val, cur_coll_term, idx_u)
-                        )
-                    else:
-                        seq_m = (
-                            self.whnf(_apps(_constant("Vec_Model"), elem_type, c_args[1], cur_coll_term))
-                            if kind_tag == "vec"
-                            else cur_coll_term
-                        )
-                        d_val = self._sequence_lookup_default(elem_type, seq_m)
-                        elem_term = self.whnf(
-                            _apps(_constant("Seq_At"), elem_type, d_val, seq_m, _term("nat", value=idx))
-                        )
-                    iter_env = dict(cur_env)
+                    idx_term = iteration.literal(idx)
+                    elem_term = self.whnf(self._iteration_element(iteration, cur_coll_term, idx_term))
+                    iter_env = iteration.at(dict(cur_env), idx_term)
+                    iter_env[var_name] = _Binding(elem_term, elem_type)
                     if mode == "ref":
                         self.mutable_locals.add(var_name)
-                        iter_env[var_name] = _Binding(elem_term, elem_type)
                     else:
                         self.mutable_locals.discard(var_name)
-                        if mode == "in":
-                            v_fresh = self.fresh(elem_type)
-                            self.readonly_span_vars.add(cast("int", v_fresh.value))
-                            iter_env[var_name] = _Binding(elem_term, elem_type)
-                        else:
-                            iter_env[var_name] = _Binding(elem_term, elem_type)
                     before_m = self._eval_loop_decreases(contracts, iter_env)
                     after_iter, ctrl = self._elaborate_non_returning_block(body_node, iter_env, facts)
                     for k in list(cur_env):
                         if k != var_name and k in after_iter and k in self.mutable_locals:
                             cur_env[k] = after_iter[k]
                     if mode == "ref" and coll_name is not None:
-                        new_elem = after_iter[var_name].term
-                        if kind_tag == "span":
-                            idx_u = _int_term(_INT_SPECS["usize"], idx)
-                            cur_coll_term = _apps(_constant("Span_Write"), _U8, cur_coll_term, idx_u, new_elem)
-                            cur_env[coll_name] = _Binding(cur_coll_term, coll_b.type)
-                        elif kind_tag == "slots":
-                            idx_u = _int_term(_INT_SPECS["usize"], idx)
-                            cur_coll_term = _apps(
-                                _constant("Slots_Write"), elem_type, c_args[1], cur_coll_term, idx_u, new_elem
-                            )
-                            cur_env[coll_name] = _Binding(cur_coll_term, coll_b.type)
-                        elif kind_tag == "vec":
-                            cur_coll_term = self._update_vec_at(elem_type, cur_coll_term, idx, new_elem)
-                            cur_env[coll_name] = _Binding(cur_coll_term, coll_b.type)
+                        cur_coll_term = self._update_collection_element(
+                            cur_env[coll_name], idx_term, after_iter[var_name].term, statement,
+                        )
+                        cur_env[coll_name] = _Binding(cur_coll_term, coll_b.type)
+                        self._note_runtime_write(coll_node)
                     if ctrl == "break":
-                        self._check_loop_invariants(contracts, cur_env, statement, "break")
+                        self._check_loop_invariants(contracts, iteration.at(cur_env, idx_term), statement, "break")
                         break
-                    established = self._check_loop_invariants(contracts, cur_env, statement, "step")
-                    self._check_loop_decreases(before_m, cur_env, "step", established)
+                    check_env = iteration.at(cur_env, iteration.literal(idx + 1))
+                    established = self._check_loop_invariants(contracts, check_env, statement, "step")
+                    self._check_loop_decreases(before_m, check_env, "step", established)
                 return cur_env
 
             # Symbolic collection iteration
@@ -3703,35 +3750,27 @@ class _StatementsMixin:
                 if mname in sym_env and mname not in {var_name, coll_name}:
                     m_ty = sym_env[mname].type
                     sym_env[mname] = _Binding(self.fresh(m_ty), m_ty)
-            lends_span = mode == "ref" and kind_tag == "span"
-            span_owner = None
-            owner_access = None
-            aliases: set[str] = set()
+            owner = coll_name if mode == "ref" else None
             ordinal = self.fresh(_NAT)
-            index = _app(_constant("nat_to_usize"), ordinal)
-            if (lends_span and coll_name is not None and coll_name != var_name
-                    and coll_name not in self.local_borrows and coll_name not in self.slice_views):
-                # Write through the element at exit. Other access needs checked alias liveness and restoration.
-                aliases = self._symbolic_span_aliases(coll_name, extended)
-                suspended = aliases | {coll_name}
-                owner_access = next(
-                    (node for node in _walk(body_node)
-                     if node["kind"] == "name" and self.name(node["name"]) in suspended), None,
-                )
-                if owner_access is None and not aliases:
-                    span_owner = coll_name
-                    sym_env[span_owner] = _Binding(self.fresh(coll_b.type), coll_b.type)
-            elem_var = self.fresh(elem_type)
+            index = iteration.index(ordinal)
+            sym_env = iteration.at(sym_env, index)
+            if owner is not None:
+                sym_env[owner] = _Binding(self.fresh(coll_b.type), coll_b.type)
+            source = sym_env[owner].term if owner is not None else coll_b.term
+            scalar = self._static_scalar_kind(self.whnf(elem_type)) is not None
+            elem_var = self._iteration_element(iteration, source, index) if scalar else self.fresh(elem_type)
             if mode == "ref":
                 self.mutable_locals.add(var_name)
             else:
                 self.mutable_locals.discard(var_name)
-                if mode == "in":
+                if mode == "in" and not scalar:
                     self.readonly_span_vars.add(cast("int", elem_var.value))
             sym_env[var_name] = _Binding(elem_var, elem_type)
             saved_facts_len = len(self.active_facts)
-            if span_owner is not None:
-                current = sym_env[span_owner].term
+            if iteration.position is not None:
+                self.active_facts.append(iteration.bound(index))
+            if owner is not None and kind_tag == "span":
+                current = sym_env[owner].term
                 length = _apps(_constant("Span_Length"), _U8, current)
                 entry_length = _apps(_constant("Span_Length"), _U8, coll_b.term)
                 self.active_facts.extend((
@@ -3753,35 +3792,29 @@ class _StatementsMixin:
                     self.active_facts.append(self.whnf(_app(f_args[2], elem_var)))
             assumed = self._assume_loop_invariants(contracts, sym_env)
             self.active_facts.extend(assumed)
-            prior_element_write = lends_span and var_name in self.runtime_writes
-            if lends_span:
+            prior_element_write = owner is not None and var_name in self.runtime_writes
+            if owner is not None:
                 self.runtime_writes.discard(var_name)
-            lending_exit = _LendingExit() if lends_span else None
+            lending_exit = _LendingExit()
             stop_after = None
             try:
                 before_sym_m = self._eval_loop_decreases(contracts, sym_env)
                 after_sym, control = self._elaborate_non_returning_block(
                     body_node, sym_env, facts, lending_exit=lending_exit,
                 )
-                if span_owner is not None:
-                    if control == "break":
-                        stop_after = _term("bool", value=1)
-                    elif lending_exit is not None:
-                        stop_after = lending_exit.stop
-                writes_element = after_sym[var_name].term != elem_var or (
-                    lends_span and var_name in self.runtime_writes
-                )
+                stop_after = _term("bool", value=1) if control == "break" else lending_exit.stop
+                writes_element = after_sym[var_name].term != elem_var or var_name in self.runtime_writes
                 step_env = dict(sym_env)
                 for k in list(sym_env):
                     if k != var_name and k in after_sym and k in self.mutable_locals:
                         step_env[k] = after_sym[k]
-                if span_owner is not None and writes_element:
-                    current = sym_env[span_owner]
-                    if step_env[span_owner] != current:
-                        raise self.fail("type", f"cannot mutate suspended Span owner '{span_owner}' during element iteration",
+                if owner is not None and writes_element:
+                    current = sym_env[owner]
+                    if step_env[owner] != current:
+                        raise self.fail("type", f"cannot mutate suspended owner '{owner}' during element iteration",
                                         statement)
-                    step_env[span_owner] = _Binding(
-                        _apps(_constant("Span_Write"), _U8, current.term, index, after_sym[var_name].term), current.type,
+                    step_env[owner] = _Binding(
+                        self._update_collection_element(current, index, after_sym[var_name].term, statement), current.type,
                     )
                     self._note_runtime_write(coll_node)
                 if stop_after is not None:
@@ -3793,44 +3826,39 @@ class _StatementsMixin:
                 if stop_after != _term("bool", value=1):
                     if stop_after is not None:
                         self.active_facts.append(self._negate_bool_term(stop_after))
-                    established = self._check_loop_invariants(contracts, step_env, statement, "inductive step")
-                    self._check_loop_decreases(before_sym_m, step_env, "inductive step", established)
+                    check_env = iteration.at(step_env, iteration.step(index))
+                    established = self._check_loop_invariants(contracts, check_env, statement, "inductive step")
+                    self._check_loop_decreases(before_sym_m, check_env, "inductive step", established)
             finally:
+                if owner is not None:
+                    self.runtime_writes.discard(var_name)
                 if prior_element_write:
                     self.runtime_writes.add(var_name)
                 self.uninitialized_out_params = saved_uninit
                 del self.active_facts[saved_facts_len:]
-            if mode == "ref" and span_owner is None and writes_element:
-                if owner_access is not None:
-                    raise self.fail("type", f"cannot access suspended Span owner '{coll_name}' during element iteration",
-                                    owner_access)
-                if aliases:
-                    names = ", ".join(sorted(aliases))
-                    raise self.fail("type", f"cannot establish exclusive iteration of '{coll_name}' with retained "
-                                    f"Span views or aliases ({names})", statement)
-                raise self.fail("unsupported", "symbolic mutable element iteration needs represented writeback", statement)
             if stop_after is None and self._contains_break_statement(body_node):
                 raise self.fail("unsupported", "symbolic collection break needs a represented early-exit state", statement)
             changed = [name for name in extended if name in self.mutable_locals and name != var_name
                        and sym_env[name].term != step_env[name].term]
-            if changed:
-                if span_owner is not None:
-                    element = _apps(_constant("Span_Read"), _U8, sym_env[span_owner].term, index)
-                    count = _app(_constant("int_to_nat_usize"), _apps(_constant("Span_Length"), _U8, coll_b.term))
-                else:
-                    default = self._sequence_lookup_default(elem_type, coll_model)
-                    element = _apps(_constant("Seq_At"), elem_type, default, coll_model, ordinal)
-                    count = _apps(_constant("Seq_Count"), elem_type, coll_model)
-                for name in changed:
-                    step_env[name] = _Binding(self.substitute(step_env[name].term, cast("int", elem_var.value), element),
-                                              step_env[name].type)
-                if stop_after is not None:
-                    stop_after = self.substitute(stop_after, cast("int", elem_var.value), element)
-                cur_env = self._fold_loop(extended, sym_env, step_env, changed, count, ordinal, stop_after=stop_after)
-                if span_owner is not None and span_owner in changed:
-                    restored = _apps(_constant("Span_ReplaceStore"), _U8, coll_b.term, cur_env[span_owner].term)
-                    cur_env[span_owner] = _Binding(restored, coll_b.type)
-            post_assumed = self._assume_loop_invariants(contracts, cur_env)
+            if changed and concrete_len != 0:
+                if not scalar:
+                    element = self._iteration_element(iteration, source, index)
+                    variable = cast("int", elem_var.value)
+                    for name in changed:
+                        binding = step_env[name]
+                        step_env[name] = _Binding(self.substitute(binding.term, variable, element), binding.type)
+                    if stop_after is not None:
+                        stop_after = self.substitute(stop_after, variable, element)
+                cur_env = self._fold_loop(extended, sym_env, step_env, changed, iteration.count(), ordinal, stop_after=stop_after)
+                if kind_tag == "span" and owner is not None and owner in changed:
+                    restored = _apps(_constant("Span_ReplaceStore"), _U8, coll_b.term, cur_env[owner].term)
+                    cur_env[owner] = _Binding(restored, coll_b.type)
+                if kind_tag == "slots" and owner is not None and owner in changed:
+                    cur_env[owner] = _Binding(iteration.restore_slots(cur_env[owner].term), coll_b.type)
+            if iteration.position is not None and stop_after is not None:
+                # A break establishes the invariant at its own index, which may precede exhaustion.
+                return cur_env
+            post_assumed = self._assume_loop_invariants(contracts, iteration.at(cur_env, iteration.length))
             self.active_facts.extend(post_assumed)
             return cur_env
         finally:
@@ -3992,21 +4020,6 @@ class _StatementsMixin:
         if kind == "open_invariant":
             return self._contains_break_statement(self.node(node["body"]))
         return False
-
-    def _update_vec_at(self: _Elaborator, elem_type: _Term, vec_term: _Term, target_idx: int, new_val: _Term) -> _Term:
-        v_w = self.whnf(vec_term)
-        head, args = self.spine(v_w)
-        if head == _constant("VCons") and len(args) == 4:
-            if target_idx == 0:
-                return _apps(_constant("VCons"), args[0], args[1], new_val, args[3])
-            return _apps(
-                _constant("VCons"),
-                args[0],
-                args[1],
-                args[2],
-                self._update_vec_at(elem_type, args[3], target_idx - 1, new_val),
-            )
-        return vec_term
 
     def block(self: _Elaborator, node: Node, environment: dict[str, _Binding], expected: _Term | None = None,
               *, facts: tuple[_Binding, ...] = ()) -> _Binding:
@@ -4280,7 +4293,18 @@ class _StatementsMixin:
                 if kind == "foreach_collection":
                     coll_node = self._unwrap_group(self.node(statement["collection"]))
                     if (
+                        coll_node["kind"] != "range"
+                        and index < len(statements) - 1
+                        and self._stmt_may_return(self.node(statement["body"], "block"))
+                    ):
+                        return finish(
+                            self._elaborate_general_returning_loop(
+                                statement, statements[index + 1:], extended, expected, (*active_facts, *statement_facts)
+                            )
+                        )
+                    if (
                         coll_node["kind"] == "range"
+                        and "index" not in statement
                         and statement["mode"] == "value"
                         and index < len(statements) - 1
                         and self._stmt_may_return(self.node(statement["body"], "block"))

@@ -55,9 +55,9 @@ public usize Find(in Span<byte> keys, byte key)
     ~> reads(keys)
     requires keys.CanRead
 {
-    foreach (let i in 0usize .. keys.Length)
+    foreach (in item, let i in keys)
     {
-        if (keys[i] == key)
+        if (item == key)
         {
             return i;
         }

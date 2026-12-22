@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Literal, cast
 
 from toolchain import loans, regions
 from toolchain.ast import HoldFastError
-from toolchain.elaborate_declarations import _RESTORED_SPAN_FIELDS
+from toolchain.elaborate_declarations import _RESTORED_SLOTS_FIELDS, _RESTORED_SPAN_FIELDS
 from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
@@ -1748,6 +1748,8 @@ class _BorrowMixin:
         contracts = self.nodes(statement["contracts"])
         body_node = self.node(statement["body"], "block")
         body_stmts = self.nodes(body_node["statements"])
+        iteration = self._collection_iteration(statement, extended) if kind == "foreach_collection" else None
+        lending = iteration is not None and statement["mode"] == "ref"
         ref_snap_names = tuple(
             n for n in sorted(self.entry_env) if n in self.mutable_locals and n in extended
         )
@@ -1794,15 +1796,45 @@ class _BorrowMixin:
                         self.active_facts.append(sym_cond)
                     self.active_facts.extend(range_facts)
                     self.active_facts.extend(self._assume_loop_invariants(contracts, sym_env))
+                    local_names: tuple[str, ...] = ()
+                    if iteration is not None:
+                        name = self.name(statement["name"])
+                        source = iteration.collection.term
+                        if lending and iteration.owner is not None:
+                            source = sym_env[iteration.owner].term
+                            local_names = (name,)
+                            self.mutable_locals.add(name)
+                        element = self._iteration_element(iteration, source, iteration.index(ordinal))
+                        sym_env[name] = _Binding(element, iteration.element_type)
                     body_acc, _, _ = self._elaborate_returning_block(
                         body_stmts,
                         sym_env,
                         ret_type,
                         facts,
                         allow_break=True,
-                        snap_names=ref_snap_names,
-                        state_names=state_names,
+                        snap_names=(*local_names, *ref_snap_names),
+                        state_names=(*local_names, *state_names),
                     )
+                    if local_names and iteration is not None and iteration.owner is not None:
+                        owner, position = iteration.owner, iteration.index(ordinal)
+                        self._note_runtime_write(self.node(statement["collection"]))
+
+                        def restore(packed: _Term, names: tuple[str, ...], head_type: _Term) -> _Term:
+                            head, values = self._unpack_names_with_head(
+                                (*local_names, *names), sym_env, _Binding(packed, self.infer(packed)), head_type,
+                            )
+                            if owner in values:
+                                current = values[owner]
+                                updated = self._update_collection_element(current, position, values[local_names[0]].term, statement)
+                                values[owner] = _Binding(updated, current.type)
+                            return self._pack_names_with_head(head, names, values)
+
+                        # End the element loan before carrying state to the next step or returning it.
+                        body_acc = self._sum_match_result(
+                            body_acc, self.infer(body_acc), acc_type,
+                            lambda ret: _term("inl", ret_pack_t, cont_state_t, restore(ret, ref_snap_names, ret_type)),
+                            lambda cont: _term("inr", ret_pack_t, cont_state_t, restore(cont, state_names, _LOOP_CONTROL)),
+                        )
                     if sym_cond is None or not self._prove_bool_precondition(self._negate_bool_term(sym_cond), sym_env):
                         measures = self._eval_loop_decreases(contracts, sym_env)
                         if sym_cond is not None:
@@ -1838,6 +1870,26 @@ class _BorrowMixin:
                 bound_count = self._loop_nat(measure, spec)
                 self._check_loop_invariants(contracts, extended, statement, "entry")
                 final_acc = _run_natfold(bound_count, self.fresh(_NAT), {}, cond_node=cond_node)
+            elif iteration is not None:
+                entry = iteration.at(extended, iteration.literal(0))
+                self._check_loop_invariants(contracts, entry, statement, "entry")
+                self._eval_loop_decreases(contracts, entry)
+                ordinal = self.fresh(_NAT)
+                index = iteration.index(ordinal)
+                next_index = None
+                if iteration.position is not None:
+                    next_index = iteration.position, _Binding(iteration.step(index), iteration.index_type)
+                if iteration.owner is not None:
+                    self.frozen_collections.add(iteration.owner)
+                try:
+                    final_acc = _run_natfold(
+                        iteration.count(), ordinal, iteration.at({}, index),
+                        range_facts=(iteration.bound(index),), next_index=next_index,
+                    )
+                finally:
+                    if iteration.owner is not None:
+                        self.frozen_collections.discard(iteration.owner)
+                    self.mutable_locals = set(saved_mutable)
             else:
                 # foreach range loop with general returns
                 start_term, end_term, elem_type, elem_spec, var_name, _, _ = self._parse_foreach_range(
@@ -1883,6 +1935,9 @@ class _BorrowMixin:
                 post_unpacked[name] = _Binding(
                     _apps(_constant("Span_ReplaceStore"), _U8, extended[name].term, updated.term), updated.type,
                 )
+            if lending and iteration.kind == "slots" and iteration.owner is not None:
+                updated = post_unpacked[iteration.owner]
+                post_unpacked[iteration.owner] = _Binding(iteration.restore_slots(updated.term), updated.type)
             fall_env = dict(extended)
             fall_env.update(post_unpacked)
             fall_b = self.block(
@@ -1908,6 +1963,12 @@ class _BorrowMixin:
                     merged = _term("sum_match", m_r, final_acc, l_r, r_r)
                     if rn in preserved_spans and self._same_span_descriptor(fb.term, extended[rn].term):
                         merged = _apps(_constant("Span_ReplaceStore"), _U8, extended[rn].term, merged)
+                    if lending and iteration.kind == "slots" and rn == iteration.owner and all(
+                        self.convertible(_apps(_constant(f"Slots_{field}"), *iteration.arguments, fb.term),
+                                         _apps(_constant(f"Slots_{field}"), *iteration.arguments, extended[rn].term))
+                        for field, _ in _RESTORED_SLOTS_FIELDS if field != "Capacity"
+                    ):
+                        merged = iteration.restore_slots(merged, after_tail=True)
                     merged_refs[rn] = _Binding(merged, r_pack_t)
                 self.final_ref_bindings = merged_refs
             return _Binding(_term("sum_match", final_motive, final_acc, left_fin, right_fin), ret_type)

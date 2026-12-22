@@ -284,6 +284,10 @@ def lint_document(source: bytes, document: Document, checked: tuple[Finding, ...
     bindings = {"parameter", "let", "var", "constant_local", "binding_pattern", "as_pattern", "foreach",
                 "foreach_collection", "out_variable"}
     for item in nodes(document.ast):
+        if (item["kind"] == "foreach_collection" and isinstance(index := item.get("index"), dict)
+                and isinstance(text := index.get("text"), str) and not is_camel_case(text)):
+            site = sites.at(_start(index))
+            findings.append(Finding("HOLDFAST101", f"binding '{text}' should use camelCase", site.line, site.column))
         name = item.get("name")
         if not isinstance(name, dict) or not isinstance(spelling := name.get("text"), str):
             continue
