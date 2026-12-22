@@ -6815,7 +6815,9 @@ def _source_bound_borrows_and_constructive_postconditions() -> None:
         ),
         block=True,
     )
-    _refuses(local_escape, "type", "local-loan-escape")
+    escape = _refuses(local_escape, "type", "local-loan-escape")
+    ensure("caller-owned storage" in escape.message and len(escape.related_spans) == 2,
+           f"missing local origin, exit or repair guidance: {escape}")
 
     exclusive_escape = _Fixture("BorrowExclusiveLoanEscape")
     exclusive_escape.function(
@@ -6828,7 +6830,9 @@ def _source_bound_borrows_and_constructive_postconditions() -> None:
         ),
         block=True,
     )
-    _refuses(exclusive_escape, "type", "exclusive-loan-escape")
+    exclusive = _refuses(exclusive_escape, "type", "exclusive-loan-escape")
+    ensure("Restore the lender" in exclusive.message and len(exclusive.related_spans) == 2,
+           f"missing exclusive origin, exit or restoration guidance: {exclusive}")
 
     stale_prewrite = _Fixture("MutationInvalidatesPrewriteFact")
     stale_prewrite.function(

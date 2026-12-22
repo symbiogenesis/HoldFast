@@ -2571,28 +2571,30 @@ class _BorrowMixin:
                 f"cannot mutate through shared 'in' borrow '{loan_id}' (write-through-shared)",
                 site,
             )
-        if issue.kind == "local-loan-escape":
+        if issue.kind in {"local-loan-escape", "exclusive-loan-escape", "scoped-loan-escape"}:
             loan_id = res[0] if res else ""
-            owner_id = res[1] if len(res) > 1 else ""
-            return self.fail(
-                "type",
-                f"cannot return loan '{loan_id}' borrowed from local variable '{owner_id}' (local-loan-escape)",
-                site,
-            )
-        if issue.kind == "exclusive-loan-escape":
-            loan_id = res[0] if res else ""
-            return self.fail(
-                "type",
-                f"cannot return exclusive 'ref' loan '{loan_id}' (exclusive-loan-escape)",
-                site,
-            )
-        if issue.kind == "scoped-loan-escape":
-            loan_id = res[0] if res else ""
-            return self.fail(
-                "type",
-                f"cannot allow scoped loan '{loan_id}' to escape its scope (scoped-loan-escape)",
-                site,
-            )
+            entry = borrow_origins.get(loan_id)
+            if issue.kind == "local-loan-escape":
+                owner = f"local variable '{entry[0].place.owner}'" if entry else "local storage"
+                message = f"cannot return loan '{loan_id}' of {owner}"
+                advice = "The storage ends on return. Use caller-owned storage or return an owned value."
+            elif issue.kind == "exclusive-loan-escape":
+                message = f"cannot return exclusive 'ref' loan '{loan_id}'"
+                advice = "Restore the lender before returning or tie the result to an allowed input region."
+            else:
+                message = f"cannot allow scoped loan '{loan_id}' to escape its scope"
+                advice = "Finish using this loan and restore its lender inside the scope."
+            origin = lowered.node_sites.get(issue.origin_node or "")
+            if origin is None and entry is not None:
+                origin = entry[1]
+            if origin is not None:
+                start = self.fail("type", "", origin)
+                message += f" borrowed at line {start.line}, column {start.column}"
+            error = self.fail("type", f"{message} ({issue.kind}). {advice}", site)
+            if origin is not None:
+                error.related_spans = tuple((begin, end) for begin, end in
+                                            (cast("list[int]", loc["span"]) for loc in (origin, site)))
+            return error
         if issue.kind == "use-after-owner-move":
             owner_id = res[0] if res else ""
             return self.fail(
