@@ -45,7 +45,7 @@ behind HoldFast's license, minimal-CIC, zero-axiom, statement-digest, and cold
 | Tool | Use |
 | --- | --- |
 | `list_obligations` | Enumerate `.hf` or `tools/rocq/*.v` obligations with locations and SHA-256 statement digests |
-| `probe_proof` | [Try a proof expression](#trying-a-proof-expression) in the local context of a named hole |
+| `probe_proof` | [Compare proof expressions](#trying-a-proof-expression) in the local context of a named hole |
 | `search_premises` | Deterministically retrieve tracked `tools/rocq/*.v` lemmas ranked by identifier/symbol overlap |
 | `step_proof` | Step tactic-by-tactic through a Rocq goal state via pinned `pyrocq-server` |
 | `verify_candidate_proof` | Check a candidate Rocq proof against the exact expected statement digest with cold `rocqchk` |
@@ -67,6 +67,23 @@ proof there. The checker shows the candidate's inferred type when available,
 and on failure gives a diagnostic and the first missing premise it can
 identify. Earlier errors can prevent reaching the site. Other open goals
 can contribute provisional hypotheses.
+
+To compare alternatives, supply `candidates` in place of `candidate`. For
+example, `"candidates": ["Identity(n)", "n", "Identity(n)"]` requests three
+independent observations at one occurrence. The reply gives the original
+source hash, offset, hole, expected type and context once. Each entry of
+`results` carries its own `candidateHash`, `fits`, `inferred`,
+`missingPremise` and `diagnostic`, in request order. A syntax or type error
+in one proposal leaves the other observations available.
+
+A batch accepts one to eight nonblank expressions of up to 4,096 UTF-8
+bytes each. The worker checks the module up to the selected justification
+once. Each branch parses its entire replacement buffer and starts with a
+private copy of the inference state, branch facts, caches and remaining
+work and reduction budgets. All branches share the request's five-second
+deadline and reply size limit. A worker timeout discards the batch.
+The worker releases the [snapshot](../../tools/toolchain/proof_probe.py)
+when the request ends.
 
 Even a fitting candidate leaves the goal unresolved. To establish the
 claim, edit the source and run the [ordinary audit](authoring-tools.md#compiler-commands-and-publication).

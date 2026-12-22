@@ -37,6 +37,7 @@ from toolchain.hashing import (
     sha256_bytes,
 )
 from toolchain.jsonutil import exceeds_nesting, finite_float, unique_object
+from toolchain.proof_probe import MAX_CANDIDATES, checked_candidates
 
 MAX_MCP_LINE_BYTES = 1_048_576
 MAX_MCP_JSON_DEPTH = 64
@@ -131,7 +132,8 @@ _MCP_TOOLS: tuple[dict[str, object], ...] = (
     {
         "name": "probe_proof",
         "description": (
-            "Try one HoldFast proof expression at the zero-based UTF-8 byte offset of '?' in 'by ?name'. "
+            "Try one proof expression (candidate) or an ordered batch (candidates) at the zero-based "
+            "UTF-8 byte offset of '?' in 'by ?name'. Each expression can use up to 4096 UTF-8 bytes. "
             "The supplied module text stays unchanged and the goal remains open. No kernel verdict."
         ),
         "inputSchema": {
@@ -140,8 +142,11 @@ _MCP_TOOLS: tuple[dict[str, object], ...] = (
                 "source": {"type": "string"},
                 "offset": {"type": "integer", "minimum": 0},
                 "candidate": {"type": "string"},
+                "candidates": {"type": "array", "minItems": 1, "maxItems": MAX_CANDIDATES,
+                               "items": {"type": "string", "minLength": 1}},
             },
-            "required": ["source", "offset", "candidate"],
+            "required": ["source", "offset"],
+            "oneOf": [{"required": ["candidate"]}, {"required": ["candidates"]}],
             "additionalProperties": False,
         },
     },
@@ -2409,13 +2414,14 @@ def _dispatch_mcp_tool(
     if tool_name == "probe_proof":
         from toolchain.playground import run_compiler_request
 
-        if set(arguments) != {"source", "offset", "candidate"} or type(arguments["offset"]) is not int:
-            raise ValueError("expected source, integer offset and candidate")
+        key = "candidates" if "candidates" in arguments else "candidate"
+        if set(arguments) != {"source", "offset", key} or type(arguments["offset"]) is not int:
+            raise ValueError("expected source, integer offset and either candidate or candidates")
         source = _require_str_arg(arguments, "source")
-        candidate = _require_str_arg(arguments, "candidate")
+        expressions = checked_candidates(arguments[key]) if key == "candidates" else _require_str_arg(arguments, key)
         with parser.cached_build(root) as compiled:
             return run_compiler_request(
-                {"action": "probe", "source": source, "offset": arguments["offset"], "candidate": candidate},
+                {"action": "probe", "source": source, "offset": arguments["offset"], key: expressions},
                 mathematical_parser=compiled.executable, parser_sha256=file_sha256(compiled.executable),
             )
     if tool_name == "query_rocq_cache":

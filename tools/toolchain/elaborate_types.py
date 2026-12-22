@@ -168,6 +168,10 @@ class _Term:
     def __delattr__(self, name: str) -> None:
         raise AttributeError(f"cannot delete field {name!r}")
 
+    def __deepcopy__(self, _memo: dict[int, object]) -> _Term:
+        """Share immutable terms so forked checkers retain identity-keyed caches."""
+        return self
+
     @override
     def __hash__(self) -> int:
         return self._hash
@@ -339,6 +343,10 @@ class _Binding:
     type: _Term
     generics: int = 0
     constant: bool = False
+
+    def __deepcopy__(self, _memo: dict[int, object]) -> _Binding:
+        """Preserve membership in sets of forbidden binding identities."""
+        return self
 
 
 @dataclass(frozen=True)

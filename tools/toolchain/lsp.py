@@ -369,12 +369,18 @@ class Server:
             if workspace_result is not False:
                 result = workspace_result
             elif method == _PROBE and position is not None and proof_compiler is not None:
+                from toolchain.proof_probe import checked_candidates
+
                 offset = snapshot.position_byte_offset(*position)
-                candidate = _string(params.get("candidate"))
+                if ("candidate" in params) == ("candidates" in params):
+                    _invalid("expected either candidate or candidates")
+                key = "candidates" if "candidates" in params else "candidate"
+                expressions = checked_candidates(params[key]) if key == "candidates" else _string(params[key])
                 observation = proof_compiler({"action": "probe", "source": snapshot.text,
-                                              "offset": offset, "candidate": candidate})
-                if observation.get("sourceHash") != snapshot.source_sha256:
-                    _modified()
+                                              "offset": offset, key: expressions})
+                if (observation.get("sourceHash") != snapshot.source_sha256
+                        or self.documents.get(uri) is not snapshot or uri in self.desynchronized):
+                    return _error(request_id, -32801, "Document changed during proof probe")
                 if not observation.get("ok"):
                     error = _object(observation.get("error"))
                     if error.get("kind") in {"internal", "timeout"}:
@@ -501,7 +507,10 @@ class Server:
                 if self.workspace_symbols is not None:
                     _object(_object(reply.get("result")).get("capabilities"))["workspaceSymbolProvider"] = True
                 if self.proof_compiler is not None:
-                    _object(_object(reply.get("result")).get("capabilities"))["experimental"] = {"probeProof": True}
+                    from toolchain.proof_probe import MAX_CANDIDATES
+
+                    _object(_object(reply.get("result")).get("capabilities"))["experimental"] = {
+                        "probeProof": True, "probeProofMaxCandidates": MAX_CANDIDATES}
                 try:
                     encode_message(reply)
                 except (FrameError, UnicodeError):

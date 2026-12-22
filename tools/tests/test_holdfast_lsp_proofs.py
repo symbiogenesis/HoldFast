@@ -8,6 +8,8 @@ from typing import cast
 from tests.harness import Case, ensure
 from tests.lsp_wire import frame, read_replies, server_command
 from tests.test_holdfast_lsp_projection import _notice, _request
+from toolchain.hashing import sha256_bytes
+from toolchain.lsp import Server
 
 _URI = "untitled:proof.hf"
 _DOCUMENT = {"uri": _URI}
@@ -90,11 +92,16 @@ def _probe_overlay() -> None:
                                                  "position": {"line": 3, "character": 30},
                                                  "candidate": "Four(n)"}, identity)
 
+    def batch(identity: int, version: int) -> dict[str, object]:
+        return _request("holdfast/probeProof", {"textDocument": {**_DOCUMENT, "version": version},
+                                                 "position": {"line": 3, "character": 30},
+                                                 "candidates": ["Four(n)", "n", "Four(n)"]}, identity)
+
     messages = [
         _request("initialize"), _notice("initialized"),
         _notice("textDocument/didOpen", {"textDocument": {**_DOCUMENT, "version": 1,
                                                          "languageId": "holdfast", "text": source}}),
-        probe(2, 1), _change(2, changed), probe(3, 1), probe(4, 2),
+        probe(2, 1), batch(7, 1), _change(2, changed), probe(3, 1), probe(4, 2), batch(8, 1), batch(9, 2),
         _request("textDocument/hover", {"textDocument": _DOCUMENT,
                                         "position": {"line": 3, "character": 30}}, 5),
         _request("shutdown", identity=6), _notice("exit"),
@@ -110,11 +117,38 @@ def _probe_overlay() -> None:
     second = cast("dict[str, object]", replies[4]["result"])
     ensure(second["fits"] is False and second["version"] == 2 and first["sourceHash"] != second["sourceHash"],
            f"returned stale observation: {second}")
+    ensure(cast("dict[str, object]", replies[8]["error"])["code"] == -32801, "accepted stale batch")
+    for identity, cold in ((7, first), (9, second)):
+        response = cast("dict[str, object]", replies[identity]["result"])
+        results = cast("list[dict[str, object]]", response.pop("results"))
+        ensure(len(results) == 3 and results[1]["fits"] is False
+               and results[0] == results[2] and {**response, **results[0]} == cold,
+               "candidate probes diverged from the corresponding versioned cold request")
     ensure("?bound (unresolved)" in str(replies[5]["result"]), "probe replaced the open hole")
+
+
+def _stale_probe() -> None:
+    def edit_during_probe(_request_data: dict[str, object]) -> dict[str, object]:
+        server.handle(_change(2, _OPEN.replace("4", "7")))
+        return {"ok": True, "sourceHash": sha256_bytes(_OPEN.encode())}
+
+    server = Server(checker=lambda _: None, proof_compiler=edit_during_probe)
+    initialized = server.handle(_request("initialize"))
+    ensure("probeProofMaxCandidates" in str(initialized), "batch support missing from server capabilities")
+    server.handle(_notice("initialized"))
+    server.handle(_notice("textDocument/didOpen", {"textDocument": {
+        **_DOCUMENT, "version": 1, "languageId": "holdfast", "text": _OPEN}}))
+    params = {"textDocument": {**_DOCUMENT, "version": 1}, "position": {"line": 2, "character": 30}}
+    for invalid in ({"candidates": []}, {"candidate": "n", "candidates": ["n"]}, {"candidates": [False]}):
+        [reply] = server.handle(_request("holdfast/probeProof", {**params, **invalid}))
+        ensure(cast("dict[str, object]", reply["error"])["code"] == -32602, "invalid batch reached the producer")
+    [reply] = server.handle(_request("holdfast/probeProof", {**params, "candidates": ["n"]}))
+    ensure(cast("dict[str, object]", reply["error"])["code"] == -32801, "probe published after an edit")
 
 
 def cases() -> list[Case]:
     return [
+        Case("LSP proof batches reject mixed inputs and in-flight edits", _stale_probe),
         Case("LSP mathematical proof hover tracks exact open buffer", _proof_overlay, lane="toolchain"),
         Case("LSP mathematical proof probe is read-only and versioned", _probe_overlay, lane="toolchain"),
     ]

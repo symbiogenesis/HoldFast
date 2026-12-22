@@ -38,6 +38,10 @@ def _guarded(step: Form, *, reverse: bool = False) -> _Fixture:
 
 def _decrease() -> None:
     n = _variable("n")
+    circular = _Fixture("Circular")
+    impossible = _binary("==", n, _binary("+", n, _natural(1)))
+    circular.theorem("Bad", (("n", _NAT),), impossible, _assert(impossible, by=_variable("Bad")))
+    _refuses(circular, "type", "must be a direct call")
     step = _call("Nat.SaturatingSub", n, _natural(1))
     gallina = elaborate.elaborate(*_guarded(step).response()).gallina
     ensure("holdfast_affine_ltb_refute" in gallina and not solver_ledger.ledger(gallina),

@@ -267,13 +267,16 @@ and other editor features. Its stdio regression checks a changed unsaved goal,
 reconstruction after repair, Unicode coordinates, and null hover outside a goal.
 [Proof hover controls](../../tools/tests/test_holdfast_lsp_proofs.py)
 
-With this profile, the server advertises `experimental.probeProof`.
+With this profile, the server advertises `experimental.probeProof` and
+`experimental.probeProofMaxCandidates`.
 Send a `holdfast/probeProof` request with `textDocument` containing the open
 URI and current version, a UTF-16 `position` at the question mark, and a
-`candidate` expression. The [proof probe](agent-proof-playbook.md#trying-a-proof-expression)
-returns the buffer version and the result for this occurrence. A stale
-version returns `ContentModified` (`-32801`). The request leaves both the
-buffer and the file unchanged.
+`candidate` expression or a `candidates` array of one to eight expressions.
+The [proof probe](agent-proof-playbook.md#trying-a-proof-expression)
+returns the buffer version and either one observation or the shared goal
+and an ordered `results` array for that occurrence. A stale version or
+a buffer changed during the probe returns `ContentModified` (`-32801`).
+The request leaves both the buffer and the file unchanged.
 
 Run `python tools/run.py holdfast-lsp --qualify-proof-hover --output FILE`
 on Ubuntu 26.04 ARM64 or from Windows with that WSL guest. Pinned Neovim 0.11.0
