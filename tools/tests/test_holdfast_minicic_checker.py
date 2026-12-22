@@ -624,6 +624,8 @@ def _cli_extension_subcommands() -> None:
         ensure(c_ok == 0 and p_ok.get("accepted") is True, f"check-minicic CLI failed: {p_ok}")
         ensure(_run_cli(["check-minicic", str(src_path), "--reference"]) == (c_ok, p_ok),
                "reference and optimized checks must agree")
+        ensure(_run_cli(["check-minicic", str(src_path), "--shadow", "--jobs", "2"]) == (c_ok, p_ok),
+               "shadow changed the standalone kernel verdict")
 
         modal_spec = tmp_dir / "modal.json"
         modal_spec.write_text(json.dumps({"name": "hdr", "shape": "immutable_flat", "loan": "in", "local": True}), encoding="utf-8")

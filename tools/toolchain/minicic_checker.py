@@ -12,6 +12,7 @@ import re
 from collections.abc import Generator, Mapping, Sequence
 from concurrent.futures import BrokenExecutor, CancelledError, ProcessPoolExecutor
 from contextlib import contextmanager
+from copy import copy
 from dataclasses import dataclass, field
 from itertools import repeat
 from typing import Literal
@@ -30,6 +31,10 @@ class UnsupportedError(MiniCicError):
 
 class ExhaustedError(MiniCicError):
     """A bounded check did not reach a decision."""
+
+
+class ShadowError(RuntimeError):
+    """A shortcut disagreed with ordinary reduction. Never a source refusal."""
 
 
 _BANNED_PROFILE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -370,7 +375,11 @@ _MAX_MEMO_ENTRIES = 4096
 
 
 class MiniCicEnv:
-    def __init__(self, *, reference: bool = False) -> None:
+    def __init__(self, *, reference: bool = False, shadow: bool = False) -> None:
+        if reference and shadow:
+            raise ValueError("shadow checking requires the shortcuts to be enabled")
+        self.shadow = shadow
+        self._checking = ""
         self.inductives: dict[str, InductiveDecl] = {}
         self.ctor_to_ind: dict[str, tuple[str, int]] = {}
         self.defs: dict[str, DefDecl] = {}
@@ -445,6 +454,7 @@ class MiniCicEnv:
         self._publish(decl)
 
     def _check_definition(self, decl: DefDecl) -> None:
+        self._checking = decl.name
         self._memo = _Memo() if self.memoize else None
         try:
             check_well_formed_type(self, (), decl.ty)
@@ -453,6 +463,7 @@ class MiniCicEnv:
             if self._memo is not None:
                 self.memo_hits += self._memo.hits
             self._memo = None
+            self._checking = ""
 
     def _publish(self, decl: DefDecl) -> None:
         self.defs[decl.name] = decl
@@ -461,15 +472,27 @@ class MiniCicEnv:
     def contains(self, name: str) -> bool:
         return name in self.inductives or name in self.ctor_to_ind or name in self.defs
 
-    def _clone_with_ind(self, decl: InductiveDecl) -> MiniCicEnv:
-        clone = MiniCicEnv()
-        clone.arithmetic = self.arithmetic
+    def _reference(self) -> MiniCicEnv:
+        """The checked prefix is immutable. Detach every mutable table."""
+        clone = MiniCicEnv(reference=True)
         clone.inductives = dict(self.inductives)
-        clone.inductives[decl.name] = decl
         clone.ctor_to_ind = dict(self.ctor_to_ind)
         clone.defs = dict(self.defs)
         clone.order = list(self.order)
         return clone
+
+    def _clone_with_ind(self, decl: InductiveDecl) -> MiniCicEnv:
+        clone = self._reference()
+        clone.shadow = self.shadow
+        clone._checking = decl.name
+        clone.arithmetic = self.arithmetic
+        clone.memoize = self.memoize
+        clone.inductives[decl.name] = decl
+        return clone
+
+    def _disagreement(self, site: str, fuel: int, reason: str) -> ShadowError:
+        return ShadowError(f"MiniCIC shadow mismatch in {self._checking or '<term>'} at {site} "
+                           f"with fuel {fuel}: {reason}")
 
 
 def _occurs_ind(ind_name: str, term: Term) -> bool:
@@ -639,10 +662,65 @@ def whnf(env: MiniCicEnv, term: Term, fuel: int = MAX_CONV_FUEL) -> Term:
     found = cache.reductions.get(key)
     if found is not None:
         cache.hits += 1
+        if env.shadow:
+            try:
+                ordinary = whnf(env._reference(), term, fuel)
+            except (MiniCicError, RecursionError) as error:
+                raise env._disagreement("reduction memo", fuel, str(error)) from error
+            if found[0] is not term or found[1] != ordinary:
+                raise env._disagreement("reduction memo", fuel, "input identity or weak head changed")
+            return ordinary
         return found[1]
     result = _reduce(env, term, fuel)
     if len(cache.reductions) < _MAX_MEMO_ENTRIES:
         cache.reductions[key] = (term, result)
+    return result
+
+
+def _shadow_arithmetic(env: MiniCicEnv, name: str, args: list[Term], term: Term, fuel: int) -> Term | None:
+    """Try the shortcut on a detached prefix and continue with the ordinary weak head."""
+    from toolchain.minicic_arithmetic import reduce_closed
+
+    branch = copy(env)
+    branch.defs = env.defs.copy()
+    branch.ctor_to_ind = env.ctor_to_ind.copy()
+    branch.inductives = env.inductives.copy()
+    branch.order = env.order.copy()
+    memo = env._memo
+    if memo is not None:
+        branch._memo = _Memo(memo.reductions.copy(), memo.conversions.copy(), memo.hits)
+    try:
+        folded = reduce_closed(branch, name, args[0], args[1], fuel)
+    except (MiniCicError, RecursionError) as error:
+        raise env._disagreement(name, fuel, f"shortcut raised {error}") from error
+    if vars(branch) != vars(env):
+        raise env._disagreement(name, fuel, "shortcut mutated the checked prefix or execution state")
+    if folded is None:
+        return None
+    ordinary = env._reference()
+    try:
+        result = whnf(ordinary, term, fuel)
+        # Addition leaves a suspended tail at weak head. Demand the complete
+        # constructor spine; a convertible expression alone is not a literal.
+        expected = result
+        successor = Ctor("MapKernel.mnat", 1)
+        if name == "MapKernel.madd":
+            size = 0
+            while isinstance(expected, App) and expected.fn == successor and size < 128:
+                expected = whnf(ordinary, expected.arg, fuel)
+                size += 1
+            if expected != Ctor("MapKernel.mnat", 0):
+                raise env._disagreement(name, fuel, "reference sum is not a bounded numeral")
+            for _ in range(size):
+                expected = App(successor, expected)
+        elif name not in {"MapKernel.mleb", "MapKernel.mltb", "MapKernel.meqb"} or expected not in (
+            Ctor("MapKernel.mbool", 0), Ctor("MapKernel.mbool", 1),
+        ):
+            raise env._disagreement(name, fuel, "unrecognized shortcut or non-Boolean comparison")
+    except (MiniCicError, RecursionError) as error:
+        raise env._disagreement(name, fuel, f"ordinary reduction failed: {error}") from error
+    if folded != expected:
+        raise env._disagreement(name, fuel, "constructor value changed")
     return result
 
 
@@ -671,7 +749,8 @@ def _reduce(env: MiniCicEnv, term: Term, fuel: int) -> Term:
                 if env.arithmetic and len(args) == 2 and head.name.startswith("MapKernel."):
                     from toolchain.minicic_arithmetic import reduce_closed
 
-                    folded = reduce_closed(env, head.name, args[0], args[1], remaining)
+                    folded = (_shadow_arithmetic(env, head.name, args, cur, remaining) if env.shadow
+                              else reduce_closed(env, head.name, args[0], args[1], remaining))
                     if folded is not None:
                         env.arithmetic_hits += 1
                         return folded
@@ -711,6 +790,14 @@ def convertible(env: MiniCicEnv, a: Term, b: Term, fuel: int = MAX_CONV_FUEL) ->
     found = cache.conversions.get(key)
     if found is not None:
         cache.hits += 1
+        if env.shadow:
+            try:
+                decision = convertible(env._reference(), a, b, fuel)
+            except (MiniCicError, RecursionError) as error:
+                raise env._disagreement("conversion memo", fuel, str(error)) from error
+            if found[0] is not a or found[1] is not b or found[2] is not decision:
+                raise env._disagreement("conversion memo", fuel, f"expected {decision}, got {found[2]}")
+            return decision
         return found[2]
     result = _compare(env, a, b, fuel)
     if len(cache.conversions) < _MAX_MEMO_ENTRIES:
@@ -1012,7 +1099,7 @@ def _workers(jobs: int) -> Generator[ProcessPoolExecutor | None]:
         with ProcessPoolExecutor(jobs, mp_context=multiprocessing.get_context("spawn")) as pool:
             try:
                 yield pool
-            except (MiniCicError, RecursionError, CancelledError, TimeoutError):
+            except (MiniCicError, RecursionError, CancelledError, TimeoutError, ShadowError):
                 # Never wait on a later speculative body after an earlier failure.
                 pool.terminate_workers()
                 raise
@@ -1026,10 +1113,12 @@ def _check_body(env: MiniCicEnv, decl: DefDecl) -> tuple[DefDecl, int, int]:
     return decl, env.memo_hits, env.arithmetic_hits
 
 
-def parse_and_check_gallina(source: str, *, jobs: int = 1, reference: bool = False) -> MiniCicVerdict:
+def parse_and_check_gallina(
+    source: str, *, jobs: int = 1, reference: bool = False, shadow: bool = False,
+) -> MiniCicVerdict:
     """Independently check a minimal-CIC Gallina module with `minicic_checker`."""
     try:
-        env = MiniCicEnv(reference=reference)
+        env = MiniCicEnv(reference=reference, shadow=shadow)
         with _workers(jobs) as pool:
             _GallinaKernelModuleParser(source, env, pool=pool).parse_module()
         return MiniCicVerdict(
@@ -1053,14 +1142,14 @@ def package_digest(order: Sequence[str], source_sha256: Mapping[str, str]) -> st
 
 
 def check_gallina_package(
-    root: str, units: Mapping[str, bytes], *, jobs: int = 1, reference: bool = False,
+    root: str, units: Mapping[str, bytes], *, jobs: int = 1, reference: bool = False, shadow: bool = False,
 ) -> MiniCicVerdict:
     """Check a closed package of named Gallina compilation units, without Rocq."""
     units = dict(units)
     if any(re.fullmatch(_IDENTIFIER, unit) is None for unit in units):
         return MiniCicVerdict("rejected", (), (), "", "Gallina unit names must be unqualified identifiers")
 
-    env = MiniCicEnv(reference=reference)
+    env = MiniCicEnv(reference=reference, shadow=shadow)
     checked: dict[str, None] = {}
     active: set[str] = set()
 

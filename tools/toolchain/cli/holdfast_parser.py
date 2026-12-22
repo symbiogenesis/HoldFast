@@ -1139,13 +1139,24 @@ def _run_check_minicic(_root: Path, args: argparse.Namespace) -> dict[str, objec
             units[path.stem] = data
         if args.dual:
             with tempfile.TemporaryDirectory(prefix="holdfast-minicic-package-") as tmp:
-                return kernel_verdict.replay(source.stem, units, Path(tmp), jobs=jobs, reference=args.reference).report
-        verdict = minicic_checker.check_gallina_package(source.stem, units, jobs=jobs, reference=args.reference)
+                result = kernel_verdict.replay(source.stem, units, Path(tmp), jobs=jobs,
+                                               reference=args.reference, shadow=args.shadow)
+            verdict = result.verdict
+            report = result.report
+        else:
+            verdict = minicic_checker.check_gallina_package(
+                source.stem, units, jobs=jobs, reference=args.reference, shadow=args.shadow,
+            )
+            report = kernel_verdict.independent_report(verdict, units)
     else:
         verdict = minicic_checker.parse_and_check_gallina(
-            source.read_bytes().decode("utf-8"), jobs=jobs, reference=args.reference,
+            source.read_bytes().decode("utf-8"), jobs=jobs, reference=args.reference, shadow=args.shadow,
         )
-    return kernel_verdict.independent_report(verdict, units)
+        report = kernel_verdict.independent_report(verdict, units)
+    if args.shadow and verdict.accepted:
+        print(f"MiniCIC shadow checked {verdict.memo_hits} memo hits and "
+              f"{verdict.arithmetic_hits} arithmetic folds", file=sys.stderr)
+    return report
 
 
 def _run_check_core_soundness(_root: Path, args: argparse.Namespace) -> dict[str, object]:
@@ -2188,7 +2199,9 @@ def main(argv: list[str] | None = None) -> int:
     c_minicic.add_argument("--dependency", type=Path, action="append", default=[], help="local Gallina dependency unit")
     c_minicic.add_argument("--dual", action="store_true", help="also compile and audit the exact closure in Rocq")
     c_minicic.add_argument("--jobs", type=int, default=1, help="check independent definitions in parallel")
-    c_minicic.add_argument("--reference", action="store_true", help="use uncached ordinary reduction")
+    reduction = c_minicic.add_mutually_exclusive_group()
+    reduction.add_argument("--reference", action="store_true", help="use uncached ordinary reduction")
+    reduction.add_argument("--shadow", action="store_true", help="recheck each shortcut against ordinary reduction")
     mutation = commands.add_parser(
         "check-package-mutation", help="replay typed mutations of the frozen dispatch package",
     )

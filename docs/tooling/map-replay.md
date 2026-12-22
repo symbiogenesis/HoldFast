@@ -113,11 +113,13 @@ the other observations with the same result.
 
 The [MiniCIC modes](../extensions/proof-automation-kernel-diversity.md#conversion-and-parallel-checking)
 replay the five units with ordinary reduction, with shortcuts in one process,
-and with shortcuts and two workers. The trial compares the complete verdict,
+with shortcuts and two workers, and with `--shadow` checking individual
+shortcuts. The trial compares the complete verdict,
 including declaration order and the digest of the input closure. It also
 requires the same rejection and diagnostic for `WrongGap`. The `checker_modes`
-record gives the three elapsed times in nanoseconds, the number of definitions
-sent to workers, and cache and arithmetic hits in the optimized serial run.
+record gives the four elapsed times in nanoseconds, the number of definitions
+sent to workers, and cache and arithmetic hits in the optimized serial and
+shadow runs. The shadow run must exercise both optimizations.
 Parallel timing includes process startup and transmission of the checked
 environment. Each time is a single observation.
 

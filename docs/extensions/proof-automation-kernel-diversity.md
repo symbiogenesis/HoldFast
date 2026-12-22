@@ -138,6 +138,19 @@ compares the same inputs, including a false claim.
   reused. Exhaustion produces no answer. Success and failure both discard
   the tables before the environment changes.
 
+Use `check-minicic SOURCE --shadow` during development to compare each
+memo hit with uncached ordinary reduction or conversion at the same fuel.
+Each arithmetic attempt receives a private copy of the checked prefix
+and cache. Even a declined attempt must leave both unchanged. For a fold,
+ordinary reduction must produce the same Boolean or every constructor of
+the same bounded sum. Checking continues with the ordinary weak head.
+The first disagreement stops checking and identifies the operation,
+enclosing definition and fuel. A checker disagreement supplies no verdict
+about the source. The command prints counts to standard error on success
+and preserves the receipt format. Use either `--shadow` or `--reference`.
+Both support parallel checks and independent `--dual` replay.
+[Injected failures](../../tools/tests/test_holdfast_minicic_arithmetic.py#_shadow)
+
 With multiple workers, the parser collects up to eight independent definitions
 or proofs. A reference to a pending name, an inductive declaration or the end
 of a unit closes the group. Separate processes check each type and body
