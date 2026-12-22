@@ -49,13 +49,14 @@ def _check(modules: list[_Fixture], previous: Revision | None, *, reused: bool =
     return revision, warm["Client"]
 
 
-def _refusal(modules: list[_Fixture], previous: Revision, fragment: str) -> None:
+def _refusal(modules: list[_Fixture], previous: Revision | None, fragment: str, *,
+             output_limit: int | None = None) -> None:
     inputs = [module.response() for module in modules]
     client = ClientRun("Client", 1, previous)
     errors = []
     for run in (None, client):
         with raises(HoldFastError, msg="invalid dependency edit passed") as raised:
-            elaborate.elaborate_package(inputs, _client=run)
+            elaborate.elaborate_package(inputs, _client=run, output_limit=output_limit)
         error = raised.exception
         errors.append((error.kind, error.message, error.line, error.column, error.source_module, error.source_bytes))
     ensure(errors[0] == errors[1] and fragment in errors[0][1], f"different diagnostic after dependency edit: {errors}")
@@ -98,6 +99,20 @@ def _signature() -> None:
     with patch.object(elaborate, "MAX_OUTPUT_BYTES", len(first.gallina.encode("utf-8"))):
         _refusal([_definition(12345), client], old, "output bound")
     _check([_definition(1), client], old, reused=True)
+
+
+def _package_budget() -> None:
+    client = _caller()
+    old, _ = _check([_definition(1), client], None)
+    modules = [_definition(2), client]
+    inputs = [module.response() for module in modules]
+    expected = elaborate.elaborate_package(inputs)
+    size = sum(len(output.gallina.encode("utf-8")) for output in expected.values())
+    for previous in (old, None):
+        _refusal(modules, previous, "combined package Gallina", output_limit=size - 1)
+        run = ClientRun("Client", 1, previous)
+        checked = elaborate.elaborate_package(inputs, _client=run, output_limit=size)
+        ensure(checked == expected and run.revision is None, "package budget permitted client caching")
 
 
 def _transitive_body() -> None:
@@ -239,6 +254,7 @@ def _fallback() -> None:
 def cases() -> list[Case]:
     return [
         Case("reuse-signature-and-refresh-flattened-output", _signature),
+        Case("aggregate-output-budget-preserves-refusal-location", _package_budget),
         Case("transitive-body-read-in-assertion", _transitive_body),
         Case("miss-added-to-imported-namespace", _negative),
         Case("tracking-overflow-checks-fresh", _fallback),

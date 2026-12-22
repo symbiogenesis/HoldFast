@@ -151,11 +151,12 @@ instances, term sharing, remaining work and generated name counters.
 
 Enumeration of a watched table, unsupported state, more than 8,192 reads or
 more than 65,536 snapshot nodes disables reuse. Imports must precede local
-declarations. Graded replay receipts and search preludes require a fresh
-check. The compiler combines current provider output with the client's
-local Gallina and reapplies the output limit. Only successful current
-generations publish a revision. An edit still withdraws old verdicts and
-any requested kernel audit runs on the current unit. The
+declarations. Graded replay receipts, search preludes and package-wide output
+limits require a fresh check. The compiler combines current provider output
+with the client's local Gallina and reapplies the per-module output limit.
+Only successful current generations publish a revision. An edit still
+withdraws old verdicts and any requested kernel audit runs on the current
+unit. The
 [edit controls](../../tools/tests/test_holdfast_import_reads.py) compare
 warm and cold results, refusals and certificates.
 

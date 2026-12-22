@@ -4013,7 +4013,7 @@ def elaborate_package(modules: Sequence[tuple[bytes, object]], *, require_word_p
     # Only the final client can skip declarations. All providers, policies,
     # inspections and any consumer needing the mutable elaborator always run fresh.
     if _client is not None and (
-        not topo or topo[-1] != _client.module or scopes is not None or linked_proofs
+        not topo or topo[-1] != _client.module or scopes is not None or linked_proofs or output_limit is not None
         or inspection_contexts is not None or inspection_origins is not None or navigation is not None
         or observe_borrow_origins or telemetry is not None
     ):
