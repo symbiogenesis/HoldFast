@@ -236,6 +236,19 @@ class _IntrinsicsMixin:
                 raise self.fail("name", f"Span.{member_name} does not accept labeled arguments", arg_node)
         arg_nodes = [self._unwrap_group(self.node(a["value"])) for a in call_args]
         span_u8 = _app(_constant("Span"), _U8)
+        if member_name == "StablePairs":
+            if len(arg_nodes) != 4:
+                raise self.fail("type", "Span.StablePairs expects entry and exit key and payload spans", node)
+            spans = [self.check(arg, span_u8, environment) for arg in arg_nodes]
+            for span in spans:
+                self._check_span_can_read(span, environment, node)
+            self.uses_pairs = True
+            if "Span_StablePairs" not in self.constants:
+                signature = _PROP
+                for _ in spans:
+                    signature = self.pi(span_u8, signature)
+                self.constants["Span_StablePairs"] = _Binding(_constant("Span_StablePairs"), signature)
+            return _Binding(_apps(_constant("Span_StablePairs"), *spans), _PROP)
         if member_name == "AllocZeroed":
             if len(arg_nodes) == 1:
                 base_t = _int_term(_INT_SPECS["usize"], 0)

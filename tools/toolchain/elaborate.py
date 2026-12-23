@@ -25,6 +25,7 @@ from toolchain.elaborate_declarations import _DeclarationsMixin, _NatInduction, 
 from toolchain.elaborate_graded import _GradedMixin
 from toolchain.elaborate_holes import AssertionInspection, HoleInspection
 from toolchain.elaborate_intrinsics import _IntrinsicsMixin
+from toolchain.elaborate_pairs import pair_prelude
 from toolchain.elaborate_patterns import _PatternsMixin
 from toolchain.elaborate_proofs import _ProofsMixin
 from toolchain.elaborate_protocol import (
@@ -120,6 +121,7 @@ FRONTEND_SOURCES = (
     "graded_replay.py", "graded_source.py", "graded_inference.py", "graded_combinators.py",
     "graded_demand_graph.py", "graded_synthesis.py", "rocq_cache.py", "slotted_egraph.py", "source_file.py",
     "package_navigation.py", "proof_certificates.py", "nat_laws.py", "import_reads.py",
+    "elaborate_pairs.py", "../rocq/paired_sort.v", "paired_network.v",
 )
 
 __all__ = [
@@ -190,6 +192,7 @@ class _Elaborator(
         self.imports_search = False
         self.uses_midpoint = False
         self.search_folds: dict[_Term, Search] = {}
+        self.uses_pairs = False
         self.word_proofs: dict[tuple[int, int, str], str] = {}
         self.inline_assertions: list[tuple[tuple[int, int], str]] = []
         self.contextual_literal_types: dict[int, str] = {}
@@ -302,6 +305,8 @@ class _Elaborator(
         self.internal_symbols: set[str] = set()
         self.sealed_bodies: set[str] = set()
         self.imported_postconditions: dict[str, tuple[str, ...]] = {}
+        self.imported_span_origins: dict[str, int] = {}
+        self.call_guards: tuple[_Binding, ...] = ()
         self.sealed_updates: dict[str, tuple[tuple[int, ...], dict[int, _Term]]] = {}
         self.private_symbols: set[str] = set()
         self.available_modules: dict[str, _Elaborator] = {}
@@ -2738,6 +2743,17 @@ class _Elaborator(
                 else:
                     upd_term = self.fresh(t_dom)
                 post_loan_terms[idx] = upd_term
+                if t_dom == _app(_constant("Span"), _U8) and self.imported_span_origins:
+                    origin, _ = self.spine(upd_term)
+                    if origin.kind == "const" and str(origin.value) in self.imported_span_origins:
+                        before = _apps(_constant("Span_Length"), _U8, val_args[idx])
+                        after = _apps(_constant("Span_Length"), _U8, upd_term)
+                        claim = _apps(_constant("Eq"), _USIZE, after, before)
+                        evidence = self._expand_fact_bindings(tuple(
+                            b for b in environment.values() if self._is_prop_type(b.type)
+                        ))
+                        if self._imported_postcondition(claim, evidence) is not None:
+                            self.active_facts.append(_apps(_constant("int_eq_usize"), after, before))
                 self._record_call_update(t_node, _Binding(upd_term, t_dom), writes=writes, index=indices.get(idx))
         if (
             callee_head.kind == "const"
@@ -3837,7 +3853,7 @@ def _elaborate_module(
                         owner += 1
                     chunk_origins[len(elaborator.output)] = (assertion_span, declarations[owner], "inline-assertion")
                 elaborator.output.append(witness)
-            search = bool(elaborator.search_folds) or elaborator.imports_search
+            search = bool(elaborator.search_folds) or elaborator.imports_search or elaborator.uses_pairs
             if elaborator.word_proofs and not search:
                 elaborator.output.append(_WORD_REPLAY_PRELUDE)
                 if elaborator.uses_midpoint:
@@ -3888,6 +3904,7 @@ def _elaborate_module(
                       + (_WORD_SPAN_PRELUDE + "\n" if elaborator.uses_word_span or search else "")
                       + (_EXTENT_PRELUDE + "\n" if elaborator.uses_extent_bound or elaborator.word_proofs or search else "")
                       + (_WORD_REPLAY_PRELUDE + _MIDPOINT_PRELUDE + _SEARCH_PRELUDE if search else "")
+                      + (pair_prelude() if elaborator.uses_pairs else "")
                       + (_AFFINE_PRELUDE + "\n" if elaborator.uses_affine_bound else ""))
             # A flattened provider may already carry the word support that
             # search needs in the header. Keep the chunk indices for origins.

@@ -246,6 +246,7 @@ carry no completed hours.
 | Q25kw | X | 48 | 26–70 | n/a | n/a |
 | Q25kx | X | 16 | 8–24 | n/a | n/a |
 | Q25ky | X | 32 | 18–46 | n/a | n/a |
+| Q25ma | I | 24 | 12–36 | n/a | n/a |
 | Q25mb | I | 12 | 8–16 | n/a | n/a |
 | Q25mc | I | 24 | 12–36 | n/a | n/a |
 | Q25me | X | 32 | 16–48 | n/a | n/a |
@@ -10712,8 +10713,39 @@ cover unstable ties, a weak prefix and intervening key or payload writes.
 The [replay](../../tools/tests/test_holdfast_settings_contract.py)
 renews the lock and changes the provider's network proof while keeping
 the caller identical. It audits seven results per network without added
-assumptions. [Public HoldFast packaging](../../PLAN.md#q25ma) and the
-independent author trial remain separate.
+assumptions. The v1 package keeps its original HoldFast contracts.
+
+<a id="q25ma-compose-stable-sorting-and-lookup-through-public-contracts"></a>
+
+## Q25ma · Compose stable sorting and lookup through public contracts
+
+In settings v2, [`Sort`](../../examples/math-packages/settings/v2/PairedSort.hf)
+and [`Prepare`](../../examples/math-packages/settings/v2/Lookup.hf) each
+publish five laws covering acceptance, unchanged bytes on refusal, stability
+and order. A [shared proof](../../tools/toolchain/paired_network.v) relates
+each generated network to the [stable row model](../../tools/rocq/paired_sort.v).
+Changing the private network from offsets 0, 1, 0 to 1, 0, 1 required a fresh
+lock, elaboration and binding. The same provider proof handles both orders.
+
+A separate author wrote the [importing package](../../examples/math-packages/settings-caller/v1/Resolve.hf)
+and [retained proof](../../tools/tests/fixtures/settings_caller_v2.v) against
+the [public interface](../../tools/tests/fixtures/settings_api_v2.v). The
+caller has one effect clause, two entry requirements for access and
+disjointness, and no local order proof or scan. It calls `Locate` only
+on success. Neither caller artifact needed changes between bindings.
+The [cold replay](../tooling/elaboration-prototype.md#settings-table)
+reports each lock and proof identity. Rocq and `rocqchk` checked six results
+per binding with no kernel assumptions. They cover refusal status, readable
+spans, the first original payload, absence, unchanged refusal and index 1
+with payload 21 for the [sample](../language/first-release.md#settings-lookup).
+
+The [controls](../../tools/tests/test_holdfast_stable_lookup.py) reject
+lookup after refusal or a key write. A payload write preserves order and
+loses stability. Swapping ties, dropping stability and dropping the strict
+prefix each break a provider proof. The interface includes counterexamples
+showing how a row permutation can reverse ties and how a weak prefix can
+allow the second match. The [source result](workflow-contract.md#reusing-a-retained-caller-proof)
+feeds [representation and lowering](../../PLAN.md#q25ay).
 
 <a id="q25mb-measure-incremental-feedback-on-the-locked-lookup-exercise"></a>
 

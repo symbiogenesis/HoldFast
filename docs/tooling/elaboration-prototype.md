@@ -1277,6 +1277,32 @@ sortedness, so a caller of `Locate` must supply that proof separately. The
 and whole-row behavior separately. The [release contract](../language/first-release.md#composing-sort-and-lookup)
 requires a caller to derive these facts from the public guarantees.
 
+Run the [independent caller](../../examples/math-packages/settings-caller/v1/Resolve.hf)
+against [version 2](../../examples/math-packages/settings/v2/Lookup.hf) with
+both private comparison networks.
+
+```console
+python tools/run.py holdfast-parser qualify-stable-lookup
+```
+
+The [elaborator](../../tools/toolchain/elaborate_pairs.py) recognizes the
+two bounded networks by their typed conditions, reads, writes and results.
+The [kernel proof](../../tools/toolchain/paired_network.v) connects the
+generated result and both post-states to the stable row model. The
+[public laws](../language/first-release.md#composing-sort-and-lookup) apply
+to the exact post-states in the success branch. Writing a key loses the
+order evidence. Writing just a payload preserves the order evidence and
+loses the link to the original payloads.
+
+The [replay](../../tools/toolchain/stable_lookup.py) builds the
+[caller proof](../../tools/tests/fixtures/settings_caller_v2.v) once over
+an [abstract interface](../../tools/tests/fixtures/settings_api_v2.v).
+Each lock supplies its own functions, generated proofs and a checked
+equation for the caller's control flow and post-states. The JSON report
+identifies the common source, proof and contract, each provider's lock and
+proofs, elapsed times and kernel assumptions. This checks the
+[source endpoint](../assurance/workflow-contract.md#reusing-a-retained-caller-proof).
+
 ### Retained caller proof trial
 
 ```console

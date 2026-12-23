@@ -10,6 +10,7 @@ from toolchain.borrow_origins import observe as observe_return_origins
 from toolchain.elaborate_descriptor_lints import DescriptorContractLints
 from toolchain.elaborate_flow_lints import ghost_parameters, report
 from toolchain.elaborate_holes import clause_observer, observe_clause
+from toolchain.elaborate_pairs import pair_proof
 from toolchain.elaborate_resource_lints import (
     lint_effect_entries,
     lint_local_modes,
@@ -1742,14 +1743,20 @@ class _DeclarationsMixin:
         for owner, (_, updates) in mod.sealed_updates.items():
             restores = tuple(key for key in mod.constants if key.startswith(f"{owner}_restores_"))
             if restores:
-                for update in updates.values():
+                for index, update in updates.items():
                     head, _ = self.spine(update)
                     self.imported_postconditions[str(head.value)] = restores
+                    self.imported_span_origins[str(head.value)] = index + mod.constants[owner].generics
         for name in mod.sealed_bodies:
             prefix = f"{name}_ensures_"
             contracts = tuple(key for key in mod.constants if key.startswith(prefix) and key[len(prefix):].isdecimal())
             if contracts:
                 self.imported_postconditions[name] = contracts
+                if name in mod.sealed_updates:
+                    for update in mod.sealed_updates[name][1].values():
+                        head, _ = self.spine(update)
+                        key = str(head.value)
+                        self.imported_postconditions[key] = (*self.imported_postconditions.get(key, ()), *contracts)
         self.definitions.update({key: value for key, value in mod.definitions.items() if key not in mod.sealed_bodies})
         self.specification_values.update(mod.specification_values)
         self.nonstatic_callables.update(mod.nonstatic_callables)
@@ -1785,6 +1792,8 @@ class _DeclarationsMixin:
         self.fix_names.update(mod.fix_names)
         existing_out = set(self.output)
         if self.proof_unit is None:
+            if mod.uses_pairs:
+                self.uses_pairs = True
             if mod.search_folds or mod.imports_search:
                 self.imports_search = True
             if mod.uses_word_span:
@@ -4460,6 +4469,8 @@ class _DeclarationsMixin:
                         try:
                             search = self.search_folds.get(body) if self.search_folds else None
                             ens_proof = search.prove(self, ens_prop, call_term) if search is not None else None
+                            if ens_proof is None and ens_prop.kind == "pi" and result == _BOOL:
+                                ens_proof = pair_proof(self, ens_prop, call_term, body, post_state_images)
                             goal = ens_prop
                             if ens_proof is None and self.imported_postconditions:
                                 # Expose a forwarding call without opening the imported implementation.

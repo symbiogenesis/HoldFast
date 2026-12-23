@@ -1083,6 +1083,18 @@ class _SolverMixin:
         if w in fact_set or cond in fact_set:
             return True
         head, args = self.spine(w)
+        if (self.imported_span_origins and len(args) == 2 and args[0] == _U8
+                and head in {_constant("Span_Tag"), _constant("Span_PermRead"), _constant("Span_PermWrite")}):
+            post, inputs = self.spine(args[1])
+            index = self.imported_span_origins.get(str(post.value))
+            if post.kind == "const" and index is not None and index < len(inputs):
+                original = _apps(head, _U8, inputs[index])
+                claim = _apps(_constant("Eq"), _BOOL, w, original)
+                evidence = self._expand_fact_bindings(tuple(
+                    b for b in environment.values() if self._is_prop_type(b.type)
+                ))
+                if self._imported_postcondition(claim, evidence) is not None:
+                    return self._prove_bool_precondition(original, environment, depth, _facts=(facts, fact_set))
         if head == _constant("&&") and len(args) == 2:
             lhs, rhs = args
             if lhs not in fact_set and not self._prove_bool_precondition(
@@ -1301,7 +1313,7 @@ class _SolverMixin:
                         rule=DiagnosticRule.BOOLEAN_PRECONDITION,
                     )
                 return
-            self._prove_proposition(req, environment, (), call)
+            self._prove_proposition(req, environment, self.call_guards, call)
         except HoldFastError as error:
             observe_clause(self, error, "precondition", origin or call, req, environment,
                            operation=call if origin is not None else None)

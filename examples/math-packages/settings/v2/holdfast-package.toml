@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "settings"
+revision = "v2"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Settings.PairedSort" = "PairedSort.hf"
+"Settings.Lookup" = "Lookup.hf"
+
+[dependencies]
+sequences = "v1"
