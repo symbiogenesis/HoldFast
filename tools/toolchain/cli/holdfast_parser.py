@@ -28,6 +28,7 @@ from toolchain.atomic import atomic_path, publish_report
 from toolchain.authoring import MATHEMATICAL_LINT_CODES, OPT_IN_MATHEMATICAL_LINTS, Finding
 from toolchain.cli import report_findings
 from toolchain.hashing import file_sha256
+from toolchain.jsonutil import unique_object
 from toolchain.source_file import check_destination, ensure_unchanged, read_source, rewrite_source
 
 if TYPE_CHECKING:
@@ -450,7 +451,7 @@ def _load_structured_file(path: Path) -> dict[str, object]:
         if not isinstance(parsed, dict):
             raise TypeError(f"expected TOML table in {path}")
         return cast("dict[str, object]", parsed)
-    parsed_json = json.loads(raw_bytes.decode("utf-8"))
+    parsed_json = json.loads(raw_bytes.decode("utf-8"), object_pairs_hook=unique_object)
     if not isinstance(parsed_json, dict):
         raise TypeError(f"expected JSON object in {path}")
     return cast("dict[str, object]", parsed_json)
@@ -2041,8 +2042,9 @@ def _argument_parser() -> argparse.ArgumentParser:
     assurance.set_defaults(report=_run_check_assurance)
     assurance.add_argument("workspace", type=Path)
     assurance.add_argument("lock", type=Path)
-    assurance.add_argument("--preset", choices=("safe", "contracted", "complete"), default="complete")
-    assurance.add_argument("--policy", type=Path, help="TOML or JSON assurance policy file")
+    assurance_policy = assurance.add_mutually_exclusive_group()
+    assurance_policy.add_argument("--preset", choices=("safe", "contracted", "complete"), default="complete")
+    assurance_policy.add_argument("--policy", type=Path, help="root TOML or JSON policy with preset and foreign grants")
     assurance.add_argument("--replay", action="store_true", help="replay emitted Gallina in Rocq 9.3.0 with rocqchk")
     assurance_reports = assurance.add_mutually_exclusive_group()
     assurance_reports.add_argument("--show", metavar="MODULE.NAME", help="review a checked statement with --replay")
@@ -3044,6 +3046,8 @@ def _dispatch_parsed(
         print(package_evidence.format_human(cast("dict[str, object]", output)))
         return 0
     print(json.dumps(output, indent=2, sort_keys=True))
+    if args.command == "check-assurance" and output["status"] != "accepted":
+        return 1
     if args.command == "migration" and output["status"] != "agreed":
         return 1
     if args.command in {"inspect-lowering", "inspect-math"} and args.snapshot is not None and output["status"] == "refused":

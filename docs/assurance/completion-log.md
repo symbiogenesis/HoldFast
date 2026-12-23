@@ -10613,3 +10613,37 @@ placements and [seven additional cases](../../examples/arena_placement_expanded.
 with the ArenaPlan CLI. The [C11 generator](arena-placement.md#consume-the-header)
 continues to require one unreserved pool and one interval per buffer.
 [Device qualification](../../PLAN.md#q25bs) remains separate.
+
+## Evaluation order, observer replay and package upgrades
+
+The [value-order regression](../../tools/tests/test_holdfast_value_order.py)
+checks that passing a byte by value before mutating its storage preserves
+the original argument and updates the caller's byte. It compares the
+direct and explicitly saved forms in Rocq and exercises all 256 starting
+bytes with C11 at `-O0` and `-O2`. Reversing the arguments exposed a
+second issue in elaboration. The checks cover a read after a write, two
+successive writes and skipped operands. A shared argument still prevents
+a conflicting nested write.
+
+The [copy observer](../../tools/tests/test_holdfast_model_check_copy.py)
+replays 45 labeled edges across 11 reachable states. Each optimization
+level executes 156 calls across reset runs plus the six-call retained
+history. Both detect all six injected faults. The
+[observer contract](../tooling/model-checking.md#checking-every-edge)
+limits this evidence to the sampled call boundaries.
+
+The [grant controls](../../tools/tests/test_holdfast_assurance_presets.py)
+exercise a shared driver through two packages, add a third route and
+replace its implementation under unchanged signatures. Missing grants,
+self-approval and stale instances fail. The
+[recovery trial](../../tools/tests/test_holdfast_hosted_recovery_bindings.py)
+withholds each callback or database grant in turn and checks that no
+database opens.
+
+The [offline review](../language/first-release.md#offline-upgrade-reviews)
+binds public signatures, the contract and trust comparison, and migration
+advice to the checked compiler and locks. The roster caller replays with
+both versions of the finite map library. Changes to three transparent
+definitions still produce a breaking verdict. The
+[release controls](../../tools/tests/test_holdfast_release_maintenance.py)
+exercise cold builds and verification of retained evidence.

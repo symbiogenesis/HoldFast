@@ -408,14 +408,26 @@ def _collect_assumptions(
             public.update(exp.name_site for exp in exports)
             declarations.update(module_declarations)
     selectors = assurance_presets._assumption_selectors(owners, declarations)
+    root_name = cast("list[str]", closure.lock["root"])[0]
+    package_rows = cast("dict[str, Object]", closure.lock["packages"])
+    dependencies = {pkg: sorted(cast("dict[str, str]", row["dependencies"])) for pkg, row in package_rows.items()}
     for pkg_name, items in declared.items():
+        if not items:
+            continue
+        routes = assurance_presets._routes(root_name, pkg_name, dependencies)
         for item in items:
-            sites = assurance_presets._assumption_sites(pkg_name, item, selectors.get(pkg_name, {}), errors)
+            sites = assurance_presets._assumption_sites(pkg_name, item, selectors.get(pkg_name, {}), declarations, errors)
             if item.declarations and not sites:
                 continue
+            reason = f"{item.kind} assumption '{item.name}' from {item.provenance}"
+            if (binding := item.binding) is not None:
+                reason += (f" for {binding['symbol']} ({binding['abi']}) owned by {binding['owner']}, "
+                           f"{binding['clause']}, {binding['implementation']} at {binding['implementation_sha256']}")
+            if len(entries) + len(routes) * max(1, len(sites)) > assurance_presets._MAX_GRANTS:
+                raise ValueError("too many declared assumption paths for comparison")
             for site in sorted(sites) or [None]:
                 name = declarations[site].declaration if site else None
-                entries.append({
+                entries.extend({
                     "package": pkg_name,
                     "module": site.module if site else None,
                     "export": name,
@@ -423,9 +435,11 @@ def _collect_assumptions(
                     "kind": item.kind,
                     "name": item.name,
                     "provenance": item.provenance,
-                    "reason": f"{item.kind} assumption '{item.name}' from {item.provenance}",
-                    "dependency_path": dep_paths[pkg_name],
-                })
+                    "reason": reason,
+                    "dependency_path": list(route),
+                    "binding": item.binding,
+                    "instance": package_rows[pkg_name]["instance"],
+                } for route in routes)
     seen_axioms: set[str] = set()
 
     for mod_name in closure.sources:
@@ -489,6 +503,7 @@ def _collect_assumptions(
 def _assumption_key(entry: Mapping[str, object], *, package_wide: bool = False) -> tuple[object, ...]:
     if "kind" in entry:
         return ("declared", entry["package"], entry["kind"], entry["name"], entry["provenance"],
+                tuple(cast("list[str]", entry["dependency_path"])), json.dumps(entry["binding"], sort_keys=True),
                 None if package_wide else entry["module"], None if package_wide else entry["export"])
     return (
         "solver",

@@ -135,6 +135,24 @@ The HoldFast designs expose [what the compiler proved and emitted](../tooling/to
 and [why an edit selects a proof or test](../tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests).
 Blood's performance claims supply no HoldFast timing or proof evidence.
 
+The [v0.0.19 release](https://github.com/anomalyco/blood/releases/tag/v0.0.19)
+documents a call whose second argument mutates a value read by its first.
+HoldFast's [left-to-right rule](core-design.md#judgments-and-interpretations)
+requires the first argument to retain the original value. A later read must
+see the update. The same release ships signatures and migration notes.
+HoldFast's [offline review](first-release.md#offline-upgrade-reviews) also
+replays a frozen caller and reports changes in trusted premises.
+
+Blood's [conformance checks](https://github.com/anomalyco/blood/blob/v0.0.19/pkg/verify/README.md#conformance-and-refinement)
+exercise implementations from reset. The HoldFast
+[copy observer](../tooling/model-checking.md#checking-every-edge) checks
+outputs and state on every reachable edge, including explicit refusals.
+Blood separates [package capabilities](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/packages.md)
+from [foreign interfaces](https://github.com/anomalyco/blood/blob/v0.0.19/docs/guide/ffi.md).
+HoldFast requires [root approval](../extensions/assurance-profiles.md#root-approval-for-foreign-dependencies)
+for each path to a locked foreign premise, with distinct grants for native
+operations and callbacks.
+
 ## Effect-handler disposal routes
 
 OCaml's `discontinue` resumes at the effect site by raising an exception.

@@ -74,7 +74,13 @@ even when the frozen caller replays against both releases. Narrowing a
 package-wide premise to a declaration preserves its prior coverage there.
 Selectors resolve against declarations in the owning package. An unresolved
 selector or malformed assumption input refuses the comparison.
-[Assurance policy](../extensions/assurance-profiles.md)
+For declared assumptions the comparison retains every dependency path.
+A new route, symbol, ABI, implementation digest, callback, owner or clause
+requires review even when all public signatures stay fixed. Check the
+candidate separately under the caller's
+[foreign grants](../extensions/assurance-profiles.md#root-approval-for-foreign-dependencies).
+The caller must renew grants for changed package instances even when the
+declared premises themselves are unchanged.
 
 Prove [prior caller obligations](#what-a-caller-can-prove-from-the-public-contract) at the claimed endpoint. Discharge new premises from prior
 assumptions with checked evidence or leave them open. Apply [API evolution rules](../language/first-release.md#public-api-evolution) to intentional

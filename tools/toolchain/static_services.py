@@ -14,7 +14,7 @@ from enum import IntEnum
 from pathlib import Path
 from typing import cast
 
-from toolchain import packages, release_effects, rocq_cache
+from toolchain import assurance_presets, packages, release_effects, rocq_cache
 from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 
@@ -85,7 +85,33 @@ class Composition:
             "commands": self.commands,
             "binder_sha256": file_sha256(Path(__file__)),
             "effects_sha256": file_sha256(Path(release_effects.__file__)),
+            "assurance_sha256": file_sha256(Path(assurance_presets.__file__)),
         })
+
+    def assumptions(self) -> bytes:
+        """Declare only the host operations selected for this composition."""
+        memory = self.provider == MEMORY
+        store = "Memory" if memory else "SQLite"
+        adapter = "MemoryStore" if memory else "SQLiteAppendProvider"
+        entries: list[dict[str, object]] = []
+
+        def require(kind: str, name: str, operation: str, symbol: str, abi: str, clause: str) -> None:
+            entries.append({
+                "kind": kind, "name": name, "symbol": symbol, "abi": abi, "clause": clause,
+                "owner": "append trial", "provenance": "static service binding",
+                "declarations": [f"Trial.Host.{operation}"], "implementation": "adapters.json",
+            })
+
+        signature = "Python (str, bytes) -> Result"
+        require("callback", "Append", store + "Append", adapter + ".append", signature, "one append attempt")
+        require("callback", "Recover", store + "Recover", adapter + ".recover", signature, "look up by replay key")
+        if not memory:
+            require("native", "OpenStore", "SQLiteAppend", "sqlite3.connect", "Python (Path) -> Connection",
+                    "open the trial database for append and recovery")
+        if self.provider == LOST_REPLY:
+            require("callback", "DropReply", "DropFirstReply", "_drop_first_ack.submit", signature,
+                    "drop only the first committed reply")
+        return canonical_bytes({"assumptions": entries})
 
     def source(self) -> bytes:
         store = "Memory" if self.provider == MEMORY else "SQLite"
@@ -113,6 +139,7 @@ def lock(root: Path, workspace: Path, composition: Composition) -> bytes:
     )
     release_effects._write_package(
         workspace, "host", "v1", {"types": "v1"}, {"Trial.Host": ("module.hf", composition.host.read_bytes())},
+        extra_inputs={"adapters.json": composition.inputs, "assumptions.json": composition.assumptions()},
     )
     release_effects._write_package(
         workspace, "caller", "v1", {"types": "v1"},
@@ -153,9 +180,12 @@ class CheckedSchedule:
     lock_sha256: str
     correspondence_sha256: str
     commands: Schedule
+    grants: tuple[assurance_presets.ForeignGrant, ...]
 
 
-def check(root: Path, workspace: Path, expected: bytes, composition: Composition) -> CheckedSchedule:
+def check(
+    root: Path, workspace: Path, expected: bytes, composition: Composition, *, policy: assurance_presets.AssurancePolicy,
+) -> CheckedSchedule:
     configuration = composition.configuration()
     path = workspace / "lock.json"
     raw, locked, name, revision = packages.read_lock(path)
@@ -165,12 +195,16 @@ def check(root: Path, workspace: Path, expected: bytes, composition: Composition
     if table["caller"]["dependencies"] != {"types": "v1"}:
         raise ValueError("caller has direct access to a host implementation")
     if composition.provider == MEMORY:
-        policy = cast("dict[str, object]", table["binding"].get("policy", {}))
-        if policy.get("forbid_calls") != list(_LIVE):
+        restrictions = cast("dict[str, object]", table["binding"].get("policy", {}))
+        if restrictions.get("forbid_calls") != list(_LIVE):
             raise ValueError("missing live service prohibition")
     files = cast("dict[str, str]", table["binding"]["files"])
     if files.get("target.cfg") != sha256_bytes(configuration):
         raise ValueError("stale provider configuration")
+    host = cast("dict[str, str]", table["host"]["files"])
+    if (host.get("adapters.json") != sha256_bytes(composition.inputs)
+            or host.get("assumptions.json") != sha256_bytes(composition.assumptions())):
+        raise ValueError("host authority declarations differ from provider configuration")
     bundle = workspace / "bundle.json"
     receipt = release_effects.check_locked_release_effects(
         root, workspace, path, lower_modules=False, bundle_path=bundle,
@@ -193,5 +227,14 @@ def check(root: Path, workspace: Path, expected: bytes, composition: Composition
     if sha256_bytes(gallina.encode("utf-8")) != modules["Trial.Binding"]["gallina_sha256"]:
         raise ValueError("stale provider proof")
     _replay_schedule(gallina, composition.commands)
+    report = assurance_presets.evaluate_package_assurance(root, workspace, path, policy)
+    if report.lock_sha256 != sha256_bytes(expected) or report.status != "accepted":
+        raise ValueError("provider authority refused: " + "; ".join(report.violations))
+    exercise = [claim for claim in report.claims
+                if claim.module == "Trial.Binding" and claim.declaration == "Exercise"]
+    if (len(exercise) != 1 or exercise[0].status != "conditional"
+            or set(exercise[0].assumptions) != {grant.name for grant in policy.foreign_grants}):
+        raise ValueError("incomplete authority closure for service schedule")
     packages.recheck_locked_inputs(root, workspace, path, expected)
-    return CheckedSchedule(sha256_bytes(expected), str(receipt["correspondence_sha256"]), composition.commands)
+    return CheckedSchedule(sha256_bytes(expected), str(receipt["correspondence_sha256"]), composition.commands,
+                           policy.foreign_grants)

@@ -16,6 +16,7 @@ from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
     assurance_presets,
     mathematical_authoring,
+    package_evidence,
     packages,
     parser,
     rocq_cache,
@@ -84,6 +85,11 @@ def _find_claim(report: assurance_presets.AssuranceReport, module: str, declarat
         ):
             return claim
     raise AssertionError(f"missing claim for {module}.{declaration} ({clause_role})")
+
+
+def _grant(lock: Path, path: list[str], name: str, kind: str = "external") -> dict[str, object]:
+    owner = json.loads(lock.read_bytes())["packages"][path[-1]]
+    return {"path": path, "name": name, "kind": kind, "instance": owner["instance"]}
 
 
 def _ordinary_service_trial() -> None:
@@ -1048,7 +1054,7 @@ public u32 Forward(u32 x)
         _lock_root(ws, "top", "v1", lock)
         pol_env = assurance_presets.parse_policy({
             "preset": "complete",
-            "approved_environment": ["spec/foreign-c"],
+            "foreign_grants": [_grant(lock, ["top", "mid", "ffi"], "ForeignAbiV1")],
         })
         rep_ffi_v1 = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol_env, replay=True)
         ensure(rep_ffi_v1.status == "accepted", f"expected accepted conditional foreign closure: {rep_ffi_v1.violations}")
@@ -1076,7 +1082,13 @@ public u32 Forward(u32 x)
             extra_inputs={"assumptions.json": foreign_v2},
         )
         _lock_root(ws, "top", "v1", lock)
-        rep_ffi_v2 = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol_env, replay=True)
+        stale = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, pol_env)
+        ensure(stale.status == "refused" and "ForeignAbiV2" in str(stale.violations), str(stale.violations))
+        renewed = assurance_presets.parse_policy({
+            "preset": "complete",
+            "foreign_grants": [_grant(lock, ["top", "mid", "ffi"], "ForeignAbiV2")],
+        })
+        rep_ffi_v2 = assurance_presets.evaluate_package_assurance(ROOT, ws, lock, renewed, replay=True)
         ensure(rep_ffi_v2.status == "accepted", f"expected accepted v2 foreign closure: {rep_ffi_v2.violations}")
         fresh_v1, _ = assurance_presets.verify_evidence_freshness(
             rep_ffi_v1.to_dict(), rep_ffi_v2.lock_sha256, rep_ffi_v2.closure_sha256, pol_env
@@ -1121,7 +1133,9 @@ public u32 ThroughPure(u32 x) ~> calls(P.ReadPort) ensures result == x => P.Read
         )
         lock = workspace / "lock.json"
         _lock_root(workspace, "client", "v1", lock)
-        policy = assurance_presets.parse_policy({"preset": "safe", "approved_environment": ["spec/device-bridge"]})
+        policy = assurance_presets.parse_policy({
+            "preset": "safe", "foreign_grants": [_grant(lock, ["client", "device"], "DeviceAbi")],
+        })
         report = assurance_presets.evaluate_package_assurance(ROOT, workspace, lock, policy, replay=True,
                                                               show="Device.ReadThrough")
         ensure(report.status == "accepted", f"expected replay with approved environment: {report.violations}")
@@ -1162,6 +1176,126 @@ public u32 ThroughPure(u32 x) ~> calls(P.ReadPort) ensures result == x => P.Read
             claim = _find_claim(refused, "Client", "ThroughDevice", "ensures")
             ensure(claim.status == "unestablished" and claim.reason == reason,
                    f"unresolved selector left a usable client claim: {claim}")
+
+
+def _foreign_authority() -> None:
+    with TemporaryDirectory() as temp:
+        workspace = Path(temp)
+        before, after = workspace / "before", workspace / "after"
+        native = {"kind": "native", "name": "DeviceRead", "symbol": "device_read", "abi": "C11 u32(u32)",
+                  "implementation": "device.c", "clause": "returns the current sample", "owner": "instrumentation",
+                  "declarations": ["Driver.Read"], "provenance": "device-spec"}
+        callback = dict(native, kind="callback", name="Notify", symbol="on_sample", clause="inline and non-retaining")
+
+        def write(root: Path, implementation: bytes) -> Path:
+            _write_pkg(root, "driver", "v1", {}, {"Driver": """module Driver;
+definition u32 Read(u32 x) ~> none => x;
+public definition u32 Sample(u32 x) ~> calls(Read) => Read(x);
+"""}, extra_inputs={
+                "assumptions.json": json.dumps({"assumptions": [native, callback]}).encode(),
+                "device.c": implementation,
+            })
+            for name in ("Left", "Right"):
+                _write_pkg(root, name.lower(), "v1", {"driver": "v1"}, {name: f"""module {name};
+import Driver as D;
+public definition u32 Value(u32 x) ~> calls(D.Sample) => D.Sample(x);
+"""})
+            _write_pkg(root, "client", "v1", {"left": "v1", "right": "v1"}, {"Client": """module Client;
+import Left as L;
+import Right as R;
+public definition u32 Value(u32 x) ~> calls(L.Value, R.Value) => L.Value(R.Value(x));
+public definition u32 Pure(u32 x) ~> none => x;
+"""})
+            lock = root / "lock.json"
+            _lock_root(root, "client", "v1", lock)
+            return lock
+
+        lock = write(before, b"unsigned device_read(unsigned x) { return x; }")
+        changed = write(after, b"unsigned device_read(unsigned x) { return 0; }")
+        grants = [_grant(lock, ["client", branch, "driver"], name, kind)
+                  for branch in ("left", "right") for name, kind in (("DeviceRead", "native"), ("Notify", "callback"))]
+        policy_path = workspace / "root.json"
+        command = ["check-assurance", str(before), str(lock), "--policy", str(policy_path)]
+        for subset, missing in (([], "DeviceRead"), (grants[::2], "Notify"), (grants[:2], "client -> right -> driver")):
+            policy_path.write_text(json.dumps({
+                "preset": "safe", "foreign_grants": subset, "approved_environment": ["device-spec"],
+                "external_assumptions": ["DeviceRead", "Notify"],
+            }), encoding="utf-8")
+            output = StringIO()
+            with redirect_stdout(output):
+                ensure(holdfast_parser.main(command) == 1, "missing root permission succeeded")
+            refused = json.loads(output.getvalue())
+            ensure(missing in str(refused["violations"]), str(refused))
+            ensure(all(row["status"] == "unestablished" for row in refused["claims"]), str(refused))
+            ensure([row["grant"] for row in refused["coverage"]["foreign_requirements"]]
+                   == [grants[0], grants[2], grants[1], grants[3]], str(refused["coverage"]))
+
+        policy = assurance_presets.parse_policy({"preset": "safe", "foreign_grants": grants})
+        approved = assurance_presets.evaluate_package_assurance(ROOT, before, lock, policy, replay=True)
+        ensure(approved.status == "accepted", str(approved.violations))
+        value = _find_claim(approved, "Client", "Value")
+        ensure(value.status == "conditional" and set(value.assumptions) == {"DeviceRead", "Notify"}
+               and set(value.assumption_paths) == {"client -> left -> driver", "client -> right -> driver"}, str(value))
+        ensure(_find_claim(approved, "Client", "Pure").status == "established", "unrelated claim contaminated")
+        assurance_presets.verify_package_assurance(ROOT, before, lock, policy, approved.to_dict())
+        stale = assurance_presets.evaluate_package_assurance(ROOT, after, changed, policy)
+        ensure(stale.status == "refused" and "unused or stale grant" in str(stale.violations), str(stale))
+        report = package_evidence.compare_locked_packages(ROOT, before, lock, after, changed, client_module="Client")
+        ledger = cast("dict[str, object]", report["assumption_ledger"])
+        added = cast("list[dict[str, object]]", ledger["added_assumptions"])
+        ensure(report["verdict"] == "trust-policy-violation" and ledger["unchanged_signature_trust_expanded"] is True
+               and len(added) == 4 and "device_read" in package_evidence.format_human(report), str(report))
+
+        metadata = after / "driver/v1/assumptions.json"
+        (metadata.parent / "device.c").write_bytes((before / "driver/v1/device.c").read_bytes())
+        client = after / "client/v1" / packages.MANIFEST
+        original = client.read_bytes()
+        client.write_bytes(original + b'driver = "v1"\n')
+        _lock_root(after, "client", "v1", changed)
+        rerouted = assurance_presets.evaluate_package_assurance(ROOT, after, changed, policy)
+        ensure(rerouted.status == "refused" and len(rerouted.violations) == 2
+               and all("via client -> driver" in reason for reason in rerouted.violations), str(rerouted.violations))
+        diff = package_evidence.compare_locked_packages(ROOT, before, lock, after, changed, client_module="Client")
+        path_ledger = cast("dict[str, object]", diff["assumption_ledger"])
+        introduced = cast("list[dict[str, object]]", path_ledger["added_assumptions"])
+        ensure(diff["verdict"] == "trust-policy-violation" and path_ledger["removed_assumptions"] == []
+               and len(introduced) == 2 and all(row["dependency_path"] == ["client", "driver"] for row in introduced),
+               str(diff))
+        client.write_bytes(original)
+        metadata.write_text(json.dumps({"assumptions": [native, callback], "foreign_grants": grants}), encoding="utf-8")
+        _lock_root(after, "client", "v1", changed)
+        self_grant = assurance_presets.evaluate_package_assurance(ROOT, after, changed, policy)
+        ensure(self_grant.status == "refused" and "unsupported fields" in str(self_grant.violations), str(self_grant))
+        for patch_data, reason in (
+            ({"implementation": "unlocked.c"}, "locked package input"),
+            ({"declarations": ["Read"]}, "fully qualified"),
+            ({"abi": ""}, "non-empty"), ({"kind": "external"}, "unsupported fields"),
+            ({"kind": "native", "symbol": "different"}, "unapproved native"),
+            ({"abi": "C11 u64(u64)"}, "unapproved native"),
+        ):
+            metadata.write_text(json.dumps({"assumptions": [native | patch_data, callback]}), encoding="utf-8")
+            _lock_root(after, "client", "v1", changed)
+            refused_report = assurance_presets.evaluate_package_assurance(ROOT, after, changed, policy)
+            ensure(refused_report.status == "refused" and reason in str(refused_report.violations),
+                   str(refused_report.violations))
+
+
+def _grant_policy_refusals() -> None:
+    valid = {"kind": "native", "name": "Read", "instance": "a" * 64, "path": ["root", "device"]}
+    for grants in ([valid, valid], [dict(valid, path=[])], [dict(valid, path=["root", "*"])],
+                   [dict(valid, kind="any")], [dict(valid, instance="v1")], [dict(valid, optional=True)]):
+        with raises(ValueError):
+            assurance_presets.parse_policy({"preset": "safe", "foreign_grants": grants})
+    graph = {str(i): [str(j) for j in range(i + 1, 17)] for i in range(16)}
+    with raises(ValueError):
+        assurance_presets._routes("0", "16", graph)
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "policy.json"
+        path.write_text('{"preset":"complete","preset":"safe"}', encoding="utf-8")
+        with raises(ValueError):
+            holdfast_parser._load_structured_file(path)
+        with redirect_stderr(StringIO()), raises(SystemExit):
+            holdfast_parser.main(["check-assurance", tmp, "lock", "--policy", str(path), "--preset", "complete"])
 
 
 def _verify_published_proof_inventory() -> None:
@@ -1228,6 +1362,8 @@ public u32 Call(u32 x) ~> calls(Lib.Used) ensures result == Lib.Used(x)
 
 def cases() -> list[Case]:
     return [
+        Case("foreign authority is separate per path, binding and callback", _foreign_authority, lane="toolchain"),
+        Case("foreign grant schema and path limits", _grant_policy_refusals),
         Case("Q25br ordinary service Safe-to-Contracted trial", _ordinary_service_trial, lane="toolchain"),
         Case("assurance-policy-parsing-and-validation", _policy_parsing_and_validation, lane="toolchain"),
         Case("presets-safe-contracted-complete-rocq-replay", _presets_safe_contracted_complete_with_replay, lane="toolchain"),

@@ -114,7 +114,8 @@ def _stale_lock_and_helpers() -> None:
         memory = host.compose([services.MEMORY])
         locked = services.lock(host.ROOT, workspace, memory)
         with raises(ValueError) as rejected:
-            services.check(host.ROOT, workspace, locked, replace(memory, inputs=b"other requests"))
+            services.check(host.ROOT, workspace, locked, replace(memory, inputs=b"other requests"),
+                           policy=host.trial_policy(locked, services.MEMORY))
         ensure("stale provider configuration" in str(rejected.exception), str(rejected.exception))
         with raises(ValueError) as wrong:
             host.replay(workspace, locked, services.SQLITE, workspace / "events.db")
@@ -158,20 +159,47 @@ def _schedule_mismatch() -> None:
         wrong = replace(memory, commands=(*memory.commands[:-1], (services.MEMORY.append, 1)))
         locked = services.lock(host.ROOT, workspace, wrong)
         with raises(AssertionError) as refused:
-            services.check(host.ROOT, workspace, locked, wrong)
+            services.check(host.ROOT, workspace, locked, wrong, policy=host.trial_policy(locked, services.MEMORY))
         ensure("eq_refl" in str(refused.exception), str(refused.exception))
         policy = workspace / "binding" / "memory" / packages.MANIFEST
         policy.write_bytes(policy.read_bytes().split(b"[policy]")[0])
         path = workspace / "lock.json"
         packages.lock_package(host.ROOT, workspace, "binding", "memory", path)
         with raises(ValueError) as missing:
-            services.check(host.ROOT, workspace, path.read_bytes(), wrong)
+            services.check(host.ROOT, workspace, path.read_bytes(), wrong,
+                           policy=host.trial_policy(locked, services.MEMORY))
         ensure("missing live service prohibition" in str(missing.exception), str(missing.exception))
+
+
+def _missing_authority() -> None:
+    with TemporaryDirectory() as tmp:
+        workspace = Path(tmp)
+        provider = services.LOST_REPLY
+        locked = services.lock(host.ROOT, workspace, host.compose([provider]))
+        database = workspace / "events.db"
+        policy = host.trial_policy(locked, provider)
+        ensure({g.name for g in policy.foreign_grants} == {"OpenStore", "Append", "Recover", "DropReply"},
+               str(policy.foreign_grants))
+        for missing in policy.foreign_grants:
+            partial = replace(policy, foreign_grants=tuple(g for g in policy.foreign_grants if g != missing))
+            with raises(ValueError) as failure:
+                host.replay(workspace, locked, provider, database, policy=partial)
+            ensure(missing.describe() in str(failure.exception), str(failure.exception))
+            ensure(not database.exists(), "partial authority opened the database")
+        path = workspace / "host/v1/assumptions.json"
+        path.write_bytes(path.read_bytes().replace(b"sqlite3.connect", b"other.connect"))
+        lock = workspace / "lock.json"
+        packages.lock_package(host.ROOT, workspace, "binding", provider.name, lock)
+        with raises(ValueError) as changed:
+            host.replay(workspace, lock.read_bytes(), provider, database)
+        ensure("host authority declarations differ" in str(changed.exception) and not database.exists(),
+               str(changed.exception))
 
 
 def cases() -> list[Case]:
     return [
         Case("static service provider selection and authority", _provider_refusals),
+        Case("native and callback grants precede host execution", _missing_authority, lane="toolchain"),
         Case("recheck original HoldFast provider sources by content", _source_changes),
         Case("deterministic recovery without live host operations", _memory_only),
         Case("SQLite replay with and without acknowledgement loss", _host_sqlite, lane="host"),
