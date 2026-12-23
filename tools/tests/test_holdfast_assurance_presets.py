@@ -1248,6 +1248,24 @@ public definition u32 Pure(u32 x) ~> none => x;
 
         metadata = after / "driver/v1/assumptions.json"
         (metadata.parent / "device.c").write_bytes((before / "driver/v1/device.c").read_bytes())
+        client = after / "client/v1" / packages.MANIFEST
+        original = client.read_bytes()
+        client.write_bytes(original + b'driver = "v1"\n')
+        _lock_root(after, "client", "v1", changed)
+        rerouted = assurance_presets.evaluate_package_assurance(ROOT, after, changed, policy)
+        ensure(rerouted.status == "refused" and len(rerouted.violations) == 2
+               and all("via client -> driver" in reason for reason in rerouted.violations), str(rerouted.violations))
+        diff = package_evidence.compare_locked_packages(ROOT, before, lock, after, changed, client_module="Client")
+        path_ledger = cast("dict[str, object]", diff["assumption_ledger"])
+        introduced = cast("list[dict[str, object]]", path_ledger["added_assumptions"])
+        ensure(diff["verdict"] == "trust-policy-violation" and path_ledger["removed_assumptions"] == []
+               and len(introduced) == 2 and all(row["dependency_path"] == ["client", "driver"] for row in introduced),
+               str(diff))
+        client.write_bytes(original)
+        metadata.write_text(json.dumps({"assumptions": [native, callback], "foreign_grants": grants}), encoding="utf-8")
+        _lock_root(after, "client", "v1", changed)
+        self_grant = assurance_presets.evaluate_package_assurance(ROOT, after, changed, policy)
+        ensure(self_grant.status == "refused" and "unsupported fields" in str(self_grant.violations), str(self_grant))
         for patch_data, reason in (
             ({"implementation": "unlocked.c"}, "locked package input"),
             ({"declarations": ["Read"]}, "fully qualified"),
@@ -1271,6 +1289,13 @@ def _grant_policy_refusals() -> None:
     graph = {str(i): [str(j) for j in range(i + 1, 17)] for i in range(16)}
     with raises(ValueError):
         assurance_presets._routes("0", "16", graph)
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "policy.json"
+        path.write_text('{"preset":"complete","preset":"safe"}', encoding="utf-8")
+        with raises(ValueError):
+            holdfast_parser._load_structured_file(path)
+        with redirect_stderr(StringIO()), raises(SystemExit):
+            holdfast_parser.main(["check-assurance", tmp, "lock", "--policy", str(path), "--preset", "complete"])
 
 
 def _verify_published_proof_inventory() -> None:
