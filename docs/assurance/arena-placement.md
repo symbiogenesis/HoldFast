@@ -34,19 +34,36 @@ who supplied an input.
 - Each UTF-8 JSON input fits in 1 MiB. Duplicate keys, unknown fields,
   booleans in numeric positions and integers outside 0 through 2⁶³ − 1
   are refused.
-- One pool supplies 1 through 64 positive-sized buffers. Each has one
-  nonempty half-open lifetime and a positive alignment, default 1.
-  The checker refuses reservations and additional pools or intervals.
-- Each buffer has exactly one placement. Pool, fixed location, alignment
-  relative to the pool base and capacity must agree. A direct alias
-  fits in its root at the specified displacement. Alias chains and
-  explicit conflicts within an alias family are refused.
-- For distinct families, every explicit conflict or overlapping lifetime
-  requires disjoint bytes. All pairs are checked, including pairs involving
-  aliases. This decision establishes feasibility for the supplied inputs.
-  It makes no claim that a layout is optimal.
+- Each instance has 1 through 64 pools and 1 through 64 positive-sized
+  buffers. Each buffer has at least one nonempty half-open lifetime and
+  a positive alignment, default 1. The input can contain up to 64 lifetime
+  intervals and 64 reserved byte spans in total. Overlapping spans still
+  count individually.
+- Each buffer has one placement for all its lifetimes. Its chosen pool
+  must be allowed. Fixed locations, alignment relative to the pool base
+  and capacity must agree. Reserved spans are nonempty half-open ranges
+  within their pool. A buffer may touch a reserved span at either boundary.
+  It cannot occupy any reserved byte.
+- A direct alias fits in its root in the same pool at the specified
+  displacement. The checker refuses alias chains and explicit conflicts
+  within an alias family.
+- Different pools have separate storage. Within one pool, distinct families
+  need disjoint bytes if an explicit conflict exists or any two lifetimes
+  overlap. The checker compares every interval of one buffer with every
+  interval of the other, including pairs involving aliases.
+
+For example, a buffer live over `[0, 1)` and `[3, 4)` can share its bytes
+with a buffer live over `[1, 3)` if there is no explicit conflict. Extending
+the latter interval to tick 4 requires separate bytes. The decision establishes
+feasibility for the supplied inputs. It makes no claim about optimality.
 
 ## Consume the header
+
+The C11 generator requires one unreserved pool and one lifetime interval
+per buffer. The report for that subset gives `pool` and `capacity`. For
+other accepted layouts, omit `--emit-header` to get a report with the
+`pools` array and a `slot_pools` map from buffer name to pool name.
+Requesting a header for these layouts fails before creating the file.
 
 Allocate a zero-initialized `hf_arena` with one exclusive owner and keep it
 at a stable address. Its storage includes the pool and three 64-bit words
@@ -90,9 +107,11 @@ The caller must ensure device quiescence before reuse.
 The [Rocq proofs](../../tools/rocq/arena_placement.v) import the actual
 Gallina output of the [pure compiler](../tooling/pure-prototype.md).
 The command requires kernel replay and an empty assumptions audit.
-The theorems characterize the extent, alias and pair decisions and
-establish that conflicting buffers from different families cannot
-address a common byte. They also characterize the exclusive grant,
+The theorems characterize extent, alias and pool decisions, validate
+reservation bounds and establish that accepted slots exclude reserved
+bytes. The interval theorem relates a nested check over both lifetime
+lists to separation for every interval pair from distinct families in
+a common pool. The proofs also characterize the exclusive grant,
 ticket and index checks, including rejection after release and reissue.
 The target guard expressions come from the same parsed HoldFast functions.
 
@@ -102,11 +121,18 @@ updates in the wrapper and machine execution remain outside those proofs.
 Actual lifetime coverage and safe reuse require
 [separate evidence](../extensions/assurance-profiles.md#static-memory-claims-stay-separate).
 
+The [shared cases](../../examples/arena_placement_expanded.json) contain
+four accepted and three rejected layouts. They exercise equal offsets in
+different pools, boundary contact with a reservation, and reuse between
+two lifetimes. Each group pairs an `instance` with named placement arrays
+under `accepted` and `rejected`. The tests also check that the generator
+declines each accepted layout in this file.
+
 Run the [focused cases](../../tools/tests/test_holdfast_arena_placement.py)
 in Linux or WSL. Set `HOLDFAST_ARENAPLAN` to a trusted checkout to run
 the Python oracle on the same accepted and rejected plans. Without the
 variable the tests use their recorded expected decisions. The suite also
-requires rejection of a weakened byte bound and exercises generated C
+requires rejection of weakened byte and reservation bounds and exercises generated C
 at two optimization levels.
 
 ```sh

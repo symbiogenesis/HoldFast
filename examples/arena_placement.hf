@@ -2,10 +2,22 @@
 // [Checked placement and exclusive byte access](../docs/assurance/arena-placement.md).
 module ArenaPlacement;
 
-/// Each extent must have a live interval and fit the single backing array.
+/// Each extent must have a live interval and fit the selected pool.
 public bool Extent(Nat capacity, Nat offset, Nat size, Nat alignment, Nat start, Nat limit)
 {
     return 0 < size && start < limit && offset + size <= capacity && alignment != 0 && offset % alignment == 0;
+}
+
+/// Reserved bytes form a nonempty half-open span even in an unused pool.
+public bool Reservation(Nat capacity, Nat first, Nat limit)
+{
+    return first < limit && limit <= capacity;
+}
+
+/// A slot may touch either endpoint of a reserved span.
+public bool Available(Nat offset, Nat size, Nat first, Nat limit)
+{
+    return offset + size <= first || limit <= offset;
 }
 
 /// A direct alias uses the indicated subrange of its root.
@@ -14,7 +26,7 @@ public bool Alias(Nat root, Nat rootSize, Nat delta, Nat offset, Nat size)
     return delta + size <= rootSize && offset == root + delta;
 }
 
-/// An explicit conflict always needs separation. Only members of one alias family may share live bytes.
+/// In one pool, an explicit conflict needs separation. Only one alias family may share live bytes.
 public bool Pair(bool sameRoot, bool conflict, Nat a, Nat aSize, Nat aStart, Nat aLimit, Nat b, Nat bSize, Nat bStart, Nat bLimit)
 {
     if (sameRoot)
@@ -24,6 +36,19 @@ public bool Pair(bool sameRoot, bool conflict, Nat a, Nat aSize, Nat aStart, Nat
     else
     {
         return (!conflict && (aLimit <= bStart || bLimit <= aStart)) || a + aSize <= b || b + bSize <= a;
+    }
+}
+
+/// Check one pair of lifetimes. Distinct pools separate objects but cannot hold a shared root.
+public bool PoolPair(bool samePool, bool sameRoot, bool conflict, Nat a, Nat aSize, Nat aStart, Nat aLimit, Nat b, Nat bSize, Nat bStart, Nat bLimit)
+{
+    if (samePool)
+    {
+        return Pair(sameRoot, conflict, a, aSize, aStart, aLimit, b, bSize, bStart, bLimit);
+    }
+    else
+    {
+        return !sameRoot;
     }
 }
 

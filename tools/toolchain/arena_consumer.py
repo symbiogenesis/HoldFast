@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from toolchain import ast
 
 if TYPE_CHECKING:
-    from toolchain.arena_placement import Layout
+    from toolchain.arena_placement import ExpandedLayout, Layout
 
 
 def _expr(expr: ast.Expression) -> str:
@@ -45,8 +45,9 @@ def _functions(module: ast.Module) -> str:
     return "\n".join(source)
 
 
-def emit(module: ast.Module, layout: Layout) -> str:
+def emit(module: ast.Module, layout: Layout | ExpandedLayout) -> str:
     """Emit only normalized numbers. Slot order follows the instance, independent of placement order."""
+    layout = layout.for_consumer()
     rows = []
     for slot in layout.slots:
         values = (slot.offset, slot.size, slot.start, slot.limit)

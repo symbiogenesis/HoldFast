@@ -10602,3 +10602,14 @@ self-justification. The [import tests](../../tools/tests/test_holdfast_import_re
 compare reused clients with fresh checks after provider edits, including a
 missing name that becomes visible. The [regression canaries](../../tools/README.md#regression-canaries)
 include cases from each check and retain local full-suite failures.
+
+## Arena placement across pools, reservations and lifetime unions
+
+The [placement proofs](../../tools/rocq/arena_placement.v) replay 13
+theorems over the generated HoldFast predicates with an empty assumptions
+audit. The [focused cases](../../tools/tests/test_holdfast_arena_placement.py)
+reject weakened access and reservation bounds. They compare the 16 original
+placements and [seven additional cases](../../examples/arena_placement_expanded.json)
+with the ArenaPlan CLI. The [C11 generator](arena-placement.md#consume-the-header)
+continues to require one unreserved pool and one interval per buffer.
+[Device qualification](../../PLAN.md#q25bs) remains separate.

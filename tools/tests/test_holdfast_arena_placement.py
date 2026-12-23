@@ -11,16 +11,21 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from tests.harness import Case, ensure, raises
+from toolchain import arena_consumer
 from toolchain import arena_placement as ap
 
 
 def _proofs() -> None:
     engine = ap.Checker()
     engine.replay()
-    # A weaker bound must invalidate the actual translation's proof.
-    engine.gallina = engine.gallina.replace("Nat.ltb v_index v_size", "Nat.leb v_index v_size")
-    with raises((ValueError, RuntimeError, subprocess.CalledProcessError)):
-        engine.replay()
+    # Each weaker bound must invalidate the actual translation's proof.
+    original = engine.gallina
+    for old, new in (("Nat.ltb v_index v_size", "Nat.leb v_index v_size"),
+                     ("Nat.leb v_limit v_offset", "Nat.leb v_first v_offset")):
+        engine.gallina = original.replace(old, new)
+        ensure(engine.gallina != original, f"missing bound {old}")
+        with raises((ValueError, RuntimeError, subprocess.CalledProcessError)):
+            engine.replay()
 
 
 def _buffer(name: str, size: int, start: int, limit: int, **fields: object) -> dict[str, object]:
@@ -62,17 +67,26 @@ def _differential() -> None:
         (_instance(first, {**alias, "alias_offset": 5}), _rows(a=0, c=5), False),
         (_instance(first, {**next_slot, "fixed_offset": 6}), _rows(a=0, b=5), False),
     )
+    shared = json.loads((ap.ROOT / "examples/arena_placement_expanded.json").read_bytes())
+    expanded = [(group["instance"], rows, decision == "accepted")
+                for group in shared for decision in ("accepted", "rejected")
+                for rows in group[decision].values()]
+    ensure(len(expanded) == 7 and sum(ok for _, _, ok in expanded) == 4,
+           "missing shared arena placement decisions")
     oracle = os.environ.get("HOLDFAST_ARENAPLAN")
     with TemporaryDirectory() as tmp:
         spec = Path(tmp) / "input.json"
         candidate = Path(tmp) / "candidate.json"
-        for i, (instance, placement, expected) in enumerate(trials):
+        for i, (instance, placement, expected) in enumerate((*trials, *expanded)):
             try:
-                ap.check(engine, instance, placement)
+                layout = ap.check(engine, instance, placement)
             except ValueError:
                 accepted = False
             else:
                 accepted = True
+                if i >= len(trials):
+                    with raises(ValueError):
+                        arena_consumer.emit(engine.module, layout)
             ensure(accepted == expected, f"unexpected placement decision in case {i}")
             if oracle is not None:
                 spec.write_text(json.dumps(instance), encoding="utf-8")
@@ -94,7 +108,7 @@ def _controls() -> None:
     for item in (
         {**row, "alignment": False}, {**row, "alignment": 0},
         {**row, "size": 0}, {**row, "size": -1}, {**row, "size": ap.MAX_VALUE + 1},
-        {**row, "intervals": []}, {**row, "intervals": [[0, 3], [4, 5]]},
+        {**row, "intervals": []}, {**row, "intervals": [[0, 3], [4, 4]]},
         {**row, "ignored": 1}, {**row, "alias_of": "a"},
         {**row, "allowed_pools": ["outside"]},
     ):
@@ -114,6 +128,70 @@ def _controls() -> None:
             ap.check(engine, instance, _rows(a=0))
     with raises(ValueError):
         ap.check(engine, _instance(row), [{"id": "a", "pool": "arena", "offset": False}])
+
+
+def _expanded() -> None:
+    engine = ap.Checker()
+    pools = [{"id": "arena", "capacity": 6, "reserved": [[2, 4]]}, {"id": "other", "capacity": 2}]
+    a = _buffer("a", 2, 0, 1, intervals=[[0, 1], [3, 4]])
+    b = _buffer("b", 2, 1, 3, intervals=[[1, 3], [4, 5]], allowed_pools=["arena", "other"])
+    same = _rows(a=0, b=0)
+    separate = [same[0], {**same[1], "pool": "other"}]
+    layout = ap.check(engine, _instance(a, b, pools=pools), same)
+    ensure(isinstance(layout, ap.ExpandedLayout), "expanded layout lost its constraints")
+    with raises(ValueError):
+        arena_consumer.emit(engine.module, layout)
+    conflict = _instance(a, b, pools=pools, conflicts=[["a", "b"]])
+    ap.check(engine, conflict, separate)
+    with raises(ValueError):
+        ap.check(engine, conflict, same)
+    # The second lifetime of a intersects the first lifetime of b.
+    with raises(ValueError):
+        ap.check(engine, _instance(a, {**b, "intervals": [[1, 4], [4, 5]]}, pools=pools), same)
+    alias = _instance(a, {**b, "alias_of": "a"}, pools=pools)
+    ap.check(engine, alias, same)
+    with raises(ValueError):
+        ap.check(engine, alias, separate)
+    for bad in ({"fixed_pool": "arena"}, {"fixed_offset": 1}, {"size": 3},
+                {"allowed_pools": ["other", "other"]}, {"allowed_pools": ["other", "unknown"]}):
+        with raises(ValueError):
+            ap.check(engine, _instance(a, {**b, **bad}, pools=pools), separate)
+
+    with TemporaryDirectory() as tmp, patch("sys.stderr", new=StringIO()) as err:
+        spec, candidate, header = (Path(tmp) / name for name in ("input.json", "rows.json", "plan.h"))
+        spec.write_text(json.dumps(conflict), encoding="utf-8")
+        candidate.write_text(json.dumps(separate), encoding="utf-8")
+        args = [str(spec), str(candidate)]
+        with patch("sys.stdout", new=StringIO()) as out:
+            ensure(ap.main(args) == 0, "expanded CLI check failed")
+            report = json.loads(out.getvalue())
+            ensure(report["slot_pools"] == {"a": "arena", "b": "other"}, "lost slot pools")
+            ensure(report["pools"][0] == pools[0], "lost reserved span")
+        ensure(ap.main([*args, "--emit-header", str(header)]) == 1 and not header.exists()
+               and "one unreserved pool" in err.getvalue(), "expanded C emission did not fail safely")
+
+
+def _expanded_bounds() -> None:
+    engine = ap.Checker()
+    arena = {"id": "arena", "capacity": 2, "reserved": [[1, 2]]}
+    other = {"id": "other", "capacity": 64}
+    row = _buffer("a", 1, 0, 1)
+    for pools in ([], [arena, arena], [arena, *({"id": str(i), "capacity": 0} for i in range(ap.MAX_POOLS))]):
+        with raises(ValueError):
+            ap.check(engine, _instance(row, pools=pools), _rows(a=0))
+    for span in ([0, 0], [2, 1], [-1, 0], [0, 65], [False, 1]):
+        with raises(ValueError):
+            ap.check(engine, _instance(row, pools=[arena, {**other, "reserved": [span]}]), _rows(a=0))
+
+    spans = [[i, i + 1] for i in range(64)]
+    pools = [arena, {**other, "reserved": spans[1:]},
+             *({"id": str(i), "capacity": 0} for i in range(ap.MAX_POOLS - 2))]
+    many = _buffer("b", 1, 1, 2, intervals=spans[1:])
+    ap.check(engine, _instance(row, many, pools=pools), _rows(a=0, b=0))
+    with raises(ValueError):
+        ap.check(engine, _instance(row, many, pools=[arena, {**other, "reserved": spans}]), _rows(a=0, b=0))
+    with raises(ValueError):
+        ap.check(engine, _instance(row, {**many, "intervals": [*spans[1:], [64, 65]]}), _rows(a=0, b=0))
 
 
 _DRIVER = """
@@ -171,5 +249,7 @@ def cases() -> list[Case]:
         Case("placement and access proofs on emitted HoldFast", _proofs, lane="toolchain"),
         Case("layout decisions with optional ArenaPlan differential", _differential, lane="toolchain"),
         Case("bounded input, unsupported constraints and malformed rows", _controls, lane="toolchain"),
+        Case("pool selection, lifetime unions and C refusal", _expanded, lane="toolchain"),
+        Case("aggregate lifetime, reservation and pool limits", _expanded_bounds, lane="toolchain"),
         Case("generated C11 exclusive consumer and refusal paths", _consumer, lane="toolchain"),
     ]
