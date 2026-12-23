@@ -42,7 +42,9 @@ def _agent(workspace: Path, lock: Path, client: Path, args: Record) -> Record:
                                      str(workspace), str(lock), str(client)])
     response = json.loads(output.getvalue())
     ensure(code == 0 and response.get("result", {}).get("isError") is False, f"agent refused: {response}")
-    return response["result"]["structuredContent"]
+    content = response["result"]["structuredContent"]
+    ensure(isinstance(content, dict), f"expected a structured agent reply: {content}")
+    return cast("Record", content)
 
 
 def _trial() -> None:

@@ -13,7 +13,7 @@ from tests.harness import TOOLS, Case, ensure
 SCRIPT = TOOLS.parent / "examples/proof-suggestions/suggest.py"
 
 
-def _law(name: str, parameters: str, conclusion: str, visibility: str = "public") -> dict:
+def _law(name: str, parameters: str, conclusion: str, visibility: str = "public") -> dict[str, object]:
     return {
         "alias": "Grid",
         "declaration": {
@@ -65,7 +65,7 @@ def _check(script: Path, goal: str, wanted: str | None) -> None:
             "schema": 1,
             "requestHash": hashlib.sha256(raw).hexdigest(),
             "candidate": wanted,
-            "candidateHash": hashlib.sha256(wanted.encode()).hexdigest() if wanted else None,
+            "candidateHash": hashlib.sha256(wanted.encode()).hexdigest() if wanted is not None else None,
         },
         f"wrong application or binding for {goal}",
     )
