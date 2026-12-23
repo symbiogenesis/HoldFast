@@ -485,6 +485,29 @@ attempts apart from machine time. This rehearsal supplies no verdict for the
 [installed first hour](../../PLAN.md#q25hn), packet validator or independent
 copy service.
 
+Run `python tools/run.py holdfast-parser measure-lookup-feedback` from the
+checkout to collect the [rehearsal report](../../tools/toolchain/lookup_feedback.py).
+The selected client uses a saved passing manifest. The fresh client runs
+the full manifest from a new directory without that baseline. Both rerun
+the native case because its harness has untracked preprocessor inputs.
+The proof case depends on each changed module and the lock. A failed
+declaration graph forces a component recheck. The stale control submits a
+session result bound to the passing proof report and original inputs before
+and after changing each source. It tests withdrawal independently of lock
+renewal. Use `--smoke` for one pair per edit without timing estimates.
+
+Keep the full JSON output. Each pair alternates which client runs first.
+Elapsed time starts after writing the edit and includes relocking. The
+single worker times nested calls exclusively. Selection excludes separately
+timed profile checks, checking and proposition search. Replay includes live
+Rocq compilation and kernel checking with both intervals also reported
+individually. Cold means the first replay of the edited proof for that
+client, followed by an unreported warmup and five measured repetitions.
+Every replay bypasses verdict caches. OS caches are uncontrolled. CPU
+includes child processes. Linux peak RSS values are cumulative high-water
+marks for the process and its largest completed child. Human review and
+agent activity require separate records.
+
 #### SMT solver trial
 
 Freeze the packet and copy-service obligations, premises, representations,

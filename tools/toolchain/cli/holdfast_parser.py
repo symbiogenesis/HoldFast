@@ -518,6 +518,12 @@ def _run_qualify_retained_native_caller(root: Path, _args: argparse.Namespace) -
     return retained_native_caller.qualify(root)
 
 
+def _measure_lookup_feedback(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import lookup_feedback
+
+    return lookup_feedback.run(root, smoke=args.smoke)
+
+
 def _run_test_package(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import package_cases
 
@@ -2090,6 +2096,9 @@ def _argument_parser() -> argparse.ArgumentParser:
         "qualify-retained-native-caller", help="link one frozen native caller against two copy-service layouts",
     )
     native_caller.set_defaults(report=_run_qualify_retained_native_caller)
+    feedback = commands.add_parser("measure-lookup-feedback", help="rehearse edits to the locked v1 lookup exercise")
+    feedback.set_defaults(report=_measure_lookup_feedback)
+    feedback.add_argument("--smoke", action="store_true", help="exercise each path once without a sampling verdict")
     package_tests = commands.add_parser(
         "test-package", help="run package-owned native, proof replay and rejection cases",
     )
