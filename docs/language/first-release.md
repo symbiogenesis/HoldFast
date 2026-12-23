@@ -570,6 +570,19 @@ cut. The [replay](../../tools/tests/test_holdfast_settings_contract.py)
 checks both locks with the same caller. These additional laws are
 Rocq theorems outside the v1 HoldFast interface.
 
+In [settings v2](../../examples/math-packages/settings/v2/Lookup.hf),
+[`Sort`](../../examples/math-packages/settings/v2/PairedSort.hf) and
+`Prepare` publish both success laws. For readable byte spans,
+`Span.StablePairs(old(keys), old(values), keys, values)` states that all
+four lengths agree and that filtering the paired rows by any key gives
+the same sequence before and after the call. This predicate is erased.
+Key order is a separate quantified guarantee. The
+[importing caller](../../examples/math-packages/settings-caller/v1/Resolve.hf)
+uses the success guard to discharge the order premise and returns the
+cut, reserving four for refusal. The [caller proof](../../tools/tests/fixtures/settings_caller_v2.v)
+justifies reading a hit's payload at that cut.
+[Replaying both providers](../tooling/elaboration-prototype.md#settings-table)
+
 An intervening key write can invalidate order. A payload write alone leaves
 key order intact but can invalidate the original payload claim. Reuse each
 affected fact only after proving it still holds.
