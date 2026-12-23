@@ -121,6 +121,13 @@ updates in the wrapper and machine execution remain outside those proofs.
 Actual lifetime coverage and safe reuse require
 [separate evidence](../extensions/assurance-profiles.md#static-memory-claims-stay-separate).
 
+The [shared cases](../../examples/arena_placement_expanded.json) contain
+four accepted and three rejected layouts. They exercise equal offsets in
+different pools, boundary contact with a reservation, and reuse between
+two lifetimes. Each group pairs an `instance` with named placement arrays
+under `accepted` and `rejected`. The tests also check that the generator
+declines each accepted layout in this file.
+
 Run the [focused cases](../../tools/tests/test_holdfast_arena_placement.py)
 in Linux or WSL. Set `HOLDFAST_ARENAPLAN` to a trusted checkout to run
 the Python oracle on the same accepted and rejected plans. Without the

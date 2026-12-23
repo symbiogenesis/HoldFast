@@ -67,17 +67,26 @@ def _differential() -> None:
         (_instance(first, {**alias, "alias_offset": 5}), _rows(a=0, c=5), False),
         (_instance(first, {**next_slot, "fixed_offset": 6}), _rows(a=0, b=5), False),
     )
+    shared = json.loads((ap.ROOT / "examples/arena_placement_expanded.json").read_bytes())
+    expanded = [(group["instance"], rows, decision == "accepted")
+                for group in shared for decision in ("accepted", "rejected")
+                for rows in group[decision].values()]
+    ensure(len(expanded) == 7 and sum(ok for _, _, ok in expanded) == 4,
+           "missing shared arena placement decisions")
     oracle = os.environ.get("HOLDFAST_ARENAPLAN")
     with TemporaryDirectory() as tmp:
         spec = Path(tmp) / "input.json"
         candidate = Path(tmp) / "candidate.json"
-        for i, (instance, placement, expected) in enumerate(trials):
+        for i, (instance, placement, expected) in enumerate((*trials, *expanded)):
             try:
-                ap.check(engine, instance, placement)
+                layout = ap.check(engine, instance, placement)
             except ValueError:
                 accepted = False
             else:
                 accepted = True
+                if i >= len(trials):
+                    with raises(ValueError):
+                        arena_consumer.emit(engine.module, layout)
             ensure(accepted == expected, f"unexpected placement decision in case {i}")
             if oracle is not None:
                 spec.write_text(json.dumps(instance), encoding="utf-8")

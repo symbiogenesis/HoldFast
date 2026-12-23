@@ -4,6 +4,18 @@ This file records the selected revisions, licensing terms, and uses of
 HoldFast's third-party dependencies and development tools. It also identifies
 references evaluated for possible reuse. [Repository licensing](COPYRIGHT.md)
 
+## ArenaPlan placement cases
+
+The [shared placement cases](examples/arena_placement_expanded.json) are a
+verbatim copy of `examples/cross-check/expanded.json` from
+[ArenaPlan](https://github.com/symbiogenesis/ArenaPlan), copyright 2026
+Edward Miller. The file has SHA-256
+`1addb708ebbf46725aa63295908caf42694e3162c09072f9bc2cd5f1c0c0e98b`.
+ArenaPlan distributes these synthetic inputs under
+[Apache-2.0](LICENSES/Apache-2.0.txt). HoldFast ships the inputs for
+[placement checks](docs/assurance/arena-placement.md#proof-and-checks).
+The optional ArenaPlan CLI runs from a separate checkout.
+
 ## Documentation highlighting
 
 The [Pages builder](docs/tooling/playground.md#language-guides-and-discovery)
