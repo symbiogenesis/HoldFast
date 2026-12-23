@@ -3233,6 +3233,9 @@ class _Elaborator(
         return result
 
     def check(self, node: Node, expected: _Term, environment: dict[str, _Binding]) -> _Term:
+        if self.last_call_updates:
+            with self._operand_environment(environment, node) as current:
+                return self.check(node, expected, current)
         self.site = node
         if node["kind"] == "hole" and self.hole_inspection is not None:
             return self.hole_inspection.observe(node, expected, environment).term

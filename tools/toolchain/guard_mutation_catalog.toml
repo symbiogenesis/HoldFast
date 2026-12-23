@@ -2,6 +2,39 @@
 # Single-guard mutation catalog for HoldFast's proof-auditing, minimal-CIC, and Rocq spec guards.
 
 [[guard]]
+id = "elaborate_prior_operand_writes"
+suite = "python"
+file = "tools/toolchain/elaborate_statements.py"
+description = "The next operand observes every preceding write"
+anchor = '            self._apply_call_updates(current, site, earlier)'
+replacement = '            pass'
+positive_code = """
+from tests.test_holdfast_value_order import _operand_probe
+_operand_probe(written=False)
+"""
+negative_code = """
+from tests.test_holdfast_value_order import _operand_probe
+_operand_probe(written=True)
+"""
+
+[[guard]]
+id = "lower_value_before_call"
+suite = "python"
+file = "tools/toolchain/sync_lowering.py"
+description = "Preserve the earlier value of a place before nested calls can overwrite it"
+anchor = 'or (kind == "name" and not before_call)'
+replacement = 'or kind == "name"'
+positive_code = """
+from toolchain.sync_lowering import _can_defer_value
+assert _can_defer_value({"kind": "name"}, before_call=False)
+assert _can_defer_value({"kind": "nat"}, before_call=True)
+"""
+negative_code = """
+from toolchain.sync_lowering import _can_defer_value
+assert _can_defer_value({"kind": "name"}, before_call=True)
+"""
+
+[[guard]]
 id = "loan_projected_span_history"
 suite = "python"
 file = "tools/toolchain/elaborate_intrinsics.py"

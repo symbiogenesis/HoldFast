@@ -1734,11 +1734,19 @@ class _IntrinsicsMixin:
             left_b = _Binding(self.check(left_node, _BOOL, environment), _BOOL)
             short_circuit(self, right_node, operator, left_b.term, environment)
             if operator in {"&&", "||", "==>"}:
+                prior_writes = len(self.last_call_updates)
+                prior_uninit = set(self.uninitialized_out_params)
                 self.active_facts.append(self._negate_bool_term(left_b.term) if operator == "||" else left_b.term)
                 try:
                     right_b = _Binding(self.check(right_node, _BOOL, environment), _BOOL)
                 finally:
                     self.active_facts.pop()
+                self.uninitialized_out_params.update(prior_uninit)
+                if len(self.last_call_updates) > prior_writes:
+                    writes = self.last_call_updates[prior_writes:]
+                    del self.last_call_updates[prior_writes:]
+                    yes, no = ([], writes) if operator == "||" else (writes, [])
+                    self._join_operand_updates(environment, right_node, left_b.term, yes, no)
             else:
                 right_b = _Binding(self.check(right_node, _BOOL, environment), _BOOL)
             return _Binding(_apps(_constant(operator), left_b.term, right_b.term), _BOOL)
@@ -3356,11 +3364,6 @@ class _IntrinsicsMixin:
                             self._resolve_local_borrow_target(receiver_mode, target, environment, target)
                         if not temporary:
                             loan_targets[idx] = (target, p_dom)
-                        elif self.last_call_updates:
-                            # Explicit arguments see the producer's writes. Retain them
-                            # for the enclosing statement's post-state as well.
-                            environment = dict(environment)
-                            self._apply_call_updates(environment, target, self.last_call_updates)
                     self.unify(pre_evaluated_recv.type, p_dom)
                     if receiver_mode is None:
                         self._check_value_copy(target, pre_evaluated_recv.type)
@@ -3883,6 +3886,9 @@ class _IntrinsicsMixin:
     def expression(
         self: _Elaborator, node: Node, environment: dict[str, _Binding], *, standalone_call: bool = False
     ) -> _Binding:
+        if self.last_call_updates:
+            with self._operand_environment(environment, node) as current:
+                return self.expression(node, current, standalone_call=standalone_call)
         binding = self._expression(node, environment, standalone_call=standalone_call)
         if self.in_executable_function and not self.in_inline_proof:
             self._note_runtime_type(node, binding.type)
