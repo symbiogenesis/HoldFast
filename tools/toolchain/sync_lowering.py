@@ -3331,7 +3331,8 @@ class _FunctionLowerer:
                     ptr = self._ptr_expr(arg_node)
                     # Composite values use a pointer ABI. Preserve the value even if the
                     # callee itself writes the source through a different parameter.
-                    if pmod not in {"in", "ref", "out"} and (idx < last_call or writes):
+                    # Immutable input parameters are already stable across callee writes.
+                    if pmod not in {"in", "ref", "out"} and (idx < last_call or (writes and ptr not in self.const_ptr_params)):
                         tmp = self._hoist_eval(f"*({ptr})", pt, prefix)
                         ptr = f"&{tmp}"
                     c_args.append(ptr)
@@ -4405,7 +4406,10 @@ class _FunctionLowerer:
                     st = self._expr_type(args[0])
                     elem = st.args[0] if st.args else _TypeRef("u32")
                     self.owner._c_type(st)
-                    _ = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
+                    # Push infers the checked position. Evaluate any calls computing it.
+                    pos = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
+                    if _contains_call(args[1]):
+                        prefix.append(f"(void)({pos});")
                     vc = self._lower_expr(args[2], prefix, pending_ops=pending_ops)
                     symbol = self._slot_symbol(val, elem, "Push", pending_ops)
                     out.append(f"{indent}(void){symbol}({s_ptr}, {vc});")
@@ -4454,7 +4458,9 @@ class _FunctionLowerer:
                     out.append(f"{indent}(void){symbol}({s_ptr}, {vc});")
                     return True
                 if mname == "Write":
-                    _ = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
+                    pos = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
+                    if _contains_call(args[0]):
+                        prefix.append(f"(void)({pos});")
                     vc = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
                     symbol = self._slot_symbol(val, elem, "Push", pending_ops)
                     out.append(f"{indent}(void){symbol}({s_ptr}, {vc});")

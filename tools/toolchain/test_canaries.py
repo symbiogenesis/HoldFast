@@ -31,6 +31,7 @@ PORTABLE: tuple[Failure, ...] = (
     ("test_holdfast_elaboration_trace", "shadow isolates speculative unification and checks rollback"),
 )
 NATIVE: tuple[Failure, ...] = (
+    ("test_holdfast_value_order", "save a value before a later call modifies its storage"),
     ("test_holdfast_packet_erasure", "inline proofs erase from the compiled packet"),
     ("test_holdfast_finite_maps", "stale maps, changed bounds and invalid client assertions"),
     ("test_holdfast_native_stage0_opt", "NativeStage0Opt rejects a wrong Python fold through Rocq"),
