@@ -158,7 +158,7 @@ class _StatementsMixin:
         if cname not in {
             "<=", "<", ">=", ">", "eq_nat", "ne_nat",
             "eq_bool", "ne_bool", "&&", "||", "!", "==>", "<==>",
-        } and not cname.startswith(
+        } and cname not in self.imported_postconditions and not cname.startswith(
             ("int_le_", "int_lt_", "int_ge_", "int_gt_", "int_eq_", "int_ne_")
         ):
             return ()
@@ -4116,6 +4116,8 @@ class _StatementsMixin:
         saved_active_len = len(self.active_facts)
         self.active_facts.extend(self._fact_bool_terms(active_facts, extended))
         saved_induction_facts = self.induction_facts
+        saved_guards = self.call_guards
+        self.call_guards = facts
         try:
             for index, statement in enumerate(statements):
                 self.site = statement
@@ -4684,6 +4686,7 @@ class _StatementsMixin:
             raise self.fail("type", "a pure block requires an explicit terminal return", node)
         finally:
             self.induction_facts = saved_induction_facts
+            self.call_guards = saved_guards
             del self.active_facts[saved_active_len:]
 
     def branch(self: _Elaborator, node: Node, environment: dict[str, _Binding], expected: _Term | None,

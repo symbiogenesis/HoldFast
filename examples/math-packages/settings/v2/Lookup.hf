@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+module Settings.Lookup;
+
+import Settings.PairedSort;
+
+import Sequences.Search;
+
+/// Sort up to three rows by key without changing the order of equal keys.
+/// At most three comparisons and constant scratch. Refusal preserves every byte.
+public bool Prepare(ref Span<byte> keys, ref Span<byte> values)
+    ~> writes(keys, values)
+    requires keys.CanRead && keys.CanWrite && values.CanRead && values.CanWrite
+    requires keys.Disjoint(values)
+    ensures result == (old(keys.Length) == old(values.Length) && old(keys.Length) <= 3usize)
+    ensures (forall (usize i) when !result && i < keys.Length => keys[i] == old(keys)[i])
+    ensures (forall (usize i) when !result && i < values.Length => values[i] == old(values)[i])
+    ensures result ==> Span.StablePairs(old(keys), old(values), keys, values)
+    ensures result ==> (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])
+{
+    return PairedSort.Sort(ref keys, ref values);
+}
+
+/// Return the first key at or above the query, or the length.
+/// One lower bound with logarithmic comparisons and constant scratch.
+public usize Locate(in Span<byte> keys, byte query)
+    ~> reads(keys)
+    requires keys.CanRead
+    requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])
+    ensures result <= keys.Length
+    ensures (forall (usize i) when 0usize <= i < result => keys[i] < query)
+    ensures (forall (usize i) when result <= i < keys.Length => query <= keys[i])
+{
+    return Search.LowerBound(in keys, query);
+}
