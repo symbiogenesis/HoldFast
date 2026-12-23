@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Host adapters for the [frozen recovery trial](../../../docs/language/application-profile.md#testing-recovery-across-providers)."""
 
+import json
 import sqlite3
+import sys
 from collections.abc import Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass
@@ -17,7 +19,7 @@ from tests.fixtures.hosted_recovery import (
     KeyConflict,
     open_provider,
 )
-from toolchain import packages
+from toolchain import assurance_presets, packages
 from toolchain import static_services as services
 from toolchain.hashing import file_sha256
 from toolchain.jsonutil import canonical_bytes
@@ -49,7 +51,11 @@ def compose(candidates: Sequence[services.Provider]) -> services.Composition:
             path.name: file_sha256(path)
             for path in (Path(__file__), Path(trial.__file__), Path(hosted_recovery.__file__))
         },
-        "sqlite": sqlite3.sqlite_version if provider != services.MEMORY else None,
+        "sqlite": None if provider == services.MEMORY else {
+            "version": sqlite3.sqlite_version,
+            "extension": file_sha256(Path(sys.modules["_sqlite3"].__file__ or sys.executable)),
+            "wrapper": file_sha256(Path(sqlite3.__file__)),
+        },
     })
     return services.Composition(provider, types, caller, host, inputs, _schedule(provider))
 
@@ -142,9 +148,29 @@ class Replay:
     observation: Observation
 
 
-def replay(workspace: Path, expected: bytes, provider: services.Provider, database: Path | None) -> Replay:
+def trial_policy(expected: bytes, provider: services.Provider) -> assurance_presets.AssurancePolicy:
+    """Use the frozen caller's approved lock and independent list of permitted operations."""
+    instance = json.loads(expected)["packages"]["host"]["instance"]
+    grants = [("callback", "Append"), ("callback", "Recover")]
+    if provider in (services.SQLITE, services.LOST_REPLY):
+        grants.append(("native", "OpenStore"))
+    if provider == services.LOST_REPLY:
+        grants.append(("callback", "DropReply"))
+    return assurance_presets.parse_policy({
+        "preset": "safe",
+        "foreign_grants": [
+            {"path": ["binding", "host"], "kind": kind, "name": name, "instance": instance}
+            for kind, name in grants
+        ],
+    })
+
+
+def replay(
+    workspace: Path, expected: bytes, provider: services.Provider, database: Path | None,
+    *, policy: assurance_presets.AssurancePolicy | None = None,
+) -> Replay:
     composition = compose([provider])
-    evidence = services.check(ROOT, workspace, expected, composition)
+    evidence = services.check(ROOT, workspace, expected, composition, policy=policy or trial_policy(expected, provider))
     if compose([provider]) != composition:
         raise ValueError("host inputs changed during static checking")
     observation = execute(provider, evidence.commands, database)

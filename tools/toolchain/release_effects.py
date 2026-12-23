@@ -620,18 +620,22 @@ def _write_package(
     revision: str,
     deps: Mapping[str, str],
     modules: Mapping[str, tuple[str, str | bytes]],
+    *,
+    extra_inputs: Mapping[str, bytes] | None = None,
 ) -> Path:
     directory = workspace / name / revision
     directory.mkdir(parents=True, exist_ok=True)
     for rel, source in modules.values():
         (directory / rel).write_bytes(source.encode("utf-8") if isinstance(source, str) else source)
     (directory / "target.cfg").write_bytes(b"release-effects-target")
+    for filename, data in (extra_inputs or {}).items():
+        packages._path(directory, filename).write_bytes(data)
     manifest_lines = [
         f'name = "{name}"',
         f'revision = "{revision}"',
         'edition = "math-2"',
         'target = "rocq-gallina"',
-        'inputs = ["target.cfg"]',
+        f'inputs = {json.dumps(["target.cfg", *sorted(extra_inputs or {})])}',
         "[modules]",
         *(f'"{mod}" = "{rel}"' for mod, (rel, _) in modules.items()),
         "[dependencies]",

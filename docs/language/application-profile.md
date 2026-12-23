@@ -336,6 +336,8 @@ and progress guarantees.
 Check their [effect bounds](first-release.md#package-effect-contracts) at the
 actual arguments, including calls through helpers, callbacks and cleanup.
 Supply the required [authority](core-design.md#kinded-authority) separately.
+Check [root grants](../extensions/assurance-profiles.md#root-approval-for-foreign-dependencies)
+for each locked foreign operation and callback along each dependency path.
 Reject missing or ambiguous bindings, uncovered effects and undeclared host
 access before execution. A test provider cannot fall back to a live service.
 These are ordinary calls with explicit [failure results](reference.md#errors-and-failure).
@@ -437,6 +439,15 @@ callbacks for one store. The lock binds the resolved
 [frozen requests and fault script](../../tools/tests/fixtures/append_trial.py),
 resource guarantees and attempt limit. Each call returns the store after one
 attempt. The store retains replay identities throughout the trial.
+
+The caller's [trial policy](../../tools/tests/fixtures/append_bindings.py#trial_policy)
+grants the two callbacks to the host instance in the approved lock. Only
+the SQLite trials may open the database. Dropping a reply needs one more
+callback grant. The adapter manifest includes the source identities, SQLite
+version, Python wrapper and extension digests for database trials. The binder
+checks the declared operations against the selected provider and requires
+the schedule's conditional evidence to include every grant before dispatch.
+The operating system and any dynamically loaded SQLite library remain trusted.
 
 The [package effect checker](first-release.md#package-effect-contracts)
 rejects a memory binding that calls SQLite through a private helper even
