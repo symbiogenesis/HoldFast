@@ -1455,6 +1455,22 @@ def inspect_locked_package(
     require_complete_references: bool = False,
 ) -> MathSnapshot:
     """Inspect a locked mathematical package closure with cross-module navigation and origins."""
+    return _locked_snapshot(root, workspace, lock_path, module, require_complete_references, None)
+
+
+def inspect_imported_laws(
+    root: Path, workspace: Path, lock_path: Path, module: str,
+) -> tuple[MathSnapshot, list[Node]]:
+    """Project public law headers from the same checked parse as the inspection."""
+    laws: list[Node] = []
+    snapshot = _locked_snapshot(root, workspace, lock_path, module, False, laws)
+    return snapshot, laws
+
+
+def _locked_snapshot(
+    root: Path, workspace: Path, lock_path: Path, module: str | None,
+    require_complete_references: bool, laws: list[Node] | None,
+) -> MathSnapshot:
     nav = Navigation()
     inspection = packages.Inspection(module)
     with parser.cached_build(root) as compiled:
@@ -1499,6 +1515,25 @@ def inspect_locked_package(
                 nav,
                 inspection.contexts[mod_name],
             )
+        if laws is not None:
+            for entry in imports:
+                if entry["module"] != primary_module or entry["items"]:
+                    continue
+                imported = str(entry["target_module"])
+                alias = entry["alias"] or imported.rsplit(".", 1)[-1]
+                headers = {tuple(cast("list[int]", node["span"])): node
+                           for node in cast("list[Node]", inspection.asts[imported]["declarations"])}
+                for decl in declarations:
+                    if (decl["module"] != imported or decl["kind"] not in ("theorem", "lemma")
+                            or decl["visibility"] != "public"):
+                        continue
+                    header = headers[tuple(cast("list[int]", decl["span"]))]
+                    clauses: dict[str, list[str]] = {"requires": [], "ensures": []}
+                    for clause in cast("list[Node]", header["contracts"]):
+                        role = str(clause.get("role"))
+                        if clause.get("kind") == "contract" and role in clauses:
+                            clauses[role].append(_slice(closure.sources[imported], clause["value"]))
+                    laws.append({"alias": alias, "declaration": decl, **clauses})
         elaboration_view, analysis_view = _extract_checked_analysis_and_elaboration(
             primary_module=primary_module,
             sources_by_module=closure.sources,

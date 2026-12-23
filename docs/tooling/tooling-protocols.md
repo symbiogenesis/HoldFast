@@ -278,13 +278,15 @@ status. Inspection is read-only. Checked generation retains its own obligations.
 
 ### Independent proof suggestions
 
-Qualify a tool built outside the compiler tree using only the published
-inspection schema and [proof probe](agent-proof-playbook.md#trying-a-proof-expression).
-The existing probe accepts standalone modules. For the locked package trial,
-replace the justification of the first step in [`SliceIndex`](../../examples/math-packages/slices/v1/Slices.hf)
-with a named hole in a private working copy. Have the tool find the imported
-`Common.OffsetBound` law and propose its application without reading the
-provider's private declarations.
+The [standalone example](../../examples/proof-suggestions/README.md) uses
+the public inspection schema and a [locked proof probe](agent-proof-playbook.md#trying-a-proof-expression).
+To repeat the [trial](../../tools/tests/test_holdfast_proof_suggestions.py)
+in WSL, run `python3 tools/run.py test --only holdfast_proof_suggestions --require-toolchain`.
+The host replaces the first justification in [`SliceIndex`](../../examples/math-packages/slices/v1/Slices.hf)
+with a named hole in memory. It projects the public theorem and lemma
+headers of direct module imports from the checked parse. The tool receives
+the goal, context and these laws. It proposes `Common.OffsetBound` without
+seeing the previous application or any provider body.
 
 Bind the request and reply to the schema, producer, [base lock](elaboration-prototype.md#locked-mathematical-packages),
 module, exact edit, hole occurrence, goal, local context and candidate.

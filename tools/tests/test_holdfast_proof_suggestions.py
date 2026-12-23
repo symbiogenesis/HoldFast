@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Try an independent suggestion on the [locked slice proof](../../docs/tooling/tooling-protocols.md#independent-proof-suggestions)."""
+
+import io
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import cast
+from unittest.mock import patch
+
+from tests.harness import TOOLS, Case, ensure, raises
+from tests.test_holdfast_lsp_projection import _request
+from tests.test_holdfast_lsp_workspace import _open, _session
+from toolchain import assurance_presets, packages, proof_suggestions
+from toolchain.cli import holdfast_parser
+from toolchain.hashing import sha256_bytes
+from toolchain.inspection_facts import InspectionError
+from toolchain.jsonutil import canonical_bytes
+from toolchain.source import SourceSnapshot
+
+type Record = dict[str, object]
+ROOT = TOOLS.parent
+TOOL = ROOT / "examples/proof-suggestions/suggest.py"
+
+
+def _invoke(tool: Path, request: bytes, *, timeout: float = 5) -> bytes:
+    with TemporaryDirectory() as cwd:
+        process = subprocess.run([sys.executable, "-I", str(tool)], cwd=cwd, input=request,
+                                 capture_output=True, check=True, timeout=timeout)
+    return process.stdout
+
+
+def _agent(workspace: Path, lock: Path, client: Path, args: Record) -> Record:
+    message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "probe_proof", "arguments": args}}
+    output = io.StringIO()
+    with patch("sys.stdin", io.StringIO(json.dumps(message) + "\n")), patch("sys.stdout", output):
+        code = holdfast_parser.main(["proof-harness", "--serve-mcp", "--proof-package",
+                                     str(workspace), str(lock), str(client)])
+    response = json.loads(output.getvalue())
+    ensure(code == 0 and response.get("result", {}).get("isError") is False, f"agent refused: {response}")
+    return response["result"]["structuredContent"]
+
+
+def _trial() -> None:
+    with TemporaryDirectory() as tmp:
+        workspace = Path(tmp) / "packages"
+        for name in ("common", "slices"):
+            shutil.copytree(ROOT / "examples/math-packages" / name / "v1", workspace / name / "v1")
+        client = workspace / "slices/v1/Slices.hf"
+        provider = workspace / "common/v1/Common.hf"
+        lock = Path(tmp) / "slices.lock"
+        tool = Path(tmp) / "suggest.py"
+        shutil.copyfile(TOOL, tool)
+        packages.lock_package(ROOT, workspace, "slices", "v1", lock)
+        original, common, raw = client.read_bytes(), provider.read_bytes(), lock.read_bytes()
+        prefix, step = original.split(b"< limit by ", 1)
+        prefix += b"< limit by "
+        _, suffix = step.split(b";", 1)
+        opened = (prefix + b"?bound;" + suffix).decode()
+        offset = len(prefix)
+        request = proof_suggestions.request(ROOT, workspace, lock, client, opened, offset)
+        payload = json.loads(request)
+        ensure(b"Cancel" not in request and b"proof\\n" not in request
+               and b"Common.OffsetBound(start, limit, offset)" not in request
+               and len(payload["laws"]) > 1 and all(
+                   set(row) == {"alias", "declaration", "requires", "ensures"}
+                   and row["declaration"]["visibility"] == "public" for row in payload["laws"]),
+               "tool saw private or solved inputs")
+        reply = _invoke(tool, request)
+        proposed = proof_suggestions.candidate(request, reply)
+        if proposed is None:
+            raise AssertionError("the suggestion tool found no application")
+        wrong = proposed.replace("offset)", "size)")
+        forged = canonical_bytes({**json.loads(reply), "candidate": wrong, "candidateHash": sha256_bytes(wrong.encode())})
+        candidates = [proposed, proof_suggestions.candidate(request, forged)]
+        observation = _agent(workspace, lock, client, {"source": opened, "offset": offset, "candidates": candidates})
+        overlay = SourceSnapshot(client.as_uri(), 1, opened, 1)
+        replies = _session(workspace, lock, [
+            _open(client, opened),
+            _request("holdfast/probeProof", {"textDocument": {"uri": overlay.uri, "version": 1},
+                     "position": overlay.byte_position(offset), "candidates": candidates}, 2),
+        ])
+        ensure(replies[2].get("result") == {**observation, "version": 1}, f"editor and agent disagree: {replies[2]}")
+        good, bad = cast("list[Record]", observation.pop("results"))
+        ensure(observation == payload["probe"] and observation["status"] == "unresolved"
+               and observation["kernelReplayed"] is False and good["fits"] is True and bad["fits"] is False
+               and good["candidateHash"] == sha256_bytes(proposed.encode())
+               and bad["candidateHash"] == sha256_bytes(wrong.encode()) and bad["missingPremise"] is not None,
+               f"unexpected proof verdicts: {observation}, {good}, {bad}")
+        ensure((client.read_bytes(), provider.read_bytes(), lock.read_bytes()) == (original, common, raw),
+               "probe edited locked inputs")
+        with raises(subprocess.CalledProcessError):
+            _invoke(tool, canonical_bytes({**payload, "schema": 2}))
+        with raises(subprocess.TimeoutExpired):
+            _invoke(tool, request, timeout=0)
+        for change in ({"fits": True}, {"schema": True}, {"schema": 2}, {"candidate": wrong},
+                       {"kernelReplayed": True}, {"candidateHash": None}):
+            with raises(ValueError):
+                proof_suggestions.candidate(request, canonical_bytes({**json.loads(reply), **change}))
+        stale = proof_suggestions.request(ROOT, workspace, lock, client, opened.replace("?bound", "?again"), offset)
+        with raises(ValueError):
+            proof_suggestions.candidate(stale, reply)
+        for field in ("producer", "snapshot"):
+            with raises(ValueError):
+                proof_suggestions.candidate(canonical_bytes({**payload, field: "a" * 64}), reply)
+        for field in ("module", "lockHash", "expected", "context", "offset", "sourceHash"):
+            changed = {**payload, "probe": {**payload["probe"], field: "stale"}}
+            with raises(ValueError):
+                proof_suggestions.candidate(canonical_bytes(changed), reply)
+        provider.write_bytes(common + b"\n")
+        with raises(InspectionError):
+            proof_suggestions.request(ROOT, workspace, lock, client, opened, offset)
+        provider.write_bytes(common)
+        tool.unlink()
+        with raises(subprocess.CalledProcessError):
+            _invoke(tool, request)
+        restored = opened.encode().replace(b"?bound", proposed.encode(), 1)
+        ensure(restored == original, "suggestion changed the reviewed theorem or its proof")
+        client.write_bytes(restored)
+        fresh = Path(tmp) / "fresh.lock"
+        packages.lock_package(ROOT, workspace, "slices", "v1", fresh)
+        report = assurance_presets.evaluate_package_assurance(
+            ROOT, workspace, fresh, assurance_presets.parse_policy({"preset": "safe"}),
+            replay=True, use_replay_cache=False,
+        )
+        ensure(fresh.read_bytes() == raw and report.status == "accepted" and report.coverage["kernel_checked"] is True
+               and not report.coverage["assumptions"] and any(
+                   claim.declaration == "SliceIndex" and claim.establishing_outcome == "kernel-proof"
+                   for claim in report.claims), f"unproved repair: {report.violations}")
+
+
+def cases() -> list[Case]:
+    return [Case("independent suggestion, MCP and LSP probes, cold proof replay", _trial, lane="toolchain")]
