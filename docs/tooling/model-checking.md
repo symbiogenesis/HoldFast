@@ -20,15 +20,16 @@ each guarantee independently and replay the failing trace.
 
 The same file contains `CopyCalls`, a separate machine for observations at the
 serialized [copy service](../../examples/copy_service.hf) call boundary.
-The [C11 observer](../../tools/tests/fixtures/copy_history.c) submits two
-one-byte requests, tries to submit a duplicate, takes with too little space
-and then takes both requests. At each return it samples the ring counters,
-two staging bytes, output values and success flag. The
-[replay test](../../tools/tests/test_holdfast_model_check_copy.py) checks the
-generated adapter at `-O0` and `-O2`. Changing staging on a duplicate,
-clobbering the length on refusal or corrupting the first delivery fails at
-the corresponding call. These observations cover call boundaries only.
-They cannot establish the order of stores inside a call.
+The [C11 observer](../../tools/tests/fixtures/copy_history.c) submits up to two
+one-byte requests. It can also try the most recent live ID again, submit with
+the wrong generation, take from an empty ring or offer too little space for
+a delivery. At each return it samples the ring counters, two staging bytes,
+signal, output length, request ID, delivered byte and success flag. It also
+compares the complete ring with a snapshot taken before the call and tracks
+a sentinel byte beyond the delivered payload in both exact and larger buffers.
+The [replay test](../../tools/tests/test_holdfast_model_check_copy.py) checks
+the generated adapter at `-O0` and `-O2`. These observations cover call
+boundaries only. They cannot establish the order of stores inside a call.
 
 To replay a recording, pass `--trace FILE` to `model-check SOURCE MACHINE`.
 Supply one UTF-8 JSON object of at most 4 MiB, with exactly three fields.
@@ -86,6 +87,16 @@ Exhaustion returns `incomplete` (exit 2). The observer must be a regular
 executable file of at most 64 MiB. Coverage concerns the sampled paths and
 the observer's projection. Hidden state, other histories reaching the same
 model state, and stores between observations require separate evidence.
+
+Run `python3 tools/run.py test --only holdfast_model_check_copy --require-toolchain`
+in Linux or WSL to compile and exercise the copy observer. The 11 reachable
+states have 45 enabled edges, requiring 156 calls across the reset runs.
+The test also keeps the six-call history that submits twice, tries a duplicate,
+offers a short buffer and takes both requests. Six injected faults change
+staging on a rejected submit, overwrite the length or destination on refusal,
+corrupt a delivered byte or its untouched suffix, or check only the oldest
+live ID. An empty-ring take with a writable destination exposes a write that
+the short-buffer case misses.
 
 ## Extension contract
 

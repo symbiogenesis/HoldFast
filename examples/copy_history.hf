@@ -66,7 +66,10 @@ public machine CopyCalls
     always Published: (produced < 1u8 || first == 41u8) && (produced < 2u8 || second == 42u8)
     always Delivered: consumed == old(consumed) || (request == consumed && value == 40u8 + request && length == 1u8)
     always Refusal: ok || (produced == old(produced) && consumed == old(consumed) && first == old(first)
-        && second == old(second) && length == old(length) && request == old(request) && value == old(value))
+        && second == old(second) && length == old(length) && request == old(request) && value == old(value)
+        && signal == old(signal))
+    invariant Ordered: consumed <= produced && produced <= 2u8
+    invariant Frame: suffix == 99u8 && ringChanged == ok
 {
     state u8 produced = 0u8;
     state u8 consumed = 0u8;
@@ -75,24 +78,43 @@ public machine CopyCalls
     state u8 length = 99u8;
     state u8 request = 99u8;
     state u8 value = 99u8;
+    state u8 suffix = 99u8;
+    state u8 signal = 99u8;
     state bool ok = false;
+    state bool ringChanged = false;
 
     transition Submit() when (produced < 2u8)
     {
         next first = if (produced == 0u8) 41u8 else first;
         next second = if (produced == 1u8) 42u8 else second;
         next produced = produced + 1u8;
+        next signal = 0u8;
         next ok = true;
+        next ringChanged = true;
     }
 
-    transition Duplicate() when (produced == 2u8 && consumed < 2u8)
+    transition Duplicate() when (consumed < produced)
     {
         next ok = false;
+        next ringChanged = false;
+    }
+
+    transition WrongGeneration()
+    {
+        next ok = false;
+        next ringChanged = false;
+    }
+
+    transition EmptyTake() when (consumed == produced)
+    {
+        next ok = false;
+        next ringChanged = false;
     }
 
     transition ShortTake() when (consumed < produced)
     {
         next ok = false;
+        next ringChanged = false;
     }
 
     transition Take() when (consumed < produced)
@@ -102,5 +124,16 @@ public machine CopyCalls
         next length = 1u8;
         next consumed = consumed + 1u8;
         next ok = true;
+        next ringChanged = true;
+    }
+
+    transition TakeWithSpace() when (consumed < produced)
+    {
+        next request = consumed + 1u8;
+        next value = if (consumed == 0u8) first else second;
+        next length = 1u8;
+        next consumed = consumed + 1u8;
+        next ok = true;
+        next ringChanged = true;
     }
 }
