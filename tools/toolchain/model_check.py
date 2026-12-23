@@ -7,26 +7,40 @@ described by the [reachability contract](../../docs/language/reference.md#finite
 
 import hashlib
 import operator
+import os
+import selectors
+import subprocess
+import tempfile
+import time
 from collections import deque
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from io import BytesIO
+from typing import TYPE_CHECKING, cast
 
 from toolchain.ast import DECIMAL, IDENTIFIER, HoldFastError, position, source_text
+from toolchain.jsonutil import canonical_bytes
 from toolchain.protocol_json import decode_object
+from toolchain.source_file import ensure_unchanged, read_source
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
 
     from toolchain.ast import Site
     from toolchain.parser import Json
 
 type Node = dict[str, Json]
+type _Observer = Callable[[tuple[str, ...], int], bytes]
 
 DEFAULT_MAX_STATES = 100_000
 MAX_STATES = 1_000_000
 MAX_STATE_BITS = 256
 MAX_WORK = 20_000_000
 MAX_TRACE_BYTES = 4 * 1024 * 1024
+MAX_RUNS = 10_000
+MAX_OBSERVATIONS = 100_000
+MAX_OBSERVER_BYTES = 64 * 1024 * 1024
+OBSERVER_TIMEOUT = 5
 _WIDTHS = {"bool": 1, "u8": 8}
 _ARITHMETIC = {"+": operator.add, "-": operator.sub, "*": operator.mul}
 _ORDER = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
@@ -332,14 +346,18 @@ class _Compiler:
                       tuple(always.items()))
 
 
-def _counterexample(
+type _Edge = tuple[int, _Action]
+type _History = dict[int, _Edge | None]
+
+
+def _path(
     model: _Model,
     state: int,
-    name: str,
-    history: dict[int, tuple[int, _Action] | None],
-    final_edge: tuple[int, _Action] | None = None,
-) -> dict[str, Json] | None:
-    steps: list[tuple[int, _Action]] = []
+    history: _History,
+    final_edge: _Edge | None,
+) -> list[_Edge] | None:
+    """Recover a shortest prefix and optionally append an edge, even to a known state."""
+    steps: list[_Edge] = []
     # Bound the decoded trace before allocating it, including JSON whitespace.
     step_size = 64 + sum(len(field) + 32 for field in model.fields)
     size = step_size
@@ -355,10 +373,24 @@ def _counterexample(
             return None
         steps.append((state, action))
         state = previous
+    steps.reverse()
+    return steps
+
+
+def _counterexample(
+    model: _Model,
+    state: int,
+    name: str,
+    history: _History,
+    final_edge: _Edge | None = None,
+) -> dict[str, Json] | None:
+    steps = _path(model, state, history, final_edge)
+    if steps is None:
+        return None
     state = model.initial
     trace: list[Json] = [{"action": None, "state": model.unpack(state)}]
     previous = state
-    for expected, action in reversed(steps):
+    for expected, action in steps:
         previous = state
         successor = action.successor(state)
         if successor != expected:
@@ -375,14 +407,15 @@ def _counterexample(
     return {"invariant": name, "trace": trace}
 
 
-def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_MAX_STATES) -> dict[str, Json]:
-    """Check the selected source machine by exact breadth-first search."""
+def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_MAX_STATES,
+          observer: _Observer | None = None) -> dict[str, Json]:
+    """Explore the machine, then optionally reset and observe every reachable edge."""
     if type(max_states) is not int or not 1 <= max_states <= MAX_STATES:
         raise ValueError(f"max_states must be between 1 and {MAX_STATES}")
     digest = hashlib.sha256(source).hexdigest()
     compiler = _Compiler(source)
     model = compiler.compile(compiler.declaration(tree, digest, machine))
-    history: dict[int, tuple[int, _Action] | None] = {model.initial: None}
+    history: _History = {model.initial: None}
     queue = deque([model.initial])
     enabled: set[str] = set()
     transitions = 0
@@ -466,7 +499,14 @@ def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_
             unreachable.append({"name": action.name, "line": site.line, "column": site.column})
     if unreachable:
         return {**report("unreachable-transitions"), "unreachable_transitions": unreachable}
+    if observer is not None:
+        return _observe_edges(source, tree, machine, model, history, transitions, observer, report("safe"))
     return report("safe")
+
+
+def _matches(snapshot: object, expected: dict[str, Json]) -> bool:
+    return (isinstance(snapshot, dict) and snapshot == expected
+            and all(type(snapshot[k]) is type(v) for k, v in expected.items()))
 
 
 def replay(source: bytes, tree: Json, machine: str, raw: bytes) -> dict[str, Json]:
@@ -510,8 +550,7 @@ def replay(source: bytes, tree: Json, machine: str, raw: bytes) -> dict[str, Jso
                 return {**report, "status": "mismatch", "reason": "disabled-action", "index": index, "action": label}
             state = successor
         expected = model.unpack(state)
-        if (not isinstance(snapshot, dict) or snapshot != expected
-                or any(type(snapshot[k]) is not type(v) for k, v in expected.items())):
+        if not _matches(snapshot, expected):
             return {**report, "status": "mismatch", "reason": "state", "index": index, "expected": expected}
         if (failed := model.broken_step(previous, state)) is not None:
             return {**report, "status": "counterexample", "always": failed, "index": index}
@@ -519,3 +558,144 @@ def replay(source: bytes, tree: Json, machine: str, raw: bytes) -> dict[str, Jso
             if not predicate.evaluate(state):
                 return {**report, "status": "counterexample", "invariant": name, "index": index}
     return {**report, "status": "prefix-checked", "events": len(trace) - 1}
+
+
+def _paths(model: _Model, history: _History) -> Iterator[list[_Edge] | None]:
+    # After successful closure an edgeless machine can only have the reset observation.
+    if not model.actions:
+        yield []
+    # Discovery order is breadth-first. Recompute outgoing edges instead of retaining a second graph.
+    for state in history:
+        for action in model.actions:
+            successor = action.successor(state)
+            if successor is not None:
+                yield _path(model, state, history, (successor, action))
+
+
+def _observe_edges(
+    source: bytes,
+    tree: Json,
+    machine: str,
+    model: _Model,
+    history: _History,
+    transitions: int,
+    observer: _Observer,
+    search: dict[str, Json],
+) -> dict[str, Json]:
+    """Compare exact observations with previously checked states, including every intermediate step."""
+    checked = events = runs = received = 0
+    observations = hashlib.sha256()
+
+    def verdict(status: str, **detail: Json) -> dict[str, Json]:
+        return {**search, "scope": "observed-reachable-edges", "status": status, "checked_edges": checked,
+                "runs": runs, "events": events, "observations_sha256": observations.hexdigest(), **detail}
+
+    if transitions > MAX_RUNS:
+        return verdict("incomplete", reason="run-limit")
+    for path in _paths(model, history):
+        limit = min(MAX_TRACE_BYTES, MAX_OBSERVER_BYTES - received)
+        if path is None or limit <= 0:
+            return verdict("incomplete", reason="trace-limit")
+        if events + runs + len(path) + 1 > MAX_OBSERVATIONS:
+            return verdict("incomplete", reason="observation-limit")
+        requested = tuple(action.name for _, action in path)
+        runs += 1
+        try:
+            raw = observer(requested, limit)
+        except subprocess.TimeoutExpired:
+            return verdict("incomplete", reason="observer-timeout", actions=list(requested))
+        if len(raw) > limit:
+            return verdict("incomplete", reason="trace-limit")
+        received += len(raw)
+        observations.update(hashlib.sha256(raw).digest())
+        trace: list[Json] = []
+        lines = BytesIO(raw)
+        for index in range(len(path) + 1):
+            label = None if index == 0 else requested[index - 1]
+            line = next(lines, None)
+            if line is None:
+                return verdict("mismatch", reason="missing-step", index=index, actions=list(requested))
+            step = decode_object(line, max_bytes=MAX_TRACE_BYTES)
+            if set(step) != {"action", "state"}:
+                raise ValueError(f"expected action and state in observer run {runs} at index {index}")
+            if step["action"] != label:
+                return verdict("mismatch", reason="action", index=index, actions=list(requested),
+                               observed_action=cast("Json", step["action"]))
+            trace.append({"action": label, "state": cast("Json", step["state"])})
+            expected = model.unpack(model.initial if index == 0 else path[index - 1][0])
+            if not _matches(step["state"], expected):
+                # Publish a standalone failing prefix only after ordinary replay confirms the same failure.
+                recording: dict[str, Json] = {"machine": machine, "source_sha256": search["source_sha256"],
+                                              "trace": trace}
+                encoded = canonical_bytes(recording)
+                if len(encoded) > MAX_TRACE_BYTES:
+                    return verdict("incomplete", reason="trace-limit")
+                failure = replay(source, tree, machine, encoded)
+                if failure["status"] == "incomplete":
+                    return verdict("incomplete", reason=failure["reason"])
+                if (failure.get("reason"), failure.get("index"), failure.get("expected")) != ("state", index, expected):
+                    raise RuntimeError("could not replay the observation mismatch")
+                return verdict("mismatch", reason="state", index=index, expected=expected,
+                               actions=list(requested), recording=recording)
+            if index:
+                events += 1
+        if next(lines, None) is not None:
+            return verdict("mismatch", reason="extra-step", index=len(trace), actions=list(requested))
+        if path:
+            checked += 1
+    if checked != transitions:
+        raise RuntimeError("observer coverage differs from the explored graph")
+    return verdict("edges-checked")
+
+
+def _run_observer(executable: Path, actions: tuple[str, ...], limit: int, deadline: float) -> bytes:
+    # Prefill the bounded input so a writer that never reads cannot block the deadline.
+    with tempfile.TemporaryFile() as commands:
+        commands.writelines(name.encode() + b"\n" for name in actions)
+        commands.seek(0)
+        start = time.monotonic()
+        timeout = min(OBSERVER_TIMEOUT, deadline - start)
+        if timeout <= 0:
+            raise subprocess.TimeoutExpired(str(executable), 60)
+        stop = start + timeout
+        with subprocess.Popen([str(executable)], stdin=commands, stdout=subprocess.PIPE) as process:
+            try:
+                if process.stdout is None:
+                    raise RuntimeError("missing observer output pipe")
+                fd = process.stdout.fileno()
+                data = bytearray()
+                with selectors.DefaultSelector() as selector:
+                    selector.register(fd, selectors.EVENT_READ)
+                    while True:
+                        remaining = stop - time.monotonic()
+                        if remaining <= 0 or not selector.select(timeout=remaining):
+                            raise subprocess.TimeoutExpired(str(executable), timeout)
+                        chunk = os.read(fd, min(65_536, limit + 1 - len(data)))
+                        if not chunk:
+                            break
+                        data.extend(chunk)
+                        if len(data) > limit:
+                            return bytes(data)
+                if process.wait(timeout=stop - time.monotonic()):
+                    raise ValueError(f"observer exited with {process.returncode} for actions {actions}")
+                return bytes(data)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+
+
+def conform(source: bytes, tree: Json, machine: str, executable: Path,
+            *, max_states: int = DEFAULT_MAX_STATES) -> dict[str, Json]:
+    """Run a trusted [reset observer](../../docs/tooling/model-checking.md#checking-every-edge) per path."""
+    snapshot = read_source(executable.absolute(), max_bytes=MAX_OBSERVER_BYTES)
+    if len(snapshot.data) > MAX_OBSERVER_BYTES:
+        raise ValueError("observer executable exceeds size limit")
+    deadline = time.monotonic() + 60
+
+    def observe(actions: tuple[str, ...], limit: int) -> bytes:
+        return _run_observer(snapshot.path, actions, limit, deadline)
+
+    result = check(source, tree, machine, max_states=max_states, observer=observe)
+    ensure_unchanged(snapshot)
+    return {**result, "observer_sha256": hashlib.sha256(snapshot.data).hexdigest()}

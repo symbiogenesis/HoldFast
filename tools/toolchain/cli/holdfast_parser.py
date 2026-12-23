@@ -1966,6 +1966,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     mode = model.add_mutually_exclusive_group()
     mode.add_argument("--max-states", type=int, help="maximum number of distinct states to discover")
     mode.add_argument("--trace", type=Path, help="check every recorded event and resulting state against the machine")
+    model.add_argument("--observer", type=Path, help="run this trusted executable from reset for each reachable edge")
     arithmetic = commands.add_parser("check-arithmetic", help="kernel-check partial word operations against their checked variants")
     arithmetic.add_argument("source", type=Path)
     grading = commands.add_parser("check-grades", help="replay a graded definition and report its binder demand")
@@ -2819,6 +2820,8 @@ def _dispatch_parsed(
         if args.command == "model-check":
             from toolchain import model_check
 
+            if args.trace is not None and args.observer is not None:
+                parser.error("--trace and --observer select different replay modes")
             snapshot = read_source(args.source)
             with holdfast_parser.cached_build(root) as compiled:
                 parsed = holdfast_parser.parse_source(compiled, snapshot.data, surface=True)
@@ -2828,10 +2831,13 @@ def _dispatch_parsed(
                 ensure_unchanged(recording)
             else:
                 limit = model_check.DEFAULT_MAX_STATES if args.max_states is None else args.max_states
-                result = model_check.check(snapshot.data, parsed, args.machine, max_states=limit)
+                if args.observer is not None:
+                    result = model_check.conform(snapshot.data, parsed, args.machine, args.observer, max_states=limit)
+                else:
+                    result = model_check.check(snapshot.data, parsed, args.machine, max_states=limit)
             ensure_unchanged(snapshot)
             print(json.dumps(result, indent=2, sort_keys=True))
-            return {"safe": 0, "prefix-checked": 0, "counterexample": 1, "mismatch": 1,
+            return {"safe": 0, "prefix-checked": 0, "edges-checked": 0, "counterexample": 1, "mismatch": 1,
                     "unreachable-transitions": 1, "incomplete": 2}[str(result["status"])]
         if args.command in ("fmt", "lint") or (args.command == "elaborate" and args.format != "off"):
             return _authoring(root, args, allowed, denied, annotations)

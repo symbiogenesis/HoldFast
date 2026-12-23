@@ -20,15 +20,16 @@ each guarantee independently and replay the failing trace.
 
 The same file contains `CopyCalls`, a separate machine for observations at the
 serialized [copy service](../../examples/copy_service.hf) call boundary.
-The [C11 observer](../../tools/tests/fixtures/copy_history.c) submits two
-one-byte requests, tries to submit a duplicate, takes with too little space
-and then takes both requests. At each return it samples the ring counters,
-two staging bytes, output values and success flag. The
-[replay test](../../tools/tests/test_holdfast_model_check_copy.py) checks the
-generated adapter at `-O0` and `-O2`. Changing staging on a duplicate,
-clobbering the length on refusal or corrupting the first delivery fails at
-the corresponding call. These observations cover call boundaries only.
-They cannot establish the order of stores inside a call.
+The [C11 observer](../../tools/tests/fixtures/copy_history.c) submits up to two
+one-byte requests. It can also try the most recent live ID again, submit with
+the wrong generation, take from an empty ring or offer too little space for
+a delivery. At each return it samples the ring counters, two staging bytes,
+signal, output length, request ID, delivered byte and success flag. It also
+compares the complete ring with a snapshot taken before the call and tracks
+a sentinel byte beyond the delivered payload in both exact and larger buffers.
+The [replay test](../../tools/tests/test_holdfast_model_check_copy.py) checks
+the generated adapter at `-O0` and `-O2`. These observations cover call
+boundaries only. They cannot establish the order of stores inside a call.
 
 To replay a recording, pass `--trace FILE` to `model-check SOURCE MACHINE`.
 Supply one UTF-8 JSON object of at most 4 MiB, with exactly three fields.
@@ -47,6 +48,57 @@ failure, take `machine` and `source_sha256` from the report and `trace` from
 identifies the first failure by zero-based index. The result binds the trace
 digest. Success covers just the supplied prefix. Establishing that an observer
 reported every event of an implementation requires separate evidence.
+
+## Checking every edge
+
+Use `model-check SOURCE MACHINE --observer EXE` with a trusted local executable.
+The [checker](../../tools/toolchain/model_check.py) first requires a complete
+safe search, including coverage of every declared transition. It then starts a
+fresh process for each enabled pair of source state and action. Each run takes
+a shortest path from reset to that state and one final step. Breadth-first
+discovery and declaration order break ties. Even self-loops and different
+actions leading to the same state get separate runs. A machine with no actions
+gets a single reset check.
+
+The observer reads one action name per line on standard input. It writes one
+UTF-8 JSON object per line on standard output using the
+[recorded step format](#checking-every-event), starting with the reset state.
+It must execute each requested action in order and report all observable
+outputs and state fields immediately after each step. Model a refusal as an
+enabled action with an explicit result and expected poststate. A disabled
+guard excludes that input from the test. For example, a two-request model
+cannot infer that the service must refuse a third request.
+
+`edges-checked` (exit 0) counts checked edges, runs and matched calls including
+repeated prefixes. The report binds the source and observer bytes and hashes
+the ordered sequence of binary SHA-256 digests of the observed outputs.
+A missing, extra or substituted step or a wrong snapshot produces `mismatch`
+(exit 1) with the requested actions and first divergent index. For a wrong
+snapshot, save the returned `recording` object to replay with `--trace`.
+The checker confirms the same failure on this prefix before returning it.
+Malformed output, a changed executable or an unsuccessful process fails the
+command. Only use observers that can safely run with the caller's permissions.
+
+The [search limits](../../tools/README.md#finite-state-model-checking) apply
+before execution. In addition the checker limits a campaign to 10,000 runs,
+100,000 snapshots including resets and 64 MiB of observations. Each run has
+a 4 MiB trace budget and a five-second timeout within a 60-second campaign.
+The checker stops the process when its output exceeds either remaining byte
+budget or it misses a deadline. Exhaustion returns `incomplete` (exit 2).
+The observer must be a regular executable file of at most 64 MiB. Coverage
+concerns the sampled paths and the observer's projection. Hidden state, other
+histories reaching the same model state, and stores between observations
+require separate evidence.
+
+Run `python3 tools/run.py test --only holdfast_model_check_copy --require-toolchain`
+in Linux or WSL to compile and exercise the copy observer. The 11 reachable
+states have 45 enabled edges, requiring 156 calls across the reset runs.
+The test also keeps the six-call history that submits twice, tries a duplicate,
+offers a short buffer and takes both requests. Six injected faults change
+staging on a rejected submit, overwrite the length or destination on refusal,
+corrupt a delivered byte or its untouched suffix, or check only the oldest
+live ID. An empty-ring take with a writable destination exposes a write that
+the short-buffer case misses.
 
 ## Extension contract
 
