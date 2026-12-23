@@ -10699,7 +10699,7 @@ Neovim and Eglot compare four ordered candidates for a missing
 an old document version and changed provider bytes. After restoration,
 the versioned quick fix recovers the exact locked text. The result covers
 one direct named justification. It supplies no kernel verdict.
-[Editor qualification](../../PLAN.md#q25dv)
+[Editor qualification](../tooling/lsp-prototype.md#acceptance-and-remaining-qualification)
 
 ## Stable lookup through two opaque providers
 
