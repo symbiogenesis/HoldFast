@@ -165,8 +165,9 @@ shares a separate immutable snapshot across editor queries. Its reuse requires
 revalidating the [complete dependency closure](elaboration-prototype.md#locked-mathematical-packages)
 and overlays. Proof sessions enforce their own
 [invalidation rules](../language/core-design.md#typed-holes-and-invalidation).
-The proposed [package preview](#selecting-affected-checks-proofs-and-tests)
-extends dependency tracking to proof and test selection.
+The [package preview](#selecting-affected-checks-proofs-and-tests) reports
+which proofs and tests an edit selects. The [locked lookup rehearsal](../assurance/workflow-contract.md#locked-lookup-feedback-rehearsal)
+measures how long the author waits for a useful answer, including lock renewal.
 
 These boundaries draw on [Roslyn's immutable compilations](https://learn.microsoft.com/en-us/dotnet/csharp/roslyn-sdk/compiler-api-model),
 [rustc's comparison of query results](https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation-in-detail.html)
@@ -274,6 +275,31 @@ and explicit arguments, generated origins and erasure. Change a dependency,
 compiler option and target to test stale queries, edits and cross-snapshot handles.
 Test malformed versions, unsupported views, incomplete input and truncation
 status. Inspection is read-only. Checked generation retains its own obligations.
+
+### Independent proof suggestions
+
+Qualify a tool built outside the compiler tree using only the published
+inspection schema and [proof probe](agent-proof-playbook.md#trying-a-proof-expression).
+The existing probe accepts standalone modules. For the locked package trial,
+replace the justification of the first step in [`SliceIndex`](../../examples/math-packages/slices/v1/Slices.hf)
+with a named hole in a private working copy. Have the tool find the imported
+`Common.OffsetBound` law and propose its application without reading the
+provider's private declarations.
+
+Bind the request and reply to the schema, producer, [base lock](elaboration-prototype.md#locked-mathematical-packages),
+module, exact edit, hole occurrence, goal, local context and candidate.
+Check the base closure before applying the edit in memory. Keep this
+provisional state separate from [locked navigation](lsp-prototype.md#locked-mathematical-package-navigation).
+The editor and agent must agree on the goal, whether the candidate fits
+and the reason a wrong argument fails. Neither may update files or the lock
+during a probe.
+
+Repeat with the same tool across a compatible producer update using fresh
+snapshots. Refuse an unsupported schema, a changed import under the old lock
+and a reply to an earlier edit. A fabricated success, timeout or missing
+tool must leave the obligation open. To accept a suggestion, apply the
+edit explicitly, refresh the lock and [replay the proof](../assurance/workflow-contract.md#proof-search-and-replay-under-change)
+with the tool absent. Require the original statement and assumption policy.
 
 ### Derived compiler facts
 
@@ -924,6 +950,32 @@ Run `python tools/run.py holdfast-lsp --qualify-verification-hover` to
 repeat the unsaved mask edit in [Neovim and Emacs Eglot](../../tools/toolchain/lsp_verification_clients.py).
 The new hover replaces the proof with the counterexample. The server discards
 a late reply after a source or producer change.
+
+### Runtime costs at a source site
+
+For the proposed packet view, select a source operation and an exit path.
+Show which bounds and overlap checks survive, which bytes are cleared or
+copied, and where allocation and peak live storage arise. Link each quantity
+to its evidence and units. Keep a shared buffer's peak at the scope where it
+was measured. Adding the peaks of individual calls can count it twice.
+[Runtime cost record](../language/systems-profile.md#runtime-costs-and-reproducibility)
+
+Use the [three packet traces](packet-walkthrough.md) to check the distinction
+between a source operation, its lowering and the actual memory traffic.
+
+| Input | Work on the destination in the source program |
+| --- | --- |
+| Short header | Return before any backing access. |
+| Bad checksum | Clear eight bytes and copy nothing. |
+| Two valid payload bytes | Clear eight bytes, write four header bytes and copy two payload bytes. |
+
+These source counts describe no particular instruction sequence. For each
+stage, distinguish a proved bound, an observed count on one run and an
+unknown cost. Require [image correspondence](#verification-at-a-source-site)
+and coverage of the relevant calls before reporting that a check or allocation
+is absent on the target. Withhold the affected quantity when a mapping is
+missing. Reject traces for another build. A missing observation cannot
+establish zero cost.
 
 ## Debug Adapter Protocol
 
