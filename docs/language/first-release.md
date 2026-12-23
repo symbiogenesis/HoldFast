@@ -544,11 +544,33 @@ terms of live entries, capacity and element operations.
 
 Ship importable lemmas for range bounds, slice length and indexing, traversal
 prefixes, membership after insertion or removal, sortedness and permutation.
-An independently authored package must be able to sort records, look up a
-duplicate key and establish absence after a miss using only the exported
-contracts and lemmas. Replay that caller after a private representation
-change. Weakening the search contract to an arbitrary equal key must leave
-the first-index claim unproved.
+
+### Composing sort and lookup
+
+An independently authored package must be able to start with records in
+arbitrary order and prove a lookup result using only public contracts and
+lemmas. For the [settings table](#settings-lookup), `Prepare` must pass on
+the guarantees of [`Sort`](#bounded-paired-sort) for both outcomes.
+
+- On success, the keys are sorted and each key has the same sequence of
+  payloads as on entry. The caller uses that result directly to meet
+  `Locate`'s sortedness precondition, without assuming order or scanning
+  again. A hit gives the first matching index in the sorted table and the
+  first payload for that key in the original input. A miss proves the key
+  was absent on entry. Lookup leaves both spans unchanged.
+- On refusal, the caller recovers both spans unchanged and gains no
+  sortedness guarantee.
+
+An intervening key write can invalidate order. A payload write alone leaves
+key order intact but can invalidate the original payload claim. Reuse each
+affected fact only after proving it still holds.
+[Mutation and branch rules](core-design.md#dependency-and-joins)
+
+Replay the unchanged caller and proof with a fresh lock after a private
+representation change. In the [settings example](#settings-lookup), allowing
+any equal index must prevent the caller from proving that search returns
+index 1 for key 8. Preserving whole rows but dropping stability must prevent it from
+proving that the first 8 carries 21.
 [Caller proof qualification](../assurance/workflow-contract.md#what-a-caller-can-prove-from-the-public-contract)
 
 ## Ownership libraries
