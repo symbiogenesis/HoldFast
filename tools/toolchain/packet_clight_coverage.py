@@ -18,13 +18,14 @@ _GROUPS: Final = (
     ("disjoint", "additional_operations", "implements_disjoint", "disjoint_operation_types"),
     ("fill", "additional_operations", "implements_fill", "fill_operation_types"),
     ("rejections", "additional_operations", "implements_rejections", "reject_operation_types"),
+    ("writer", "additional_operations", "implements_writer", "writer_operation_types"),
 )
 
 
 def _signatures(internal: Record) -> dict[str, str]:
     """Inventory each builtin once. The full loop contains the four moves also seen by the caller."""
     signatures = {}
-    for group in ("reader", "loop", "decision", "header", "guards", "disjoint", "fill", "rejections"):
+    for group in ("reader", "loop", "decision", "header", "guards", "disjoint", "fill", "rejections", "writer"):
         observation = cast("Record", internal[group])
         for node in cast("list[str]", observation["nodes"]):
             if not node.startswith(("move ", "builtin ")):
@@ -59,7 +60,7 @@ def _requirement(row: Record) -> str:
     result, args = packet_clight_binding._signature(cast("str", row["clight_signature"]))
     ef = f'(op "{row["token"]}" {args} {result})'
     if row["primitive"] == "Store8":
-        return f"ScrubByte {ef}"
+        return f"StoreByte {ef}"
     constructor = "RejectOp" if row["group"] == "rejections" else "Preserve"
     return f"{constructor} {ef} {row['primitive']}"
 
@@ -88,7 +89,7 @@ def observed_coverage(manifest: Record, internal: Record, reports: dict[str, Rec
             if (primitive is None or primitive != op.get("primitive")
                     or canonical_bytes(source["operation"]) != canonical_bytes(op.get("operation"))):
                 raise ValueError(f"typed packet operation disagrees with its law for {token}")
-            theorem = "fill_store_types" if primitive == "Store8" else types
+            theorem = f"{group}_store_types" if primitive == "Store8" else types
             for key in ("statement_sha256", "theorem_assumptions"):
                 if theorem not in cast("Record", report[key]):
                     raise ValueError(f"missing {key} for {theorem}")
@@ -102,7 +103,7 @@ def observed_coverage(manifest: Record, internal: Record, reports: dict[str, Rec
     if signatures:
         raise ValueError(f"uncovered packet operations: {sorted(signatures)}")
     stores = sum(row["memory"] == "store" for row in rows)
-    if len(rows) != 205 or stores != 19:
+    if len(rows) != 225 or stores != 20:
         raise ValueError("unexpected packet obligation inventory")
     terms = ";\n    ".join(map(_requirement, rows))
     return {

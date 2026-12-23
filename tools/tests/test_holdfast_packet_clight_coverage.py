@@ -13,6 +13,7 @@ import tests.test_holdfast_packet_clight_fill as fill
 import tests.test_holdfast_packet_clight_guards as guards
 import tests.test_holdfast_packet_clight_header as header
 import tests.test_holdfast_packet_clight_reject as reject
+import tests.test_holdfast_packet_clight_write as write
 import toolchain.packet_clight_representation as representation
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
@@ -27,6 +28,7 @@ from toolchain import (
     packet_clight_loop,
     packet_clight_reader,
     packet_clight_reject,
+    packet_clight_write,
 )
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import json_digest
@@ -38,7 +40,7 @@ def _fixture() -> tuple[Record, Record, dict[str, Record]]:
     """Exercise the real fragment binders, substituting only the separate kernel subprocesses."""
     _, checksum = caller._fixture()
     rows = packet_clight_dump._records(checksum, "operations")[:19]
-    for module in (decision, disjoint, fill, guards, header, reject):
+    for module in (decision, disjoint, fill, guards, header, reject, write):
         rows.extend(packet_clight_dump._records(module._manifest(), "operations"))
     for row in rows:
         row["label"] = f"{row['token']}_site"
@@ -59,6 +61,7 @@ def _fixture() -> tuple[Record, Record, dict[str, Record]]:
             ("disjoint", representation._disjoint, packet_clight_disjoint.NODES),
             ("fill", representation._fill, packet_clight_fill.NODES),
             ("rejections", representation._rejections, packet_clight_reject.NODES),
+            ("writer", representation._writer, packet_clight_write.NODES),
         ):
             observation: Record = {"nodes": list(nodes), "nodes_sha256": sha256_bytes(("\n".join(nodes) + "\n").encode())}
             internal[group] = observation
@@ -69,25 +72,27 @@ def _fixture() -> tuple[Record, Record, dict[str, Record]]:
 def _coverage() -> None:
     manifest, internal, reports = _fixture()
     sources = packet_clight_dump._records(manifest, "operations")
-    sources.append({**sources[0], "token": "__vos_typed_94_117", "label": "__vos_typed_94_117_site",
-                    "function_id": 94, "operation_id": 117})
+    sources.append({**sources[0], "token": "__vos_typed_94_129", "label": "__vos_typed_94_129_site",
+                    "function_id": 94, "operation_id": 129})
     coverage, binding = packet_clight_coverage.observed_coverage(manifest, internal, reports)
     rows = packet_clight_dump._records(coverage, "rows")
     by_token = {row["token"]: row for row in rows}
-    ensure(len(by_token) == len(rows) == coverage["assumed"] == 205 and coverage["discharged"] == 0
-           and coverage["rows_sha256"] == json_digest(rows) and coverage["silent_stores"] == 19
-           and coverage["silent_preserving"] == 186 and coverage["outside_fragment"] == ["__vos_typed_94_117"],
+    ensure(len(by_token) == len(rows) == coverage["assumed"] == 225 and coverage["discharged"] == 0
+           and coverage["rows_sha256"] == json_digest(rows) and coverage["silent_stores"] == 20
+           and coverage["silent_preserving"] == 205 and coverage["outside_fragment"] == ["__vos_typed_94_129"],
            "the obligation inventory must cover each observed token once and distinguish unproved code")
     ensure(all(row["trace"] == "E0" and row["law_status"] == "assumed" and row["implementation_theorem"] is None
                and row["type_theorem"] in cast("Record", reports[str(row["group"])]["statement_sha256"])
                for row in rows), "type checks do not prove the required semantic laws")
     ensure(by_token["__vos_typed_94_45"]["clight_signature"] == "u8(u8)"
            and by_token["__vos_typed_94_47"]["clight_signature"] == "i32(i32)"
+           and by_token["__vos_typed_52_8"]["type_theorem"] == "writer_store_types"
+           and by_token["__vos_typed_94_128"]["premise"] == "implements_writer"
            and by_token["__vos_typed_55_11"]["type_theorem"] == "fill_store_types"
            and by_token["__vos_typed_94_28"]["primitive"] == "FieldAddr"
            and by_token["__vos_typed_94_29"]["primitive"] == "CopyPtr",
            "lost the operation kind, width or Clight signature")
-    ensure(binding.count('(op "__vos_typed_') == 205, "missing generated obligations")
+    ensure(binding.count('(op "__vos_typed_') == 225, "missing generated obligations")
     proof = (TOOLS / "toolchain/PacketClightCoverage.v").read_bytes()
     with patch.object(representation, "_unit", return_value={}) as replay:
         report = representation._coverage(Path(), proof, manifest, internal, reports)
@@ -95,7 +100,7 @@ def _coverage() -> None:
     ensure(name == "PacketClightCoverage.v" and unit == proof + binding.encode()
            and report["binding_sha256"] == sha256_bytes(binding.encode()), "wrong coverage replay")
     ensure({key: len(value) for key, value in assumptions.items()} == {
-        "observed_coverage": 0, "distinct_operations": 0, "required_laws": 6, "covered_rejection": 7,
+        "observed_coverage": 0, "distinct_operations": 0, "required_laws": 6, "covered_rejection": 7, "covered_payload": 7,
     }, "unexpected coverage theorem inventory")
     for (original, replacement, token), role in ((scrub, "WriteInt"), (address, "CopyPtr")):
         ensure(binding.count(original) == 1 and replacement not in binding and role in replacement

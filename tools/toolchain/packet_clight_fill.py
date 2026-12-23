@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Reconstruct the [observed clear](PacketFill.ml) from its Clight declarations, tree and typed operations."""
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
 
@@ -101,18 +102,18 @@ def observe(work: Path) -> Record:
             "refused_observations": refused}
 
 
-def _store(manifest: Record) -> Record:
+def byte_store(manifest: Record, owner: int, index: int) -> Record:
     """Bind the sole write separately from the register-producing operations."""
-    store_id = "__vos_typed_55_11"
+    store_id = f"__vos_typed_{owner}_{index}"
     row, = (item for item in packet_clight_dump._records(manifest, "operations") if item.get("token") == store_id)
     operation = {"name": "store", "payload_kind": "I32", "width": 1}
-    if (packet_clight_dump._identifier(row, "function_id") != 55
-            or packet_clight_dump._identifier(row, "operation_id") != 11
+    if (packet_clight_dump._identifier(row, "function_id") != owner
+            or packet_clight_dump._identifier(row, "operation_id") != index
             or canonical_bytes(row.get("operation")) != canonical_bytes(operation)
             or row.get("parameter_kinds") != ["Cap", "I32"] or row.get("result_kind") != []
             or row.get("parameter_handle_ids") != [[], []] or row.get("result_handle_id") != []
             or row.get("ordered_effects") != ["memory_write"]):
-        raise ValueError("packet fill requires a silent, single-byte store")
+        raise ValueError("packet writer requires a silent, single-byte store")
     return {"token": store_id, "operation": operation, "primitive": "Store8"}
 
 
@@ -122,42 +123,45 @@ def _expression(token: str) -> str:
     return packet_clight_guards._expression(token)
 
 
+def statement(rows: Iterator[str]) -> str:
+    op, *args = next(rows).split()
+    if op in ("seq", "loop"):
+        constructor = "Ssequence" if op == "seq" else "Sloop"
+        return f"({constructor} {statement(rows)} {statement(rows)})"
+    if op == "payload":
+        return "tail"
+    if op == "if":
+        return f"(Sifthenelse {_expression(args[0])} {statement(rows)} {statement(rows)})"
+    if op == "set":
+        return f"(Sset {packet_clight_binding._variable(args[0])[0]} {_expression(args[1])})"
+    if op in ("skip", "break"):
+        return "Sskip" if op == "skip" else "Sbreak"
+    if op == "call":
+        target, sig, *operands = args
+        result, types = packet_clight_binding._signature(sig)
+        function = f"(Evar {int(target.split('#')[1])}%positive (Tfunction {types} {result} cc_default))"
+        return f"(Scall None {function} [{'; '.join(map(_expression, operands))}])"
+    dest, name, sig, *operands = args
+    result, types = packet_clight_binding._signature(sig)
+    ef = f'(EF_builtin "{name}" (signature_of_type {types} {result} cc_default))'
+    output = "None" if dest == "-" else f"(Some {int(dest)}%positive)"
+    return f"(Sbuiltin {output} {ef} {types} [{'; '.join(map(_expression, operands))}])"
+
+
 def observed_equality(nodes: list[str], manifest: Record) -> tuple[list[Record], str]:
     if tuple(nodes) != NODES:
         raise ValueError("unexpected packet fill observation")
     ops, terms = packet_clight_caller.operation_terms(manifest, (
         (94, range(30, 32)), (55, range(1, 11)), (55, range(12, 13)),
     ))
-    store = _store(manifest)
+    store = byte_store(manifest, 55, 11)
     _, parameters, temporaries, *tree = nodes
     rows = iter(tree)
 
-    def statement() -> str:
-        op, *args = next(rows).split()
-        if op in ("seq", "loop"):
-            constructor = "Ssequence" if op == "seq" else "Sloop"
-            return f"({constructor} {statement()} {statement()})"
-        if op == "if":
-            return f"(Sifthenelse {_expression(args[0])} {statement()} {statement()})"
-        if op == "set":
-            return f"(Sset {packet_clight_binding._variable(args[0])[0]} {_expression(args[1])})"
-        if op in ("skip", "break"):
-            return "Sskip" if op == "skip" else "Sbreak"
-        if op == "call":
-            target, sig, *operands = args
-            result, types = packet_clight_binding._signature(sig)
-            function = f"(Evar {int(target.split('#')[1])}%positive (Tfunction {types} {result} cc_default))"
-            return f"(Scall None {function} [{'; '.join(map(_expression, operands))}])"
-        dest, name, sig, *operands = args
-        result, types = packet_clight_binding._signature(sig)
-        ef = f'(EF_builtin "{name}" (signature_of_type {types} {result} cc_default))'
-        output = "None" if dest == "-" else f"(Some {int(dest)}%positive)"
-        return f"(Sbuiltin {output} {ef} {types} [{'; '.join(map(_expression, operands))}])"
-
-    body = statement()
+    body = statement(rows)
     if next(rows) != "framed":
         raise ValueError("missing packet framing boundary")
-    call = statement()
+    call = statement(rows)
     if list(rows) != ["header"]:
         raise ValueError("unexpected statements before packet header")
     return [*ops, store], f"""

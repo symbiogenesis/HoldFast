@@ -279,6 +279,13 @@ Proof.
   - unfold after, widened, widened_inputs, header_regs, read_regs. repeat split; reg.
 Qed.
 
+Definition copied_registers (le : temp_env) :=
+  PTree.get 82%positive le = Some (octet (packet_byte inp 0)) /\
+  PTree.get 78%positive le = Some (octet (packet_byte inp 1)) /\
+  PTree.get 83%positive le = Some (octet (packet_byte inp 2)) /\
+  PTree.get 84%positive le = Some (octet (packet_byte inp 3)) /\
+  PTree.get 74%positive le = Some (Vlong (word (pi_raw_len inp))).
+
 (* The [six intervening statements](PacketClightGuards.v#guard_execution)
    reach three distinct continuations. Only the successful one calls the
    checksum helper. Match the first rejection, or the accepted length, to
@@ -312,6 +319,7 @@ Theorem header_to_decision h m capacity before le d doff k bad_header bad_length
         PTree.get 85%positive last = Some (octet (evaluate_checksum extracted_checksum inp))
     | Some (ExitAccepted count) =>
         code = Sskip /\ continuation = Kseq tail k /\ count = pi_raw_len inp /\
+        copied_registers last /\
         PTree.get 85%positive last = Some (octet (evaluate_checksum extracted_checksum inp))
     | _ => False
     end.
@@ -359,7 +367,11 @@ Proof.
   eexists. exists (if rejected then reject else Sskip), (Kseq tail k).
   split; [exact stored |]. split.
   - eapply star_trans; [exact prefix | |reflexivity]. eapply star_trans; [exact steps |exact run |reflexivity].
-  - split; [|rewrite verdict; destruct rejected; repeat split; assumption].
+  - split.
+    2: { rewrite verdict. destruct rejected; [repeat split; assumption|].
+         split; [reflexivity|]. split; [reflexivity|]. split; [reflexivity|]. split; [|exact value].
+         unfold copied_registers, compared, passed. repeat split;
+           rewrite !PTree.gso by discriminate; rewrite keep by (cbn [In]; tauto); assumption. }
     intros id member. unfold compared, passed. rewrite <- (params id member).
     destruct member as [<-|[<-|[<-|[<-|[]]]]]; now rewrite !PTree.gso by discriminate.
 Qed.

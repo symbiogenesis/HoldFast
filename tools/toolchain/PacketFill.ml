@@ -3,14 +3,13 @@
 (* The [guard and header observer](PacketHeader.ml) ends framing at the
    first fill and reads the last four calls before widening. Require this
    same fill to be immediately followed by those four statements. *)
-let observe program =
-  observe program;
-  let fid, helper = internal program "holdfast_span_fill" in
+let observe_writes program name path suffix =
+  let fid, helper = internal program name in
   let _, validator = internal program "PrepareAndValidatePacket" in
   if helper.fn_comp <> validator.fn_comp || helper.fn_vars <> [] ||
      helper.fn_callconv <> AST.cc_default || helper.fn_return <> Tvoid
-  then failwith "unexpected fill environment";
-  let out = open_out_bin "packet-fill.txt" in
+  then failwith "unexpected span writer environment";
+  let out = open_out_bin path in
   let emit fmt = Printf.fprintf out fmt in
   let type_name = function
     | Tvoid -> "void"
@@ -39,30 +38,51 @@ let observe program =
           | Some id -> number id, List.assoc id f.fn_temps
           | None -> "-", Tvoid in
         if List.map typeof args <> types || sg <> signature_of_type types result AST.cc_default
-        then failwith "unexpected fill builtin signature";
+        then failwith "unexpected span writer builtin signature";
         emit "builtin %s %s %s %s\n" id name
           (application (type_name result) (List.map ty types))
           (String.concat " " (List.map (render f) args))
     | Scall (None, Evar (id, t), args) when f == validator && id = fid ->
         let types = List.map typeof args in
         if t <> type_of_function helper || types <> List.map snd helper.fn_params
-        then failwith "unexpected fill call signature";
+        then failwith "unexpected span writer call signature";
         emit "call %s#%s %s %s\n" (Camlcoq.extern_atom id) (number id)
           (application "void" (List.map ty types)) (String.concat " " (List.map (render f) args))
-    | _ -> failwith "unexpected fill statement" in
+    | _ -> failwith "unexpected span writer statement" in
   emit "%s#%s compartment#%s void default\n" (Camlcoq.extern_atom fid) (number fid)
     (number (AST.COMP.comp_to_pos helper.fn_comp));
   emit "parameters %s\ntemporaries %s\n" (declarations helper.fn_params) (declarations helper.fn_temps);
   visit helper helper.fn_body;
-  let rec find = function
-    | Ssequence ((Ssequence (_, Scall (None, Evar (id, _), _)) as fill), rest) when id = fid ->
-        begin match rest with
-        | Ssequence (_, Ssequence (_, Ssequence (_, Ssequence (_,
-            Ssequence (Ssequence (_, Sset (dest, _)), _))))) when Camlcoq.extern_atom dest = "payloadLen" ->
-            emit "framed\n"; visit validator fill; emit "header\n"
-        | _ -> failwith "fill is not adjacent to the header"
-        end
-    | Ssequence (_, rest) -> find rest
-    | _ -> failwith "missing fill" in
-  find validator.fn_body;
+  suffix fid validator emit (visit validator);
   close_out out
+
+let observe program =
+  observe program;
+  observe_writes program "holdfast_span_fill" "packet-fill.txt" (fun fid validator emit visit ->
+    let rec find = function
+      | Ssequence ((Ssequence (_, Scall (None, Evar (id, _), _)) as fill), rest) when id = fid ->
+          begin match rest with
+          | Ssequence (_, Ssequence (_, Ssequence (_, Ssequence (_,
+              Ssequence (Ssequence (_, Sset (dest, _)), _))))) when Camlcoq.extern_atom dest = "payloadLen" ->
+              emit "framed\n"; visit fill; emit "header\n"
+          | _ -> failwith "fill is not adjacent to the header"
+          end
+      | Ssequence (_, rest) -> find rest
+      | _ -> failwith "missing fill" in
+    find validator.fn_body);
+  (* The [decision](PacketDecision.ml) leaves the successful continuation
+     immediately after the checksum comparison. Stop at the payload call. *)
+  observe_writes program "holdfast_span_write" "packet-write.txt" (fun _ validator emit visit ->
+    let payload, _ = internal program "CopyPacketToDst" in
+    let rec writes n = function
+      | Ssequence (a, rest) when n > 0 -> emit "seq\n"; visit a; writes (n-1) rest
+      | Ssequence (Ssequence (_, Scall (None, Evar (id, _), _)), _) when n = 0 && id = payload ->
+          emit "payload\n"
+      | _ -> failwith "unexpected validator header writes" in
+    let rec find = function
+      | Ssequence (Ssequence (_, Sifthenelse (Ebinop (Cop.One, Etempvar (a,_), Etempvar (b,_), _),
+          Ssequence (_, _), Sskip)), tail) when number a = "459" && number b = "460" ->
+          emit "accepted\n"; writes 4 tail
+      | Ssequence (_, rest) -> find rest
+      | _ -> failwith "missing successful checksum continuation" in
+    find validator.fn_body)

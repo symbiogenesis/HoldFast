@@ -447,6 +447,7 @@ Theorem framing_to_decision h m capacity before le k bad_frame bad_header bad_le
         PTree.get 85%positive last = Some (octet (evaluate_checksum extracted_checksum inp))
     | Some (ExitAccepted count) =>
         code = Sskip /\ continuation = Kseq tail k /\ count = pi_raw_len inp /\
+        copied_registers inp last /\
         PTree.get 85%positive last = Some (octet (evaluate_checksum extracted_checksum inp))
     | None => False
     end.
