@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: Apache-2.0
+module Client.Resolve;
+
+import Settings.Lookup;
+
+/// Return the insertion point after preparation, or four if preparation failed.
+/// A hit has the query at the cut and its first original payload at that index.
+public usize LookupCut(ref Span<byte> keys, ref Span<byte> values, byte query)
+    ~> writes(keys, values)
+    requires keys.CanRead && keys.CanWrite && values.CanRead && values.CanWrite
+    requires keys.Disjoint(values)
+{
+    let accepted = Lookup.Prepare(ref keys, ref values);
+    if (accepted)
+    {
+        return Lookup.Locate(in keys, query);
+    }
+    return 4usize;
+}
