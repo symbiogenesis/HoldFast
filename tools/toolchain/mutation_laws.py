@@ -13,7 +13,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, TypeGuard
 
 U64_MAX = (1 << 64) - 1
 
@@ -60,6 +60,11 @@ class CellRecordData:
     aux: int = 0
     owner_id: int = 0
     has_owner: bool = False
+    fields: tuple[int | bool, ...] = ()
+
+
+def _cell_field(value: object) -> TypeGuard[int | bool]:
+    return type(value) is bool or (type(value) is int and 0 <= value <= 255)
 
 
 @dataclass(frozen=True)
@@ -250,6 +255,18 @@ class _LocalCellState:
     open_entry_content: CellRecordData | None = None
 
 
+@dataclass(frozen=True)
+class _BorrowEvent:
+    op: str
+    state: str
+    guard: int | None
+    next_id: int
+    record: CellRecordData
+    readers: tuple[int, ...]
+    writer: int | None
+    index: int | None
+
+
 @dataclass
 class _BorrowCellState:
     name: str
@@ -262,9 +279,12 @@ class _BorrowCellState:
     readers: list[int] = field(default_factory=list)
     writer: int | None = None
     initial_val: CellRecordData = field(default_factory=CellRecordData)
-    trace: list[tuple[str, str, int | None, int, CellRecordData, list[int], int | None, int]] = (
-        field(default_factory=list)
-    )
+    trace: list[_BorrowEvent] = field(default_factory=list)
+
+    def record_step(self, op: str, guard: int | None, index: int | None = None) -> None:
+        self.trace.append(_BorrowEvent(
+            op, self.state, guard, self.next_id, self.val, tuple(self.readers), self.writer, index,
+        ))
 
 
 @dataclass
@@ -443,9 +463,16 @@ def _render_nat_list(vals: Sequence[int]) -> str:
     return "[" + "; ".join(str(v) for v in vals) + "]"
 
 
+def _render_field(value: int | bool) -> str:
+    if isinstance(value, bool):
+        return f"(MutationCellLaws.BoolField {str(value).lower()})"
+    return f"(MutationCellLaws.ByteField {value})"
+
+
 def _render_cell_record(rec: CellRecordData) -> str:
     b = "true" if rec.has_owner else "false"
-    return f"(MutationCellLaws.mkCellRecord {rec.val} {rec.aux} {rec.owner_id} {b})"
+    fields = "; ".join(_render_field(value) for value in rec.fields)
+    return f"(MutationCellLaws.mkCellRecord {rec.val} {rec.aux} {rec.owner_id} {b} [{fields}])"
 
 
 def _render_clauses(clauses: Sequence[ClauseDecl]) -> str:
@@ -785,6 +812,14 @@ class MutationCellChecker:
                     fail("borrow-invalid-capacity", f"{cname}: expected a natural capacity", "MUT-BORROW bounded reader capacity")
                     continue
                 rec = _parse_record(args)
+                if "fields" in args:
+                    raw_fields = args["fields"]
+                    if (not isinstance(raw_fields, list) or not 1 <= len(raw_fields) <= 32
+                            or not all(_cell_field(v) for v in raw_fields)
+                            or {"val", "aux", "record", "owner_id", "has_owner", "clauses"} & args.keys()):
+                        fail("borrow-invalid-fields", f"{cname}: expected 1 to 32 byte or Boolean fields", "MUT-BORROW payload")
+                        continue
+                    rec = CellRecordData(fields=tuple(raw_fields))
                 clauses = _parse_clauses(args.get("clauses"))
                 if not _all_clauses_hold(clauses, rec):
                     fail(
@@ -836,9 +871,7 @@ class MutationCellChecker:
                         fail("borrow-duplicate-verdict", f"{vname}: live binding already exists", "MUT-EXIT verdict identity")
                         continue
                     pending_verdicts.add(vname)
-                    bc.trace.append(
-                        (f"{op}_{outcome}", bc.state, None, bc.next_id, bc.val, list(bc.readers), bc.writer, bc.max_readers)
-                    )
+                    bc.record_step(f"{op}_{outcome}", None)
                     continue
                 if expect_outcome != "ok":
                     fail(
@@ -860,15 +893,35 @@ class MutationCellChecker:
                     bc.state = "Writer"
                     bc.writer = gid
                     guard_owners[gname] = (cname, "write", gid)
-                bc.trace.append(
-                    (op, bc.state, gid, bc.next_id, bc.val, list(bc.readers), bc.writer, bc.max_readers)
-                )
+                bc.record_step(op, gid)
+
+            elif op in ("observe_field", "write_field"):
+                cname = str(args.get("cell", "bcell0"))
+                bc = borrow_cells.get(cname)
+                owner = guard_owners.get(str(args.get("guard", "")))
+                writing = op == "write_field"
+                if (bc is None or owner is None or owner[:2] != (cname, "write" if writing else "read")
+                        or (owner[2] != bc.writer if writing else owner[2] not in bc.readers)):
+                    fail("borrow-invalid-field-guard", f"{cname}: missing matching live guard", "MUT-BORROW field access")
+                    continue
+                index, value = args.get("index"), args.get("value")
+                fields = bc.val.fields
+                if (type(index) is not int or not 0 <= index < len(fields) or not _cell_field(value)
+                        or type(value) is not type(fields[index])):
+                    fail("borrow-invalid-field", f"{cname}: expected an in-bounds field and its declared type", "MUT-BORROW field access")
+                    continue
+                if writing:
+                    bc.val = replace(bc.val, fields=(*fields[:index], value, *fields[index + 1:]))
+                elif value != fields[index]:
+                    fail("borrow-observation-mismatch", f"{cname}: guarded field {index} is {fields[index]}", "MUT-BORROW immutable read")
+                    continue
+                bc.record_step(op, owner[2], index)
 
             elif op == "observe_read":
                 cname = str(args.get("cell", "bcell0"))
                 bc = borrow_cells.get(cname)
                 owner = guard_owners.get(str(args.get("guard", "")))
-                if bc is None or owner is None or owner[:2] != (cname, "read") or owner[2] not in bc.readers:
+                if bc is None or bc.val.fields or owner is None or owner[:2] != (cname, "read") or owner[2] not in bc.readers:
                     fail("borrow-invalid-observation", f"{cname}: missing live read guard", "MUT-BORROW guard identity")
                     continue
                 observation = "observe_read_aux" if "aux" in args and "val" not in args else "observe_read"
@@ -876,9 +929,7 @@ class MutationCellChecker:
                 if field_value != args.get("aux" if observation == "observe_read_aux" else "val"):
                     fail("borrow-observation-mismatch", f"{cname}: guarded value is {field_value}", "MUT-BORROW immutable read")
                     continue
-                bc.trace.append(
-                    (observation, bc.state, owner[2], bc.next_id, bc.val, list(bc.readers), None, bc.max_readers)
-                )
+                bc.record_step(observation, owner[2])
 
             elif op == "release_read":
                 cname = str(args.get("cell", "bcell0"))
@@ -904,9 +955,7 @@ class MutationCellChecker:
                 del guard_owners[gname]
                 if not bc.readers:
                     bc.state = "Idle"
-                bc.trace.append(
-                    ("release_read", bc.state, gid, bc.next_id, bc.val, list(bc.readers), None, bc.max_readers)
-                )
+                bc.record_step("release_read", gid)
 
             elif op == "release_write":
                 cname = str(args.get("cell", "bcell0"))
@@ -929,7 +978,14 @@ class MutationCellChecker:
                     )
                     continue
                 release = op
-                if "field" in args:
+                if bc.val.fields:
+                    if args.keys() - {"cell", "guard"}:
+                        fail("borrow-invalid-field-write", f"{cname}: field writes require a live writer before release",
+                             "MUT-BORROW scoped field update")
+                        continue
+                    new_rec = bc.val
+                    release = "close_writer"
+                elif "field" in args:
                     field_name = args["field"]
                     replacement = args.get("value")
                     if (field_name not in ("val", "aux") or type(replacement) is not int
@@ -956,9 +1012,7 @@ class MutationCellChecker:
                 bc.writer = None
                 bc.state = "Idle"
                 del guard_owners[gname]
-                bc.trace.append(
-                    (release, "Idle", gid, bc.next_id, bc.val, [], None, bc.max_readers)
-                )
+                bc.record_step(release, gid)
 
             elif op == "consume_verdict":
                 vname = str(args.get("verdict", ""))
@@ -1576,7 +1630,10 @@ class MutationCellChecker:
             )
             cur_st_expr = f"(MutationCellLaws.BIdle {_render_cell_record(bc.initial_val)})"
             cur_nid = 1
-            for idx, (kind, st_name, gid, nid, rec, readers, writer, max_r) in enumerate(bc.trace):
+            max_r = bc.max_readers
+            for idx, event in enumerate(bc.trace):
+                kind, st_name, gid, nid = event.op, event.state, event.guard, event.next_id
+                rec, readers, writer = event.record, event.readers, event.writer
                 prev_cell = f"(MutationCellLaws.mkBorrowCell {cur_st_expr} {max_r} {cur_nid})"
                 if st_name == "Idle":
                     next_st_expr = f"(MutationCellLaws.BIdle {_render_cell_record(rec)})"
@@ -1585,6 +1642,13 @@ class MutationCellChecker:
                 else:
                     w_val = writer if writer is not None else 0
                     next_st_expr = f"(MutationCellLaws.BWriter {_render_cell_record(rec)} {w_val})"
+                if kind == "observe_field" and event.index is not None:
+                    emit_thm(
+                        f"borrow_{b_ident}_step_{idx}_observe_field",
+                        f"MutationCellLaws.borrow_observe_field {prev_cell} {gid} {event.index} = Some {_render_field(rec.fields[event.index])}",
+                        ["Proof. reflexivity."],
+                    )
+                    continue
                 if kind in ("observe_read", "observe_read_aux"):
                     projection, observed = ("cr_val", rec.val) if kind == "observe_read" else ("cr_aux", rec.aux)
                     emit_thm(
@@ -1595,10 +1659,14 @@ class MutationCellChecker:
                         ["Proof. reflexivity."],
                     )
                     continue
-                if kind in ("try_read", "try_write", "release_read", "release_write", "release_write_val", "release_write_aux"):
+                if kind in ("try_read", "try_write", "release_read", "release_write", "release_write_val", "release_write_aux", "write_field", "close_writer"):
                     next_cell = f"(MutationCellLaws.mkBorrowCell {next_st_expr} {max_r} {nid})"
                     guard = f"(Some {gid})" if kind.startswith("try_") else "None"
-                    if kind == "release_write":
+                    if kind == "write_field" and event.index is not None:
+                        invocation = f"borrow_write_field {prev_cell} {gid} {event.index} {_render_field(rec.fields[event.index])}"
+                    elif kind == "close_writer":
+                        invocation = f"borrow_close_writer {_render_clauses(bc.clauses)} {prev_cell} {gid}"
+                    elif kind == "release_write":
                         invocation = f"borrow_release_write {_render_clauses(bc.clauses)} {prev_cell} {gid} {_render_cell_record(rec)}"
                     elif kind in ("release_write_val", "release_write_aux"):
                         aux, written = ("true", rec.aux) if kind == "release_write_aux" else ("false", rec.val)

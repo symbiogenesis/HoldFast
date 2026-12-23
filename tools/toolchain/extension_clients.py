@@ -2080,7 +2080,6 @@ Definition q25bl_immutable_payload_observations :
 
 
 def _qualify_scoped_borrow(compiled: parser.Build, source: bytes, *, replay_rocq: bool) -> dict[str, object]:
-    receipt = borrow_cell.check_source(compiled, source, capacity=2, replay_rocq=replay_rocq)
     controls = (
         ("capacity_as_conflict", b"third is CapacityExhausted", b"third is BorrowConflict", "borrow-wrong-verdict"),
         ("conflict_as_capacity", b"attempt is BorrowConflict", b"attempt is CapacityExhausted", "borrow-wrong-verdict"),
@@ -2096,6 +2095,32 @@ def _qualify_scoped_borrow(compiled: parser.Build, source: bytes, *, replay_rocq
         ("ready_await", b"selected = 9u8;", b"await Ready();", "excludes suspension"),
         ("guard_release_forgery", b"selected = 9u8;", b"cell.ReleaseWrite(move selected);", "unsealed calls"),
     )
+    return _scoped_controls(compiled, source, controls, replay_rocq=replay_rocq)
+
+
+def _qualify_nested_borrow(compiled: parser.Build, source: bytes, *, replay_rocq: bool) -> dict[str, object]:
+    controls = (
+        ("stale_first_write", b"current.Left.Value == 255u8", b"current.Left.Value == 1u8", "borrow-observation-mismatch"),
+        ("sibling_clobber", b"writeView.Left.Value = 255u8", b"writeView.Right.Value = 255u8", "borrow-observation-mismatch"),
+        ("skipped_store", b"second.Right.Value == 11u8", b"second.Right.Value == 0u8", "borrow-observation-mismatch"),
+        ("wrong_bit", b"writeView.Right.Ready = false", b"writeView.Right.Ready = true", "borrow-observation-mismatch"),
+        ("wrong_constructor", b"Reading(5u8, false)", b"Samples(5u8, false)", "expected Reading constructed"),
+        ("duplicate_field", b"Reading Right", b"Reading Left", "duplicate scoped cell field"),
+        ("stored_authority", b"byte Value", b"Span<byte> Value", "named, ungraded"),
+        ("skipped_type_error", b"skipped.Right.Value = 0u8", b"skipped.Right.Value = false", "expected a byte literal"),
+        ("skipped_capture", b"skipped.Right.Value", b"writeView.Right.Value", "current scoped write view"),
+        ("wrong_bit_type", b"writeView.Left.Ready = true", b"writeView.Left.Ready = 1u8", "expected a Boolean literal"),
+        ("byte_overflow", b"255u8", b"256u8", "expected a byte literal"),
+        ("aggregate_write", b"writeView.Left.Value = 1u8", b"writeView.Left = 1u8", "current scoped write view"),
+        ("foreign_reader", b"second.Right.Ready", b"current.Right.Ready", "current scoped read view"),
+    )
+    return _scoped_controls(compiled, source, controls, replay_rocq=replay_rocq)
+
+
+def _scoped_controls(
+    compiled: parser.Build, source: bytes, controls: tuple[tuple[str, bytes, bytes, str], ...], *, replay_rocq: bool,
+) -> dict[str, object]:
+    receipt = borrow_cell.check_source(compiled, source, capacity=2, replay_rocq=replay_rocq)
     negatives: list[dict[str, object]] = []
     for name, old, new, reason in controls:
         changed = source.replace(old, new, 1)
@@ -2131,6 +2156,9 @@ def qualify_q25bl_cell_protocols(
     with parser.cached_build(root) as compiled:
         scoped_borrow = _qualify_scoped_borrow(
             compiled, (root / "tools/tests/fixtures/borrow_cell.hf").read_bytes(), replay_rocq=replay_rocq,
+        )
+        scoped_records = _qualify_nested_borrow(
+            compiled, (root / "tools/tests/fixtures/borrow_cell_nested.hf").read_bytes(), replay_rocq=replay_rocq,
         )
         pos_parsed = parser.parse_source(compiled, _Q25BL_POSITIVE_SOURCE, surface=True)
         pos_checked = elaborate.elaborate(_Q25BL_POSITIVE_SOURCE, pos_parsed)
@@ -2178,6 +2206,7 @@ def qualify_q25bl_cell_protocols(
         "source_negatives": source_negatives,
         "protocol_suite": portable,
         "scoped_borrow": scoped_borrow,
+        "scoped_records": scoped_records,
         "rocq_source_replayed": replay_rocq,
         "source_observations": list(_Q25BL_OBSERVATION_THEOREMS) if replay_rocq else [],
         "source_observation_control": control_receipt,

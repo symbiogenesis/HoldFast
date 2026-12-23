@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: Apache-2.0
+module BorrowCellNested;
+
+public record Reading(byte Value, bool Ready);
+public record Samples(Reading Left, byte Epoch, Reading Right);
+
+public Unit Exercise() {
+    var cell = BorrowCell.New(Samples(Reading(5u8, false), 7u8, Reading(11u8, true)));
+    let aliasCell = shared ref cell;
+    let update = aliasCell.WithTryWrite((scoped ref Samples writeView) => {
+        writeView.Left.Value = 1u8;
+        writeView.Right.Ready = false;
+        let denied = cell.WithTryWrite((scoped ref Samples skipped) => {
+            skipped.Right.Value = 0u8;
+            return ();
+        });
+        assert denied is BorrowConflict;
+        writeView.Left.Value = 255u8;
+        writeView.Left.Ready = true;
+        return ();
+    });
+    assert update is Updated(());
+    let outer = cell.WithTryRead((scoped in Samples current) => {
+        assert current.Left.Value == 255u8;
+        assert current.Left.Ready == true;
+        let inner = aliasCell.WithTryRead((scoped in Samples second) => {
+            assert second.Right.Value == 11u8;
+            assert second.Right.Ready == false;
+            return ();
+        });
+        assert inner is Updated(());
+        assert current.Epoch == 7u8;
+        return ();
+    });
+    assert outer is Updated(());
+    return ();
+}

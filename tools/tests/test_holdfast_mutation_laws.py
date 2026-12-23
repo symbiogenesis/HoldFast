@@ -33,6 +33,8 @@ _MUTATION_PROOFS = (
     "mut_borrow_capacity_no_wrap",
     "mut_borrow_release_restores_idle",
     "mut_borrow_forged_and_double_release_rejected",
+    "mut_borrow_field_frame",
+    "mut_borrow_field_write_keeps_guard",
     "mut_snapshot_stable_but_current_invalidated",
     "mut_share_rejects_shared_capability",
     "mut_dup_rejects_cell_with_owner",
@@ -329,6 +331,40 @@ def _sealed_guard_controls() -> None:
         )
 
 
+def _typed_field_controls() -> None:
+    checker = MutationCellChecker()
+    init = MutationStep("init_borrow_cell", {"fields": [1, True, 0]})
+    writer = MutationStep("try_write", {"guard": "w"})
+    reader = MutationStep("try_read", {"guard": "r"})
+    release = MutationStep("release_write", {"guard": "w"})
+    write = MutationStep("write_field", {"guard": "w", "index": 1, "value": False})
+    observe = MutationStep("observe_field", {"guard": "r", "index": 1, "value": False})
+    success = checker.verify(MutationScenario("TypedFields", (
+        init, writer, write, release, reader, observe, MutationStep("release_read", {"guard": "r"}),
+    )))
+    ensure(success.accepted and all(f"MutationCellLaws.borrow_{op} " in success.emitted_gallina
+                                   for op in ("write_field", "observe_field", "close_writer")),
+           "missing replay of guarded fields and release")
+    for expected, tail in (
+        ("borrow-invalid-field-guard", (writer, release, write)),
+        ("borrow-invalid-field-guard", (reader, MutationStep("write_field", {**write.args, "guard": "r"}))),
+        ("borrow-invalid-field-guard", (writer, MutationStep("observe_field", {**observe.args, "guard": "w"}))),
+        ("borrow-invalid-field-write", (writer, MutationStep("release_write", {"guard": "w", "val": 1}))),
+        ("borrow-invalid-field", (reader, MutationStep("observe_field", {**observe.args, "value": 1}))),
+        ("borrow-invalid-field", (writer, MutationStep("write_field", {**write.args, "value": 0}))),
+        ("borrow-invalid-field", (writer, MutationStep("write_field", {**write.args, "index": -1, "value": 5}))),
+        ("borrow-invalid-field", (writer, MutationStep("write_field", {**write.args, "index": 3, "value": 5}))),
+        ("borrow-invalid-field", (writer, MutationStep("write_field", {**write.args, "index": True}))),
+        ("borrow-invalid-field", (writer, MutationStep("write_field", {**write.args, "index": 0, "value": 256}))),
+    ):
+        failed = checker.verify(MutationScenario("TypedFields", (init, *tail)))
+        ensure(not failed.accepted and failed.diagnostics[0].code == expected and not failed.emitted_gallina,
+               f"{tail} expected {expected}, got {failed!r}")
+    for malformed in ([], [256], [0] * 33, [0, "false"]):
+        failed = checker.verify(MutationScenario("BadFields", (MutationStep("init_borrow_cell", {"fields": malformed}),)))
+        ensure(not failed.accepted and failed.diagnostics[0].code == "borrow-invalid-fields", f"accepted {malformed!r}")
+
+
 def _spec_json_roundtrip() -> None:
     checker = MutationCellChecker()
     with tempfile.TemporaryDirectory(prefix="holdfast-mutspec-") as tmp:
@@ -424,5 +460,6 @@ def cases() -> list[Case]:
         Case("qualification suite positive and negative neighbors", _qualification_suite_and_controls),
         Case("adversarial negative controls across all five mutation law packages", _adversarial_negative_controls),
         Case("sealed guard identities, exact verdicts and checked reader observations", _sealed_guard_controls),
+        Case("typed record field bounds, guard identity and close checks", _typed_field_controls),
         Case("--spec JSON load/run/CLI roundtrip", _spec_json_roundtrip),
     ]
