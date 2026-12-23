@@ -455,6 +455,36 @@ dependencies, including a provider behind an unchanged signature. A missed
 failure disqualifies the selection rule. Record extra work and edit latency
 separately. Keep cold replay independent of the preview.
 
+#### Locked lookup feedback rehearsal
+
+Start each edit from a passing [lookup exercise](../../examples/lookup.md)
+and freeze the expected [case selection](../tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests).
+Generate a fresh lock for each edit. Separately check that the original lock
+rejects changed bytes. Use the [settings controls](../../tools/tests/test_holdfast_settings_lookup.py)
+for both provider edits.
+
+| Edit | Expected result under the new lock |
+| --- | --- |
+| Remove only the sortedness premise from `Locate`. | Identify the missing premise at the call to `Search.LowerBound`. |
+| Switch to the other private comparison order in `PairedSort.Sort`. | Recheck the provider and replay the unchanged caller without added assumptions. |
+| Remove the strict prefix guarantee from `LowerBound`. | The caller can no longer [prove the first match](../tooling/elaboration-prototype.md#settings-table) even though the search body is unchanged. |
+
+Deliver a [late success](../language/core-design.md#typed-holes-and-invalidation)
+from the baseline after each edit and require it to stay stale. Explain each
+rerun or skip. Compare selected results with an independent clean run on
+the same inputs. Reject any missed failure or disagreement in source sites,
+goals or outcomes. Restore the original bytes and lock and run both
+[cases](../../examples/lookup.cases.toml) offline. A skipped case earns no verdict.
+
+Follow the [sampling protocol](#measurement-record-and-sampling). For each
+client and failing edit, include lock renewal in the time to the first useful
+diagnostic. Compare that p95 with the [pilot's two-second target](#accounting-and-decision-thresholds)
+for reference only. Time selection, checking, proof search and kernel replay
+separately, retaining cold and warm results. Record human review and agent
+attempts apart from machine time. This rehearsal supplies no verdict for the
+[installed first hour](../../PLAN.md#q25hn), packet validator or independent
+copy service.
+
 #### SMT solver trial
 
 Freeze the packet and copy-service obligations, premises, representations,
