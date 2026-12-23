@@ -248,6 +248,7 @@ carry no completed hours.
 | Q25ky | X | 32 | 18–46 | n/a | n/a |
 | Q25mb | I | 12 | 8–16 | n/a | n/a |
 | Q25mc | I | 24 | 12–36 | n/a | n/a |
+| Q25md | X | 24 | 12–36 | n/a | n/a |
 | Q25me | X | 32 | 16–48 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
@@ -10661,9 +10662,30 @@ stores agree with the erased post-state and view. The
 [combined audit](../../tools/README.md#packet-clight-header) covers
 225 distinct external obligations under seven premises. The observation
 controls include changed helper arguments. Changing the write index or
-checksum register also fails kernel replay. The compiler link, external
-semantics, payload execution and successful publication remain with
-[frontend qualification](../../PLAN.md#q25at).
+checksum register also fails kernel replay. The
+[success proof](#executing-the-packet-copy-and-successful-return)
+continues from this state.
+
+## Executing the packet copy and successful return
+
+The [copy proof](../../tools/toolchain/PacketClightCopy.v#framing_to_publication)
+follows both descriptor allocations, slice calls, the bounded byte loop
+and the frees. The [success proof](../../tools/toolchain/PacketClightPublish.v#framing_to_success)
+discharges the slice helper contract and runs from the internal validator
+call through return. The result contains the copied length and the
+destination view at offset four. The final store clears its write bit.
+Rocq checks the nine result fields, both spans, caller access and loads
+outside the result and destination writes in previously valid blocks.
+Shifting the slice or redirecting the final permission store breaks
+the [observed equality](../../tools/toolchain/packet_clight_publish.py).
+
+The [combined theorem](../../tools/toolchain/PacketClightCoverage.v#covered_validator)
+uses the classifier to select among all five exits. The caller supplies
+no branch choice. The [replay](../../tools/README.md#packet-clight-header)
+binds 314 typed operations to ten external premises. Their implementations,
+the link to the qualified compiler and the entry memory mapping remain
+open under [frontend qualification](../../PLAN.md#q25at). This is
+conditional execution in Clight.
 
 ## Relocating occupied FIFO slots
 
@@ -10740,6 +10762,36 @@ and write 0/0, 6/8 and 8/14 backing bytes respectively. Peak named LP64
 objects occupy 241, 251 and 329 bytes including shared backing once.
 [Controls](../../tools/tests/test_holdfast_packet_costs.py) remove a mapping
 and swap builds. Machine stack and deployed costs remain unknown.
+
+<a id="q25md-trial-an-independent-proof-suggestion-tool"></a>
+
+## Q25md · Trial an independent proof suggestion tool
+
+A separate author built the [suggestion tool](../../examples/proof-suggestions/README.md)
+from the published schema, fixtures and a probe observation. It uses
+standard Python in an empty working directory and has no private compiler
+dependency. The [trial](../../tools/tests/test_holdfast_proof_suggestions.py)
+reopened the first comparison in `SliceIndex`. The tool matched
+`Common.OffsetBound(start, limit, offset)` using public laws alone.
+MCP and LSP agreed on the goal, fit and missing premise when `size`
+replaced `offset`. Neither probe closed the obligation.
+
+Two WSL runs used the same script (`03cd1e938a66`, SHA-256 prefix) and
+fresh inspections. The second producer reused the checked parse for
+public clauses. Times below are single observations in milliseconds,
+including process startup where applicable.
+
+| Producer digest prefix | Copy and lock | Inspect and open goal | Suggest | MCP | LSP | Relock and cold replay |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `63d58743658d` | 132 | 2,933 | 12 | 469 | 3,099 | 9,014 |
+| `186cc50a9d1d` | 94 | 2,278 | 12 | 330 | 1,977 | 8,778 |
+
+The host refuses stale edits, changed imports under the old lock, altered
+digests, unsupported schemas and fabricated verdicts. Missing and timed-out
+tools supply no proof. The explicit repair restored the entire original file.
+After removal of the tool copy, fresh locking reproduced the lock bytes and
+the safe package replay checked the original theorem without assumptions.
+[Protocol and limits](../tooling/tooling-protocols.md#independent-proof-suggestions)
 
 <a id="q25me-trial-a-rust-caller-of-the-generated-packet-validator"></a>
 

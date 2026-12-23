@@ -52,15 +52,18 @@ pass, the [decision](tools/README.md#packet-clight-decision) runs the
 checksum loop. The composition reaches all five source branches.
 The [rejection proof](docs/assurance/completion-log.md#q25kv-execute-all-four-packet-rejections-through-clight-return)
 follows the four errors from the internal call through the result stores
-and return. On success, the [writer proof](tools/toolchain/PacketClightWrite.v#framing_to_payload)
-reaches the payload continuation after four header writes.
+and return. On success, the validator writes the header,
+[copies the payload](tools/toolchain/PacketClightCopy.v#framing_to_publication)
+and [returns a read-only view](tools/toolchain/PacketClightPublish.v#framing_to_success).
+The result fields, packet bytes, destination and caller access agree
+with the erased validator under the stated premises.
 The [coverage proof](tools/toolchain/PacketClightCoverage.v#required_laws)
-relates 225 distinct operation obligations to the seven external premises
-across these paths. All 225 external laws remain open.
+relates 314 distinct operation obligations to ten external premises
+across these paths. All 314 external laws remain open.
 
 **Still required for deployment.** Establish the entry memory mapping
-and call arguments, discharge the external operation laws and execute the
-payload copy and successful return in Clight. For the exact image, prove the result
+and call arguments, bind the observed functions to the qualified compiler
+and discharge the external operation laws. For the exact image, prove the result
 and destination bytes on every exit, descriptor validity before the first
 metadata read, and the authority of the returned view.
 [FreeHold sequencing](https://github.com/symbiogenesis/FreeHold/blob/main/PLAN.md#sequencing) ·
@@ -69,7 +72,7 @@ metadata read, and the authority of the returned view.
 
 ### Next work on the packet validator
 
-Continue the Clight evaluation proof. Run the other rows alongside it as their
+Supply the premises of the Clight execution proofs. Run the other rows alongside them as their
 inputs arrive. Use `inventory.blocking_dependencies` from
 [`holdfast-parser first-slice`](tools/README.md#freehold-packet-pilot-replay)
 to find the first missing producer for each claim. When blocked, record the
@@ -79,7 +82,7 @@ The [capacity example](#elapsed-time-and-staffing) covers the full backlog.
 
 | Owner | Work that can proceed before deployment | Hand off to the next proof |
 | --- | --- | --- |
-| [Frontend](#q25at) | Bind the internal [node comparison](tools/README.md#packet-clight-representation) to the qualified compiler. Prove the external laws of the [225 typed operations](tools/README.md#packet-clight-header). Connect the header writes to payload execution, publication and the [erased validator](docs/assurance/completion-log.md#q25hv-join-the-checked-packet-file-to-execution-after-theorem-erasure). | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
+| [Frontend](#q25at) | Bind the internal [node comparison](tools/README.md#packet-clight-representation) to the qualified compiler. Prove the external laws of the [314 typed operations](tools/README.md#packet-clight-header), including stack addresses, loads and stores. | Supply one checked [SourcePackage](docs/assurance/verification-strategy.md#mechanically-produced-evidence) for erasure and lowering. Retain the counterexample that changes only `SpecPacketOutcome`. |
 | [Core](#q25as) and [resources](#q25an) | Establish the [guard inputs and store history](tools/rocq/packet_guarded_resources.v) from the installed caller. Relate the [result writes](tools/rocq/packet_result_storage.v) and address map to the admitted machine. | Connect owner reuse and live-write refusal to the installed caller and the returned capability. Check the independent packet and destination frames on every exit. |
 | [Compiler](#q25ao), [context](#q25ap) and [admission](#q25aq) | Review the Clight call, purecap ABI, observations and adversarial contexts together. In parallel, prove how calls and failures compose, how protected entry establishes the descriptor premises, and how TAL and image validation compose, each against explicit producer statements. | Apply the proofs to the actual compiler, installed caller and linked bytes. Check raw-entry exclusion and the untaken-branch mutation on the release image. |
 | [Receipts](#q25ar) | Replay the packet evidence and frozen copy-service baseline. Collect the independent hosted and installation inputs for both clients as they arrive. | Publish each checked packet receipt immediately. Keep both [Q25aq](#q25aq) and Q25ar open for the second client. |
@@ -206,18 +209,19 @@ inventory, including exports neither client uses.
 | Both clients admitted, required language checks and first-hour trial passed | Close shared evidence coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
 | Independent hosted application and pinned host | Use the [qualified rain gauge binding](docs/assurance/completion-log.md#q25eh-qualify-a-hosted-application-runtime-and-foreign-bindings) and TypeScript baseline for the [application usability and recovery trial](#q25ei). |
 
-**Alongside the packet proof**, prioritize two checks on the
-[settings table](docs/tooling/elaboration-prototype.md#settings-table).
-Have a separate package author [compose sorting and lookup](#q25ma)
-using only the published laws. Use the [feedback measurements](docs/assurance/completion-log.md#q25mb-measure-incremental-feedback-on-the-locked-lookup-exercise)
+**Alongside the packet proof**, carry the
+[independent settings caller](docs/assurance/completion-log.md#q25ma-compose-stable-sorting-and-lookup-through-public-contracts)
+through [represented ownership](#q25ay).
+Use the [feedback measurements](docs/assurance/completion-log.md#q25mb-measure-incremental-feedback-on-the-locked-lookup-exercise)
 on the locked exercise to improve the guide and
 diagnostics before the [installed first hour](#q25hn). Keep the copy service
 independent of these design decisions.
 
 The [Rust design comparison](docs/language/language-landscape.md#rust-libraries-and-tools)
 motivates three optional trials. The packet supports [cost inspection](docs/assurance/completion-log.md#q25mc-explain-packet-costs-at-the-source-operation)
-and a [Rust caller](docs/assurance/completion-log.md#q25me-trial-a-rust-caller-of-the-generated-packet-validator). Use a separate mathematical package to
-[test an independent proof tool](#q25md). None gates the first release.
+and a [Rust caller](docs/assurance/completion-log.md#q25me-trial-a-rust-caller-of-the-generated-packet-validator).
+The slices package exercises an [independent proof tool](docs/assurance/completion-log.md#q25md-trial-an-independent-proof-suggestion-tool).
+None gates the first release.
 
 Parser, mathematics and editor qualification may proceed within frozen scopes.
 Broader language and adapter support requires the synchronous component and an
@@ -422,7 +426,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Scoped `Nat` comparisons also cancel shared offsets on either side of addition, including bounds obtained from false guards. [Cancellation replay](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Inline `Nat` assertions can also replay exact weighted combinations of scoped inequalities. [Affine reconstruction](docs/tooling/elaboration-prototype.md#commands-and-acceptance) · [Qualification evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - Scoped Boolean facts from stable match aliases and explicit equality-driven match specialization replay in the supported assertion fragment. [Refinement evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
-  - The packet binding joins all three `usize` additions and their operands and C expressions to six checked source equations. The [Clight replay](docs/assurance/completion-log.md#q25ih-prove-packet-guard-evaluation-and-checksum-byte-addressing-in-clight) also covers the length and checksum guards and selected byte address. The [typed declarations](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence) supply the temporary identifiers. The [conditional call proof](tools/README.md#packet-clight-call) returns the selected byte to the caller. The validator calls the loop and branches on the result under the guard and external operation premises. Establish those premises and execute the payload copy and successful publication after the [four header writes](docs/assurance/completion-log.md#executing-the-successful-packet-header-writes). [Q25ix](docs/assurance/completion-log.md#q25ix-prove-the-clight-checksum-call-and-validator-decision)
+  - The packet binding joins all three `usize` additions and their operands and C expressions to six checked source equations. The [Clight replay](docs/assurance/completion-log.md#q25ih-prove-packet-guard-evaluation-and-checksum-byte-addressing-in-clight) also covers the length and checksum guards and selected byte address. The [typed declarations](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence) supply the temporary identifiers. The [conditional call proof](tools/README.md#packet-clight-call) returns the selected byte to the caller. The validator calls the loop and branches on the result under the guard and external operation premises. The [successful return](docs/assurance/completion-log.md#executing-the-packet-copy-and-successful-return) now covers the payload copy and publication. Establish the entry and operation premises against the qualified compiler. [Q25ix](docs/assurance/completion-log.md#q25ix-prove-the-clight-checksum-call-and-validator-decision)
   - `tools/rocq/frontend_correspondence.v` (`FrontendCorrespondence`, 11 audited theorems / 18 total theorem/lemma declarations, 0 axioms under `rocqchk`) and `tools/toolchain/frontend_correspondence.py` (`holdfast-parser check-frontend-correspondence`, [Frontend correspondence tests](tools/tests/test_holdfast_frontend_correspondence.py)) check `SourcePackage` digest binding, inferred-vs-explicit client equivalence at C11/CompCert endpoints, partial word guard coverage, and 10 negative controls; whole-frontend and target machine correspondence remain open. [Frontend correspondence evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - `tools/rocq/packet_authored_core.v` (`PacketAuthoredCore`, 9 zero-axiom theorems) and `tools/toolchain/packet_source_core.py` (`holdfast-parser check-packet-source-core`, [Packet source-core controls](tools/tests/test_holdfast_packet_source_core.py)) mechanically extract [first_slice.hf](examples/first_slice.hf), check all 5 exit paths, protocol scrubbing, proof-erased C11 equivalence, and all 3 `usize` addition guard sites via generated `PacketAuthoredBinding` (8 zero-axiom theorems under `rocqchk`) with 14 refusal controls. Constructive minimal-CIC prelude lemmas (`holdfast_int_min_le`, `holdfast_int_le_max`, `holdfast_int_le_antisym`, `holdfast_int_from_le_mono`, `holdfast_int_from_lt_mono`, `holdfast_int_from_le_max` in `tools/toolchain/elaborate_types.py`) and extended `FixedWidthIntOrderProver` (`tools/toolchain/proof_certificates.py`, [Fixed-width inline arithmetic controls](tools/tests/test_holdfast_fixed_width_inline_arith.py)) discharge concrete literal chaining, width min/max bounds, unsigned widening bounds/monotonicity, and `!=` contradictions with zero-axiom Rocq 9.3.0 + `rocqchk` replay. [Source-core and fixed-width evidence](docs/assurance/completion-log.md#q25at-qualify-checked-synchronous-frontend-correspondence)
   - The bounded source projection validates the four packet classifier guards and the successful returned view before replaying the generated binding. [Packet projection evidence](docs/assurance/completion-log.md#q25ft-qualify-packet-classifier-guard-and-returned-view-projection)
@@ -496,7 +500,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Replay [the element-loan and relocation pair](docs/language/first-release.md#ownership-libraries) against the represented slots. Identify both access sites when a live element loan blocks the move, and preserve the value copied before relocation in the accepted case.
   - The [streaming checksum example](docs/language/first-release.md#sequence-models-and-iteration) checks history erasure and native chunk partitions against an independent oracle. Its general partition law replays on the Rocq model. [Sequence-library evidence](docs/assurance/completion-log.md#q25ay-qualify-represented-sequence-and-ownership-libraries)
   - The [bounded paired sort](docs/language/first-release.md#bounded-paired-sort) exercises sortedness and pair preservation with duplicate keys. A key-only sort passes the ordering check and fails the pair check. [Sequence-library evidence](docs/assurance/completion-log.md#q25ay-qualify-represented-sequence-and-ownership-libraries)
-  - Carry the [composed caller](#q25ma) through the represented library. Check both backing spans, returned access, comparison counts and scratch bounds on success and refusal against the [public specification](docs/language/first-release.md#public-standard-library).
+  - Carry the [composed caller](docs/assurance/completion-log.md#q25ma-compose-stable-sorting-and-lookup-through-public-contracts) through the represented library. Check both backing spans, returned access, comparison counts and scratch bounds on success and refusal against the [public specification](docs/language/first-release.md#public-standard-library).
   - Lowered slot and span disjointness agrees with the half-open range model for empty, touching and high-address extents. Slot receipts identify the emitted specialization and its disjointness theorem. [Extent qualification](docs/assurance/completion-log.md#q25hf-qualify-represented-slot-and-span-disjointness)
   - The ownership producer audits 14 theorems without axioms and compares the proof structure at capacities 4 and 10⁹. Its element-loan and relocation cases include C11 execution and three fault controls. Represented release qualification still requires [Q25ba](#q25ba), [Q25an](#q25an) and [Q25ao](#q25ao). [Ownership controls](tools/tests/test_holdfast_runtime_ownership.py) · [Capacity and relocation evidence](docs/assurance/completion-log.md#q25ay-qualify-represented-sequence-and-ownership-libraries)
 
@@ -593,15 +597,6 @@ off-by-one and stalled loop variants as controls for the
 [diagnostics](docs/assurance/completion-log.md#q25hq-qualify-clause-attributed-refuted-vs-unproved-diagnostics)
 and search library. Reuse the [frozen settings cases](examples/math-packages/settings/v1/lookup.toml)
 for the independent caller and installed repair exercise.
-
-<a id="q25ma"></a>
-
-- [ ] **Q25ma · Compose stable sorting and lookup through public contracts** · 24 h, range 12–36 · I
-  - **Owner** `runtime-ownership`
-  - The [Rocq composition](docs/assurance/completion-log.md#stable-lookup-through-two-opaque-providers) proves both outcomes against generated functions. Publish the stronger HoldFast interface and qualify an independently authored package, including source invalidation after writes.
-  - **Start** Use the [paired sort model](tools/rocq/paired_sort.v), [search library](docs/assurance/completion-log.md#q25hl-publish-reusable-algorithms-and-proofs-for-bounded-sequences) and locked [settings package](examples/math-packages/settings/v1/Lookup.hf). Keep the v1 starter reproducible. Publish the stronger laws in a separate revision.
-  - **Check** Prove the [sort and lookup contract](docs/language/first-release.md#composing-sort-and-lookup) from the implementation through `Sort` and `Prepare`. Have an independent author import the opaque package and call `Locate` on success without a local ordering proof or extra scan. Prove first payload, absence and unchanged refusal. Exercise intervening key and payload writes and weaken stability and the strict prefix separately.
-  - Replay the [unchanged caller proof](docs/assurance/workflow-contract.md#reusing-a-retained-caller-proof) after a private representation change. Record provider work, caller annotations and assumptions. Supply the source result to [Q25ay](#q25ay) for representation and lowering.
 
 <a id="q25hk"></a>
 
@@ -1005,13 +1000,6 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
       - The editor can complete an unfinished imported call when that edit alone restores the locked source. Two editors also rename across locked modules and repair missing arguments. Qualify general incomplete-source handling, wider actions and other producers. [Q25jd](docs/assurance/completion-log.md#q25jd-qualify-versioned-rename-across-locked-modules) [Q25je](docs/assurance/completion-log.md#q25je-repair-missing-call-arguments-in-two-editors) [Q25it](docs/assurance/completion-log.md#q25it-restore-unfinished-imported-calls-in-two-editors)
       - A versioned fix restores a missing call delimiter in the checked scalar closure. Neovim and Emacs/Eglot apply the closing-parenthesis fix before resuming package operations. [Q25ki](docs/assurance/completion-log.md#q25ki-qualify-missing-call-delimiter-repair-in-locked-packages)
 
-<a id="q25md"></a>
-
-- [ ] **Q25md · Trial an independent proof suggestion tool** · 24 h, range 12–36 · X
-  - **Owner** `holdfast-compiler-services`
-  - **Start** Use the public [inspection views](#q25ch) and [locked proof probes](#q25ci) for the slice package. Give a separate tool author the schemas and fixtures without compiler internals.
-  - **Check** Recover the missing [slice proof](docs/tooling/tooling-protocols.md#independent-proof-suggestions) across a compatible compiler update with the same tool. Require agreement in the agent and editor, stale and forged reply controls, and independent replay with the tool removed. Record setup, latency and any private API dependency. A required compiler fork fails the trial.
-
 <a id="q25cq"></a>
 
 - [ ] **Q25cq · Emit and qualify exact-image native debug information** · 128 h, range 72–184 · I
@@ -1287,7 +1275,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 70 open leaves total **11,738 engineering hours**. This example schedules
+The 68 open leaves total **11,690 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1296,14 +1284,14 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 3,124 |
-| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), inspection trial Q25md, and trials Q25hy, Q25id and Q25if | 2,936 |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 3,100 |
+| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 2,912 |
 | Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 3,068 |
 | Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 2,210 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`3,124 + max(2,936, 3,068, 2,210) + 400 = 6,592` elapsed working hours,
+`3,100 + max(2,912, 3,068, 2,210) + 400 = 6,568` elapsed working hours,
 **44% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
