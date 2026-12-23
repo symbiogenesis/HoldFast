@@ -15,6 +15,7 @@ def _public_changes() -> None:
     original = b"""module Review;
 import Base as B;
 public Nat Body(Nat value) => value;
+public record State(Nat Value) { public Nat Inspect() => Value; }
 public Nat Check(Nat value) requires value > 0 ensures result > 0 ~> Read => value;
 public union Answer { Yes; }
 public definition Nat Limit() => 4;
@@ -23,6 +24,7 @@ public definition bool Gone() => true;
     revised = b"""module Review;
 import Base as Base;
 public Nat Body(Nat value) => value + 1;
+public record State(Nat Value) { public Nat Inspect() => Value + 1; }
 public Nat Check(Nat value) requires value > 1 ensures result >= 0 ~> Read, Write => value;
 public union Answer { Yes; No; }
 public definition Nat Limit() => 8;

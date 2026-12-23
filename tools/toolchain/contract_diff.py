@@ -47,8 +47,15 @@ def public_interface(ast: Node) -> tuple[dict[str, Node], list[Node]]:
     """Collect the named public declarations and their resolution context."""
     declarations = _public_methods(ast)
     resolution = []
-    for declaration in cast("Sequence[Node]", ast["declarations"]):
+    for source in cast("Sequence[Node]", ast["declarations"]):
+        declaration = dict(source)
         kind = declaration["kind"]
+        if kind in ("record", "distinct", "interface", "impl"):
+            # Match the [frozen contract view](contract_audit.py) without changing the parsed tree.
+            declaration["declarations"] = [
+                {**member, "body": None} if member["kind"] in ("function", "lemma", "theorem") else member
+                for member in cast("Sequence[Node]", source["declarations"])
+            ]
         if kind in ("import", "impl"):
             # These declarations can change the meaning of an unchanged spelling.
             resolution.append(declaration)
@@ -58,10 +65,9 @@ def public_interface(ast: Node) -> tuple[dict[str, Node], list[Node]]:
         name = _name(declaration)
         if name in declarations:
             raise ValueError(f"ambiguous public declaration '{name}'")
-        signature = dict(declaration)
         if kind in ("function", "lemma", "theorem"):
-            del signature["body"]
-        declarations[name] = signature
+            del declaration["body"]
+        declarations[name] = declaration
     return declarations, resolution
 
 
