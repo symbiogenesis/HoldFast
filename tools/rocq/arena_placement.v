@@ -1,6 +1,6 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 (* Import the actual translation of [the checker](../../examples/arena_placement.hf). *)
-From Stdlib Require Import Bool.Bool Arith.PeanoNat Lia.
+From Stdlib Require Import Bool.Bool Arith.PeanoNat Lists.List Lia.
 Require Import ArenaSource.
 Import HoldFast_ArenaPlacement.
 
@@ -14,6 +14,25 @@ Proof.
       && negb (align =? 0) && (off mod align =? 0)).
   rewrite !andb_true_iff, negb_true_iff, Nat.eqb_neq, Nat.eqb_eq,
     Nat.leb_le, !Nat.ltb_lt. tauto.
+Qed.
+
+Theorem reservation_spec : forall cap first stop,
+  f_Reservation cap first stop = true <-> first < stop <= cap.
+Proof.
+  intros. change (f_Reservation cap first stop) with ((first <? stop) && (stop <=? cap)).
+  rewrite andb_true_iff, Nat.ltb_lt, Nat.leb_le. reflexivity.
+Qed.
+
+Theorem available_spec : forall off size first stop,
+  0 < size -> first < stop ->
+  (f_Available off size first stop = true <->
+   forall byte, off <= byte < off + size -> ~ first <= byte < stop).
+Proof.
+  intros off size first stop Hsize Hspan.
+  change (f_Available off size first stop) with ((off + size <=? first) || (stop <=? off)).
+  rewrite orb_true_iff, !Nat.leb_le. split.
+  - intros H byte. lia.
+  - intros H. specialize (H (Nat.max off first)). lia.
 Qed.
 
 Theorem alias_spec : forall root len delta off size,
@@ -44,6 +63,33 @@ Theorem no_shared_byte : forall edge a n s t b m u v tick byte,
   a <= byte < a + n -> ~ (b <= byte < b + m).
 Proof.
   intros * H. apply pair_spec in H. destruct edge; intuition (try discriminate; lia).
+Qed.
+
+Theorem pool_pair_spec : forall common family edge a n s t b m u v,
+  f_PoolPair common family edge a n s t b m u v = true <->
+  (common = false /\ family = false) \/
+  (common = true /\ f_Pair family edge a n s t b m u v = true).
+Proof.
+  destruct common; intros; unfold f_PoolPair; cbv iota.
+  - intuition discriminate.
+  - destruct family; intuition discriminate.
+Qed.
+
+(* Each lifetime of one slot must be checked against every lifetime of
+   the other, including when the two lists have different lengths. *)
+Theorem intervals_spec : forall common edge a n b m (xs ys : list (nat * nat)),
+  forallb (fun x => forallb (fun y =>
+    f_PoolPair common false edge a n (fst x) (snd x) b m (fst y) (snd y)) ys) xs = true <->
+  forall s t u v, In (s, t) xs -> In (u, v) ys ->
+    common = false \/ (edge = false /\ (t <= u \/ v <= s)) \/ a + n <= b \/ b + m <= a.
+Proof.
+  intros common edge a n b m xs ys. rewrite forallb_forall. split.
+  - intros H s t u v Hx Hy. specialize (H (s, t) Hx). rewrite forallb_forall in H.
+    specialize (H (u, v) Hy). cbn [fst snd] in H.
+    rewrite pool_pair_spec, pair_spec in H. destruct common; intuition discriminate.
+  - intros H [s t] Hx. rewrite forallb_forall. intros [u v] Hy.
+    specialize (H s t u v Hx Hy). cbn [fst snd].
+    rewrite pool_pair_spec, pair_spec. destruct common; intuition discriminate.
 Qed.
 
 Theorem claim_spec : forall holder epoch maximum previous tick start stop,

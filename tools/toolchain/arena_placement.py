@@ -6,7 +6,7 @@ import json
 import subprocess
 import sys
 from dataclasses import dataclass
-from itertools import combinations
+from itertools import combinations, product
 from pathlib import Path
 from typing import cast
 
@@ -18,8 +18,13 @@ from toolchain.hashing import read_bounded, sha256_bytes
 ROOT = Path(__file__).resolve().parents[2]
 MAX_BYTES = 1024 * 1024
 MAX_SLOTS = 64
+MAX_POOLS = 64
+MAX_INTERVALS = 64
+MAX_RESERVED = 64
+EXPANDED_PLACEMENT = True
 MAX_VALUE = (1 << 63) - 1
-THEOREMS = ("extent_spec", "alias_spec", "family_spec", "pair_spec", "no_shared_byte",
+THEOREMS = ("extent_spec", "reservation_spec", "available_spec", "alias_spec", "family_spec",
+            "pair_spec", "no_shared_byte", "pool_pair_spec", "intervals_spec",
             "claim_spec", "current_spec", "address_spec", "release_and_reuse")
 
 
@@ -80,6 +85,43 @@ class Layout:
     slots: tuple[Slot, ...]
     assumptions: tuple[str, ...]
 
+    def for_consumer(self) -> Layout:
+        return self
+
+
+@dataclass(frozen=True)
+class Pool:
+    name: str
+    capacity: int
+    reserved: tuple[tuple[int, int], ...]
+
+
+@dataclass(frozen=True)
+class Allocation:
+    name: str
+    pool: str
+    offset: int
+    size: int
+    intervals: tuple[tuple[int, int], ...]
+    alias_of: str | None
+    delta: int
+
+    @property
+    def family(self) -> str:
+        return self.alias_of or self.name
+
+
+@dataclass(frozen=True)
+class ExpandedLayout:
+    """Keep the complete placement separate from the single-array C representation."""
+
+    pools: tuple[Pool, ...]
+    slots: tuple[Allocation, ...]
+    assumptions: tuple[str, ...]
+
+    def for_consumer(self) -> Layout:
+        raise ValueError("C emission requires one unreserved pool and one interval per buffer")
+
 
 def _fields(raw: object, required: str, optional: str = "") -> dict[str, object]:
     if not isinstance(raw, dict) or not set(required.split()) <= raw.keys():
@@ -108,43 +150,86 @@ def _array(raw: object, size: int | None = None) -> list[object]:
     return cast("list[object]", raw)
 
 
-def check(engine: Checker, instance: object, placement: object) -> Layout:
+def _spans(raw: object, remaining: int) -> tuple[tuple[int, int], ...]:
+    rows = _array(raw)
+    if len(rows) > remaining:
+        raise ValueError("too many lifetime intervals or reserved spans")
+    spans = []
+    for row in rows:
+        first, limit = map(_number, _array(row, 2))
+        spans.append((first, limit))
+    return tuple(spans)
+
+
+def _pools(engine: Checker, raw: object) -> dict[str, Pool]:
+    rows = _array(raw)
+    if not 1 <= len(rows) <= MAX_POOLS:
+        raise ValueError(f"expected between 1 and {MAX_POOLS} pools")
+    pools: dict[str, Pool] = {}
+    remaining = MAX_RESERVED
+    for item in rows:
+        row = _fields(item, "id capacity", "reserved")
+        name, capacity = _name(row["id"]), _number(row["capacity"])
+        if name in pools:
+            raise ValueError(f"duplicate pool {name}")
+        reserved = _spans(row.get("reserved", []), remaining)
+        remaining -= len(reserved)
+        for first, limit in reserved:
+            if not engine.call("Reservation", capacity, first, limit):
+                raise ValueError(f"invalid reserved span in {name}")
+        pools[name] = Pool(name, capacity, reserved)
+    return pools
+
+
+def check(engine: Checker, instance: object, placement: object) -> Layout | ExpandedLayout:
     """Decode the supported instance and apply the HoldFast predicates to every slot and pair."""
     data = _fields(instance, "name pools buffers", "assumptions conflicts")
     _name(data["name"])
     assumptions = tuple(_name(x) for x in _array(data.get("assumptions", [])))
-    pool = _fields(_array(data["pools"], 1)[0], "id capacity", "reserved")
-    _array(pool.get("reserved", []), 0)
-    pool_id, capacity = _name(pool["id"]), _number(pool["capacity"])
+    pools = _pools(engine, data["pools"])
     buffers = _array(data["buffers"])
     if not 1 <= len(buffers) <= MAX_SLOTS:
         raise ValueError(f"expected between 1 and {MAX_SLOTS} buffers")
-    offsets: dict[str, int] = {}
+    positions: dict[str, tuple[str, int]] = {}
     for raw in _array(placement, len(buffers)):
         row = _fields(raw, "id pool offset")
         name = _name(row["id"])
-        if name in offsets or row["pool"] != pool_id:
+        pool_id = _name(row["pool"])
+        if name in positions or pool_id not in pools:
             raise ValueError(f"duplicate placement or wrong pool for {name}")
-        offsets[name] = _number(row["offset"])
+        positions[name] = (pool_id, _number(row["offset"]))
 
-    slots: dict[str, Slot] = {}
+    slots: dict[str, Allocation] = {}
+    remaining = MAX_INTERVALS
     for raw in buffers:
         row = _fields(raw, "id size allowed_pools intervals",
                       "alignment alias_of alias_offset fixed_offset fixed_pool")
         name = _name(row["id"])
-        if name in slots or name not in offsets:
+        if name in slots or name not in positions:
             raise ValueError(f"duplicate buffer or missing placement for {name}")
-        offset = offsets[name]
-        if row["allowed_pools"] != [pool_id] or row.get("fixed_pool") not in (None, pool_id):
+        pool_id, offset = positions[name]
+        pool = pools[pool_id]
+        allowed = [_name(item) for item in _array(row["allowed_pools"])]
+        if len(set(allowed)) != len(allowed) or not set(allowed) <= pools.keys():
+            raise ValueError(f"duplicate or unknown allowed pool for {name}")
+        if pool_id not in allowed or row.get("fixed_pool") not in (None, pool_id):
             raise ValueError(f"illegal pool for {name}")
         if row.get("fixed_offset") is not None and _number(row["fixed_offset"]) != offset:
             raise ValueError(f"fixed offset mismatch for {name}")
-        start, limit = map(_number, _array(_array(row["intervals"], 1)[0], 2))
+        intervals = _spans(row["intervals"], remaining)
+        remaining -= len(intervals)
+        if not intervals:
+            raise ValueError(f"missing lifetime for {name}")
         size, align = _number(row["size"]), _number(row.get("alignment", 1))
-        if not engine.call("Extent", capacity, offset, size, align, start, limit):
-            raise ValueError(f"invalid extent, lifetime or alignment for {name}")
+        for start, limit in intervals:
+            if not engine.call("Extent", pool.capacity, offset, size, align, start, limit):
+                raise ValueError(f"invalid extent, lifetime or alignment for {name}")
+        for first, limit in pool.reserved:
+            if not engine.call("Available", offset, size, first, limit):
+                raise ValueError(f"reserved bytes overlap {name}")
         parent = None if row.get("alias_of") is None else _name(row["alias_of"])
-        slots[name] = Slot(name, offset, size, start, limit, parent, _number(row.get("alias_offset", 0)))
+        slots[name] = Allocation(name, pool_id, offset, size, intervals, parent,
+                                 _number(row.get("alias_offset", 0)))
 
     for slot in slots.values():
         if slot.alias_of is None:
@@ -152,7 +237,7 @@ def check(engine: Checker, instance: object, placement: object) -> Layout:
                 raise ValueError(f"alias offset without root for {slot.name}")
             continue
         root = slots.get(slot.alias_of)
-        if root is None or root.alias_of is not None or not engine.call(
+        if root is None or root.alias_of is not None or root.pool != slot.pool or not engine.call(
                 "Alias", root.offset, root.size, slot.delta, slot.offset, slot.size):
             raise ValueError(f"invalid direct alias for {slot.name}")
 
@@ -164,10 +249,16 @@ def check(engine: Checker, instance: object, placement: object) -> Layout:
         edges.add(frozenset((left, right)))
     for a, b in combinations(slots.values(), 2):
         conflict = frozenset((a.name, b.name)) in edges
-        if not engine.call("Pair", a.family == b.family, conflict,
-                           a.offset, a.size, a.start, a.limit, b.offset, b.size, b.start, b.limit):
-            raise ValueError(f"placement conflict between {a.name} and {b.name}")
-    return Layout(pool_id, capacity, tuple(slots.values()), assumptions)
+        for (s, t), (u, v) in product(a.intervals, b.intervals):
+            if not engine.call("PoolPair", a.pool == b.pool, a.family == b.family, conflict,
+                               a.offset, a.size, s, t, b.offset, b.size, u, v):
+                raise ValueError(f"placement conflict between {a.name} and {b.name}")
+    single = next(iter(pools.values()))
+    if len(pools) != 1 or single.reserved or any(len(s.intervals) != 1 for s in slots.values()):
+        return ExpandedLayout(tuple(pools.values()), tuple(slots.values()), assumptions)
+    rows = tuple(Slot(s.name, s.offset, s.size, *s.intervals[0], s.alias_of, s.delta)
+                 for s in slots.values())
+    return Layout(single.name, single.capacity, rows, assumptions)
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -197,13 +288,19 @@ def main(argv: list[str] | None = None) -> int:
         engine = Checker()
         layout = check(engine, instance, placement)
         engine.replay()
-        report = {
-            "status": "checked feasible", "pool": layout.pool, "capacity": layout.capacity,
+        report: dict[str, object] = {
+            "status": "checked feasible",
             "slots": [s.name for s in layout.slots], "assumptions": layout.assumptions,
             "instance_sha256": instance_hash, "placement_sha256": placement_hash,
             "checker_sha256": sha256_bytes(engine.source), "proofs_sha256": sha256_bytes(engine.proofs),
             "theorems": THEOREMS,
         }
+        if isinstance(layout, Layout):
+            report.update(pool=layout.pool, capacity=layout.capacity)
+        else:
+            report["pools"] = [{"id": p.name, "capacity": p.capacity, "reserved": p.reserved}
+                               for p in layout.pools]
+            report["slot_pools"] = {s.name: s.pool for s in layout.slots}
         if args.emit_header is not None:
             header = arena_consumer.emit(engine.module, layout).encode()
             with args.emit_header.open("xb") as out:
