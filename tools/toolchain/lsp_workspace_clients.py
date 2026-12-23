@@ -251,12 +251,12 @@ def _location(uri: str, source: str, row: int, spelling: str = "Count") -> dict[
                                   "end": {"line": row, "character": start + len(spelling)}}}
 
 
-def _setup(workspace: Path) -> tuple[Path, tuple[str, ...]]:
+def _setup(workspace: Path, *, provider: str = PROVIDER, client: str = DISK) -> tuple[Path, tuple[str, ...]]:
     from toolchain import packages
 
     for package, module, source, dependencies in (
-        ("provider", "Editor.Provider", PROVIDER, ""),
-        ("client", "Editor.Client", DISK, 'provider = "v1"\n'),
+        ("provider", "Editor.Provider", provider, ""),
+        ("client", "Editor.Client", client, 'provider = "v1"\n'),
     ):
         folder = workspace / package / "v1"
         folder.mkdir(parents=True)

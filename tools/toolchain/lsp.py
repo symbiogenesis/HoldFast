@@ -44,7 +44,7 @@ MAX_DOCUMENTS = 16
 MAX_CHANGES = 64
 _SEMANTIC_DELTA = "textDocument/semanticTokens/full/delta"
 _SEMANTIC_FULL = "textDocument/semanticTokens/full"
-_PROBE = "holdfast/probeProof"
+_PROBE = lsp_workspace.PROBE_METHOD
 type VerificationHover = Callable[[bytes, int], dict[str, object] | None]
 
 
@@ -127,6 +127,7 @@ class Server:
                  *, proof_compiler: lsp_proofs.Compiler | None = None,
                  verification_hover: VerificationHover | None = None,
                  clause_checker: Callable[[SourceSnapshot], list[dict[str, object]]] | None = None,
+                 workspace_probe: lsp_workspace.Probe | None = None,
                  workspace_lookup: lsp_workspace.Lookup | None = None,
                  workspace_symbols: lsp_workspace.Symbols | None = None) -> None:
         self.checker = diagnose if checker is None else checker
@@ -136,6 +137,7 @@ class Server:
         self.proof_compiler = proof_compiler
         self.verification_hover = verification_hover
         self.clause_checker = clause_checker
+        self.workspace_probe = workspace_probe
         self.workspace_lookup = workspace_lookup
         self.workspace_symbols = workspace_symbols
         self.documents: dict[str, SourceSnapshot] = {}
@@ -304,6 +306,7 @@ class Server:
         inspector, generation = self.inspector, self._inspection_generation
         completer = self.completer
         proof_compiler = self.proof_compiler
+        workspace_probe = self.workspace_probe
         verification_hover = self.verification_hover
         if method == _PROBE and _integer(document.get("version")) != snapshot.version:
             return _error(request_id, -32801, "Proof probe needs the current document version")
@@ -368,7 +371,7 @@ class Server:
                     workspace_result = None
             if workspace_result is not False:
                 result = workspace_result
-            elif method == _PROBE and position is not None and proof_compiler is not None:
+            elif method == _PROBE and position is not None:
                 from toolchain.proof_probe import checked_candidates
 
                 offset = snapshot.position_byte_offset(*position)
@@ -376,8 +379,19 @@ class Server:
                     _invalid("expected either candidate or candidates")
                 key = "candidates" if "candidates" in params else "candidate"
                 expressions = checked_candidates(params[key]) if key == "candidates" else _string(params[key])
-                observation = proof_compiler({"action": "probe", "source": snapshot.text,
-                                              "offset": offset, key: expressions})
+                attempt: dict[str, object] = {"action": "probe", "source": snapshot.text,
+                                              "offset": offset, key: expressions}
+                if workspace_probe is not None:
+                    documents = self.documents.copy()
+                    desynchronized = self.desynchronized.copy()
+                    observation = workspace_probe(uri, attempt, documents, desynchronized)
+                    if (self.documents != documents or self.desynchronized != desynchronized
+                            or self.workspace_probe is not workspace_probe):
+                        return _error(request_id, -32801, "Workspace changed during proof probe")
+                elif proof_compiler is not None:
+                    observation = proof_compiler(attempt)
+                else:
+                    return _error(request_id, -32601, "Method not found")
                 if (observation.get("sourceHash") != snapshot.source_sha256
                         or self.documents.get(uri) is not snapshot or uri in self.desynchronized):
                     return _error(request_id, -32801, "Document changed during proof probe")
@@ -506,7 +520,7 @@ class Server:
                         "codeActionKinds": advertised}
                 if self.workspace_symbols is not None:
                     _object(_object(reply.get("result")).get("capabilities"))["workspaceSymbolProvider"] = True
-                if self.proof_compiler is not None:
+                if self.proof_compiler is not None or self.workspace_probe is not None:
                     from toolchain.proof_probe import MAX_CANDIDATES
 
                     _object(_object(reply.get("result")).get("capabilities"))["experimental"] = {
@@ -529,7 +543,7 @@ class Server:
                 self.received_versions.clear()
                 return [{"jsonrpc": "2.0", "id": request_id, "result": None}]
             if request:
-                if method == _PROBE and self.proof_compiler is not None:
+                if method == _PROBE and (self.proof_compiler is not None or self.workspace_probe is not None):
                     return [self._handle_document_request(request_id, method, params)]
                 if method == lsp_workspace.SYMBOL_METHOD:
                     return [self._handle_workspace_symbols(request_id, params)]
@@ -620,9 +634,11 @@ def serve(input_stream: BinaryIO, output_stream: BinaryIO,
           proof_compiler: lsp_proofs.Compiler | None = None,
           verification_hover: VerificationHover | None = None,
           clause_checker: Callable[[SourceSnapshot], list[dict[str, object]]] | None = None,
+          workspace_probe: lsp_workspace.Probe | None = None,
           workspace_lookup: lsp_workspace.Lookup | None = None,
           workspace_symbols: lsp_workspace.Symbols | None = None) -> int:
     server = Server(proof_compiler=proof_compiler, clause_checker=clause_checker,
+                    workspace_probe=workspace_probe,
                     verification_hover=verification_hover,
                     workspace_lookup=workspace_lookup, workspace_symbols=workspace_symbols)
     try:

@@ -88,7 +88,10 @@ when the request ends.
 Even a fitting candidate leaves the goal unresolved. To establish the
 claim, edit the source and run the [ordinary audit](authoring-tools.md#compiler-commands-and-publication).
 The [editor request](lsp-prototype.md#mathematical-proof-hover) also works
-on an unsaved buffer. [Probe tests](../../tools/tests/test_holdfast_proof_probe.py) ·
+on an unsaved buffer. To compare imported lemmas, use the
+[locked package server](lsp-prototype.md#locked-package-proof-attempts)
+and reopen one checked justification.
+[Probe tests](../../tools/tests/test_holdfast_proof_probe.py) ·
 [Rattle proof probes](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md#proofs)
 
 ## 3. Preventing contract drift and verifying passes

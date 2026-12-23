@@ -2,6 +2,7 @@
 """Bounded LSP navigation and rename through the checked mathematical package resolver."""
 
 import json
+import re
 import sys
 from bisect import bisect_right
 from collections.abc import Callable, Mapping, Sequence, Set
@@ -29,6 +30,7 @@ from toolchain.source import SourceSnapshot, valid_source_offset
 from toolchain.surface_syntax import nodes
 
 if TYPE_CHECKING:
+    from toolchain import packages
     from toolchain.content_mapping import MappedModule
 
 type Result = dict[str, object] | list[dict[str, object]] | None
@@ -38,8 +40,12 @@ type Lookup = Callable[
     [str, SourceSnapshot, Position | None, Mapping[str, SourceSnapshot], Set[str], bool, str], Answer,
 ]
 type Symbols = Callable[[str, Mapping[str, SourceSnapshot], Set[str]], Answer]
+type Probe = Callable[
+    [str, dict[str, object], Mapping[str, SourceSnapshot], Set[str]], dict[str, object],
+]
 
 SYMBOL_METHOD = "workspace/symbol"
+PROBE_METHOD = "holdfast/probeProof"
 FIX_KIND = "quickfix"
 RENAME_METHODS = frozenset({"textDocument/prepareRename", "textDocument/rename"})
 METHODS = frozenset({"textDocument/definition", "textDocument/references", "textDocument/hover",
@@ -80,7 +86,21 @@ def lookup(workspace: Path, lock: Path, method: str, snapshot: SourceSnapshot, p
         request["new_name"] = new_name
     if method == lsp_actions.METHOD:
         request["version"] = snapshot.version
+    if method in ("textDocument/hover", lsp_actions.METHOD) and position is not None:
+        offset = snapshot.position_byte_offset(*position)
+        for match in re.finditer(rb"\?[A-Za-z_][A-Za-z_0-9]*", snapshot.source):
+            if match.start() <= offset < match.end():
+                request["proof"] = {"source": snapshot.text, "offset": match.start()}
+                break
     return _request(workspace, lock, request, documents, desynchronized)
+
+
+def probe(workspace: Path, lock: Path, uri: str, proof: dict[str, object],
+          documents: Mapping[str, SourceSnapshot], desynchronized: Set[str]) -> dict[str, object]:
+    result = _request(workspace, lock, {"method": PROBE_METHOD, "uri": uri, "proof": proof}, documents, desynchronized)
+    if not isinstance(result, dict):
+        raise InspectionError("Proof request needs an authored module in the locked closure")
+    return result
 
 
 def symbols(workspace: Path, lock: Path, query: str, documents: Mapping[str, SourceSnapshot],
@@ -187,11 +207,12 @@ class _NavigationSnapshot:
     scopes: Mapping[str, PackageScope]
 
 
-def _build_snapshot(root: Path, workspace: Path, lock: Path) -> _NavigationSnapshot:
+def _build_snapshot(root: Path, workspace: Path, lock: Path,
+                    inspection: packages.Inspection | None = None) -> _NavigationSnapshot:
     from toolchain import packages
 
     nav = Navigation()
-    lock_bytes, closure, outputs = packages.checked_modules(root, workspace, lock, navigation=nav)
+    lock_bytes, closure, outputs = packages.checked_modules(root, workspace, lock, navigation=nav, inspection=inspection)
     paths = {}
     for name, raw in packages._object(closure.lock["packages"], "packages").items():
         package = packages._object(raw, "package")
@@ -235,6 +256,14 @@ class _WorkspaceSession:
 
         root = Path(__file__).resolve().parents[2]
         snapshot = self._snapshot
+        if "proof" in request:
+            # Mutable elaborators stay inside this request. Only navigation facts can survive it.
+            inspection = packages.Inspection(None)
+            snapshot = _build_snapshot(root, self.workspace, self.lock, inspection)
+            result = _lookup(snapshot, request, self.workspace, self.lock, inspection)
+            packages.recheck_locked_inputs(root, self.workspace, self.lock, snapshot.lock_bytes)
+            self._snapshot = snapshot
+            return result
         if snapshot is None or packages._read(self.lock, packages.MAX_INPUT_BYTES) != snapshot.lock_bytes:
             snapshot = _build_snapshot(root, self.workspace, self.lock)
             self._snapshot = snapshot
@@ -423,7 +452,41 @@ def _rename(snapshot: _NavigationSnapshot, request: dict[str, object], selected:
     ]}
 
 
-def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace: Path, lock: Path) -> Answer:
+def _quickfix(request: dict[str, object], title: str, edit: dict[str, object]) -> Result:
+    document = {"uri": request["uri"], "version": request["version"]}
+    return [{"title": title, "kind": FIX_KIND,
+             "edit": {"documentChanges": [{"textDocument": document, "edits": [edit]}]}}]
+
+
+def _proof_result(snapshot: _NavigationSnapshot, request: dict[str, object], inspection: packages.Inspection,
+                  module: str, overlays: dict[str, object]) -> Answer:
+    from toolchain import packages, parser, proof_probe
+
+    uri = cast("str", request["uri"])
+    proof = packages._object(request["proof"], "proof")
+    document = SourceSnapshot(uri, 0, cast("str", proof["source"]), 1)
+    if (overlays.get(uri) != document.source_sha256
+            or sum(_local_path(key) == snapshot.paths[module] for key in overlays) != 1):
+        raise InspectionError("Ambiguous or stale proof overlay")
+    if request["method"] != PROBE_METHOD and document.source_sha256 == snapshot.overlay_sha256[module]:
+        return False
+    with parser.cached_build(Path(__file__).resolve().parents[2]) as compiled:
+        result, original = proof_probe.locked_attempt(
+            proof, compiled, inspection.contexts[module], inspection.asts[module], snapshot.scopes[module],
+        )
+    if request["method"] == PROBE_METHOD:
+        return {**result, "module": module, "lockHash": sha256_bytes(snapshot.lock_bytes)}
+    start = cast("int", result["offset"])
+    end = start + len(cast("str", result["hole"]))
+    span = {"start": document.byte_position(start), "end": document.byte_position(end)}
+    if request["method"] == lsp_actions.METHOD:
+        return _quickfix(request, "Restore proof from locked source", {"range": span, "newText": original})
+    detail = f"Named proof hole {result['hole']} (unresolved)\nExpected {result['expected']}\n{result['context']}"
+    return {"contents": {"kind": "plaintext", "value": detail}, "range": span}
+
+
+def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace: Path, lock: Path,
+            inspection: packages.Inspection | None = None) -> Answer:
     from toolchain import packages
 
     modules = {path: module for module, path in snapshot.paths.items()}
@@ -433,9 +496,12 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace
         return False
 
     repair = None
-    for uri, digest in packages._object(request["overlays"], "open overlays").items():
+    overlays = packages._object(request["overlays"], "open overlays")
+    for uri, digest in overlays.items():
         module = modules.get(_local_path(uri))
         if module is not None and digest != snapshot.overlay_sha256[module]:
+            if inspection is not None and uri == request["uri"] and module not in snapshot.mappings:
+                continue
             if (module in snapshot.mappings or query is not None
                     or request["method"] not in ("textDocument/completion", lsp_actions.METHOD)
                     or uri != request["uri"] or not isinstance(digest, str)):
@@ -449,16 +515,16 @@ def _lookup(snapshot: _NavigationSnapshot, request: dict[str, object], workspace
     mapped = snapshot.mappings.get(cast("str", primary))
     if mapped is not None and method not in INPUT_METHODS:
         return None
+    if inspection is not None and primary is not None and mapped is None:
+        result = _proof_result(snapshot, request, inspection, primary, overlays)
+        if result is not False:
+            return result
     if method == "textDocument/completion":
         items = [] if repair is None else [{"label": repair.label, "kind": repair.kind,
                                              "detail": repair.detail, "textEdit": repair.edit}]
         return {"isIncomplete": True, "items": items}
     if method == lsp_actions.METHOD:
-        if repair is None:
-            return []
-        document = {"uri": request["uri"], "version": request["version"]}
-        return [{"title": repair.title, "kind": FIX_KIND,
-                 "edit": {"documentChanges": [{"textDocument": document, "edits": [repair.edit]}]}}]
+        return [] if repair is None else _quickfix(request, repair.title, repair.edit)
     if method == "textDocument/documentSymbol":
         return _symbols(snapshot, "", primary)
     if (method == "textDocument/references" or method in RENAME_METHODS) and not snapshot.complete_references:

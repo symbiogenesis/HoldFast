@@ -13,6 +13,7 @@ from filelock import Timeout
 from toolchain import (
     lsp_action_clients,
     lsp_clients,
+    lsp_package_proof_clients,
     lsp_proof_clients,
     lsp_rename_clients,
     lsp_verification_clients,
@@ -58,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
                             const=lsp_verification_clients.qualify,
                             help="Check SlotIndex verification hover in Neovim and Emacs Eglot")
     qualifiers.add_argument("--package-definition", type=Path, nargs=2, metavar=("WORKSPACE", "LOCK"),
-                            help="Serve locked math navigation, hover, signature help, completion and checked rename")
+                            help="Serve locked math navigation, proof probes, hover, signature help, completion and checked rename")
     qualifiers.add_argument(
         "--qualify-clients",
         action="store_const",
@@ -86,6 +87,13 @@ def main(argv: list[str] | None = None) -> int:
         dest="qualification",
         const=lsp_proof_clients.qualify,
         help="Qualify unsaved mathematical proof hover in Neovim and Emacs Eglot on Ubuntu ARM64",
+    )
+    qualifiers.add_argument(
+        "--qualify-package-proof",
+        action="store_const",
+        dest="qualification",
+        const=lsp_package_proof_clients.qualify,
+        help="Qualify locked proof probes and hover in Neovim and Emacs Eglot on Ubuntu ARM64",
     )
     qualifiers.add_argument(
         "--qualify-package-definition",
@@ -154,6 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     elif args.package_definition is not None:
         workspace, lock = (path.resolve() for path in args.package_definition)
         exit_code = serve(sys.stdin.buffer, sys.stdout.buffer, transcript=frames,
+                          workspace_probe=partial(lsp_workspace.probe, workspace, lock),
                           workspace_lookup=partial(lsp_workspace.lookup, workspace, lock),
                           workspace_symbols=partial(lsp_workspace.symbols, workspace, lock))
     else:
