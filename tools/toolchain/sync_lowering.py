@@ -47,7 +47,7 @@ from toolchain.elaborate_types import (
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes
 from toolchain.source import SourceIndex
-from toolchain.surface_syntax import scoped_using_projection
+from toolchain.surface_syntax import nodes, scoped_using_projection
 
 _INT_WIDTH_NAMES: Final[frozenset[str]] = frozenset(_INT_SPECS.keys())
 _FLOAT_TYPE_NAMES: Final[frozenset[str]] = frozenset({"f32", "f64", "float", "double"})
@@ -3306,7 +3306,13 @@ class _FunctionLowerer:
             ret_tmp = self._new_temp(ret_t)
             c_args.append(f"&{ret_tmp}")
 
-        for arg_node, (pname, pt, pmod) in zip(ordered, callee_fl.param_order, strict=True):
+        for idx, (arg_node, (pname, pt, pmod)) in enumerate(zip(ordered, callee_fl.param_order, strict=True)):
+            if (
+                pmod not in {"in", "ref", "out"}
+                and arg_node.get("kind") == "name"
+                and any(n["kind"] == "call" for n in nodes(cast("holdfast_parser.Json", ordered[idx + 1:])))
+            ):
+                raise self._refuse("[PHASE0_TRIPWIRE:LOWER-VALUE_ORDER-62731afe] save the earlier argument first", arg_node)
             if arg_node.get("kind") == "out_variable":
                 c_args.append(f"&{_node_text(arg_node['name'])}")
             elif (
