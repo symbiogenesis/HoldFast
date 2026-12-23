@@ -13,6 +13,7 @@ from toolchain.mutation_laws import (
     MutationCellChecker,
     MutationScenario,
     MutationStep,
+    ResourceNode,
     verify_mutation_c11_oracle,
 )
 from toolchain.mutation_laws import (
@@ -33,9 +34,13 @@ _MUTATION_PROOFS = (
     "mut_borrow_capacity_no_wrap",
     "mut_borrow_release_restores_idle",
     "mut_borrow_forged_and_double_release_rejected",
+    "mut_borrow_field_frame",
+    "mut_borrow_field_write_keeps_guard",
     "mut_snapshot_stable_but_current_invalidated",
     "mut_share_rejects_shared_capability",
     "mut_dup_rejects_cell_with_owner",
+    "mut_suspend_retained",
+    "mut_transfer_requires_quiescent_unrestricted_storage",
     "mut_count_cell_conserves_bound",
     "mut_count_cell_two_add_commutes",
     "mut_count_cell_cancel_releases_budget",
@@ -122,7 +127,17 @@ def _compiled_protocols_rocq_replay() -> None:
         ),
     )
 
-    verdicts = [checker.verify(s) for s in (s_cell, s_borrow, s_snap_count)]
+    closure = {"kind": "closure", "children": [{"kind": "scalar", "value": 8}]}
+    captured = {"kind": "continuation", "children": [{"kind": "frame", "children": [closure]}]}
+    suspended = {"kind": "local_cell", "cell_id": 1, "children": [closure]}
+    resources = MutationScenario("RetainedResources", (
+        MutationStep("check_dup", {"resource": closure}),
+        MutationStep("check_share", {"resource": closure}),
+        MutationStep("check_transfer", {"resource": captured}),
+        MutationStep("check_suspend", {"resource": suspended}),
+        MutationStep("check_dispose", {"resource": captured}),
+    ))
+    verdicts = [checker.verify(s) for s in (s_cell, s_borrow, s_snap_count, resources)]
     for v in verdicts:
         ensure(v.accepted and bool(v.emitted_gallina), f"{v.name} must compile to Gallina: {v.diagnostics}")
         solver_ledger.check_kernel_profile(v.emitted_gallina)
@@ -131,7 +146,9 @@ def _compiled_protocols_rocq_replay() -> None:
     gallinas = [v.emitted_gallina for v in verdicts]
     for operation in ("try_read", "try_write", "release_read", "release_write"):
         ensure(f"MutationCellLaws.borrow_{operation} " in gallinas[1], f"missing {operation} replay")
-    ensure(len(set(gallinas)) == 3, "distinct protocols must compile to distinct Gallina modules")
+    for predicate in ("dup", "share", "transfer", "suspend", "dispose"):
+        ensure(f"MutationCellLaws.val_{predicate} " in gallinas[3], f"missing {predicate} replay")
+    ensure(len(set(gallinas)) == 4, "distinct protocols must compile to distinct Gallina modules")
 
     base_rocq = (TOOLS / "rocq" / "mutation_cell_laws.v").read_bytes()
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
@@ -140,12 +157,14 @@ def _compiled_protocols_rocq_replay() -> None:
             ("mut_proto_cell.v", verdicts[0].emitted_gallina.encode("utf-8")),
             ("mut_proto_borrow.v", verdicts[1].emitted_gallina.encode("utf-8")),
             ("mut_proto_snap_count.v", verdicts[2].emitted_gallina.encode("utf-8")),
+            ("mut_proto_resources.v", verdicts[3].emitted_gallina.encode("utf-8")),
         ],
-        audit_imports=("mut_proto_cell", "mut_proto_borrow", "mut_proto_snap_count"),
+        audit_imports=("mut_proto_cell", "mut_proto_borrow", "mut_proto_snap_count", "mut_proto_resources"),
         theorem_refs=(
             "MutationProtocol_CellSelectiveAndReplace.protocol_sound",
             "MutationProtocol_BorrowReadersConflictIdle.protocol_sound",
             "MutationProtocol_SnapshotAndCountGen.protocol_sound",
+            "MutationProtocol_RetainedResources.protocol_sound",
         ),
         module_name="MutationProtocol_Compiled",
         audit_filename="AuditProtocols.v",
@@ -329,6 +348,83 @@ def _sealed_guard_controls() -> None:
         )
 
 
+def _typed_field_controls() -> None:
+    checker = MutationCellChecker()
+    init = MutationStep("init_borrow_cell", {"fields": [1, True, 0]})
+    writer = MutationStep("try_write", {"guard": "w"})
+    reader = MutationStep("try_read", {"guard": "r"})
+    release = MutationStep("release_write", {"guard": "w"})
+    write = MutationStep("write_field", {"guard": "w", "index": 1, "value": False})
+    observe = MutationStep("observe_field", {"guard": "r", "index": 1, "value": False})
+    success = checker.verify(MutationScenario("TypedFields", (
+        init, writer, write, release, reader, observe, MutationStep("release_read", {"guard": "r"}),
+    )))
+    ensure(success.accepted and all(f"MutationCellLaws.borrow_{op} " in success.emitted_gallina
+                                   for op in ("write_field", "observe_field", "close_writer")),
+           "missing replay of guarded fields and release")
+    for expected, tail in (
+        ("borrow-invalid-field-guard", (writer, release, write)),
+        ("borrow-invalid-field-guard", (reader, MutationStep("write_field", {**write.args, "guard": "r"}))),
+        ("borrow-invalid-field-guard", (writer, MutationStep("observe_field", {**observe.args, "guard": "w"}))),
+        ("borrow-invalid-field-write", (writer, MutationStep("release_write", {"guard": "w", "val": 1}))),
+        ("borrow-invalid-field", (reader, MutationStep("observe_field", {**observe.args, "value": 1}))),
+        ("borrow-invalid-field", (writer, MutationStep("write_field", {**write.args, "value": 0}))),
+        ("borrow-invalid-field", (writer, MutationStep("write_field", {**write.args, "index": -1, "value": 5}))),
+        ("borrow-invalid-field", (writer, MutationStep("write_field", {**write.args, "index": 3, "value": 5}))),
+        ("borrow-invalid-field", (writer, MutationStep("write_field", {**write.args, "index": True}))),
+        ("borrow-invalid-field", (writer, MutationStep("write_field", {**write.args, "index": 0, "value": 256}))),
+    ):
+        failed = checker.verify(MutationScenario("TypedFields", (init, *tail)))
+        ensure(not failed.accepted and failed.diagnostics[0].code == expected and not failed.emitted_gallina,
+               f"{tail} expected {expected}, got {failed!r}")
+    for malformed in ([], [256], [0] * 33, [0, "false"]):
+        failed = checker.verify(MutationScenario("BadFields", (MutationStep("init_borrow_cell", {"fields": malformed}),)))
+        ensure(not failed.accepted and failed.diagnostics[0].code == "borrow-invalid-fields", f"accepted {malformed!r}")
+
+
+def _resource_shapes() -> None:
+    checker = MutationCellChecker()
+    scalar = {"kind": "scalar", "value": 3}
+    guard = {"kind": "guard", "cell_id": 1, "guard_id": 2}
+
+    def check(op: str, resource: object, code: str | None) -> None:
+        verdict = checker.run_spec({"name": "Retained", "steps": [{"op": op, "resource": resource}]})
+        if code is None:
+            ensure(verdict.accepted and bool(verdict.emitted_gallina), f"{op} rejected {resource!r}")
+        else:
+            ensure(not verdict.accepted and verdict.diagnostics[0].code == code and not verdict.emitted_gallina,
+                   f"{op} {resource!r}: expected {code}, got {verdict!r}")
+
+    for kind in ("local_cell", "borrow_cell", "capability", "guard", "open_debt", "exclusive_loan"):
+        retained: dict[str, object] = {"kind": kind}
+        if kind in ("local_cell", "borrow_cell"):
+            retained["children"] = [scalar]
+        closure = {"kind": "closure", "children": [scalar, retained]}
+        frame = {"kind": "frame", "children": [scalar, closure]}
+        continuation = {"kind": "continuation", "children": [frame]}
+        check("check_transfer", continuation, "share-transfer-rejected")
+        check("check_share", continuation, "share-rejects-capability-or-frame")
+        check("check_suspend", continuation,
+              "share-suspend-rejected" if kind in ("guard", "open_debt", "exclusive_loan") else None)
+        check("check_dispose", continuation, "share-dispose-forbids-open-obligation" if kind in ("guard", "open_debt") else None)
+    for malformed in (
+        None, {}, {"kind": "unrecognized"}, {"kind": "scalar", "value": -1},
+        {"kind": "frame", "children": guard}, {"kind": "scalar", "children": [guard]},
+        {"kind": "continuation", "children": [scalar, guard]}, {"kind": "local_cell"},
+        {"kind": "borrow_cell", "children": [scalar, scalar]},
+        {"kind": "guard", "is_write": "false"}, {"kind": "continuation", "captures": [guard]},
+        ResourceNode(kind="scalar", children=(ResourceNode(kind="guard"),)),
+    ):
+        wrapped = {"kind": "closure", "children": [scalar, malformed]}
+        for op in ("check_share", "check_dup", "check_suspend", "check_dispose", "check_transfer"):
+            check(op, wrapped, "share-invalid-resource")
+    deeply_nested = ResourceNode(kind="scalar", value=5)
+    for _ in range(64):
+        deeply_nested = ResourceNode(kind="continuation", children=(deeply_nested,))
+    check("check_transfer", deeply_nested, None)
+    check("check_transfer", ResourceNode(kind="closure", children=(deeply_nested,)), "share-invalid-resource")
+
+
 def _spec_json_roundtrip() -> None:
     checker = MutationCellChecker()
     with tempfile.TemporaryDirectory(prefix="holdfast-mutspec-") as tmp:
@@ -424,5 +520,7 @@ def cases() -> list[Case]:
         Case("qualification suite positive and negative neighbors", _qualification_suite_and_controls),
         Case("adversarial negative controls across all five mutation law packages", _adversarial_negative_controls),
         Case("sealed guard identities, exact verdicts and checked reader observations", _sealed_guard_controls),
+        Case("typed record field bounds, guard identity and close checks", _typed_field_controls),
+        Case("resource eligibility traverses complete task frames and continuations", _resource_shapes),
         Case("--spec JSON load/run/CLI roundtrip", _spec_json_roundtrip),
     ]

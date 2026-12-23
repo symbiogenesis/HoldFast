@@ -117,28 +117,45 @@ readers close, the writer obtains the cell, excludes an alias read and sets
 the byte to 9. The next alias read observes 9. Set `--max-readers 1` to see
 the checker reject the second reader's success assertion.
 
-The supported source is one closed public `Unit` function with a fresh
+The supported source ends in one closed public `Unit` function with a fresh
 `BorrowCell.New`, local `shared ref` aliases and up to 32 nested or sequential
 `WithTryRead` and `WithTryWrite` calls. Declare a reader capacity from 0 to 32.
 Use one `scoped in` or `scoped ref` parameter of the payload type, a unit
-return and an immediate assertion of each call's outcome. The payload may
-be a byte or a plain record of two named byte fields initialized with
-positional literals. A reader can assert the byte or individual record
-fields. A writer can assign one literal replacement to the byte or a
-declared field. No view may escape to a result or nested callback. The
-checker also checks skipped callbacks for forbidden operations, including
-suspension and explicit release.
+return and an immediate assertion of each call's outcome. No view may escape
+to a result or nested callback. The checker checks even skipped callbacks for
+forbidden operations, including suspension and explicit release.
+
+The payload may be a byte, a Boolean or the last plain record declared before
+the function. Each record has distinct named fields of type `byte`, `u8`,
+`bool` or an earlier record. Initialize with positional constructors and
+matching literals. Up to 32 scalar fields are supported after expanding
+nested records. A reader can assert the value of a scalar or a selected
+field. A writer can replace a scalar byte once or assign Boolean and record
+fields in sequence. Each assignment takes a literal of the selected type.
 
 The [record fixture](../../tools/tests/fixtures/borrow_cell_record.hf) writes
 each field in a separate callback, then reads both fields through a cell
 alias. Rocq checks each projected write and its preserved companion field.
+The [nested fixture](../../tools/tests/fixtures/borrow_cell_nested.hf) writes
+the same field twice, changes two Boolean fields and attempts a conflicting
+write through an alias. Two readers observe the final values and the bytes
+that must survive unchanged. The receipt lists the field paths, types and
+zero-based indices in declaration order. Each `write_field` or `observe_field`
+step gives the guard, field index, value and source span. In particular,
+the receipt identifies each write separately from the guard release.
+
+The [field proof](../../tools/rocq/mutation_cell_laws.v#mut_borrow_field_frame)
+checks the field type and byte range, preserves the number of fields and
+frames every other index. The [writer proof](../../tools/rocq/mutation_cell_laws.v#mut_borrow_field_write_keeps_guard)
+keeps the same guard live after an update and excludes both reads and writes
+through the cell until the writer closes.
 
 The [protocol checker](../../tools/toolchain/mutation_laws.py) derives each
 outcome independently from the active guards. The receipt binds source and
 Gallina digests and records the steps and source spans. Rocq checks each
 acquisition, observation, refusal and release against the
 [borrow-state definitions](../../tools/rocq/mutation_cell_laws.v).
-The source projection and scope checks run in the development tools.
+The source projection, field path resolution and scope checks run in the development tools.
 The proof covers the projected trace. General callback elaboration, task
 transfer and the target memory representation remain separate obligations.
 
@@ -185,6 +202,24 @@ Eligibility is transitive through fields, instantiated parameters, environments,
 Default `LocalCell`/`BorrowCell` have no cross-domain `Share`. Moving a quiescent cell requires no guards, loans or open debt, loss of old-domain handles, and proved domain/storage transfer/rebinding. Wrappers, grades, callbacks and hidden local/thread-local state bypass none of these. [Ambient-state exclusion](https://github.com/symbiogenesis/FreeHold/blob/main/docs/spec.md#r-05-039) includes caches, registries and lazy initialization behind pure-looking methods.
 
 Shared scalar capabilities stay in private participant environments. Shared mutable memory holds only declared scalars, never capabilities, capability-bearing closures/continuations or task frames. Private stable storage may hold a capability-bearing continuation; transferring it needs a proved fixed-authority-graph protocol, not a pointer serialized into a shared cell.
+
+The [local protocol checker](../../tools/toolchain/mutation_laws.py) checks
+`Dup`, `Dispose`, `Suspend`, `Transfer` and `Share` over the supplied resource
+tree. A frame or closure lists its fields in order. A local cell, borrow cell
+or continuation contains exactly one resource. Scalars, capabilities, loans,
+guards and close debts are leaves. Unknown kinds, hidden children, mismatched
+fields and nesting beyond 64 levels refuse before checking eligibility.
+The generated proof checks the requested predicate on the whole tree.
+
+For example, a continuation may retain a frame containing a closure over an
+idle local cell with a scalar payload. The structural check permits suspension
+in this case. It rejects transfer because the tree supplies no proof that the
+cell can change domains. A retained guard also prevents suspension and
+disposal. The [suspension theorem](../../tools/rocq/mutation_cell_laws.v#mut_suspend_retained)
+applies to any retained descendant. The [transfer theorem](../../tools/rocq/mutation_cell_laws.v#mut_transfer_requires_quiescent_unrestricted_storage)
+also excludes capabilities and both kinds of local cell. Source capture
+reconstruction, runtime quiescence, delegation and rebinding require separate
+evidence.
 
 ## Concurrent protocols and the actual memory model
 

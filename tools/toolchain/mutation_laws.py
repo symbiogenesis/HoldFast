@@ -13,7 +13,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final, Literal, TypeGuard, cast
 
 U64_MAX = (1 << 64) - 1
 
@@ -60,6 +60,11 @@ class CellRecordData:
     aux: int = 0
     owner_id: int = 0
     has_owner: bool = False
+    fields: tuple[int | bool, ...] = ()
+
+
+def _cell_field(value: object) -> TypeGuard[int | bool]:
+    return type(value) is bool or (type(value) is int and 0 <= value <= 255)
 
 
 @dataclass(frozen=True)
@@ -190,12 +195,6 @@ def _resource_has_cap_or_frame_or_loan(node: ResourceNode) -> bool:
     return any(_resource_has_cap_or_frame_or_loan(ch) for ch in node.children)
 
 
-def _resource_has_open_debt_or_guard(node: ResourceNode) -> bool:
-    if node.kind in ("open_debt", "guard"):
-        return True
-    return any(_resource_has_open_debt_or_guard(ch) for ch in node.children)
-
-
 def _resource_dup(node: ResourceNode) -> bool:
     if node.kind == "scalar":
         return True
@@ -221,7 +220,9 @@ def _resource_suspend(node: ResourceNode) -> bool:
 
 
 def _resource_transfer(node: ResourceNode) -> bool:
-    return _resource_suspend(node)
+    if node.kind in ("capability", "local_cell", "borrow_cell", "exclusive_loan", "open_debt", "guard"):
+        return False
+    return all(_resource_transfer(child) for child in node.children)
 
 
 def _resource_share(node: ResourceNode) -> bool:
@@ -250,6 +251,18 @@ class _LocalCellState:
     open_entry_content: CellRecordData | None = None
 
 
+@dataclass(frozen=True)
+class _BorrowEvent:
+    op: str
+    state: str
+    guard: int | None
+    next_id: int
+    record: CellRecordData
+    readers: tuple[int, ...]
+    writer: int | None
+    index: int | None
+
+
 @dataclass
 class _BorrowCellState:
     name: str
@@ -262,9 +275,12 @@ class _BorrowCellState:
     readers: list[int] = field(default_factory=list)
     writer: int | None = None
     initial_val: CellRecordData = field(default_factory=CellRecordData)
-    trace: list[tuple[str, str, int | None, int, CellRecordData, list[int], int | None, int]] = (
-        field(default_factory=list)
-    )
+    trace: list[_BorrowEvent] = field(default_factory=list)
+
+    def record_step(self, op: str, guard: int | None, index: int | None = None) -> None:
+        self.trace.append(_BorrowEvent(
+            op, self.state, guard, self.next_id, self.val, tuple(self.readers), self.writer, index,
+        ))
 
 
 @dataclass
@@ -396,45 +412,53 @@ def _parse_record(args: Mapping[str, object], prefix: str = "") -> CellRecordDat
     )
 
 
-def _parse_resource(raw: object) -> ResourceNode:
+_RESOURCE_FIELDS: Final[dict[ResourceKind, tuple[str, ...]]] = {
+    "scalar": ("value",),
+    "capability": ("value", "mutable"),
+    "exclusive_loan": ("cell_id",),
+    "open_debt": ("cell_id", "scope"),
+    "guard": ("cell_id", "guard_id", "is_write"),
+    "local_cell": ("cell_id",),
+    "borrow_cell": ("cell_id",),
+    "frame": (),
+    "closure": (),
+    "continuation": (),
+}
+
+
+def _parse_resource(raw: object, depth: int = 0) -> ResourceNode:
+    """Require every child in the input to survive projection to the Rocq constructor."""
+    if depth > 64:
+        raise ValueError("resource nesting exceeds 64 levels")
     if isinstance(raw, ResourceNode):
-        return raw
-    if not isinstance(raw, Mapping):
-        return ResourceNode(kind="scalar", value=_as_int(raw, 0))
-    raw_kind = str(raw.get("kind", "scalar"))
-    kind: ResourceKind = (
-        raw_kind
-        if raw_kind
-        in (
-            "scalar",
-            "capability",
-            "exclusive_loan",
-            "open_debt",
-            "guard",
-            "local_cell",
-            "borrow_cell",
-            "frame",
-            "closure",
-            "continuation",
-        )
-        else "scalar"
-    )
-    raw_children = raw.get("children", ())
-    children = (
-        tuple(_parse_resource(ch) for ch in raw_children)
-        if isinstance(raw_children, (list, tuple))
-        else ()
-    )
-    return ResourceNode(
-        kind=kind,
-        value=_as_int(raw.get("value"), 0),
-        mutable=_as_bool(raw.get("mutable"), False),
-        cell_id=_as_int(raw.get("cell_id"), 0),
-        scope=_as_int(raw.get("scope"), 0),
-        guard_id=_as_int(raw.get("guard_id"), 0),
-        is_write=_as_bool(raw.get("is_write"), False),
-        children=children,
-    )
+        kind = raw.kind
+        raw_children = raw.children
+        attrs = {key: val for key, val in vars(raw).items()
+                 if key not in {"kind", "children"} and (val or key in _RESOURCE_FIELDS.get(kind, ()))}
+    elif isinstance(raw, Mapping):
+        kind = cast("ResourceKind", raw.get("kind"))
+        raw_children = raw.get("children", ())
+        attrs = {key: val for key, val in raw.items() if key not in {"kind", "children"}}
+    else:
+        raise TypeError("expected a resource with a declared kind")
+    if not isinstance(kind, str) or kind not in _RESOURCE_FIELDS:
+        raise ValueError(f"unknown resource kind {kind!r}")
+    if not isinstance(raw_children, (list, tuple)):
+        raise TypeError(f"{kind} children must be a list")
+    if kind in ("local_cell", "borrow_cell", "continuation"):
+        if len(raw_children) != 1:
+            raise ValueError(f"{kind} requires one stored resource")
+    elif kind not in ("frame", "closure") and raw_children:
+        raise ValueError(f"{kind} cannot contain resources")
+    for key, val in attrs.items():
+        if key not in _RESOURCE_FIELDS[kind]:
+            raise ValueError(f"unexpected field {key!r} on {kind}")
+        if key in ("mutable", "is_write"):
+            if type(val) is not bool:
+                raise ValueError(f"{key} must be Boolean")
+        elif type(val) is not int or val < 0:
+            raise ValueError(f"{key} must be a natural number")
+    return ResourceNode(kind=kind, children=tuple(_parse_resource(ch, depth + 1) for ch in raw_children), **attrs)
 
 
 def _render_nat_list(vals: Sequence[int]) -> str:
@@ -443,9 +467,16 @@ def _render_nat_list(vals: Sequence[int]) -> str:
     return "[" + "; ".join(str(v) for v in vals) + "]"
 
 
+def _render_field(value: int | bool) -> str:
+    if isinstance(value, bool):
+        return f"(MutationCellLaws.BoolField {str(value).lower()})"
+    return f"(MutationCellLaws.ByteField {value})"
+
+
 def _render_cell_record(rec: CellRecordData) -> str:
     b = "true" if rec.has_owner else "false"
-    return f"(MutationCellLaws.mkCellRecord {rec.val} {rec.aux} {rec.owner_id} {b})"
+    fields = "; ".join(_render_field(value) for value in rec.fields)
+    return f"(MutationCellLaws.mkCellRecord {rec.val} {rec.aux} {rec.owner_id} {b} [{fields}])"
 
 
 def _render_clauses(clauses: Sequence[ClauseDecl]) -> str:
@@ -482,10 +513,10 @@ def _render_resource(node: ResourceNode) -> str:
         w = "true" if node.is_write else "false"
         return f"(MutationCellLaws.RGuard {node.cell_id} {node.guard_id} {w})"
     if node.kind == "local_cell":
-        inner = _render_resource(node.children[0]) if node.children else "(MutationCellLaws.RScalar 0)"
+        inner = _render_resource(node.children[0])
         return f"(MutationCellLaws.RLocalCell {node.cell_id} {inner})"
     if node.kind == "borrow_cell":
-        inner = _render_resource(node.children[0]) if node.children else "(MutationCellLaws.RScalar 0)"
+        inner = _render_resource(node.children[0])
         return f"(MutationCellLaws.RBorrowCell {node.cell_id} {inner})"
     if node.kind == "frame":
         inner_list = "; ".join(_render_resource(c) for c in node.children)
@@ -493,7 +524,7 @@ def _render_resource(node: ResourceNode) -> str:
     if node.kind == "closure":
         inner_list = "; ".join(_render_resource(c) for c in node.children)
         return f"(MutationCellLaws.RClosure [{inner_list}])"
-    inner = _render_resource(node.children[0]) if node.children else "(MutationCellLaws.RScalar 0)"
+    inner = _render_resource(node.children[0])
     return f"(MutationCellLaws.RContinuation {inner})"
 
 
@@ -557,7 +588,7 @@ class MutationCellChecker:
         pending_verdicts: set[str] = set()
         historical_loads: dict[str, int] = {}
         snap_checks: list[tuple[_SnapshotState, _PacketState, int]] = []
-        share_checks: list[ResourceNode] = []
+        resource_checks: list[tuple[str, ResourceNode]] = []
         checked_exits: list[ExitKind] = []
         verified_ops: list[str] = []
 
@@ -785,6 +816,14 @@ class MutationCellChecker:
                     fail("borrow-invalid-capacity", f"{cname}: expected a natural capacity", "MUT-BORROW bounded reader capacity")
                     continue
                 rec = _parse_record(args)
+                if "fields" in args:
+                    raw_fields = args["fields"]
+                    if (not isinstance(raw_fields, list) or not 1 <= len(raw_fields) <= 32
+                            or not all(_cell_field(v) for v in raw_fields)
+                            or {"val", "aux", "record", "owner_id", "has_owner", "clauses"} & args.keys()):
+                        fail("borrow-invalid-fields", f"{cname}: expected 1 to 32 byte or Boolean fields", "MUT-BORROW payload")
+                        continue
+                    rec = CellRecordData(fields=tuple(raw_fields))
                 clauses = _parse_clauses(args.get("clauses"))
                 if not _all_clauses_hold(clauses, rec):
                     fail(
@@ -836,9 +875,7 @@ class MutationCellChecker:
                         fail("borrow-duplicate-verdict", f"{vname}: live binding already exists", "MUT-EXIT verdict identity")
                         continue
                     pending_verdicts.add(vname)
-                    bc.trace.append(
-                        (f"{op}_{outcome}", bc.state, None, bc.next_id, bc.val, list(bc.readers), bc.writer, bc.max_readers)
-                    )
+                    bc.record_step(f"{op}_{outcome}", None)
                     continue
                 if expect_outcome != "ok":
                     fail(
@@ -860,15 +897,35 @@ class MutationCellChecker:
                     bc.state = "Writer"
                     bc.writer = gid
                     guard_owners[gname] = (cname, "write", gid)
-                bc.trace.append(
-                    (op, bc.state, gid, bc.next_id, bc.val, list(bc.readers), bc.writer, bc.max_readers)
-                )
+                bc.record_step(op, gid)
+
+            elif op in ("observe_field", "write_field"):
+                cname = str(args.get("cell", "bcell0"))
+                bc = borrow_cells.get(cname)
+                owner = guard_owners.get(str(args.get("guard", "")))
+                writing = op == "write_field"
+                if (bc is None or owner is None or owner[:2] != (cname, "write" if writing else "read")
+                        or (owner[2] != bc.writer if writing else owner[2] not in bc.readers)):
+                    fail("borrow-invalid-field-guard", f"{cname}: missing matching live guard", "MUT-BORROW field access")
+                    continue
+                index, value = args.get("index"), args.get("value")
+                fields = bc.val.fields
+                if (type(index) is not int or not 0 <= index < len(fields) or not _cell_field(value)
+                        or type(value) is not type(fields[index])):
+                    fail("borrow-invalid-field", f"{cname}: expected an in-bounds field and its declared type", "MUT-BORROW field access")
+                    continue
+                if writing:
+                    bc.val = replace(bc.val, fields=(*fields[:index], value, *fields[index + 1:]))
+                elif value != fields[index]:
+                    fail("borrow-observation-mismatch", f"{cname}: guarded field {index} is {fields[index]}", "MUT-BORROW immutable read")
+                    continue
+                bc.record_step(op, owner[2], index)
 
             elif op == "observe_read":
                 cname = str(args.get("cell", "bcell0"))
                 bc = borrow_cells.get(cname)
                 owner = guard_owners.get(str(args.get("guard", "")))
-                if bc is None or owner is None or owner[:2] != (cname, "read") or owner[2] not in bc.readers:
+                if bc is None or bc.val.fields or owner is None or owner[:2] != (cname, "read") or owner[2] not in bc.readers:
                     fail("borrow-invalid-observation", f"{cname}: missing live read guard", "MUT-BORROW guard identity")
                     continue
                 observation = "observe_read_aux" if "aux" in args and "val" not in args else "observe_read"
@@ -876,9 +933,7 @@ class MutationCellChecker:
                 if field_value != args.get("aux" if observation == "observe_read_aux" else "val"):
                     fail("borrow-observation-mismatch", f"{cname}: guarded value is {field_value}", "MUT-BORROW immutable read")
                     continue
-                bc.trace.append(
-                    (observation, bc.state, owner[2], bc.next_id, bc.val, list(bc.readers), None, bc.max_readers)
-                )
+                bc.record_step(observation, owner[2])
 
             elif op == "release_read":
                 cname = str(args.get("cell", "bcell0"))
@@ -904,9 +959,7 @@ class MutationCellChecker:
                 del guard_owners[gname]
                 if not bc.readers:
                     bc.state = "Idle"
-                bc.trace.append(
-                    ("release_read", bc.state, gid, bc.next_id, bc.val, list(bc.readers), None, bc.max_readers)
-                )
+                bc.record_step("release_read", gid)
 
             elif op == "release_write":
                 cname = str(args.get("cell", "bcell0"))
@@ -929,7 +982,14 @@ class MutationCellChecker:
                     )
                     continue
                 release = op
-                if "field" in args:
+                if bc.val.fields:
+                    if args.keys() - {"cell", "guard"}:
+                        fail("borrow-invalid-field-write", f"{cname}: field writes require a live writer before release",
+                             "MUT-BORROW scoped field update")
+                        continue
+                    new_rec = bc.val
+                    release = "close_writer"
+                elif "field" in args:
                     field_name = args["field"]
                     replacement = args.get("value")
                     if (field_name not in ("val", "aux") or type(replacement) is not int
@@ -956,9 +1016,7 @@ class MutationCellChecker:
                 bc.writer = None
                 bc.state = "Idle"
                 del guard_owners[gname]
-                bc.trace.append(
-                    (release, "Idle", gid, bc.next_id, bc.val, [], None, bc.max_readers)
-                )
+                bc.record_step(release, gid)
 
             elif op == "consume_verdict":
                 vname = str(args.get("verdict", ""))
@@ -1123,9 +1181,13 @@ class MutationCellChecker:
                 pkt.published = False
                 pkt.writer_live = True
 
-            elif op == "check_dup":
-                node = _parse_resource(args.get("resource"))
-                if not _resource_dup(node):
+            elif op in ("check_dup", "check_share", "check_dispose", "check_suspend", "check_transfer"):
+                try:
+                    node = _parse_resource(args.get("resource"))
+                except (TypeError, ValueError) as error:
+                    fail("share-invalid-resource", str(error), "MUT-SHARE complete resource shape")
+                    continue
+                if op == "check_dup" and not _resource_dup(node):
                     if _resource_has_cell(node):
                         fail(
                             "share-dup-rejects-captured-owner",
@@ -1138,10 +1200,7 @@ class MutationCellChecker:
                             "resource is not transitively duplicable",
                             "MUT-SHARE transitive Dup",
                         )
-
-            elif op == "check_share":
-                node = _parse_resource(args.get("resource"))
-                if not _resource_share(node):
+                elif op == "check_share" and not _resource_share(node):
                     if _resource_has_cap_or_frame_or_loan(node):
                         fail(
                             "share-rejects-capability-or-frame",
@@ -1150,35 +1209,26 @@ class MutationCellChecker:
                         )
                     else:
                         fail("share-rejected", "resource is not Share-eligible", "MUT-SHARE")
-                else:
-                    share_checks.append(node)
-
-            elif op == "check_dispose":
-                node = _parse_resource(args.get("resource"))
-                if not _resource_dispose(node):
+                elif op == "check_dispose" and not _resource_dispose(node):
                     fail(
                         "share-dispose-forbids-open-obligation",
                         "Dispose rejects open debts or live guards",
                         "MUT-SHARE transitive Dispose",
                     )
-
-            elif op == "check_suspend":
-                node = _parse_resource(args.get("resource"))
-                if not _resource_suspend(node):
+                elif op == "check_suspend" and not _resource_suspend(node):
                     fail(
                         "share-suspend-rejected",
                         "Suspend rejects open debts, live guards, or exclusive loans",
                         "MUT-SHARE transitive Suspend",
                     )
-
-            elif op == "check_transfer":
-                node = _parse_resource(args.get("resource"))
-                if not _resource_transfer(node):
+                elif op == "check_transfer" and not _resource_transfer(node):
                     fail(
                         "share-transfer-rejected",
-                        "Transfer rejects non-quiescent state (open debt, guard, or loan)",
+                        "Transfer requires closed state without guards, loans, local cells or capabilities",
                         "MUT-SHARE transitive Transfer",
                     )
+                else:
+                    resource_checks.append((op.removeprefix("check_"), node))
 
             elif op == "init_count_cell":
                 cname = str(args.get("cell", "cc0"))
@@ -1448,7 +1498,7 @@ class MutationCellChecker:
                 snap_checks=snap_checks,
                 count_cells=count_cells,
                 handles=handles,
-                share_checks=share_checks,
+                resource_checks=resource_checks,
                 checked_exits=checked_exits,
                 verified_ops=verified_ops,
             )
@@ -1476,7 +1526,7 @@ class MutationCellChecker:
         snap_checks: Sequence[tuple[_SnapshotState, _PacketState, int]],
         count_cells: Mapping[str, _CountCellState],
         handles: Mapping[str, _CountHandleState],
-        share_checks: Sequence[ResourceNode],
+        resource_checks: Sequence[tuple[str, ResourceNode]],
         checked_exits: Sequence[ExitKind],
         verified_ops: Sequence[str],
     ) -> str:
@@ -1576,7 +1626,10 @@ class MutationCellChecker:
             )
             cur_st_expr = f"(MutationCellLaws.BIdle {_render_cell_record(bc.initial_val)})"
             cur_nid = 1
-            for idx, (kind, st_name, gid, nid, rec, readers, writer, max_r) in enumerate(bc.trace):
+            max_r = bc.max_readers
+            for idx, event in enumerate(bc.trace):
+                kind, st_name, gid, nid = event.op, event.state, event.guard, event.next_id
+                rec, readers, writer = event.record, event.readers, event.writer
                 prev_cell = f"(MutationCellLaws.mkBorrowCell {cur_st_expr} {max_r} {cur_nid})"
                 if st_name == "Idle":
                     next_st_expr = f"(MutationCellLaws.BIdle {_render_cell_record(rec)})"
@@ -1585,6 +1638,13 @@ class MutationCellChecker:
                 else:
                     w_val = writer if writer is not None else 0
                     next_st_expr = f"(MutationCellLaws.BWriter {_render_cell_record(rec)} {w_val})"
+                if kind == "observe_field" and event.index is not None:
+                    emit_thm(
+                        f"borrow_{b_ident}_step_{idx}_observe_field",
+                        f"MutationCellLaws.borrow_observe_field {prev_cell} {gid} {event.index} = Some {_render_field(rec.fields[event.index])}",
+                        ["Proof. reflexivity."],
+                    )
+                    continue
                 if kind in ("observe_read", "observe_read_aux"):
                     projection, observed = ("cr_val", rec.val) if kind == "observe_read" else ("cr_aux", rec.aux)
                     emit_thm(
@@ -1595,10 +1655,14 @@ class MutationCellChecker:
                         ["Proof. reflexivity."],
                     )
                     continue
-                if kind in ("try_read", "try_write", "release_read", "release_write", "release_write_val", "release_write_aux"):
+                if kind in ("try_read", "try_write", "release_read", "release_write", "release_write_val", "release_write_aux", "write_field", "close_writer"):
                     next_cell = f"(MutationCellLaws.mkBorrowCell {next_st_expr} {max_r} {nid})"
                     guard = f"(Some {gid})" if kind.startswith("try_") else "None"
-                    if kind == "release_write":
+                    if kind == "write_field" and event.index is not None:
+                        invocation = f"borrow_write_field {prev_cell} {gid} {event.index} {_render_field(rec.fields[event.index])}"
+                    elif kind == "close_writer":
+                        invocation = f"borrow_close_writer {_render_clauses(bc.clauses)} {prev_cell} {gid}"
+                    elif kind == "release_write":
                         invocation = f"borrow_release_write {_render_clauses(bc.clauses)} {prev_cell} {gid} {_render_cell_record(rec)}"
                     elif kind in ("release_write_val", "release_write_aux"):
                         aux, written = ("true", rec.aux) if kind == "release_write_aux" else ("false", rec.val)
@@ -1763,10 +1827,10 @@ class MutationCellChecker:
                     ],
                 )
 
-        for idx, node in enumerate(share_checks):
+        for idx, (predicate, node) in enumerate(resource_checks):
             emit_thm(
-                f"share_eligible_{idx}",
-                f"MutationCellLaws.val_share {_render_resource(node)} = true",
+                f"{predicate}_eligible_{idx}",
+                f"MutationCellLaws.val_{predicate} {_render_resource(node)} = true",
                 ["Proof. reflexivity."],
             )
 
@@ -1809,6 +1873,14 @@ class MutationCellChecker:
 
     def build_qualification_scenarios(self) -> tuple[MutationScenario, ...]:
         """Return all positive and negative neighbor scenarios from interior-mutability.md."""
+        scalar = ResourceNode(kind="scalar", value=7)
+
+        def continuation(payload: ResourceNode) -> ResourceNode:
+            closure = ResourceNode(kind="closure", children=(scalar, payload))
+            frame = ResourceNode(kind="frame", children=(scalar, closure))
+            return ResourceNode(kind="continuation", children=(frame,))
+
+        saved_cell = continuation(ResourceNode(kind="local_cell", cell_id=20, children=(scalar,)))
         clauses_pos = [
             {"cid": 0, "name": "ValPos", "kind": "val_min", "bound": 1},
             {"cid": 1, "name": "AuxFixed", "kind": "aux_eq", "bound": 7},
@@ -2168,6 +2240,19 @@ class MutationCellChecker:
                 expected_error_code="exit-unconsumed-verdict",
                 compile_gallina=False,
             ),
+            MutationScenario("RetainScalarFrame", (
+                MutationStep("check_transfer", {"resource": continuation(scalar)}),
+                MutationStep("check_suspend", {"resource": saved_cell}),
+            )),
+            MutationScenario("TransferLocalCellInContinuation", (
+                MutationStep("check_transfer", {"resource": saved_cell}),
+            ), expected_accepted=False, expected_error_code="share-transfer-rejected"),
+            MutationScenario("SuspendRetainedGuard", (
+                MutationStep("check_suspend", {"resource": continuation(ResourceNode(kind="guard", cell_id=20, guard_id=1))}),
+            ), expected_accepted=False, expected_error_code="share-suspend-rejected"),
+            MutationScenario("UnknownStoredResource", (
+                MutationStep("check_share", {"resource": {"kind": "closure", "children": [{"kind": "unknown"}]}}),
+            ), expected_accepted=False, expected_error_code="share-invalid-resource"),
         )
 
     def run_qualification_suite(self) -> QualificationReport:

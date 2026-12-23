@@ -10,11 +10,16 @@ Module MutationCellLaws.
 (* Part 1: MUT-CELL (LocalCell, Masks, Selective Lifting, Move)      *)
 (* ================================================================= *)
 
+Inductive CellField : Type :=
+| ByteField (n : nat)
+| BoolField (b : bool).
+
 Record CellRecord : Type := mkCellRecord {
   cr_val : nat;
   cr_aux : nat;
   cr_owner_id : nat;
   cr_has_owner : bool;
+  cr_fields : list CellField;
 }.
 
 Inductive CellContent : Type :=
@@ -405,11 +410,91 @@ Definition borrow_release_write_field (clauses : list Clause) (bc : BorrowCell) 
   match bc_state bc with
   | BWriter old _ =>
       let next :=
-        if aux then mkCellRecord (cr_val old) value (cr_owner_id old) (cr_has_owner old)
-        else mkCellRecord value (cr_aux old) (cr_owner_id old) (cr_has_owner old) in
+        if aux then mkCellRecord (cr_val old) value (cr_owner_id old) (cr_has_owner old) (cr_fields old)
+        else mkCellRecord value (cr_aux old) (cr_owner_id old) (cr_has_owner old) (cr_fields old) in
       if value <=? 255 then borrow_release_write clauses bc g next else BInvalidGuard
   | _ => BInvalidGuard
   end.
+
+Definition fits_field (old value : CellField) : bool :=
+  match old, value with
+  | ByteField _, ByteField n => n <=? 255
+  | BoolField _, BoolField _ => true
+  | _, _ => false
+  end.
+
+Fixpoint update_field (fields : list CellField) (i : nat) (value : CellField)
+    : option (list CellField) :=
+  match fields, i with
+  | [], _ => None
+  | x :: xs, O => if fits_field x value then Some (value :: xs) else None
+  | x :: xs, S j => option_map (cons x) (update_field xs j value)
+  end.
+
+Theorem mut_borrow_field_frame :
+  forall fields i value after,
+    update_field fields i value = Some after ->
+    length after = length fields /\
+    (exists old, nth_error fields i = Some old /\ fits_field old value = true) /\
+    nth_error after i = Some value /\
+    (forall j, j <> i -> nth_error after j = nth_error fields j).
+Proof.
+  induction fields as [| x xs IH]; intros [| i] value after H; cbn in H; try discriminate.
+  - destruct (fits_field x value) eqn:Hfits; [| discriminate].
+    inversion H; subst. split; [reflexivity |]. split.
+    + exists x. auto.
+    + split; [reflexivity |]. intros [| j] Hne; [contradiction | reflexivity].
+  - destruct (update_field xs i value) as [ys |] eqn:Htail; [| discriminate].
+    inversion H; subst. destruct (IH i value ys Htail) as [Hlen [Hfits [Hval Hframe]]].
+    cbn. split; [now rewrite Hlen |]. split; [exact Hfits |]. split; [exact Hval |].
+    intros [| j] Hne; [reflexivity |]. apply Hframe. lia.
+Qed.
+
+Definition borrow_observe_field (bc : BorrowCell) (g i : nat) : option CellField :=
+  match bc_state bc with
+  | BReaders r gs => if mem_nat g gs then nth_error (cr_fields r) i else None
+  | _ => None
+  end.
+
+Definition borrow_write_field (bc : BorrowCell) (g i : nat) (value : CellField) : BorrowOutcome :=
+  match bc_state bc with
+  | BWriter old writer =>
+      if Nat.eqb g writer then
+        match update_field (cr_fields old) i value with
+        | Some fields =>
+            let next := mkCellRecord (cr_val old) (cr_aux old) (cr_owner_id old) (cr_has_owner old) fields in
+            BOk (mkBorrowCell (BWriter next writer) (bc_max_readers bc) (bc_next_id bc)) None
+        | None => BInvalidGuard
+        end
+      else BInvalidGuard
+  | _ => BInvalidGuard
+  end.
+
+Definition borrow_close_writer (clauses : list Clause) (bc : BorrowCell) (g : nat) : BorrowOutcome :=
+  match bc_state bc with
+  | BWriter r _ => borrow_release_write clauses bc g r
+  | _ => BInvalidGuard
+  end.
+
+Theorem mut_borrow_field_write_keeps_guard :
+  forall bc g i value bc' guard,
+    borrow_write_field bc g i value = BOk bc' guard ->
+    guard = None /\
+    exists old next, bc_state bc = BWriter old g /\ bc_state bc' = BWriter next g /\
+      cr_owner_id next = cr_owner_id old /\ cr_has_owner next = cr_has_owner old /\
+      nth_error (cr_fields next) i = Some value /\
+      (forall j, j <> i -> nth_error (cr_fields next) j = nth_error (cr_fields old) j) /\
+      borrow_try_read bc' = BBorrowConflict /\ borrow_try_write bc' = BBorrowConflict.
+Proof.
+  intros [st cap id] g i value bc' guard H.
+  destruct st as [| | old writer]; cbn in H; try discriminate.
+  destruct (g =? writer) eqn:Heq; [| discriminate]. apply Nat.eqb_eq in Heq. subst writer.
+  destruct (update_field (cr_fields old) i value) as [fields |] eqn:Hu; [| discriminate].
+  inversion H; subst. destruct (mut_borrow_field_frame _ _ _ _ Hu) as [_ [_ [Hval Hframe]]].
+  split; [reflexivity |]. exists old.
+  exists (mkCellRecord (cr_val old) (cr_aux old) (cr_owner_id old) (cr_has_owner old) fields).
+  repeat split; assumption.
+Qed.
 
 Definition borrow_wf (bc : BorrowCell) : Prop :=
   match bc_state bc with
@@ -727,18 +812,46 @@ Fixpoint val_suspend (v : ResourceVal) : bool :=
   | RFrame xs | RClosure xs => all_susp xs
   end.
 
-Fixpoint val_transfer (v : ResourceVal) : bool :=
-  let fix all_tr (xs : list ResourceVal) : bool :=
-    match xs with
-    | [] => true
-    | y :: ys => val_transfer y && all_tr ys
-    end in
-  match v with
-  | RScalar _ | RCapability _ _ => true
-  | RExclusiveLoan _ | ROpenDebt _ _ | RGuard _ _ _ => false
-  | RLocalCell _ c | RBorrowCell _ c | RContinuation c => val_transfer c
-  | RFrame xs | RClosure xs => all_tr xs
-  end.
+(* The [structural check](../../docs/extensions/interior-mutability.md#transfer-sharing-and-lifecycle-eligibility)
+   has no evidence of rebinding a cell or delegating a capability. *)
+Definition val_transfer (v : ResourceVal) : bool :=
+  val_suspend v && negb (val_has_local_or_borrow_cell v) && negb (val_has_capability v).
+
+Inductive retains_resource : ResourceVal -> ResourceVal -> Prop :=
+| retained_self v : retains_resource v v
+| retained_local id x v : retains_resource x v -> retains_resource (RLocalCell id x) v
+| retained_borrow id x v : retains_resource x v -> retains_resource (RBorrowCell id x) v
+| retained_continuation x v : retains_resource x v -> retains_resource (RContinuation x) v
+| retained_frame xs x v : In x xs -> retains_resource x v -> retains_resource (RFrame xs) v
+| retained_closure xs x v : In x xs -> retains_resource x v -> retains_resource (RClosure xs) v.
+
+Lemma suspend_frame_member : forall xs x,
+  In x xs -> val_suspend (RFrame xs) = true -> val_suspend x = true.
+Proof.
+  induction xs as [| y ys IH]; intros x Hin Hall; cbn in *; [contradiction |].
+  apply Bool.andb_true_iff in Hall as [Hy Hys].
+  destruct Hin as [Heq | Hin]; [now subst x | exact (IH x Hin Hys)].
+Qed.
+
+Theorem mut_suspend_retained : forall root v,
+  retains_resource root v -> val_suspend root = true -> val_suspend v = true.
+Proof.
+  intros root v H. induction H; try exact (fun Hs => Hs);
+    try (intro Hs; apply IHretains_resource; exact Hs).
+  - intro Hs. apply IHretains_resource. exact (suspend_frame_member xs x H Hs).
+  - intro Hs. apply IHretains_resource. exact (suspend_frame_member xs x H Hs).
+Qed.
+
+Theorem mut_transfer_requires_quiescent_unrestricted_storage :
+  forall root, val_transfer root = true ->
+    val_has_local_or_borrow_cell root = false /\ val_has_capability root = false /\
+    (forall v, retains_resource root v -> val_suspend v = true).
+Proof.
+  intros root H. unfold val_transfer in H.
+  rewrite !Bool.andb_true_iff, !Bool.negb_true_iff in H.
+  destruct H as [[Hs Hcell] Hcap]. split; [exact Hcell |]. split; [exact Hcap |].
+  intros v Hv. exact (mut_suspend_retained root v Hv Hs).
+Qed.
 
 Fixpoint val_share (v : ResourceVal) : bool :=
   let fix all_sh (xs : list ResourceVal) : bool :=

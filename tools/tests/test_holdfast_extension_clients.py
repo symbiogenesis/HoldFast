@@ -245,6 +245,36 @@ def _q25bl_source_bound_case() -> None:
         },
         f"scoped borrow refusal locations changed: {controls!r}",
     )
+    nested = cast("dict[str, object]", report["scoped_records"])
+    source = (TOOLS / "tests/fixtures/borrow_cell_nested.hf").read_bytes()
+    trace = cast("list[dict[str, object]]", nested["trace"])
+    fields = cast("list[dict[str, object]]", nested["fields"])
+    ensure(
+        nested["source_sha256"] == sha256_bytes(source) and nested["rocq_verified"] is True
+        and nested["payload_type"] == "Samples"
+        and [(f["index"], f["path"], f["type"]) for f in fields] == [
+            (0, ["Left", "Value"], "byte"), (1, ["Left", "Ready"], "bool"), (2, ["Epoch"], "byte"),
+            (3, ["Right", "Value"], "byte"), (4, ["Right", "Ready"], "bool"),
+        ]
+        and trace[0]["fields"] == [5, False, 7, 11, True],
+        f"nested field identity mismatch: {nested!r}",
+    )
+    writes = [step for step in trace if step["op"] == "write_field"]
+    ensure(
+        [(s["guard"], s["index"], s["value"]) for s in writes] == [
+            ("guard1", 0, 1), ("guard1", 4, False), ("guard1", 0, 255), ("guard1", 1, True),
+        ]
+        and [source[slice(*cast("list[int]", s["span"]))] for s in writes] == [
+            b"writeView.Left.Value = 1u8;", b"writeView.Right.Ready = false;",
+            b"writeView.Left.Value = 255u8;", b"writeView.Left.Ready = true;",
+        ]
+        and [(s["guard"], s["index"], s["value"]) for s in trace if s["op"] == "observe_field"] == [
+            ("guard3", 0, 255), ("guard3", 1, True), ("guard4", 3, 11), ("guard4", 4, False), ("guard3", 2, 7),
+        ]
+        and [s["guard"] for s in trace if str(s["op"]).startswith("release_")] == ["guard1", "guard4", "guard3"],
+        f"nested write order, source or frame mismatch: {trace!r}",
+    )
+    ensure(len(cast("list[object]", nested["negatives"])) == 13, "missing nested record controls")
     negatives = cast("list[dict[str, object]]", report["source_negatives"])
     ensure(
         [str(n["name"]) for n in negatives]
@@ -323,10 +353,11 @@ public Unit Exercise() {
         ensure(
             receipt["accepted"] and receipt["rocq_verified"]
             and receipt["source_sha256"] == sha256_bytes(source_bytes)
-            and [(step["field"], step["value"]) for step in trace if step["op"] == "release_write"]
-            == [("val", 9), ("aux", 11)]
-            and [(step.get("val"), step.get("aux")) for step in trace if step["op"] == "observe_read"]
-            == [(9, None), (None, 7), (9, None), (None, 11)],
+            and [field["path"] for field in receipt["fields"]] == [["Data"], ["Status"]]
+            and [(step["index"], step["value"]) for step in trace if step["op"] == "write_field"]
+            == [(0, 9), (1, 11)]
+            and [(step["index"], step["value"]) for step in trace if step["op"] == "observe_field"]
+            == [(0, 9), (1, 7), (0, 9), (1, 11)],
             f"record cell trace mismatch: {receipt!r}",
         )
         for original, replacement, reason in (
@@ -335,7 +366,7 @@ public Unit Exercise() {
             (b"first.Data = 9u8", b"first.Missing = 9u8", "assignment requires the current scoped write view"),
             (b"return ();\n    });\n    assert firstRead", b"return afterData;\n    });\n    assert firstRead",
              "a scoped view cannot escape"),
-            (b"byte Status", b"Nat Status", "requires named, ungraded byte fields"),
+            (b"byte Status", b"Nat Status", "requires named, ungraded byte, bool or earlier record fields"),
         ):
             mutated = source_bytes.replace(original, replacement)
             ensure(mutated != source_bytes, f"record cell control did not change {original!r}")
