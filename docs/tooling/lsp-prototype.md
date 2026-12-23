@@ -9,7 +9,8 @@
 for pure `Nat` and `bool` buffers. For mathematical source, choose one optional
 mode at startup. Use `--proof-hover` to inspect goals in a standalone unsaved
 buffer, `--clause-diagnostics` to publish [failed clauses](tooling-protocols.md#standalone-clause-diagnostics)
-or `--package-definition WORKSPACE LOCK` to navigate a locked package.
+or `--package-definition WORKSPACE LOCK` to navigate a locked package and
+[try a proof with imports](#locked-package-proof-attempts).
 [Pure compiler](pure-prototype.md) · [Proof hover](#mathematical-proof-hover) ·
 [Package navigation](#locked-mathematical-package-navigation)
 
@@ -295,7 +296,7 @@ identities, both wire transcripts and both editor observations.
 
 Run `python3 tools/run.py holdfast-lsp --package-definition WORKSPACE LOCK`
 in the native guest for definitions, references, hover, signature help,
-call completion, quick fixes, rename and document and workspace symbols in one
+call completion, proof attempts, quick fixes, rename and document and workspace symbols in one
 mathematical package closure. The
 server uses the ordinary locked builder's navigation facts and returns file
 URIs with half-open UTF-16 ranges. Imported aliases and local declarations keep
@@ -383,7 +384,7 @@ worker rechecks the exact lock bytes, parser, compiler, manifests and all
 declared files against the lock. A new lock requires a successful package
 build before it can replace the snapshot. Worker exit releases the snapshot.
 
-Except for a single checked repair, every open member of the closure
+Except for a single checked repair or [reopened proof](#locked-package-proof-attempts), every open member of the closure
 must match its locked bytes on each query.
 A changed overlay, out-of-sync dependency, stale lock, failed build or worker
 timeout returns `RequestFailed`. An out-of-sync requested document returns
@@ -395,6 +396,53 @@ use the pure prototype. Stdio checks exercise
 dependencies, Unicode coordinates and line endings, same-named definitions,
 incomplete reference coverage and recovery after refreshing the lock.
 [Workspace controls](../../tools/tests/test_holdfast_lsp_workspace.py)
+
+### Locked package proof attempts
+
+To try a different proof of a checked claim, replace one complete expression
+after `by` with a named hole in the open buffer. Keep the change unsaved.
+The [locked package](elaboration-prototype.md#locked-mathematical-packages)
+supplies the declarations, import aliases and public contracts. The worker
+checks the rest of the buffer and all other open modules against the lock.
+
+For example, start the server on the [slices package](../../examples/math-packages/slices/v1/Slices.hf)
+in the native guest.
+
+```console
+python3 tools/run.py holdfast-parser lock-package examples/math-packages slices v1 --output slices.lock
+python3 tools/run.py holdfast-lsp --package-definition examples/math-packages slices.lock
+```
+
+1. In `SliceIndex`, change `Common.OffsetBound(start, limit, offset)` to
+   `?bound`. Hover anywhere on the hole to see the expected comparison and
+   hypotheses at that calculation step.
+2. At the question mark, send the [versioned proof request](#mathematical-proof-hover)
+   with `candidates` set to
+   `["Common.OffsetBound(start, limit, offset)", "Common.OffsetBound(start, limit, size)"]`.
+   The first proof fits. The second needs a bound on `size` that the caller
+   only has for `offset`. Both observations leave the goal unresolved.
+3. To recover the original proof, request a quick fix with an empty selection
+   on the hole. **Restore proof from locked source** returns a versioned
+   edit replacing just the hole with the previous expression. The client
+   decides whether to apply it.
+
+The `holdfast/probeProof` reply adds `module` and `lockHash` (SHA-256 of the
+exact lock bytes) to the [proof observation](agent-proof-playbook.md#trying-a-proof-expression).
+Each proof request builds fresh package contexts, elaborates the caller up to
+the selected justification once and checks the alternatives independently.
+The package worker's 15-second limit covers the whole request, including a
+final check of the locked inputs. The worker retains no goal across requests.
+A stale version returns `ContentModified`. A changed provider, another edit
+in the caller, an ambiguous overlay or an unsupported site returns
+`RequestFailed`. A probe supplies no kernel verdict.
+
+Run `python tools/run.py holdfast-lsp --qualify-package-proof --output FILE`
+to exercise hover, comparison and recovery in pinned Neovim and Emacs Eglot.
+Both editors distinguish an imported lemma from a local one with the same
+name. The [qualifier](../../tools/toolchain/lsp_package_proof_clients.py)
+checks the UTF-16 positions, stale version and changed provider refusals,
+the restored observations and the exact edit against both transcripts.
+[Proof attempt controls](../../tools/tests/test_holdfast_lsp_package_proof.py)
 
 ### Locked package rename
 

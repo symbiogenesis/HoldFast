@@ -3,14 +3,14 @@
 
 import copy
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Never, cast, override
 
 from toolchain import elaborate, mathematical, parser
 from toolchain.ast import MAX_SOURCE_BYTES, HoldFastError
 from toolchain.elaborate_holes import FailedClause, HoleInspection, clause_observer
-from toolchain.elaborate_types import Node, _Binding, _Term
+from toolchain.elaborate_types import Node, PackageScope, _Binding, _Term
 from toolchain.hashing import sha256_bytes
 from toolchain.surface_syntax import nodes
 
@@ -259,6 +259,45 @@ def capture_goal(source: bytes, offset: int, executable: Path) -> GoalSnapshot:
 
 def release_goal(snapshot: GoalSnapshot) -> None:
     snapshot._state = None
+
+
+def locked_attempt(request: Node, build: parser.Build, locked: elaborate._Elaborator,
+                   ast: Node, scope: PackageScope) -> tuple[Node, str]:
+    """Reopen exactly one checked justification with its locked imports and binder namespace."""
+    source = cast("str", request["source"]).encode("utf-8")
+    offset = cast("int", request["offset"])
+    prepared, span = _select(source, offset, build)
+    original = locked.protocol.source
+    end = span[1] + len(original) - len(source)
+    if (original[:offset] != source[:offset] or original[end:] != source[span[1]:]
+            or _direct_by(ast, [offset, end]) is None or prepared.name != locked.module_name):
+        raise ValueError("expected one named hole in place of a locked justification")
+    justification = original[offset:end].decode("utf-8")
+
+    checker = _Probe(prepared.elaborator.protocol)
+    checker.target = span
+    del checker.protocol.holes[offset]
+    try:
+        elaborate._elaborate_module(
+            replace(prepared, elaborator=checker), available_modules=locked.available_modules,
+            package_scope=scope, navigation=None, require_word_proofs=True, enable_zero_type_use_skip=True,
+        )
+    except _CapturedError as captured:
+        if "candidate" not in request and "candidates" not in request:
+            return {**_identity(source, span), "expected": captured.state.expected,
+                    "context": captured.state.context}, justification
+        snapshot = GoalSnapshot(captured.state, build)
+    else:
+        raise ValueError("locked probe missed the selected justification")
+    try:
+        candidates = [cast("str", request["candidate"])] if "candidate" in request else checked_candidates(request["candidates"])
+        result = probe_candidates(snapshot, candidates)
+        if "candidate" in request:
+            result.update(cast("list[Node]", result.pop("results"))[0])
+        validate_probe(result, request)
+        return result, justification
+    finally:
+        release_goal(snapshot)
 
 
 def _branch(state: _GoalState, proposed: bytes, build: parser.Build) -> Node:
