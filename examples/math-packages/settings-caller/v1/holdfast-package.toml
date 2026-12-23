@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+name = "settings-caller"
+revision = "v1"
+edition = "math-2"
+target = "rocq-gallina"
+inputs = []
+
+[modules]
+"Client.Resolve" = "Resolve.hf"
+
+[dependencies]
+settings = "v2"
