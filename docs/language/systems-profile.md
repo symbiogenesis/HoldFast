@@ -195,13 +195,15 @@ uses this record to explain costs along one path.
 
 ## Rust caller trial
 
-Can a Rust application use the [packet validator](first-release.md#first-slice-qualification)
-without writing unsafe code? For this optional host trial, build a local
-Cargo crate around the generated C11 entry. Give a separate application
-only the safe interface. Pin the generator, C and Rust toolchains, ABI,
-linked object and source proof. Check the [foreign declarations](https://doc.rust-lang.org/nomicon/ffi.html)
-and [field layouts](https://doc.rust-lang.org/reference/type-layout.html#the-c-representation)
-against that build before calling it.
+The [application](../../tools/rust/packet/client/src/main.rs) forbids unsafe
+code and uses the [packet validator](first-release.md#first-slice-qualification)
+through one [local crate](../../tools/rust/packet/validator/src/lib.rs).
+The crate exports `validate(&mut [u8], Range<usize>, Range<usize>)`
+and a Rust error type. Success borrows a read-only slice from the input.
+The [host trial](../../tools/toolchain/packet_rust.py) checks the
+[foreign declarations](https://doc.rust-lang.org/nomicon/ffi.html) and
+[field layouts](https://doc.rust-lang.org/reference/type-layout.html#the-c-representation)
+against the generated C11 component before calling it.
 
 - Take one mutable byte slice and two ranges. Check both ranges and integer
   conversions before entry. Build the [two descriptors and result](first-release.md#foreign-entry)
@@ -220,10 +222,34 @@ against that build before calling it.
   the last view use. Record which disjoint writes the whole-arena borrow
   also prevents.
 
-Keep the unsafe call private. Document what prevents out-of-bounds access,
-retained pointers and unwinding across the call. A result check cannot
-undo a bad foreign write. Report these [assumptions](../extensions/assurance-profiles.md#composition-across-mixed-assurance)
-alongside the host observations and [binding costs](#runtime-costs-and-reproducibility).
+Run `python3 tools/run.py holdfast-parser check-packet-rust --receipt FILE`
+on Linux or WSL. Use the [first-slice receipt](../../tools/README.md#freehold-packet-pilot-replay)
+from a compiler-backed run on the same revision.
+The trial rechecks the retained proof identities
+and the protected component digest without repeating the kernel run.
+Omitting the receipt gives an `unbound` development report. The selected host
+is Ubuntu AArch64 Linux with LP64, GCC 15.2.0 and Rust and Cargo 1.93.1.
+Two fresh offline [workspace](../../tools/rust/packet/Cargo.toml) builds must
+reproduce the C object, static archive, Rust library and executable. The
+[build script](../../tools/rust/packet/validator/build.rs) accepts one C digest.
+The [C assertions](../../tools/rust/packet/validator/abi.c) reject changes to
+the field order, error codes and entry signature in three compile-only controls.
+
+The private call relies on the pinned C implementation and host toolchain.
+The caller provides one initialized, exclusively borrowed arena. For an empty
+arena a local byte supplies a live pointer with both logical extents empty.
+The generated entry checks framing before backing access, bounds the payload,
+retains no pointer and makes no callback. Neither side may unwind across
+the call. A result check cannot undo a bad foreign write. The adapter needs
+no extra payload copy or heap allocation. The two 40-byte descriptors and
+56-byte result occupy 136 ABI bytes. Beyond the input, overlap and metadata
+checks, success rereads the packet length. Even a disjoint arena write must
+wait until the last use of a successful view. The report distinguishes these
+[binding costs](#runtime-costs-and-reproducibility) from the linked symbol
+size and leaves cycles and peak stack unmeasured.
+
+The verdict covers host interoperability under these
+[assumptions](../extensions/assurance-profiles.md#composition-across-mixed-assurance).
 The source proof covers neither the wrapper nor the linked host binary.
 [Deployment](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
 requires its own evidence.

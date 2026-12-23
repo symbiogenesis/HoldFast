@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "holdfast-packet"
+version = "0.1.0"
+edition = "2024"
+publish = false
+links = "holdfast_packet"
