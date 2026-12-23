@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import assurance_presets, packages, parser, rocq_cache, solver_ledger, sync_lowering
 from toolchain.ast import HoldFastError
+from toolchain.lookup_feedback import other_network
 
 _ROOT = TOOLS.parent
 _WORKSPACE = _ROOT / "examples/math-packages"
@@ -19,17 +20,6 @@ _CALLER = Path("settings/v1")
 _SORT = _PROVIDER / "PairedSort.hf"
 _SEARCH = _PROVIDER / "Search.hf"
 INDEPENDENT_CASES = True
-
-
-def _other_network(source: bytes) -> bytes:
-    first = b"        CompareAdjacent(ref keys, ref payloads, 0usize);\n"
-    last = first.replace(b"0usize", b"1usize")
-    prefix, middle, suffix = source.split(first)
-    ensure(middle.endswith(last), "the reviewed three-comparison network changed")
-    two_rows = middle.removesuffix(last).replace(
-        b"            return true;", b"    " + first + b"            return true;",
-    )
-    return prefix + two_rows + last + first + last + suffix
 
 
 def _workspace(directory: str) -> Path:
@@ -48,7 +38,7 @@ def _locked() -> None:
         policy = assurance_presets.parse_policy({"preset": "safe"})
         for revision in ("left", "right"):
             if revision == "right":
-                sort.write_bytes(_other_network(sort.read_bytes()))
+                sort.write_bytes(other_network(sort.read_bytes()))
                 with raises(ValueError, msg="stale provider accepted") as stale:
                     packages.checked_modules(_ROOT, workspace, lock)
                 ensure("stale package lock" in str(stale.exception), str(stale.exception))
@@ -152,7 +142,7 @@ def _native() -> None:
 
         search = lower((_WORKSPACE / _SEARCH).read_bytes())
         sort = (_WORKSPACE / _SORT).read_bytes()
-        networks = (lower(sort), lower(_other_network(sort)))
+        networks = (lower(sort), lower(other_network(sort)))
 
     _check_scratch(search.c_source, {"LowerBound": 5, "BinarySearch": 3, "Find": 3, "Any": 1, "All": 3})
     for network in networks:
