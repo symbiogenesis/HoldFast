@@ -10620,7 +10620,10 @@ The [value-order regression](../../tools/tests/test_holdfast_value_order.py)
 checks that passing a byte by value before mutating its storage preserves
 the original argument and updates the caller's byte. It compares the
 direct and explicitly saved forms in Rocq and exercises all 256 starting
-bytes with C11 at `-O0` and `-O2`.
+bytes with C11 at `-O0` and `-O2`. Reversing the arguments exposed a
+second issue in elaboration. The checks cover a read after a write, two
+successive writes and skipped operands. A shared argument still prevents
+a conflicting nested write.
 
 The [copy observer](../../tools/tests/test_holdfast_model_check_copy.py)
 replays 45 labeled edges across 11 reachable states. Each optimization
