@@ -204,14 +204,18 @@ inventory, including exports neither client uses.
 | Both clients admitted, required language checks and first-hour trial passed | Close shared evidence coverage across both clients, publish the reproducible release, then rehearse one upgrade ([Q25bc](#q25bc), [Q25bd](#q25bd)). |
 | Independent hosted application and pinned host | Use the [qualified rain gauge binding](docs/assurance/completion-log.md#q25eh-qualify-a-hosted-application-runtime-and-foreign-bindings) and TypeScript baseline for the [application usability and recovery trial](#q25ei). |
 
-Use the [lower bound searches](examples/lower_bound.hf) and their overflow, off-by-one and stalled
-loop variants for the [range lemmas](docs/assurance/completion-log.md#q25hp-qualify-sequential-contract-well-formedness-and-bounded-range-quantifier-lemmas), [diagnostics](docs/assurance/completion-log.md#q25hq-qualify-clause-attributed-refuted-vs-unproved-diagnostics) and
-[search library](docs/assurance/completion-log.md#q25hl-publish-reusable-algorithms-and-proofs-for-bounded-sequences). Reuse the
-[frozen settings examples](examples/math-packages/settings/v1/lookup.toml)
-for the installed repair exercise. Check the loss of the first-index proof
-under a weakened search contract.
-[Public library](docs/language/first-release.md#public-standard-library) ·
-[Measurement protocol](docs/assurance/workflow-contract.md#measurement-record-and-sampling)
+**Alongside the packet proof**, prioritize two checks on the
+[settings table](docs/tooling/elaboration-prototype.md#settings-table).
+Have a separate package author [compose sorting and lookup](#q25ma)
+using only the published laws. In parallel, [measure feedback](#q25mb)
+on the existing locked exercise. Use the results to improve the guide and
+diagnostics before the [installed first hour](#q25hn). Keep the copy service
+independent of these design decisions.
+
+The [Rust design comparison](docs/language/language-landscape.md#rust-libraries-and-tools)
+also motivates three optional trials. Use the packet to [explain costs](#q25mc)
+and [test a Rust caller](#q25me). Use a separate mathematical package to
+[test an independent proof tool](#q25md). None gates the first release.
 
 Parser, mathematics and editor qualification may proceed within frozen scopes.
 Broader language and adapter support requires the synchronous component and an
@@ -490,6 +494,7 @@ its shared owner, leaving the concrete Q35 obligations open.
   - Replay [the element-loan and relocation pair](docs/language/first-release.md#ownership-libraries) against the represented slots. Identify both access sites when a live element loan blocks the move, and preserve the value copied before relocation in the accepted case.
   - The [streaming checksum example](docs/language/first-release.md#sequence-models-and-iteration) checks history erasure and native chunk partitions against an independent oracle. Its general partition law replays on the Rocq model. [Sequence-library evidence](docs/assurance/completion-log.md#q25ay-qualify-represented-sequence-and-ownership-libraries)
   - The [bounded paired sort](docs/language/first-release.md#bounded-paired-sort) exercises sortedness and pair preservation with duplicate keys. A key-only sort passes the ordering check and fails the pair check. [Sequence-library evidence](docs/assurance/completion-log.md#q25ay-qualify-represented-sequence-and-ownership-libraries)
+  - Carry the [composed caller](#q25ma) through the represented library. Check both backing spans, returned access, comparison counts and scratch bounds on success and refusal against the [public specification](docs/language/first-release.md#public-standard-library).
   - Lowered slot and span disjointness agrees with the half-open range model for empty, touching and high-address extents. Slot receipts identify the emitted specialization and its disjointness theorem. [Extent qualification](docs/assurance/completion-log.md#q25hf-qualify-represented-slot-and-span-disjointness)
   - The ownership producer audits 14 theorems without axioms and compares the proof structure at capacities 4 and 10⁹. Its element-loan and relocation cases include C11 execution and three fault controls. Represented release qualification still requires [Q25ba](#q25ba), [Q25an](#q25an) and [Q25ao](#q25ao). [Ownership controls](tools/tests/test_holdfast_runtime_ownership.py) · [Capacity and relocation evidence](docs/assurance/completion-log.md#q25ay-qualify-represented-sequence-and-ownership-libraries)
 
@@ -580,6 +585,28 @@ for order, count and refusal at capacity. Keep the explicit Rocq relation
 as the comparison baseline. Each layout still needs its own slot ownership,
 loan, wraparound, cost and lowering proofs.
 
+Keep the [lower bound searches](examples/lower_bound.hf) and their overflow,
+off-by-one and stalled loop variants as controls for the
+[range lemmas](docs/assurance/completion-log.md#q25hp-qualify-sequential-contract-well-formedness-and-bounded-range-quantifier-lemmas),
+[diagnostics](docs/assurance/completion-log.md#q25hq-qualify-clause-attributed-refuted-vs-unproved-diagnostics)
+and search library. Reuse the [frozen settings cases](examples/math-packages/settings/v1/lookup.toml)
+for the independent caller and installed repair exercise.
+
+<a id="q25ma"></a>
+
+- [ ] **Q25ma · Compose stable sorting and lookup through public contracts** · 24 h, range 12–36 · I
+  - **Owner** `runtime-ownership`
+  - **Start** Use the [paired sort model](tools/rocq/paired_sort.v), [search library](docs/assurance/completion-log.md#q25hl-publish-reusable-algorithms-and-proofs-for-bounded-sequences) and locked [settings package](examples/math-packages/settings/v1/Lookup.hf). Keep the v1 starter reproducible. Publish the stronger laws in a separate revision.
+  - **Check** Prove the [sort and lookup contract](docs/language/first-release.md#composing-sort-and-lookup) from the implementation through `Sort` and `Prepare`. Have an independent author import the opaque package and call `Locate` on success without a local ordering proof or extra scan. Prove first payload, absence and unchanged refusal. Exercise intervening key and payload writes and weaken stability and the strict prefix separately.
+  - Replay the [unchanged caller proof](docs/assurance/workflow-contract.md#reusing-a-retained-caller-proof) after a private representation change. Record provider work, caller annotations and assumptions. Supply the source result to [Q25ay](#q25ay) for representation and lowering.
+
+<a id="q25mb"></a>
+
+- [ ] **Q25mb · Measure incremental feedback on the locked lookup exercise** · 12 h, range 8–16 · I
+  - **Owner** `authoring-tools`
+  - **Start** Use the [v1 exercise](examples/lookup.md), [settings controls](tools/tests/test_holdfast_settings_lookup.py) and [package selection](docs/tooling/tooling-protocols.md#selecting-affected-checks-proofs-and-tests) from the checkout.
+  - **Check** Automate the [three edits and offline recovery](docs/assurance/workflow-contract.md#locked-lookup-feedback-rehearsal). Compare each selected run with a fresh run, including refusals and stale replies. Report what actually reran, p95 time to the first useful diagnostic and cold and warm proof times. If feedback exceeds two seconds, identify the largest measured delay. This rehearsal cannot qualify the installed tools.
+
 <a id="q25hk"></a>
 
 - [ ] **Q25hk · Ship bounded collections with public model and ownership laws** · 14 h, range 10–18 · I
@@ -593,6 +620,7 @@ loan, wraparound, cost and lowering proofs.
 
 - [ ] **Q25hn · Qualify the first hour with the installed developer tools** · 64 h, range 40–88 · I
   - **Owner** `holdfast-release`
+  - Rehearse setup on each host as soon as an installable starter exists. Use the [feedback measurements](#q25mb) to prioritize repairs. Reserve new participants and the full unpublished candidate for the timed trial.
   - **Start** Install an unpublished candidate with the [offline reference](docs/tooling/authoring-tools.md#offline-library-reference), [locked starter](docs/assurance/completion-log.md#q25io-replay-the-locked-lookup-exercise-and-recover-after-a-breaking-change), [package case runner](docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) and the qualified [editor features](docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) advertised for this task. The development exercise currently uses the checkout's tools.
   - **Check** On each supported host (Windows and Linux), give a developer familiar with C# or Rust but new to HoldFast an empty directory and the candidate. Using only the shipped guide, install it, create a package, find and import the lookup operation and its law, build, run a native test and replay a caller proof. Remove the evidence that the input is sorted, locate the failing call in the editor and CLI, repair it and rerun the selected case. Exercise a [breaking dependency change](#q25eg), restore the working lock and rebuild offline in a fresh directory. Compare the recovered test and proof results.
   - Allow 60 minutes per developer from opening the guide through the first passing native test, proof and repair on a declared host configuration. Record setup time, time to each result, diagnostic locations, commands and requests for help. Require both hosts to pass without maintainer intervention or a source checkout. Feed any failure back to its owning milestone and rerun on the revised candidate. The [coordinated release upgrade](#q25bd) follows publication.
@@ -669,6 +697,13 @@ observation model and executable at its declared endpoint.
   - **Check** Run and debug the selected application across its qualified foreign boundary. Replay helper extraction and a library upgrade. Evaluate the specified progress assumptions and measure application repair, edit-to-run, binding and runtime costs. [Application acceptance](docs/language/application-profile.md#application-acceptance) · [Progress claims](docs/assurance/verification-strategy.md#progress-at-a-component-boundary)
   - The [maintenance comparison](docs/assurance/completion-log.md#q25kl-replay-rain-gauge-maintenance-and-recovery-across-blocking-calls) covers helper extraction, the library change and cancellation while SQLite holds the write lock. Complete independent setup, authoring, debugging and review measurements for both implementations.
   - Keep [foreign result validation](docs/language/application-profile.md#refined-foreign-results) on callbacks. Check [blocking calls](docs/language/application-profile.md#blocking-foreign-calls) and bounded [typed error context](docs/language/application-profile.md#typed-error-context) on the failure route.
+
+<a id="q25me"></a>
+
+- [ ] **Q25me · Trial a Rust caller of the generated packet validator** · 32 h, range 16–48 · X
+  - **Owner** `hosted-client`
+  - **Start** Freeze one host ABI, the [generated packet entry](docs/language/first-release.md#foreign-entry), independent expected outcomes and the Rust toolchain. Keep the binding separate from the [copy-service comparison](#q25bb).
+  - **Check** Build a local Cargo crate and a separate safe application under the [Rust caller contract](docs/language/systems-profile.md#rust-caller-trial). Exercise all exits, invalid ranges, corrupted return metadata and premature reuse. Reject ABI drift before calling. Report unsafe assumptions, extra checks, copies and borrowing restrictions. Stop if the caller must uphold an unchecked memory safety condition. Limit the verdict to host interoperability.
 
 <a id="q25ej"></a>
 
@@ -981,6 +1016,20 @@ unblock the codec. [Protocol contracts](docs/tooling/tooling-protocols.md) ·
       - The editor can complete an unfinished imported call when that edit alone restores the locked source. Two editors also rename across locked modules and repair missing arguments. Qualify general incomplete-source handling, wider actions and other producers. [Q25jd](docs/assurance/completion-log.md#q25jd-qualify-versioned-rename-across-locked-modules) [Q25je](docs/assurance/completion-log.md#q25je-repair-missing-call-arguments-in-two-editors) [Q25it](docs/assurance/completion-log.md#q25it-restore-unfinished-imported-calls-in-two-editors)
       - A versioned fix restores a missing call delimiter in the checked scalar closure. Neovim and Emacs/Eglot apply the closing-parenthesis fix before resuming package operations. [Q25ki](docs/assurance/completion-log.md#q25ki-qualify-missing-call-delimiter-repair-in-locked-packages)
 
+<a id="q25mc"></a>
+
+- [ ] **Q25mc · Explain packet costs at the source operation** · 24 h, range 12–36 · I
+  - **Owner** `holdfast-compiler-services`
+  - **Start** Reuse the [verification view](docs/tooling/tooling-protocols.md#verification-at-a-source-site) and the packet's own lowering and [walkthrough](docs/tooling/packet-walkthrough.md). Bind each stage to its actual inputs.
+  - **Check** Compare the [source view](docs/tooling/tooling-protocols.md#runtime-costs-at-a-source-site) with independent observations on all three paths. Account for surviving checks, clearing, copies, allocation and peak storage. Remove a mapping and swap a build to test unknown costs and stale data. Show only supported stages until [exact-image evidence](#q25aq) arrives.
+
+<a id="q25md"></a>
+
+- [ ] **Q25md · Trial an independent proof suggestion tool** · 24 h, range 12–36 · X
+  - **Owner** `holdfast-compiler-services`
+  - **Start** Use the public [inspection views](#q25ch) and [locked proof probes](#q25ci) for the slice package. Give a separate tool author the schemas and fixtures without compiler internals.
+  - **Check** Recover the missing [slice proof](docs/tooling/tooling-protocols.md#independent-proof-suggestions) across a compatible compiler update with the same tool. Require agreement in the agent and editor, stale and forged reply controls, and independent replay with the tool removed. Record setup, latency and any private API dependency. A required compiler fork fails the trial.
+
 <a id="q25cq"></a>
 
 - [ ] **Q25cq · Emit and qualify exact-image native debug information** · 128 h, range 72–184 · I
@@ -1214,6 +1263,7 @@ platform, general implementation or wider rollout separately.
 
 - [ ] **Q25ig · Measure sustained productivity across a maintainer handoff** · 120 h, range 60–180 · X
   - **Owner** `authoring-tools`
+  - For the dependency review, give the next maintainer only the published interface, examples, locks and [offline upgrade review](docs/language/first-release.md#offline-upgrade-reviews). Include a private change that preserves the caller proof and an unchanged signature that adds a trusted premise. Track requests for provider help and whether the reviewer identifies the responsible dependency.
   - **Start** Follow the [first hour](#q25hn) and [hosted application](#q25ei) with independent teams maintaining unfamiliar packages. Match prior experience, rotate tool order and assign distinct unseen tasks against Rust or the host-native baseline. Compare proof repairs with Verus or Dafny at matching evidence endpoints.
   - **Check** Prototype a diagnostic or library improvement for the costliest observed repair. Have another maintainer diagnose a failure, change an API and upgrade a dependency. Independently review fixes against seeded contract weakenings and hidden tests. Report completion, missed defects, abandoned attempts, time to reviewed fix, edit latency and learning costs across rounds. Preserve [public guarantees](docs/assurance/workflow-contract.md#reviewing-a-public-contract-change) throughout.
 
@@ -1255,7 +1305,7 @@ platform, general implementation or wider rollout separately.
 
 ### Elapsed time and staffing
 
-The 68 open leaves total **11,722 engineering hours**. This example schedules
+The 73 open leaves total **11,806 engineering hours**. This example schedules
 every leaf once, assuming all conditional work is selected. It gives three
 teams equal capacity of one
 engineering hour per working hour. It assumes independent review is available,
@@ -1264,14 +1314,14 @@ savings from automation.
 
 | Allocation | Included work | Midpoint hours |
 | --- | --- | ---: |
-| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 3,100 |
-| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), and trials Q25hy, Q25id and Q25if | 2,944 |
+| Work counted in series | Foundation, supported release, public library, ergonomics and the full estimates for Q25be, Q25fa, Q25dt and Q25dv | 3,136 |
+| Compiler team | Q25dd through Q25dk, native debugging and SMT packaging (Q25cq, Q25ff), inspection trials Q25mc and Q25md, and trials Q25hy, Q25id and Q25if | 2,960 |
 | Migration team | Proofs and software (Q25db, Q25dc), machine and hardware (Q25dl, Q25dm), information flow and tag verification (Q25eq, Q25ek), and trials Q25hz, Q25ic and Q25ie | 3,068 |
-| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 2,210 |
+| Applications and extensions team | Remaining [language extensions](#language-extensions), metaprogramming (Q25cz), and trials Q25ia, Q25ib and Q25ig | 2,242 |
 | Final shared step | Model adoption and retirement (Q25dn) | 400 |
 
 Running the three teams concurrently gives
-`3,100 + max(2,944, 3,068, 2,210) + 400 = 6,568` elapsed working hours,
+`3,136 + max(2,960, 3,068, 2,242) + 400 = 6,604` elapsed working hours,
 **44% shorter than fully serial execution**. The serial allowance counts
 shared work wherever it occurs. It adds no release prerequisites. For example,
 the wider Q25be proofs still follow their clients.
