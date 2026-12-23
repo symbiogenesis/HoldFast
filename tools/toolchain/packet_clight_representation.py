@@ -292,6 +292,30 @@ def _rejections(work: Path, source: bytes, observation: Record, manifest: Record
     }
 
 
+def _writer(work: Path, source: bytes, observation: Record, manifest: Record) -> Record:
+    from toolchain import packet_clight_write
+
+    nodes = cast("list[str]", observation["nodes"])
+    operations, text = packet_clight_write.observed_equality(nodes, manifest)
+    if sha256_bytes(("\n".join(nodes) + "\n").encode("ascii")) != observation["nodes_sha256"]:
+        raise ValueError("packet writer digest differs from the checked nodes")
+    binding = text.encode()
+    audit = _unit(work, "PacketClightWrite.v", source + binding, {
+        "observed_writer": (), "observed_header_writes": (), "observed_writer_operations": (),
+        "writer_operation_types": packet_clight._USED, "writer_store_types": _POINTER,
+        "writer_execution": _CALL_ASSUMPTIONS, "header_writes": _CALL_ASSUMPTIONS,
+        "framing_to_payload": _CALL_ASSUMPTIONS,
+    }, ("Econst_long (Int64.repr 2%Z)", "Econst_long (Int64.repr 3%Z)", "Int64.repr 3"),
+        ("Etempvar 83%positive (Tint", "Etempvar 84%positive (Tint", "Etempvar 84%positive"))
+    return {
+        **audit, "proof_source_sha256": sha256_bytes(source), "binding_sha256": sha256_bytes(binding),
+        "nodes_sha256": observation["nodes_sha256"], "additional_operations": operations,
+        "duplicated_index_refused": True, "flags_as_checksum_refused": True,
+        "framing_to_payload_proved": True, "payload_execution_proved": False,
+        "success_exit_proved": False, "external_call_laws_proved": False,
+    }
+
+
 def _coverage(work: Path, source: bytes, manifest: Record, internal: Record, reports: dict[str, Record]) -> Record:
     from toolchain import packet_clight_coverage as coverage
 
@@ -306,7 +330,7 @@ def _coverage(work: Path, source: bytes, manifest: Record, internal: Record, rep
     audit = _unit(work, "PacketClightCoverage.v", source + binding, {
         "observed_coverage": (), "distinct_operations": (),
         "required_laws": (*packet_clight._USED, "compcert.common.Events.external_functions_sem"),
-        "covered_rejection": _CALL_ASSUMPTIONS,
+        "covered_rejection": _CALL_ASSUMPTIONS, "covered_payload": _CALL_ASSUMPTIONS,
     }, substitute("__vos_typed_55_11", "WriteInt"), substitute("__vos_typed_94_28", "CopyPtr"))
     return {
         **inventory, **audit, "proof_source_sha256": sha256_bytes(source), "binding_sha256": sha256_bytes(binding),
@@ -327,7 +351,7 @@ def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decisio
         whole = decision
     if header is not None:
         roots.extend(("PacketClightGuards", "PacketClightHeader", "PacketClightDisjoint", "PacketClightFill",
-                      "PacketClightReject", "PacketClightCoverage"))
+                      "PacketClightReject", "PacketClightWrite", "PacketClightCoverage"))
         whole = header
     whole["checked_modules"] = roots
     whole["context_axioms"] = packet_clight._context(work, roots)
@@ -371,6 +395,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         observer += b"\n" + _committed(root, closure, "PacketDisjoint.ml")
         observer += b"\n" + _committed(root, closure, "PacketReject.ml")
     coverage = None
+    writer = None
     rejections = None
     disjoint = None
     fill = None
@@ -437,6 +462,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
                 packet_clight_guards,
                 packet_clight_header,
                 packet_clight_reject,
+                packet_clight_write,
             )
 
             observation = packet_clight_guards.observe(work)
@@ -454,11 +480,14 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
             observation = packet_clight_reject.observe(work)
             internal["rejections"] = observation
             rejections = _rejections(work, _committed(root, closure, "PacketClightReject.v"), observation, manifest)
+            observation = packet_clight_write.observe(work)
+            internal["writer"] = observation
+            writer = _writer(work, _committed(root, closure, "PacketClightWrite.v"), observation, manifest)
             if branch is None or whole is None or validator is None:
                 raise ValueError("packet operation coverage requires the complete decision replay")
             coverage = _coverage(work, _committed(root, closure, "PacketClightCoverage.v"), manifest, internal, {
                 "caller": branch, "loop": whole, "decision": validator, "header": prefix, "guards": guards,
-                "disjoint": disjoint, "fill": fill, "rejections": rejections,
+                "disjoint": disjoint, "fill": fill, "rejections": rejections, "writer": writer,
             })
         _audit(work, reports, whole, validator, prefix)
     if (file_sha256(compiler) != packet_clight._CCOMP or file_sha256(path) != digest
@@ -483,9 +512,9 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
     if prefix is not None:
         result.update(scope="holdfast-packet-clight-header", execution=execution, linkage=linkage, caller=branch,
                       loop=whole, decision=validator, guards=guards, header=prefix, disjoint=disjoint, fill=fill,
-                      rejections=rejections, operation_coverage=coverage, premises=[
-            "The private rebuild faithfully observes the Q39 validator, disjointness, fill, reader, checksum "
-            "and invalidation definitions. The 64-bit program resolves the helpers in the validator compartment.",
+                      rejections=rejections, writer=writer, operation_coverage=coverage, premises=[
+            "The private rebuild faithfully observes the Q39 validator, disjointness, fill, reader, checksum, "
+            "writer and invalidation definitions. The 64-bit program resolves the helpers in the validator compartment.",
             "The initialized spans fit the bounded arena and all six packet descriptor stores succeed separately.",
             "Framing starts with the backing and descriptor pointers in the validator registers. "
             "When both lengths suffice the destination's logical base field is readable.",
@@ -494,8 +523,10 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
             "The rejection proof starts at the internal call with four distinct blocks and the result and "
             "destination descriptor at offset zero. The result fields are writable and all three destination "
             "coordinates are readable. The input spans represent the erased run's arguments.",
-            "Q39 external functions implement 186 operations silently without changing memory. One token stores "
-            "an unsigned byte and the other 18 store tokens write result fields silently.",
+            "The successful header copy uses the same entry arguments and readable destination coordinates. "
+            "Payload execution and successful publication remain open.",
+            "Q39 external functions implement 205 operations silently without changing memory. Two tokens store "
+            "unsigned bytes and the other 18 store tokens write result fields silently.",
         ])
     elif validator is not None:
         result.update(scope="holdfast-packet-clight-decision", execution=execution, linkage=linkage, caller=branch,

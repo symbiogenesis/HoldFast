@@ -282,10 +282,11 @@ Proof.
 Qed.
 
 Definition retained (le last : temp_env) :=
-  forall id, In id [43%positive; 44%positive; 61%positive; 64%positive; 78%positive; 74%positive; 83%positive] ->
+  forall id, In id [43%positive; 44%positive; 61%positive; 64%positive; 78%positive; 74%positive; 83%positive;
+                82%positive; 84%positive] ->
     PTree.get id last = PTree.get id le.
 Ltac keeps :=
-  intros id [<-|[<-|[<-|[<-|[<-|[<-|[<-|[]]]]]]]];
+  intros id [<-|[<-|[<-|[<-|[<-|[<-|[<-|[<-|[<-|[]]]]]]]]]];
   now rewrite !PTree.gso by discriminate.
 Ltac operation := cbn [guard_operations In]; repeat (first [left; reflexivity |right]).
 Ltac seq := eapply (sequence_exec p f m).
