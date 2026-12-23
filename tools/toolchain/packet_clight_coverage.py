@@ -3,7 +3,12 @@
 
 from typing import Final, cast
 
-from toolchain import packet_clight_binding, packet_clight_dump, packet_clight_sites
+from toolchain import (
+    packet_clight_binding,
+    packet_clight_dump,
+    packet_clight_publish,
+    packet_clight_sites,
+)
 from toolchain.jsonutil import canonical_bytes, json_digest
 
 type Record = dict[str, object]
@@ -19,13 +24,16 @@ _GROUPS: Final = (
     ("fill", "additional_operations", "implements_fill", "fill_operation_types"),
     ("rejections", "additional_operations", "implements_rejections", "reject_operation_types"),
     ("writer", "additional_operations", "implements_writer", "writer_operation_types"),
+    ("copy", "additional_operations", "implements_copy", "copy_operation_types"),
+    ("publication", "additional_operations", "implements_publication", "publication_types"),
 )
 
 
 def _signatures(internal: Record) -> dict[str, str]:
     """Inventory each builtin once. The full loop contains the four moves also seen by the caller."""
     signatures = {}
-    for group in ("reader", "loop", "decision", "header", "guards", "disjoint", "fill", "rejections", "writer"):
+    for group in ("reader", "loop", "decision", "header", "guards", "disjoint", "fill",
+                  "rejections", "writer", "copy", "publication"):
         observation = cast("Record", internal[group])
         for node in cast("list[str]", observation["nodes"]):
             if not node.startswith(("move ", "builtin ")):
@@ -61,7 +69,12 @@ def _requirement(row: Record) -> str:
     ef = f'(op "{row["token"]}" {args} {result})'
     if row["primitive"] == "Store8":
         return f"StoreByte {ef}"
-    constructor = "RejectOp" if row["group"] == "rejections" else "Preserve"
+    if row["group"] == "publication":
+        constructor = "PublishOp"
+    elif row["group"] == "rejections" or row["primitive"] == "FieldAddr":
+        constructor = "RejectOp"
+    else:
+        constructor = "Preserve"
     return f"{constructor} {ef} {row['primitive']}"
 
 
@@ -85,25 +98,41 @@ def observed_coverage(manifest: Record, internal: Record, reports: dict[str, Rec
             if source is None or signature is None:
                 raise ValueError(f"missing or repeated packet obligation {token}")
             rule = packet_clight_sites.instruction(source)
-            primitive = rule.rejection if group == "rejections" else rule.primitive
+            owner = premise
+            theorem = types
+            if group == "publication":
+                primitive = packet_clight_publish._operation(manifest, token)["primitive"]
+            elif group == "rejections":
+                primitive = rule.rejection
+            elif group == "copy" and source["function_id"] != 63:
+                owner = "implements_payload"
+                if rule.rejection == "FieldAddr":
+                    primitive = rule.rejection
+                    theorem = "local_address_types"
+                else:
+                    primitive = rule.primitive
+                    theorem = "payload_operation_types"
+            else:
+                primitive = rule.primitive
             if (primitive is None or primitive != op.get("primitive")
                     or canonical_bytes(source["operation"]) != canonical_bytes(op.get("operation"))):
                 raise ValueError(f"typed packet operation disagrees with its law for {token}")
-            theorem = f"{group}_store_types" if primitive == "Store8" else types
+            if primitive == "Store8":
+                theorem = f"{group}_store_types"
             for key in ("statement_sha256", "theorem_assumptions"):
                 if theorem not in cast("Record", report[key]):
                     raise ValueError(f"missing {key} for {theorem}")
             rows.append({
                 "token": token, "function_id": source["function_id"], "operation_id": source["operation_id"],
                 "operation": source["operation"], "clight_signature": signature, "primitive": primitive,
-                "group": group, "type_theorem": theorem, "premise": premise, "trace": "E0",
+                "group": group, "type_theorem": theorem, "premise": owner, "trace": "E0",
                 "memory": "store" if source["ordered_effects"] == ["memory_write"] else "preserve",
                 "implementation_theorem": None, "law_status": "assumed",
             })
     if signatures:
         raise ValueError(f"uncovered packet operations: {sorted(signatures)}")
     stores = sum(row["memory"] == "store" for row in rows)
-    if len(rows) != 225 or stores != 20:
+    if len(rows) != 314 or stores != 31:
         raise ValueError("unexpected packet obligation inventory")
     terms = ";\n    ".join(map(_requirement, rows))
     return {

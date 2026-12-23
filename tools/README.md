@@ -154,7 +154,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-packet-caller RECEIPT --ccomp FILE` | guest | Replay both paths of the [checksum payload test](#packet-clight-caller) and the selected read through the byte cast |
 | `python tools/run.py holdfast-parser check-packet-loop RECEIPT --ccomp FILE` | guest | Replay the [complete checksum function](#packet-clight-loop) from entry through the fourth iteration and return |
 | `python tools/run.py holdfast-parser check-packet-decision RECEIPT --ccomp FILE` | guest | Check the [validator's checksum decision](#packet-clight-decision) against its source exit |
-| `python tools/run.py holdfast-parser check-packet-header RECEIPT --ccomp FILE` | guest | Replay [validator framing and guards](#packet-clight-header) through rejection returns and successful header writes |
+| `python tools/run.py holdfast-parser check-packet-header RECEIPT --ccomp FILE` | guest | Replay the [validator](#packet-clight-header) from its internal call through all five returns under explicit operation laws |
 | `python tools/run.py holdfast-parser check-hosted-rain --node PATH [--measure FILE] [--maintenance FILE]` | guest | Check the [rain gauge](../docs/language/application-profile.md#rain-gauge-application) with pinned Linux ARM64 Node.js and its distribution headers. Measure 30 paired HTTP runs or run the [maintenance comparison](../docs/language/application-profile.md#application-maintenance-comparison). |
 | `python tools/run.py holdfast-parser check-map-replay [--output DIR]` | guest | Replay the [locked map and retained roster](../docs/tooling/map-replay.md) in both kernels, compare three checker configurations and test [export mutations](../docs/tooling/map-replay.md#export-mutations) for both representations. |
 | `python tools/run.py holdfast-parser check-rocq4all --runtime DIR [--output DIR]` | guest | Compare the map proofs and rejection controls with the [offline Rocq4All worker](../docs/extensions/proof-automation-kernel-diversity.md#rocq4all-trial). Requires the [two external assets](../THIRD-PARTY.md#rocq4all). |
@@ -962,7 +962,7 @@ The [observer](toolchain/PacketHeader.ml) selects the four consecutive
 calls immediately before length widening. The [reader](toolchain/packet_clight_header.py)
 checks their indices, argument types, result casts and twelve typed moves.
 Changing the checksum index from 2 to 3 must also break the generated
-Rocq equality. The command checks fourteen units together and keeps the
+Rocq equality. The command checks sixteen units together and keeps the
 earlier decision report format available through `check-packet-decision`.
 
 The [guard reader](toolchain/packet_clight_guards.py) records the framing
@@ -1031,16 +1031,48 @@ setup with the pointers and payload count intact. Destination offsets
 0 through 3 contain the header, 4 through 7 are zero and later bytes
 retain their entry values. All packet bytes survive. The proof also
 shows that the remaining modeled stores produce the erased post-state
-and view access. Clight execution stops before those stores and result
-publication. See `internal_clight.writer` and `writer.framing_to_payload_proved`.
+and view access. This unit hands the live state to the payload proof.
+See `internal_clight.writer` and `writer.framing_to_payload_proved`.
 Changing the write index or the checksum register breaks the proof.
+
+The [copy proof](toolchain/PacketClightCopy.v#framing_to_publication)
+resolves the call to `CopyPacketToDst` and follows the two temporary
+descriptor allocations, two slice calls and the prefix call. For each
+payload index the [loop](toolchain/PacketClightCopy.v#prefix_execution)
+reloads both cursors, reads the packet byte and writes the destination
+byte. An empty payload skips all loop-body accesses. The helper releases
+both descriptors on return. The allocation history changes memory identity,
+so the proof compares the arena byte by byte with the modeled stores.
+The helper call from the validator and the compiler operations appear in
+`internal_clight.copy` and `copy`. Reading from the destination or passing
+the destination slice twice must break the generated equality.
+
+The [slice proof](toolchain/PacketClightPublish.v#slice_contract) discharges
+the copy proof's slice premise. It also supplies the slice used in the
+[successful return](toolchain/PacketClightPublish.v#framing_to_success).
+The validator publishes the count, advances both view coordinates by four,
+sets the payload extent and clears the write flag. The report records the
+six field stores, final permission change and result checks under
+`publication`. The three slice calls share symbol 56 and its operation laws.
+
+The [five-exit theorem](toolchain/PacketClightCoverage.v#covered_validator)
+takes one internal call and derives the return, nine result fields, both
+spans' backing and the caller's access from the source classifier. It
+preserves loads in existing blocks outside the result fields and the
+destination work area. On framing failure even that work area is preserved.
+The premises include the helper definitions, a 40-byte span layout,
+six readable destination fields with write access set, distinct caller
+blocks, a packet descriptor offset that can advance by 32 without wrapping,
+and the external laws. The proof leaves the installed caller, compiler
+correspondence and deployed capability authority to their producers.
 
 The [coverage check](toolchain/packet_clight_coverage.py) joins each
 observed builtin to the compiler's typed record and its proof obligation.
-The report lists 225 tokens in `operation_coverage.rows`. These cover
+The report lists 314 tokens in `operation_coverage.rows`. These cover
 34 guards, 31 disjointness operations, 14 clear operations, 39 operations
 for the header, call, loop and decision, 87 rejection operations and
-20 writer operations.
+20 writer operations, plus 31 for the payload calls and loop and 58 for
+slicing and publication.
 The complete loop includes the caller's four moves, which count once.
 `outside_fragment` lists the other compiler tokens.
 
@@ -1049,17 +1081,17 @@ and trace, and the premise used by the execution proof. Look up the
 row's `type_theorem` in its `group` report for the checked statement digest
 and assumptions. The [Rocq proof](toolchain/PacketClightCoverage.v#required_laws)
 checks that the tokens are distinct and that satisfying every row is
-equivalent to the seven operation premises. The
+equivalent to the ten operation premises. The
 [rejection](toolchain/PacketClightCoverage.v#covered_rejection) and
-[success prefix](toolchain/PacketClightCoverage.v#covered_payload)
+[successful return](toolchain/PacketClightCoverage.v#covered_success)
 results use these rows. Replacing the
 one-byte scrub with a word store or taking a field address with a
 pointer move must break the generated equality even when the scalar
 kinds agree.
 
-All 225 rows still have `law_status` set to `assumed` and a null
-`implementation_theorem`. Twenty tokens must implement silent stores.
-One byte-store token serves all four header writes. The other 205 tokens
+All 314 rows still have `law_status` set to `assumed` and a null
+`implementation_theorem`. Thirty-one tokens must implement silent stores.
+One byte-store token serves all four header writes. The other 283 tokens
 must preserve memory and emit no events. The coverage audit
 records its own theorem assumptions and binding digest. Match the producer
 revision, source closure, compiler and packet receipt to the decision
