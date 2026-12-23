@@ -198,7 +198,7 @@ def qualify(root: Path, receipt: Path | None) -> dict[str, object]:
         refused = _borrow_controls(primary)
         observations = _observations(primary)
         sources = {name: file_sha256(primary / name) for name in _WORKSPACE}
-    return {"schema": 1, "scope": "holdfast-packet-rust-host", "status": "passed" if proof else "unbound",
+    return {"schema": 1, "scope": "holdfast-packet-rust-host", "status": "passed" if proof is not None else "unbound",
             "artifact_accepted": False, "production_admission": False, "component_sha256": digest,
             "source_sha256": _SOURCE, "generator_sha256": file_sha256(root / "tools/toolchain/first_slice.py"),
             "contract_sha256": file_sha256(root / "docs/language/systems-profile.md"),
