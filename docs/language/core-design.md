@@ -96,8 +96,15 @@ short-circuiting. Its interpretation includes getters, conversions and callbacks
 
 In `First(p, Bump(ref p))`, the first argument holds the entry value of `p`.
 If `p` starts at 7 and `Bump` increments it, `First` receives 7 and 8, and
-the caller observes 8 in `p`. An explicit `in p` instead keeps a shared
-loan live through the call and prevents that nested write.
+the caller observes 8 in `p`. Reversing the arguments gives 8 and 8.
+Two calls to `Bump(ref p)` in successive argument positions give 8 and 9.
+An explicit `in p` in the first position keeps a shared loan live through
+the call and prevents that nested write.
+
+The [elaborator](../../tools/toolchain/elaborate_statements.py)
+uses each completed operand's writes when checking the next operand and
+computing the caller's final state. Only the selected `if` or `match` arm
+and reached short-circuit operands contribute writes.
 The [synchronous lowering](../../tools/toolchain/sync_lowering.py)
 saves earlier values before later calls, including by-value records passed
 through pointers. [Argument proof and native checks](loan-analysis.md#two-phase-receiver-trial)

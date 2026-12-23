@@ -1404,6 +1404,7 @@ class _StatementsMixin:
                     "indexed assignment target must have type Span<byte>, Slots<T, capacity>, Seq<T> or Vec<T, n>",
                     target,
                 )
+            self._consume_call_updates(updated, statement)
             if self._write_through_borrow(rname, new_col_b, updated, statement):
                 return updated
             updated[rname] = new_col_b
@@ -1674,6 +1675,55 @@ class _StatementsMixin:
         self.last_call_updates = []
         self._apply_call_updates(updated, site, pending)
 
+    @contextmanager
+    def _operand_environment(
+        self: _Elaborator, environment: dict[str, _Binding], site: Node,
+    ) -> Generator[dict[str, _Binding]]:
+        """Expose earlier writes to this operand and keep them for statement writeback."""
+        earlier = self.last_call_updates
+        self.last_call_updates = []
+        try:
+            current = dict(environment)
+            self._apply_call_updates(current, site, earlier)
+            yield current
+            earlier.extend(self.last_call_updates)
+        finally:
+            self.last_call_updates = earlier
+
+    def _operand_root(self: _Elaborator, target: Node) -> tuple[str, Node]:
+        root = self._unwrap_group(target)
+        while root["kind"] in {"argument", "unary", "index", "member"}:
+            root = self._unwrap_group(self.node(root["value"]))
+        if root["kind"] != "name":
+            raise self.fail("unsupported", "conditional write needs a named outer place", target)
+        return self.name(root["name"]), root
+
+    def _join_operand_updates(
+        self: _Elaborator, environment: dict[str, _Binding], site: Node, condition: _Term,
+        yes: list[tuple[Node, _Binding, _Term | None]],
+        no: list[tuple[Node, _Binding, _Term | None]],
+    ) -> None:
+        """A skipped branch retains the value from just after the condition."""
+        if not yes and not no:
+            return
+        targets: dict[str, Node] = {}
+        for target, _, _ in (*yes, *no):
+            name, root = self._operand_root(target)
+            if name not in environment:
+                raise self.fail("unsupported", "conditional write needs a named outer place", target)
+            if name in self.uninitialized_out_params:
+                raise self.fail("type", f"conditional write can leave 'out' parameter '{name}' uninitialized", target)
+            targets[name] = root
+        with self._operand_environment(environment, site) as current:
+            taken, skipped = dict(current), dict(current)
+            self._apply_call_updates(taken, site, yes)
+            self._apply_call_updates(skipped, site, no)
+            for name, root in targets.items():
+                left, right = taken[name], skipped[name]
+                self.unify(left.type, right.type)
+                term = self._branch_value(left.type, condition, left.term, right.term, (), ())
+                self.last_call_updates.append((root, _Binding(term, left.type), None))
+
     def _apply_call_updates(
         self: _Elaborator, updated: dict[str, _Binding], site: Node,
         pending: list[tuple[Node, _Binding, _Term | None]],
@@ -1820,17 +1870,20 @@ class _StatementsMixin:
                     )
                     self._note_runtime_write(call_args[0])
                     self._note_runtime_write(call_args[1])
+                    self._consume_call_updates(updated, statement)
                     self._apply_ref_target_update(call_args[0], src_b, updated, statement)
                     self._apply_ref_target_update(call_args[1], dst_b, updated, statement)
                     return updated
             if path in {"CopyRepresentation", "Slots.CopyRepresentation"} and len(call_args) == 3:
                 res_b = self.expression(expr_node, updated)
                 self._note_runtime_write(call_args[1])
+                self._consume_call_updates(updated, statement)
                 if self._apply_ref_target_update(call_args[1], res_b, updated, statement):
                     return updated
             if path == "Slots.Write" and len(call_args) == 3:
                 self._note_runtime_write(call_args[0])
                 res_b = self.expression(expr_node, updated)
+                self._consume_call_updates(updated, statement)
                 if self._apply_ref_target_update(call_args[0], res_b, updated, statement):
                     return updated
             if callee["kind"] == "member":
@@ -1853,6 +1906,7 @@ class _StatementsMixin:
                     if is_mutated:
                         self._note_runtime_write(recv_node)
                         res_b = self.expression(expr_node, updated)
+                        self._consume_call_updates(updated, statement)
                         if self._apply_ref_target_update(recv_node, res_b, updated, statement):
                             return updated
         value = self.expression(expr_node, updated)

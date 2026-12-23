@@ -27,17 +27,7 @@ class Tripwire:
 
 
 # Active Phase-0 containment guards (must be empty when all soundness issues have Phase-1 fixes).
-ACTIVE_TRIPWIRES: tuple[Tripwire, ...] = (
-    Tripwire(
-        bug_id="ELAB-CALL_STATE-45a26964",
-        subsystem="Expression elaboration",
-        opened="2026-12-22",
-        owner="holdfast-team",
-        rationale="Later operands can see stale storage and conditional writes can escape a skipped path.",
-        regression_test="tools/tests/test_holdfast_value_order.py::_later_read",
-        tracking_ref="docs/language/core-design.md",
-    ),
-)
+ACTIVE_TRIPWIRES: tuple[Tripwire, ...] = ()
 
 
 def _default_scan_roots(root: Path) -> tuple[Path, ...]:

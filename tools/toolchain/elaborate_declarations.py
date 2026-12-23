@@ -4016,6 +4016,9 @@ class _DeclarationsMixin:
                         body = induction.step(self, body_node, result, body_env)
                     else:
                         body = self.check(body_node, result, body_env)
+                        if body_node["kind"] == "expression_body" and self.last_call_updates:
+                            self.final_ref_bindings = dict(body_env)
+                            self._consume_call_updates(self.final_ref_bindings, body_node)
                     if self._has_unapplied_rec_var(body, cast("int", self_var.value)):
                         raise self.fail("type", f"recursive reference to '{name}' must be a direct call", body_node)
                     is_recursive = self.current_rec_used

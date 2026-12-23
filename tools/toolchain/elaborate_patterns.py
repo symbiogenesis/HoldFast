@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Literal, cast
 from toolchain.ast import HoldFastError
 from toolchain.elaborate_flow_lints import branch as lint_branch
 from toolchain.elaborate_flow_lints import forwards_case, observe
+from toolchain.elaborate_protocol import syntax_nodes
 from toolchain.elaborate_types import (
     _BOOL,
     _CHAR,
@@ -1566,6 +1567,36 @@ class _PatternsMixin:
         self.bind_local(extended, bname, binding)
         return extended
 
+    def _match_state_names(
+        self: _Elaborator, cases: list[Node], environment: dict[str, _Binding],
+    ) -> tuple[str, ...]:
+        """Choose a common state type before elaborating the first arm."""
+        candidates: set[str] = set()
+        for arm in cases:
+            for item in syntax_nodes(self.node(arm["value"])):
+                if item["kind"] == "unary" and cast("Node", item["operator"])["text"] in {"ref", "out", "shared_ref"}:
+                    target = self.node(item["value"])
+                elif item["kind"] == "call":
+                    callee = self._unwrap_group(self.node(item["callee"]))
+                    if callee["kind"] == "generic_application":
+                        callee = self._unwrap_group(self.node(callee["value"]))
+                    if callee["kind"] != "member":
+                        continue
+                    method = self.name(callee["name"])
+                    if (method not in {"Set", "Write", "Push", "Clear"}
+                            and not any(method in iface.methods for iface in self.interfaces.values())
+                            and not any(method in record.methods for record in self.records.values())):
+                        continue
+                    target = self.node(callee["value"])
+                else:
+                    continue
+                root = self._unwrap_group(target)
+                while root["kind"] in {"member", "index"}:
+                    root = self._unwrap_group(self.node(root["value"]))
+                if root["kind"] == "name":
+                    candidates.add(self.name(root["name"]))
+        return tuple(name for name in environment if name in candidates)
+
     def match(self: _Elaborator, node: Node, environment: dict[str, _Binding], expected: _Term | None = None,
               *, expression_arms: bool = True, facts: tuple[_Binding, ...] = (),
               refine_scrutinee: bool = False, expected_scrutinee_type: _Term | None = None,
@@ -1578,7 +1609,8 @@ class _PatternsMixin:
                 scrutinee = _Binding(self.check(value_node, expected_scrutinee_type, environment), expected_scrutinee_type)
             else:
                 scrutinee = self.expression(value_node, environment)
-        if synthetic and self.last_call_updates:
+        scrutinee_updates = list(self.last_call_updates)
+        if (expression_arms or synthetic) and scrutinee_updates:
             environment = dict(environment)
             self._consume_call_updates(environment, value_node)
         if synthetic and expected_scrutinee_type == _BOOL:
@@ -1733,6 +1765,19 @@ class _PatternsMixin:
         )
         initial_uninit_out = set(self.uninitialized_out_params)
         arm_uninit_sets: list[set[str]] = []
+        # Pack the value with the outer places that a branch could change. This
+        # keeps writes inside the same constructor binders and guards as the value.
+        guard_state = synthetic and expression_arms and any(self.node(arm["value"])["kind"] == "guard_scope" for arm in cases)
+        # Keep a direct Boolean decision visible to the loan checker, which
+        # correlates a chosen view with writes under the same condition.
+        boolean_choice = (scrutinee_type == _BOOL and len(rows) == 2 and rows[0].patterns[0].kind == "bool"
+                          and rows[1].patterns[0].kind in {"bool", "wild"} and all(row.arm.get("guard") is None for row in rows))
+        arm_updates: dict[bool, list[tuple[Node, _Binding, _Term | None]]] = {}
+        state_names: tuple[str, ...] = ()
+        if expression_arms and not guard_state and not boolean_choice and motive_body is None:
+            state_names = self._match_state_names(cases, environment)
+        written: dict[str, Node] = {}
+        value_type = expected
 
         def note_forwarding(
             index: int, value_node: Node, value: _Term, pattern_term: _Term, arm_env: dict[str, _Binding],
@@ -1906,26 +1951,36 @@ class _PatternsMixin:
                             self.readonly_in_params.add(name)
 
                 def evaluate_arm(extra_facts: tuple[_Binding, ...]) -> _Term:
-                    nonlocal inferred_result
+                    nonlocal inferred_result, value_type
                     leaf_expected = (self.substitute(motive_body, root_var_id, leaf_pattern)
-                                     if motive_body is not None else inferred_result)
+                                     if motive_body is not None else value_type if state_names else inferred_result)
                     if expression_arms:
-                        if synthetic:
-                            self.uninitialized_out_params = set(initial_uninit_out)
+                        self.uninitialized_out_params = set(initial_uninit_out)
                         value_node = self.node(arm["value"])
-                        prior_writes = len(self.last_call_updates)
                         if leaf_expected is None:
                             evaluated = self.expression(value_node, arm_env)
-                            inferred_result = evaluated.type
+                            value_type = inferred_result = evaluated.type
                             value = evaluated.term
                         else:
                             value = self.check(value_node, leaf_expected, arm_env)
-                        if len(self.last_call_updates) != prior_writes:
-                            raise self.fail("unsupported", "[PHASE0_TRIPWIRE:ELAB-CALL_STATE-45a26964] use an explicit branch", value_node)
+                        after = dict(environment)
+                        if self.last_call_updates and boolean_choice and leaf_pattern.kind == "bool":
+                            arm_updates[bool(leaf_pattern.value)] = self.last_call_updates
+                            self.last_call_updates = []
+                        elif self.last_call_updates:
+                            for target, _, _ in self.last_call_updates:
+                                name, root = self._operand_root(target)
+                                if name not in state_names:
+                                    raise self.fail("unsupported", "conditional write needs a mutable outer place", target)
+                                written[name] = root
+                            self._consume_call_updates(after, value_node)
                         if forwardable:
                             note_forwarding(first.arm_index, value_node, value, leaf_pattern, arm_env)
-                        if synthetic:
-                            arm_uninit_sets.append(set(self.uninitialized_out_params))
+                        arm_uninit_sets.append(set(self.uninitialized_out_params))
+                        if state_names:
+                            packed = self._pack_guard_state(state_names, after, _Binding(value, cast("_Term", value_type)))
+                            inferred_result = packed.type
+                            return packed.term
                         return value
                     block_node = {"kind": "block", "span": arm["span"], "statements": arm["statements"]}
                     self.uninitialized_out_params = set(initial_uninit_out)
@@ -2521,6 +2576,10 @@ class _PatternsMixin:
         term = compile_matrix([(root_var, scrutinee.term, scrutinee_type)], rows, root_var)
         result_type = (self.substitute(motive_body, root_var_id, scrutinee.term)
                        if motive_body is not None else cast("_Term", inferred_result))
+        joined: dict[str, _Binding] = {}
+        if state_names:
+            joined, result = self._unpack_guard_state(state_names, environment, _Binding(term, result_type))
+            term, result_type = result.term, result.type
         if not synthetic:
             for arm_index, arm in enumerate(cases):
                 if arm_index in local_visited:
@@ -2556,6 +2615,18 @@ class _PatternsMixin:
             for s in arm_uninit_sets:
                 merged_uninit |= s
             self.uninitialized_out_params = merged_uninit
+        if expression_arms and not guard_state:
+            if arm_updates:
+                self._join_operand_updates(
+                    environment, node, scrutinee.term, arm_updates.get(True, []), arm_updates.get(False, []),
+                )
+            if scrutinee_updates:
+                self.last_call_updates = [*scrutinee_updates, *self.last_call_updates]
+            if state_names:
+                for name, root in written.items():
+                    if name in self.uninitialized_out_params:
+                        raise self.fail("type", f"conditional write can leave 'out' parameter '{name}' uninitialized", root)
+                    self.last_call_updates.append((root, joined[name], None))
         if forwardable:
             observe(self, "HOLDFAST126", node, "match reconstructs its scrutinee unchanged"
                     if len(forwarded_arms) == 2 and self.resolve(result_type) == self.resolve(scrutinee.type) else None)

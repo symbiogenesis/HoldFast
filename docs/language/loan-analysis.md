@@ -781,6 +781,12 @@ The [source replay](../../tools/tests/test_holdfast_value_order.py#_value_before
 checks the elaborated result and writeback in Rocq and exercises every
 initial byte in C11 at `-O0` and `-O2`. A [shared argument](../../tools/tests/test_holdfast_value_order.py#_shared_loan)
 must reject the overlapping write.
+The [reverse order and repeated calls](../../tools/tests/test_holdfast_value_order.py#_later_read)
+check later reads, selected branches and short-circuit writeback.
+[Span stores](../../tools/tests/test_holdfast_value_order.py#_span_arguments)
+save the index before the value expression changes it.
+A [division refusal](../../tools/tests/test_holdfast_value_order.py#_stale_precondition)
+checks that a fact about the old denominator cannot justify a later division.
 
 [Release qualification](../../PLAN.md#q25cd) checks the
 [two-phase receiver rule](core-design.md#two-phase-receiver-borrows) with
