@@ -475,9 +475,12 @@ def _run_check_assurance(root: Path, args: argparse.Namespace) -> dict[str, obje
 def _run_compare_package_evidence(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import package_evidence
 
+    directory = args.publish_upgrade or args.verify_upgrade
+    if directory and (args.no_replay or not (args.client_module or args.client_source)):
+        raise ValueError("upgrade publication and verification require kernel replay and a frozen caller")
     client_source = holdfast_parser.read_source(args.client_source) if args.client_source is not None else None
     client_rocq = args.client_rocq_check.read_text(encoding="utf-8") if args.client_rocq_check is not None else None
-    return package_evidence.compare_locked_packages(
+    report = package_evidence.compare_locked_packages(
         root,
         args.baseline_workspace,
         args.baseline_lock,
@@ -488,7 +491,18 @@ def _run_compare_package_evidence(root: Path, args: argparse.Namespace) -> dict[
         client_rocq_check=client_rocq,
         replay_rocq=not args.no_replay,
         match_theorems=args.match_theorems,
+        review_api=directory is not None,
     )
+    if directory is not None:
+        from toolchain import release_upgrade
+
+        if ((args.client_source and holdfast_parser.read_source(args.client_source) != client_source)
+                or (args.client_rocq_check and args.client_rocq_check.read_text(encoding="utf-8") != client_rocq)):
+            raise ValueError("frozen caller inputs changed during replay")
+        release_upgrade.publish_or_verify(report, directory, verify=args.verify_upgrade is not None)
+        del report["api_signatures"]
+        report["accepted"] = report["verdict"] == "compatible-source-verified"
+    return report
 
 
 def _run_qualify_retained_caller(root: Path, _args: argparse.Namespace) -> dict[str, object]:
@@ -2062,6 +2076,9 @@ def _argument_parser() -> argparse.ArgumentParser:
     pkg_evidence.add_argument("--no-replay", action="store_true", help="skip Rocq kernel replay")
     pkg_evidence.add_argument("--match-theorems", action="store_true", help="find and replay equivalent theorem statements")
     pkg_evidence.add_argument("--human", action="store_true", help="render a plain-text review summary")
+    upgrade = pkg_evidence.add_mutually_exclusive_group()
+    upgrade.add_argument("--publish-upgrade", type=Path, metavar="DIR", help="write signatures, semantic diff and migration guide")
+    upgrade.add_argument("--verify-upgrade", type=Path, metavar="DIR", help="regenerate and compare the complete upgrade review")
     retained_caller = commands.add_parser(
         "qualify-retained-caller", help="cold-replay one saved caller proof with two locked providers",
     )
@@ -3036,7 +3053,7 @@ def _dispatch_parsed(
         from toolchain import package_evidence
 
         print(package_evidence.format_human(cast("dict[str, object]", output)))
-        return 0
+        return 1 if output.get("accepted") is False else 0
     print(json.dumps(output, indent=2, sort_keys=True))
     if args.command == "migration" and output["status"] != "agreed":
         return 1

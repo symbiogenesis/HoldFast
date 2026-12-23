@@ -10,19 +10,32 @@ from pathlib import Path
 from string import Template
 from typing import cast
 
-from toolchain import assurance_presets, contract_diff, packages, parser, solver_ledger
+from toolchain import (
+    assurance_presets,
+    contract_diff,
+    package_evidence,
+    packages,
+    parser,
+    release_upgrade,
+    solver_ledger,
+)
 from toolchain.ast import HoldFastError
 from toolchain.atomic import atomic_path
 from toolchain.documentation import DocumentationSource
 from toolchain.elaborate import elaborate_package
 from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import canonical_bytes
 
 WORKSPACE = "examples/math-packages"
 LOCK = "reference/guide.lock.json"
 PAGE = "reference/index.html"
 STARTER_LOCK = "examples/settings.lock.json"
-FILES = (LOCK, PAGE, STARTER_LOCK)
+SIGNATURES = "reference/signatures.json"
+UPGRADE = "reference/finite-maps"
+MAP_LOCKS = {"v1": f"{UPGRADE}/baseline.lock", "v2": f"{UPGRADE}/candidate.lock"}
+FILES = (LOCK, PAGE, STARTER_LOCK, SIGNATURES, *MAP_LOCKS.values(),
+         *(f"{UPGRADE}/{name}" for name in release_upgrade.FILES))
 _TASKS = {"Look up a key", "Fill a buffer", "Decode bytes", "Find a proof"}
 
 
@@ -145,7 +158,26 @@ def _render(entries: Mapping[str, Entry], tasks: dict[str, str], links: Mapping[
     ).encode()
 
 
-def render(root: Path, artifacts: Path, *, replay_rocq: bool) -> bytes:
+def _upgrade(root: Path, artifacts: Path, *, replay_rocq: bool) -> dict[str, bytes]:
+    workspace = artifacts / WORKSPACE
+    caller = parser.read_source(workspace / "roster/v1/Shifts.hf")
+    report = package_evidence.compare_locked_packages(
+        root, workspace, artifacts / MAP_LOCKS["v1"], workspace, artifacts / MAP_LOCKS["v2"],
+        client_source=caller, client_module="Roster.Shifts", replay_rocq=replay_rocq, review_api=True,
+    )
+    files = release_upgrade.render(report, replay_rocq=replay_rocq)
+    if report["baseline_root"] != ["finite-maps", "v1"] or report["candidate_root"] != ["finite-maps", "v2"]:
+        raise ValueError("wrong finite-maps upgrade selection")
+    replay = cast("dict[str, object]", report["client_replay"])
+    if (replay["candidate_client_error"] or replay["baseline_client_error"]
+            or report["trust_violations"] or replay["added_kernel_assumptions"]):
+        raise ValueError("the roster upgrade must preserve the frozen caller without expanding trust")
+    return {f"{UPGRADE}/{name}": data for name, data in files.items()}
+
+
+def render(
+    root: Path, artifacts: Path, *, replay_rocq: bool, release_locks: Mapping[str, str] | None = None,
+) -> dict[str, bytes]:
     """Reconstruct a page only after checking the imports, examples and reviewed catalog."""
     workspace, lock = artifacts / WORKSPACE, artifacts / LOCK
     raw, closure, outputs = packages.checked_modules(root, workspace, lock, linked_proofs=True)
@@ -175,15 +207,26 @@ def render(root: Path, artifacts: Path, *, replay_rocq: bool) -> bytes:
     page = _render(entries, catalog["tasks"], links, {spec["example"]: refusal},
                    sha256_bytes(raw), replay_rocq=replay_rocq)
     packages.recheck_locked_inputs(root, workspace, lock, raw)
-    return page
+    inventory = {LOCK: package_evidence.public_signatures(raw, closure, outputs)}
+    for path, base in (release_locks or {}).items():
+        checked = packages.checked_modules(root, artifacts / base, artifacts / path)
+        inventory[path] = package_evidence.public_signatures(*checked)
+    return {
+        PAGE: page, SIGNATURES: canonical_bytes({"schema": 1, "locks": inventory}) + b"\n",
+        **_upgrade(root, artifacts, replay_rocq=replay_rocq),
+    }
 
 
-def publish(root: Path, artifacts: Path, *, replay_rocq: bool) -> None:
+def publish(
+    root: Path, artifacts: Path, *, replay_rocq: bool, release_locks: Mapping[str, str] | None = None,
+) -> None:
     if any((artifacts / rel).resolve() != artifacts.resolve() / rel for rel in FILES):
         raise ValueError("reference destination follows a filesystem alias")
-    (artifacts / LOCK).parent.mkdir(parents=True, exist_ok=True)
+    (artifacts / UPGRADE).mkdir(parents=True, exist_ok=True)
     packages.lock_package(root, artifacts / WORKSPACE, "guide", "v1", artifacts / LOCK)
     packages.lock_package(root, artifacts / WORKSPACE, "settings", "v1", artifacts / STARTER_LOCK)
-    page = render(root, artifacts, replay_rocq=replay_rocq)
-    with atomic_path(artifacts / PAGE) as pending:
-        pending.write_bytes(page)
+    for revision, rel in MAP_LOCKS.items():
+        packages.lock_package(root, artifacts / WORKSPACE, "finite-maps", revision, artifacts / rel)
+    for path, data in render(root, artifacts, replay_rocq=replay_rocq, release_locks=release_locks).items():
+        with atomic_path(artifacts / path) as pending:
+            pending.write_bytes(data)

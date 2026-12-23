@@ -291,6 +291,30 @@ def _module_owners(closure: packages.Closure) -> dict[str, str]:
     return owners
 
 
+def public_signatures(
+    raw: bytes, closure: packages.Closure, outputs: Mapping[str, CheckedElaboration],
+) -> Object:
+    """Project the same public syntax as [contract comparison](contract_diff.py) from a checked lock."""
+    owners = _module_owners(closure)
+    rows = cast("dict[str, Object]", closure.lock["packages"])
+    modules: Object = {}
+    for module in sorted(closure.sources):
+        ast = cast("contract_diff.Node", strip_spans(json.loads(outputs[module].syntax)["ast"]))
+        declarations, resolution = contract_diff.public_interface(ast)
+        package = owners[module]
+        row = rows[package]
+        modules[module] = {
+            "package": package, "revision": row["revision"], "instance": row["instance"],
+            "edition": row["edition"], "target": row["target"],
+            "source_sha256": outputs[module].source_sha256,
+            "declarations": declarations, "resolution": resolution,
+        }
+    return {
+        "schema": 1, "root": closure.lock["root"], "lock_sha256": sha256_bytes(raw),
+        "producer": closure.lock["producer"], "modules": modules,
+    }
+
+
 def _public_declarations_in_ast(ast: contract_diff.Node) -> dict[str, contract_diff.Node]:
     declarations: dict[str, contract_diff.Node] = {}
     for raw_decl in cast("Sequence[contract_diff.Node]", ast["declarations"]):
@@ -943,6 +967,7 @@ def _aggregate_contract_diffs(
     baseline_outputs: dict[str, CheckedElaboration],
     candidate_closure: packages.Closure,
     candidate_outputs: dict[str, CheckedElaboration],
+    *, semantic: bool,
 ) -> tuple[Object, set[str], list[str]]:
     b_mods = set(baseline_closure.sources)
     c_mods = set(candidate_closure.sources)
@@ -978,6 +1003,7 @@ def _aggregate_contract_diffs(
             b_tree,
             candidate_closure.sources[mod],
             c_tree,
+            semantic=semantic,
         )
         module_diffs[mod] = mod_diff
         record_names(mod, cast("list[Object]", mod_diff["named_clauses"]))
@@ -1038,14 +1064,14 @@ def _aggregate_contract_diffs(
 
     for mod in added_modules:
         tree = cast("contract_diff.Node", json.loads(candidate_outputs[mod].syntax))
-        pub_decls = _public_declarations_in_ast(cast("contract_diff.Node", tree["ast"]))
+        pub_decls, _ = contract_diff.public_interface(cast("contract_diff.Node", tree["ast"]))
         record_names(mod, contract_diff.label_changes({}, pub_decls))
         for name, decl in pub_decls.items():
             added_public[f"{mod}.{name}"] = strip_spans(decl)
 
     for mod in removed_modules:
         tree = cast("contract_diff.Node", json.loads(baseline_outputs[mod].syntax))
-        pub_decls = _public_declarations_in_ast(cast("contract_diff.Node", tree["ast"]))
+        pub_decls, _ = contract_diff.public_interface(cast("contract_diff.Node", tree["ast"]))
         record_names(mod, contract_diff.label_changes(pub_decls, {}))
         for name, decl in pub_decls.items():
             qname = f"{mod}.{name}"
@@ -1171,6 +1197,7 @@ def compare_locked_packages(
     domain_witnesses: Sequence[DomainWitness] = (),
     replay_rocq: bool = True,
     match_theorems: bool = False,
+    review_api: bool = False,
 ) -> Object:
     """Compare two locked HoldFast package closures at the `source-verified` endpoint."""
     b_loaded = _load_checked_closure(root, baseline_ws, baseline_lock)
@@ -1189,7 +1216,7 @@ def compare_locked_packages(
     c_raw, c_closure, c_outputs = c_loaded
 
     diff_summary, risk_flags, breaking_reasons = _aggregate_contract_diffs(
-        b_closure, b_outputs, c_closure, c_outputs,
+        b_closure, b_outputs, c_closure, c_outputs, semantic=review_api and replay_rocq,
     )
     changed_prior_postconditions = cast("dict[str, list[int]]", diff_summary["changed_prior_postconditions"])
     if match_theorems:
@@ -1420,6 +1447,18 @@ def compare_locked_packages(
     uncovered_postconditions = {declaration: clauses for declaration, clauses in uncovered_postconditions.items() if clauses}
 
     incomplete_reasons: list[str] = []
+    if review_api and replay_rocq:
+        for module, delta in cast("dict[str, Object]", diff_summary["modules"]).items():
+            directions = cast("Object", delta["semantic"])
+            for row in cast("list[Object]", directions["clauses"]):
+                # Only the conjunction decides compatibility when clauses move.
+                if row["index"] is not None:
+                    continue
+                finding = f"{module}.{row['declaration']} {row['role']} {row['verdict']}"
+                if row["verdict"] in ("breaking-weakening", "breaking-strengthening"):
+                    breaking_reasons.append(finding)
+                elif row["verdict"] not in ("equivalent", "compatible-refinement"):
+                    incomplete_reasons.append(finding)
     if uncovered_postconditions:
         incomplete_reasons.append(
             "changed prior postconditions lack declaration-bound frozen caller replay on "
@@ -1443,7 +1482,7 @@ def compare_locked_packages(
     else:
         verdict = "compatible-source-verified"
 
-    return {
+    report: Object = {
         "schema": 1,
         "endpoint": "source-verified",
         "verdict": verdict,
@@ -1493,6 +1532,14 @@ def compare_locked_packages(
             "dropped_witnesses": dropped_witnesses,
         },
     }
+    if review_api:
+        report["api_signatures"] = {
+            "baseline": public_signatures(b_raw, b_closure, b_outputs),
+            "candidate": public_signatures(c_raw, c_closure, c_outputs),
+        }
+        packages.recheck_locked_inputs(root, baseline_ws, baseline_lock, b_raw)
+        packages.recheck_locked_inputs(root, candidate_ws, candidate_lock, c_raw)
+    return report
 
 
 def format_human(report: Mapping[str, object]) -> str:

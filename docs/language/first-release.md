@@ -396,7 +396,8 @@ sets). In syntax mode, it flags structural weakening indicators (a dropped
 `ensures` clause, an added `requires` clause, a removed `ensures` conjunct, or
 a removed `!` prohibition), compares syntax without source locations or
 comments, includes contracts and effect clauses, retains transparent definition
-bodies, and omits top-level executable function and theorem/lemma bodies. This
+bodies, and omits executable function and theorem/lemma bodies, including
+those on nested members. This
 syntax mode treats changes to binder spelling and equivalent expressions as
 differences and gives no semantic compatibility, kernel assumption or runtime
 permission verdict.
@@ -435,6 +436,58 @@ The local [client replay command](../tooling/elaboration-prototype.md#client-upg
 keeps client and dependency sources fixed and elaborates both revisions, including
 exhaustiveness and proof obligations exercised by those clients. Release
 qualification also requires its kernel, ABI and target-specific evidence.
+
+### Offline upgrade reviews
+
+The [offline library](../tooling/authoring-tools.md#offline-library-reference)
+links to `artifacts/reference/signatures.json`. Its `locks` table covers the
+guide graph and the [release packages](../../tools/README.md#offline-release-closure).
+Each entry binds a lock digest and its compiler identity to the package,
+revision, instance, source digest, public declarations and resolution context
+of every module. The declarations use the same location-free projection as
+[`diff-contract`](../../tools/toolchain/contract_diff.py), including transparent
+definitions and inherited method bounds.
+
+To review two package versions, lock both with the same compiler and select a
+[frozen caller](../assurance/workflow-contract.md#reviewing-a-public-contract-change).
+For example, from a checkout with an `out` directory, run the following commands.
+
+```console
+python tools/run.py holdfast-parser lock-package examples/math-packages finite-maps v1 --output out/maps-v1.lock
+python tools/run.py holdfast-parser lock-package examples/math-packages finite-maps v2 --output out/maps-v2.lock
+python tools/run.py holdfast-parser compare-package-evidence examples/math-packages out/maps-v1.lock examples/math-packages out/maps-v2.lock --client-source examples/math-packages/roster/v1/Shifts.hf --publish-upgrade out/maps-review
+```
+
+The last command writes a new directory. Use `--verify-upgrade out/maps-review`
+in place of `--publish-upgrade out/maps-review` with the same inputs to regenerate
+and byte-check the three files. Both modes require kernel replay. A locked
+`--client-module` shared by both versions can replace `--client-source`.
+
+| File | Review question |
+| --- | --- |
+| `signatures.json` | Which public declarations and resolution context did this compiler see on each side? |
+| `api-diff.json` | Which clauses changed, what did each directional proof or counterexample establish, which assumptions changed on each dependency path and did the frozen caller replay? |
+| `UPGRADE.md` | Which exports, proofs and premises need attention before changing the lock? |
+
+The checker considers the conjunction for repeated clauses. A breaking
+implication blocks acceptance even if the selected caller still passes.
+An unknown direction leaves the review incomplete. Directional results cannot
+override a missing caller proof, a failed domain check or expanded trust.
+Stale locks, invalid inputs and failed baseline replay prevent publication.
+Both commands return zero only for `compatible-source-verified`. A completed
+negative review still writes the evidence and returns a nonzero status.
+
+The guide lists foreign bindings in the candidate with their dependency
+paths and package instances. Recheck the
+[root grants](../extensions/assurance-profiles.md#root-approval-for-foreign-dependencies)
+after relocking. An unchanged logical premise can require a new grant when
+the owning package instance changes.
+
+The example above returns nonzero. The [roster caller](../../examples/math-packages/roster/v1/Shifts.hf)
+replays with both versions, but the public transparent definitions of
+`Fill`, `Repeat` and `Set` change. The offline bundle includes this example
+under `artifacts/reference/finite-maps/`. A diagnostic bundle labels skipped
+kernel checks and omits the directional proofs.
 
 ## Public standard library
 
