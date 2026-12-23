@@ -1734,9 +1734,12 @@ class _IntrinsicsMixin:
             left_b = _Binding(self.check(left_node, _BOOL, environment), _BOOL)
             short_circuit(self, right_node, operator, left_b.term, environment)
             if operator in {"&&", "||", "==>"}:
+                prior_writes = len(self.last_call_updates)
                 self.active_facts.append(self._negate_bool_term(left_b.term) if operator == "||" else left_b.term)
                 try:
                     right_b = _Binding(self.check(right_node, _BOOL, environment), _BOOL)
+                    if len(self.last_call_updates) != prior_writes:
+                        raise self.fail("unsupported", "[PHASE0_TRIPWIRE:ELAB-CALL_STATE-45a26964] use an explicit branch", right_node)
                 finally:
                     self.active_facts.pop()
             else:
@@ -3883,6 +3886,8 @@ class _IntrinsicsMixin:
     def expression(
         self: _Elaborator, node: Node, environment: dict[str, _Binding], *, standalone_call: bool = False
     ) -> _Binding:
+        if self.last_call_updates and node["kind"] == "name":
+            raise self.fail("unsupported", "[PHASE0_TRIPWIRE:ELAB-CALL_STATE-45a26964] save the earlier call first", node)
         binding = self._expression(node, environment, standalone_call=standalone_call)
         if self.in_executable_function and not self.in_inline_proof:
             self._note_runtime_type(node, binding.type)

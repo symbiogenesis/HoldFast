@@ -148,9 +148,24 @@ int main(void) {
     sync_lowering.verify_lowered_c(lowered, driver)
 
 
+def _later_read() -> None:
+    with parser.cached_build(TOOLS.parent) as compiled:
+        for probe in (
+            b"public byte After(ref byte p) => First(Bump(ref p), p);",
+            b"public bool Both(ref byte p, bool go) => go && Bump(ref p) == 8u8;",
+            b"public byte Choice(ref byte p, bool go) => if (go) Bump(ref p) else p;",
+        ):
+            source = SOURCE + probe
+            parsed = parser.parse_source(compiled, source, surface=True)
+            with raises(HoldFastError, msg="a stale write reached the proof model") as error:
+                elaborate.elaborate(source, parsed)
+            ensure("[PHASE0_TRIPWIRE:ELAB-CALL_STATE-45a26964]" in str(error.exception), str(error.exception))
+
+
 def cases() -> list[Case]:
     return [
         Case("save a value before a later call modifies its storage", _value_before_call, lane="toolchain"),
         Case("a shared argument still blocks the nested write", _shared_loan, lane="toolchain"),
         Case("ordered evaluation and guarded comparison across expression forms", _sibling_values, lane="toolchain"),
+        Case("later reads and guarded writes follow the path taken", _later_read, lane="toolchain"),
     ]

@@ -1913,12 +1913,15 @@ class _PatternsMixin:
                         if synthetic:
                             self.uninitialized_out_params = set(initial_uninit_out)
                         value_node = self.node(arm["value"])
+                        prior_writes = len(self.last_call_updates)
                         if leaf_expected is None:
                             evaluated = self.expression(value_node, arm_env)
                             inferred_result = evaluated.type
                             value = evaluated.term
                         else:
                             value = self.check(value_node, leaf_expected, arm_env)
+                        if len(self.last_call_updates) != prior_writes:
+                            raise self.fail("unsupported", "[PHASE0_TRIPWIRE:ELAB-CALL_STATE-45a26964] use an explicit branch", value_node)
                         if forwardable:
                             note_forwarding(first.arm_index, value_node, value, leaf_pattern, arm_env)
                         if synthetic:
