@@ -1756,6 +1756,12 @@ def _run_check_packet_source_core(root: Path, args: argparse.Namespace) -> dict[
     )
 
 
+def _run_check_packet_rust(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import packet_rust
+
+    return packet_rust.qualify(root, args.receipt)
+
+
 def _run_check_packet_clight(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import packet_clight
 
@@ -2497,6 +2503,9 @@ def _argument_parser() -> argparse.ArgumentParser:
     )
     c_pkt_src.set_defaults(report=_run_check_packet_source_core)
     c_pkt_src.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    rust = commands.add_parser("check-packet-rust", help="check the safe Rust packet binding on AArch64 Linux")
+    rust.add_argument("--receipt", type=Path, help="bind the trial to this local compiler-backed first-slice receipt")
+    rust.set_defaults(report=_run_check_packet_rust)
     for name, run, description in (
         ("check-packet-clight", _run_check_packet_clight,
          "check Q39 typed sites and replay the packet sums, guards and read offset in Clight"),

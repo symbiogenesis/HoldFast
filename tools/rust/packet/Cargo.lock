@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+version = 4
+
+[[package]]
+name = "holdfast-packet"
+version = "0.1.0"
+
+[[package]]
+name = "packet-client"
+version = "0.1.0"
+dependencies = [
+ "holdfast-packet",
+]

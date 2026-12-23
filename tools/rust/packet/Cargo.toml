@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+[workspace]
+members = ["validator", "client"]
+resolver = "3"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
