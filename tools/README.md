@@ -68,7 +68,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-site --output out/site` | host / guest | Build the [GitHub Pages site](../docs/tooling/playground.md#language-guides-and-discovery) into a new directory |
 | `python tools/run.py holdfast-parser` | guest (`[wsl]`) | Menhir parser build/qualification, syntax campaigns, dependent elaboration, first-slice harness, and Rocq kernel replay |
 | `python tools/run.py holdfast-parser parse SOURCE [--surface]` | guest | Emit the development parser's [located JSON syntax](../docs/tooling/parser.md#acceptance-and-commands) using the pure grammar by default or the wider grammar with `--surface` |
-| `python tools/run.py holdfast-parser model-check SOURCE MACHINE [--max-states N\|--trace FILE]` | guest | Check reachable invariants and transition coverage in a [finite-state machine](../docs/language/reference.md#finite-state-model-checking) or replay a recorded prefix |
+| `python tools/run.py holdfast-parser model-check SOURCE MACHINE [--trace FILE\|[--max-states N] [--observer EXE]]` | guest | Check a [finite-state machine](../docs/language/reference.md#finite-state-model-checking), [exercise every reachable edge](../docs/tooling/model-checking.md#checking-every-edge) or replay a recorded prefix |
 | `python tools/run.py holdfast-parser fmt FILE --check` | guest | Check [canonical mathematical layout](../docs/tooling/authoring-tools.md#formatting-and-linting-mathematical-source). Omit `--check` to apply the checked formatting. |
 | `python tools/run.py holdfast-parser fmt FILE --syntax-only` | guest | Apply canonical mathematical layout during semantic or proof repair. Add `--check` to leave the source untouched. |
 | `python tools/run.py holdfast-parser fmt - --syntax-only` | guest | Read a UTF-8 editor buffer from standard input and return its canonical layout on standard output. |
@@ -78,7 +78,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser build-package WORKSPACE LOCK [--output BUNDLE] [--borrow-origins]` | guest | Check the locked module graph, elaborate in dependency order and optionally publish the bound Gallina bundle or report [observed return origins](../docs/language/loan-analysis.md#borrow-research-trials) |
 | `python tools/run.py holdfast-parser diff-contract BASELINE CANDIDATE [--semantic] [--human]` | guest | Compare [public contracts](../docs/language/first-release.md#public-api-evolution) and optionally replay both directions in Rocq or render a plain-text summary |
 | `python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK [--preset safe\|contracted\|complete\|--policy FILE] [--replay [--show MODULE.NAME]\|--verify-report FILE]` | guest | Check [root grants](../docs/extensions/assurance-profiles.md#root-approval-for-foreign-dependencies) and publish or cold-verify the locked [proof inventory](../docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) |
-| `python tools/run.py holdfast-parser compare-package-evidence B_WS B_LOCK C_WS C_LOCK [--human]` | guest | Compare locked package guarantees, transitive assumptions, and opaque client Rocq replay under the [upgrade contract](../docs/assurance/workflow-contract.md#reviewing-a-public-contract-change) |
+| `python tools/run.py holdfast-parser compare-package-evidence B_WS B_LOCK C_WS C_LOCK [--human] [--client-module MODULE\|--client-source FILE] [--publish-upgrade DIR\|--verify-upgrade DIR]` | guest | Compare locked package guarantees, transitive assumptions and opaque client Rocq replay. Publish or verify an [offline upgrade review](../docs/language/first-release.md#offline-upgrade-reviews) with a frozen caller. |
 | `python tools/run.py holdfast-parser qualify-retained-caller` | guest | Cold-replay the same opaque caller proof with two locked providers and report the proof and provider identities |
 | `python tools/run.py holdfast-parser qualify-retained-native-caller` | guest | Replay two copy-service layouts and [link the same frozen native caller](#retained-native-caller-trial) against both |
 | `python tools/run.py holdfast-parser test-package MANIFEST [--case NAME] [--list]` | guest | Run or list [package-owned cases](../docs/tooling/tooling-protocols.md#package-owned-acceptance-cases) |
@@ -232,6 +232,13 @@ incorrect snapshot, `counterexample` for a failed property (both exit 1), or
 `incomplete` (exit 2) on work exhaustion. Exploration and replay both check
 `always` clauses on every transition, including repeated states.
 
+Use `--observer EXE` with a trusted executable to [check every reachable edge](../docs/tooling/model-checking.md#checking-every-edge).
+Each run starts from reset and follows a shortest prefix to one edge.
+The observer reads action names and prints one JSON snapshot per line,
+including the reset state. A mismatch identifies the first divergent step.
+The [copy observer test](tests/test_holdfast_model_check_copy.py) builds
+the C11 observer at two optimization levels and replays recorded failures.
+
 The arena example starts with a live device grant and explores cancellation,
 completion, release, reissue and a late completion. It models the safety of
 those protocol steps within two generations. The actual device binding, arena
@@ -245,8 +252,9 @@ trial. [Model semantics](../docs/language/reference.md#finite-state-model-checki
 Use `test --canary` for quick feedback while changing a checker. The
 [pinned cases](toolchain/test_canaries.py) exercise packet evidence,
 erasure, optimizer traps, incremental reads and conversion. Linux and WSL
-also run the native cases, including locked map clients, stale provider
-inputs and proof probes. Run `python3 tools/run.py test --canary` inside
+also run the native cases, including left-to-right argument evaluation,
+locked map clients, stale provider inputs and proof probes.
+Run `python3 tools/run.py test --canary` inside
 WSL for that coverage. Add `--list` to check the case names and prerequisites
 without executing the cases.
 
@@ -363,6 +371,15 @@ Open `artifacts/reference/index.html` in the installed directory for the
 [searchable library and proof reference](../docs/tooling/authoring-tools.md#offline-library-reference).
 Its package lock binds the catalog, library sources and importing examples.
 The verifier rebuilds the index and rechecks the documented failure.
+
+Read `artifacts/reference/signatures.json` for the compiler-matched public
+interfaces. The [upgrade review](../docs/language/first-release.md#offline-upgrade-reviews)
+in `artifacts/reference/finite-maps/UPGRADE.md` explains how a changed public
+definition affects compatibility even when the frozen caller still passes.
+For your own package pair, add `--client-module MODULE --publish-upgrade DIR`
+to `compare-package-evidence`. Keep `signatures.json`, `api-diff.json` and
+`UPGRADE.md` together. Repeat with `--verify-upgrade DIR` to check the
+retained files against fresh replay.
 
 Run `holdfast-parser qualify-release-closure --output DIR` to compare two cold
 builds, exercise the packet walkthrough, and publish the offline bundle. The
