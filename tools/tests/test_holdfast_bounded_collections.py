@@ -145,7 +145,7 @@ def _model() -> None:
     snapshot, = [name for name in solver_ledger.math_exports(generated) if name.endswith("_Snapshot_ensures_0")]
     fifo_laws = ("contents_length", "contents_index", "slot_position", "live_slot_location", "enqueue_fifo",
                  "dequeue_fifo", "enqueue_slot", "dequeue_slot", "drain_fifo", "enqueue_drain",
-                 "move_fifo_byte", "move_fifo", "move_fifo_reads")
+                 "move_fifo_byte", "move_fifo", "move_read_order", "move_fifo_reads")
     slot_laws = ("physical_byte", "iteration_step", "walk_prefix", "relocate_backing",
                  "generated_transfer", "prefix_byte", "paired_walk")
     axioms, _, _ = rocq_cache.verify_gallina_units(
@@ -155,6 +155,7 @@ def _model() -> None:
             ("bounded_bytes.v", generated.encode()),
             ("bounded_collections.v", laws.encode()),
             ("bounded_words.v", graded_core_closure.bounded_words_gallina()),
+            ("owned_fifo.v", (rocq / "owned_fifo.v").read_bytes()),
             ("bounded_fifo.v", fifo.encode()),
             ("runtime_ownership.v", (rocq / "runtime_ownership.v").read_bytes()),
             ("bounded_collection_slots.v", slots.encode()),

@@ -1,7 +1,7 @@
 (* SPDX-License-Identifier: Apache-2.0 *)
 
 From Stdlib Require Import ZArith Lia Lists.List Bool.Bool.
-Require Import bounded_bytes bounded_words.
+Require Import bounded_bytes bounded_words owned_fifo.
 Import HoldFast_Collections_Bytes.
 
 (* Interpret the [byte ring](../../examples/math-packages/collections/v1/Bytes.hf)
@@ -467,26 +467,28 @@ Qed.
 
 (* The physical source indices of the two contiguous copies. *)
 Definition move_reads s h n :=
-  let k := value (len s) - value h in
-  seq (value h) (Nat.min (value n) k) ++ seq 0 (value n - k).
+  OwnedFifo.runs (value (len s)) (value h) (value n).
+
+Theorem move_read_order s h n i :
+  valid s h n -> i < value n ->
+  nth_error (move_reads s h n) i = Some (value (slot (len s) h i)).
+Proof.
+  intros wf inside. rewrite (proj1 (live_slot_location s h n i wf inside)).
+  destruct wf. unfold move_reads. apply OwnedFifo.runs_index; lia.
+Qed.
 
 Theorem move_fifo_reads s h n :
   valid s h n ->
   length (move_reads s h n) = value n /\
   forall p, In (value p) (move_reads s h n) <-> live_slot s h n p.
 Proof.
-  intros [live head]. unfold move_reads. cbv zeta.
-  split; [rewrite length_app, !length_seq; lia|].
-  intro p. rewrite in_app_iff, !in_seq. split.
-  - intros [tail|prefix].
-    + exists (value p - value h). split; [lia|].
-      apply value_inj. rewrite slot_position by lia.
-      destruct (Nat.ltb_spec0 (value p - value h) (value (len s) - value h)); lia.
-    + exists (value p + (value (len s) - value h)). split; [lia|].
-      apply value_inj. rewrite slot_position by lia.
-      destruct (Nat.ltb_spec0 (value p + (value (len s) - value h)) (value (len s) - value h)); lia.
-  - intros (i & bound & ->). rewrite slot_position by lia.
-    destruct (Nat.ltb_spec0 i (value (len s) - value h)); lia.
+  intro wf. assert (size : length (move_reads s h n) = value n) by apply OwnedFifo.runs_length.
+  split; [assumption|]. intro p. split.
+  - intro found. apply In_nth_error in found as [i loc].
+    assert (inside : i < value n) by (rewrite <- size; apply nth_error_Some; congruence).
+    exists i. split; [assumption|]. apply value_inj. rewrite move_read_order in loc by assumption.
+    congruence.
+  - intros (i & bound & ->). now apply nth_error_In with (n := i), move_read_order.
 Qed.
 
 End BoundedFifo.
