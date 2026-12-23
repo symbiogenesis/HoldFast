@@ -190,7 +190,43 @@ the artifact identities or record precisely which part of reproduction failed.
 The [measurement protocol](../assurance/workflow-contract.md#measurement-record-and-sampling)
 governs repeated runs. A sampled cycle count supports a measurement claim.
 A worst-case bound requires coverage of the declared inputs, schedules and
-target conditions.
+target conditions. The [source view](../tooling/tooling-protocols.md#runtime-costs-at-a-source-site)
+uses this record to explain costs along one path.
+
+## Rust caller trial
+
+Can a Rust application use the [packet validator](first-release.md#first-slice-qualification)
+without writing unsafe code? For this optional host trial, build a local
+Cargo crate around the generated C11 entry. Give a separate application
+only the safe interface. Pin the generator, C and Rust toolchains, ABI,
+linked object and source proof. Check the [foreign declarations](https://doc.rust-lang.org/nomicon/ffi.html)
+and [field layouts](https://doc.rust-lang.org/reference/type-layout.html#the-c-representation)
+against that build before calling it.
+
+- Take one mutable byte slice and two ranges. Check both ranges and integer
+  conversions before entry. Build the [two descriptors and result](first-release.md#foreign-entry)
+  in distinct storage, with each cursor equal to its logical base.
+  Pass valid short or overlapping ranges through to `FramingShort` without
+  constructing overlapping Rust references.
+- Decode the result as scalars. Check the discriminants, copied count,
+  tag, permissions and exact payload extent before borrowing a read-only
+  slice from the original arena at destination offset four. Report invalid
+  inputs to the adapter and inconsistent result metadata separately from
+  the four protocol errors. Neither error path returns a view.
+- Compare all five outcomes, including destination bytes and untouched
+  regions, with independent expectations. Require a Rust caller that writes
+  to the arena before a later use of the view to fail compilation, even for
+  an empty payload. Check immediate reuse after rejection and reuse after
+  the last view use. Record which disjoint writes the whole-arena borrow
+  also prevents.
+
+Keep the unsafe call private. Document what prevents out-of-bounds access,
+retained pointers and unwinding across the call. A result check cannot
+undo a bad foreign write. Report these [assumptions](../extensions/assurance-profiles.md#composition-across-mixed-assurance)
+alongside the host observations and [binding costs](#runtime-costs-and-reproducibility).
+The source proof covers neither the wrapper nor the linked host binary.
+[Deployment](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+requires its own evidence.
 
 ## Secret-processing client
 
