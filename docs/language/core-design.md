@@ -158,6 +158,16 @@ where they are used, under the [pattern scope rules](surface-grammar.md#pattern-
 Writes and calls invalidate affected current-value facts unless preservation is
 proved; immutable values and historical snapshots remain distinct from rereads.
 
+At an opaque call, instantiate the published contract with the actual
+arguments, entry snapshots and result. A guarantee guarded by success is
+available wherever the path facts establish success. Carry its dependencies
+forward through the [caller's effects](first-release.md#package-effect-contracts).
+For example, a write confined to a disjoint payload span preserves the order
+of the keys. A call that may overwrite a key needs a preservation proof
+before a later search can use that order. If the proof is missing, identify
+the search precondition and the intervening write or call that broke the
+chain. [Sort and lookup](first-release.md#composing-sort-and-lookup)
+
 A write maps `Own(r,xs)` to `Own(r,update(xs,i,b))` at fixed capacity.
 Shape changes consume the owner and return a newly indexed one by a proved
 transition. Immutable entry snapshots reflect the entry representation and

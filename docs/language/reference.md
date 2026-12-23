@@ -498,6 +498,14 @@ establish each exported `requires` clause, and the implementation establishes
 each `ensures` clause for inputs satisfying those requirements.
 [Exported contracts](../extensions/assurance-profiles.md#exported-contracts-and-scratch-claims)
 
+**Using a guarantee at the next call (D).** If preparation promises sorted
+keys on success, the success branch can pass those keys to a search that
+requires sortedness. The guarantee applies to the prepared contents. A
+later write needs to preserve the order or the caller must establish it
+again. The failure branch gets only the guarantees that apply there.
+[Branch and mutation rules](core-design.md#dependency-and-joins) ·
+[Library example](first-release.md#composing-sort-and-lookup)
+
 **Clause names.** Name a guarantee to identify it in diagnostics and
 [package comparisons](../assurance/workflow-contract.md#reviewing-a-public-contract-change).
 For example, `ensures UpperBound: result <= 4` names the upper bound even
