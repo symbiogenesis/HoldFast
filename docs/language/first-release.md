@@ -561,6 +561,15 @@ the guarantees of [`Sort`](#bounded-paired-sort) for both outcomes.
 - On refusal, the caller recovers both spans unchanged and gains no
   sortedness guarantee.
 
+The [provider proof](../../tools/tests/fixtures/settings_provider.v)
+connects both generated v1 comparison networks to the stable pair model.
+The [caller](../../tools/tests/fixtures/settings_client.v) keeps preparation
+and lookup opaque. It derives the order premise from preparation and
+uses the strict prefix and lower bound to justify inspecting only the
+cut. The [replay](../../tools/tests/test_holdfast_settings_contract.py)
+checks both locks with the same caller. These additional laws are
+Rocq theorems outside the v1 HoldFast interface.
+
 An intervening key write can invalidate order. A payload write alone leaves
 key order intact but can invalidate the original payload claim. Reuse each
 affected fact only after proving it still holds.
@@ -1283,8 +1292,12 @@ continues from framing through the return on each of the four errors.
 It requires distinct blocks for backing storage, both descriptors and
 the result. Under the stated layout, readability and write permissions,
 it checks the error code, invalidated view and byte observations against
-the erased validator. The success block, external operation laws and
-correspondence to the deployed image remain open.
+the erased validator. On success, the [writer proof](../../tools/toolchain/PacketClightWrite.v#framing_to_payload)
+executes the four header writes and preserves the packet. It relates
+the remaining modeled payload stores to the erased result and the
+read-only view. Clight execution of those stores and the successful
+return, external operation laws and correspondence to the deployed
+image remain open.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the
 `0..4usize` loop and its `i < payloadLen` guard, the single XOR update with
