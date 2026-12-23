@@ -1268,11 +1268,14 @@ A forwarding function can use a provider's quantified postconditions and
 the restoration laws for both writable spans while the provider stays opaque.
 Removing the strict prefix leaves the caller unable to prove the first hit.
 
-The source proof covers the search cut and its use on sorted input.
-The [paired sort model](../language/first-release.md#bounded-paired-sort)
-and [C execution](../language/first-release.md#settings-lookup) check ordering
-and whole-row behavior separately. The caller still needs the sortedness
-premise when using the search.
+In version 1, [`Sort`](../../examples/math-packages/sequences/v1/PairedSort.hf)
+specifies the length test and preserves both spans' bytes on refusal.
+`Prepare` exports only the length test. Neither success contract establishes
+sortedness, so a caller of `Locate` must supply that proof separately. The
+[paired sort model](../language/first-release.md#bounded-paired-sort) and
+[C execution](../language/first-release.md#settings-lookup) check ordering
+and whole-row behavior separately. The [release contract](../language/first-release.md#composing-sort-and-lookup)
+requires a caller to derive these facts from the public guarantees.
 
 ### Retained caller proof trial
 
