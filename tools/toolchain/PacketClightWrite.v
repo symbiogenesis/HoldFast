@@ -359,6 +359,29 @@ Proof.
     destruct (stores b cp m start value k); reflexivity.
 Qed.
 
+Definition grants m after :=
+  forall chunk block pos mode cp, Mem.valid_access m chunk block pos mode cp ->
+    Mem.valid_access after chunk block pos mode cp.
+
+Lemma store_grants b cp m start value n after :
+  stores b cp m start value n = Some after -> grants m after.
+Proof.
+  revert after. induction n as [|n IH]; intros after done; cbn [stores] in done.
+  - injection done as <-. unfold grants. auto.
+  - destruct (stores b cp m start value n) as [mid|]; [|discriminate].
+    intros chunk obj pos mode reader valid.
+    exact (Mem.store_valid_access_1 _ _ _ _ _ _ _ done _ _ _ _ _ (IH mid eq_refl _ _ _ _ _ valid)).
+Qed.
+
+Lemma store_blocks b cp m start value n after :
+  stores b cp m start value n = Some after -> forall obj, Mem.valid_block m obj -> Mem.valid_block after obj.
+Proof.
+  revert after. induction n as [|n IH]; intros after done; cbn [stores] in done.
+  - injection done as <-. auto.
+  - destruct (stores b cp m start value n) as [mid|]; [|discriminate].
+    intros obj old. exact (Mem.store_valid_block_1 _ _ _ _ _ _ _ done _ (IH mid eq_refl _ old)).
+Qed.
+
 Section Validator.
 Context (p : Clight.program) (cp : compartment) (temps : list (ident * type)) (tail : statement)
   (b d s o : block) (off : ptrofs) (arena : N) (inp : PacketInput).
@@ -393,7 +416,8 @@ Theorem framing_to_payload h m capacity before k n dst pkt :
     PTree.get 43%positive last = Some backing /\ PTree.get 44%positive last = Some output /\
     PTree.get 61%positive last = Some descriptor /\ PTree.get 64%positive last = Some source_ptr /\
     PTree.get 74%positive last = Some (Vlong (word n)) /\
-    framed b m after start 8 /\
+    (forall obj, Mem.valid_block m obj -> Mem.valid_block after obj) /\
+    grants m after /\ framed b m after start 8 /\
     (forall i, i < pi_dst_len inp ->
        Mem.load Mint8unsigned after b (Z.of_N (R.at_offset start i)) cp =
          Some (octet (if i <? 4 then packet_byte inp i else if i <? 8 then 0 else before i))) /\
@@ -401,6 +425,7 @@ Theorem framing_to_payload h m capacity before k n dst pkt :
        Mem.load Mint8unsigned after b (Z.of_N (R.at_offset (R.start arena (pi_packet inp)) i)) cp =
          Some (octet (packet_byte inp i))) /\
     stores b cp after (R.at_offset start 4) (fun i => packet_byte inp (4 + i)) n = Some final /\
+    @R.preserves (bank b cp) m final arena inp before (eval_authored_core extracted_model inp) /\
     erased_run dst pkt = Some (result, post) /\ R.observe (R.C.observe result) = ExitAccepted n /\
     @R.backed (bank b cp) final arena capacity (pi_destination inp) post /\
     @R.backed (bank b cp) final arena capacity (pi_packet inp) pkt /\
@@ -473,6 +498,13 @@ Proof.
   - do 4 (split; [rewrite keep, same by (cbn [In]; tauto); assumption|]).
     split; [rewrite keep by (cbn [In]; tauto); exact (proj2 (proj2 (proj2 (proj2 bytes))))|].
     split.
+    { intros obj old. apply (store_blocks _ _ _ _ _ _ _ copied).
+      rewrite <- eq. exact (store_blocks _ _ _ _ _ _ _ stored _ old). }
+    split.
+    { intros ch obj pos mode rd grant.
+      apply (store_grants _ _ _ _ _ _ _ copied).
+      rewrite <- eq. exact (store_grants _ _ _ _ _ _ _ stored _ _ _ _ _ grant). }
+    split.
     { intros ch obj pos reader apart. rewrite unchanged; [now apply clean|].
       destruct apart as [ne|disj]; [now left|right; lia]. }
     destruct (@R.prefix_law (bank b cp) m start (fun _ => 0) 8 ready) as [zero [outside _]].
@@ -486,6 +518,7 @@ Proof.
       destruct kept as [_ [_ [_ [apart _]]]].
       rewrite beyond, outside; [exact (proj1 (pkt_init i hi))| |];
         intros j hj; apply apart; assumption || lia. }
-    rewrite accepted in verdict. exact (conj copy (conj erased (conj verdict (conj dst_bytes (conj pkt_bytes access))))).
+    rewrite accepted in verdict. split; [exact copy|]. split; [exact kept|].
+    exact (conj erased (conj verdict (conj dst_bytes (conj pkt_bytes access)))).
 Qed.
 End Validator.

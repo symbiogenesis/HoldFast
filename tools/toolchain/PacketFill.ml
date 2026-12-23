@@ -6,7 +6,7 @@
 let observe_writes program name path suffix =
   let fid, helper = internal program name in
   let _, validator = internal program "PrepareAndValidatePacket" in
-  if helper.fn_comp <> validator.fn_comp || helper.fn_vars <> [] ||
+  if helper.fn_comp <> validator.fn_comp || (helper.fn_vars <> [] && name <> "CopyPacketToDst") ||
      helper.fn_callconv <> AST.cc_default || helper.fn_return <> Tvoid
   then failwith "unexpected span writer environment";
   let out = open_out_bin path in
@@ -20,6 +20,8 @@ let observe_writes program name path suffix =
     let rec expr e =
       let typed op = op ^ ":" ^ type_name (typeof e) in
       match e with
+      | Eaddrof (Evar (id, t), pt) when List.assoc id f.fn_vars = t && pt = Tpointer (t, noattr) ->
+          typed ("&" ^ Camlcoq.extern_atom id ^ "#" ^ number id)
       | Econst_int (n, _) -> typed (Int32.to_string (Camlcoq.camlint_of_coqint n))
       | Ecast (a, _) -> application (typed "cast") [expr a]
       | Ebinop (Cop.Oadd, a, b, _) -> application (typed "add") [expr a; expr b]
@@ -42,9 +44,13 @@ let observe_writes program name path suffix =
         emit "builtin %s %s %s %s\n" id name
           (application (type_name result) (List.map ty types))
           (String.concat " " (List.map (render f) args))
-    | Scall (None, Evar (id, t), args) when f == validator && id = fid ->
+    | Scall (None, Evar (id, t), args) ->
+        let actual_name = Camlcoq.extern_atom id in
+        let target_id, callee = internal program actual_name in
+        if id <> target_id || callee.fn_comp <> validator.fn_comp || callee.fn_return <> Tvoid ||
+           callee.fn_callconv <> AST.cc_default then failwith "unexpected span call target";
         let types = List.map typeof args in
-        if t <> type_of_function helper || types <> List.map snd helper.fn_params
+        if t <> type_of_function callee || types <> List.map snd callee.fn_params
         then failwith "unexpected span writer call signature";
         emit "call %s#%s %s %s\n" (Camlcoq.extern_atom id) (number id)
           (application "void" (List.map ty types)) (String.concat " " (List.map (render f) args))
@@ -52,6 +58,9 @@ let observe_writes program name path suffix =
   emit "%s#%s compartment#%s void default\n" (Camlcoq.extern_atom fid) (number fid)
     (number (AST.COMP.comp_to_pos helper.fn_comp));
   emit "parameters %s\ntemporaries %s\n" (declarations helper.fn_params) (declarations helper.fn_temps);
+  if name = "CopyPacketToDst" then
+    emit "locals %s\n" (String.concat " " (List.map (fun (id,t) ->
+      Camlcoq.extern_atom id ^ "#" ^ number id ^ ":" ^ ty t) helper.fn_vars));
   visit helper helper.fn_body;
   suffix fid validator emit (visit validator);
   close_out out
@@ -85,4 +94,12 @@ let observe program =
           emit "accepted\n"; writes 4 tail
       | Ssequence (_, rest) -> find rest
       | _ -> failwith "missing successful checksum continuation" in
+    find validator.fn_body);
+  observe_writes program "holdfast_span_copy_prefix" "packet-prefix.txt" (fun _ _ _ _ -> ());
+  observe_writes program "CopyPacketToDst" "packet-copy.txt" (fun fid validator emit visit ->
+    let rec find = function
+      | Ssequence ((Ssequence (_, Scall (None, Evar (id, _), _)) as call), _) when id = fid ->
+          emit "payload\n"; visit call; emit "publish\n"
+      | Ssequence (_, rest) -> find rest
+      | _ -> failwith "missing payload call" in
     find validator.fn_body)

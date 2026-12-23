@@ -118,6 +118,9 @@ def byte_store(manifest: Record, owner: int, index: int) -> Record:
 
 
 def _expression(token: str) -> str:
+    if token.startswith("&"):
+        ident, ptr = packet_clight_binding._variable(token)
+        return f"(Eaddrof (Evar {ident} (Tstruct 1%positive noattr)) {ptr})"
     if token.startswith("mul:"):
         return packet_clight_binding._expression(token)
     return packet_clight_guards._expression(token)
@@ -128,6 +131,8 @@ def statement(rows: Iterator[str]) -> str:
     if op in ("seq", "loop"):
         constructor = "Ssequence" if op == "seq" else "Sloop"
         return f"({constructor} {statement(rows)} {statement(rows)})"
+    if op == "return":
+        return "(Sreturn None)"
     if op == "payload":
         return "tail"
     if op == "if":
