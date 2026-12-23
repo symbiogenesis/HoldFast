@@ -87,6 +87,54 @@ two source ranges to the occupied slots. The
 copy address independently and drain the destination after overwriting
 the old storage.
 
+## Moving jobs with vacant slots
+
+The [job queue](../../examples/fifo_jobs.hf) stores records with a ticket
+and a priority. To move a queue with capacity `c`, head `h` and live count
+`n`, split the source at the head and the empty destination after `c - h`
+slots. Pass the four disjoint buffers to `MoveJobs`. Bases and capacities
+use slot units. Each source buffer needs only its live prefix initialized.
+
+| Buffer | Capacity | Live entries before the move | Live entries after the move |
+| --- | ---: | ---: | ---: |
+| Source tail | `c - h` | `min(n, c - h)` | 0 |
+| Source wrap | `h` | `n - min(n, c - h)` | 0 |
+| Destination first | `c - h` | 0 | `min(n, c - h)` |
+| Destination second | `h` | 0 | `n - min(n, c - h)` |
+
+For five slots, head three and three jobs, the two calls to
+`CopyRepresentation` stage slots 3 and 4, then slot 0. The two
+`TransferType<Job>` calls release those source slots and give the
+destination ownership. The caller uses head zero and count three for
+the destination and can initialize the source again. The C11 client
+reserves staging space for `c` records and performs two passes over
+the `n` live records. Neither pass examines the vacant source gap.
+
+The [ownership proof](../../tools/rocq/owned_fifo.v) assigns each entry a
+distinct identity even when two records have the same value. Enqueue
+initializes a vacant slot. Dequeue releases the head while preserving
+the other owners. The two runs visit each live slot once in arrival order.
+The staged destination stays unreadable until transfer. The moved queue
+has the same sequence of owners and preserves the unused destination
+suffix. The proof assumes separate buffers under exclusive access and
+requires the [element relocation law](../language/first-release.md#relocation-and-storage-reuse)
+at each old and new address. A type with interior pointers must establish
+that law separately.
+
+The [record proof](../../tools/rocq/fifo_job_transfer.v) links the four
+generated post-states to that sequence for the caller's split. Draining
+the moved queue returns every owner in order and leaves both buffers
+vacant. The
+[native caller](../../tools/tests/fixtures/owned_fifo.c) checks all
+capacities through 32, all valid heads and counts, and reuse of both
+donor ranges before reading the result. These checks cover the record
+model and local C11 execution. The
+[deployment requirements](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+also cover target representations, address mapping and caller authority.
+
+Run the [job tests](../../tools/tests/test_holdfast_owned_fifo.py) in Linux
+or WSL with `python3 tools/run.py test --only holdfast_owned_fifo --require-toolchain`.
+
 ## Moving the backing store
 
 The [slot client](../../examples/collection_slots.hf) uses two disjoint
