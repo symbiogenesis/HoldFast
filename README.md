@@ -160,7 +160,9 @@ the destination unchanged. The other errors clear its first eight bytes.
 Every error preserves the input packet and returns an invalid view.
 These proofs assume the stated memory layout, the link to the observed
 compiler definitions and the semantics of the external operations.
-The success path still needs a Clight proof of the copy and return.
+On success the [writer proof](tools/toolchain/PacketClightWrite.v#framing_to_payload)
+executes the four header writes. The payload copy and successful return
+still need a Clight execution proof.
 
 Three properties still need proof for the [deployed executable](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
 

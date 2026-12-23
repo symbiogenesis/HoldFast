@@ -59,6 +59,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-lsp --verification-hover` | guest | Show [mask and guard evidence](../docs/tooling/tooling-protocols.md#verification-at-a-source-site) for the current copy-service buffer |
 | `python tools/run.py holdfast-lsp --qualify-verification-hover` | Ubuntu ARM64 / WSL | Check the verification hover in pinned Neovim and Emacs Eglot |
 | `python3 tools/run.py holdfast-lsp --package-definition WORKSPACE LOCK` | guest | Serve [locked navigation, symbols, hover, signature help and imported call completion](../docs/tooling/lsp-prototype.md#locked-mathematical-package-navigation) over stdio |
+| `python tools/run.py holdfast-lsp --qualify-package-proof` | Ubuntu ARM64 / WSL | Inspect and restore [imported proof attempts](../docs/tooling/lsp-prototype.md#locked-package-proof-attempts) in pinned Neovim and Emacs Eglot |
 | `python tools/run.py holdfast-lsp --qualify-package-definition` | Ubuntu ARM64 / WSL | Check [locked workspace services and overlay freshness](../docs/tooling/lsp-prototype.md#locked-mathematical-package-navigation) in pinned Neovim and Emacs Eglot |
 | `python tools/run.py holdfast-lsp --qualify-clients` | host / guest | Check [editor interoperability](../docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) with pinned Neovim and Vim clients |
 | `python tools/run.py holdfast-lsp --qualify-rename` | Ubuntu ARM64 / WSL | Check versioned rename application and stale refusal in pinned Neovim and Emacs Eglot with [retained editor and wire evidence](../docs/tooling/lsp-prototype.md#local-rename-previews) |
@@ -143,6 +144,9 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-arithmetic SOURCE` | guest | Replay [partial word-operation equations](../docs/tooling/elaboration-prototype.md) and audit their kernel assumptions |
 | `python tools/run.py holdfast-parser proof-harness [--qualify \| --serve-mcp] [--no-rocq]` | guest | Run the [Q25fp](../docs/assurance/completion-log.md#q25fp-stand-up-agentic-rocq-proof-engineering-harness) Rocq proof harness, `pyrocq`/`rocq-mcp` interactive stepping, premise search, proof golfing and the stdio MCP server with read-only `probe_proof` |
 | `python tools/run.py holdfast-parser smt-trial [--qualify \| --replay FILE] [--smt-bin-dir DIR] [--no-rocq]` | guest | Run the [Q25fe](../docs/assurance/completion-log.md#q25fe-trial-certificate-producing-smt-on-release-obligations) Apache-2.0 reflective SMT certificate checker trial (`SmtReflect`) plus WSL `cvc5`/`Carcara`/`Ethos`/`Z3` qualification, or replay a retained bundle |
+| `python tools/run.py holdfast-parser measure-lookup-feedback [--smoke]` | guest | Compare selected and clean runs of the [three locked edits](../docs/assurance/workflow-contract.md#locked-lookup-feedback-rehearsal). Smoke runs one pair per edit without a timing verdict. |
+| `python tools/run.py holdfast-parser packet-costs [--source FILE] [--path PATH] [--operation NAME]` | guest | Compare [source operations](../docs/tooling/tooling-protocols.md#runtime-costs-at-a-source-site) with the three instrumented C walkthrough paths |
+| `python tools/run.py holdfast-parser check-packet-rust [--receipt FILE]` | Ubuntu ARM64 / WSL | Run the [Rust caller trial](../docs/language/systems-profile.md#rust-caller-trial) with a compiler-backed first-slice receipt. Omitting it gives an unbound development run. |
 | `python tools/run.py holdfast-parser check-packet-source-core [--no-rocq]` | guest | Check the [packet validator and helper bodies](#freehold-packet-pilot-replay) against their projected operations and report the Rocq replay status. |
 | `python tools/run.py holdfast-parser check-packet-clight RECEIPT --ccomp FILE` | guest | Check the [typed packet operands, sums, guards and checksum read offset](#packet-clight-additions) using the contained compiler's Clight semantics |
 | `python tools/run.py holdfast-parser check-packet-representation RECEIPT --ccomp FILE` | guest | Check the [internal Clight expressions and packet memory proofs](#packet-clight-representation) against the same compiler-backed packet receipt |
@@ -150,7 +154,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser check-packet-caller RECEIPT --ccomp FILE` | guest | Replay both paths of the [checksum payload test](#packet-clight-caller) and the selected read through the byte cast |
 | `python tools/run.py holdfast-parser check-packet-loop RECEIPT --ccomp FILE` | guest | Replay the [complete checksum function](#packet-clight-loop) from entry through the fourth iteration and return |
 | `python tools/run.py holdfast-parser check-packet-decision RECEIPT --ccomp FILE` | guest | Check the [validator's checksum decision](#packet-clight-decision) against its source exit |
-| `python tools/run.py holdfast-parser check-packet-header RECEIPT --ccomp FILE` | guest | Replay [validator framing, header reads and guards](#packet-clight-header) through the checksum decision |
+| `python tools/run.py holdfast-parser check-packet-header RECEIPT --ccomp FILE` | guest | Replay [validator framing and guards](#packet-clight-header) through rejection returns and successful header writes |
 | `python tools/run.py holdfast-parser check-hosted-rain --node PATH [--measure FILE] [--maintenance FILE]` | guest | Check the [rain gauge](../docs/language/application-profile.md#rain-gauge-application) with pinned Linux ARM64 Node.js and its distribution headers. Measure 30 paired HTTP runs or run the [maintenance comparison](../docs/language/application-profile.md#application-maintenance-comparison). |
 | `python tools/run.py holdfast-parser check-map-replay [--output DIR]` | guest | Replay the [locked map and retained roster](../docs/tooling/map-replay.md) in both kernels, compare three checker configurations and test [export mutations](../docs/tooling/map-replay.md#export-mutations) for both representations. |
 | `python tools/run.py holdfast-parser check-rocq4all --runtime DIR [--output DIR]` | guest | Compare the map proofs and rejection controls with the [offline Rocq4All worker](../docs/extensions/proof-automation-kernel-diversity.md#rocq4all-trial). Requires the [two external assets](../THIRD-PARTY.md#rocq4all). |
@@ -958,7 +962,7 @@ The [observer](toolchain/PacketHeader.ml) selects the four consecutive
 calls immediately before length widening. The [reader](toolchain/packet_clight_header.py)
 checks their indices, argument types, result casts and twelve typed moves.
 Changing the checksum index from 2 to 3 must also break the generated
-Rocq equality. The command checks thirteen units together and keeps the
+Rocq equality. The command checks fourteen units together and keeps the
 earlier decision report format available through `check-packet-decision`.
 
 The [guard reader](toolchain/packet_clight_guards.py) records the framing
@@ -1018,30 +1022,45 @@ Either value is allowed. The validator still only reads the packet.
 The report binds the observed blocks in `internal_clight.rejections` and
 records the result in `rejections.framing_to_rejection_proved`.
 
+On acceptance, the [writer observer](toolchain/packet_clight_write.py)
+checks helper 52 and the four calls after the checksum decision. The
+[writer proof](toolchain/PacketClightWrite.v#framing_to_payload) starts
+at the internal call. Given the helper definitions, external operation
+laws and represented input, it reaches the continuation before payload
+setup with the pointers and payload count intact. Destination offsets
+0 through 3 contain the header, 4 through 7 are zero and later bytes
+retain their entry values. All packet bytes survive. The proof also
+shows that the remaining modeled stores produce the erased post-state
+and view access. Clight execution stops before those stores and result
+publication. See `internal_clight.writer` and `writer.framing_to_payload_proved`.
+Changing the write index or the checksum register breaks the proof.
+
 The [coverage check](toolchain/packet_clight_coverage.py) joins each
 observed builtin to the compiler's typed record and its proof obligation.
-The report lists 205 tokens in `operation_coverage.rows`. These cover
+The report lists 225 tokens in `operation_coverage.rows`. These cover
 34 guards, 31 disjointness operations, 14 clear operations, 39 operations
-for the header, call, loop and decision, and 87 rejection operations.
+for the header, call, loop and decision, 87 rejection operations and
+20 writer operations.
 The complete loop includes the caller's four moves, which count once.
-`outside_fragment` lists the other compiler tokens. On success execution
-stops before the copy.
+`outside_fragment` lists the other compiler tokens.
 
 Each row gives the Clight signature, primitive, required memory effect
 and trace, and the premise used by the execution proof. Look up the
 row's `type_theorem` in its `group` report for the checked statement digest
 and assumptions. The [Rocq proof](toolchain/PacketClightCoverage.v#required_laws)
 checks that the tokens are distinct and that satisfying every row is
-equivalent to the six operation premises. The
-[application](toolchain/PacketClightCoverage.v#covered_rejection) uses
-these rows to derive the conditional rejection result. Replacing the
+equivalent to the seven operation premises. The
+[rejection](toolchain/PacketClightCoverage.v#covered_rejection) and
+[success prefix](toolchain/PacketClightCoverage.v#covered_payload)
+results use these rows. Replacing the
 one-byte scrub with a word store or taking a field address with a
 pointer move must break the generated equality even when the scalar
 kinds agree.
 
-All 205 rows still have `law_status` set to `assumed` and a null
-`implementation_theorem`. Nineteen tokens must implement silent stores.
-The other 186 must preserve memory and emit no events. The coverage audit
+All 225 rows still have `law_status` set to `assumed` and a null
+`implementation_theorem`. Twenty tokens must implement silent stores.
+One byte-store token serves all four header writes. The other 205 tokens
+must preserve memory and emit no events. The coverage audit
 records its own theorem assumptions and binding digest. Match the producer
 revision, source closure, compiler and packet receipt to the decision
 report before using it.

@@ -246,6 +246,9 @@ carry no completed hours.
 | Q25kw | X | 48 | 26–70 | n/a | n/a |
 | Q25kx | X | 16 | 8–24 | n/a | n/a |
 | Q25ky | X | 32 | 18–46 | n/a | n/a |
+| Q25mb | I | 12 | 8–16 | n/a | n/a |
+| Q25mc | I | 24 | 12–36 | n/a | n/a |
+| Q25me | X | 32 | 16–48 | n/a | n/a |
 
 <a id="q19-qualify-existing-proof-tooling-and-one-reusable-component"></a>
 
@@ -10647,3 +10650,108 @@ both versions of the finite map library. Changes to three transparent
 definitions still produce a breaking verdict. The
 [release controls](../../tools/tests/test_holdfast_release_maintenance.py)
 exercise cold builds and verification of retained evidence.
+
+## Executing the successful packet header writes
+
+The [writer](../../tools/toolchain/PacketClightWrite.v#framing_to_payload)
+executes the four observed calls to symbol 52 after checksum acceptance.
+From validator entry it preserves the packet, writes the header and leaves
+four cleared bytes before the unchanged suffix. The remaining modeled
+stores agree with the erased post-state and view. The
+[combined audit](../../tools/README.md#packet-clight-header) covers
+225 distinct external obligations under seven premises. The observation
+controls include changed helper arguments. Changing the write index or
+checksum register also fails kernel replay. The compiler link, external
+semantics, payload execution and successful publication remain with
+[frontend qualification](../../PLAN.md#q25at).
+
+## Relocating occupied FIFO slots
+
+The [generic proof](../../tools/rocq/owned_fifo.v) covers enqueue into
+vacancies, dequeue, transfer and reclamation under exclusive access and
+an address-specific relocation law. The [record proof](../../tools/rocq/fifo_job_transfer.v)
+connects the four buffer post-states of [job transfer](../../examples/fifo_jobs.hf)
+to the abstract owners. The [checks](../../tools/tests/test_holdfast_owned_fifo.py)
+audit 18 statements without assumptions and cover live loans, malformed
+sources and two C mutations. The C oracle covers all heads and live
+counts through capacity 32. [Release representations](../../PLAN.md#q25hk)
+still need lowering evidence.
+
+## Nested cell updates and retained resources
+
+The [nested callback](../../tools/tests/fixtures/borrow_cell_nested.hf)
+exercises ordered writes and observations through scoped guards.
+[Cell replay](../../tools/toolchain/borrow_cell.py) tracks typed paths
+through nested records with up to 32 byte or Boolean leaves. It checks
+skipped alias writes and retains untouched fields. The
+[resource checks](../../tools/toolchain/mutation_laws.py) descend into
+every frame and continuation. A hidden local cell can no longer pass
+transfer via a step count alone. The [laws](../../tools/rocq/mutation_cell_laws.v)
+cover retained descendants and exclude transfer of cells and capabilities
+without rebinding. Reconstructing captures from source remains part of
+[the cell frontend](../../PLAN.md#q25bl).
+
+## Restoring a locked package justification
+
+In the [locked proof trial](../tooling/lsp-prototype.md#locked-package-proof-attempts)
+Neovim and Eglot compare four ordered candidates for a missing
+`Common.OffsetBound` justification in `SliceIndex`. Both clients reject
+an old document version and changed provider bytes. After restoration,
+the versioned quick fix recovers the exact locked text. The result covers
+one direct named justification. It supplies no kernel verdict.
+[Editor qualification](../../PLAN.md#q25dv)
+
+## Stable lookup through two opaque providers
+
+The [provider](../../tools/tests/fixtures/settings_provider.v) relates
+the generated adjacent exchanges, `Sort` and `Prepare` to the stable row
+model for both networks. The [client](../../tools/tests/fixtures/settings_client.v)
+uses preparation and the three `Locate` guarantees to derive the cut,
+first original payload or absence, and unchanged refusal. Counterexamples
+cover unstable ties, a weak prefix and intervening key or payload writes.
+The [replay](../../tools/tests/test_holdfast_settings_contract.py)
+renews the lock and changes the provider's network proof while keeping
+the caller identical. It audits seven results per network without added
+assumptions. [Public HoldFast packaging](../../PLAN.md#q25ma) and the
+independent author trial remain separate.
+
+<a id="q25mb-measure-incremental-feedback-on-the-locked-lookup-exercise"></a>
+
+## Q25mb · Measure incremental feedback on the locked lookup exercise
+
+The [rehearsal](../../tools/toolchain/lookup_feedback.py) compares
+selected and fresh checks across the missing order premise, private
+network change and lost strict prefix. Both cases rerun for each edit.
+The [controls](../../tools/tests/test_holdfast_lookup_feedback.py) check
+source diagnostics, replay outcomes, stale replies and offline recovery.
+The [sampling command](workflow-contract.md#locked-lookup-feedback-rehearsal)
+reports per-client diagnostic p95, the largest phase on that run and
+cold and warm proof times. Smoke mode supplies no timing verdict. This
+checkout exercise leaves the [installed trial](../../PLAN.md#q25hn) open.
+
+<a id="q25mc-explain-packet-costs-at-the-source-operation"></a>
+
+## Q25mc · Explain packet costs at the source operation
+
+The [source inspector](../tooling/tooling-protocols.md#runtime-costs-at-a-source-site)
+accounts for 21 operations. Independent C probes agree at both optimization
+levels. The short header, bad checksum and successful walkthroughs read
+and write 0/0, 6/8 and 8/14 backing bytes respectively. Peak named LP64
+objects occupy 241, 251 and 329 bytes including shared backing once.
+[Controls](../../tools/tests/test_holdfast_packet_costs.py) remove a mapping
+and swap builds. Machine stack and deployed costs remain unknown.
+
+<a id="q25me-trial-a-rust-caller-of-the-generated-packet-validator"></a>
+
+## Q25me · Trial a Rust caller of the generated packet validator
+
+The [host trial](../language/systems-profile.md#rust-caller-trial)
+rebuilds the generated entry and offline Cargo workspace twice on
+AArch64 Linux. The [safe caller](../../tools/rust/packet/client/src/main.rs)
+checks 15 arena cases spanning all five outcomes. Controls cover eight
+invalid ranges, 20 metadata corruptions, three ABI changes and three
+premature writes. The adapter borrows the whole arena, checks metadata
+and adds no payload copy. The private foreign call relies on the pinned
+C implementation respecting extents and retaining no pointers.
+The [receipt check](../../tools/toolchain/packet_rust.py) binds the
+host trial to the first-slice component. It makes no target ABI claim.
