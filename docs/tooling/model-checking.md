@@ -48,6 +48,45 @@ identifies the first failure by zero-based index. The result binds the trace
 digest. Success covers just the supplied prefix. Establishing that an observer
 reported every event of an implementation requires separate evidence.
 
+## Checking every edge
+
+Use `model-check SOURCE MACHINE --observer EXE` with a trusted local executable.
+The [checker](../../tools/toolchain/model_check.py) first requires a complete
+safe search, including coverage of every declared transition. It then starts a
+fresh process for each enabled pair of source state and action. Each run takes
+a shortest path from reset to that state and one final step. Breadth-first
+discovery and declaration order break ties. Even self-loops and different
+actions leading to the same state get separate runs. A machine with no actions
+gets a single reset check.
+
+The observer reads one action name per line on standard input. It writes one
+UTF-8 JSON object per line on standard output using the
+[recorded step format](#checking-every-event), starting with the reset state.
+It must execute each requested action in order and report all observable
+outputs and state fields immediately after each step. Model a refusal as an
+enabled action with an explicit result and expected poststate. A disabled
+guard excludes that input from the test. For example, a two-request model
+cannot infer that the service must refuse a third request.
+
+`edges-checked` (exit 0) counts checked edges, runs and matched calls including
+repeated prefixes. The report binds the source and observer bytes and hashes
+the ordered sequence of binary SHA-256 digests of the observed outputs.
+A missing, extra or substituted step or a wrong snapshot produces `mismatch`
+(exit 1) with the requested actions and first divergent index. For a wrong
+snapshot, save the returned `recording` object to replay with `--trace`.
+The checker confirms the same failure on this prefix before returning it.
+Malformed output, a changed executable or an unsuccessful process fails the
+command. Only use observers that can safely run with the caller's permissions.
+
+The [search limits](../../tools/README.md#finite-state-model-checking) apply
+before execution. In addition the checker limits a campaign to 10,000 runs,
+100,000 snapshots including resets and 64 MiB of observations. Each run has
+a 4 MiB trace budget and a five-second timeout within a 60-second campaign.
+Exhaustion returns `incomplete` (exit 2). The observer must be a regular
+executable file of at most 64 MiB. Coverage concerns the sampled paths and
+the observer's projection. Hidden state, other histories reaching the same
+model state, and stores between observations require separate evidence.
+
 ## Extension contract
 
 Use the same checked pure, total transition bodies for exhaustive exploration,
