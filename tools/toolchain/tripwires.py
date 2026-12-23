@@ -27,17 +27,7 @@ class Tripwire:
 
 
 # Active Phase-0 containment guards (must be empty when all soundness issues have Phase-1 fixes).
-ACTIVE_TRIPWIRES: tuple[Tripwire, ...] = (
-    Tripwire(
-        bug_id="LOWER-VALUE_ORDER-62731afe",
-        subsystem="Synchronous C11 lowering",
-        opened="2026-12-22",
-        owner="holdfast-team",
-        rationale="A later call can overwrite a value argument before the emitted C loads it.",
-        regression_test="tools/tests/test_holdfast_value_order.py::_value_before_call",
-        tracking_ref="docs/language/core-design.md",
-    ),
-)
+ACTIVE_TRIPWIRES: tuple[Tripwire, ...] = ()
 
 
 def _default_scan_roots(root: Path) -> tuple[Path, ...]:

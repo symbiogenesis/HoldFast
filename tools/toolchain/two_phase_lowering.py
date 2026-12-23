@@ -36,6 +36,8 @@ TWO_PHASE_LOWERING_THEOREMS: Final[tuple[str, ...]] = (
     "conflicting_mutation_refused",
     "computed_receiver_evaluated_once",
     "lowered_two_phase_agrees_with_source",
+    "value_arguments_agree",
+    "read_before_bump",
 )
 
 QUALIFICATION_SOURCE: Final[bytes] = b"""// SPDX-License-Identifier: Apache-2.0

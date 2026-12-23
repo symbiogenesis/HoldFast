@@ -563,4 +563,46 @@ Proof.
         split; [reflexivity | intro l; reflexivity].
 Qed.
 
+(* With no pending loans, direct calls have the same argument order as
+   receiver calls. Traces are source evidence and are erased in C. *)
+Theorem value_arguments_agree : forall args idx src dst,
+  st_boxes src = st_boxes dst ->
+  st_next_loc src = st_next_loc dst ->
+  let '(values, src') := eval_args_ltr idx args src [] in
+  let '(temps, dst') := c_eval_args args dst in
+  values = temps /\ st_boxes src' = st_boxes dst' /\ st_next_loc src' = st_next_loc dst'.
+Proof.
+  induction args as [|arg rest IH]; intros idx src dst Hboxes Hloc.
+  - simpl. auto.
+  - assert (Hstep :
+        let '(v, s) := eval_arg idx arg src [] in
+        let '(w, d) := c_eval_arg arg dst in
+        v = w /\ st_boxes s = st_boxes d /\ st_next_loc s = st_next_loc d).
+    { destruct src as [b n t], dst as [b' n' t'].
+      simpl in Hboxes, Hloc. subst b' n'.
+      destruct arg as [| | | [|]]; repeat split; reflexivity. }
+    cbn [eval_args_ltr c_eval_args].
+    revert Hstep.
+    destruct (eval_arg idx arg src []) as [v s], (c_eval_arg arg dst) as [w d].
+    intros [-> [Hs Hd]]. destruct w; try (repeat split; assumption).
+    specialize (IH (S idx) s d Hs Hd). revert IH.
+    destruct (eval_args_ltr (S idx) rest s []) as [vs s'], (c_eval_args rest d) as [ws d'].
+    intros [-> [Hs' Hd']]. destruct ws; repeat split; assumption.
+Qed.
+
+Theorem read_before_bump : forall st loc delta,
+  let p := (loc, FCount) in
+  let initial := read_place_byte st p in
+  let next := wrap8 (initial + delta) in
+  let '(temps, after) := c_eval_args [AReadPlace p; ABumpOther p delta] st in
+  temps = ROk [initial; next] /\
+  read_place_byte after p = next /\
+  (initial <> next -> temps <> ROk [read_place_byte after p; next]).
+Proof.
+  intros st loc delta.
+  unfold c_eval_args, c_eval_arg, read_place_byte, set_box.
+  simpl. rewrite Nat.eqb_refl. simpl.
+  repeat split. intros changed late. inversion late. contradiction.
+Qed.
+
 End TwoPhaseLowering.

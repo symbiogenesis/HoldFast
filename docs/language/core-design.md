@@ -94,6 +94,14 @@ execution, exit and representation. `E` bounds footprints and named external
 events. The image evaluates by value from left to right, with explicit
 short-circuiting. Its interpretation includes getters, conversions and callbacks.
 
+In `First(p, Bump(ref p))`, the first argument holds the entry value of `p`.
+If `p` starts at 7 and `Bump` increments it, `First` receives 7 and 8, and
+the caller observes 8 in `p`. An explicit `in p` instead keeps a shared
+loan live through the call and prevents that nested write.
+The [synchronous lowering](../../tools/toolchain/sync_lowering.py)
+saves earlier values before later calls, including by-value records passed
+through pointers. [Argument proof and native checks](loan-analysis.md#two-phase-receiver-trial)
+
 Split resources using the logic's frame rule, separating conjunction and
 checked entailments. Interpretation, context analysis and derivations enforce
 linearity because Rocq token propositions are duplicable. Memory ownership

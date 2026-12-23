@@ -771,6 +771,17 @@ python3 tools/run.py test --only holdfast_opaque_loan_trial --require-toolchain
 
 ### Two-phase receiver qualification
 
+The [value argument rule](core-design.md#judgments-and-interpretations)
+also applies to direct calls. In the [argument model](../../tools/rocq/two_phase_lowering.v#value_arguments_agree)
+with no outstanding loans, source evaluation and C temporaries agree on
+values, propagated errors and the resulting store. The
+[read followed by a write](../../tools/rocq/two_phase_lowering.v#read_before_bump)
+distinguishes a saved value from a late reload whenever the byte changes.
+The [source replay](../../tools/tests/test_holdfast_value_order.py#_value_before_call)
+checks the elaborated result and writeback in Rocq and exercises every
+initial byte in C11 at `-O0` and `-O2`. A [shared argument](../../tools/tests/test_holdfast_value_order.py#_shared_loan)
+must reject the overlapping write.
+
 [Release qualification](../../PLAN.md#q25cd) checks the
 [two-phase receiver rule](core-design.md#two-phase-receiver-borrows) with
 `buf.Update(buf.ReadCount())` on a whole-object receiver and a by-value count.

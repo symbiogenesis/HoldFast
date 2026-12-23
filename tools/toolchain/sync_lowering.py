@@ -275,6 +275,16 @@ def _unwrap_arg(node: object) -> dict[str, object]:
     return cast("dict[str, object]", node)
 
 
+def _contains_call(expr: object) -> bool:
+    return any(n["kind"] == "call" for n in nodes(cast("holdfast_parser.Json", expr)))
+
+
+def _can_defer_value(expr: dict[str, object], *, before_call: bool) -> bool:
+    """A C operand left inline must still denote its value at the source evaluation point."""
+    kind = expr.get("kind")
+    return kind in {"nat", "bool", "character", "unit"} or (kind == "name" and not before_call)
+
+
 def _c_int_literal(width: str, value: int) -> str:
     canonical = "u8" if width == "byte" else width
     spec = runtime_primitives.WIDTH_BY_NAME[canonical]
@@ -2682,18 +2692,42 @@ class _FunctionLowerer:
         return fact
 
     def _ordered_call_args(self, arg_nodes: list[dict[str, object]], expected_names: Sequence[str]) -> list[dict[str, object]]:
-        if not any(a.get("kind") == "argument" and a.get("label") is not None for a in arg_nodes):
-            return [_unwrap_arg(a) for a in arg_nodes]
-        by_label: dict[str, dict[str, object]] = {}
-        for a in arg_nodes:
-            lbl = _node_text(a["label"])
-            by_label[lbl] = _unwrap_arg(a)
-        return [by_label[n] for n in expected_names]
+        # [Labeled calls](../../docs/language/surface-grammar.md) keep their positional prefix.
+        for arg, name in zip(arg_nodes, expected_names, strict=True):
+            if arg.get("label") is not None and _node_text(arg["label"]) != name:
+                raise self._refuse(f"expected argument label '{name}'", arg)
+        return [_unwrap_arg(a) for a in arg_nodes]
 
     def _hoist_eval(self, expr_c: str, tref: _TypeRef, prefix: list[str]) -> str:
         tmp = self._new_temp(tref)
         prefix.append(f"{tmp} = {expr_c};")
         return tmp
+
+    def _lower_prior_value(
+        self,
+        expr: dict[str, object],
+        tref: _TypeRef,
+        prefix: list[str],
+        pending_ops: list[tuple[dict[str, object], str, str | None]] | None,
+        *,
+        before_call: bool,
+    ) -> str:
+        value = self._lower_expr(expr, prefix, pending_ops=pending_ops)
+        if _can_defer_value(expr, before_call=before_call):
+            return value
+        return self._hoist_eval(value, tref, prefix)
+
+    def _short_circuit(self, left: str, op: str, right: str, guarded: list[str], prefix: list[str]) -> str:
+        if not guarded:
+            return f"({left} {op} {right})"
+        result = self._new_raw_temp("int")
+        prefix.append(f"{result} = {left};")
+        condition = result if op == "&&" else f"!{result}"
+        prefix.append(f"if ({condition}) {{")
+        self._rebase_two_phase_buf(guarded, prefix, len(prefix))
+        prefix.extend(f"    {line}" for line in guarded)
+        prefix.extend((f"    {result} = {right};", "}"))
+        return result
 
     def _slot_symbol(
         self, node: dict[str, object], elem: _TypeRef, operation: str,
@@ -2784,22 +2818,13 @@ class _FunctionLowerer:
                 left_c = self._lower_expr(node["left"], prefix, pending_ops=pending_ops)
                 guarded: list[str] = []
                 right_c = self._lower_expr(node["right"], guarded, pending_ops=pending_ops)
-                if not guarded:
-                    return f"({left_c} {op} {right_c})"
-                res = self._new_raw_temp("int")
-                prefix.append(f"{res} = {left_c};")
-                cond = res if op == "&&" else f"!{res}"
-                prefix.append(f"if ({cond}) {{")
-                prefix.extend(f"    {ln}" for ln in guarded)
-                prefix.extend((f"    {res} = {right_c};", "}"))
-                return res
+                return self._short_circuit(left_c, op, right_c, guarded, prefix)
 
             left_n = _unwrap_arg(node["left"])
             right_n = _unwrap_arg(node["right"])
             if op in {"+", "-", "*", "/", "%", "&", "|", "^"}:
                 checked_op, width = self._check_integer_op(node, op)
-                lhs = self._lower_expr(left_n, prefix, pending_ops=pending_ops)
-                lhs = self._hoist_eval(lhs, _TypeRef(width), prefix) if left_n.get("kind") not in {"nat", "name"} else lhs
+                lhs = self._lower_prior_value(left_n, _TypeRef(width), prefix, pending_ops, before_call=_contains_call(right_n))
                 rhs = self._lower_expr(right_n, prefix, pending_ops=pending_ops)
                 if pending_ops is not None:
                     if op == "+" and width == "usize":
@@ -2808,33 +2833,26 @@ class _FunctionLowerer:
                         pending_ops.append((node, f"type:{width}", None))
                 return _c_integer_expression(checked_op, width, lhs, rhs)
 
+            if op in {"<", "<=", ">", ">=", "==", "!="} and (self._is_nat_like(left_n) or self._is_nat_like(right_n)):
+                lhs = self._lower_nat_expr(left_n, prefix)
+                if not _can_defer_value(left_n, before_call=_contains_call(right_n)):
+                    lhs = self._hoist_eval(lhs, _TypeRef("usize"), prefix)
+                rhs = self._lower_nat_expr(right_n, prefix)
+                return f"(({lhs}) {op} ({rhs}))"
+
             if op in {"<", "<=", ">", ">="}:
                 lt = self._expr_type(left_n)
                 rt = self._expr_type(right_n)
-                if lt.canonical == "char" and rt.canonical == "char":
-                    lhs = self._lower_expr(left_n, prefix, pending_ops=pending_ops)
-                    rhs = self._lower_expr(right_n, prefix, pending_ops=pending_ops)
-                    return f"(({lhs}) {op} ({rhs}))"
-                if self._is_nat_like(left_n) or self._is_nat_like(right_n):
-                    lhs = self._lower_nat_expr(left_n, prefix)
-                    rhs = self._lower_nat_expr(right_n, prefix)
-                    return f"(({lhs}) {op} ({rhs}))"
-                checked_op, width = self._check_integer_op(node, op)
-                lhs = self._lower_expr(left_n, prefix, pending_ops=pending_ops)
-                if left_n.get("kind") not in {"nat", "name"}:
-                    lhs = self._hoist_eval(lhs, _TypeRef(width), prefix)
+                if lt.canonical != "char" or rt.canonical != "char":
+                    op, width = self._check_integer_op(node, op)
+                    lt = _TypeRef(width)
+                lhs = self._lower_prior_value(left_n, lt, prefix, pending_ops, before_call=_contains_call(right_n))
                 rhs = self._lower_expr(right_n, prefix, pending_ops=pending_ops)
-                return f"(({lhs}) {checked_op} ({rhs}))"
+                return f"(({lhs}) {op} ({rhs}))"
 
             if op in {"==", "!="}:
-                if self._is_nat_like(left_n) or self._is_nat_like(right_n):
-                    lhs = self._lower_nat_expr(left_n, prefix)
-                    rhs = self._lower_nat_expr(right_n, prefix)
-                    return f"(({lhs}) {op} ({rhs}))"
                 lt = self._expr_type(left_n)
-                lhs = self._lower_expr(left_n, prefix, pending_ops=pending_ops)
-                if left_n.get("kind") not in {"nat", "bool", "character", "name"}:
-                    lhs = self._hoist_eval(lhs, lt, prefix)
+                lhs = self._lower_prior_value(left_n, lt, prefix, pending_ops, before_call=_contains_call(right_n))
                 rhs = self._lower_expr(right_n, prefix, pending_ops=pending_ops)
                 eq = self.owner._eq_expr(lt, lhs, rhs)
                 return eq if op == "==" else f"!({eq})"
@@ -2844,27 +2862,24 @@ class _FunctionLowerer:
         if ekind == "comparison_chain":
             operands = [_unwrap_arg(o) for o in cast("list[object]", node["operands"])]
             op_nodes = cast("list[dict[str, object]]", node["operators"])
-            vals: list[str] = []
-            types: list[_TypeRef] = []
-            for onode in operands:
-                ot = self._expr_type(onode)
-                vc = self._lower_expr(onode, prefix, pending_ops=pending_ops)
-                if onode.get("kind") not in {"nat", "bool", "character", "name"}:
-                    vc = self._hoist_eval(vc, ot, prefix)
-                vals.append(vc)
-                types.append(ot)
-            parts: list[str] = []
+            lt = self._expr_type(operands[0])
+            lhs = self._lower_prior_value(operands[0], lt, prefix, pending_ops, before_call=_contains_call(operands[1]))
+            result = ""
             for idx, op_node in enumerate(op_nodes):
                 op = _node_text(op_node)
-                if op in {"<", "<=", ">", ">="} and types[idx].canonical in _INT_WIDTH_NAMES:
+                if op in {"<", "<=", ">", ">="} and lt.canonical in _INT_WIDTH_NAMES:
                     fact = self.owner.checked.integer_operations.get(cast("list[int]", op_node["span"])[0])
                     if fact is None or fact[0] != op:
                         raise self._refuse(f"missing integer_operations for chained '{op}'", op_node)
-                if op == "==":
-                    parts.append(self.owner._eq_expr(types[idx], vals[idx], vals[idx + 1]))
-                else:
-                    parts.append(f"(({vals[idx]}) {op} ({vals[idx + 1]}))")
-            return "(" + " && ".join(parts) + ")"
+                following = idx + 2 < len(operands) and _contains_call(operands[idx + 2])
+                operand = operands[idx + 1]
+                rt = self._expr_type(operand)
+                branch = [] if idx else prefix
+                rhs = self._lower_prior_value(operand, rt, branch, pending_ops, before_call=following)
+                link = self.owner._eq_expr(lt, lhs, rhs) if op == "==" else f"(({lhs}) {op} ({rhs}))"
+                result = self._short_circuit(result, "&&", link, branch, prefix) if idx else link
+                lhs, lt = rhs, rt
+            return result
 
         if ekind == "member":
             mname = _node_text(node["name"])
@@ -3306,36 +3321,36 @@ class _FunctionLowerer:
             ret_tmp = self._new_temp(ret_t)
             c_args.append(f"&{ret_tmp}")
 
+        last_call = next((i for i in reversed(range(len(ordered))) if _contains_call(ordered[i])), -1)
+        writes = any(mode in {"ref", "out"} for _, _, mode in callee_fl.param_order)
         for idx, (arg_node, (pname, pt, pmod)) in enumerate(zip(ordered, callee_fl.param_order, strict=True)):
-            if (
-                pmod not in {"in", "ref", "out"}
-                and arg_node.get("kind") == "name"
-                and any(n["kind"] == "call" for n in nodes(cast("holdfast_parser.Json", ordered[idx + 1:])))
-            ):
-                raise self._refuse("[PHASE0_TRIPWIRE:LOWER-VALUE_ORDER-62731afe] save the earlier argument first", arg_node)
             if arg_node.get("kind") == "out_variable":
                 c_args.append(f"&{_node_text(arg_node['name'])}")
-            elif (
-                pmod in {"ref", "out"}
-                or pt.canonical in {"Span", "Slots", "TextBuilder"}
-                or pname in callee_fl.ptr_params
-            ):
+            elif pname in callee_fl.ptr_params:
                 if self._is_addressable_place(arg_node):
-                    c_args.append(self._ptr_expr(arg_node))
+                    ptr = self._ptr_expr(arg_node)
+                    # Composite values use a pointer ABI. Preserve the value even if the
+                    # callee itself writes the source through a different parameter.
+                    if pmod not in {"in", "ref", "out"} and (idx < last_call or writes):
+                        tmp = self._hoist_eval(f"*({ptr})", pt, prefix)
+                        ptr = f"&{tmp}"
+                    c_args.append(ptr)
                 else:
                     val_c = self._lower_expr(arg_node, prefix, pending_ops=pending_ops)
                     tmp = self._hoist_eval(val_c, pt, prefix)
                     c_args.append(f"&{tmp}")
+            elif len(ordered) > 1:
+                c_args.append(self._lower_prior_value(arg_node, pt, prefix, pending_ops, before_call=idx < last_call))
             else:
-                val_c = self._lower_expr(arg_node, prefix, pending_ops=pending_ops)
-                if len(ordered) > 1 and arg_node.get("kind") not in {"nat", "bool", "character", "name"}:
-                    val_c = self._hoist_eval(val_c, pt, prefix)
-                c_args.append(val_c)
+                c_args.append(self._lower_expr(arg_node, prefix, pending_ops=pending_ops))
 
         call_str = f"{target_sig.name}({', '.join(c_args)})"
         if ret_tmp is not None:
             prefix.append(f"{call_str};")
             return ret_tmp
+        if ret_t.canonical == "Unit":
+            prefix.append(f"{call_str};")
+            return "0"
         return call_str
 
     def _lower_two_phase_receiver_call(
@@ -3358,6 +3373,9 @@ class _FunctionLowerer:
         recv_ptr = self._new_recv_temp(ptr_c_ty)
         if self._is_addressable_place(recv_node):
             addr_c = self._ptr_expr(recv_node)
+            if im.self_mode not in {"in", "ref", "out"}:
+                recv_tmp = self._hoist_eval(f"*({addr_c})", im.target_type, prefix)
+                addr_c = f"&{recv_tmp}"
             prefix.append(f"{recv_ptr} = {addr_c};")
         else:
             recv_val_c = self._lower_expr(recv_node, prefix, pending_ops=pending_ops)
@@ -3471,16 +3489,6 @@ class _FunctionLowerer:
             tmp = self._new_temp(_TypeRef("Result", (_TypeRef(width), _TypeRef("ConversionError"))))
             prefix.append(f"holdfast_sync_try_from_{src_w}_to_{width}(&{tmp}, {src_c});")
             return tmp
-        if method in {"ShiftLeft", "ShiftRight"}:
-            lhs = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
-            rhs = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
-            if method == "ShiftLeft":
-                if pending_ops is not None:
-                    pending_ops.append((node, f"{width}.WrappingShiftLeft", None))
-                return f"holdfast_wrappingshiftleft_{width}({lhs}, {rhs})"
-            if pending_ops is not None:
-                pending_ops.append((node, f"{width}.CheckedShiftRight", None))
-            return f"holdfast_sync_shiftright_{width}({lhs}, {rhs})"
         if method in {"WrappingNeg", "SaturatingNeg", "CheckedNeg"}:
             val = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
             if pending_ops is not None:
@@ -3493,10 +3501,16 @@ class _FunctionLowerer:
                 return f"holdfast_sync_saturatingneg_{width}({val})"
             return f"holdfast_{method.lower()}_{width}({val})"
         # Binary Checked*/Wrapping*/Saturating*
-        lhs = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
-        if args[0].get("kind") not in {"nat", "name"}:
-            lhs = self._hoist_eval(lhs, _TypeRef(width), prefix)
+        lhs = self._lower_prior_value(args[0], _TypeRef(width), prefix, pending_ops, before_call=_contains_call(args[1]))
         rhs = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
+        if method in {"ShiftLeft", "ShiftRight"}:
+            if method == "ShiftLeft":
+                if pending_ops is not None:
+                    pending_ops.append((node, f"{width}.WrappingShiftLeft", None))
+                return f"holdfast_wrappingshiftleft_{width}({lhs}, {rhs})"
+            if pending_ops is not None:
+                pending_ops.append((node, f"{width}.CheckedShiftRight", None))
+            return f"holdfast_sync_shiftright_{width}({lhs}, {rhs})"
         if pending_ops is not None:
             pending_ops.append((node, f"{width}.{method}", None))
         if method.startswith("Checked"):
@@ -3586,15 +3600,13 @@ class _FunctionLowerer:
         mname = _node_text(callee["name"])
         recv = _unwrap_group(cast("dict[str, object]", callee["value"]))
         args = [_unwrap_arg(a) for a in cast("list[object]", n.get("arguments", []))]
-        if mname == "AllocZeroed":
-            c0 = self._lower_expr(args[0], prefix)
-            c1 = self._lower_expr(args[1], prefix)
-            prefix.append(f"holdfast_span_alloc_zeroed({self.backing_name}, {dst_ptr}, {c0}, {c1});")
-            return
-        if mname == "Slice":
+        if mname in {"AllocZeroed", "Slice"}:
+            c0 = self._lower_prior_value(args[0], _TypeRef("usize"), prefix, pending_ops, before_call=_contains_call(args[1]))
+            c1 = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
+            if mname == "AllocZeroed":
+                prefix.append(f"holdfast_span_alloc_zeroed({self.backing_name}, {dst_ptr}, {c0}, {c1});")
+                return
             src_ptr = self._ptr_expr(recv)
-            c0 = self._lower_expr(args[0], prefix)
-            c1 = self._lower_expr(args[1], prefix)
             if pending_ops is not None:
                 pending_ops.append((n, "PacketSpanLayout.returned_view_narrowing_sound", "holdfast_span_slice"))
             prefix.append(f"holdfast_span_slice({dst_ptr}, {src_ptr}, {c0}, {c1});")
@@ -4074,9 +4086,9 @@ class _FunctionLowerer:
                             rhs_c = self._lower_expr(val, prefix, pending_ops=pending_ops)
                             val_c = _c_integer_expression(bin_op, width, old_v, rhs_c)
                         else:
-                            idx_c = self._lower_expr(target["index"], prefix, pending_ops=pending_ops)
-                            if _unwrap_arg(target["index"]).get("kind") not in {"nat", "name"}:
-                                idx_c = self._hoist_eval(idx_c, _TypeRef("usize"), prefix)
+                            idx_c = self._lower_prior_value(
+                                _unwrap_arg(target["index"]), _TypeRef("usize"), prefix, pending_ops, before_call=_contains_call(val),
+                            )
                             val_c = self._lower_expr(val, prefix, pending_ops=pending_ops)
                         pending_ops.append((st, "PacketSpanLayout.represented_backing_byte", "holdfast_span_write"))
                         out.append(f"{indent}holdfast_span_write({self.backing_name}, {s_ptr}, {idx_c}, {val_c});")
@@ -4318,17 +4330,16 @@ class _FunctionLowerer:
                         fields = self.owner._record_fields(ok_t)
                         raw_oargs = cast("list[dict[str, object]]", ok_inner.get("arguments", []))
                         ordered = self._ordered_call_args(raw_oargs, [fn for fn, _ in fields])
-                        out.append(f"{indent}out->is_ok = 1;")
-                        out.append(f"{indent}out->err = 0;")
+                        prefix.extend(("out->is_ok = 1;", "out->err = 0;"))
                         for (fn, ft), arg_n in zip(fields, ordered, strict=True):
                             if ft.canonical == "Span" and self._is_span_ctor_expr(arg_n):
                                 self._emit_span_init(f"&out->ok.{fn}", arg_n, prefix, pending_ops=pending_ops)
                             else:
                                 vc = self._lower_expr(arg_n, prefix, pending_ops=pending_ops)
                                 if ft.canonical == "Span":
-                                    out.append(f"{indent}holdfast_span_copy_meta(&out->ok.{fn}, {self._ptr_expr(arg_n)});")
+                                    prefix.append(f"holdfast_span_copy_meta(&out->ok.{fn}, {self._ptr_expr(arg_n)});")
                                 else:
-                                    out.append(f"{indent}out->ok.{fn} = {vc};")
+                                    prefix.append(f"out->ok.{fn} = {vc};")
                         out.append(f"{indent}return;")
                         return
                     ok_c = self._lower_expr(ok_inner, prefix, pending_ops=pending_ops)
@@ -4407,8 +4418,8 @@ class _FunctionLowerer:
             if recv_t.canonical == "Span":
                 if mname == "Fill":
                     s_ptr = self._ptr_expr(recv)
-                    c0 = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
-                    c1 = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
+                    c0 = self._lower_prior_value(args[0], _TypeRef("usize"), prefix, pending_ops, before_call=_contains_call(args[1:]))
+                    c1 = self._lower_prior_value(args[1], _TypeRef("usize"), prefix, pending_ops, before_call=_contains_call(args[2]))
                     c2 = self._lower_expr(args[2], prefix, pending_ops=pending_ops)
                     pending_ops.append((val, "PacketSpanLayout.result_fields_writable_and_disjoint", "holdfast_span_fill"))
                     out.append(f"{indent}holdfast_span_fill({self.backing_name}, {s_ptr}, {c0}, {c1}, {c2});")
@@ -4422,7 +4433,7 @@ class _FunctionLowerer:
                     return True
                 if mname == "Write":
                     s_ptr = self._ptr_expr(recv)
-                    idx_c = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
+                    idx_c = self._lower_prior_value(args[0], _TypeRef("usize"), prefix, pending_ops, before_call=_contains_call(args[1]))
                     vc = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
                     pending_ops.append((val, "PacketSpanLayout.represented_backing_byte", "holdfast_span_write"))
                     out.append(f"{indent}holdfast_span_write({self.backing_name}, {s_ptr}, {idx_c}, {vc});")
@@ -4541,7 +4552,7 @@ class _FunctionLowerer:
             c_ret = self.owner._c_type(self.result_type)
 
         for pname, pt, _pmod in self.param_order:
-            c_ty = self.owner._c_type(pt)
+            c_ty = self.owner._c_field_type(pt)
             if pname in self.ptr_params:
                 const_prefix = "const " if pname in self.const_ptr_params else ""
                 c_params.append(f"{const_prefix}{c_ty} *{pname}")
