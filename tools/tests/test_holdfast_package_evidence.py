@@ -14,6 +14,7 @@ from toolchain import (
     package_evidence,
     packages,
     parser,
+    release_upgrade,
     rocq_cache,
     theorem_matching,
 )
@@ -440,6 +441,7 @@ def _compare_locked_foreign_premises() -> None:
         def compare(before: Path, after: Path) -> dict[str, object]:
             return package_evidence.compare_locked_packages(
                 ROOT, before, before / "client.lock", after, after / "client.lock", client_module="Client",
+                review_api=True,
             )
 
         premise: dict[str, object] = {"name": "DeviceClock", "provenance": "device-abi-v1", "kind": "environment"}
@@ -456,6 +458,9 @@ def _compare_locked_foreign_premises() -> None:
         ensure(isinstance(entry, dict) and entry.items() >= premise.items() and entry["public_declaration"] == "Driver.Read"
                and entry["dependency_path"] == ["client", "adapter", "driver"], str(entry))
         ensure("device-abi-v1" in package_evidence.format_human(expanded), str(expanded))
+        guide = release_upgrade.render(expanded, replay_rocq=True)[release_upgrade.GUIDE]
+        ensure(b"Trust expanded behind an unchanged signature" in guide and b"client -> adapter -> driver" in guide
+               and b"device-abi-v1" in guide, "migration guide lost the path to the new premise")
 
         set_premises(baseline, dict(premise, declarations=["Driver.Read"]))
         equivalent = compare(baseline, candidate)

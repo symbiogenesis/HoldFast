@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Read the published library without compiler state and challenge the documentation checks."""
 
+import json
 import re
 import shutil
 from pathlib import Path
@@ -46,6 +47,14 @@ def _reference() -> None:
                "example verdicts or input identity lost")
         ensure("import Sequences.Search;" in page and "public usize LowerBound(in Span&lt;byte&gt;" in page,
                "wrong import or signature")
+        api = json.loads((bundle / reference.SIGNATURES).read_bytes())["locks"][reference.LOCK]
+        names = {f"{module}.{name}" for module, item in api["modules"].items() for name in item["declarations"]}
+        ensure(names == set(ids) and api["lock_sha256"] == file_sha256(lock),
+               "offline signatures and reference entries disagree")
+        example = json.loads((bundle / reference.UPGRADE / "api-diff.json").read_bytes())
+        ensure(example["endpoint"] == "diagnostic-only" and not example["kernel_replayed"]
+               and "Kernel replay was skipped" in (bundle / reference.UPGRADE / "UPGRADE.md").read_text(encoding="utf-8"),
+               "diagnostic upgrade claimed kernel evidence")
         catalog.write_bytes(original + b"\n")
         with raises(ValueError) as stale:
             reference.render(ROOT, bundle, replay_rocq=False)

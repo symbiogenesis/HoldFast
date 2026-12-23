@@ -129,6 +129,22 @@ def _release_closure_qualification() -> None:
         reference = out_dir / "artifacts" / offline_reference.PAGE
         ensure("Rocq and rocqchk passed" in reference.read_text(encoding="utf-8"),
                "installed reference lacks kernel replay")
+        inventory = json.loads((out_dir / "artifacts" / offline_reference.SIGNATURES).read_bytes())["locks"]
+        ensure(set(inventory) == {offline_reference.LOCK, *manifest["categories"]["package_locks"]},
+               "missing signatures for published locks")
+        for lock_path, api in inventory.items():
+            ensure(api["lock_sha256"] == manifest["artifact_sha256"][lock_path],
+                   f"signatures for {lock_path} lost their lock")
+        search = inventory[offline_reference.LOCK]["modules"]["Sequences.Search"]["declarations"]
+        ensure(search["LowerBound"]["contracts"] and "body" not in search["LowerBound"],
+               "missing exported LowerBound contracts")
+        upgrade = out_dir / "artifacts" / offline_reference.UPGRADE
+        example = json.loads((upgrade / "api-diff.json").read_bytes())
+        ensure(example["client_replay"]["baseline_client_replayed"] and example["client_replay"]["candidate_client_replayed"]
+               and example["client_replay"]["client_module"] == "Roster.Shifts" and example["kernel_replayed"]
+               and example["verdict"] == "breaking-contract-change" and not example["contract_diff"]["effects_changes"]
+               and "Math.Maps.Fill" in (upgrade / "UPGRADE.md").read_text(encoding="utf-8"),
+               "missing frozen proof or misclassified transparent definition change")
         claims = manifest["package_claims"]
         ensure(set(claims) == {"scale@v1", "weights@v1"}, f"missing locked release packages: {claims}")
         scale = claims["scale@v1"]
@@ -204,6 +220,21 @@ def _release_closure_verifier_refusals() -> None:
             release_closure.verify_release_closure(ROOT, clean, replay_rocq=False)
         ensure("library reference differs" in str(changed.exception), str(changed.exception))
         page.write_bytes(original)
+
+        for path in (offline_reference.SIGNATURES, f"{offline_reference.UPGRADE}/UPGRADE.md"):
+            artifact = clean / "artifacts" / path
+            original = artifact.read_bytes()
+            artifact.write_bytes(original + b"\n")
+            manifest = json.loads(clean_manifest)
+            manifest["artifact_sha256"][path] = file_sha256(artifact)
+            del manifest["closure_sha256"]
+            manifest["closure_sha256"] = sha256_bytes(canonical_bytes(manifest))
+            clean_manifest_path.write_bytes(canonical_bytes(manifest))
+            with raises(ValueError) as forged:
+                release_closure.verify_release_closure(ROOT, clean, replay_rocq=False)
+            ensure("library reference differs" in str(forged.exception) and path in str(forged.exception),
+                   str(forged.exception))
+            artifact.write_bytes(original)
 
         manifest = json.loads(clean_manifest)
         omitted_proof = manifest["categories"]["library_proofs"].pop()

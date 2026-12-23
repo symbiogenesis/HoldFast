@@ -490,7 +490,8 @@ def build_release_closure(
     package_claims, package_locks = _publish_package_claims(resolved_root, artifacts_root, replay_rocq=replay_rocq)
     categories["package_locks"] = package_locks
     artifact_sha256.update({rel: file_sha256(artifacts_root / rel) for rel in package_locks})
-    offline_reference.publish(resolved_root, artifacts_root, replay_rocq=replay_rocq)
+    offline_reference.publish(resolved_root, artifacts_root, replay_rocq=replay_rocq,
+                              release_locks=dict.fromkeys(package_locks, PACKAGE_WORKSPACE))
     categories["library_reference"] = list(offline_reference.FILES)
     artifact_sha256.update({rel: file_sha256(artifacts_root / rel) for rel in offline_reference.FILES})
 
@@ -694,9 +695,11 @@ def verify_release_closure(root: Path, bundle_dir: Path, *, replay_rocq: bool = 
     walkthrough = _run_walkthrough_qualification(resolved_root, artifacts_root)
     if canonical_bytes(manifest.get("walkthrough")) != canonical_bytes(walkthrough):
         raise ValueError("release walkthrough evidence differs from bundled replay")
-    reference = offline_reference.render(resolved_root, artifacts_root, replay_rocq=replay_rocq)
-    if reference != (artifacts_root / offline_reference.PAGE).read_bytes():
-        raise ValueError("library reference differs from the locked exports and examples")
+    reference = offline_reference.render(resolved_root, artifacts_root, replay_rocq=replay_rocq,
+                                         release_locks=dict.fromkeys(categories["package_locks"], PACKAGE_WORKSPACE))
+    for path, data in reference.items():
+        if data != (artifacts_root / path).read_bytes():
+            raise ValueError(f"library reference differs from the locked exports and examples: {path}")
     return {
         "status": "verified",
         "format": CLOSURE_FORMAT,

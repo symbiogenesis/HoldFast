@@ -15,6 +15,7 @@ def _public_changes() -> None:
     original = b"""module Review;
 import Base as B;
 public Nat Body(Nat value) => value;
+public record State(Nat Value) { public Nat Inspect() => Value; }
 public Nat Check(Nat value) requires value > 0 ensures result > 0 ~> Read => value;
 public union Answer { Yes; }
 public definition Nat Limit() => 4;
@@ -23,6 +24,7 @@ public definition bool Gone() => true;
     revised = b"""module Review;
 import Base as Base;
 public Nat Body(Nat value) => value + 1;
+public record State(Nat Value) { public Nat Inspect() => Value + 1; }
 public Nat Check(Nat value) requires value > 1 ensures result >= 0 ~> Read, Write => value;
 public union Answer { Yes; No; }
 public definition Nat Limit() => 8;
@@ -40,6 +42,9 @@ public definition bool Added() => true;
                and report["candidate_sha256"] == hashlib.sha256(revised).hexdigest(), "detached contract report")
         ensure(set(report["added"]) == {"Added"} and set(report["removed"]) == {"Gone"}, "missing declaration delta")
         changes = report["changed"]
+        ensure("effect-set-changed" not in report["review_summary"]["risk_flags"]
+               and report["review_summary"]["changed_effect_sets"] == [],
+               "transparent definition edits reported as changes to authority")
         ensure(set(changes) == {"Check", "Answer", "Limit"} and set(changes["Check"]) == {"contracts"}
                and set(changes["Answer"]) == {"constructors"} and set(changes["Limit"]) == {"value"},
                "public contract changes lost or an ordinary implementation body leaked")
@@ -47,6 +52,12 @@ public definition bool Added() => true;
         ensure([row.get("role", row["kind"]) for row in clauses["after"]] == ["requires", "ensures", "effects"]
                and len(clauses["after"][2]["values"]) == 2 and report["resolution"],
                "precondition, postcondition, authority or import delta missing")
+        old.write_bytes(original + b"public effect Access = calls(Body);\n")
+        new.write_bytes(revised + b"public effect Access = calls(Check);\n")
+        code, out, err = _invoke(["diff-contract", str(old), str(new)])
+        ensure(code == 0 and not err and json.loads(out)["review_summary"]["changed_effect_sets"] == ["Access"],
+               f"missed changed effect set or confused it with a definition edit: {err or out}")
+        old.write_bytes(original)
         new.write_bytes(b"// extra trivia\n" + original)
         code, out, err = _invoke(["diff-contract", str(old), str(new)])
         ensure(code == 0 and not err and not json.loads(out)["changed"] and not json.loads(out)["resolution"],
