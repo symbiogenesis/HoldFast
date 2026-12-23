@@ -2500,6 +2500,8 @@ def _argument_parser() -> argparse.ArgumentParser:
         help="serve HoldFast proof-harness tools over JSON-RPC 2.0 stdio MCP",
     )
     c_proof_harness.add_argument("--no-rocq", action="store_true", help="skip Rocq 9.3.0 / rocqchk theorem replay")
+    c_proof_harness.add_argument("--proof-package", nargs=3, type=Path, metavar=("WORKSPACE", "LOCK", "SOURCE"),
+                                 help="bind MCP proof probes to one locked mathematical module")
     c_smt_trial = commands.add_parser(
         "smt-trial",
         help="run Q25fe clean-room reflective SMT certificate checker trial or replay a retained bundle",
@@ -2865,10 +2867,13 @@ def _dispatch_parsed(
             from toolchain import dap_server
 
             return dap_server.serve_stdio()
+        if args.command == "proof-harness" and args.proof_package and not args.serve_mcp:
+            parser.error("--proof-package requires --serve-mcp")
         if args.command == "proof-harness" and args.serve_mcp:
             from toolchain import proof_harness
 
-            return proof_harness.serve_mcp_stdio(root=root, replay_rocq=not args.no_rocq)
+            selected = tuple(args.proof_package) if args.proof_package else None
+            return proof_harness.serve_mcp_stdio(root=root, replay_rocq=not args.no_rocq, proof_package=selected)
         if args.command == "packet-example":
             print(_packet_example(root, args.source, args.packet, bridge_dir=args.compile_commands), end="")
             return 0

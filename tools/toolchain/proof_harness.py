@@ -2405,6 +2405,7 @@ def _dispatch_mcp_tool(
     *,
     root: Path,
     replay_rocq: bool,
+    proof_package: tuple[Path, Path, Path] | None = None,
 ) -> dict[str, object]:
     if tool_name == "list_obligations":
         src_arg = arguments.get("source_path")
@@ -2419,6 +2420,14 @@ def _dispatch_mcp_tool(
             raise ValueError("expected source, integer offset and either candidate or candidates")
         source = _require_str_arg(arguments, "source")
         expressions = checked_candidates(arguments[key]) if key == "candidates" else _require_str_arg(arguments, key)
+        if proof_package is not None:
+            from toolchain import lsp_workspace
+            from toolchain.source import SourceSnapshot
+
+            workspace, lock, client = proof_package
+            uri = client.resolve().as_uri()
+            overlay = SourceSnapshot(uri, 0, source, 1)
+            return lsp_workspace.probe(workspace.resolve(), lock.resolve(), uri, dict(arguments), {uri: overlay}, set())
         with parser.cached_build(root) as compiled:
             return run_compiler_request(
                 {"action": "probe", "source": source, "offset": arguments["offset"], key: expressions},
@@ -2483,6 +2492,7 @@ def handle_mcp_request(
     *,
     root: Path,
     replay_rocq: bool = True,
+    proof_package: tuple[Path, Path, Path] | None = None,
 ) -> dict[str, object] | None:
     """Handle one JSON-RPC 2.0 MCP request dict and return the response dict (or ``None`` for notifications)."""
     req_id = request.get("id")
@@ -2539,7 +2549,8 @@ def handle_mcp_request(
             return _jsonrpc_error(req_id, -32602, "tools/call 'arguments' must be an object")
 
         try:
-            result = _dispatch_mcp_tool(tool_name, arguments, root=root, replay_rocq=replay_rocq)
+            result = _dispatch_mcp_tool(tool_name, arguments, root=root, replay_rocq=replay_rocq,
+                                        proof_package=proof_package)
         except (FileNotFoundError, ValueError, TypeError) as err:
             return _jsonrpc_error(req_id, -32602, str(err))
 
@@ -2567,6 +2578,7 @@ def serve_mcp_stdio(
     *,
     root: Path | None = None,
     replay_rocq: bool = True,
+    proof_package: tuple[Path, Path, Path] | None = None,
 ) -> int:
     """Serve HoldFast proof-harness MCP tools over newline-delimited JSON-RPC 2.0 stdio."""
     in_stream = sys.stdin if stdin is None else stdin
@@ -2612,6 +2624,7 @@ def serve_mcp_stdio(
             cast("dict[str, object]", decoded),
             root=resolved_root,
             replay_rocq=replay_rocq,
+            proof_package=proof_package,
         )
         if response is not None:
             out_stream.write(

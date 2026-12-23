@@ -161,8 +161,14 @@ Every error preserves the input packet and returns an invalid view.
 These proofs assume the stated memory layout, the link to the observed
 compiler definitions and the semantics of the external operations.
 On success the [writer proof](tools/toolchain/PacketClightWrite.v#framing_to_payload)
-executes the four header writes. The payload copy and successful return
-still need a Clight execution proof.
+executes the four header writes. The [copy proof](tools/toolchain/PacketClightCopy.v#framing_to_publication)
+follows the payload bytes from the packet to the destination. The
+[return proof](tools/toolchain/PacketClightPublish.v#framing_to_success)
+checks all nine result fields. It shows that the view starts after the
+four-byte header, has exactly the copied length and loses write permission
+before the function returns. The [combined theorem](tools/toolchain/PacketClightCoverage.v#covered_validator)
+selects the result for all five exits under the memory, compiler and
+external operation assumptions above.
 
 Three properties still need proof for the [deployed executable](docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim).
 

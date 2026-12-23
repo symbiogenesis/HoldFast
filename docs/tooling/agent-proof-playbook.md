@@ -91,6 +91,16 @@ The [editor request](lsp-prototype.md#mathematical-proof-hover) also works
 on an unsaved buffer. To compare imported lemmas, use the
 [locked package server](lsp-prototype.md#locked-package-proof-attempts)
 and reopen one checked justification.
+
+To check the same overlay from an agent, start the MCP server with
+`holdfast-parser proof-harness --serve-mcp --proof-package WORKSPACE LOCK SOURCE`.
+Select the workspace, lock and file at launch. Send the edited module text
+and hole offset to `probe_proof` as above. A locked observation includes
+`module` and `lockHash`. A stale provider or another edit prevents the
+worker from reopening the justification. The
+[independent suggestion example](../../examples/proof-suggestions/README.md)
+uses this check before replaying the repaired package.
+
 [Probe tests](../../tools/tests/test_holdfast_proof_probe.py) ·
 [Rattle proof probes](https://github.com/anthropics/rattle/blob/main/rattle/docs/REFERENCE.md#proofs)
 
