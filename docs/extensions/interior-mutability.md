@@ -203,6 +203,24 @@ Default `LocalCell`/`BorrowCell` have no cross-domain `Share`. Moving a quiescen
 
 Shared scalar capabilities stay in private participant environments. Shared mutable memory holds only declared scalars, never capabilities, capability-bearing closures/continuations or task frames. Private stable storage may hold a capability-bearing continuation; transferring it needs a proved fixed-authority-graph protocol, not a pointer serialized into a shared cell.
 
+The [local protocol checker](../../tools/toolchain/mutation_laws.py) checks
+`Dup`, `Dispose`, `Suspend`, `Transfer` and `Share` over the supplied resource
+tree. A frame or closure lists its fields in order. A local cell, borrow cell
+or continuation contains exactly one resource. Scalars, capabilities, loans,
+guards and close debts are leaves. Unknown kinds, hidden children, mismatched
+fields and nesting beyond 64 levels refuse before checking eligibility.
+The generated proof checks the requested predicate on the whole tree.
+
+For example, a continuation may retain a frame containing a closure over an
+idle local cell with a scalar payload. The structural check permits suspension
+in this case. It rejects transfer because the tree supplies no proof that the
+cell can change domains. A retained guard also prevents suspension and
+disposal. The [suspension theorem](../../tools/rocq/mutation_cell_laws.v#mut_suspend_retained)
+applies to any retained descendant. The [transfer theorem](../../tools/rocq/mutation_cell_laws.v#mut_transfer_requires_quiescent_unrestricted_storage)
+also excludes capabilities and both kinds of local cell. Source capture
+reconstruction, runtime quiescence, delegation and rebinding require separate
+evidence.
+
 ## Concurrent protocols and the actual memory model
 
 `ConcurrentCell(c,g,S,P)` declares state machine `P`, interference, participant roles, scalar representation `S`, rights and linearization/release points. Each operation proves its functional relation, invariant preservation, published resource transfer and observations. An atomic success is one transition at its proved point; failures establish declared unchanged/partial state, not implicit rollback.

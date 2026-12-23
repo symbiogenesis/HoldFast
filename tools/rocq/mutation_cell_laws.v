@@ -812,18 +812,46 @@ Fixpoint val_suspend (v : ResourceVal) : bool :=
   | RFrame xs | RClosure xs => all_susp xs
   end.
 
-Fixpoint val_transfer (v : ResourceVal) : bool :=
-  let fix all_tr (xs : list ResourceVal) : bool :=
-    match xs with
-    | [] => true
-    | y :: ys => val_transfer y && all_tr ys
-    end in
-  match v with
-  | RScalar _ | RCapability _ _ => true
-  | RExclusiveLoan _ | ROpenDebt _ _ | RGuard _ _ _ => false
-  | RLocalCell _ c | RBorrowCell _ c | RContinuation c => val_transfer c
-  | RFrame xs | RClosure xs => all_tr xs
-  end.
+(* The [structural check](../../docs/extensions/interior-mutability.md#transfer-sharing-and-lifecycle-eligibility)
+   has no evidence of rebinding a cell or delegating a capability. *)
+Definition val_transfer (v : ResourceVal) : bool :=
+  val_suspend v && negb (val_has_local_or_borrow_cell v) && negb (val_has_capability v).
+
+Inductive retains_resource : ResourceVal -> ResourceVal -> Prop :=
+| retained_self v : retains_resource v v
+| retained_local id x v : retains_resource x v -> retains_resource (RLocalCell id x) v
+| retained_borrow id x v : retains_resource x v -> retains_resource (RBorrowCell id x) v
+| retained_continuation x v : retains_resource x v -> retains_resource (RContinuation x) v
+| retained_frame xs x v : In x xs -> retains_resource x v -> retains_resource (RFrame xs) v
+| retained_closure xs x v : In x xs -> retains_resource x v -> retains_resource (RClosure xs) v.
+
+Lemma suspend_frame_member : forall xs x,
+  In x xs -> val_suspend (RFrame xs) = true -> val_suspend x = true.
+Proof.
+  induction xs as [| y ys IH]; intros x Hin Hall; cbn in *; [contradiction |].
+  apply Bool.andb_true_iff in Hall as [Hy Hys].
+  destruct Hin as [Heq | Hin]; [now subst x | exact (IH x Hin Hys)].
+Qed.
+
+Theorem mut_suspend_retained : forall root v,
+  retains_resource root v -> val_suspend root = true -> val_suspend v = true.
+Proof.
+  intros root v H. induction H; try exact (fun Hs => Hs);
+    try (intro Hs; apply IHretains_resource; exact Hs).
+  - intro Hs. apply IHretains_resource. exact (suspend_frame_member xs x H Hs).
+  - intro Hs. apply IHretains_resource. exact (suspend_frame_member xs x H Hs).
+Qed.
+
+Theorem mut_transfer_requires_quiescent_unrestricted_storage :
+  forall root, val_transfer root = true ->
+    val_has_local_or_borrow_cell root = false /\ val_has_capability root = false /\
+    (forall v, retains_resource root v -> val_suspend v = true).
+Proof.
+  intros root H. unfold val_transfer in H.
+  rewrite !Bool.andb_true_iff, !Bool.negb_true_iff in H.
+  destruct H as [[Hs Hcell] Hcap]. split; [exact Hcell |]. split; [exact Hcap |].
+  intros v Hv. exact (mut_suspend_retained root v Hv Hs).
+Qed.
 
 Fixpoint val_share (v : ResourceVal) : bool :=
   let fix all_sh (xs : list ResourceVal) : bool :=
