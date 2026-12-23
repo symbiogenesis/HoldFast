@@ -953,29 +953,61 @@ a late reply after a source or producer change.
 
 ### Runtime costs at a source site
 
-For the proposed packet view, select a source operation and an exit path.
-Show which bounds and overlap checks survive, which bytes are cleared or
-copied, and where allocation and peak live storage arise. Link each quantity
-to its evidence and units. Keep a shared buffer's peak at the scope where it
-was measured. Adding the peaks of individual calls can count it twice.
+Run the [packet cost inspector](../../tools/toolchain/packet_costs.py) to
+compare a source operation with the generated C and local observations.
+Omit both selectors for all 21 operations and three paths.
+
+```console
+python tools/run.py holdfast-parser packet-costs --path success --operation payload-copy
+```
+
+Use `--path short-header --operation disjoint` to see a retained overlap
+check skipped by short circuiting. Use `--path bad-checksum --operation clear`
+to see the eight zero writes. Other operation names appear under
+`paths.<path>.operations`. Each entry gives a declaration, half-open UTF-8
+byte span, source text, generated C expression and one-based line number.
+The [packet projection](../../tools/toolchain/packet_source_core.py) checks
+the validator and helper bodies, guards and ordered copies. `--source PATH`
+accepts another source file within this same projection and reviewed C closure.
 [Runtime cost record](../language/systems-profile.md#runtime-costs-and-reproducibility)
 
-Use the [three packet traces](packet-walkthrough.md) to check the distinction
-between a source operation, its lowering and the actual memory traffic.
+The source model evaluates the guards and predicts the ordered backing
+accesses for the [three walkthrough inputs](packet-walkthrough.md).
+Independent probes in the generated C record short-circuit decisions and
+span operations. The [walkthrough driver](../../tools/toolchain/packet_example.c)
+runs each case at `-O0` and `-O2`. The inspector compares the entire event
+sequence and driver output, including the untouched ninth destination byte.
 
-| Input | Work on the destination in the source program |
-| --- | --- |
-| Short header | Return before any backing access. |
-| Bad checksum | Clear eight bytes and copy nothing. |
-| Two valid payload bytes | Clear eight bytes, write four header bytes and copy two payload bytes. |
+| Path | Bounds checks | Overlap checks | Bytes cleared | Header bytes written | Payload bytes copied | Backing bytes read / written | Peak named C objects (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `short-header` | 2 | 0 | 0 | 0 | 0 | 0 / 0 | 241 |
+| `bad-checksum` | 9 | 1 | 8 | 0 | 0 | 6 / 8 | 251 |
+| `success` | 9 | 1 | 8 | 4 | 2 | 8 / 14 | 329 |
 
-These source counts describe no particular instruction sequence. For each
-stage, distinguish a proved bound, an observed count on one run and an
-unknown cost. Require [image correspondence](#verification-at-a-source-site)
-and coverage of the relevant calls before reporting that a check or allocation
-is absent on the target. Withhold the affected quantity when a mapping is
-missing. Reject traces for another build. A missing observation cannot
-establish zero cost.
+Bounds counts include the four `i < payloadLen` evaluations in the checksum
+helper. The report counts magic, flags and checksum comparisons separately.
+Each copied payload byte contributes one read and one write. The four header
+writes reuse values read earlier. For a `copy` event the two numbers are the
+source and destination backing offsets. Other memory events give the offset
+and byte value. Counts exclude metadata, loop machinery and driver setup.
+
+The LP64 driver reserves two spans of nine and eight bytes in one 32-byte
+backing array before the call. The validator and its helpers request no new
+backing or heap allocation in this C closure. The measured object sizes
+include the array once, two descriptors (80 bytes), the result (56 bytes)
+and validator locals (73 bytes). Add the largest simultaneous helper
+footprint. For success the two slice descriptors and copy loop index use
+88 bytes together, after the checksum helper has returned. These scope
+totals exclude parameters, probes and compiler stack overhead.
+
+The report distinguishes source predictions, retained C expressions and
+observed events in instrumented builds. It gives no proved cost bound.
+The [controls](../../tools/tests/test_holdfast_packet_costs.py) remove a
+mapping, withdraw dependent totals, omit a run, swap builds and change
+individual events. Unknown costs have no count. Affected totals are `null`.
+Each run identifies its input, compiler, options, instrumented sources and
+executable. Machine stack, instruction counts and deployed costs remain
+unknown pending [image correspondence](#verification-at-a-source-site).
 
 ## Debug Adapter Protocol
 

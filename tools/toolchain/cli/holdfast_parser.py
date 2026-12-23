@@ -1467,6 +1467,15 @@ def _run_verify_sync_dwarf(root: Path, args: argparse.Namespace) -> dict[str, ob
     return sync_dwarf.verify_sync_debug_bundle(root, args.source, args.directory)
 
 
+def _run_packet_costs(root: Path, args: argparse.Namespace) -> dict[str, object]:
+    from toolchain import packet_costs
+
+    source = read_source(args.source)
+    report = packet_costs.inspect(root, source.data, path=args.path, operation=args.operation)
+    ensure_unchanged(source)
+    return report
+
+
 def _run_inspect_verification(root: Path, args: argparse.Namespace) -> dict[str, object]:
     from toolchain import verification_site
 
@@ -2709,6 +2718,11 @@ def _argument_parser() -> argparse.ArgumentParser:
         "packet-protected-entry", help="run the compiled development packet entry with a bounded Sail caller",
     )
     protected.add_argument("--ccomp", type=Path, required=True, help="the contained FreeHold typed ccomp")
+    costs = commands.add_parser("packet-costs", help="compare source operations with instrumented packet walkthrough runs")
+    costs.set_defaults(report=_run_packet_costs)
+    costs.add_argument("--source", type=Path, default=Path(_FIRST_SLICE_EXAMPLE))
+    costs.add_argument("--path", choices=("short-header", "bad-checksum", "success"))
+    costs.add_argument("--operation", help="select one operation id from the full report, such as payload-copy")
     packet = commands.add_parser("packet-example", help="run a packet through the validator and display the destination bytes")
     packet.add_argument("packet", type=_packet_bytes, metavar="HEX", help="up to eight hexadecimal bytes")
     packet.add_argument("--source", type=Path, default=Path(_FIRST_SLICE_EXAMPLE), help="validator source to elaborate and run")
