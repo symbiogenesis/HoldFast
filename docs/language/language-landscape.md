@@ -60,6 +60,25 @@ separates computation use from type use. HoldFast can infer type use for
 Inferring a permission or a security label from a use count would conflate
 [different properties](../assurance/verification-strategy.md#reading-the-graded-type-claims).
 
+## Rust libraries and tools
+
+Niko Matsakis's [2027 outlook](https://smallcultfollowing.com/babysteps/blog/2026/12/21/reflecting-on-2026/)
+asks how library authors could prove low-level code safe while callers use
+ordinary interfaces. It also calls for shorter development builds, better
+performance visibility and a compiler that supports independent tools.
+These are design goals. The Rust projects below describe experiments and
+plans.
+
+| Rust direction | What to test in HoldFast |
+| --- | --- |
+| [Ownership assertions](https://goals.rust-lang.org/2026/contracts-ownership-assertions.html) for contracts and dynamic checks in Miri | Let an independent caller [sort and search](first-release.md#composing-sort-and-lookup) through public laws alone. Keep [safety obligations](../extensions/assurance-profiles.md#default-obligations) in force even when the caller writes no proof. |
+| [Fast builds](https://goals.rust-lang.org/2026/roadmap-fast-builds.html) for fresh checkouts and small edits | Time the [first actionable diagnostic](../assurance/workflow-contract.md#locked-lookup-feedback-rehearsal) separately from replay. Show the [runtime work](../tooling/tooling-protocols.md#runtime-costs-at-a-source-site) that remains after verification. |
+| [First-class code analysis](https://goals.rust-lang.org/2026/roadmap-first-class-code-analysis.html) by third parties | Let an [independent tool](../tooling/tooling-protocols.md#independent-proof-suggestions) suggest an imported lemma through a versioned interface. The package must replay without the tool. |
+
+The [indexed windows comparison](indexed-windows.md#peers) includes an
+idiomatic Rust rewrite. A separate [Rust caller trial](systems-profile.md#rust-caller-trial)
+asks what a Rust user must trust to consume a HoldFast component.
+
 ## Valk
 
 Valk's [indexed borrows](https://valk-lang.dev/docs/borrows) let one loop
