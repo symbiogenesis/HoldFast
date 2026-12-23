@@ -8,7 +8,6 @@ import re
 import subprocess
 import tomllib
 from bisect import bisect_left
-from collections import deque
 from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -66,6 +65,7 @@ _FLAT_POLICY_KEYS: frozenset[str] = frozenset({
     "endpoint",
     "selected_claims",
     "external_assumptions",
+    "foreign_grants",
 })
 _SECTIONED_POLICY_KEYS: frozenset[str] = frozenset({
     "authoring",
@@ -116,6 +116,49 @@ def _require_mapping(raw: object, label: str) -> Mapping[str, object]:
     return cast("Mapping[str, object]", raw)
 
 
+_FOREIGN_KINDS = frozenset({"external", "native", "callback"})
+_MAX_GRANTS = 4096
+
+
+@dataclass(frozen=True, order=True)
+class ForeignGrant:
+    """One caller-approved premise in one exact package instance along one route."""
+
+    path: tuple[str, ...]
+    kind: str
+    name: str
+    instance: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {"path": list(self.path), "kind": self.kind, "name": self.name, "instance": self.instance}
+
+    def describe(self) -> str:
+        return f"{self.kind} assumption '{self.name}' via {' -> '.join(self.path)} at {self.instance}"
+
+
+def _foreign_grants(raw: object) -> tuple[ForeignGrant, ...]:
+    if not isinstance(raw, list) or len(raw) > _MAX_GRANTS:
+        raise ValueError(f"foreign_grants must be a list of at most {_MAX_GRANTS} grants")
+    grants: set[ForeignGrant] = set()
+    for value in raw:
+        row = _require_mapping(value, "foreign grant")
+        if row.keys() != {"path", "kind", "name", "instance"}:
+            raise ValueError("foreign grant requires exactly path, kind, name and instance")
+        path = _require_str_tuple(row["path"], "path")
+        kind = _require_str(row["kind"], "kind")
+        instance = _require_str(row["instance"], "instance")
+        if (not path or len(path) > packages.MAX_PACKAGES or len(set(path)) != len(path)
+                or not all(packages.NAME.fullmatch(name) for name in path)):
+            raise ValueError("foreign grant needs an exact acyclic package path from the root")
+        if kind not in _FOREIGN_KINDS or not re.fullmatch("[0-9a-f]{64}", instance):
+            raise ValueError("invalid foreign grant kind or package instance")
+        grant = ForeignGrant(path, kind, _require_str(row["name"], "name"), instance)
+        if grant in grants:
+            raise ValueError(f"duplicate foreign grant for {grant.describe()}")
+        grants.add(grant)
+    return tuple(sorted(grants))
+
+
 @dataclass(frozen=True)
 class AssurancePolicy:
     """Validated assurance preset and evidence policy configuration."""
@@ -129,6 +172,7 @@ class AssurancePolicy:
     endpoint: str = "source-verified"
     selected_claims: tuple[str, ...] = ()
     external_assumptions: tuple[str, ...] = ()
+    foreign_grants: tuple[ForeignGrant, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -141,6 +185,7 @@ class AssurancePolicy:
             "endpoint": self.endpoint,
             "selected_claims": list(self.selected_claims),
             "external_assumptions": list(self.external_assumptions),
+            "foreign_grants": [grant.to_dict() for grant in self.foreign_grants],
         }
 
 
@@ -215,6 +260,7 @@ class _DeclaredAssumption:
     provenance: str
     kind: str
     declarations: tuple[str, ...]
+    binding: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -339,6 +385,7 @@ def parse_policy(raw: Mapping[str, object]) -> AssurancePolicy:
         endpoint=endpoint,
         selected_claims=selected_claims,
         external_assumptions=external_assumptions,
+        foreign_grants=_foreign_grants(flat.get("foreign_grants", [])),
     )
 
 
@@ -636,6 +683,22 @@ def _declaration_dependencies(
     return dependencies
 
 
+def _foreign_binding(
+    item: Mapping[str, object], declarations: Sequence[str], files: Mapping[str, str],
+) -> dict[str, str]:
+    keys = ("symbol", "abi", "implementation", "clause", "owner")
+    if item.keys() != {"name", "kind", "provenance", "declarations", *keys}:
+        raise ValueError("expected name, kind, provenance, declarations, symbol, abi, implementation, clause and owner")
+    if len(declarations) != 1 or "." not in declarations[0]:
+        raise ValueError("requires one fully qualified declaration")
+    binding = {key: _require_str(item[key], key) for key in keys}
+    implementation = binding["implementation"]
+    if implementation not in files or implementation in _ASSUMPTION_INPUT_NAMES:
+        raise ValueError("implementation must name a separate locked package input")
+    binding["implementation_sha256"] = files[implementation]
+    return binding
+
+
 def _load_package_metadata(
     workspace: Path,
     lock: Mapping[str, object],
@@ -650,6 +713,7 @@ def _load_package_metadata(
         revision = str(entry["revision"])
         files_map = cast("Mapping[str, str]", entry["files"])
         declared_list: list[_DeclaredAssumption] = []
+        names: set[str] = set()
         base = resolved_ws / pkg_name / revision
         for rel_path in sorted(files_map):
             if rel_path not in _ASSUMPTION_INPUT_NAMES:
@@ -660,12 +724,16 @@ def _load_package_metadata(
                     errors.append(f"package '{pkg_name}' input '{rel_path}': input digest differs from the lock")
                     continue
                 source = raw.decode("utf-8")
-                data = tomllib.loads(source) if rel_path.endswith(".toml") else json.loads(source)
-            except (ValueError, OSError) as error:
+                data = (tomllib.loads(source) if rel_path.endswith(".toml")
+                        else json.loads(source, object_pairs_hook=unique_object))
+            except (ValueError, OSError, RecursionError) as error:
                 errors.append(f"package '{pkg_name}' input '{rel_path}': {error}")
                 continue
             if not isinstance(data, dict):
                 errors.append(f"package '{pkg_name}' input '{rel_path}' must be a JSON object")
+                continue
+            if unknown := set(data) - {"preset", "assumptions"}:
+                errors.append(f"package '{pkg_name}' input '{rel_path}' has unsupported fields {sorted(unknown)}")
                 continue
             if "preset" in data:
                 p_val = data["preset"]
@@ -693,11 +761,25 @@ def _load_package_metadata(
                         f"hidden assumption '{name}' in package '{pkg_name}' lacks provenance in {rel_path}"
                     )
                     continue
-                if not isinstance(kind, str) or kind not in {"environment", "external", "project-axiom"}:
+                if not isinstance(kind, str) or kind not in {*_FOREIGN_KINDS, "environment", "project-axiom"}:
                     errors.append(f"assumption '{name}' in '{pkg_name}' has invalid kind {kind!r}")
                     continue
                 if not isinstance(decls, list) or any(not isinstance(d, str) for d in decls):
                     errors.append(f"assumption '{name}' in '{pkg_name}' has invalid declarations filter")
+                    continue
+                if name in names:
+                    errors.append(f"duplicate assumption '{name}' in '{pkg_name}'")
+                    continue
+                names.add(name)
+                binding = None
+                if kind in {"native", "callback"}:
+                    try:
+                        binding = _foreign_binding(item, decls, files_map)
+                    except (TypeError, ValueError) as error:
+                        errors.append(f"invalid {kind} assumption '{name}' in '{pkg_name}': {error}")
+                        continue
+                elif set(item) - {"name", "kind", "provenance", "declarations"}:
+                    errors.append(f"assumption '{name}' in '{pkg_name}' has unsupported fields")
                     continue
                 declared_list.append(
                     _DeclaredAssumption(
@@ -705,6 +787,7 @@ def _load_package_metadata(
                         provenance=provenance,
                         kind=kind,
                         declarations=tuple(decls),
+                        binding=binding,
                     )
                 )
         pkg_assumptions[pkg_name] = tuple(declared_list)
@@ -724,13 +807,20 @@ def _assumption_selectors(
 
 
 def _assumption_sites(
-    pkg_name: str, item: _DeclaredAssumption, selectors: Mapping[str, set[Site]], errors: list[str],
+    pkg_name: str, item: _DeclaredAssumption, selectors: Mapping[str, set[Site]],
+    declarations: Mapping[Site, _SourceDecl], errors: list[str],
 ) -> frozenset[Site]:
     sites: set[Site] = set()
     for selector in item.declarations:
         matches = selectors.get(selector)
         if matches is None:
             errors.append(f"assumption '{item.name}' in '{pkg_name}' names unknown declaration '{selector}'")
+        elif item.binding is not None and (len(matches) != 1 or any(
+            f"{site.module}.{declarations[site].declaration}" != selector
+            or declarations[site].syntax.get("kind") not in {"definition", "function"}
+            for site in matches
+        )):
+            errors.append(f"foreign binding '{item.name}' requires one fully qualified callable in '{pkg_name}'")
         else:
             sites.update(matches)
     return frozenset(sites)
@@ -741,22 +831,27 @@ def _dependency_paths(
     target_pkg: str,
     pkg_deps: Mapping[str, Sequence[str]],
 ) -> tuple[str, ...]:
-    if start_pkg == target_pkg:
-        return (start_pkg,)
-    paths: list[str] = []
-    queue: deque[list[str]] = deque([[start_pkg]])
-    while queue:
-        path = queue.popleft()
-        tail = path[-1]
-        for nxt in pkg_deps.get(tail, ()):
-            if nxt in path:
-                continue
-            candidate = [*path, nxt]
-            if nxt == target_pkg:
-                paths.append(" -> ".join(candidate))
-            else:
-                queue.append(candidate)
-    return tuple(sorted(set(paths)))
+    return tuple(" -> ".join(route) for route in _routes(start_pkg, target_pkg, pkg_deps))
+
+
+def _routes(
+    start_pkg: str, target_pkg: str, pkg_deps: Mapping[str, Sequence[str]],
+) -> tuple[tuple[str, ...], ...]:
+    # The [package resolver](packages.py#resolve) rejects cycles. Memoize suffixes so unrelated
+    # diamonds cannot multiply the work, and refuse overflow instead of dropping a route.
+    @cache
+    def visit(node: str) -> tuple[tuple[str, ...], ...]:
+        if node == target_pkg:
+            return ((node,),)
+        paths: list[tuple[str, ...]] = []
+        for child in sorted(pkg_deps.get(node, ())):
+            suffixes = visit(child)
+            if len(paths) + len(suffixes) > _MAX_GRANTS:
+                raise ValueError(f"too many dependency paths from {start_pkg} to {target_pkg}")
+            paths.extend((node, *suffix) for suffix in suffixes)
+        return tuple(paths)
+
+    return visit(start_pkg)
 
 
 def _is_selected(module_name: str, decl_name: str, selected_claims: tuple[str, ...]) -> bool:
@@ -1136,13 +1231,33 @@ def evaluate_package_assurance(
     # Validate package-declared external/environment assumptions and internal solver axioms.
     before_assumption_checks = len(violations)
     selectors = _assumption_selectors(module_to_pkg, declarations)
-    approved_pkg_assumptions: dict[str, list[tuple[str, frozenset[Site]]]] = {}
+    declared_by_package: dict[str, list[tuple[str, frozenset[Site]]]] = {}
+    remaining_grants = set(policy.foreign_grants)
+    foreign_requirements: list[dict[str, object]] = []
     for pkg_name, declared_items in sorted(pkg_assumptions.items()):
-        paths_from_root = _dependency_paths(root_pkg, pkg_name, pkg_deps)
-        path_desc = paths_from_root[0] if paths_from_root else pkg_name
+        if not declared_items:
+            continue
+        routes = _routes(root_pkg, pkg_name, pkg_deps)
+        path_desc = " -> ".join(routes[0])
         for item in declared_items:
+            sites = _assumption_sites(pkg_name, item, selectors.get(pkg_name, {}), declarations, violations)
             in_env = item.name in policy.approved_environment or item.provenance in policy.approved_environment
             in_ext = item.name in policy.external_assumptions or item.provenance in policy.external_assumptions
+            if item.kind in _FOREIGN_KINDS:
+                if len(foreign_requirements) + len(routes) > _MAX_GRANTS:
+                    raise ValueError("too many foreign grant requirements")
+                for route in routes:
+                    grant = ForeignGrant(route, item.kind, item.name, str(raw_packages[pkg_name]["instance"]))
+                    approved = grant in remaining_grants
+                    foreign_requirements.append({
+                        "grant": grant.to_dict(), "approved": approved, "provenance": item.provenance,
+                        "declarations": [f"{site.module}.{declarations[site].declaration}" for site in sorted(sites)],
+                        **(item.binding or {}),
+                    })
+                    if approved:
+                        remaining_grants.remove(grant)
+                    else:
+                        violations.append(f"unapproved {grant.describe()}")
             if item.kind == "project-axiom" or item.provenance == "project-axiom":
                 if policy.project_added_axioms == "reject" and not in_env:
                     violations.append(
@@ -1156,15 +1271,16 @@ def evaluate_package_assurance(
                         f"via {path_desc}"
                     )
                     continue
-            elif not (in_env or in_ext):
+            elif item.kind not in _FOREIGN_KINDS and not (in_env or in_ext):
                 violations.append(
                     f"unapproved external assumption '{item.name}' in '{pkg_name}' "
                     f"(provenance '{item.provenance}') via {path_desc}"
                 )
                 continue
-            sites = _assumption_sites(pkg_name, item, selectors.get(pkg_name, {}), violations)
             if not item.declarations or sites:
-                approved_pkg_assumptions.setdefault(pkg_name, []).append((item.name, sites))
+                declared_by_package.setdefault(pkg_name, []).append((item.name, sites))
+
+    violations.extend(f"unused or stale grant for {grant.describe()}" for grant in sorted(remaining_grants))
 
     for owner_pkg, solver_entries in sorted(internal_solver_axioms.items()):
         paths_from_root = _dependency_paths(root_pkg, owner_pkg, pkg_deps)
@@ -1190,7 +1306,7 @@ def evaluate_package_assurance(
                     "is outside approved_environment and external_assumptions"
                 )
                 continue
-            approved_pkg_assumptions.setdefault(owner_pkg, []).append((entry.axiom, frozenset()))
+            declared_by_package.setdefault(owner_pkg, []).append((entry.axiom, frozenset()))
 
     trust_error = next(iter(violations[before_assumption_checks:]), None)
     if metadata_errors:
@@ -1241,7 +1357,7 @@ def evaluate_package_assurance(
             pending.extend(dependencies.get(site, ()))
         imported_packages = {module_to_pkg[m] for m in reachable_mods[exp.module] if m in module_to_pkg}
         for dep_pkg in sorted(imported_packages | {module_to_pkg[site.module] for site in seen}):
-            for assumption_name, sites in approved_pkg_assumptions.get(dep_pkg, ()):
+            for assumption_name, sites in declared_by_package.get(dep_pkg, ()):
                 if sites and seen.isdisjoint(sites):
                     continue
                 if assumption_name not in found_assumptions:
@@ -1518,6 +1634,7 @@ def evaluate_package_assurance(
         "claim_counts": counts,
         "assumptions": sorted(all_assumptions),
         "assumption_paths": sorted(all_paths),
+        "foreign_requirements": foreign_requirements,
         "modules": per_module,
         "missing_coverage": sorted(set(missing_coverage)),
     }

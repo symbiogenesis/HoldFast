@@ -196,6 +196,68 @@ Postcondition validation cannot repair earlier memory corruption, disclosure or 
 
 Unresolved editor/scratch annotations cannot influence accepted typing or compilation as facts: [typed holes stay outside accepted packages](../assurance/verification-strategy.md#mechanically-produced-evidence). Explicit interface downgrades are source/interface changes that recheck dependents and remove unjustified theorem-dependent optimization or invariant elimination. A build flag cannot perform that downgrade.
 
+### Root approval for foreign dependencies
+
+The root caller owns the JSON or TOML policy supplied to
+`holdfast-parser check-assurance WORKSPACE LOCK --policy FILE --replay`.
+Every preset starts with no foreign grants. Inspect `coverage.foreign_requirements`
+in the report. Review each dependency path, declaration, implementation and
+assumption against the intended binding before putting its `grant` in the
+policy's `foreign_grants` array. A refused report exits with status 1.
+
+For example, a driver package can list `assumptions.json` and `device.c` in
+its manifest inputs. The following entry describes a native call.
+
+```json
+{
+  "assumptions": [{
+    "kind": "native",
+    "name": "DeviceRead",
+    "provenance": "device-spec",
+    "declarations": ["Driver.Read"],
+    "symbol": "device_read",
+    "abi": "C11 u32(u32)",
+    "implementation": "device.c",
+    "clause": "returns the current sample",
+    "owner": "instrumentation"
+  }]
+}
+```
+
+Each `native` or `callback` entry identifies one fully qualified callable
+in its own package and a separate locked input containing the implementation
+or its identity manifest. Give each callback its own name and entry. The
+report includes the implementation input's SHA-256. The exact grant includes
+the full package path from the root, the kind, the name and the owning
+package instance. For example, a TOML policy for one path could look like this
+with the instance replaced by the reviewed digest.
+
+```toml
+preset = "safe"
+
+[[foreign_grants]]
+path = ["app", "display", "driver"]
+kind = "native"
+name = "DeviceRead"
+instance = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+```
+
+A second route through `logger` needs a separate grant even if both routes
+select the same driver. All locked routes count, including unused imports.
+The instance binds the manifest, source, inputs and dependency instances.
+Reapprove the grant when that instance changes. Missing, extra, duplicate,
+stale or wildcard grants fail. The checker refuses more than 4,096 grants
+or paths to one owner. Package inputs cannot grant themselves authority.
+
+An `external` premise (the default kind) also needs an exact grant and
+conveys only the declared logical assumption. Migrate old approvals by name
+or provenance to `foreign_grants`. Environment and project axioms retain
+their separate approval rules. A native grant never covers a callback.
+Claims using any of these premises remain conditional. Source replay checks
+the declaration and input identities. The host must still enforce the
+[binding and callback contract](../language/application-profile.md#foreign-calls-and-callbacks)
+for the loaded implementation.
+
 ## What complete coverage must mean
 
 Complete requires property-by-boundary coverage, following the platform's [coverage matrix](https://github.com/symbiogenesis/FreeHold/blob/main/docs/assurance/coverage-matrix.md), rather than an annotation percentage. Each cell cites discharge evidence; an empty discharge fails. [Coverage changes](https://github.com/symbiogenesis/FreeHold/blob/main/docs/assurance/coverage-matrix.md#4-how-to-read-a-cell-and-how-to-change-one) start from requirements.
