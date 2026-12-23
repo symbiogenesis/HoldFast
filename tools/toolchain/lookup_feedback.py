@@ -168,7 +168,7 @@ def _diagnostic(error: ValueError, edit: str, source: bytes, clauses: list[Faile
     while cause is not None:
         chain.append(cause)
         cause = cause.__cause__
-    located = next((item for item in chain if isinstance(item, HoldFastError) and item.source_module), None)
+    located = next((item for item in chain if isinstance(item, HoldFastError) and item.source_module is not None), None)
     if (located is None or located.source_module != "Settings.Lookup" or located.kind != "type"
             or located.source_bytes != source or not clauses or clauses[0].error not in chain):
         raise ValueError(f"unexpected lookup refusal: {error}, observed roles {[item.role for item in clauses]}") from error

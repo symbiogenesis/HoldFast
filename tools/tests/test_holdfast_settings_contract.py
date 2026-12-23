@@ -6,8 +6,9 @@ import tempfile
 from pathlib import Path
 
 from tests.harness import TOOLS, Case, ensure
-from tests.test_holdfast_settings_lookup import _SORT, _other_network, _workspace
+from tests.test_holdfast_settings_lookup import _SORT, _workspace
 from toolchain import packages, rocq_cache
+from toolchain.lookup_feedback import other_network
 
 
 def _binding(gallina: str) -> bytes:
@@ -36,7 +37,7 @@ def _composition() -> None:
         sort = workspace / _SORT
         for alternate in (False, True):
             if alternate:
-                sort.write_bytes(_other_network(sort.read_bytes()))
+                sort.write_bytes(other_network(sort.read_bytes()))
             packages.lock_package(TOOLS.parent, workspace, "settings", "v1", lock)
             _, _, modules = packages.checked_modules(TOOLS.parent, workspace, lock)
             generated = modules["Settings.Lookup"].gallina
