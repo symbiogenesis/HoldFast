@@ -14,6 +14,7 @@ _TYPES: Final = {
     "*struct#11": "(Tpointer (Tstruct 11%positive noattr) noattr)",
     "*u8": "(Tpointer (Tint I8 Unsigned noattr) noattr)",
     "*u64": "(Tpointer (Tlong Unsigned noattr) noattr)",
+    "struct#1": "(Tstruct 1%positive noattr)",
     "*struct#1": "(Tpointer (Tstruct 1%positive noattr) noattr)",
 }
 

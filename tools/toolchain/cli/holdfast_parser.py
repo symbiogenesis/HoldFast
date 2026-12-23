@@ -2548,7 +2548,7 @@ def _argument_parser() -> argparse.ArgumentParser:
         ("check-packet-decision", _run_check_packet_representation,
          "replay the validator's Q39 checksum arguments, call and rejection decision against the source exit"),
         ("check-packet-header", _run_check_packet_representation,
-         "replay Q39 framing, header reads, guarded extents and the checksum decision"),
+         "replay all five conditional Q39 validator returns, destination bytes and returned view"),
     ):
         c_clight = commands.add_parser(name, help=description)
         c_clight.set_defaults(report=run)
