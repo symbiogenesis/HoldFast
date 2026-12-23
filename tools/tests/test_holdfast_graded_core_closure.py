@@ -54,6 +54,8 @@ def _static_audit_and_carrier_digest() -> None:
            f"unexpected byte collection dependencies: {tree_audit['bounded_bytes_importers']!r}")
     ensure(tree_audit["bounded_words_importers"] == [slot_client, "tools/rocq/bounded_fifo.v"],
            f"unexpected FIFO word dependencies: {tree_audit['bounded_words_importers']!r}")
+    ensure(tree_audit["fifo_jobs_importers"] == ["tools/rocq/fifo_job_transfer.v"],
+           f"unexpected FIFO job dependencies: {tree_audit['fifo_jobs_importers']!r}")
     ensure(tree_audit["emitted_slots_importers"] == ["tools/rocq/native_slot_check.v"],
            f"unexpected slot dependencies: {tree_audit['emitted_slots_importers']!r}")
     ensure(tree_audit["emitted_packet_importers"] == ["tools/rocq/native_packet.v"],
@@ -184,7 +186,7 @@ def _native_rocq_closure_replay() -> None:
     unit_names = cast("list[str]", full_tree["unit_names"])
     expected_units = {Path(rel).stem for rel in tracked_files} | {
         gcc.CARRIER_UNIT, "FirstSlice", "Rain", "WordSearchPrelude", "bounded_bytes", "bounded_words", "emitted_slots",
-        "emitted_packet", "emitted_payload", "ArenaSource",
+        "emitted_packet", "emitted_payload", "ArenaSource", "fifo_jobs",
     }
     ensure(set(unit_names) == expected_units, f"unexpected full-tree unit set: {unit_names!r}")
     ensure(full_tree["arena_source_sha256"] == sha256_bytes(arena_placement.Checker(root).gallina.encode()),
@@ -199,6 +201,8 @@ def _native_rocq_closure_replay() -> None:
            "full-tree replay checked different byte definitions from the public provider")
     ensure(full_tree["bounded_words_gallina_sha256"] == sha256_bytes(gcc.bounded_words_gallina()),
            "full-tree replay checked different word definitions from the FIFO proof")
+    ensure(full_tree["fifo_jobs_gallina_sha256"] == sha256_bytes(gcc.fifo_jobs_gallina(root)),
+           "full-tree replay checked different record transfers from the FIFO job client")
     service, slots = native_slot_replay.project_source(root)
     ensure(full_tree["emitted_slots_sha256"] == sha256_bytes(slots),
            "full-tree replay checked different slot commands from the copy service")

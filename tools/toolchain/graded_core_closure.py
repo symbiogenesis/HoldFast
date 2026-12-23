@@ -179,6 +179,11 @@ def bounded_bytes_gallina(root: Path) -> bytes:
     return _provider_gallina(root, "examples/math-packages/collections/v1/Bytes.hf")
 
 
+def fifo_jobs_gallina(root: Path) -> bytes:
+    """Bind the [FIFO transfer](../rocq/fifo_job_transfer.v) to the record-slot client."""
+    return _provider_gallina(root, "examples/fifo_jobs.hf")
+
+
 def rain_gallina(root: Path) -> bytes:
     """Check both rain proofs against the [shared operations](../tests/fixtures/rain.hf)."""
     return _provider_gallina(root, "tools/tests/fixtures/rain.hf")
@@ -203,6 +208,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
     packet_src = first_slice.packet_gallina(root)
     search_src = lower_bound.word_prelude()
     collection_src = bounded_bytes_gallina(root)
+    jobs_src = fifo_jobs_gallina(root)
     rain_src = rain_gallina(root)
     words_src = bounded_words_gallina()
     service, slots_src = native_slot_replay.project_source(root)
@@ -216,6 +222,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
         "WordSearchPrelude.v": search_src,
         "bounded_bytes.v": collection_src,
         "bounded_words.v": words_src,
+        "fifo_jobs.v": jobs_src,
         "emitted_slots.v": slots_src,
         "emitted_packet.v": validator_src,
         "emitted_payload.v": payload_src,
@@ -264,6 +271,7 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
         "word_search_prelude_sha256": sha256_bytes(search_src),
         "bounded_bytes_gallina_sha256": sha256_bytes(collection_src),
         "bounded_words_gallina_sha256": sha256_bytes(words_src),
+        "fifo_jobs_gallina_sha256": sha256_bytes(jobs_src),
         "emitted_slots_sha256": sha256_bytes(slots_src),
         "emitted_packet_sha256": sha256_bytes(validator_src),
         "emitted_payload_sha256": sha256_bytes(payload_src),
@@ -294,6 +302,7 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
     search_importers: list[str] = []
     collection_importers: list[str] = []
     fifo_importers: list[str] = []
+    job_importers: list[str] = []
     slot_importers: list[str] = []
     validator_importers: list[str] = []
     payload_importers: list[str] = []
@@ -317,6 +326,8 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
             collection_importers.append(rel)
         if "bounded_words" in imports:
             fifo_importers.append(rel)
+        if "fifo_jobs" in imports:
+            job_importers.append(rel)
         if "emitted_slots" in imports:
             slot_importers.append(rel)
         if "emitted_packet" in imports:
@@ -325,7 +336,7 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
             payload_importers.append(rel)
     importers = set(carrier_importers).union(
         packet_importers, rain_importers, search_importers, collection_importers, fifo_importers, slot_importers,
-        validator_importers, payload_importers, arena_importers,
+        validator_importers, payload_importers, arena_importers, job_importers,
     )
     return {
         "tracked_count": len(sources),
@@ -337,6 +348,7 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
         "word_search_importers": search_importers,
         "bounded_bytes_importers": collection_importers,
         "bounded_words_importers": fifo_importers,
+        "fifo_jobs_importers": job_importers,
         "emitted_slots_importers": slot_importers,
         "emitted_packet_importers": validator_importers,
         "emitted_payload_importers": payload_importers,

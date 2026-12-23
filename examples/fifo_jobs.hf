@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: Apache-2.0
+module FifoJobs;
+
+public record Job(u32 Ticket, byte Priority);
+
+/// Move the two occupied runs of a circular queue into two vacant buffers.
+public Unit MoveJobs<ghost usize High, ghost usize Low>(
+    ref Slots<Job, High> tail, ref Slots<Job, Low> wrap,
+    ref Slots<Job, High> first, ref Slots<Job, Low> second,
+    usize beforeWrap, usize afterWrap)
+    requires Slots.Disjoint(tail, wrap) && Slots.Disjoint(first, second)
+    requires Slots.Disjoint(tail, first) && Slots.Disjoint(tail, second)
+    requires Slots.Disjoint(wrap, first) && Slots.Disjoint(wrap, second)
+    requires first.CanRead && second.CanRead
+    requires beforeWrap <= High && afterWrap <= Low
+    requires afterWrap == 0usize || beforeWrap == High
+    requires LivePrefix(tail, beforeWrap) && VacantSuffix(tail, beforeWrap)
+    requires LivePrefix(wrap, afterWrap) && VacantSuffix(wrap, afterWrap)
+    requires VacantRange(first, 0usize, High) && VacantRange(second, 0usize, Low)
+    ensures LivePrefix(first, beforeWrap)
+    ensures LivePrefix(second, afterWrap)
+    ensures VacantSuffix(first, beforeWrap)
+    ensures VacantSuffix(second, afterWrap)
+    ensures VacantRange(tail, 0usize, High)
+    ensures VacantRange(wrap, 0usize, Low)
+    ensures PrefixModel(first, beforeWrap) == old(PrefixModel(tail, beforeWrap))
+    ensures PrefixModel(second, afterWrap) == old(PrefixModel(wrap, afterWrap))
+{
+    CopyRepresentation(tail, ref first, beforeWrap);
+    CopyRepresentation(wrap, ref second, afterWrap);
+    TransferType<Job>(ref tail, ref first, beforeWrap);
+    TransferType<Job>(ref wrap, ref second, afterWrap);
+    return ();
+}
