@@ -83,10 +83,12 @@ The [search limits](../../tools/README.md#finite-state-model-checking) apply
 before execution. In addition the checker limits a campaign to 10,000 runs,
 100,000 snapshots including resets and 64 MiB of observations. Each run has
 a 4 MiB trace budget and a five-second timeout within a 60-second campaign.
-Exhaustion returns `incomplete` (exit 2). The observer must be a regular
-executable file of at most 64 MiB. Coverage concerns the sampled paths and
-the observer's projection. Hidden state, other histories reaching the same
-model state, and stores between observations require separate evidence.
+The checker stops the process when its output exceeds either remaining byte
+budget or it misses a deadline. Exhaustion returns `incomplete` (exit 2).
+The observer must be a regular executable file of at most 64 MiB. Coverage
+concerns the sampled paths and the observer's projection. Hidden state, other
+histories reaching the same model state, and stores between observations
+require separate evidence.
 
 Run `python3 tools/run.py test --only holdfast_model_check_copy --require-toolchain`
 in Linux or WSL to compile and exercise the copy observer. The 11 reachable

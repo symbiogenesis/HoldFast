@@ -2,7 +2,9 @@
 """Explore checked finite machines through the model checker and parser command."""
 
 import json
+import os
 import subprocess
+import sys
 import tempfile
 from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from io import StringIO
@@ -357,7 +359,7 @@ def _event_recording() -> None:
             ensure(result["status"] == "incomplete", f"budget failure issued a verdict: {result}")
 
 
-def _observe_swap(actions: tuple[str, ...]) -> bytes:
+def _observe_swap(actions: tuple[str, ...], _limit: int = model_check.MAX_TRACE_BYTES) -> bytes:
     left, right = 1, 2
     rows: list[bytes] = []
     for label in (None, *actions):
@@ -372,9 +374,9 @@ def _edge_coverage() -> None:
     source, parsed = _swap(_boolean(True))
     paths: list[tuple[str, ...]] = []
 
-    def observe(actions: tuple[str, ...]) -> bytes:
+    def observe(actions: tuple[str, ...], limit: int) -> bytes:
         paths.append(actions)
-        return _observe_swap(actions)
+        return _observe_swap(actions, limit)
 
     report = model_check.check(source, parsed, "Demo", observer=observe)
     ensure(report["status"] == "edges-checked" and report["checked_edges"] == report["transitions"] == 4
@@ -403,7 +405,7 @@ def _edge_coverage() -> None:
     ensure(partial["status"] == "incomplete" and partial["checked_edges"] == 3 and len(paths) == 3,
            f"partial observation produced a verdict: {partial}")
     empty, tree = _machine(_boolean(True), (), ())
-    reset = model_check.check(empty, tree, "Demo", observer=lambda actions: b'{"action":null,"state":{}}'
+    reset = model_check.check(empty, tree, "Demo", observer=lambda actions, _limit: b'{"action":null,"state":{}}'
                               if not actions else b"")
     ensure(reset["status"] == "edges-checked" and reset["runs"] == 1 and reset["events"] == 0,
            f"edgeless machine lost its initial check: {reset}")
@@ -417,12 +419,12 @@ def _edge_failures() -> None:
         (_observe_swap(("Swap", "Idle")), "extra-step", 2),
         (_observe_swap(("Alternate",)), "action", 1), (first.replace(b"true", b"1", 1), "state", 0),
     ):
-        result = model_check.check(source, parsed, "Demo", observer=lambda _actions, data=raw: data)
+        result = model_check.check(source, parsed, "Demo", observer=lambda _actions, _limit, data=raw: data)
         ensure(result["status"] == "mismatch" and result["reason"] == reason and result["index"] == index,
                f"accepted an incomplete or substituted observation: {result}")
 
-    def corrupt_prefix(actions: tuple[str, ...]) -> bytes:
-        rows = _observe_swap(actions).splitlines()
+    def corrupt_prefix(actions: tuple[str, ...], limit: int) -> bytes:
+        rows = _observe_swap(actions, limit).splitlines()
         if len(actions) == 2:
             rows[1] = rows[1].replace(b"true", b"false")
         return b"\n".join(rows)
@@ -435,16 +437,42 @@ def _edge_failures() -> None:
     ensure(len(cast("list[Json]", recording["trace"])) == 2 and result["status"] == "mismatch"
            and result["index"] == 1 and result["expected"] == failure["expected"], str(result))
     with raises(ValueError, msg="accepted a duplicate field in the observer's output"):
-        model_check.check(source, parsed, "Demo", observer=lambda _: b'{"action":null,"state":{},"state":{}}')
+        model_check.check(source, parsed, "Demo", observer=lambda *_: b'{"action":null,"state":{},"state":{}}')
     with patch.object(model_check, "MAX_OBSERVER_BYTES", len(first)):
         result = model_check.check(source, parsed, "Demo", observer=_observe_swap)
     ensure(result["status"] == "incomplete" and result["checked_edges"] == 1, str(result))
 
-    def timeout(_actions: tuple[str, ...]) -> bytes:
+    def timeout(_actions: tuple[str, ...], _limit: int) -> bytes:
         raise subprocess.TimeoutExpired("test", 1)
 
     result = model_check.check(source, parsed, "Demo", observer=timeout)
     ensure(result["status"] == "incomplete" and result["reason"] == "observer-timeout", str(result))
+
+
+def _observer_process_limits() -> None:
+    if sys.platform == "win32":
+        raise RuntimeError("observer executables run in the guest")
+    source, parsed = _swap(_boolean(True))
+    first = _observe_swap(("Swap",)).decode()
+    with tempfile.TemporaryDirectory() as tmp:
+        observer = Path(tmp) / "observer"
+        for body, expected, checked in (
+            ("printf '%1025s' x", "trace-limit", 0),
+            (f"read action\nif [ \"$action\" = Swap ]; then printf '%s' '{first}'; exit 0; fi\n"
+             "printf '%1024s' x", "trace-limit", 1),
+            ("exec 1>&-", "observer-timeout", 0),
+        ):
+            observer.write_text(f'#!/bin/sh\necho $$ > "$0.pid"\n{body}\nexec sleep 10\n', encoding="utf-8")
+            observer.chmod(0o700)
+            with (patch.object(model_check, "MAX_TRACE_BYTES", 1024),
+                  patch.object(model_check, "MAX_OBSERVER_BYTES", 1024),
+                  patch.object(model_check, "OBSERVER_TIMEOUT", 1)):
+                result = model_check.conform(source, parsed, "Demo", observer)
+            ensure(result["status"] == "incomplete" and result["reason"] == expected
+                   and result["checked_edges"] == checked, f"observer ran past its budget: {result}")
+            pid = int(observer.with_suffix(".pid").read_text(encoding="utf-8"))
+            with raises(ChildProcessError, msg="observer was left running or unreaped"):
+                os.waitpid(pid, os.WNOHANG)
 
 
 def cases() -> list[Case]:
@@ -458,6 +486,7 @@ def cases() -> list[Case]:
             Case("strict event snapshot replay and command status", _event_recording),
             Case("observe every reachable labeled edge from a fresh reset", _edge_coverage),
             Case("reject incomplete observations and replay the first bad snapshot", _edge_failures),
+            Case("stop and reap observers on run, campaign and time limits", _observer_process_limits, lane="guest"),
             Case("always clauses on every edge and copy history mutations", _event_history, lane="toolchain"),
             Case("native finite arena model and late-completion control", _native_command, lane="toolchain"),
             Case("native explicit u8 and conditional evaluation", _native_arithmetic, lane="toolchain")]

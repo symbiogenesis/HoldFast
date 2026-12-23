@@ -7,6 +7,8 @@ described by the [reachability contract](../../docs/language/reference.md#finite
 
 import hashlib
 import operator
+import os
+import selectors
 import subprocess
 import tempfile
 import time
@@ -28,6 +30,7 @@ if TYPE_CHECKING:
     from toolchain.parser import Json
 
 type Node = dict[str, Json]
+type _Observer = Callable[[tuple[str, ...], int], bytes]
 
 DEFAULT_MAX_STATES = 100_000
 MAX_STATES = 1_000_000
@@ -37,6 +40,7 @@ MAX_TRACE_BYTES = 4 * 1024 * 1024
 MAX_RUNS = 10_000
 MAX_OBSERVATIONS = 100_000
 MAX_OBSERVER_BYTES = 64 * 1024 * 1024
+OBSERVER_TIMEOUT = 5
 _WIDTHS = {"bool": 1, "u8": 8}
 _ARITHMETIC = {"+": operator.add, "-": operator.sub, "*": operator.mul}
 _ORDER = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
@@ -404,7 +408,7 @@ def _counterexample(
 
 
 def check(source: bytes, tree: Json, machine: str, *, max_states: int = DEFAULT_MAX_STATES,
-          observer: Callable[[tuple[str, ...]], bytes] | None = None) -> dict[str, Json]:
+          observer: _Observer | None = None) -> dict[str, Json]:
     """Explore the machine, then optionally reset and observe every reachable edge."""
     if type(max_states) is not int or not 1 <= max_states <= MAX_STATES:
         raise ValueError(f"max_states must be between 1 and {MAX_STATES}")
@@ -575,7 +579,7 @@ def _observe_edges(
     model: _Model,
     history: _History,
     transitions: int,
-    observer: Callable[[tuple[str, ...]], bytes],
+    observer: _Observer,
     search: dict[str, Json],
 ) -> dict[str, Json]:
     """Compare exact observations with previously checked states, including every intermediate step."""
@@ -589,19 +593,20 @@ def _observe_edges(
     if transitions > MAX_RUNS:
         return verdict("incomplete", reason="run-limit")
     for path in _paths(model, history):
-        if path is None:
+        limit = min(MAX_TRACE_BYTES, MAX_OBSERVER_BYTES - received)
+        if path is None or limit <= 0:
             return verdict("incomplete", reason="trace-limit")
         if events + runs + len(path) + 1 > MAX_OBSERVATIONS:
             return verdict("incomplete", reason="observation-limit")
         requested = tuple(action.name for _, action in path)
         runs += 1
         try:
-            raw = observer(requested)
+            raw = observer(requested, limit)
         except subprocess.TimeoutExpired:
             return verdict("incomplete", reason="observer-timeout", actions=list(requested))
-        received += len(raw)
-        if len(raw) > MAX_TRACE_BYTES or received > MAX_OBSERVER_BYTES:
+        if len(raw) > limit:
             return verdict("incomplete", reason="trace-limit")
+        received += len(raw)
         observations.update(hashlib.sha256(raw).digest())
         trace: list[Json] = []
         lines = BytesIO(raw)
@@ -643,6 +648,43 @@ def _observe_edges(
     return verdict("edges-checked")
 
 
+def _run_observer(executable: Path, actions: tuple[str, ...], limit: int, deadline: float) -> bytes:
+    # Prefill the bounded input so a writer that never reads cannot block the deadline.
+    with tempfile.TemporaryFile() as commands:
+        commands.writelines(name.encode() + b"\n" for name in actions)
+        commands.seek(0)
+        start = time.monotonic()
+        timeout = min(OBSERVER_TIMEOUT, deadline - start)
+        if timeout <= 0:
+            raise subprocess.TimeoutExpired(str(executable), 60)
+        stop = start + timeout
+        with subprocess.Popen([str(executable)], stdin=commands, stdout=subprocess.PIPE) as process:
+            try:
+                if process.stdout is None:
+                    raise RuntimeError("missing observer output pipe")
+                fd = process.stdout.fileno()
+                data = bytearray()
+                with selectors.DefaultSelector() as selector:
+                    selector.register(fd, selectors.EVENT_READ)
+                    while True:
+                        remaining = stop - time.monotonic()
+                        if remaining <= 0 or not selector.select(timeout=remaining):
+                            raise subprocess.TimeoutExpired(str(executable), timeout)
+                        chunk = os.read(fd, min(65_536, limit + 1 - len(data)))
+                        if not chunk:
+                            break
+                        data.extend(chunk)
+                        if len(data) > limit:
+                            return bytes(data)
+                if process.wait(timeout=stop - time.monotonic()):
+                    raise ValueError(f"observer exited with {process.returncode} for actions {actions}")
+                return bytes(data)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+
+
 def conform(source: bytes, tree: Json, machine: str, executable: Path,
             *, max_states: int = DEFAULT_MAX_STATES) -> dict[str, Json]:
     """Run a trusted [reset observer](../../docs/tooling/model-checking.md#checking-every-edge) per path."""
@@ -651,17 +693,8 @@ def conform(source: bytes, tree: Json, machine: str, executable: Path,
         raise ValueError("observer executable exceeds size limit")
     deadline = time.monotonic() + 60
 
-    def observe(actions: tuple[str, ...]) -> bytes:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise subprocess.TimeoutExpired(str(snapshot.path), 60)
-        with tempfile.TemporaryFile() as output:
-            run = subprocess.run([str(snapshot.path)], input=b"".join(name.encode() + b"\n" for name in actions),
-                                 stdout=output, timeout=min(5, remaining), check=False)
-            if run.returncode:
-                raise ValueError(f"observer exited with {run.returncode} for actions {actions}")
-            output.seek(0)
-            return output.read(MAX_TRACE_BYTES + 1)
+    def observe(actions: tuple[str, ...], limit: int) -> bytes:
+        return _run_observer(snapshot.path, actions, limit, deadline)
 
     result = check(source, tree, machine, max_states=max_states, observer=observe)
     ensure_unchanged(snapshot)
