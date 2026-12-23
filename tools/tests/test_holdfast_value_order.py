@@ -159,6 +159,7 @@ int main(void) {
 
 def _operand_probe(*, written: bool) -> None:
     checker = elaborate._Elaborator(_SurfaceSyntaxDecoder(b"p"))
+    checker.in_executable_function = True
     place: Node = {"kind": "name", "span": [0, 1], "name": {"text": "p", "span": [0, 1]}}
     old = _Binding(_term("bool", value=0), _BOOL)
     if written:

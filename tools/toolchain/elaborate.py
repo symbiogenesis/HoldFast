@@ -3233,7 +3233,7 @@ class _Elaborator(
         return result
 
     def check(self, node: Node, expected: _Term, environment: dict[str, _Binding]) -> _Term:
-        if self.last_call_updates:
+        if self.in_executable_function and not self.in_inline_proof and self.last_call_updates:
             with self._operand_environment(environment, node) as current:
                 return self.check(node, expected, current)
         self.site = node

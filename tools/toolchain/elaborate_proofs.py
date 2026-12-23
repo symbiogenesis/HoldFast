@@ -976,6 +976,12 @@ class _ProofsMixin:
             seen.add(expr)
             if head.kind == "const" and isinstance(head.value, str):
                 contracts = self.imported_postconditions.get(head.value, ())
+                if not contracts and head.value in self.definitions:
+                    # A transparent wrapper can forward the post-state of an opaque import.
+                    reduced = self.whnf(expr)
+                    origin, _ = self.spine(reduced)
+                    if origin.kind == "const" and origin.value in self.imported_postconditions:
+                        pending.append((reduced, False))
                 if not contracts or not self.free(expr, free_vars) <= visible:
                     continue
                 for name in contracts:

@@ -3886,7 +3886,7 @@ class _IntrinsicsMixin:
     def expression(
         self: _Elaborator, node: Node, environment: dict[str, _Binding], *, standalone_call: bool = False
     ) -> _Binding:
-        if self.last_call_updates:
+        if self.in_executable_function and not self.in_inline_proof and self.last_call_updates:
             with self._operand_environment(environment, node) as current:
                 return self.expression(node, current, standalone_call=standalone_call)
         binding = self._expression(node, environment, standalone_call=standalone_call)
