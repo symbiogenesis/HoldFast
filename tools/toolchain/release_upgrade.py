@@ -74,15 +74,19 @@ def _guide(report: Object, digest: str, *, replay_rocq: bool) -> bytes:
         lines.append("No new or removed assumptions detected.")
     if changes:
         actions.append("Review changed premises and dependency paths before accepting this lock.")
-    bindings = [item for item in cast("list[Object]", ledger["candidate"]) if item.get("binding")]
-    if bindings:
-        lines.extend(("", "### Candidate foreign bindings", ""))
-        for item in bindings:
+    requirements = [item for item in cast("list[Object]", ledger["candidate"])
+                    if item.get("kind") == "external" or item.get("binding")]
+    if requirements:
+        lines.extend(("", "### Candidate foreign grant requirements", ""))
+        for item in requirements:
             path = " -> ".join(cast("list[str]", item["dependency_path"]))
-            description = f"{path} at instance {item['instance']} ({item['reason']})"
+            if not (instance := item.get("instance")):
+                raise ValueError(f"missing owning instance for foreign premise via {path}")
+            description = f"{path} at instance {instance} ({item['reason']})"
             lines.extend(f"    {line}" for line in description.splitlines())
-        actions.append("Recheck `foreign_grants` with `check-assurance --policy` after relocking, "
-                       "even when only the package instance changed.")
+        actions.append("Review `coverage.foreign_requirements` for every path, including external premises. "
+                       "Recheck `foreign_grants` with `check-assurance WORKSPACE LOCK --policy FILE --replay` "
+                       "after relocking, even when only the package instance changed.")
     failures = [str(reason) for key in ("breaking_reasons", "incomplete_reasons")
                 for reason in cast("list[str]", report[key])]
     if failures:

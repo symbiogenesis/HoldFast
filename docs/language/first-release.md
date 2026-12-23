@@ -462,6 +462,8 @@ The last command writes a new directory. Use `--verify-upgrade out/maps-review`
 in place of `--publish-upgrade out/maps-review` with the same inputs to regenerate
 and byte-check the three files. Both modes require kernel replay. A locked
 `--client-module` shared by both versions can replace `--client-source`.
+When both options are present, the caller source must declare the named
+module and match its exact bytes in any lock that includes it.
 
 | File | Review question |
 | --- | --- |
@@ -477,8 +479,8 @@ Stale locks, invalid inputs and failed baseline replay prevent publication.
 Both commands return zero only for `compatible-source-verified`. A completed
 negative review still writes the evidence and returns a nonzero status.
 
-The guide lists foreign bindings in the candidate with their dependency
-paths and package instances. Recheck the
+The guide lists the candidate's external premises, native calls and
+callbacks with their dependency paths and package instances. Recheck the
 [root grants](../extensions/assurance-profiles.md#root-approval-for-foreign-dependencies)
 after relocking. An unchanged logical premise can require a new grant when
 the owning package instance changes.

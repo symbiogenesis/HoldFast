@@ -40,7 +40,9 @@ public bool Forward(bool input) ~> none => P.Validate(input);
         for invocation in ([*base, *publish], [*args, *publish, "--no-replay"]):
             code, out, err = _invoke(invocation)
             ensure(code == 1 and not out and "frozen caller" in err and not output.exists(), err or out)
-        code, out, err = _invoke([*args, *publish])
+        code, out, err = _invoke([*args, *publish, "--client-module", "Other"])
+        ensure(code == 1 and not out and "does not match 'Other'" in err and not output.exists(), err or out)
+        code, out, err = _invoke([*args, *publish, "--client-module", "Client"])
         ensure(code == 0 and not err and json.loads(out)["accepted"], err or out)
         signatures = output / release_upgrade.SIGNATURES
         guide = output / release_upgrade.GUIDE
@@ -60,12 +62,18 @@ public bool Forward(bool input) ~> none => P.Validate(input);
                "migration report lost its inputs")
         for side in ("baseline", "candidate"):
             report["assumption_ledger"][side] = [{
-                "dependency_path": ["app", "adapter"], "reason": "callback Tick",
+                "dependency_path": ["app", "adapter"], "reason": "callback Tick", "kind": "callback",
                 "instance": api[side]["modules"]["Provider"]["instance"],
                 "binding": {"symbol": "Tick"},
+            }, {
+                "dependency_path": ["app", "clock"], "reason": "external assumption 'Rate'", "kind": "external",
+                "instance": api[side]["modules"]["Provider"]["instance"],
+                "binding": None,
             }]
         reminder = release_upgrade._guide(report, file_sha256(delta), replay_rocq=True)
         ensure(b"app -> adapter" in reminder and b"foreign_grants" in reminder
+               and b"app -> clock" in reminder and b"external assumption 'Rate'" in reminder
+               and b"coverage.foreign_requirements" in reminder
                and api["candidate"]["modules"]["Provider"]["instance"].encode() in reminder
                and b"No new or removed assumptions" in reminder,
                "unchanged logical premise hid the new grant subject")
