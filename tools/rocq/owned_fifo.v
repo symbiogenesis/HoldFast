@@ -51,9 +51,7 @@ Qed.
    slot may contain stale data or no representation at all. Each live
    occurrence, including equal payloads, has its own ownership identity. *)
 Section Elements.
-Context {A R : Type}.
-Variable identity : A -> nat.
-Variable represents : nat -> A -> R -> Prop.
+Context {A R : Type} (identity : A -> nat) (represents : nat -> A -> R -> Prop).
 
 Record buffer := Buffer {
   owner : nat -> option A;
