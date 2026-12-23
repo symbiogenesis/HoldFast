@@ -1025,12 +1025,13 @@ def _aggregate_contract_diffs(
                         prohibition_removed = True
                         risk_flags.add("prohibition-removed")
                         breaking_reasons.append(f"effect prohibition ('!') removed on '{qname}'")
-            if "value" in delta or "canceled_by" in delta:
+            remaining = set(delta) - {"contracts"}
+            if name in cast("list[str]", summary["changed_effect_sets"]):
+                remaining -= {"value", "canceled_by"}
                 effects_changes.append(qname)
                 effects_widened = True
                 risk_flags.add("effect-set-changed")
                 breaking_reasons.append(f"effect set '{qname}' changed")
-            remaining = set(delta) - {"contracts", "value", "canceled_by"}
             if remaining:
                 type_changes.append(qname)
                 breaking_reasons.append(f"public signature/type changed on '{qname}': {', '.join(sorted(remaining))}")

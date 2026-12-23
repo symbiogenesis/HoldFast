@@ -166,7 +166,7 @@ def format_labels(rows: Sequence[dict[str, object]]) -> Iterator[str]:
         yield f"  - {row['declaration']} {row['role']} {row['name']} ({old} -> {new}, {row['change']})"
 
 
-def _review_entry(name: str, delta: Changes) -> tuple[dict[str, object], list[str]]:
+def _review_entry(name: str, delta: Changes, *, effect_set: bool) -> tuple[dict[str, object], list[str]]:
     notes: list[str] = []
     flags: list[str] = []
     if "contracts" in delta:
@@ -204,12 +204,11 @@ def _review_entry(name: str, delta: Changes) -> tuple[dict[str, object], list[st
         if any(before_roles.get(role, []) != after_roles.get(role, []) for role in other_roles):
             flags.append("signature-changed")
             notes.append("other contract or constraint clauses changed")
-    for field in ("value", "canceled_by"):
-        if field in delta:
-            flags.append("effect-set-changed")
-            notes.append(f"effect set '{field}' changed")
-            break
-    remaining = set(delta) - {"contracts", "value", "canceled_by"}
+    remaining = set(delta) - {"contracts"}
+    if effect_set:
+        flags.append("effect-set-changed")
+        notes.append("effect set changed")
+        remaining -= {"value", "canceled_by"}
     if remaining:
         flags.append("signature-changed")
         notes.append("declaration fields changed: " + ", ".join(sorted(remaining)))
@@ -221,6 +220,7 @@ def _build_review_summary(
     removed: dict[str, Node],
     changed: dict[str, Changes],
     resolution_changed: bool,
+    effect_sets: list[str],
 ) -> dict[str, object]:
     risk_flags: set[str] = set()
     entries: list[dict[str, object]] = []
@@ -237,7 +237,7 @@ def _build_review_summary(
         "notes": [f"public {added[name].get('kind', 'declaration')} added"],
     } for name in sorted(added))
     for name in sorted(changed):
-        entry, flags = _review_entry(name, changed[name])
+        entry, flags = _review_entry(name, changed[name], effect_set=name in effect_sets)
         entries.append(entry)
         risk_flags.update(flags)
     if resolution_changed:
@@ -250,6 +250,7 @@ def _build_review_summary(
     return {
         "compatibility_verdict": "unverified-syntax-diff",
         "risk_flags": sorted(risk_flags),
+        "changed_effect_sets": effect_sets,
         "entries": entries,
     }
 
@@ -303,6 +304,8 @@ def compare(
     added = {name: after[name] for name in sorted(after.keys() - before.keys())}
     removed = {name: before[name] for name in sorted(before.keys() - after.keys())}
     resolution = {"before": old_resolution, "after": new_resolution} if old_resolution != new_resolution else {}
+    effect_sets = [name for name, delta in changed.items()
+                   if before[name]["kind"] == "effect_set" and ("value" in delta or "canceled_by" in delta)]
     report: dict[str, object] = {
         "schema": 1,
         "status": "authored-contract-diff",
@@ -314,7 +317,7 @@ def compare(
         "changed": changed,
         "named_clauses": label_changes(before, after),
         "resolution": resolution,
-        "review_summary": _build_review_summary(added, removed, changed, bool(resolution)),
+        "review_summary": _build_review_summary(added, removed, changed, bool(resolution), effect_sets),
     }
     if semantic:
         from toolchain.contract_refinement import compare_clauses
