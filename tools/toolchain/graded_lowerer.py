@@ -768,6 +768,13 @@ class _CoreLowerer:
         self.union_specs[uname] = spec
         return spec
 
+    def _sum_constructor(self, name: str) -> tuple[str, int] | None:
+        qualifier, _, short = name.rpartition(".")
+        found = self.ctor_to_union.get(short)
+        if found is None or (qualifier and qualifier != found[0]):
+            return None
+        return found
+
     def _ordered_sum_cases(self, ty: IRSum, cases: list[Node]) -> tuple[Node, Node]:
         spec = self.union_specs.get(ty.nominal_name or "")
         if spec is None:
@@ -1389,6 +1396,13 @@ class _CoreLowerer:
                          and _name(item["name"]) == export.name), None)
         return decl is not None and not decl["parameters"]
 
+    def _check_nullary_call(self, name: str, arguments: list[Node], node: Node) -> None:
+        if self._declared_nullary(name):
+            if arguments:
+                raise self.protocol.error("grade", f"nullary declaration '{name}' takes no arguments", node)
+        elif not arguments:
+            raise self.protocol.error("grade", "empty call requires a nullary declaration", node)
+
     def _lower_call_arguments(
         self,
         function: IRTerm,
@@ -1500,11 +1514,10 @@ class _CoreLowerer:
                     for (idx, fg, ft), arg in zip(inst_fields, args, strict=True)
                 )
                 return IRRecordMk(spec.rec_id, rec_fields, nominal_name=spec.identity), None
-            if bname is not None and (bname in self.ctor_to_union or bname.rsplit(".", 1)[-1] in self.ctor_to_union):
+            if bname is not None and (constructor := self._sum_constructor(bname)) is not None:
                 args = self._positional_constructor_values(arguments)
                 targs = cast("list[Node]", callee["arguments"])
-                cname_short = bname if bname in self.ctor_to_union else bname.rsplit(".", 1)[-1]
-                uname, cidx = self.ctor_to_union[cname_short]
+                uname, cidx = constructor
                 uspec = self._ensure_union(uname)
                 if len(args) != 1 or not uspec.ctors[cidx][1]:
                     raise self.protocol.error("grade", "graded sum construction requires one declared payload", node)
@@ -1531,12 +1544,10 @@ class _CoreLowerer:
                     cur_term = IRApp(cur_term, IRTypeVal(ta_ty))
                     if isinstance(cur_ty, IRPi):
                         cur_ty = _subst_uid_ty(cur_ty.cod, cur_ty.uid, rep_ty=ta_ty)
-                if not arguments and not self._declared_nullary(bname):
-                    raise self.protocol.error("grade", "empty call requires a nullary declaration", node)
+                self._check_nullary_call(bname, arguments, node)
                 return self._lower_call_arguments(cur_term, cur_ty, arguments, env, gvars)
         cname = self._callee_path(callee)
         if cname is not None:
-            short_c = cname.rsplit(".", 1)[-1]
             if (spec := self._resolve_record_spec(cname, callee)) is not None:
                 args = self._record_constructor_values(spec, arguments, node)
                 if spec.is_dependent_pair:
@@ -1550,10 +1561,9 @@ class _CoreLowerer:
                     for (idx, fg, ft), arg in zip(inst_fields, args, strict=True)
                 )
                 return IRRecordMk(spec.rec_id, rec_fields, nominal_name=spec.identity), None
-            if cname in self.ctor_to_union or short_c in self.ctor_to_union:
+            if (constructor := self._sum_constructor(cname)) is not None:
                 args = self._positional_constructor_values(arguments)
-                ukey = cname if cname in self.ctor_to_union else short_c
-                uname, cidx = self.ctor_to_union[ukey]
+                uname, cidx = constructor
                 uspec = self._ensure_union(uname)
                 if len(args) != 1 or not uspec.ctors[cidx][1]:
                     raise self.protocol.error("grade", "graded sum construction requires one declared payload", node)
@@ -1572,8 +1582,7 @@ class _CoreLowerer:
             resolved = self._resolve_callable_import(cname, node)
             if resolved is not None:
                 fn_term, fn_ty = resolved
-                if not arguments and not self._declared_nullary(cname):
-                    raise self.protocol.error("grade", "empty call requires a nullary declaration", node)
+                self._check_nullary_call(cname, arguments, node)
                 return self._lower_call_arguments(fn_term, fn_ty, arguments, env, gvars)
         if not arguments:
             raise self.protocol.error("grade", "empty call requires a nullary declaration", node)

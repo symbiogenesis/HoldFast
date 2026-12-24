@@ -80,9 +80,12 @@ def _source_arity() -> None:
             (choice.replace("Nat a", "Nat a, Nat b") +
              "definition Choice F(Nat x @ NatExact(0, 0)) => First(1, x);", "one payload"),
             (choice + "definition Choice F(Nat x @ NatExact(0, 0)) => First(1, x);", "one declared payload"),
+            (choice + "definition Choice F(Nat x @ NatExact(1)) => Missing.First(x);", "Missing"),
             (choice + "definition Nat F(Choice c @ NatExact(1)) => match (c) { First(a) => a, First(b) => b };",
              "distinct constructors"),
             ("definition Nat F(Nat x @ NatExact(1)) => x();", "empty call"),
+            ("definition Fn(Nat n @ NatExact(1)) -> Nat Get() => (Nat n @ NatExact(1)) => n;\n"
+             "definition Nat F(Nat x @ NatExact(1)) => Get(x);", "takes no arguments"),
             ("definition Nat F(Fn() -> Nat f @ NatExact(1)) => f;", "nullary function types"),
         ):
             path.write_text("module Arity;\n" + source + "\n", encoding="utf-8")
