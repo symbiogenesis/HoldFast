@@ -921,16 +921,16 @@ def _compute_cfg_demand_sites(
     direct_uses: dict[str, frozenset[str]] = {}
     for name, node in nodes.items():
         match node.event:
-            case Use(rname) | Access(via=rname) if rname is not None:
-                direct_uses[name] = frozenset({rname})
+            case Use(handle_name) | Access(via=handle_name) if handle_name is not None:
+                direct_uses[name] = frozenset({handle_name})
             case Borrow(loan) | Reserve(loan):
                 direct_uses[name] = frozenset({loan.parent})
             case Bind(captures=names) | Return(captures=names):
                 direct_uses[name] = frozenset(names)
             case Move(source=moved):
                 direct_uses[name] = frozenset({moved})
-            case Activate(rname, captures, possible_captures):
-                direct_uses[name] = frozenset({rname, *captures, *possible_captures})
+            case Activate(handle_name, captures, possible_captures):
+                direct_uses[name] = frozenset({handle_name, *captures, *possible_captures})
             case _:
                 direct_uses[name] = frozenset()
 
@@ -1022,11 +1022,11 @@ def _compute_cfg_relevance(
                     local_symbols[name].add(_normalize_symbol_name(offset))
             case AssumePositiveIndex(symbol) | InvalidateSymbol(symbol):
                 local_symbols[name].add(_normalize_symbol_name(symbol))
-            case AssumeRefinement(rname, place):
-                local_refinements[name].add(rname)
+            case AssumeRefinement(refinement_name, place):
+                local_refinements[name].add(refinement_name)
                 places.append(place)
-            case UseRefinement(rname) | DropRefinement(rname):
-                local_refinements[name].add(rname)
+            case UseRefinement(refinement_name) | DropRefinement(refinement_name):
+                local_refinements[name].add(refinement_name)
             case _:
                 pass
         for place in places:
@@ -1172,20 +1172,20 @@ class _State:
         })
         must_demanded_loans: set[str] = set()
         if must_demanded is not None:
-            for dname in must_demanded:
-                if (val := self.values.get(dname)) is not None:
-                    must_demanded_loans.update(val.captures)
-                elif dname in self.reserved:
-                    must_demanded_loans.add(dname)
+            for demanded_name in must_demanded:
+                if (value := self.values.get(demanded_name)) is not None:
+                    must_demanded_loans.update(value.captures)
+                elif demanded_name in self.reserved:
+                    must_demanded_loans.add(demanded_name)
             must_demanded_loans = set(self.ancestors(must_demanded_loans))
         relevant_binders = (relevant_names & history_names) | self.reserved
         live_places = [self._effective_place(name) for name in relevant_loans]
-        for rname, rplace in self.refinements.items():
-            if relevant_refinements is None or rname in relevant_refinements:
-                live_places.append(rplace)
-        active_owners = set(relevant_owners or ()) | {p.owner for p in live_places}
+        for refinement_name, refined_place in self.refinements.items():
+            if relevant_refinements is None or refinement_name in relevant_refinements:
+                live_places.append(refined_place)
+        active_owners = set(relevant_owners or ()) | {place.owner for place in live_places}
         active_symbols = set(relevant_symbols or ()) | {
-            part for p in live_places for part in p.fields if _is_symbolic(part)
+            part for place in live_places for part in place.fields if _is_symbolic(part)
         }
         return (
             frozenset(relevant_values.items()),
@@ -1214,7 +1214,7 @@ class _State:
             frozenset(self.active_invariants),
             frozenset(self.explicit_invariants.items()),
             frozenset(self.moved),
-            frozenset(mp for mp in self.moved_places if mp.owner in active_owners),
+            frozenset(moved_place for moved_place in self.moved_places if moved_place.owner in active_owners),
             frozenset(self.invalid & relevant_loans),
             frozenset(self.unstable_invalidated & relevant_loans),
             frozenset((name, self.frozen_places[name]) for name in relevant_loans if name in self.frozen_places),
@@ -1229,15 +1229,15 @@ class _State:
                 if pair[0] in active_symbols or pair[1] in active_symbols
             ),
             frozenset(self.positive_indices & active_symbols),
-            frozenset(p for p in self.tag_preserved if p.owner in active_owners),
-            frozenset(p for p in self.no_realloc if p.owner in active_owners),
+            frozenset(place for place in self.tag_preserved if place.owner in active_owners),
+            frozenset(place for place in self.no_realloc if place.owner in active_owners),
             frozenset(
-                (rname, rplace) for rname, rplace in self.refinements.items()
-                if relevant_refinements is None or rname in relevant_refinements
+                (refinement_name, refined_place) for refinement_name, refined_place in self.refinements.items()
+                if relevant_refinements is None or refinement_name in relevant_refinements
             ),
             frozenset(
-                rname for rname in self.stale_refinements
-                if relevant_refinements is None or rname in relevant_refinements
+                refinement_name for refinement_name in self.stale_refinements
+                if relevant_refinements is None or refinement_name in relevant_refinements
             ),
         )
 
@@ -1273,7 +1273,7 @@ class _State:
         demand_map = self.first_demand.get(node.name, {})
         last_map = self.last_demand.get(node.name, {})
         candidates = [
-            vname for vname, val in self.values.items() if canonical_loan in val.captures
+            value_name for value_name, value in self.values.items() if canonical_loan in value.captures
         ]
         if canonical_loan in self.reserved:
             candidates.append(canonical_loan)
@@ -1435,17 +1435,23 @@ class _State:
         return False
 
     def _has_stability_proof(self, place: Place) -> bool:
-        if any(_is_place_within(place, p) or _is_place_within(p, place) for p in self.tag_preserved):
+        if any(
+            _is_place_within(place, protected) or _is_place_within(protected, place)
+            for protected in self.tag_preserved
+        ):
             return True
-        if any(_is_place_within(place, p) or _is_place_within(p, place) for p in self.no_realloc):
+        if any(
+            _is_place_within(place, protected) or _is_place_within(protected, place)
+            for protected in self.no_realloc
+        ):
             return True
-        for left_p, right_p in self.disjoint_places:
-            if _is_place_within(place, left_p) or _is_place_within(place, right_p):
+        for left_place, right_place in self.disjoint_places:
+            if _is_place_within(place, left_place) or _is_place_within(place, right_place):
                 return True
-        place_syms = {part for part in place.fields if _is_symbolic(part)}
+        place_symbols = {part for part in place.fields if _is_symbolic(part)}
         return bool(
-            place_syms
-            and any(s1 in place_syms or s2 in place_syms for s1, s2 in self.disjoint_symbols)
+            place_symbols
+            and any(left in place_symbols or right in place_symbols for left, right in self.disjoint_symbols)
         )
 
     def borrow(self, node: Node, name: str, *, reserve: bool = False) -> None:
@@ -1459,7 +1465,7 @@ class _State:
         if "*" in loan.place.fields:
             self.obligation(node, "unknown-footprint", name, loan.place.owner, *loan.place.fields)
         if loan.place.owner in self.moved or any(
-            self._place_touches_moved(loan.place, mp) for mp in self.moved_places
+            self._place_touches_moved(loan.place, moved_place) for moved_place in self.moved_places
         ):
             self.issue(node, "use-after-owner-move", loan.place.owner)
         if parent in self.owners:
@@ -1497,27 +1503,29 @@ class _State:
             self.invalid.add(name)
 
     def _invalidate_refinements(self, node: Node, predicate: Callable[[str, Place], bool]) -> None:
-        for rname, rplace in list(self.refinements.items()):
-            if predicate(rname, rplace):
-                del self.refinements[rname]
-                self.stale_refinements.add(rname)
-                self.refinement_invalidated_node[rname] = node.name
+        for refinement_name, refined_place in list(self.refinements.items()):
+            if predicate(refinement_name, refined_place):
+                del self.refinements[refinement_name]
+                self.stale_refinements.add(refinement_name)
+                self.refinement_invalidated_node[refinement_name] = node.name
 
     def _invalidate_symbol(self, node: Node, symbol: str) -> None:
-        sym = _normalize_symbol_name(symbol)
-        self.positive_indices.discard(sym)
-        self.disjoint_symbols = {pair for pair in self.disjoint_symbols if sym not in pair}
+        normalized_symbol = _normalize_symbol_name(symbol)
+        self.positive_indices.discard(normalized_symbol)
+        self.disjoint_symbols = {pair for pair in self.disjoint_symbols if normalized_symbol not in pair}
         self.disjoint_places = {
             pair for pair in self.disjoint_places
-            if sym not in pair[0].fields and sym not in pair[1].fields
+            if normalized_symbol not in pair[0].fields and normalized_symbol not in pair[1].fields
         }
-        self.tag_preserved = {_replace_symbol_in_place(p, sym) for p in self.tag_preserved}
-        self.no_realloc = {_replace_symbol_in_place(p, sym) for p in self.no_realloc}
-        for lname in self.active | self.reserved:
-            eplace = self._effective_place(lname)
-            if sym in eplace.fields:
-                self.frozen_places[lname] = _replace_symbol_in_place(eplace, sym)
-        self._invalidate_refinements(node, lambda _rname, rplace: sym in rplace.fields)
+        self.tag_preserved = {_replace_symbol_in_place(place, normalized_symbol) for place in self.tag_preserved}
+        self.no_realloc = {_replace_symbol_in_place(place, normalized_symbol) for place in self.no_realloc}
+        for loan_name in self.active | self.reserved:
+            effective_place = self._effective_place(loan_name)
+            if normalized_symbol in effective_place.fields:
+                self.frozen_places[loan_name] = _replace_symbol_in_place(effective_place, normalized_symbol)
+        self._invalidate_refinements(
+            node, lambda _refinement_name, refined_place: normalized_symbol in refined_place.fields
+        )
 
     def access(self, node: Node, event: Access, route: str | None) -> None:
         self.obligation(node, "access-interpretation", event.place.owner, event.kind)
@@ -1528,35 +1536,36 @@ class _State:
             self.obligation(node, "content-refinement-invalidation", event.place.owner)
             self.check_reserved(node, event.place)
 
-            def _access_overlaps_ref(rname: str, rplace: Place) -> bool:
+            def _access_overlaps_refinement(refinement_name: str, refined_place: Place) -> bool:
                 overlap = _overlap(
                     event.place,
-                    rplace,
+                    refined_place,
                     self.fields,
                     self.disjoint_places,
                     self.disjoint_symbols,
                 )
                 if overlap == "unknown":
-                    self.obligation(node, "overlap", event.place.owner, *event.place.fields, rname)
+                    self.obligation(node, "overlap", event.place.owner, *event.place.fields, refinement_name)
                 return overlap != "no"
 
-            self._invalidate_refinements(node, _access_overlaps_ref)
+            self._invalidate_refinements(node, _access_overlaps_refinement)
         if event.kind == "write" and event.via is None:
             if not event.place.fields:
                 self.moved.discard(event.place.owner)
                 self.moved_places = {
-                    mp for mp in self.moved_places if mp.owner != event.place.owner
+                    moved_place for moved_place in self.moved_places if moved_place.owner != event.place.owner
                 }
             elif event.place.owner in self.moved or any(
-                _is_place_within(event.place, mp) and event.place != mp for mp in self.moved_places
+                _is_place_within(event.place, moved_place) and event.place != moved_place
+                for moved_place in self.moved_places
             ):
                 self.issue(node, "use-after-owner-move", event.place.owner)
             else:
                 self.moved_places = {
-                    mp for mp in self.moved_places if not _is_place_within(mp, event.place)
+                    moved_place for moved_place in self.moved_places if not _is_place_within(moved_place, event.place)
                 }
         elif event.place.owner in self.moved or any(
-            self._place_touches_moved(event.place, mp) for mp in self.moved_places
+            self._place_touches_moved(event.place, moved_place) for moved_place in self.moved_places
         ):
             self.issue(node, "use-after-owner-move", event.place.owner)
         if not event.place.fields:
@@ -1594,13 +1603,14 @@ class _State:
             other_loan = self.loans[other]
             other_place = self._effective_place(other)
             protected_tag = any(
-                _is_place_within(event.place, p) and _is_place_within(other_place, p) for p in self.tag_preserved
+                _is_place_within(event.place, protected) and _is_place_within(other_place, protected)
+                for protected in self.tag_preserved
             )
             protected_norealloc = any(
-                _is_place_within(event.place, p)
-                and _is_place_within(other_place, p)
-                and len(other_place.fields) > len(p.fields)
-                for p in self.no_realloc
+                _is_place_within(event.place, protected)
+                and _is_place_within(other_place, protected)
+                and len(other_place.fields) > len(protected.fields)
+                for protected in self.no_realloc
             )
             stability_protected = (
                 protected_tag
@@ -1643,37 +1653,37 @@ class _State:
                 )
         if event.kind == "move" and event.via is None:
             self.tag_preserved = {
-                p
-                for p in self.tag_preserved
-                if _overlap(event.place, p, self.fields, self.disjoint_places, self.disjoint_symbols) == "no"
+                protected
+                for protected in self.tag_preserved
+                if _overlap(event.place, protected, self.fields, self.disjoint_places, self.disjoint_symbols) == "no"
             }
             self.no_realloc = {
-                p
-                for p in self.no_realloc
-                if _overlap(event.place, p, self.fields, self.disjoint_places, self.disjoint_symbols) == "no"
+                protected
+                for protected in self.no_realloc
+                if _overlap(event.place, protected, self.fields, self.disjoint_places, self.disjoint_symbols) == "no"
             }
             if event.place.fields:
-                if "*" in event.place.fields or any(_is_symbolic(f) for f in event.place.fields):
+                if "*" in event.place.fields or any(_is_symbolic(field_name) for field_name in event.place.fields):
                     self.issue(node, "partial-owner-move-unsupported", event.place.owner)
                 else:
                     self.moved_places.add(event.place)
                     self._invalidate_refinements(
                         node,
-                        lambda _rname, rplace: _overlap(
+                        lambda _refinement_name, refined_place: _overlap(
                             event.place,
-                            rplace,
+                            refined_place,
                             self.fields,
                             self.disjoint_places,
                             self.disjoint_symbols,
                         )
                         != "no",
                     )
-            elif any(mp.owner == event.place.owner for mp in self.moved_places):
+            elif any(moved_place.owner == event.place.owner for moved_place in self.moved_places):
                 self.issue(node, "use-after-owner-move", event.place.owner)
             else:
                 self.moved.add(event.place.owner)
                 self._invalidate_refinements(
-                    node, lambda _rname, rplace: rplace.owner == event.place.owner
+                    node, lambda _refinement_name, refined_place: refined_place.owner == event.place.owner
                 )
         if event.kind != "read" and not event.place.fields:
             self._invalidate_symbol(node, event.place.owner)
@@ -1707,76 +1717,77 @@ class _State:
         while changed:
             changed = False
             self.budget.spend()
-            children_map: dict[str, set[str]] = {}
-            for lname in self.active | self.reserved:
-                parent = self.parents.get(lname)
+            children_by_parent: dict[str, set[str]] = {}
+            for loan_name in self.active | self.reserved:
+                parent = self.parents.get(loan_name)
                 if parent in self.loans:
-                    children_map.setdefault(parent, set()).add(lname)
-            leaves = sorted(name for name in self.active if name not in children_map)
+                    children_by_parent.setdefault(parent, set()).add(loan_name)
+            leaves = sorted(name for name in self.active if name not in children_by_parent)
             for leaf in leaves:
-                chain_rev: list[str] = []
-                curr: str | None = leaf
-                while curr is not None and curr in self.active and curr not in chain_rev:
-                    chain_rev.append(curr)
-                    parent = self.parents.get(curr)
-                    curr = parent if parent in self.loans else None
-                chain = list(reversed(chain_rev))
-                max_k = len(chain) // 2
-                for k in range(1, max_k + 1):
-                    suffix = chain[-k:]
-                    prefix = chain[-2 * k:-k]
-                    if not any(s in self.step_bases for s in suffix):
+                leaf_to_root: list[str] = []
+                current: str | None = leaf
+                while current is not None and current in self.active and current not in leaf_to_root:
+                    leaf_to_root.append(current)
+                    parent = self.parents.get(current)
+                    current = parent if parent in self.loans else None
+                chain = list(reversed(leaf_to_root))
+                max_window = len(chain) // 2
+                for window_size in range(1, max_window + 1):
+                    suffix = chain[-window_size:]
+                    prefix = chain[-2 * window_size:-window_size]
+                    if not any(suffix_name in self.step_bases for suffix_name in suffix):
                         continue
                     compatible = True
-                    for idx in range(k):
-                        s = suffix[idx]
-                        p = prefix[idx]
-                        s_loan = self.loans[s]
-                        p_loan = self.loans[p]
-                        expected_child = chain[-2 * k + idx + 1]
-                        s_place = self._effective_place(s)
-                        p_place = self._effective_place(p)
-                        place_compatible = s_place == p_place or (
-                            _is_place_within(s_place, p_place) and "*" not in p_place.fields
+                    for offset in range(window_size):
+                        suffix_name = suffix[offset]
+                        prefix_name = prefix[offset]
+                        suffix_loan = self.loans[suffix_name]
+                        prefix_loan = self.loans[prefix_name]
+                        expected_child = chain[-2 * window_size + offset + 1]
+                        suffix_place = self._effective_place(suffix_name)
+                        prefix_place = self._effective_place(prefix_name)
+                        place_compatible = suffix_place == prefix_place or (
+                            _is_place_within(suffix_place, prefix_place) and "*" not in prefix_place.fields
                         )
                         if (
-                            self.step_bases.get(s, s) != self.step_bases.get(p, p)
+                            self.step_bases.get(suffix_name, suffix_name)
+                            != self.step_bases.get(prefix_name, prefix_name)
                             or not place_compatible
-                            or s_loan.mode != p_loan.mode
-                            or s_loan.scoped != p_loan.scoped
-                            or s_loan.invariant != p_loan.invariant
-                            or p in self.reserved
-                            or any(p in v.captures for v in self.values.values())
-                            or not (children_map.get(p, set()) <= {expected_child})
+                            or suffix_loan.mode != prefix_loan.mode
+                            or suffix_loan.scoped != prefix_loan.scoped
+                            or suffix_loan.invariant != prefix_loan.invariant
+                            or prefix_name in self.reserved
+                            or any(prefix_name in value.captures for value in self.values.values())
+                            or not (children_by_parent.get(prefix_name, set()) <= {expected_child})
                         ):
                             compatible = False
                             break
                     if not compatible:
                         continue
-                    remap = {suffix[idx]: prefix[idx] for idx in range(k)}
-                    for vname, val in list(self.values.items()):
-                        if any(s in val.captures or val.handle == s for s in remap):
-                            new_caps = frozenset(remap.get(c, c) for c in val.captures)
-                            new_handle = remap.get(val.handle, val.handle) if val.handle is not None else None
-                            self.values[vname] = _Value(new_caps, new_handle)
-                    for cname in list(self.parents):
-                        if self.parents[cname] in remap and cname not in remap:
-                            self.parents[cname] = remap[self.parents[cname]]
-                    for s, p in remap.items():
-                        if s in self.last_demand_node:
-                            self.last_demand_node[p] = self.last_demand_node.pop(s)
-                        if s in self.invalid:
-                            self.invalid.add(p)
-                            self.invalid.discard(s)
-                        if s in self.unstable_invalidated:
-                            self.unstable_invalidated.add(p)
-                            self.unstable_invalidated.discard(s)
-                        self.active.discard(s)
-                        self.loans.pop(s, None)
-                        self.parents.pop(s, None)
-                        self.frozen_places.pop(s, None)
-                        self.step_bases.pop(s, None)
-                        self.loan_origin_node.pop(s, None)
+                    remap = {suffix[offset]: prefix[offset] for offset in range(window_size)}
+                    for value_name, value in list(self.values.items()):
+                        if any(suffix_name in value.captures or value.handle == suffix_name for suffix_name in remap):
+                            new_captures = frozenset(remap.get(capture, capture) for capture in value.captures)
+                            new_handle = remap.get(value.handle, value.handle) if value.handle is not None else None
+                            self.values[value_name] = _Value(new_captures, new_handle)
+                    for child in list(self.parents):
+                        if self.parents[child] in remap and child not in remap:
+                            self.parents[child] = remap[self.parents[child]]
+                    for suffix_name, prefix_name in remap.items():
+                        if suffix_name in self.last_demand_node:
+                            self.last_demand_node[prefix_name] = self.last_demand_node.pop(suffix_name)
+                        if suffix_name in self.invalid:
+                            self.invalid.add(prefix_name)
+                            self.invalid.discard(suffix_name)
+                        if suffix_name in self.unstable_invalidated:
+                            self.unstable_invalidated.add(prefix_name)
+                            self.unstable_invalidated.discard(suffix_name)
+                        self.active.discard(suffix_name)
+                        self.loans.pop(suffix_name, None)
+                        self.parents.pop(suffix_name, None)
+                        self.frozen_places.pop(suffix_name, None)
+                        self.step_bases.pop(suffix_name, None)
+                        self.loan_origin_node.pop(suffix_name, None)
                     changed = True
                     break
                 if changed:
@@ -1934,9 +1945,9 @@ class _State:
                         self.disjoint_symbols.add(_canonical_symbol_pair(left_sym, right_sym))
                     self.obligation(node, "disjointness-assumption", left_sym, right_sym)
             case AssumePositiveIndex(symbol):
-                sym = _normalize_symbol_name(symbol)
-                self.positive_indices.add(sym)
-                self.obligation(node, "positive-index-assumption", sym)
+                normalized_symbol = _normalize_symbol_name(symbol)
+                self.positive_indices.add(normalized_symbol)
+                self.obligation(node, "positive-index-assumption", normalized_symbol)
             case AssumeTagPreserved(place):
                 self.tag_preserved.add(place)
                 self.obligation(node, "tag-preservation-assumption", place.owner, *place.fields)
@@ -1964,8 +1975,8 @@ class _State:
                 elif name not in self.refinements:
                     self.issue(node, "unavailable-refinement", name)
                 elif self.refinements[name].owner in self.moved or any(
-                    self._place_touches_moved(self.refinements[name], mp)
-                    for mp in self.moved_places
+                    self._place_touches_moved(self.refinements[name], moved_place)
+                    for moved_place in self.moved_places
                 ):
                     self.issue(
                         node,
@@ -2197,43 +2208,43 @@ def _build_region_solution(
     handle_origins: dict[str, set[str]] = {}
     for node in graph.nodes:
         budget.spend()
-        ev = node.event
-        if isinstance(ev, (Borrow, Reserve)):
-            loan = ev.loan
-            orig = loan.origin or f"__loan_{loan.name}"
-            kind = "param" if orig in param_origins else "local"
-            if orig not in solver.origins:
-                solver.add_origin(regions.Origin(orig, kind=kind))
-            loan_origins[loan.name] = orig
-            handle_origins.setdefault(loan.name, set()).add(orig)
-            solver.add_origin_loan(regions.OriginLoan(node.name, orig, loan.name))
-            parent_orig = owner_origins.get(loan.parent) or loan_origins.get(loan.parent)
-            if parent_orig is not None:
-                solver.add_outlives(regions.OutlivesConstraint(parent_orig, orig, node.name))
-        elif isinstance(ev, Bind):
-            caps: set[str] = set()
-            for cap in ev.captures:
-                caps.update(handle_origins.get(cap, ()))
-            if caps:
-                handle_origins[ev.name] = caps
-        elif isinstance(ev, Move):
-            if ev.source in handle_origins:
-                handle_origins[ev.target] = set(handle_origins[ev.source])
-        elif isinstance(ev, Use):
-            for orig in handle_origins.get(ev.name, ()):
-                solver.add_origin_use(node.name, orig)
-        elif isinstance(ev, Access) and ev.via is not None:
-            for orig in handle_origins.get(ev.via, ()):
-                solver.add_origin_use(node.name, orig)
-        elif isinstance(ev, Return):
-            target = ev.origin or graph.return_origin
-            for cap in ev.captures:
-                for orig in handle_origins.get(cap, ()):
-                    solver.add_origin_use(node.name, orig)
-                    if target is not None:
-                        if target not in solver.origins:
-                            solver.add_origin(regions.Origin(target, kind="param"))
-                        solver.add_outlives(regions.OutlivesConstraint(orig, target, node.name))
+        event = node.event
+        if isinstance(event, (Borrow, Reserve)):
+            loan = event.loan
+            origin = loan.origin or f"__loan_{loan.name}"
+            kind = "param" if origin in param_origins else "local"
+            if origin not in solver.origins:
+                solver.add_origin(regions.Origin(origin, kind=kind))
+            loan_origins[loan.name] = origin
+            handle_origins.setdefault(loan.name, set()).add(origin)
+            solver.add_origin_loan(regions.OriginLoan(node.name, origin, loan.name))
+            parent_origin = owner_origins.get(loan.parent) or loan_origins.get(loan.parent)
+            if parent_origin is not None:
+                solver.add_outlives(regions.OutlivesConstraint(parent_origin, origin, node.name))
+        elif isinstance(event, Bind):
+            captured_origins: set[str] = set()
+            for handle in event.captures:
+                captured_origins.update(handle_origins.get(handle, ()))
+            if captured_origins:
+                handle_origins[event.name] = captured_origins
+        elif isinstance(event, Move):
+            if event.source in handle_origins:
+                handle_origins[event.target] = set(handle_origins[event.source])
+        elif isinstance(event, Use):
+            for origin in handle_origins.get(event.name, ()):
+                solver.add_origin_use(node.name, origin)
+        elif isinstance(event, Access) and event.via is not None:
+            for origin in handle_origins.get(event.via, ()):
+                solver.add_origin_use(node.name, origin)
+        elif isinstance(event, Return):
+            return_origin = event.origin or graph.return_origin
+            for handle in event.captures:
+                for origin in handle_origins.get(handle, ()):
+                    solver.add_origin_use(node.name, origin)
+                    if return_origin is not None:
+                        if return_origin not in solver.origins:
+                            solver.add_origin(regions.Origin(return_origin, kind="param"))
+                        solver.add_outlives(regions.OutlivesConstraint(origin, return_origin, node.name))
     return solver.solve()
 
 
@@ -2266,31 +2277,31 @@ def export_loan_certificate(report: Report) -> dict[str, object]:
                 ],
                 "obligations": [
                     {
-                        "node": ob.node,
-                        "kind": ob.kind,
-                        "resources": list(ob.resources),
-                        "status": ob.status,
+                        "node": obligation.node,
+                        "kind": obligation.kind,
+                        "resources": list(obligation.resources),
+                        "status": obligation.status,
                     }
-                    for ob in path.obligations
+                    for obligation in path.obligations
                 ],
                 "restorations": [
                     {
-                        "node": rest.node,
-                        "loan": rest.loan,
-                        "parent": rest.parent,
-                        "place": {"owner": rest.place.owner, "fields": list(rest.place.fields)},
-                        "status": rest.status,
+                        "node": restoration.node,
+                        "loan": restoration.loan,
+                        "parent": restoration.parent,
+                        "place": {"owner": restoration.place.owner, "fields": list(restoration.place.fields)},
+                        "status": restoration.status,
                     }
-                    for rest in path.restorations
+                    for restoration in path.restorations
                 ],
                 "returned_loans": list(path.returned_loans),
                 "retained_loans": list(path.retained_loans),
                 "suspended": [
-                    {"owner": p.owner, "fields": list(p.fields)} for p in path.suspended
+                    {"owner": place.owner, "fields": list(place.fields)} for place in path.suspended
                 ],
                 "moved_owners": list(path.moved_owners),
                 "moved_places": [
-                    {"owner": p.owner, "fields": list(p.fields)} for p in path.moved_places
+                    {"owner": place.owner, "fields": list(place.fields)} for place in path.moved_places
                 ],
                 "active_invariants": [list(pair) for pair in path.active_invariants],
                 "open_invariants": [list(pair) for pair in path.open_invariants],
@@ -2524,29 +2535,29 @@ def _normalize_proved_facts(
         if isinstance(raw_disjoint, Sequence) and not isinstance(raw_disjoint, (str, bytes))
         else ()
     )
-    raw_arith = proved_facts.get("arithmetic_disequalities", ())
-    arith_pairs = (
-        tuple((pair[0], pair[1]) for pair in cast("Sequence[tuple[str, str]]", raw_arith))
-        if isinstance(raw_arith, Sequence) and not isinstance(raw_arith, (str, bytes))
+    raw_disequalities = proved_facts.get("arithmetic_disequalities", ())
+    arithmetic_disequalities = (
+        tuple((pair[0], pair[1]) for pair in cast("Sequence[tuple[str, str]]", raw_disequalities))
+        if isinstance(raw_disequalities, Sequence) and not isinstance(raw_disequalities, (str, bytes))
         else ()
     )
-    raw_refs = proved_facts.get("refinements", {})
-    refs = (
-        dict(cast("Mapping[str, Place]", raw_refs))
-        if isinstance(raw_refs, Mapping)
+    raw_refinements = proved_facts.get("refinements", {})
+    refinements = (
+        dict(cast("Mapping[str, Place]", raw_refinements))
+        if isinstance(raw_refinements, Mapping)
         else {}
     )
-    raw_use_refs = proved_facts.get("use_refinements", ())
-    use_refs = (
-        tuple(cast("Sequence[str]", raw_use_refs))
-        if isinstance(raw_use_refs, Sequence) and not isinstance(raw_use_refs, (str, bytes))
+    raw_use_refinements = proved_facts.get("use_refinements", ())
+    use_refinements = (
+        tuple(cast("Sequence[str]", raw_use_refinements))
+        if isinstance(raw_use_refinements, Sequence) and not isinstance(raw_use_refinements, (str, bytes))
         else ()
     )
     raw_views = proved_facts.get("record_views", {})
     views = (
         {
-            str(k): {str(vk): tuple(vv) for vk, vv in v.items()}
-            for k, v in cast("Mapping[str, Mapping[str, Sequence[str]]]", raw_views).items()
+            str(record_name): {str(view_name): tuple(field_path) for view_name, field_path in record_views.items()}
+            for record_name, record_views in cast("Mapping[str, Mapping[str, Sequence[str]]]", raw_views).items()
         }
         if isinstance(raw_views, Mapping)
         else {}
@@ -2557,10 +2568,10 @@ def _normalize_proved_facts(
         if isinstance(raw_methods, Mapping)
         else {}
     )
-    raw_fn_ret = proved_facts.get("function_returns", {})
-    fn_returns = (
-        dict(cast("Mapping[str, str | None]", raw_fn_ret))
-        if isinstance(raw_fn_ret, Mapping)
+    raw_function_returns = proved_facts.get("function_returns", {})
+    function_returns = (
+        dict(cast("Mapping[str, str | None]", raw_function_returns))
+        if isinstance(raw_function_returns, Mapping)
         else {}
     )
     raw_summaries = proved_facts.get("return_summaries", {})
@@ -2571,14 +2582,14 @@ def _normalize_proved_facts(
     )
     return ProvedFacts(
         disjoint_places=disjoint_pairs,
-        arithmetic_disequalities=arith_pairs,
+        arithmetic_disequalities=arithmetic_disequalities,
         tag_preserved=_places_seq("tag_preserved"),
         no_realloc=_places_seq("no_realloc"),
-        refinements=refs,
-        use_refinements=use_refs,
+        refinements=refinements,
+        use_refinements=use_refinements,
         record_views=views,
         methods=methods,
-        function_returns=fn_returns,
+        function_returns=function_returns,
         return_summaries=summaries,
     )
 
@@ -2668,23 +2679,23 @@ def _type_base_name(type_node: object) -> str | None:
 
 
 def _type_modifiers(type_node: object) -> set[str]:
-    mods: set[str] = set()
-    curr = type_node
-    while isinstance(curr, dict) and curr.get("kind") in {"modified_type", "group_type", "group"}:
-        if curr.get("kind") == "modified_type":
-            raw_mods = curr.get("modifiers")
-            if isinstance(raw_mods, list):
-                for m in raw_mods:
-                    mtext = _op_text(m)
-                    if mtext:
-                        mods.add("shared_mut" if mtext == "shared_ref" else mtext)
-            raw_mod = curr.get("modifier")
-            if raw_mod is not None:
-                mtext = _op_text(raw_mod)
-                if mtext:
-                    mods.add("shared_mut" if mtext == "shared_ref" else mtext)
-        curr = curr.get("type") or curr.get("value")
-    return mods
+    modifiers: set[str] = set()
+    current = type_node
+    while isinstance(current, dict) and current.get("kind") in {"modified_type", "group_type", "group"}:
+        if current.get("kind") == "modified_type":
+            raw_modifiers = current.get("modifiers")
+            if isinstance(raw_modifiers, list):
+                for modifier in raw_modifiers:
+                    modifier_name = _op_text(modifier)
+                    if modifier_name:
+                        modifiers.add("shared_mut" if modifier_name == "shared_ref" else modifier_name)
+            raw_modifier = current.get("modifier")
+            if raw_modifier is not None:
+                modifier_name = _op_text(raw_modifier)
+                if modifier_name:
+                    modifiers.add("shared_mut" if modifier_name == "shared_ref" else modifier_name)
+        current = current.get("type") or current.get("value")
+    return modifiers
 
 
 _NONNEGATIVE_INDEX_TYPES = frozenset({"Nat", "byte", "u8", "u16", "u32", "u64", "usize"})
@@ -2851,16 +2862,16 @@ def _collect_structs(declarations: list[dict[str, object]]) -> dict[str, _Struct
         field_types: dict[str, str | None] = {}
         for param_decl in _ast_nodes(decl.get("parameters", [])):
             if param_decl.get("kind") in {"parameter", "field"} and "name" in param_decl:
-                fname = _id_text(param_decl["name"])
-                field_types[fname] = _type_base_name(param_decl.get("type"))
-                if (fname,) not in field_paths:
-                    field_paths.append((fname,))
+                field_name = _id_text(param_decl["name"])
+                field_types[field_name] = _type_base_name(param_decl.get("type"))
+                if (field_name,) not in field_paths:
+                    field_paths.append((field_name,))
         for field_decl in _ast_nodes(decl.get("fields", [])):
             if field_decl.get("kind") == "field":
-                fname = _id_text(field_decl["name"])
-                field_types[fname] = _type_base_name(field_decl.get("type"))
-                if (fname,) not in field_paths:
-                    field_paths.append((fname,))
+                field_name = _id_text(field_decl["name"])
+                field_types[field_name] = _type_base_name(field_decl.get("type"))
+                if (field_name,) not in field_paths:
+                    field_paths.append((field_name,))
         member_items = [
             *_ast_nodes(decl.get("members", [])),
             *_ast_nodes(decl.get("declarations", [])),
@@ -2868,20 +2879,20 @@ def _collect_structs(declarations: list[dict[str, object]]) -> dict[str, _Struct
         for member in member_items:
             mkind = member.get("kind")
             if mkind == "field":
-                fname = _id_text(member["name"])
-                field_types[fname] = _type_base_name(member.get("type"))
-                if (fname,) not in field_paths:
-                    field_paths.append((fname,))
+                field_name = _id_text(member["name"])
+                field_types[field_name] = _type_base_name(member.get("type"))
+                if (field_name,) not in field_paths:
+                    field_paths.append((field_name,))
             elif mkind == "view":
-                vname = _id_text(member["name"])
+                view_name = _id_text(member["name"])
                 if "parts" in member:
                     parts = _ast_nodes(member["parts"])
                     paths = tuple(_view_field(part.get("value")) if not part.get("grows") else None for part in parts)
                     projections = tuple(dict.fromkeys(path[:1] for path in paths if path is not None and len(path) > 0))
                     fixed = all(path is not None and len(path) > 0 for path in paths)
                     if fixed:
-                        compound_views[vname] = projections
-                    views[vname] = projections[0] if fixed and len(projections) == 1 else ()
+                        compound_views[view_name] = projections
+                    views[view_name] = projections[0] if fixed and len(projections) == 1 else ()
                     continue
                 clauses = _ast_nodes(member.get("clauses", []))
                 primary_field: str | None = None
@@ -2892,12 +2903,12 @@ def _collect_structs(declarations: list[dict[str, object]]) -> dict[str, _Struct
                 if primary_field is not None:
                     if (primary_field,) not in field_paths:
                         field_paths.append((primary_field,))
-                    vpath = (primary_field, vname)
+                    view_path = (primary_field, view_name)
                 else:
-                    vpath = (vname,)
-                views[vname] = vpath
-                if vpath not in field_paths:
-                    field_paths.append(vpath)
+                    view_path = (view_name,)
+                views[view_name] = view_path
+                if view_path not in field_paths:
+                    field_paths.append(view_path)
             elif mkind in {"method", "function", "definition"}:
                 method_name = _id_text(member["name"])
                 parameters = _ast_nodes(member.get("parameters", []))
@@ -2918,11 +2929,11 @@ def _collect_structs(declarations: list[dict[str, object]]) -> dict[str, _Struct
             if ckind == "invariant" or (ckind == "contract" and contract.get("role") == "invariant"):
                 label = contract.get("label") or contract.get("name")
                 if isinstance(label, dict) and isinstance(label.get("text"), str):
-                    cname = _id_text(label)
+                    invariant_name = _id_text(label)
                 else:
-                    cname = name
-                if cname not in invariants:
-                    invariants.append(cname)
+                    invariant_name = name
+                if invariant_name not in invariants:
+                    invariants.append(invariant_name)
         for member in member_items:
             if member.get("kind") == "view" and "parts" in member:
                 view = _id_text(member["name"])
@@ -2946,7 +2957,7 @@ def _find_functions(
         if kind == "namespace":
             found.extend(_find_functions(_ast_nodes(decl.get("declarations", [])), enclosing_type))
         elif kind == "record":
-            tname = _id_text(decl["name"])
+            type_name = _id_text(decl["name"])
             member_items = [
                 *_ast_nodes(decl.get("members", [])),
                 *_ast_nodes(decl.get("declarations", [])),
@@ -2955,11 +2966,11 @@ def _find_functions(
                 if member.get("kind") in {"method", "function", "definition"} and (
                     member.get("body") is not None or member.get("value") is not None
                 ):
-                    mname = _id_text(member["name"])
-                    found.append((f"{tname}.{mname}", member, tname))
-                    found.append((mname, member, tname))
+                    method_name = _id_text(member["name"])
+                    found.append((f"{type_name}.{method_name}", member, type_name))
+                    found.append((method_name, member, type_name))
         elif kind == "impl":
-            tname = _type_base_name(decl.get("target") or decl.get("type"))
+            type_name = _type_base_name(decl.get("target") or decl.get("type"))
             member_items = [
                 *_ast_nodes(decl.get("members", [])),
                 *_ast_nodes(decl.get("declarations", [])),
@@ -2968,17 +2979,17 @@ def _find_functions(
                 if member.get("kind") in {"method", "function", "definition"} and (
                     member.get("body") is not None or member.get("value") is not None
                 ):
-                    mname = _id_text(member["name"])
-                    if tname is not None:
-                        found.append((f"{tname}.{mname}", member, tname))
-                    found.append((mname, member, tname))
+                    method_name = _id_text(member["name"])
+                    if type_name is not None:
+                        found.append((f"{type_name}.{method_name}", member, type_name))
+                    found.append((method_name, member, type_name))
         elif kind in {"function", "method", "definition"} and (
             decl.get("body") is not None or decl.get("value") is not None
         ):
-            fname = _id_text(decl["name"])
+            function_name = _id_text(decl["name"])
             if enclosing_type is not None:
-                found.append((f"{enclosing_type}.{fname}", decl, enclosing_type))
-            found.append((fname, decl, enclosing_type))
+                found.append((f"{enclosing_type}.{function_name}", decl, enclosing_type))
+            found.append((function_name, decl, enclosing_type))
     return found
 
 
@@ -3039,36 +3050,36 @@ def _collect_function_returns(
                 _collect_function_returns(_ast_nodes(decl.get("declarations", [])), enclosing_type)
             )
         elif kind == "record":
-            tname = _id_text(decl["name"])
+            type_name = _id_text(decl["name"])
             member_items = [
                 *_ast_nodes(decl.get("members", [])),
                 *_ast_nodes(decl.get("declarations", [])),
             ]
             for member in member_items:
                 if member.get("kind") in {"method", "function", "definition"}:
-                    mname = _id_text(member["name"])
-                    rtype = _type_base_name(member.get("result") or member.get("return_type"))
-                    returns[f"{tname}.{mname}"] = rtype
-                    returns.setdefault(mname, rtype)
+                    method_name = _id_text(member["name"])
+                    return_type = _type_base_name(member.get("result") or member.get("return_type"))
+                    returns[f"{type_name}.{method_name}"] = return_type
+                    returns.setdefault(method_name, return_type)
         elif kind == "impl":
-            tname = _type_base_name(decl.get("target") or decl.get("type"))
+            type_name = _type_base_name(decl.get("target") or decl.get("type"))
             member_items = [
                 *_ast_nodes(decl.get("members", [])),
                 *_ast_nodes(decl.get("declarations", [])),
             ]
             for member in member_items:
                 if member.get("kind") in {"method", "function", "definition"}:
-                    mname = _id_text(member["name"])
-                    rtype = _type_base_name(member.get("result") or member.get("return_type"))
-                    if tname is not None:
-                        returns[f"{tname}.{mname}"] = rtype
-                    returns.setdefault(mname, rtype)
+                    method_name = _id_text(member["name"])
+                    return_type = _type_base_name(member.get("result") or member.get("return_type"))
+                    if type_name is not None:
+                        returns[f"{type_name}.{method_name}"] = return_type
+                    returns.setdefault(method_name, return_type)
         elif kind in {"function", "method", "definition"}:
-            fname = _id_text(decl["name"])
-            rtype = _type_base_name(decl.get("result") or decl.get("return_type"))
+            function_name = _id_text(decl["name"])
+            return_type = _type_base_name(decl.get("result") or decl.get("return_type"))
             if enclosing_type is not None:
-                returns[f"{enclosing_type}.{fname}"] = rtype
-            returns[fname] = rtype
+                returns[f"{enclosing_type}.{function_name}"] = return_type
+            returns[function_name] = return_type
     return returns
 
 
@@ -3095,36 +3106,36 @@ class _FunctionLowerer:
         self.proved_facts = _normalize_proved_facts(proved_facts)
         merged_structs = dict(structs)
         if self.proved_facts is not None:
-            for tname, extra_views in self.proved_facts.record_views.items():
-                if tname in merged_structs:
-                    info = merged_structs[tname]
+            for type_name, extra_views in self.proved_facts.record_views.items():
+                if type_name in merged_structs:
+                    info = merged_structs[type_name]
                     views = dict(info.views)
                     views.update(extra_views)
                     fields = list(info.fields)
-                    for vpath in extra_views.values():
-                        if vpath and vpath not in fields:
-                            fields.append(vpath)
-                    merged_structs[tname] = _StructInfo(
+                    for view_path in extra_views.values():
+                        if view_path and view_path not in fields:
+                            fields.append(view_path)
+                    merged_structs[type_name] = _StructInfo(
                         tuple(fields), views, info.invariants, dict(info.methods), dict(info.field_types),
                         {name: paths for name, paths in info.compound_views.items() if name not in extra_views},
                     )
                 else:
-                    merged_structs[tname] = _StructInfo(
-                        tuple(p for p in extra_views.values() if p),
+                    merged_structs[type_name] = _StructInfo(
+                        tuple(path for path in extra_views.values() if path),
                         dict(extra_views),
                         (),
                     )
-            for tname, extra_methods in self.proved_facts.methods.items():
-                if tname in merged_structs:
-                    info = merged_structs[tname]
+            for type_name, extra_methods in self.proved_facts.methods.items():
+                if type_name in merged_structs:
+                    info = merged_structs[type_name]
                     methods = dict(info.methods)
                     methods.update(extra_methods)
-                    merged_structs[tname] = _StructInfo(
+                    merged_structs[type_name] = _StructInfo(
                         info.fields, dict(info.views), info.invariants, methods, dict(info.field_types),
                         dict(info.compound_views),
                     )
                 else:
-                    merged_structs[tname] = _StructInfo((), {}, (), dict(extra_methods))
+                    merged_structs[type_name] = _StructInfo((), {}, (), dict(extra_methods))
         self.structs = merged_structs
         self.function_returns: dict[str, str | None] = dict(function_returns or {})
         if self.proved_facts is not None:
@@ -3228,11 +3239,11 @@ class _FunctionLowerer:
         self._bind_loan_handle(loan_name, place, mode, alias=alias, origin=origin)
         return current
 
-    def _fresh_binder(self, bname: str) -> str:
-        if bname not in self.owners and bname not in self.used_binders:
-            self.used_binders.add(bname)
-            return bname
-        fresh = self._fresh_loan(bname)
+    def _fresh_binder(self, binder_name: str) -> str:
+        if binder_name not in self.owners and binder_name not in self.used_binders:
+            self.used_binders.add(binder_name)
+            return binder_name
+        fresh = self._fresh_loan(binder_name)
         self.used_binders.add(fresh)
         return fresh
 
@@ -3377,7 +3388,7 @@ class _FunctionLowerer:
             if _receiver_parameter(param) is not None:
                 continue
             if pkind == "parameter" and param.get("name") is not None:
-                pname = _id_text(param["name"])
+                parameter_name = _id_text(param["name"])
                 raw_pmode = param.get("mode", "value")
                 pmode = "shared_mut" if raw_pmode == "shared_ref" else raw_pmode
                 ptype_node = param.get("parameter_type") or param.get("type")
@@ -3401,7 +3412,7 @@ class _FunctionLowerer:
                 elif pmode == "in" or "in" in mods:
                     mode = "shared"
                 self._register_owner(
-                    pname,
+                    parameter_name,
                     borrowed=borrowed,
                     type_name=ptype,
                     type_node=ptype_node,
@@ -3501,17 +3512,17 @@ class _FunctionLowerer:
             while callee.get("kind") in {"generic_application", "group"}:
                 callee = _ast_node(callee["value"])
             if _is_ident(callee):
-                cname = _id_text(callee["name"])
-                if cname in self.structs:
-                    return cname
-                return self.function_returns.get(cname)
+                callee_name = _id_text(callee["name"])
+                if callee_name in self.structs:
+                    return callee_name
+                return self.function_returns.get(callee_name)
             if callee.get("kind") == "member":
-                recv = _ast_node(callee.get("receiver") or callee["value"])
-                mname = _id_text(callee.get("name") or callee.get("member"))
-                recv_type = _id_text(recv["name"]) if _is_ident(recv) else self._infer_expr_type(recv)
-                if recv_type is not None and f"{recv_type}.{mname}" in self.function_returns:
-                    return self.function_returns[f"{recv_type}.{mname}"]
-                return self.function_returns.get(mname)
+                receiver_expr = _ast_node(callee.get("receiver") or callee["value"])
+                method_name = _id_text(callee.get("name") or callee.get("member"))
+                receiver_type = _id_text(receiver_expr["name"]) if _is_ident(receiver_expr) else self._infer_expr_type(receiver_expr)
+                if receiver_type is not None and f"{receiver_type}.{method_name}" in self.function_returns:
+                    return self.function_returns[f"{receiver_type}.{method_name}"]
+                return self.function_returns.get(method_name)
         if kind == "if_expression":
             then_t = self._infer_expr_type(_ast_node(curr.get("then_branch") or curr["then"]))
             else_t = self._infer_expr_type(_ast_node(curr.get("else_branch") or curr["else"]))
@@ -3524,8 +3535,8 @@ class _FunctionLowerer:
         while curr.get("kind") in {"generic_application", "group"}:
             curr = _ast_node(curr["value"])
         if curr.get("kind") == "member":
-            mname = _id_text(curr.get("name") or curr.get("member"))
-            return mname in _UNSTABLE_CONTAINER_METHODS
+            method_name = _id_text(curr.get("name") or curr.get("member"))
+            return method_name in _UNSTABLE_CONTAINER_METHODS
         if _is_ident(curr):
             return _id_text(curr["name"]) in _UNSTABLE_CONTAINER_METHODS
         return False
@@ -3540,8 +3551,8 @@ class _FunctionLowerer:
         if curr.get("kind") == "call" and self._is_unstable_call(_ast_node(curr["callee"])):
             return True
         if target_place is not None:
-            tname, _ = self._place_type_info(target_place)
-            if tname in _BUILTIN_CONTAINERS:
+            type_name, _ = self._place_type_info(target_place)
+            if type_name in _BUILTIN_CONTAINERS:
                 return True
         return False
 
@@ -3561,10 +3572,10 @@ class _FunctionLowerer:
             if isinstance(inner, dict):
                 return self._try_place(inner)
         if kind == "member":
-            recv = expr.get("receiver") or expr.get("value")
+            receiver_expr = expr.get("receiver") or expr.get("value")
             member_val = expr.get("member") or expr.get("name")
-            if isinstance(recv, dict) and member_val is not None:
-                base = self._try_place(recv)
+            if isinstance(receiver_expr, dict) and member_val is not None:
+                base = self._try_place(receiver_expr)
                 if base is not None:
                     member_name = _id_text(member_val)
                     view_path = self.owner_views.get(base.owner, {}).get(member_name)
@@ -3575,9 +3586,9 @@ class _FunctionLowerer:
                         return base
                     return Place(base.owner, (*base.fields, member_name))
         if kind in {"index", "range_index"}:
-            recv = expr.get("receiver") or expr.get("value")
-            if isinstance(recv, dict):
-                base = self._try_place(recv)
+            receiver_expr = expr.get("receiver") or expr.get("value")
+            if isinstance(receiver_expr, dict):
+                base = self._try_place(receiver_expr)
                 if base is not None:
                     return Place(base.owner, (*base.fields, self._index_segment(expr)))
         borrow_info = _extract_borrow_expr(expr)
@@ -3623,22 +3634,22 @@ class _FunctionLowerer:
                 root = cast("dict[str, object]", root.get("receiver") or root["value"])
         fields.reverse()
         if _is_ident(root):
-            rname = _id_text(root["name"])
-            if rname in self.handles:
-                base_place = self.handle_places.get(rname, Place(next(iter(self.owners))))
+            root_name = _id_text(root["name"])
+            if root_name in self.handles:
+                base_place = self.handle_places.get(root_name, Place(next(iter(self.owners))))
                 if base_place.owner in self.owners and fields and "*" not in (*base_place.fields, *fields):
                     self._add_owner_field(base_place.owner, (*base_place.fields, *fields))
-                return current, self.handles[rname], Place(base_place.owner, (*base_place.fields, *fields))
-            if rname == "this" and "this" not in self.owners:
+                return current, self.handles[root_name], Place(base_place.owner, (*base_place.fields, *fields))
+            if root_name == "this" and "this" not in self.owners:
                 self._register_owner("this", borrowed=True, type_name=self.enclosing_type)
-            if rname not in self.owners:
-                self._register_owner(rname, borrowed=False)
-            if len(fields) == 1 and fields[0] in self.owner_views.get(rname, {}):
-                vpath = self.owner_views[rname][fields[0]]
-                return current, rname, Place(rname, vpath)
+            if root_name not in self.owners:
+                self._register_owner(root_name, borrowed=False)
+            if len(fields) == 1 and fields[0] in self.owner_views.get(root_name, {}):
+                view_path = self.owner_views[root_name][fields[0]]
+                return current, root_name, Place(root_name, view_path)
             if fields and "*" not in fields:
-                self._add_owner_field(rname, tuple(fields))
-            return current, rname, Place(rname, tuple(fields))
+                self._add_owner_field(root_name, tuple(fields))
+            return current, root_name, Place(root_name, tuple(fields))
 
         current, _ = self._lower_expr(current, expr)
         tmp_owner = self._fresh_loan("tmp")
@@ -3651,14 +3662,14 @@ class _FunctionLowerer:
         expr = self._unwrap_group_expr(expr) or expr
         kind = expr.get("kind")
         if kind == "member":
-            recv = expr.get("receiver") or expr.get("value")
-            if isinstance(recv, dict):
-                return self._eval_index_subexpressions(current, recv)
+            receiver_expr = expr.get("receiver") or expr.get("value")
+            if isinstance(receiver_expr, dict):
+                return self._eval_index_subexpressions(current, receiver_expr)
         elif kind == "index":
-            recv = expr.get("receiver") or expr.get("value")
+            receiver_expr = expr.get("receiver") or expr.get("value")
             idx = expr.get("index")
-            if isinstance(recv, dict):
-                current = self._eval_index_subexpressions(current, recv)
+            if isinstance(receiver_expr, dict):
+                current = self._eval_index_subexpressions(current, receiver_expr)
             if isinstance(idx, dict):
                 if idx.get("kind") == "range":
                     start = idx.get("start")
@@ -3670,11 +3681,11 @@ class _FunctionLowerer:
                 else:
                     current, _ = self._lower_expr(current, idx)
         elif kind == "range_index":
-            recv = expr.get("receiver") or expr.get("value")
+            receiver_expr = expr.get("receiver") or expr.get("value")
             start = expr.get("start")
             end = expr.get("end")
-            if isinstance(recv, dict):
-                current = self._eval_index_subexpressions(current, recv)
+            if isinstance(receiver_expr, dict):
+                current = self._eval_index_subexpressions(current, receiver_expr)
             if isinstance(start, dict):
                 current, _ = self._lower_expr(current, start)
             if isinstance(end, dict):
@@ -3732,35 +3743,35 @@ class _FunctionLowerer:
         source_place: Place | None = None,
     ) -> str | None:
         binders = self._pattern_binders(pattern)
-        for bname in binders:
-            if not _NAME.fullmatch(bname) or bname == "_" or bname[0].isupper():
+        for binder_name in binders:
+            if not _NAME.fullmatch(binder_name) or binder_name == "_" or binder_name[0].isupper():
                 continue
-            self._record_index_shadow(bname)
+            self._record_index_shadow(binder_name)
             if captures:
                 if len(captures) == 1 and captures[0] in self.handle_places:
                     parent_handle = captures[0]
                     place = self.handle_places[parent_handle]
                     mode = self.handle_modes.get(parent_handle, "shared")
-                    loan_name = self._fresh_binder(bname)
+                    loan_name = self._fresh_binder(binder_name)
                     current = self._emit_borrow_handle(
-                        current, loan_name, parent_handle, place, mode, f"pat_{bname}", alias=bname
+                        current, loan_name, parent_handle, place, mode, f"pat_{binder_name}", alias=binder_name
                     )
                 else:
-                    bind_name = self._fresh_binder(bname)
-                    current = self._emit(current, Bind(bind_name, captures), f"pat_{bname}")
-                    self.handles[bname] = bind_name
+                    bind_name = self._fresh_binder(binder_name)
+                    current = self._emit(current, Bind(bind_name, captures), f"pat_{binder_name}")
+                    self.handles[binder_name] = bind_name
             elif source_place is not None and self.return_lifetime_place is not None:
                 place = self.return_lifetime_place
                 if place.owner in self.owners:
                     if place.fields:
                         self._add_owner_field(place.owner, place.fields)
-                    loan_name = self._fresh_binder(bname)
+                    loan_name = self._fresh_binder(binder_name)
                     current = self._emit_borrow_handle(
-                        current, loan_name, place.owner, place, "shared", f"pat_{bname}", alias=bname
+                        current, loan_name, place.owner, place, "shared", f"pat_{binder_name}", alias=binder_name
                     )
             else:
-                self.handles.pop(bname, None)
-                self._register_owner(bname, borrowed=False)
+                self.handles.pop(binder_name, None)
+                self._register_owner(binder_name, borrowed=False)
         return current
 
     @staticmethod
@@ -3854,18 +3865,18 @@ class _FunctionLowerer:
             return None
 
         if _is_ident(left) and _is_ident(right):
-            lname = _id_text(left["name"])
-            rname = _id_text(right["name"])
-            if lname != rname and _NAME.fullmatch(lname) and _NAME.fullmatch(rname):
-                return AssumeDistinctIndices(f"@{lname}", f"@{rname}"), on_true
+            left_name = _id_text(left["name"])
+            right_name = _id_text(right["name"])
+            if left_name != right_name and _NAME.fullmatch(left_name) and _NAME.fullmatch(right_name):
+                return AssumeDistinctIndices(f"@{left_name}", f"@{right_name}"), on_true
         for ident_side, lit_side, is_gt in ((left, right, op == ">"), (right, left, op == "<")):
             if _is_ident(ident_side) and self._nat_literal(lit_side) == 0:
-                iname = _id_text(ident_side["name"])
-                if not _NAME.fullmatch(iname) or iname in self.handles:
+                index_name = _id_text(ident_side["name"])
+                if not _NAME.fullmatch(index_name) or index_name in self.handles:
                     continue
-                nonzero_is_positive = op == "!=" and self.owner_types.get(iname) in _NONNEGATIVE_INDEX_TYPES
+                nonzero_is_positive = op == "!=" and self.owner_types.get(index_name) in _NONNEGATIVE_INDEX_TYPES
                 if is_gt or nonzero_is_positive:
-                    return AssumePositiveIndex(f"@{iname}"), on_true
+                    return AssumePositiveIndex(f"@{index_name}"), on_true
         return None
 
     def _extract_no_realloc_guard(self, operand: dict[str, object]) -> Place | None:
@@ -3891,10 +3902,10 @@ class _FunctionLowerer:
         right_recv = self._unwrap_group_expr(right.get("receiver") or right.get("value"))
         if left_recv is None or right_recv is None:
             return None
-        lplace = self._try_place(left_recv)
-        rplace = self._try_place(right_recv)
-        if lplace is not None and lplace == rplace:
-            return lplace
+        left_place = self._try_place(left_recv)
+        right_place = self._try_place(right_recv)
+        if left_place is not None and left_place == right_place:
+            return left_place
         return None
 
     @staticmethod
@@ -4071,9 +4082,9 @@ class _FunctionLowerer:
                         return current, ()
                     return current, (via,)
                 if kind == "member":
-                    recv = expr.get("receiver") or expr.get("value")
-                    if isinstance(recv, dict):
-                        return self._lower_expr(current, recv)
+                    receiver_expr = expr.get("receiver") or expr.get("value")
+                    if isinstance(receiver_expr, dict):
+                        return self._lower_expr(current, receiver_expr)
                 else:
                     current = self._eval_index_subexpressions(current, expr)
                 return current, ()
@@ -4083,13 +4094,13 @@ class _FunctionLowerer:
                 mode, inner = borrow_info
                 if mode == "move":
                     if _is_ident(inner):
-                        sname = _id_text(inner["name"])
+                        source_name = _id_text(inner["name"])
                         if handles_result:
-                            current = self._use_result(current, sname, case_only=case_only)
-                        if sname in self.handles:
-                            old_handle = self.handles.pop(sname)
-                            moved_handle = self._fresh_loan(f"moved_{sname}")
-                            current = self._emit(current, Move(old_handle, moved_handle), f"move_{sname}")
+                            current = self._use_result(current, source_name, case_only=case_only)
+                        if source_name in self.handles:
+                            old_handle = self.handles.pop(source_name)
+                            moved_handle = self._fresh_loan(f"moved_{source_name}")
+                            current = self._emit(current, Move(old_handle, moved_handle), f"move_{source_name}")
                             return current, (moved_handle,)
                     current, _, place = self._resolve_borrow_target(current, inner)
                     current = self._emit(current, Access(place, "move"), "move_owner")
@@ -4120,19 +4131,19 @@ class _FunctionLowerer:
                 captures: list[str] = []
                 raw_elems = expr.get("elements") if "elements" in expr else expr.get("values", [])
                 for elem in _ast_nodes(raw_elems):
-                    current, caps = self._lower_expr(current, elem, handles_result=handles_result and not case_only)
-                    for cap in caps:
-                        if cap not in captures:
-                            captures.append(cap)
+                    current, element_captures = self._lower_expr(current, elem, handles_result=handles_result and not case_only)
+                    for capture in element_captures:
+                        if capture not in captures:
+                            captures.append(capture)
                 return current, tuple(captures)
 
             if kind == "unary":
                 op = _op_text(expr.get("operator"))
                 operand = _ast_node(expr.get("operand") if "operand" in expr else expr["value"])
-                current, caps = self._lower_expr(current, operand)
+                current, operand_captures = self._lower_expr(current, operand)
                 if op == "await":
                     current = self._emit(current, Checkpoint("await"), "await")
-                    return current, caps
+                    return current, operand_captures
                 return current, ()
 
             if kind == "binary":
@@ -4191,10 +4202,10 @@ class _FunctionLowerer:
             if kind in {"is", "is_expression", "as", "cast_expression"}:
                 val = _ast_node(expr["value"])
                 checks_case = kind in {"is", "is_expression"} and _checks_constructor(expr["pattern"])
-                current, caps = self._lower_expr(current, val, handles_result=checks_case, case_only=True)
+                current, operand_captures = self._lower_expr(current, val, handles_result=checks_case, case_only=True)
                 if kind in {"is", "is_expression"}:
                     current = self._lower_pattern_pins(current, _ast_node(expr["pattern"]))
-                return current, caps
+                return current, operand_captures
 
             if kind in {"update", "with_expression"}:
                 src = _ast_node(expr.get("source") or expr["value"])
@@ -4204,23 +4215,23 @@ class _FunctionLowerer:
                     for fitem in _ast_nodes(raw_fields):
                         fval = _ast_node(fitem["value"])
                         current, _ = self._lower_expr(current, fval)
-                    current, caps = self._lower_expr(current, src)
-                    return current, caps
-                current, caps = self._lower_expr(current, src)
+                    current, operand_captures = self._lower_expr(current, src)
+                    return current, operand_captures
+                current, operand_captures = self._lower_expr(current, src)
                 for fitem in _ast_nodes(raw_fields):
                     fval = _ast_node(fitem["value"])
                     current, _ = self._lower_expr(current, fval)
-                return current, caps
+                return current, operand_captures
 
             if kind == "let_expression":
                 if "binding" in expr and isinstance(expr["binding"], dict):
                     current = self._lower_statement(current, _ast_node(expr["binding"]))
                     return self._lower_expr(current, _ast_node(expr["body"]), handles_result=handles_result, case_only=case_only)
-                bname = _id_text(expr["name"])
+                binder_name = _id_text(expr["name"])
                 val = _ast_node(expr["value"])
                 body = _ast_node(expr["body"])
                 current = self._lower_binding(
-                    current, bname, val, local_type=expr.get("local_type") or expr.get("type")
+                    current, binder_name, val, local_type=expr.get("local_type") or expr.get("type")
                 )
                 return self._lower_expr(current, body)
 
@@ -4230,17 +4241,17 @@ class _FunctionLowerer:
 
             if kind == "if_expression":
                 cond = _ast_node(expr["condition"])
-                then_br = _ast_node(expr.get("then_branch") or expr["then"])
-                else_br = _ast_node(expr.get("else_branch") or expr["else"])
+                then_branch = _ast_node(expr.get("then_branch") or expr["then"])
+                else_branch = _ast_node(expr.get("else_branch") or expr["else"])
                 then_entry, else_entry, saved_handles = self._lower_condition(current, cond)
-                then_exit, then_caps = self._lower_expr(then_entry, then_br, handles_result=handles_result)
+                then_exit, then_captures = self._lower_expr(then_entry, then_branch, handles_result=handles_result)
                 self.handles = dict(saved_handles)
-                else_exit, else_caps = self._lower_expr(else_entry, else_br, handles_result=handles_result)
+                else_exit, else_captures = self._lower_expr(else_entry, else_branch, handles_result=handles_result)
                 self.handles = saved_handles
                 join = self._fresh_node("join_if")
                 self._connect(then_exit, join)
                 self._connect(else_exit, join)
-                return join, tuple(dict.fromkeys((*then_caps, *else_caps)))
+                return join, tuple(dict.fromkeys((*then_captures, *else_captures)))
 
             if kind == "match_expression":
                 scrutinee = _ast_node(expr.get("scrutinee") or expr["value"])
@@ -4248,13 +4259,15 @@ class _FunctionLowerer:
                 arms = _ast_nodes(raw_arms)
                 checks_case = any(_checks_constructor(arm["pattern"]) for arm in arms)
                 transfers = id(expr) in self.result_bindings
-                current, scrut_caps = self._lower_expr(current, scrutinee, handles_result=checks_case or transfers, case_only=not transfers)
-                scrut_place = self._try_place(scrutinee)
+                current, scrutinee_captures = self._lower_expr(
+                    current, scrutinee, handles_result=checks_case or transfers, case_only=not transfers
+                )
+                scrutinee_place = self._try_place(scrutinee)
                 if not arms:
                     return current, ()
                 split = self._emit(current, Nop(), "match_split")
                 join = self._fresh_node("join_match")
-                all_caps: list[str] = []
+                all_captures: list[str] = []
                 saved_handles = dict(self.handles)
                 outer_results = set(self.visible_results)
                 for idx, arm in enumerate(arms):
@@ -4264,7 +4277,7 @@ class _FunctionLowerer:
                     pat = _ast_node(arm["pattern"])
                     arm_curr: str | None = self._lower_pattern_pins(arm_entry, pat)
                     arm_curr = self._bind_pattern_from_captures(
-                        arm_curr, pat, scrut_caps, scrut_place
+                        arm_curr, pat, scrutinee_captures, scrutinee_place
                     )
                     paths = self.result_bindings.get(id(pat), set())
                     self.visible_results = outer_results | paths
@@ -4273,29 +4286,29 @@ class _FunctionLowerer:
                     if isinstance(guard, dict):
                         arm_curr, _ = self._lower_expr(arm_curr, guard)
                     body_node = _ast_node(arm.get("body") or arm["value"])
-                    arm_exit, arm_caps = self._lower_expr(arm_curr, body_node, handles_result=handles_result)
+                    arm_exit, arm_captures = self._lower_expr(arm_curr, body_node, handles_result=handles_result)
                     arm_exit = self._result_event(arm_exit, "scope", paths)
                     self._connect(arm_exit, join)
-                    for cap in arm_caps:
-                        if cap not in all_caps:
-                            all_caps.append(cap)
+                    for capture in arm_captures:
+                        if capture not in all_captures:
+                            all_captures.append(capture)
                 self.handles = saved_handles
                 self.visible_results = outer_results
-                return join, tuple(all_caps)
+                return join, tuple(all_captures)
 
             if kind == "call":
                 return self._lower_call(current, expr)
 
             if kind == "propagate":
                 inner = _ast_node(expr["value"])
-                current, caps = self._lower_expr(current, inner, handles_result=True)
+                current, operand_captures = self._lower_expr(current, inner, handles_result=True)
                 split = self._emit(current, Nop(), "try_split")
                 err_node = self._fresh_node("try_err")
                 ok_node = self._fresh_node("try_ok")
                 self._connect(split, ok_node)
                 self._connect(split, err_node)
                 self._emit(self._dispose_since(err_node, 0), Return("Err"), "ret")
-                return ok_node, caps
+                return ok_node, operand_captures
 
             return current, ()
         finally:
@@ -4334,14 +4347,14 @@ class _FunctionLowerer:
         returned_ref_handle: str | None = None
         receiver_site = callee
         if callee.get("kind") == "member":
-            recv = _ast_node(callee.get("receiver") or callee["value"])
-            place = self._try_place(recv)
+            receiver_expr = _ast_node(callee.get("receiver") or callee["value"])
+            place = self._try_place(receiver_expr)
             signature: _Receiver | None = None
             info: _StructInfo | None = None
             if span in self.checked_receivers:
                 signature = self.checked_receivers[span]
                 if signature is None:
-                    current, _ = self._lower_expr(current, recv)
+                    current, _ = self._lower_expr(current, receiver_expr)
             elif place is not None:
                 method = _id_text(callee.get("name") or callee.get("member"))
                 info = self._place_struct(place)
@@ -4353,12 +4366,12 @@ class _FunctionLowerer:
                     raise AnalysisRefusalError(f"cannot resolve receiver mode for {place.owner}.{method}")
             else:
                 method = _id_text(callee.get("name") or callee.get("member"))
-                recv_type = self._infer_expr_type(recv)
-                info = self.structs.get(recv_type) if recv_type is not None else None
+                receiver_type = self._infer_expr_type(receiver_expr)
+                info = self.structs.get(receiver_type) if receiver_type is not None else None
                 signature = info.methods.get(method) if info is not None else None
                 if signature is None:
-                    signature = self._builtin_method_signature(recv_type, method)
-                if signature is None and not _is_ident(recv) and _view_field(recv) is None:
+                    signature = self._builtin_method_signature(receiver_type, method)
+                if signature is None and not _is_ident(receiver_expr) and _view_field(receiver_expr) is None:
                     raise AnalysisRefusalError("cannot resolve receiver of computed method call")
             if signature is not None:
                 projections = signature.projections or ((),)
@@ -4371,10 +4384,10 @@ class _FunctionLowerer:
                         projections = info.compound_views.get(signature.view, projections)
                 scalar_result = scalar_result or signature.scalar_result
                 if place is not None:
-                    current, parent, _ = self._resolve_borrow_target(current, recv)
+                    current, parent, _ = self._resolve_borrow_target(current, receiver_expr)
                     base = place
                 else:
-                    current, captures = self._lower_expr(current, recv)
+                    current, captures = self._lower_expr(current, receiver_expr)
                     if not captures:
                         parent = self._fresh_loan("receiver_value")
                         self._register_owner(parent, borrowed=False)
@@ -4404,62 +4417,62 @@ class _FunctionLowerer:
             self.current_site = arg
             try:
                 if arg.get("kind") in {"call_argument", "argument"}:
-                    amode = str(arg.get("mode", "value"))
-                    aval = _ast_node(arg["value"])
+                    argument_mode = str(arg.get("mode", "value"))
+                    argument_value = _ast_node(arg["value"])
                 else:
-                    amode = "value"
-                    aval = arg
-                if aval.get("kind") == "out_variable":
-                    outputs.append(aval)
+                    argument_mode = "value"
+                    argument_value = arg
+                if argument_value.get("kind") == "out_variable":
+                    outputs.append(argument_value)
                     continue
-                if amode == "value":
-                    borrow_info = _extract_borrow_expr(aval)
+                if argument_mode == "value":
+                    borrow_info = _extract_borrow_expr(argument_value)
                     if borrow_info is not None:
-                        amode, aval = borrow_info
+                        argument_mode, argument_value = borrow_info
 
-                if amode == "shared_ref":
-                    amode = "shared_mut"
-                if amode in {"in", "ref", "out", "shared_mut"}:
-                    loan_mode = self._normalize_borrow_mode(amode)
-                    if amode == "out":
-                        target = self._unwrap_group_expr(aval)
+                if argument_mode == "shared_ref":
+                    argument_mode = "shared_mut"
+                if argument_mode in {"in", "ref", "out", "shared_mut"}:
+                    loan_mode = self._normalize_borrow_mode(argument_mode)
+                    if argument_mode == "out":
+                        target = self._unwrap_group_expr(argument_value)
                         if target is not None and _is_ident(target):
                             overwritten.update(self._visible_result_paths(_id_text(target["name"])))
                     retained = arg_index == returned_ref_arg
-                    if not retained and _is_ident(aval):
-                        aname = _id_text(aval["name"])
-                        if aname in self.handles and self.handle_modes.get(aname) == loan_mode:
-                            hname = self.handles[aname]
-                            hplace = self.handle_places.get(aname, Place(next(iter(self.owners))))
-                            arg_loans.append((hname, loan_mode, hplace, False))
-                            captured_handles.append(hname)
+                    if not retained and _is_ident(argument_value):
+                        argument_name = _id_text(argument_value["name"])
+                        if argument_name in self.handles and self.handle_modes.get(argument_name) == loan_mode:
+                            handle_name = self.handles[argument_name]
+                            handle_place = self.handle_places.get(argument_name, Place(next(iter(self.owners))))
+                            arg_loans.append((handle_name, loan_mode, handle_place, False))
+                            captured_handles.append(handle_name)
                             continue
-                    current, parent, place = self._resolve_borrow_target(current, aval)
-                    tmp_loan = self._fresh_loan("arg")
+                    current, parent, place = self._resolve_borrow_target(current, argument_value)
+                    argument_loan = self._fresh_loan("arg")
                     origin = None
                     if retained:
                         origin = self.handle_origins.get(parent) or self.owners[place.owner].origin
                     current = self._emit_borrow_handle(
-                        current, tmp_loan, parent, place, loan_mode, "arg_borrow", scoped=not retained, origin=origin,
+                        current, argument_loan, parent, place, loan_mode, "arg_borrow", scoped=not retained, origin=origin,
                     )
-                    arg_loans.append((tmp_loan, loan_mode, place, not retained))
+                    arg_loans.append((argument_loan, loan_mode, place, not retained))
                     if retained:
-                        self.returned_ref_handles.add(tmp_loan)
-                        returned_ref_handle = tmp_loan
-                elif amode == "move":
-                    if _is_ident(aval):
-                        sname = _id_text(aval["name"])
-                        transferred_results.append(sname)
-                        if sname in self.handles:
-                            old_handle = self.handles.pop(sname)
-                            moved_handle = self._fresh_loan(f"moved_{sname}")
-                            current = self._emit(current, Move(old_handle, moved_handle), f"move_{sname}")
+                        self.returned_ref_handles.add(argument_loan)
+                        returned_ref_handle = argument_loan
+                elif argument_mode == "move":
+                    if _is_ident(argument_value):
+                        source_name = _id_text(argument_value["name"])
+                        transferred_results.append(source_name)
+                        if source_name in self.handles:
+                            old_handle = self.handles.pop(source_name)
+                            moved_handle = self._fresh_loan(f"moved_{source_name}")
+                            current = self._emit(current, Move(old_handle, moved_handle), f"move_{source_name}")
                             captured_handles.append(moved_handle)
                             continue
-                    current, _, place = self._resolve_borrow_target(current, aval)
+                    current, _, place = self._resolve_borrow_target(current, argument_value)
                     current = self._emit(current, Access(place, "move"), "arg_move")
                 else:
-                    direct = aval
+                    direct = argument_value
                     while direct.get("kind") == "group":
                         direct = _ast_node(direct.get("expression") or direct["value"])
                     if _is_ident(direct):
@@ -4469,12 +4482,12 @@ class _FunctionLowerer:
                     in_receiver_argument = self.in_receiver_argument
                     self.in_receiver_argument = in_receiver_argument or reserve_receiver
                     try:
-                        current, caps = self._lower_expr(current, aval)
+                        current, argument_captures = self._lower_expr(current, argument_value)
                     finally:
                         self.in_receiver_argument = in_receiver_argument
-                    for cap in caps:
-                        if cap not in captured_handles:
-                            captured_handles.append(cap)
+                    for capture in argument_captures:
+                        if capture not in captured_handles:
+                            captured_handles.append(capture)
             finally:
                 self.current_site = prev_site
 
@@ -4567,18 +4580,18 @@ class _FunctionLowerer:
             mode, inner = borrow_info
             if mode == "move":
                 if _is_ident(inner):
-                    sname = _id_text(inner["name"])
-                    if sname in self.handles:
-                        old_handle = self.handles.pop(sname)
+                    source_name = _id_text(inner["name"])
+                    if source_name in self.handles:
+                        old_handle = self.handles.pop(source_name)
                         target_handle = self._fresh_binder(binder_name)
                         current = self._emit(current, Move(old_handle, target_handle), f"move_{binder_name}")
                         self.handles[binder_name] = target_handle
-                        if sname in self.handle_places:
-                            self.handle_places[binder_name] = self.handle_places[sname]
-                            self.handle_places[target_handle] = self.handle_places[sname]
-                        if sname in self.handle_modes:
-                            self.handle_modes[binder_name] = self.handle_modes[sname]
-                            self.handle_modes[target_handle] = self.handle_modes[sname]
+                        if source_name in self.handle_places:
+                            self.handle_places[binder_name] = self.handle_places[source_name]
+                            self.handle_places[target_handle] = self.handle_places[source_name]
+                        if source_name in self.handle_modes:
+                            self.handle_modes[binder_name] = self.handle_modes[source_name]
+                            self.handle_modes[target_handle] = self.handle_modes[source_name]
                         return current
                 current, _, place = self._resolve_borrow_target(current, inner)
                 current = self._emit(current, Access(place, "move"), f"move_{binder_name}")
@@ -4604,22 +4617,22 @@ class _FunctionLowerer:
                 origin=loan_origin,
             )
 
-        current, caps = self._lower_expr(
+        current, captures = self._lower_expr(
             current, value_expr, handles_result=id(self.current_site) in self.result_bindings,
             preserve_named_loan=explicit_loan_mode is not None,
         )
-        if caps:
+        if captures:
             initializer = self._unwrap_group_expr(value_expr) or value_expr
             span = tuple(cast("list[int]", initializer.get("span", [])))
-            if (len(caps) == 1 and explicit_loan_mode is None
+            if (len(captures) == 1 and explicit_loan_mode is None
                     and initializer.get("kind") == "call" and span in self.checked_returned_ref_args):
-                handle = caps[0]
+                handle = captures[0]
                 self._bind_loan_handle(
                     handle, self.handle_places[handle], "exclusive", alias=binder_name,
                     origin=self.handle_origins.get(handle),
                 )
-            elif len(caps) == 1 and explicit_loan_mode is not None and caps[0] in self.handle_places:
-                parent_handle = caps[0]
+            elif len(captures) == 1 and explicit_loan_mode is not None and captures[0] in self.handle_places:
+                parent_handle = captures[0]
                 place = self.handle_places[parent_handle]
                 loan_name = self._fresh_binder(binder_name)
                 loan_origin = explicit_origin or self.handle_origins.get(parent_handle)
@@ -4636,13 +4649,13 @@ class _FunctionLowerer:
                 )
             elif explicit_loan_mode is None and (
                 _is_scalar_value_type(local_type)
-                or (_is_ident(value_expr) and len(caps) == 1 and caps[0] in self.handle_places)
+                or (_is_ident(value_expr) and len(captures) == 1 and captures[0] in self.handle_places)
             ):
                 self.handles.pop(binder_name, None)
                 self._register_owner(binder_name, borrowed=False, type_name=_type_base_name(local_type))
             else:
                 bind_name = self._fresh_binder(binder_name)
-                current = self._emit(current, Bind(bind_name, caps), f"bind_{binder_name}")
+                current = self._emit(current, Bind(bind_name, captures), f"bind_{binder_name}")
                 self.handles[binder_name] = bind_name
             return current
 
@@ -4714,15 +4727,15 @@ class _FunctionLowerer:
                 )
 
             if kind in {"let", "var", "typed_local", "constant_local"}:
-                bname = _id_text(stmt["name"])
+                binder_name = _id_text(stmt["name"])
                 val = _ast_node(stmt["value"])
                 if kind == "var":
                     borrow_info = _extract_borrow_expr(val)
                     if borrow_info is not None and borrow_info[0] in {"in", "ref", "shared_mut"}:
-                        self.cursor_binders.add(bname)
+                        self.cursor_binders.add(binder_name)
                 current = self._lower_binding(
                     current,
-                    bname,
+                    binder_name,
                     val,
                     local_type=stmt.get("local_type") or stmt.get("type"),
                 )
@@ -4730,7 +4743,7 @@ class _FunctionLowerer:
                     paths = self.result_bindings[id(stmt)]
                 else:
                     paths = set()
-                previous = self._visible_result_paths(bname)
+                previous = self._visible_result_paths(binder_name)
                 current = self._result_event(current, "shadow", previous)
                 self.visible_results.difference_update(previous)
                 self.visible_results.update(paths)
@@ -4739,8 +4752,8 @@ class _FunctionLowerer:
             if kind in {"let_pattern", "var_pattern"}:
                 pat = _ast_node(stmt["pattern"])
                 val = _ast_node(stmt["value"])
-                current, caps = self._lower_expr(current, val, handles_result=id(stmt) in self.result_bindings)
-                current = self._bind_pattern_from_captures(current, pat, caps, self._try_place(val))
+                current, captures = self._lower_expr(current, val, handles_result=id(stmt) in self.result_bindings)
+                current = self._bind_pattern_from_captures(current, pat, captures, self._try_place(val))
                 if id(stmt) in self.result_bindings:
                     paths = self.result_bindings[id(stmt)]
                     self.visible_results.update(paths)
@@ -4752,7 +4765,7 @@ class _FunctionLowerer:
                 val = _ast_node(stmt["value"])
                 else_raw = stmt.get("else_body") if "else_body" in stmt else stmt.get("else")
                 else_body = _body_statements(else_raw)
-                current, caps = self._lower_expr(current, val, handles_result=_checks_constructor(pat), case_only=True)
+                current, captures = self._lower_expr(current, val, handles_result=_checks_constructor(pat), case_only=True)
                 current = self._lower_pattern_pins(current, pat)
                 split = self._emit(current, Nop(), "let_else_split")
                 ok_entry = self._fresh_node("let_else_ok")
@@ -4766,7 +4779,7 @@ class _FunctionLowerer:
                 if else_exit is not None and not isinstance(self.events.get(else_exit), Return):
                     self._emit(self._dispose_since(else_exit, 0), Return("else"), "let_else_ret")
                 self.handles = saved_handles
-                return self._bind_pattern_from_captures(ok_entry, pat, caps, self._try_place(val))
+                return self._bind_pattern_from_captures(ok_entry, pat, captures, self._try_place(val))
 
             if kind in {"assign", "assignment"}:
                 target = _ast_node(stmt["target"])
@@ -4781,11 +4794,11 @@ class _FunctionLowerer:
                         and borrow_info[0] in {"in", "ref", "shared_mut"}
                     ):
                         return self._lower_binding(current, reborrow_name, val)
-                tname = _id_text(target["name"]) if _is_ident(target) else ""
+                target_name = _id_text(target["name"]) if _is_ident(target) else ""
                 place = self._try_place(target)
                 if place is not None:
-                    tname = ".".join((place.owner, *place.fields))
-                paths = self._visible_result_paths(tname)
+                    target_name = ".".join((place.owner, *place.fields))
+                paths = self._visible_result_paths(target_name)
                 if op != "=":
                     current, _ = self._lower_expr(current, target)
                 current, _ = self._lower_expr(current, val, handles_result=bool(paths))
@@ -4793,17 +4806,17 @@ class _FunctionLowerer:
                 if op == "=":
                     current = self._eval_index_subexpressions(current, target)
                 if _is_ident(target):
-                    tname = _id_text(target["name"])
-                    if tname in self.handles and tname in self.handle_places:
-                        via = self.handles[tname]
-                        target_place = self.handle_places[tname]
+                    target_name = _id_text(target["name"])
+                    if target_name in self.handles and target_name in self.handle_places:
+                        via = self.handles[target_name]
+                        target_place = self.handle_places[target_name]
                         stability: Stability = (
                             "unstable" if self._is_unstable_assignment(target_place, val) else "stable"
                         )
                         return self._emit(
                             current,
                             Access(target_place, "write", via=via, stability=stability),
-                            f"write_{tname}",
+                            f"write_{target_name}",
                         )
                 place = self._try_place(target)
                 if place is not None:
@@ -4811,10 +4824,11 @@ class _FunctionLowerer:
                         self._add_owner_field(place.owner, place.fields)
                     stability = "unstable" if self._is_unstable_assignment(place, val) else "stable"
                     if _is_ident(target):
-                        tname = _id_text(target["name"])
-                        if tname in self.owners and tname not in self.handles and _NAME.fullmatch(tname):
+                        target_name = _id_text(target["name"])
+                        if (target_name in self.owners and target_name not in self.handles
+                                and _NAME.fullmatch(target_name)):
                             current = self._emit(
-                                current, InvalidateSymbol(f"@{tname}"), f"invalidate_{tname}"
+                                current, InvalidateSymbol(f"@{target_name}"), f"invalidate_{target_name}"
                             )
                     via = self._projection_route(target)
                     return self._emit(
@@ -4852,8 +4866,10 @@ class _FunctionLowerer:
                 arms = _ast_nodes(raw_arms)
                 checks_case = any(_checks_constructor(arm["pattern"]) for arm in arms)
                 transfers = id(stmt) in self.result_bindings
-                current, scrut_caps = self._lower_expr(current, scrutinee, handles_result=checks_case or transfers, case_only=not transfers)
-                scrut_place = self._try_place(scrutinee)
+                current, scrutinee_captures = self._lower_expr(
+                    current, scrutinee, handles_result=checks_case or transfers, case_only=not transfers
+                )
+                scrutinee_place = self._try_place(scrutinee)
                 if not arms:
                     return current
                 split = self._emit(current, Nop(), "match_split")
@@ -4868,7 +4884,7 @@ class _FunctionLowerer:
                     pat = _ast_node(arm["pattern"])
                     arm_curr = self._lower_pattern_pins(arm_entry, pat)
                     arm_curr = self._bind_pattern_from_captures(
-                        arm_curr, pat, scrut_caps, scrut_place
+                        arm_curr, pat, scrutinee_captures, scrutinee_place
                     )
                     paths = self.result_bindings.get(id(pat), set())
                     self.visible_results = outer_results | paths
@@ -4982,38 +4998,38 @@ class _FunctionLowerer:
                 exit_node = self._fresh_node("loop_exit")
                 self._connect(exit_edge, exit_node)
                 if kind == "foreach" or (kind == "foreach_collection" and "index" in stmt):
-                    iname = _id_text(stmt["name" if kind == "foreach" else "index"])
-                    self._record_index_shadow(iname)
-                    self.handles.pop(iname, None)
-                    self._register_owner(iname, borrowed=False)
-                    if _NAME.fullmatch(iname):
-                        body_curr = self._emit(body_curr, InvalidateSymbol(f"@{iname}"), f"iter_sym_{iname}")
+                    index_name = _id_text(stmt["name" if kind == "foreach" else "index"])
+                    self._record_index_shadow(index_name)
+                    self.handles.pop(index_name, None)
+                    self._register_owner(index_name, borrowed=False)
+                    if _NAME.fullmatch(index_name):
+                        body_curr = self._emit(body_curr, InvalidateSymbol(f"@{index_name}"), f"iter_sym_{index_name}")
                 if kind == "foreach_collection":
-                    iname = _id_text(stmt["name"])
-                    self._record_index_shadow(iname)
-                    imode = str(stmt.get("mode", "value"))
-                    coll = _ast_node(stmt["collection"])
-                    if coll.get("kind") != "range" and imode in {"in", "ref"}:
-                        body_curr, parent, cplace = self._resolve_borrow_target(body_curr, coll)
-                        elem_place = Place(cplace.owner, (*cplace.fields, "*"))
-                        loan_mode: Mode = "shared" if imode == "in" else "exclusive"
-                        iter_loan = self._fresh_binder(iname)
+                    item_name = _id_text(stmt["name"])
+                    self._record_index_shadow(item_name)
+                    item_mode = str(stmt.get("mode", "value"))
+                    collection = _ast_node(stmt["collection"])
+                    if collection.get("kind") != "range" and item_mode in {"in", "ref"}:
+                        body_curr, parent, collection_place = self._resolve_borrow_target(body_curr, collection)
+                        element_place = Place(collection_place.owner, (*collection_place.fields, "*"))
+                        loan_mode: Mode = "shared" if item_mode == "in" else "exclusive"
+                        iter_loan = self._fresh_binder(item_name)
                         body_curr = self._emit_borrow_handle(
                             body_curr,
                             iter_loan,
                             parent,
-                            elem_place,
+                            element_place,
                             loan_mode,
-                            f"iter_{iname}",
-                            alias=iname,
+                            f"iter_{item_name}",
+                            alias=item_name,
                             scoped=True,
                         )
                     else:
-                        self.handles.pop(iname, None)
-                        self._register_owner(iname, borrowed=False)
-                        if _NAME.fullmatch(iname):
+                        self.handles.pop(item_name, None)
+                        self._register_owner(item_name, borrowed=False)
+                        if _NAME.fullmatch(item_name):
                             body_curr = self._emit(
-                                body_curr, InvalidateSymbol(f"@{iname}"), f"iter_sym_{iname}"
+                                body_curr, InvalidateSymbol(f"@{item_name}"), f"iter_sym_{item_name}"
                             )
                 self.loop_using_depth[header] = len(self.using_reads)
                 body_exit = self._lower_statements(
@@ -5046,17 +5062,17 @@ class _FunctionLowerer:
                     if val.get("kind") == "call":
                         callee = _ast_node(val["callee"])
                         if _is_ident(callee):
-                            cname = _id_text(callee["name"])
-                            if cname and cname[0].isupper():
-                                outcome = cname
-                    current, caps = self._lower_expr(current, val, handles_result=True,
+                            constructor_name = _id_text(callee["name"])
+                            if constructor_name and constructor_name[0].isupper():
+                                outcome = constructor_name
+                    current, captures = self._lower_expr(current, val, handles_result=True,
                                                      preserve_named_loan=self.returns_exclusive_loan)
-                    ret_caps = (
+                    return_captures = (
                         ()
                         if self.returns_scalar_value and _extract_borrow_expr(val) is None
-                        else caps
+                        else captures
                     )
-                    self._emit(self._dispose_since(current, 0), Return(outcome, ret_caps, origin=self.return_origin), "ret")
+                    self._emit(self._dispose_since(current, 0), Return(outcome, return_captures, origin=self.return_origin), "ret")
                 else:
                     self._emit(self._dispose_since(current, 0), Return("return", origin=self.return_origin), "ret")
                 return None
@@ -5098,12 +5114,12 @@ class _FunctionLowerer:
         for place in facts.no_realloc:
             if place.owner in self.owners:
                 current = self._emit(current, AssumeNoRealloc(place), "fact_norealloc")
-        for rname, place in facts.refinements.items():
+        for refinement_name, place in facts.refinements.items():
             if place.owner in self.owners:
-                current = self._emit(current, AssumeRefinement(rname, place), "fact_ref")
-        for rname in facts.use_refinements:
-            if rname in facts.refinements:
-                current = self._emit(current, UseRefinement(rname), "fact_use_ref")
+                current = self._emit(current, AssumeRefinement(refinement_name, place), "fact_ref")
+        for refinement_name in facts.use_refinements:
+            if refinement_name in facts.refinements:
+                current = self._emit(current, UseRefinement(refinement_name), "fact_use_ref")
         return current
 
     def _record_index_shadow(self, name: str) -> None:
@@ -5138,15 +5154,15 @@ class _FunctionLowerer:
             if end is not None and not isinstance(self.events.get(end), Return):
                 self._emit(end, Return("return", origin=self.return_origin), "ret")
         elif isinstance(body, dict):
-            end, caps = self._lower_expr(current, body, handles_result=True,
+            end, captures = self._lower_expr(current, body, handles_result=True,
                                          preserve_named_loan=self.returns_exclusive_loan)
-            ret_caps = (
+            return_captures = (
                 ()
                 if self.returns_scalar_value and _extract_borrow_expr(body) is None
-                else caps
+                else captures
             )
             if end is not None and not isinstance(self.events.get(end), Return):
-                self._emit(end, Return("return", ret_caps, origin=self.return_origin), "ret")
+                self._emit(end, Return("return", return_captures, origin=self.return_origin), "ret")
         else:
             self._emit(current, Return("return", origin=self.return_origin), "ret")
 
@@ -5201,10 +5217,10 @@ def lower_function(
     root = scoped_using_projection(_unwrap_ast_root(ast))
     kind = root.get("kind")
     if kind in {"function", "method", "definition"}:
-        fname = _id_text(root["name"])
-        if function_name is not None and function_name != fname:
+        declared_name = _id_text(root["name"])
+        if function_name is not None and function_name != declared_name:
             raise AnalysisRefusalError(f"function {function_name!r} not found")
-        return _FunctionLowerer(fname, root, None, {}, proved_facts=proved_facts).build()
+        return _FunctionLowerer(declared_name, root, None, {}, proved_facts=proved_facts).build()
 
     if kind not in {"surface_file", "module", "file"}:
         raise AnalysisRefusalError("expected a parsed module or function AST node")
