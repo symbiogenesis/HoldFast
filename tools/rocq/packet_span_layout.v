@@ -128,6 +128,52 @@ Proof.
   cbn in *. subst base. split; [reflexivity | lia].
 Qed.
 
+Theorem represented_fill_byte : forall arena arena_length s off count i,
+  represents arena_length s -> arena + arena_length <= 2 ^ 36 ->
+  off + count <= length s -> i < count ->
+  backing_byte arena s (arena + cursor s + off + i) /\
+  arena + cursor s + off + i = arena + logical_base s + off + i /\
+  arena + cursor s + off + i < arena + arena_length /\
+  arena + cursor s + off + i < 2 ^ 36.
+Proof.
+  intros arena arena_length s off count i Hrep Hlimit Hrange Hi.
+  pose proof (represented_backing_byte arena arena_length s (off + i)
+    Hrep Hlimit ltac:(lia)) as Hbyte.
+  unfold backing_byte. lia.
+Qed.
+
+Theorem represented_slice : forall arena arena_length s off count,
+  represents arena_length s -> off + count <= length s ->
+  let sub := span (cursor s + off) (logical_base s + off) count in
+  represents arena_length sub /\
+  forall address, backing_byte arena sub address -> backing_byte arena s address.
+Proof.
+  intros arena arena_length s off count [Hcursor Hfit] Hrange.
+  unfold represents, backing_byte. cbn [cursor logical_base length].
+  split; [lia | intros address Haddress; lia].
+Qed.
+
+Record SpanMetadata := span_metadata {
+  extent : Span;
+  tagged : bool;
+  read_bit : bool;
+  write_bit : bool;
+}.
+
+Definition restrict_metadata (s : SpanMetadata) (invalidate : bool) :=
+  span_metadata (extent s) (tagged s && negb invalidate) (read_bit s && negb invalidate) false.
+
+Theorem restricted_metadata_authority : forall arena s invalidate,
+  let restricted := restrict_metadata s invalidate in
+  write_bit restricted = false /\
+  tagged restricted = (if invalidate then false else tagged s) /\
+  read_bit restricted = (if invalidate then false else read_bit s) /\
+  (tagged restricted && read_bit restricted) = (tagged s && read_bit s && negb invalidate) /\
+  forall address, backing_byte arena (extent restricted) address <-> backing_byte arena (extent s) address.
+Proof.
+  intros arena [region [] [] writable] []; cbn; intuition.
+Qed.
+
 Theorem logical_disjoint_matches_backing : forall arena arena_length dst pkt,
   represents arena_length dst -> represents arena_length pkt ->
   disjoint_test dst pkt = true <->

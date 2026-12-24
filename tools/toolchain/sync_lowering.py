@@ -52,12 +52,13 @@ from toolchain.surface_syntax import nodes, scoped_using_projection
 _INT_WIDTH_NAMES: Final[frozenset[str]] = frozenset(_INT_SPECS.keys())
 _FLOAT_TYPE_NAMES: Final[frozenset[str]] = frozenset({"f32", "f64", "float", "double"})
 _PURE_UNARY_MODES: Final[frozenset[str]] = frozenset({"in", "ref", "out", "move"})
-_C_KEYWORDS: Final = frozenset("""
-    auto break case char const continue default do double else enum extern float for goto if inline
-    int long register restrict return short signed sizeof static struct switch typedef union unsigned
-    void volatile while _Alignas _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn
-    _Static_assert _Thread_local
-""".split())
+_C_KEYWORDS: Final = frozenset({
+    "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else",
+    "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict",
+    "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned",
+    "void", "volatile", "while", "_Alignas", "_Alignof", "_Atomic", "_Bool", "_Complex", "_Generic",
+    "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local",
+})
 _CHECKED_BIN_OPS: Final[frozenset[str]] = frozenset({
     "+", "-", "*", "/", "%", "&", "|", "^", "<", "<=", ">", ">=",
 })
@@ -2658,9 +2659,7 @@ class _FunctionLowerer:
         node: dict[str, object],
         law_key: str,
         *,
-        override_op: str | None = None,
         override_sym: str | None = None,
-        override_thm: str | None = None,
     ) -> None:
         if not isinstance(node.get("span"), list):
             return
@@ -2672,10 +2671,10 @@ class _FunctionLowerer:
         elif law_key in runtime_ownership.OWNERSHIP_REPRESENTATIONS:
             olaw = runtime_ownership.OWNERSHIP_REPRESENTATIONS[law_key]
             op, sym, thm = olaw.holdfast_op, override_sym or olaw.c_symbol, olaw.rocq_theorem
+        elif law_key.startswith("PacketSpanLayout.") and override_sym is not None:
+            op, sym, thm = law_key, override_sym, law_key
         else:
-            op = override_op or law_key
-            sym = override_sym or law_key
-            thm = override_thm or (law_key if law_key.startswith("PacketSpanLayout.") else "PacketSpanLayout.represented_backing_byte")
+            raise self._refuse(f"missing representation law for '{law_key}'", node)
         self.pending_ops.append(_PendingOpReceipt(start_idx, end_idx, span, line, col, self.fn_name, op, sym, thm))
 
     def _is_pointer_var(self, name: str) -> bool:
@@ -2858,10 +2857,7 @@ class _FunctionLowerer:
                 lhs = self._lower_prior_value(left_n, _TypeRef(width), prefix, pending_ops, before_call=_contains_call(right_n))
                 rhs = self._lower_expr(right_n, prefix, pending_ops=pending_ops)
                 if pending_ops is not None:
-                    if op == "+" and width == "usize":
-                        pending_ops.append((node, "PacketSpanLayout.packet_usize_add_no_overflow", None))
-                    else:
-                        pending_ops.append((node, f"type:{width}", None))
+                    pending_ops.append((node, f"type:{width}", None))
                 return _c_integer_expression(checked_op, width, lhs, rhs)
 
             if op in {"<", "<=", ">", ">=", "==", "!="} and (self._is_nat_like(left_n) or self._is_nat_like(right_n)):
@@ -3643,21 +3639,19 @@ class _FunctionLowerer:
                 return
             src_ptr = self._ptr_expr(recv)
             if pending_ops is not None:
-                pending_ops.append((n, "PacketSpanLayout.returned_view_narrowing_sound", "holdfast_span_slice"))
+                pending_ops.append((n, "PacketSpanLayout.represented_slice", "holdfast_span_slice"))
             prefix.append(f"holdfast_span_slice({dst_ptr}, {src_ptr}, {c0}, {c1});")
             return
         if mname in {"ReadOnly", "Invalidate"}:
-            if pending_ops is not None:
-                pending_ops.append((n, "PacketSpanLayout.returned_view_refuses_write_or_packet_origin", f"holdfast_span_{mname.lower()}"))
+            fn = "holdfast_span_invalidate" if mname == "Invalidate" else "holdfast_span_readonly"
             if self._is_span_ctor_expr(recv):
                 self._emit_span_init(dst_ptr, recv, prefix, pending_ops=pending_ops)
-                if mname == "Invalidate":
-                    prefix.append(f"({dst_ptr})->tag = 0; ({dst_ptr})->perm_read = 0; ({dst_ptr})->perm_write = 0;")
-                else:
-                    prefix.append(f"({dst_ptr})->perm_write = 0;")
+                src_ptr = dst_ptr
             else:
-                fn = "holdfast_span_invalidate" if mname == "Invalidate" else "holdfast_span_readonly"
-                prefix.append(f"{fn}({dst_ptr}, {self._ptr_expr(recv)});")
+                src_ptr = self._ptr_expr(recv)
+            if pending_ops is not None:
+                pending_ops.append((n, "PacketSpanLayout.restricted_metadata_authority", fn))
+            prefix.append(f"{fn}({dst_ptr}, {src_ptr});")
 
     def _text_builder_init(
         self, destination: str, node: dict[str, object],
@@ -4482,14 +4476,14 @@ class _FunctionLowerer:
                     c0 = self._lower_prior_value(args[0], _TypeRef("usize"), prefix, pending_ops, before_call=_contains_call(args[1:]))
                     c1 = self._lower_prior_value(args[1], _TypeRef("usize"), prefix, pending_ops, before_call=_contains_call(args[2]))
                     c2 = self._lower_expr(args[2], prefix, pending_ops=pending_ops)
-                    pending_ops.append((val, "PacketSpanLayout.result_fields_writable_and_disjoint", "holdfast_span_fill"))
+                    pending_ops.append((val, "PacketSpanLayout.represented_fill_byte", "holdfast_span_fill"))
                     out.append(f"{indent}holdfast_span_fill({self.backing_name}, {s_ptr}, {c0}, {c1}, {c2});")
                     return True
                 if mname == "CopyPrefix":
                     d_ptr = self._ptr_expr(recv)
                     s_ptr = self._ptr_expr(args[0])
                     cnt = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
-                    pending_ops.append((val, "PacketSpanLayout.framing_accepts_disjoint_backing", "holdfast_span_copy_prefix"))
+                    pending_ops.append((val, "PacketSpanLayout.logical_disjoint_matches_backing", "holdfast_span_copy_prefix"))
                     out.append(f"{indent}holdfast_span_copy_prefix({self.backing_name}, {d_ptr}, {s_ptr}, {cnt});")
                     return True
                 if mname == "Write":

@@ -1351,8 +1351,8 @@ public bool Fits() {
     return tb.Fits && tb.Written == 2;
 }
 public usize Length(in Span<byte> data) {
-    let ro = data.ReadOnly();
-    return ro.Length;
+    let invalid = data.ReadOnly().Invalidate();
+    return if (invalid.CanRead || invalid.CanWrite) 0usize else invalid.Length;
 }
 """
     parsed, checked = _parse_and_elaborate(source)
@@ -1360,6 +1360,9 @@ public usize Length(in Span<byte> data) {
     ops = cast("list[dict[str, object]]", lowered.receipt["operation_receipts"])
     ensure(any(op["holdfast_op"] == "Slots.Write" and op["c_symbol"] == "holdfast_slots_u8_push" for op in ops),
            "slot append lost its Write operation receipt")
+    ensure(any(op["c_symbol"] == "holdfast_span_invalidate"
+               and op["rocq_theorem"] == "PacketSpanLayout.restricted_metadata_authority" for op in ops),
+           "invalidation lost its metadata law")
     sync_lowering.verify_lowered_c(lowered, """
 int main(void) {
     unsigned char backing[3] = {0};
@@ -1447,6 +1450,28 @@ def _first_slice_parity_case() -> None:
 
     # 2. Lower through sync_lowering.lower_module
     lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    span_laws = {
+        "holdfast_span_fill": "PacketSpanLayout.represented_fill_byte",
+        "holdfast_span_copy_prefix": "PacketSpanLayout.logical_disjoint_matches_backing",
+        "holdfast_span_slice": "PacketSpanLayout.represented_slice",
+        "holdfast_span_readonly": "PacketSpanLayout.restricted_metadata_authority",
+    }
+    lines = lowered.c_source.splitlines()
+    seen: set[str] = set()
+    for op in cast("list[dict[str, object]]", lowered.receipt["operation_receipts"]):
+        symbol = str(op["c_symbol"])
+        if symbol in span_laws:
+            statement = "\n".join(lines[cast("int", op["c_start_line"]) - 1:cast("int", op["c_end_line"])])
+            ensure(op["rocq_theorem"] == span_laws[symbol] and symbol + "(" in statement,
+                   f"incorrect span operation receipt for {statement}: {op}")
+            seen.add(symbol)
+    ensure(seen == span_laws.keys(), f"missing span operations: {span_laws.keys() - seen}")
+    unit = "packet_span_layout.v"
+    assumptions, _, _ = rocq_cache.verify_gallina_units(
+        [(unit, (TOOLS / "rocq" / unit).read_bytes())], audit_imports=("packet_span_layout",),
+        theorem_refs=list(span_laws.values()), module_name="PacketSpanLayout",
+    )
+    ensure(not assumptions, f"span operation laws have unexpected assumptions: {assumptions}")
 
     # Verify first_slice.lower_to_c is still byte-identical
     fs_c_after, _ = first_slice.lower_to_c(source, parsed, checked=checked)
