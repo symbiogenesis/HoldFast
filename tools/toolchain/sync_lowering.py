@@ -52,6 +52,13 @@ from toolchain.surface_syntax import nodes, scoped_using_projection
 _INT_WIDTH_NAMES: Final[frozenset[str]] = frozenset(_INT_SPECS.keys())
 _FLOAT_TYPE_NAMES: Final[frozenset[str]] = frozenset({"f32", "f64", "float", "double"})
 _PURE_UNARY_MODES: Final[frozenset[str]] = frozenset({"in", "ref", "out", "move"})
+_C_KEYWORDS: Final = frozenset({
+    "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else",
+    "enum", "extern", "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict",
+    "return", "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned",
+    "void", "volatile", "while", "_Alignas", "_Alignof", "_Atomic", "_Bool", "_Complex", "_Generic",
+    "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local",
+})
 _CHECKED_BIN_OPS: Final[frozenset[str]] = frozenset({
     "+", "-", "*", "/", "%", "&", "|", "^", "<", "<=", ">", ">=",
 })
@@ -303,6 +310,8 @@ def _c_int_literal(width: str, value: int) -> str:
 
 def _c_integer_expression(op: str, width: str, lhs: str, rhs: str) -> str:
     spec = runtime_primitives.WIDTH_BY_NAME[width]
+    if op == "%" and spec.signed:
+        return f"holdfast_sync_rem_{width}({lhs}, {rhs})"
     if op in {"&", "|", "^"}:
         promoted = "unsigned int" if spec.bits < 32 else spec.unsigned_c_type
         return f"({spec.c_type})(({promoted})({lhs}) {op} ({promoted})({rhs}))"
@@ -742,14 +751,19 @@ def _emit_out_ptr_primitive_helpers() -> str:
         lines.extend([
             f"    out->is_ok = 1; out->ok = ({c_ty})(a / b);",
             "}",
+        ])
+        if spec.signed:
+            # C remainder is undefined if the signed quotient is unrepresentable.
+            lines.extend([
+                f"static inline {c_ty} holdfast_sync_rem_{w}({c_ty} a, {c_ty} b) {{",
+                f"    return b == -1 ? ({c_ty})0 : ({c_ty})(a % b);",
+                "}",
+            ])
+        lines.extend([
             f"static inline void holdfast_sync_checkedrem_{w}(struct holdfast_result_{w}_arith *out, {c_ty} a, {c_ty} b) {{",
             f"    out->is_ok = 0; out->err = 0; out->ok = ({c_ty})0;",
             "    if (b == 0) { out->err = HF_ARITH_ZERO_DIVISOR; return; }",
-        ])
-        if spec.signed:
-            lines.append(f"    if (a == ({c_ty}){lo_lit} && b == ({c_ty})-1) {{ out->is_ok = 1; out->ok = ({c_ty})0; return; }}")
-        lines.extend([
-            f"    out->is_ok = 1; out->ok = ({c_ty})(a % b);",
+            f"    out->is_ok = 1; out->ok = {_c_integer_expression('%', w, 'a', 'b')};",
             "}",
             f"static inline {c_ty} holdfast_sync_saturatingadd_{w}({c_ty} a, {c_ty} b) {{",
             f"    struct holdfast_result_{w}_arith r;",
@@ -1563,21 +1577,24 @@ class _ModuleLowerer:
                 self.impl_method_names.add(mname)
                 self.all_impl_list.append(im)
 
-    def _type_contains_span(self, tref: _TypeRef, seen: set[str] | None = None) -> bool:
+    def _type_contains(self, tref: _TypeRef, kind: str, seen: set[str] | None = None) -> bool:
         c = tref.canonical
-        if c == "Span":
+        if c == kind:
             return True
-        if any(self._type_contains_span(a, seen) for a in tref.args):
+        if any(self._type_contains(a, kind, seen) for a in tref.args):
             return True
         visited = set() if seen is None else seen
         if c in visited:
             return False
         visited.add(c)
         if c in self.records:
-            return any(self._type_contains_span(ft, visited) for _, ft in self._record_fields(tref))
+            return any(self._type_contains(ft, kind, visited) for _, ft in self._record_fields(tref))
         if c in self.unions:
-            return any(self._type_contains_span(ft, visited) for ctor in self._union_ctors(tref) for _, ft in ctor.fields)
+            return any(self._type_contains(ft, kind, visited) for ctor in self._union_ctors(tref) for _, ft in ctor.fields)
         return False
+
+    def _type_contains_span(self, tref: _TypeRef) -> bool:
+        return self._type_contains(tref, "Span")
 
     def _compute_backing_needs(self) -> None:
         direct: dict[str, bool] = {}
@@ -1867,8 +1884,10 @@ class _FunctionLowerer:
         self.local_types: dict[str, _TypeRef] = {}
         self.local_decls: list[tuple[str, str]] = []
         self.slots_buffers: list[tuple[str, str, int]] = []
-        self.binding_names: set[str] = set()
-        self.used_c_names: set[str] = {self.fn_name, "out"}
+        self.binding_names: dict[str, str] = {}
+        self.used_c_names: set[str] = {self.fn_name, "out", *_C_KEYWORDS, *owner.functions_by_name}
+        self.used_c_names.update(owner.impl_methods_by_name)
+        self.used_c_names.update(d.fn_name for d in owner.dispose_impls.values())
         self.temp_counter = 0
         self.recv_temp_counter = 0
         self.body_lines: list[str] = []
@@ -1886,6 +1905,8 @@ class _FunctionLowerer:
         self.backing_name = "backing"
 
         self.result_type = override_result or owner._parse_type_node(decl["result"], self.type_subst)
+        if owner._type_contains(self.result_type, "Slots"):
+            raise self._refuse("a Slots result requires caller-owned backing storage", decl)
         self.param_order: list[tuple[str, _TypeRef, str | None]] = []
         for p_idx, p in enumerate(cast("list[dict[str, object]]", decl.get("parameters", []))):
             pmod = owner._param_modifier(p.get("type"))
@@ -1905,8 +1926,7 @@ class _FunctionLowerer:
                     pt = owner._parse_type_node(p["type"], self.type_subst)
             self.param_order.append((pname, pt, pmod))
             self.param_types[pname] = pt
-            self.binding_names.add(pname)
-            self.used_c_names.add(pname)
+            self._reserve_binding(pname, p)
             if impl_self_param is not None and pname == impl_self_param and pmod in {"in", "ref", "out"}:
                 self.ptr_params.add(pname)
                 if pmod == "in":
@@ -1922,41 +1942,43 @@ class _FunctionLowerer:
                 self.backing_name += "_"
             self.used_c_names.add(self.backing_name)
 
-        self.used_c_names.update(owner.functions_by_name.keys())
-        self.used_c_names.update(owner.impl_methods_by_name.keys())
-        self.used_c_names.update(d.fn_name for d in owner.dispose_impls.values())
-
     def _refuse(self, message: str, node: dict[str, object] | None = None) -> ValueError:
         return self.owner._refuse(f"in '{self.fn_name}': {message}", node)
+
+    def _reserve_binding(self, name: str, node: dict[str, object], *, slots: bool = False) -> str:
+        if name in self.binding_names:
+            raise self._refuse(f"reuses runtime local binding name '{name}'", node)
+        c_name = name
+        while c_name in self.used_c_names or (slots and {f"{c_name}_data", f"{c_name}_rep"} & self.used_c_names):
+            c_name += "_"
+        self.binding_names[name] = c_name
+        self.used_c_names.add(c_name)
+        if slots:
+            self.used_c_names.update((f"{c_name}_data", f"{c_name}_rep"))
+        return c_name
 
     def _claim_local(self, name: str, tref: _TypeRef, node: dict[str, object]) -> None:
         if tref.canonical == "Nat":
             raise self._refuse(f"local '{name}' has unconstrained Nat type", node)
-        if name in self.binding_names:
-            raise self._refuse(f"reuses runtime local binding name '{name}'", node)
-        self.binding_names.add(name)
-        self.used_c_names.add(name)
+        c_name = self._reserve_binding(name, node, slots=tref.canonical == "Slots")
         self.local_types[name] = tref
         c_ty = self.owner._c_field_type(tref)
-        self.local_decls.append((c_ty, name))
+        self.local_decls.append((c_ty, c_name))
         if tref.canonical == "Slots":
             cap = tref.capacity if tref.capacity is not None and tref.capacity > 0 else 1
             elem_ref = tref.args[0] if tref.args else _TypeRef("u32")
             c_elem = self.owner._c_field_type(elem_ref)
-            self.slots_buffers.append((c_elem, name, cap))
+            self.slots_buffers.append((c_elem, c_name, cap))
 
     def _claim_ref_local(self, name: str, tref: _TypeRef, node: dict[str, object]) -> None:
         if tref.canonical == "Nat":
             raise self._refuse(f"local '{name}' has unconstrained Nat type", node)
-        if name in self.binding_names:
-            raise self._refuse(f"reuses runtime local binding name '{name}'", node)
-        self.binding_names.add(name)
-        self.used_c_names.add(name)
+        c_name = self._reserve_binding(name, node)
         self.ptr_params.add(name)
         self.ref_locals.add(name)
         self.local_types[name] = tref
         c_ty = self.owner._c_type(tref)
-        self.local_decls.append((f"{c_ty} *", name))
+        self.local_decls.append((f"{c_ty} *", c_name))
 
     def _new_temp(self, tref: _TypeRef) -> str:
         c_ty = self.owner._c_field_type(tref)
@@ -2081,6 +2103,8 @@ class _FunctionLowerer:
             return _TypeRef("Unit")
         if kind == "name":
             vname = _node_text(node)
+            if site in self.owner.checked.runtime.local_name_sites:
+                return self._lookup_type(vname, node)
             if vname in self.owner.union_ctors:
                 uname, _ = self.owner.union_ctors[vname]
                 if rt is not None and rt in self.owner.unions:
@@ -2090,7 +2114,9 @@ class _FunctionLowerer:
                 return _TypeRef("ArithmeticError")
             if vname == "OutOfRange":
                 return _TypeRef("ConversionError")
-            if vname in self.local_types or vname in self.param_types or vname in self.owner.constants:
+            if vname in self.owner.constants:
+                return self.owner.constants[vname][0]
+            if vname in self.local_types or vname in self.param_types:
                 return self._lookup_type(vname, node)
         if kind == "tuple":
             vals = cast("list[dict[str, object]]", node.get("values", []))
@@ -2448,10 +2474,6 @@ class _FunctionLowerer:
                 self._collect_locals(cast("list[dict[str, object]]", cast("dict[str, object]", st["body"]).get("statements", [])))
             elif skind == "if":
                 self._scan_expr_locals(st.get("condition"))
-                cond = _unwrap_group(cast("dict[str, object]", st["condition"]))
-                if cond.get("kind") == "is":
-                    scrut_t = self._expr_type(_unwrap_arg(cond["value"]))
-                    self._collect_pattern_locals(cast("dict[str, object]", cond["pattern"]), scrut_t)
                 then_b = cast("dict[str, object]", st["then"])
                 self._collect_locals(
                     cast("list[dict[str, object]]", then_b.get("statements", []))
@@ -2525,6 +2547,11 @@ class _FunctionLowerer:
             self._claim_local(bname, bref, bnode)
             self._scan_expr_locals(bnode.get("value"))
             self._scan_expr_locals(node.get("body"))
+            return
+        if kind == "is":
+            self._scan_expr_locals(node["value"])
+            scrut_t = self._expr_type(_unwrap_arg(node["value"]))
+            self._collect_pattern_locals(cast("dict[str, object]", node["pattern"]), scrut_t)
             return
         if kind == "match_expression":
             scrut_t = self._expr_type(_unwrap_arg(node["value"]))
@@ -2632,9 +2659,7 @@ class _FunctionLowerer:
         node: dict[str, object],
         law_key: str,
         *,
-        override_op: str | None = None,
         override_sym: str | None = None,
-        override_thm: str | None = None,
     ) -> None:
         if not isinstance(node.get("span"), list):
             return
@@ -2646,10 +2671,10 @@ class _FunctionLowerer:
         elif law_key in runtime_ownership.OWNERSHIP_REPRESENTATIONS:
             olaw = runtime_ownership.OWNERSHIP_REPRESENTATIONS[law_key]
             op, sym, thm = olaw.holdfast_op, override_sym or olaw.c_symbol, olaw.rocq_theorem
+        elif law_key.startswith("PacketSpanLayout.") and override_sym is not None:
+            op, sym, thm = law_key, override_sym, law_key
         else:
-            op = override_op or law_key
-            sym = override_sym or law_key
-            thm = override_thm or (law_key if law_key.startswith("PacketSpanLayout.") else "PacketSpanLayout.represented_backing_byte")
+            raise self._refuse(f"missing representation law for '{law_key}'", node)
         self.pending_ops.append(_PendingOpReceipt(start_idx, end_idx, span, line, col, self.fn_name, op, sym, thm))
 
     def _is_pointer_var(self, name: str) -> bool:
@@ -2660,14 +2685,15 @@ class _FunctionLowerer:
         kind = str(node.get("kind", ""))
         if kind == "name":
             vname = _node_text(node)
-            return f"(*{vname})" if self._is_pointer_var(vname) else vname
+            c_name = self.binding_names[vname]
+            return f"(*{c_name})" if self._is_pointer_var(vname) else c_name
         if kind == "member":
             recv = _unwrap_group(cast("dict[str, object]", node["value"]))
             mname = _node_text(node["name"])
             if mname == "Value" and self._expr_type(recv).distinct_width is not None:
                 return self._lvalue_expr(recv)
             if recv.get("kind") == "name" and self._is_pointer_var(_node_text(recv)):
-                return f"{_node_text(recv)}->{mname}"
+                return f"{self.binding_names[_node_text(recv)]}->{mname}"
             return f"{self._lvalue_expr(recv)}.{mname}"
         raise self._refuse(f"unsupported lvalue target {kind!r}", node)
 
@@ -2678,10 +2704,15 @@ class _FunctionLowerer:
             node = _unwrap_group(_unwrap_arg(node["value"]))
         if node.get("kind") == "name":
             vname = _node_text(node)
-            return vname if self._is_pointer_var(vname) else f"&{vname}"
+            c_name = self.binding_names[vname]
+            return c_name if self._is_pointer_var(vname) else f"&{c_name}"
         if node.get("kind") == "member":
             return f"(&({self._lvalue_expr(node)}))"
         raise self._refuse(f"expected addressable place, got {node.get('kind')!r}", node)
+
+    def _member_ptr(self, node: dict[str, object]) -> str:
+        ptr = self._ptr_expr(node)
+        return f"({ptr})" if ptr.startswith("&") else ptr
 
     def _check_integer_op(self, node: dict[str, object], expected_op: str) -> tuple[str, str]:
         op_node = cast("dict[str, object]", node["operator"])
@@ -2738,6 +2769,7 @@ class _FunctionLowerer:
             "AllocVacant": "init_out",
             "Read": "read_out" if elem.is_composite_return(self.owner.unions) else "read",
             "Push": "push",
+            "Write": "push",
             "Disjoint": "disjoint",
             "CopyRepresentation": "copy_representation",
             "TransferType": "transfer_type",
@@ -2768,24 +2800,22 @@ class _FunctionLowerer:
 
         if ekind == "name":
             vname = _node_text(node)
-            if vname in {"Overflow", "ZeroDivisor", "InvalidShift"}:
-                return self._tag_c(_TypeRef("ArithmeticError"), vname)
-            if vname == "OutOfRange":
-                return self._tag_c(_TypeRef("ConversionError"), vname)
-            if vname in self.owner.union_ctors:
-                _, ctor = self.owner.union_ctors[vname]
-                if ctor.fields:
-                    raise self._refuse(f"payload union constructor '{vname}' requires arguments", node)
-                return self._construct_nullary_union(self._expr_type(node), ctor.name, prefix)
-            if vname in self.owner.constants:
-                _, c_val = self.owner.constants[vname]
-                return self._lower_expr(c_val, prefix)
-            if self._is_pointer_var(vname):
-                pt = self._lookup_type(vname, node)
-                if pt.canonical in {"Span", "Slots"}:
-                    return vname
-                return f"(*{vname})"
-            return vname
+            if runtime_site(node) not in self.owner.checked.runtime.local_name_sites:
+                if vname in {"Overflow", "ZeroDivisor", "InvalidShift"}:
+                    return self._tag_c(_TypeRef("ArithmeticError"), vname)
+                if vname == "OutOfRange":
+                    return self._tag_c(_TypeRef("ConversionError"), vname)
+                if vname in self.owner.union_ctors:
+                    _, ctor = self.owner.union_ctors[vname]
+                    if ctor.fields:
+                        raise self._refuse(f"payload union constructor '{vname}' requires arguments", node)
+                    return self._construct_nullary_union(self._expr_type(node), ctor.name, prefix)
+                if vname in self.owner.constants:
+                    _, c_val = self.owner.constants[vname]
+                    return self._lower_expr(c_val, prefix)
+            if self._is_pointer_var(vname) and self._lookup_type(vname, node).canonical in {"Span", "Slots"}:
+                return self.binding_names[vname]
+            return self._lvalue_expr(node)
 
         if ekind == "unary":
             op = _node_text(node.get("operator"))
@@ -2827,10 +2857,7 @@ class _FunctionLowerer:
                 lhs = self._lower_prior_value(left_n, _TypeRef(width), prefix, pending_ops, before_call=_contains_call(right_n))
                 rhs = self._lower_expr(right_n, prefix, pending_ops=pending_ops)
                 if pending_ops is not None:
-                    if op == "+" and width == "usize":
-                        pending_ops.append((node, "PacketSpanLayout.packet_usize_add_no_overflow", None))
-                    else:
-                        pending_ops.append((node, f"type:{width}", None))
+                    pending_ops.append((node, f"type:{width}", None))
                 return _c_integer_expression(checked_op, width, lhs, rhs)
 
             if op in {"<", "<=", ">", ">=", "==", "!="} and (self._is_nat_like(left_n) or self._is_nat_like(right_n)):
@@ -2904,7 +2931,7 @@ class _FunctionLowerer:
             if recv_t.distinct_width is not None and mname == "Value":
                 return self._lower_expr(recv_n, prefix, pending_ops=pending_ops)
             if rc == "Span":
-                s_ptr = self._ptr_expr(recv_n)
+                s_ptr = self._member_ptr(recv_n)
                 if mname == "Length":
                     return f"{s_ptr}->length"
                 if mname == "Base":
@@ -2920,7 +2947,7 @@ class _FunctionLowerer:
                 if mname == "CanWrite":
                     return f"({s_ptr}->tag && {s_ptr}->perm_write)"
             if rc == "Slots":
-                s_ptr = self._ptr_expr(recv_n)
+                s_ptr = self._member_ptr(recv_n)
                 if mname in {"LiveCount", "Length"}:
                     return f"{s_ptr}->live_count"
                 if mname == "Capacity":
@@ -2938,7 +2965,7 @@ class _FunctionLowerer:
                 if mname == "CanWrite":
                     return f"({s_ptr}->tag && {s_ptr}->perm_write)"
             if rc == "TextBuilder":
-                tb_ptr = self._ptr_expr(recv_n)
+                tb_ptr = self._member_ptr(recv_n)
                 if mname == "Fits":
                     return f"{tb_ptr}->fits"
                 if mname == "Written":
@@ -2948,10 +2975,7 @@ class _FunctionLowerer:
                 return f"({recv_c}).{mname}"
             if rc in self.owner.records:
                 if recv_n.get("kind") == "name":
-                    rn = _node_text(recv_n)
-                    if self._is_pointer_var(rn):
-                        return f"{rn}->{mname}"
-                    return f"{rn}.{mname}"
+                    return self._lvalue_expr(node)
                 recv_c = self._lower_expr(recv_n, prefix, pending_ops=pending_ops)
                 recv_tmp = self._hoist_eval(recv_c, recv_t, prefix)
                 return f"{recv_tmp}.{mname}"
@@ -3029,14 +3053,20 @@ class _FunctionLowerer:
 
         if ekind == "let_expression":
             bnode = cast("dict[str, object]", node["binding"])
-            bname = _node_text(bnode["name"])
+            bname = self.binding_names[_node_text(bnode["name"])]
             val_c = self._lower_expr(bnode["value"], prefix, pending_ops=pending_ops)
             prefix.append(f"{bname} = {val_c};")
             return self._lower_expr(node["body"], prefix, pending_ops=pending_ops)
 
         if ekind == "is":
-            cond_c, _ = self._lower_is_pattern(node, prefix)
-            return cond_c
+            cond_c, binds = self._lower_is_pattern(node, prefix)
+            if not binds:
+                return cond_c
+            matched = self._hoist_eval(cond_c, _TypeRef("bool"), prefix)
+            prefix.append(f"if ({matched}) {{")
+            prefix.extend(f"    {line}" for line in binds)
+            prefix.append("}")
+            return matched
 
         if ekind == "match_expression":
             res_t = self._expr_type(node)
@@ -3092,7 +3122,7 @@ class _FunctionLowerer:
                 if rtext in _INT_WIDTH_NAMES:
                     return f"{runtime_primitives.WIDTH_BY_NAME[rtext].bits}UL"
             if mname == "Written":
-                tb_ptr = self._ptr_expr(recv)
+                tb_ptr = self._member_ptr(recv)
                 return f"{tb_ptr}->written"
         return self._lower_expr(n, prefix)
 
@@ -3208,7 +3238,7 @@ class _FunctionLowerer:
                     return f"(unsigned int)({src_c})"
                 if mname == "TryFrom":
                     if pending_ops is not None:
-                        pending_ops.append((node, "char.TryFrom(u32)", None))
+                        pending_ops.append((node, "char.TryFrom(u32)", "holdfast_sync_char_try_from_u32"))
                     tmp = self._new_temp(_TypeRef("Result", (_TypeRef("char"), _TypeRef("ConversionError"))))
                     prefix.append(f"holdfast_sync_char_try_from_u32(&{tmp}, {src_c});")
                     return tmp
@@ -3325,7 +3355,7 @@ class _FunctionLowerer:
         writes = any(mode in {"ref", "out"} for _, _, mode in callee_fl.param_order)
         for idx, (arg_node, (pname, pt, pmod)) in enumerate(zip(ordered, callee_fl.param_order, strict=True)):
             if arg_node.get("kind") == "out_variable":
-                c_args.append(f"&{_node_text(arg_node['name'])}")
+                c_args.append(f"&{self.binding_names[_node_text(arg_node['name'])]}")
             elif pname in callee_fl.ptr_params:
                 if self._is_addressable_place(arg_node):
                     ptr = self._ptr_expr(arg_node)
@@ -3402,7 +3432,7 @@ class _FunctionLowerer:
 
         for arg_node, (_pname, pt, pmod) in zip(ordered, rem_params, strict=True):
             if arg_node.get("kind") == "out_variable":
-                c_args.append(f"&{_node_text(arg_node['name'])}")
+                c_args.append(f"&{self.binding_names[_node_text(arg_node['name'])]}")
             elif pmod in {"ref", "out"} or pt.canonical in {"Span", "Slots", "TextBuilder"}:
                 arg_c_ty = self.owner._c_type(pt)
                 arg_ptr = self._new_raw_temp(f"{arg_c_ty} *")
@@ -3485,42 +3515,39 @@ class _FunctionLowerer:
             else:
                 src_w = self._expr_type(arg0).canonical
                 src_c = self._lower_expr(arg0, prefix, pending_ops=pending_ops)
+            symbol = f"holdfast_sync_try_from_{src_w}_to_{width}"
             if pending_ops is not None:
-                pending_ops.append((node, f"{width}.TryFrom({src_w})", None))
+                pending_ops.append((node, f"{width}.TryFrom({src_w})", symbol))
             tmp = self._new_temp(_TypeRef("Result", (_TypeRef(width), _TypeRef("ConversionError"))))
-            prefix.append(f"holdfast_sync_try_from_{src_w}_to_{width}(&{tmp}, {src_c});")
+            prefix.append(f"{symbol}(&{tmp}, {src_c});")
             return tmp
+        family = "holdfast" if method.startswith("Wrapping") else "holdfast_sync"
+        symbol = f"{family}_{method.lower()}_{width}"
         if method in {"WrappingNeg", "SaturatingNeg", "CheckedNeg"}:
             val = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
             if pending_ops is not None:
-                pending_ops.append((node, f"{width}.{method}", None))
+                pending_ops.append((node, f"{width}.{method}", symbol))
             if method == "CheckedNeg":
                 tmp = self._new_temp(_TypeRef("Result", (_TypeRef(width), _TypeRef("ArithmeticError"))))
-                prefix.append(f"holdfast_sync_checkedneg_{width}(&{tmp}, {val});")
+                prefix.append(f"{symbol}(&{tmp}, {val});")
                 return tmp
-            if method == "SaturatingNeg":
-                return f"holdfast_sync_saturatingneg_{width}({val})"
-            return f"holdfast_{method.lower()}_{width}({val})"
+            return f"{symbol}({val})"
         # Binary Checked*/Wrapping*/Saturating*
         lhs = self._lower_prior_value(args[0], _TypeRef(width), prefix, pending_ops, before_call=_contains_call(args[1]))
         rhs = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
-        if method in {"ShiftLeft", "ShiftRight"}:
-            if method == "ShiftLeft":
-                if pending_ops is not None:
-                    pending_ops.append((node, f"{width}.WrappingShiftLeft", None))
-                return f"holdfast_wrappingshiftleft_{width}({lhs}, {rhs})"
-            if pending_ops is not None:
-                pending_ops.append((node, f"{width}.CheckedShiftRight", None))
-            return f"holdfast_sync_shiftright_{width}({lhs}, {rhs})"
+        law_method = method
+        if method == "ShiftLeft":
+            symbol = f"holdfast_wrappingshiftleft_{width}"
+            law_method = "WrappingShiftLeft"
+        elif method == "ShiftRight":
+            law_method = "CheckedShiftRight"
         if pending_ops is not None:
-            pending_ops.append((node, f"{width}.{method}", None))
+            pending_ops.append((node, f"{width}.{law_method}", symbol))
         if method.startswith("Checked"):
             tmp = self._new_temp(_TypeRef("Result", (_TypeRef(width), _TypeRef("ArithmeticError"))))
-            prefix.append(f"holdfast_sync_{method.lower()}_{width}(&{tmp}, {lhs}, {rhs});")
+            prefix.append(f"{symbol}(&{tmp}, {lhs}, {rhs});")
             return tmp
-        if method.startswith("Saturating"):
-            return f"holdfast_sync_{method.lower()}_{width}({lhs}, {rhs})"
-        return f"holdfast_{method.lower()}_{width}({lhs}, {rhs})"
+        return f"{symbol}({lhs}, {rhs})"
 
     def _lower_record_ctor(
         self,
@@ -3609,21 +3636,19 @@ class _FunctionLowerer:
                 return
             src_ptr = self._ptr_expr(recv)
             if pending_ops is not None:
-                pending_ops.append((n, "PacketSpanLayout.returned_view_narrowing_sound", "holdfast_span_slice"))
+                pending_ops.append((n, "PacketSpanLayout.represented_slice", "holdfast_span_slice"))
             prefix.append(f"holdfast_span_slice({dst_ptr}, {src_ptr}, {c0}, {c1});")
             return
         if mname in {"ReadOnly", "Invalidate"}:
-            if pending_ops is not None:
-                pending_ops.append((n, "PacketSpanLayout.returned_view_refuses_write_or_packet_origin", f"holdfast_span_{mname.lower()}"))
+            fn = "holdfast_span_invalidate" if mname == "Invalidate" else "holdfast_span_readonly"
             if self._is_span_ctor_expr(recv):
                 self._emit_span_init(dst_ptr, recv, prefix, pending_ops=pending_ops)
-                if mname == "Invalidate":
-                    prefix.append(f"({dst_ptr})->tag = 0; ({dst_ptr})->perm_read = 0; ({dst_ptr})->perm_write = 0;")
-                else:
-                    prefix.append(f"({dst_ptr})->perm_write = 0;")
+                src_ptr = dst_ptr
             else:
-                fn = "holdfast_span_invalidate" if mname == "Invalidate" else "holdfast_span_readonly"
-                prefix.append(f"{fn}({dst_ptr}, {self._ptr_expr(recv)});")
+                src_ptr = self._ptr_expr(recv)
+            if pending_ops is not None:
+                pending_ops.append((n, "PacketSpanLayout.restricted_metadata_authority", fn))
+            prefix.append(f"{fn}({dst_ptr}, {src_ptr});")
 
     def _text_builder_init(
         self, destination: str, node: dict[str, object],
@@ -3651,7 +3676,7 @@ class _FunctionLowerer:
         if t_node.get("kind") != "interpolated_string":
             raise self._refuse('TextBuilder.Write requires an interpolated $"..." template', template_arg)
         if pending_ops is not None:
-            pending_ops.append((call_node, "TextBuilder.Write", None))
+            pending_ops.append((call_node, "TextBuilder.Write", "holdfast_sync_tb_write_bytes"))
         spelling = cast("str", t_node["value"])
         holes = iter(cast("list[dict[str, object]]", t_node.get("holes", [])))
         body = spelling[2:-1]
@@ -3760,7 +3785,7 @@ class _FunctionLowerer:
         val_c = self._hoist_eval(val_c, ht, evaluation)
         if hc == "bool":
             if pending_ops is not None:
-                pending_ops.append((hole, "IFormat<bool>", None))
+                pending_ops.append((hole, "IFormat<bool>", "holdfast_sync_tb_write_bool"))
             prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_bool({tb_ptr}, {val_c}); }}")
         elif hc == "char":
             prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_char({tb_ptr}, {val_c}); }}")
@@ -3773,15 +3798,15 @@ class _FunctionLowerer:
                 prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_bin({tb_ptr}, (unsigned long)({val_c})); }}")
             elif hc == "u8":
                 if pending_ops is not None:
-                    pending_ops.append((hole, "IFormat<u8>", None))
+                    pending_ops.append((hole, "IFormat<u8>", "holdfast_sync_tb_write_u8"))
                 prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_u8({tb_ptr}, {val_c}); }}")
             elif hc == "i32":
                 if pending_ops is not None:
-                    pending_ops.append((hole, "IFormat<i32>", None))
+                    pending_ops.append((hole, "IFormat<i32>", "holdfast_sync_tb_write_i32"))
                 prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_i32({tb_ptr}, {val_c}); }}")
             elif hc == "usize":
                 if pending_ops is not None:
-                    pending_ops.append((hole, "IFormat<usize>", None))
+                    pending_ops.append((hole, "IFormat<usize>", "holdfast_sync_tb_write_usize"))
                 prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_usize({tb_ptr}, {val_c}); }}")
             elif runtime_primitives.WIDTH_BY_NAME[hc].signed:
                 prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_i64({tb_ptr}, (long)({val_c})); }}")
@@ -3832,11 +3857,11 @@ class _FunctionLowerer:
             self._compile_pattern(cast("dict[str, object]", pat["pattern"]), scrut_c, expected, conds, binds)
             return
         if pk == "binding_pattern":
-            bname = _node_text(pat["name"])
+            bname = self.binding_names[_node_text(pat["name"])]
             binds.append(f"{bname} = {scrut_c};")
             return
         if pk == "as_pattern":
-            bname = _node_text(pat["name"])
+            bname = self.binding_names[_node_text(pat["name"])]
             self._compile_pattern(cast("dict[str, object]", pat["pattern"]), scrut_c, expected, conds, binds)
             binds.append(f"{bname} = {scrut_c};")
             return
@@ -3853,7 +3878,10 @@ class _FunctionLowerer:
             conds.append(f"({scrut_c} == {_c_int_literal(expected.canonical, mag)})")
             return
         if pk == "pin_pattern":
-            target_c = self._lower_expr(pat["value"], binds)
+            target_prefix: list[str] = []
+            target_c = self._lower_expr(pat["value"], target_prefix)
+            if target_prefix:
+                raise self._refuse("pinned pattern requires an inline comparison value", pat)
             conds.append(self.owner._eq_expr(expected, scrut_c, target_c))
             return
         if pk == "tuple_pattern":
@@ -3938,19 +3966,32 @@ class _FunctionLowerer:
             scrut_c = self._hoist_eval(scrut_c, scrut_t, out)
         cases = cast("list[dict[str, object]]", node["cases"])
         all_terminated = bool(cases)
+        outer_indents: list[str] = []
         for idx, arm in enumerate(cases):
             conds: list[str] = []
             binds: list[str] = []
             self._compile_pattern(cast("dict[str, object]", arm["pattern"]), scrut_c, scrut_t, conds, binds)
             guard_node = arm.get("guard")
-            if isinstance(guard_node, dict):
-                guard_p: list[str] = []
-                guard_c = self._lower_expr(guard_node, guard_p, pending_ops=pending_ops)
-                if guard_p:
-                    binds.extend(guard_p)
-                conds.append(f"({guard_c})")
             cond_str = " && ".join(conds) if conds else "1"
             kw = "if" if idx == 0 else "} else if"
+            if isinstance(guard_node, dict):
+                # Guard evaluation belongs to the matched arm, after its payload is bound.
+                if idx:
+                    out.append(f"{indent}}} else {{")
+                    outer_indents.append(indent)
+                    indent += "    "
+                    kw = "if"
+                matched = self._new_temp(_TypeRef("bool"))
+                out.append(f"{indent}{matched} = {cond_str};")
+                out.append(f"{indent}if ({matched}) {{")
+                out.extend(f"{indent}    {line}" for line in binds)
+                binds.clear()
+                guard_p: list[str] = []
+                guard_c = self._lower_expr(guard_node, guard_p, pending_ops=pending_ops)
+                self._emit_control_prefix(out, guard_p, indent + "    ")
+                out.append(f"{indent}    {matched} = {guard_c};")
+                out.append(f"{indent}}}")
+                cond_str = matched
             if idx == len(cases) - 1 and idx > 0 and not isinstance(guard_node, dict):
                 out.append(f"{indent}}} else {{ /* {cond_str} */")
             else:
@@ -3959,7 +4000,7 @@ class _FunctionLowerer:
             if expression_arms:
                 arm_p: list[str] = []
                 arm_c = self._lower_expr(arm["value"], arm_p, pending_ops=pending_ops)
-                out.extend(f"{indent}    {ln}" for ln in arm_p)
+                self._emit_control_prefix(out, arm_p, indent + "    ")
                 out.append(f"{indent}    {result_target} = {arm_c};")
                 all_terminated = False
             else:
@@ -3967,6 +4008,7 @@ class _FunctionLowerer:
                 all_terminated = all_terminated and arm_term
         if cases:
             out.append(f"{indent}}}")
+            out.extend(f"{outer}}}" for outer in reversed(outer_indents))
         return all_terminated
 
     def _lower_block_stmts(self, stmts: list[dict[str, object]], out: list[str], indent: str) -> bool:
@@ -3994,12 +4036,14 @@ class _FunctionLowerer:
                 first_line = len(out)
 
                 if skind in {"var", "let", "typed_local"}:
-                    vname = _node_text(st["name"])
-                    vtype = self.local_types[vname]
+                    source_name = _node_text(st["name"])
+                    vname = self.binding_names[source_name]
+                    vtype = self.local_types[source_name]
                     val = _unwrap_arg(st["value"])
-                    if vname in self.shared_aliases:
-                        out.append(f"{indent}{vname} = {self.shared_aliases[vname]};")
-                    elif vname in self.ref_locals:
+                    if source_name in self.shared_aliases:
+                        alias = self.binding_names[self.shared_aliases[source_name]]
+                        out.append(f"{indent}{vname} = {alias};")
+                    elif source_name in self.ref_locals:
                         out.append(f"{indent}{vname} = {self._ptr_expr(val)};")
                     elif vtype.canonical == "Span":
                         self._emit_span_init(f"&{vname}", val, prefix, pending_ops=pending_ops)
@@ -4031,8 +4075,9 @@ class _FunctionLowerer:
 
                 elif skind == "using":
                     bnode = cast("dict[str, object]", st["binding"])
-                    vname = _node_text(bnode["name"])
-                    vtype = self.local_types[vname]
+                    source_name = _node_text(bnode["name"])
+                    vname = self.binding_names[source_name]
+                    vtype = self.local_types[source_name]
                     dimpl = self.owner.dispose_impls.get(vtype.mangle)
                     if dimpl is None:
                         raise self._refuse(f"using binding '{vname}' of type {vtype.canonical} has no IDispose impl", st)
@@ -4094,6 +4139,8 @@ class _FunctionLowerer:
                         pending_ops.append((st, "PacketSpanLayout.represented_backing_byte", "holdfast_span_write"))
                         out.append(f"{indent}holdfast_span_write({self.backing_name}, {s_ptr}, {idx_c}, {val_c});")
                     else:
+                        if self.owner._type_contains(self._expr_type(target), "Slots"):
+                            raise self._refuse("assigning a Slots descriptor can escape its backing storage", st)
                         lhs = self._lvalue_expr(target)
                         if compound:
                             bin_op, width = self._check_integer_op(st, op_text[:-1])
@@ -4166,12 +4213,13 @@ class _FunctionLowerer:
 
                 elif skind in {"foreach", "foreach_collection"}:
                     bind_element = None
+                    source_name = _node_text(st["name"])
+                    item = self.binding_names[source_name]
                     if skind == "foreach_collection":
-                        item = _node_text(st["name"])
                         collection = _unwrap_group(_unwrap_arg(st["collection"]))
                         ptr = self._ptr_expr(collection)
                         iter_t = _TypeRef("usize")
-                        iname = _node_text(st["index"]) if "index" in st else self._new_temp(iter_t)
+                        iname = self.binding_names[_node_text(st["index"])] if "index" in st else self._new_temp(iter_t)
                         start_c = "0UL"
                         end_c = self._hoist_eval(f"({ptr})->length", iter_t, prefix)
                         if st["mode"] == "ref":
@@ -4183,11 +4231,11 @@ class _FunctionLowerer:
                             symbol = "holdfast_span_read"
                         pending_ops.append((collection, "PacketSpanLayout.represented_backing_byte", symbol))
                     else:
-                        iname = _node_text(st["name"])
+                        iname = item
                         rng = cast("dict[str, object]", st["range"])
                         first = _unwrap_arg(rng["start"])
                         last = _unwrap_arg(rng["end"])
-                        iter_t = self.local_types[iname]
+                        iter_t = self.local_types[source_name]
                         start_c = self._lower_expr(first, prefix, pending_ops=pending_ops)
                         if first.get("kind") != "nat":
                             start_c = self._hoist_eval(start_c, iter_t, prefix)
@@ -4198,7 +4246,7 @@ class _FunctionLowerer:
                     out.append(f"{indent}for ({iname} = {start_c}; {iname} < {end_c}; {iname} += 1) {{")
                     if bind_element is not None:
                         out.append(f"{indent}    {bind_element}")
-                        out.append(f"{indent}    (void){_node_text(st['name'])};")
+                        out.append(f"{indent}    (void){item};")
                     self.loop_using_depths.append(len(self.active_usings))
                     try:
                         self._lower_block_stmts(cast("list[dict[str, object]]", cast("dict[str, object]", st["body"]).get("statements", [])), out, indent + "    ")
@@ -4411,11 +4459,11 @@ class _FunctionLowerer:
                     if _contains_call(args[1]):
                         prefix.append(f"(void)({pos});")
                     vc = self._lower_expr(args[2], prefix, pending_ops=pending_ops)
-                    symbol = self._slot_symbol(val, elem, "Push", pending_ops)
+                    symbol = self._slot_symbol(val, elem, "Write", pending_ops)
                     out.append(f"{indent}(void){symbol}({s_ptr}, {vc});")
                     return True
                 if mname == "Clear":
-                    s_ptr = self._ptr_expr(args[0])
+                    s_ptr = self._member_ptr(args[0])
                     out.append(f"{indent}{s_ptr}->live_count = 0UL; {s_ptr}->has_rep_copy = 0;")
                     return True
             recv_t = self._expr_type(recv)
@@ -4425,14 +4473,14 @@ class _FunctionLowerer:
                     c0 = self._lower_prior_value(args[0], _TypeRef("usize"), prefix, pending_ops, before_call=_contains_call(args[1:]))
                     c1 = self._lower_prior_value(args[1], _TypeRef("usize"), prefix, pending_ops, before_call=_contains_call(args[2]))
                     c2 = self._lower_expr(args[2], prefix, pending_ops=pending_ops)
-                    pending_ops.append((val, "PacketSpanLayout.result_fields_writable_and_disjoint", "holdfast_span_fill"))
+                    pending_ops.append((val, "PacketSpanLayout.represented_fill_byte", "holdfast_span_fill"))
                     out.append(f"{indent}holdfast_span_fill({self.backing_name}, {s_ptr}, {c0}, {c1}, {c2});")
                     return True
                 if mname == "CopyPrefix":
                     d_ptr = self._ptr_expr(recv)
                     s_ptr = self._ptr_expr(args[0])
                     cnt = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
-                    pending_ops.append((val, "PacketSpanLayout.framing_accepts_disjoint_backing", "holdfast_span_copy_prefix"))
+                    pending_ops.append((val, "PacketSpanLayout.logical_disjoint_matches_backing", "holdfast_span_copy_prefix"))
                     out.append(f"{indent}holdfast_span_copy_prefix({self.backing_name}, {d_ptr}, {s_ptr}, {cnt});")
                     return True
                 if mname == "Write":
@@ -4462,10 +4510,11 @@ class _FunctionLowerer:
                     if _contains_call(args[0]):
                         prefix.append(f"(void)({pos});")
                     vc = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
-                    symbol = self._slot_symbol(val, elem, "Push", pending_ops)
+                    symbol = self._slot_symbol(val, elem, "Write", pending_ops)
                     out.append(f"{indent}(void){symbol}({s_ptr}, {vc});")
                     return True
                 if mname == "Clear":
+                    s_ptr = self._member_ptr(recv)
                     out.append(f"{indent}{s_ptr}->live_count = 0UL; {s_ptr}->has_rep_copy = 0;")
                     return True
             im = self._resolve_impl_method_for_call(recv_t, mname, len(args))
@@ -4559,11 +4608,12 @@ class _FunctionLowerer:
 
         for pname, pt, _pmod in self.param_order:
             c_ty = self.owner._c_field_type(pt)
+            c_name = self.binding_names[pname]
             if pname in self.ptr_params:
                 const_prefix = "const " if pname in self.const_ptr_params else ""
-                c_params.append(f"{const_prefix}{c_ty} *{pname}")
+                c_params.append(f"{const_prefix}{c_ty} *{c_name}")
             else:
-                c_params.append(f"{c_ty} {pname}")
+                c_params.append(f"{c_ty} {c_name}")
 
         param_sig = ", ".join(c_params) if c_params else "void"
         self.prototype = f"static inline {c_ret} {self.fn_name}({param_sig})"

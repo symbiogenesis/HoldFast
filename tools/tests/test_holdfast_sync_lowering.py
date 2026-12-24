@@ -223,6 +223,65 @@ int main(void) {
     ensure(0 < idx_norm_h2 < idx_norm_h1, "Dispose must be emitted in reverse declaration order (h2 before h1)")
 
 
+def _shadowed_names() -> None:
+    source = b"""module Shadow;
+public const bool x = false;
+public const bool saved = x;
+public union State { Ready; Busy; }
+public bool Identity(bool x) => x;
+public bool Constructor(bool Ready) => Ready;
+public bool Builtin(bool Overflow) => Overflow;
+public bool Local() { let x = !x; return x && !saved; }
+public bool Keywords(bool switch, bool switch_) {
+    var volatile = switch;
+    volatile = volatile && !switch_;
+    return volatile;
+}
+"""
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    sync_lowering.verify_lowered_c(lowered, """
+int main(void) {
+    return Identity(0) || !Identity(1) || Constructor(0) || !Constructor(1)
+        || Builtin(0) || !Builtin(1) || !Local() || !Keywords(1, 0) || Keywords(1, 1);
+}
+""")
+
+
+def _signed_remainder() -> None:
+    source = b"""module Remainder;
+public i32 Rem32(i32 x, i32 y) requires y != 0i32 => x % y;
+public i64 Rem64(i64 x, i64 y) requires y != 0i64 => x % y;
+"""
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    sync_lowering.verify_lowered_c(lowered, """
+int main(void) {
+    return Rem32(-2147483647 - 1, -1) != 0 || Rem64(-9223372036854775807L - 1L, -1L) != 0L
+        || Rem32(-7, 3) != -1 || Rem64(7L, -3L) != 1L;
+}
+""")
+
+
+def _pattern_expression_bindings() -> None:
+    source = b"""module Bindings;
+public bool Guard(bool x) => match (x) {
+    y when y => true,
+    z when (if (z) false else true) => false,
+    _ => true,
+};
+public bool Test(bool x) => x is y && y;
+public bool Branch(bool x) => if (x is y) y else false;
+"""
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    sync_lowering.verify_lowered_c(lowered, """
+int main(void) {
+    return Guard(0) || !Guard(1) || Test(0) || !Test(1) || Branch(0) || !Branch(1);
+}
+""")
+
+
 def _closed_pattern_conveniences() -> None:
     source = b"""module ClosedPatterns;
 public union Status { Ready; Complete; Failed; }
@@ -1279,6 +1338,52 @@ int main(void) {
     ensure(exec_report["stdout"] == expected, f"WordCount mismatch: {exec_report['stdout']!r}")
 
 
+def _slot_lifetimes_and_local_members() -> None:
+    source = b"""module DescriptorFields;
+public usize Count() {
+    var s = Slots.AllocVacant<byte, 4>(0usize);
+    s.Write(0usize, 7u8);
+    return s.LiveCount;
+}
+public bool Fits() {
+    var TextBuilder<4> tb = TextBuilder.Empty();
+    tb.Write($"ok");
+    return tb.Fits && tb.Written == 2;
+}
+public usize Length(in Span<byte> data) {
+    let invalid = data.ReadOnly().Invalidate();
+    return if (invalid.CanRead || invalid.CanWrite) 0usize else invalid.Length;
+}
+"""
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    ops = cast("list[dict[str, object]]", lowered.receipt["operation_receipts"])
+    ensure(any(op["holdfast_op"] == "Slots.Write" and op["c_symbol"] == "holdfast_slots_u8_push" for op in ops),
+           "slot append lost its Write operation receipt")
+    ensure(any(op["c_symbol"] == "holdfast_span_invalidate"
+               and op["rocq_theorem"] == "PacketSpanLayout.restricted_metadata_authority" for op in ops),
+           "invalidation lost its metadata law")
+    sync_lowering.verify_lowered_c(lowered, """
+int main(void) {
+    unsigned char backing[3] = {0};
+    struct holdfast_span_byte s = {0UL, 0UL, 3UL, 1, 1, 1};
+    return Count() != 1UL || !Fits() || Length(backing, &s) != 3UL;
+}
+""")
+    for result, value in (("Slots<byte, 4>", "s"), ("(Slots<byte, 4>, bool)", "(s, true)")):
+        escaping = f"""module Escape;
+public {result} EscapeSlots() {{
+    var s = Slots.AllocVacant<byte, 4>(0usize);
+    s.Push(7u8);
+    return {value};
+}}
+""".encode()
+        parsed, checked = _parse_and_elaborate(escaping)
+        with raises(ValueError, msg="returned pointers to local slot storage") as refused:
+            sync_lowering.lower_module(escaping, parsed, checked=checked)
+        ensure("caller-owned backing" in str(refused.exception), str(refused.exception))
+
+
 def _slots_relocation_client_case() -> None:
     source = b"""module SlotsRelocationClient;
 
@@ -1345,6 +1450,28 @@ def _first_slice_parity_case() -> None:
 
     # 2. Lower through sync_lowering.lower_module
     lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    span_laws = {
+        "holdfast_span_fill": "PacketSpanLayout.represented_fill_byte",
+        "holdfast_span_copy_prefix": "PacketSpanLayout.logical_disjoint_matches_backing",
+        "holdfast_span_slice": "PacketSpanLayout.represented_slice",
+        "holdfast_span_readonly": "PacketSpanLayout.restricted_metadata_authority",
+    }
+    lines = lowered.c_source.splitlines()
+    seen: set[str] = set()
+    for op in cast("list[dict[str, object]]", lowered.receipt["operation_receipts"]):
+        symbol = str(op["c_symbol"])
+        if symbol in span_laws:
+            statement = "\n".join(lines[cast("int", op["c_start_line"]) - 1:cast("int", op["c_end_line"])])
+            ensure(op["rocq_theorem"] == span_laws[symbol] and symbol + "(" in statement,
+                   f"incorrect span operation receipt for {statement}: {op}")
+            seen.add(symbol)
+    ensure(seen == span_laws.keys(), f"missing span operations: {span_laws.keys() - seen}")
+    unit = "packet_span_layout.v"
+    assumptions, _, _ = rocq_cache.verify_gallina_units(
+        [(unit, (TOOLS / "rocq" / unit).read_bytes())], audit_imports=("packet_span_layout",),
+        theorem_refs=list(span_laws.values()), module_name="PacketSpanLayout",
+    )
+    ensure(not assumptions, f"span operation laws have unexpected assumptions: {assumptions}")
 
     # Verify first_slice.lower_to_c is still byte-identical
     fs_c_after, _ = first_slice.lower_to_c(source, parsed, checked=checked)
@@ -1501,6 +1628,9 @@ public u8 ConvertOrWrap(u32 x, u8 fallback)
     parsed, checked = _parse_and_elaborate(source)
     lowered = sync_lowering.lower_module(source, parsed, checked=checked)
     c_lines = lowered.c_source.splitlines()
+    for op in cast("list[dict[str, object]]", ops):
+        statement = "\n".join(c_lines[cast("int", op["c_start_line"]) - 1:cast("int", op["c_end_line"])])
+        ensure(f"{op['c_symbol']}(" in statement, f"receipt cites an absent C helper in {statement}: {op}")
     fn_start = next(i for i, ln in enumerate(c_lines, 1) if "AddAndDouble(" in ln and ln.rstrip().endswith("{"))
     checked_add_line = next(i for i, ln in enumerate(c_lines[fn_start:], fn_start + 1) if "holdfast_sync_checkedadd_u32(" in ln and "a, b)" in ln)
     hit = sync_lowering.lookup_source_for_c_line(lowered.source_map, checked_add_line)
@@ -1598,6 +1728,9 @@ def cases() -> list[Case]:
     return [
         Case("Q25az multi-feature synchronous C11 client (-O0 and -O2)", _multi_feature_client_case, lane="toolchain"),
         Case("closed patterns and immutable output lower with explicit behavior", _closed_pattern_conveniences, lane="toolchain"),
+        Case("pattern expressions bind before guards and short-circuit operands", _pattern_expression_bindings, lane="toolchain"),
+        Case("signed remainder handles minimum values and negative divisors", _signed_remainder, lane="toolchain"),
+        Case("C name resolution preserves local shadowing of constants and constructors", _shadowed_names, lane="toolchain"),
         Case("Q25az proof erasure byte-identity and erased_proof source_map", _proof_erasure_byte_identity_case, lane="toolchain"),
         Case("lowered text interpolation preserves the backing on exhaustion", _text_builder_interpolation_rollback, lane="toolchain"),
         Case("TextBuilder preserves checked inline capacity and refuses larger builders", _text_builder_capacity, lane="toolchain"),
@@ -1611,6 +1744,7 @@ def cases() -> list[Case]:
         Case("lowered interpolation preserves checked bindings around shadowing", _text_builder_interpolation_shadowing, lane="toolchain"),
         Case("Q25az represented WordCount TextBuilder<3> client", _wordcount_client_case, lane="toolchain"),
         Case("Q25az represented Slots<u32, 4> relocation client", _slots_relocation_client_case, lane="toolchain"),
+        Case("descriptor member access and Slots storage lifetime", _slot_lifetimes_and_local_members, lane="toolchain"),
         Case("Q25az examples/first_slice.hf parity and lower_to_c preservation", _first_slice_parity_case, lane="toolchain"),
         Case("Q25az source_map lookup, schema-1 receipt, and lower_file", _source_map_receipt_and_lower_file_case, lane="toolchain"),
         Case("Q25az explicit located refusals", _refusal_cases, lane="toolchain"),

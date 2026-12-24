@@ -491,7 +491,7 @@ def _lowering_inspection_queries_and_refusals() -> None:
         ensure(
             origin_item["declaration"] == "PrepareAndValidatePacket"
             and origin_item["source_line"] == slice_op["source_line"]
-            and "PacketSpanLayout.returned_view_narrowing_sound" in cast("list[str]", origin_item["rocq_theorems"]),
+            and "PacketSpanLayout.represented_slice" in cast("list[str]", origin_item["rocq_theorems"]),
             f"unexpected c-line-origin item: {origin_item}",
         )
 
@@ -533,7 +533,7 @@ def _lowering_inspection_queries_and_refusals() -> None:
         ensure(
             any(
                 op["c_symbol"] == "holdfast_span_readonly"
-                and op["rocq_theorem"] == "PacketSpanLayout.returned_view_refuses_write_or_packet_origin"
+                and op["rocq_theorem"] == "PacketSpanLayout.restricted_metadata_authority"
                 for op in fs_ops_items
             ),
             f"operation-receipts missing holdfast_span_readonly: {fs_ops_items}",
