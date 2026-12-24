@@ -70,9 +70,9 @@ def _expr(node: Row, slots: Slots) -> str:
             return f"(EUn UNot {_expr(node['expr'], slots)})"
         case "cap_disjoint":
             other, = node["args"]
-            a, b = _reg(node["cap"], slots), _reg(other, slots)
-            return (f"(EBin BOr (EBin BLe (EBin BAdd (ECapBase {a}) (ECapLen {a})) (ECapBase {b})) "
-                    f"(EBin BLe (EBin BAdd (ECapBase {b}) (ECapLen {b})) (ECapBase {a})))")
+            left_cap, right_cap = _reg(node["cap"], slots), _reg(other, slots)
+            return (f"(EBin BOr (EBin BLe (EBin BAdd (ECapBase {left_cap}) (ECapLen {left_cap})) (ECapBase {right_cap})) "
+                    f"(EBin BLe (EBin BAdd (ECapBase {right_cap}) (ECapLen {right_cap})) (ECapBase {left_cap})))")
         case "scalar_intrinsic" if node["intrinsic"] == "From":
             arg, = node["args"]
             _require(node["target"]["op"] == "var" and node["target"]["name"] == "usize"
@@ -93,16 +93,16 @@ def _read(node: Row, slots: Slots, dst: int) -> str:
     return f"(IRRead {dst} {_reg(node['cap'], slots)} {_expr(node['index'], slots)})"
 
 
-def _call(node: Row, slots: Slots, callee: str, out: int) -> str:
+def _call(node: Row, slots: Slots, callee: str, result_slot: int) -> str:
     _require(node["op"] == "call_static" and node["callee"] == callee and node["preserves_caller_frame"] is True,
              "expected static call")
-    regs = []
+    argument_slots = []
     for arg, (_, _, mode) in zip(node["args"], _SIGNATURES[callee][1], strict=True):
         if mode != "byval":
             _require(arg["op"] == "cap_borrow" and arg["mode"] == mode, "wrong borrow mode")
         value = arg if mode == "byval" else arg["expr"]
-        regs.append(f"{_reg(value, slots)}%nat")
-    return f"(IRCall {0 if callee == 'ComputePacketChecksum' else 1} [{'; '.join(regs)}] {out})"
+        argument_slots.append(f"{_reg(value, slots)}%nat")
+    return f"(IRCall {0 if callee == 'ComputePacketChecksum' else 1} [{'; '.join(argument_slots)}] {result_slot})"
 
 
 def _assign(node: Row, slots: Slots) -> str:
@@ -127,19 +127,19 @@ def _checksum(body: list[Row], slots: Slots) -> str:
     init, loop, ret = body
     _require(loop["op"] == "loop_bounded" and loop["bound_kind"] == "finite_range" and loop["bounded"] is True
              and loop["loans_restored_per_iter"] is True and _literal(loop["start"]) == 0, "wrong loop")
-    i, n = slots[loop["iter"]], _literal(loop["end"])
+    index_slot, loop_bound = slots[loop["iter"]], _literal(loop["end"])
     guard = _single(loop["body"])
     _require(guard["op"] == "branch" and guard["else"]["op"] == "nop", "expected payload guard")
     store = _single(guard["then"])
     _require(store["op"] == "place_write" and store["operator"] == "=" and store["value"]["op"] == "scalar_binary"
              and store["value"]["operator"] == "^", "expected checksum update")
     read = _read(store["value"]["right"], slots, 5)
-    acc = _expr(store["value"]["left"], slots)
-    update = f"(IRSeq {read} (IRValAssign {slots[store['place']]} (EBin BXor {acc} (EVar 5))))"
+    accumulator = _expr(store["value"]["left"], slots)
+    update = f"(IRSeq {read} (IRValAssign {slots[store['place']]} (EBin BXor {accumulator} (EVar 5))))"
     step = f"(IRBranch {_expr(guard['cond'], slots)} {update} IRNop)"
     _require(ret["op"] == "ret" and ret["loans_restored"] is True, "wrong checksum return")
-    return _seq([_assign(init, slots), f"(IRValAssign {i} (EConst 0))",
-                 f"(IRLoop {n} (EConst 1) (IRSeq {step} (IRValAssign {i} (EBin BAdd (EVar {i}) (EConst 1)))))",
+    return _seq([_assign(init, slots), f"(IRValAssign {index_slot} (EConst 0))",
+                 f"(IRLoop {loop_bound} (EConst 1) (IRSeq {step} (IRValAssign {index_slot} (EBin BAdd (EVar {index_slot}) (EConst 1)))))",
                  f"(IRValAssign 5 {_expr(ret['value'], slots)})"])
 
 
@@ -151,9 +151,9 @@ def _slice(node: Row, slots: Slots, dst: int) -> str:
 
 
 def _copy(body: list[Row], slots: Slots) -> str:
-    a, b, c, d, action = body
+    destination_move, destination_spill, source_move, source_spill, action = body
     instructions = []
-    for move, spill in ((a, b), (c, d)):
+    for move, spill in ((destination_move, destination_spill), (source_move, source_spill)):
         dest = slots[move["dst"]]
         _require(move["op"] == "cap_move" and spill["op"] == "cap_spill"
                  and move["slot"] == spill["slot"] == dest == slots[spill["src"]]
@@ -188,14 +188,18 @@ def _guard(node: Row, slots: Slots) -> str:
 
 
 def _validator(body: list[Row], slots: Slots) -> str:
-    framing, scrub, a, b, c, d, widen, header, extent, call, check, *writes, copy, ret = body
+    (framing, scrub, magic, raw_length, expected_checksum, flags, widen_length,
+     header, extent, compute_checksum, check_checksum, *writes, copy, ret) = body
     fill = scrub["expr"]
     _require(scrub["op"] == "eval_stmt" and fill["op"] == "mem_fill", "wrong scrub")
     offset, count, byte = fill["args"]
     start, width = _literal(offset), _literal(count)
     clear = [f"(IRWrite {_reg(fill['cap'], slots)} (EConst {start+i}) {_expr(byte, slots)})" for i in range(width)]
-    actions = [_guard(framing, slots), _seq(clear), *(_assign(row, slots) for row in (a, b, c, d, widen)),
-               _guard(header, slots), _guard(extent, slots), _assign(call, slots), _guard(check, slots)]
+    actions = [
+        _guard(framing, slots), _seq(clear),
+        *(_assign(row, slots) for row in (magic, raw_length, expected_checksum, flags, widen_length)),
+        _guard(header, slots), _guard(extent, slots), _assign(compute_checksum, slots), _guard(check_checksum, slots),
+    ]
     for store in writes:
         _require(store["op"] == "mem_write", "expected header write")
         actions.append(f"(IRWrite {_reg(store['cap'], slots)} {_expr(store['index'], slots)} {_expr(store['value'], slots)})")
@@ -229,18 +233,22 @@ def project(ir: Row) -> bytes:
         "  fold_right (fun n rest => IRBranch (EBin BEq (EVar r) (EConst (N.of_nat n))) (code n) rest)",
         "    (IRFailExit 5) (seq 0 5).",
     ]
-    for name, (result, params, locals_) in _SIGNATURES.items():
-        fn, = [f for f in ir["functions"] if f["name"] == name]
-        frame = fn["frame"]
-        _require(fn["result_type"] == result and frame["op"] == "frame" and frame["function"] == name
+    for name, (result, params, local_slots) in _SIGNATURES.items():
+        function, = [candidate for candidate in ir["functions"] if candidate["name"] == name]
+        frame = function["frame"]
+        _require(function["result_type"] == result and frame["op"] == "frame" and frame["function"] == name
                  and frame["body"]["op"] == "seq" and frame["loan_disciplined"] is True, f"wrong {name} frame")
-        shape = [(k, t) for k, t, _ in params] + list(locals_)
-        slots = {k: i for i, (k, _) in enumerate(shape)}
-        expected = [{"name": k, "type": t, "slot": slots[k], "slot_kind": "cap" if t == "Span" else "int"} for k, t in shape]
-        _require(frame["spill_slots"] == expected and fn["parameters"] == [
-            {**expected[i], "mode": mode} for i, (_, _, mode) in enumerate(params)
+        shape = [(slot_name, slot_type) for slot_name, slot_type, _ in params] + list(local_slots)
+        slots = {slot_name: slot_index for slot_index, (slot_name, _) in enumerate(shape)}
+        expected = [
+            {"name": slot_name, "type": slot_type, "slot": slots[slot_name],
+             "slot_kind": "cap" if slot_type == "Span" else "int"}
+            for slot_name, slot_type in shape
+        ]
+        _require(frame["spill_slots"] == expected and function["parameters"] == [
+            {**expected[slot_index], "mode": mode} for slot_index, (_, _, mode) in enumerate(params)
         ], f"wrong {name} slots or parameter modes")
-        kinds = "; ".join("SlotCap" if t == "Span" else "SlotInt" for _, t in shape)
+        kinds = "; ".join("SlotCap" if slot_type == "Span" else "SlotInt" for _, slot_type in shape)
         emit = {"ComputePacketChecksum": _checksum, "CopyPacketToDst": _copy, "PrepareAndValidatePacket": _validator}[name]
         body = emit(frame["body"]["stmts"], slots)
         if name == "CopyPacketToDst":

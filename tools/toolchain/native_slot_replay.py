@@ -150,7 +150,7 @@ def _masked_index(body: list[Row], slots: dict[str, int]) -> str:
     raw, *rest = body
     _require(raw["op"] == "val_assign" and raw["slot_kind"] == "int"
              and raw["slot"] == slots[raw["dst"]] == slots["raw"], "wrong raw index assignment")
-    params = {name: i for name, i in slots.items() if name != "raw"}
+    params = {name: slot_index for name, slot_index in slots.items() if name != "raw"}
     return f"(IRSeq (IRValAssign {raw['slot']} {_expr(raw['expr'], params)}) {_branches(rest, slots)})"
 
 
@@ -170,15 +170,16 @@ def _conversion(body: list[Row], slots: dict[str, int], target: str, payload: Ro
     cast_op = branch["scrutinee"]
     _require(cast_op["op"] == "scalar_intrinsic" and cast_op["intrinsic"] == "TryFrom"
              and cast_op["target"]["op"] == "var" and cast_op["target"]["name"] == target, "wrong conversion")
-    ok, err = branch["arms"]
-    _require(all(a["op"] == "branch_arm" and a["pattern_kind"] == "constructor_pattern" for a in (ok, err))
-             and ok["ctor"] == "Ok" and ok["bindings"] == [payload]
-             and err["ctor"] == "Err" and err["bindings"] == [None], "wrong conversion payload")
+    success_arm, error_arm = branch["arms"]
+    _require(all(arm["op"] == "branch_arm" and arm["pattern_kind"] == "constructor_pattern"
+                 for arm in (success_arm, error_arm))
+             and success_arm["ctor"] == "Ok" and success_arm["bindings"] == [payload]
+             and error_arm["ctor"] == "Err" and error_arm["bindings"] == [None], "wrong conversion payload")
     arg, = cast_op["args"]
     value = _expr(arg, {"v": 0})
     limit = {"u8": 256, "u32": 2**32}[target]
-    success = _expr(_return(ok["body"]), slots)
-    failure = _expr(_return(err["body"]), {"v": 0})
+    success = _expr(_return(success_arm["body"]), slots)
+    failure = _expr(_return(error_arm["body"]), {"v": 0})
     return (f"(IRSeq (IRValAssign 5 {value}) (IRBranch (EBin BLt (EVar 5) (EConst {limit})) "
             f"(IRSeq (IRValAssign {payload['slot']} (EVar 5)) (IRValAssign 6 {success})) (IRValAssign 6 {failure})))")
 
@@ -221,7 +222,7 @@ def _metadata(name: str, body: list[Row], slots: dict[str, int]) -> str:
     _require(ret["op"] == "ret" and ret["value"]["op"] == "const_unit" and ret["loans_restored"] is True, "expected unit return")
     for write in writes:
         _require(write["op"] == "mem_write", "missing metadata write")
-        reg = _register(write["cap"], slots)
+        buffer_register = _register(write["cap"], slots)
         if state:
             value = _expr(write["value"], slots)
         else:
@@ -237,7 +238,7 @@ def _metadata(name: str, body: list[Row], slots: dict[str, int]) -> str:
                 source = 5
             instructions.append(f"(IRCall 4 [{source}%nat] 5)")
             value = "(EVar 5)"
-        instructions.append(f"(IRWrite {reg} {_expr(write['index'], slots)} {value})")
+        instructions.append(f"(IRWrite {buffer_register} {_expr(write['index'], slots)} {value})")
     return _sequence(instructions, "IRNop")
 
 
@@ -245,10 +246,10 @@ def _read_word(body: list[Row], slots: dict[str, int]) -> str:
     move, spill, *loads, ret = body
     instructions = _slice(move, spill, slots)
     _require(_literal(move["expr"]["args"][1]) == 4 and len(loads) == 4, "wrong word read shape")
-    for i, load in enumerate(loads):
+    for byte_index, load in enumerate(loads):
         dst = load["slot"]
         _require(load["op"] == "val_assign" and load["slot_kind"] == "int"
-                 and dst == slots[load["dst"]] == slots[f"b{i}"], "invalid byte destination")
+                 and dst == slots[load["dst"]] == slots[f"b{byte_index}"], "invalid byte destination")
         widen, bits = _shift(load["expr"], "ShiftLeft")
         _require(widen["op"] == "scalar_intrinsic" and widen["intrinsic"] == "From"
                  and widen["target"]["op"] == "var" and widen["target"]["name"] == "u32", "wrong byte widening")
@@ -261,9 +262,9 @@ def _read_word(body: list[Row], slots: dict[str, int]) -> str:
     return _sequence(instructions, f"(IRValAssign 6 {_expr(ret['value'], slots)})")
 
 
-def _take_guard(fn: Row) -> str:
+def _take_guard(function: Row) -> str:
     """Project the contiguous reader load through the rejection before the copy."""
-    frame = fn["frame"]
+    frame = function["frame"]
     slots = {slot["name"]: slot["slot"] for slot in frame["spill_slots"]}
     _require(len(frame["spill_slots"]) == 17 and slots["metaView"] == 12
              and frame["spill_slots"][12]["slot_kind"] == "cap", "wrong Take frame")
@@ -306,10 +307,10 @@ def _take_guard(fn: Row) -> str:
     return _sequence(instructions, result)
 
 
-def _client_writes(fn: Row) -> list[str]:
+def _client_writes(function: Row) -> list[str]:
     """Project the contiguous metadata commit after the payload copy."""
-    name = fn["name"]
-    frame = fn["frame"]
+    name = function["name"]
+    frame = function["frame"]
     slots = {slot["name"]: slot["slot"] for slot in frame["spill_slots"]}
     _require(len(slots) == len(frame["spill_slots"])
              and all(type(index) is int and index == position for position, index in enumerate(slots.values())),
@@ -322,7 +323,7 @@ def _client_writes(fn: Row) -> list[str]:
         inputs = {"readers": 13, "stReclaimed": 15}
     inputs.update(meta=1, metaOff=offset)
     _require(len(frame["spill_slots"]) <= 20 and all(slots.get(key) == idx for key, idx in inputs.items())
-             and fn["parameters"][1] == {"mode": "ref", "name": "meta", "slot": 1, "slot_kind": "cap", "type": "Span"},
+             and function["parameters"][1] == {"mode": "ref", "name": "meta", "slot": 1, "slot_kind": "cap", "type": "Span"},
              "wrong metadata caller frame")
     body = frame["body"]["stmts"]
     before, after = body[begin - 1], body[end]
@@ -396,21 +397,25 @@ def project(ir: Row) -> bytes:
         "Import ListNotations NativeStage0IR.",
     ]
     for name, (result, params) in _SIGNATURES.items():
-        fn, = [f for f in ir["functions"] if f["name"] == name]
-        frame = fn["frame"]
-        _require(fn["result_type"] == result and frame["function"] == name and frame["op"] == "frame"
+        function, = [candidate for candidate in ir["functions"] if candidate["name"] == name]
+        frame = function["frame"]
+        _require(function["result_type"] == result and frame["function"] == name and frame["op"] == "frame"
                  and frame["body"]["op"] == "seq", f"wrong {name} frame")
         expected = [
-            {"name": key, "type": ty, "slot_kind": "cap" if ty == "Span" else "int", "slot": i}
-            for i, (key, ty) in enumerate(params)
+            {"name": key, "type": slot_type, "slot_kind": "cap" if slot_type == "Span" else "int", "slot": slot_index}
+            for slot_index, (key, slot_type) in enumerate(params)
         ]
         span_mode = "in" if name == "ReadU32" else "ref"
-        _require(fn["parameters"] == [{**p, "mode": span_mode if p["type"] == "Span" else "byval"} for p in expected],
+        _require(function["parameters"] == [
+            {**parameter_slot, "mode": span_mode if parameter_slot["type"] == "Span" else "byval"}
+            for parameter_slot in expected
+        ],
                  f"wrong {name} parameter modes")
-        for key, ty in _LOCALS.get(name, ()):
-            expected.append({"name": key, "type": ty, "slot_kind": "cap" if ty == "Span" else "int", "slot": len(expected)})
+        for key, slot_type in _LOCALS.get(name, ()):
+            expected.append({"name": key, "type": slot_type,
+                             "slot_kind": "cap" if slot_type == "Span" else "int", "slot": len(expected)})
         _require(frame["spill_slots"] == expected, f"wrong {name} slots")
-        for node in native_stage0_ir._iter_ir_nodes(frame):
+        for node in native_stage0_ir._collect_ir_nodes(frame):
             if "constant" in node:
                 constant = ir["constants"].get(node["constant"])
                 _require(constant is not None and node["op"] == "const_nat"
@@ -434,9 +439,9 @@ def project(ir: Row) -> bytes:
         else:
             term = _branches(body, slots)
         lines.append(f"Definition emitted_{name}{parameter} : IRStmt := IRFrame [{kinds}] {term}.")
-    take, = [f for f in ir["functions"] if f["name"] == "Take"]
+    take, = [candidate for candidate in ir["functions"] if candidate["name"] == "Take"]
     lines.append(f"Definition emitted_take_guard : IRStmt := {_take_guard(take)}.")
-    submit, = [f for f in ir["functions"] if f["name"] == "Submit"]
+    submit, = [candidate for candidate in ir["functions"] if candidate["name"] == "Submit"]
     lines.extend(_client_writes(submit))
     lines.extend(_client_writes(take))
     return ("\n".join(lines) + "\n").encode()

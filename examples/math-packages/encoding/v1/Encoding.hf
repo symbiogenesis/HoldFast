@@ -25,10 +25,10 @@ public (bool, byte, byte, byte) Transcode(usize available, usize space)
     requires available <= 2usize && space <= 2usize
 {
     var buffer = Span.AllocZeroed(5usize).Write(0usize, 7u8).Write(1usize, 8u8).Write(2usize, 9u8).Write(3usize, 0x34u8).Write(4usize, 0x12u8);
-    let src = buffer.Slice(3usize, available);
-    var dst = buffer.Slice(0usize, space);
-    let ok = TranscodeInto(in src, ref dst);
-    return (ok, buffer[0usize], buffer[1usize], buffer[2usize]);
+    let source = buffer.Slice(3usize, available);
+    var destination = buffer.Slice(0usize, space);
+    let transcoded = TranscodeInto(in source, ref destination);
+    return (transcoded, buffer[0usize], buffer[1usize], buffer[2usize]);
 }
 
 /// Distinguish the last exact conversion, overflow and a missing entry.

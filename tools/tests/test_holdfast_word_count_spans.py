@@ -23,7 +23,7 @@ _SOURCE = _ROOT / "examples/word_count_spans.hf"
 _WORDS = (b"", b"a", b"b", b"c", b"ab", b"red", b"rex", b"blue", "é".encode(), b"\0")
 
 
-def _source_proofs() -> None:
+def _verify_counter_proofs() -> None:
     units: list[tuple[str, bytes]] = []
     refs: list[str] = []
     with parser.cached_build(_ROOT) as compiled:
@@ -56,13 +56,13 @@ def _source_proofs() -> None:
     ensure(not axioms, f"word-count replay declared assumptions: {axioms}")
 
 
-def _reference() -> Iterator[tuple[int, ...]]:
+def _expected_updates() -> Iterator[tuple[int, ...]]:
     for sequence in range(len(_WORDS) ** 4):
-        path = sequence
+        remaining_words = sequence
         counts: dict[bytes, int] = {}
         for _ in range(4):
-            path, index = divmod(path, len(_WORDS))
-            word = _WORDS[index]
+            remaining_words, word_index = divmod(remaining_words, len(_WORDS))
+            word = _WORDS[word_index]
             copied = 0
             outcome = 1
             if word in counts:
@@ -86,7 +86,7 @@ def _reference() -> Iterator[tuple[int, ...]]:
         yield (4, 0, 3, *b"abc", 0, 2, maximum, 2, 1, maximum)
 
 
-def _native() -> None:
+def _check_native_updates() -> None:
     source = _SOURCE.read_bytes()
     with parser.cached_build(_ROOT) as compiled:
         unit = sync_lowering.lower_module(source, parser.parse_source(compiled, source, surface=True))
@@ -103,15 +103,15 @@ def _native() -> None:
     def compare(program: str) -> None:
         report = sync_lowering.verify_lowered_c(replace(unit, c_source=program), driver)
         output = cast("str", report["stdout"]).splitlines()
-        for index, (line, expected) in enumerate(zip(output, _reference(), strict=True)):
+        for index, (line, expected) in enumerate(zip(output, _expected_updates(), strict=True)):
             actual = tuple(map(int, line.split()))
             ensure(actual == expected, f"word step {index}: observed {actual}, expected {expected}")
 
     compare(code)
     for good, bad in (
-        ("holdfast_span_read(backing, word, i)", "holdfast_span_read(backing, word, 0UL)"),
+        ("holdfast_span_read(backing, word, wordIndex)", "holdfast_span_read(backing, word, 0UL)"),
         ("return HF_TAG_Update_EntriesFull;", "return HF_TAG_Update_KeyBytesFull;"),
-        ("return HF_TAG_Update_KeyBytesFull;", "tbl->Written = 0; return HF_TAG_Update_KeyBytesFull;"),
+        ("return HF_TAG_Update_KeyBytesFull;", "table->Written = 0; return HF_TAG_Update_KeyBytesFull;"),
     ):
         ensure(code.count(good) == 1, f"lost word-count mutation site: {good}")
         with raises(AssertionError) as rejected:
@@ -119,7 +119,7 @@ def _native() -> None:
         ensure("word step " in str(rejected.exception), str(rejected.exception))
 
 
-def _benchmark() -> None:
+def _check_benchmark() -> None:
     result = word_benchmark.measure(_ROOT)
     native = cast("dict[str, object]", result["native"])
     cases = cast("dict[str, dict[str, list[int]]]", native["cases"])
@@ -130,14 +130,14 @@ def _benchmark() -> None:
         ensure(cases[name]["copied_bytes_per_batch"] == [copies] * 7 and len(cases[name]["batch_ns"]) == 7,
                f"wrong copy count or warmup retained for {name}")
     with raises(ValueError):
-        word_benchmark._samples("1024 7 56 40\n" + "0 0\n" * 21)
+        word_benchmark._parse_samples("1024 7 56 40\n" + "0 0\n" * 21)
     with raises(ValueError):
-        word_benchmark._samples("1024 7 56 40\n1 1\n")
+        word_benchmark._parse_samples("1024 7 56 40\n1 1\n")
 
 
 def cases() -> list[Case]:
     return [
-        Case("mathematical word-count and represented descriptor proofs, alias refusal", _source_proofs, lane="toolchain"),
-        Case("word-count paths, full keys, scratch reuse, overflow and three mutants", _native, lane="toolchain"),
-        Case("separate word update timing and key-store counts", _benchmark, lane="toolchain"),
+        Case("mathematical word-count and represented descriptor proofs, alias refusal", _verify_counter_proofs, lane="toolchain"),
+        Case("word-count paths, full keys, scratch reuse, overflow and three mutants", _check_native_updates, lane="toolchain"),
+        Case("separate word update timing and key-store counts", _check_benchmark, lane="toolchain"),
     ]
