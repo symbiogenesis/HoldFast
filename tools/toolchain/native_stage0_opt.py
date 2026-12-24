@@ -189,6 +189,8 @@ def _optimize_node(node: dict[str, object], counts: dict[str, int]) -> dict[str,
                 "site_id": node.get("site_id", "<opt>"),
                 "span": copy.deepcopy(node.get("span", [0, 0])),
             }
+            if "dst" in node:
+                moved["dst"] = node["dst"]
             if cap_child is not None:
                 moved["src"] = cap_child
             return moved
@@ -348,6 +350,43 @@ def _is_unsound_mul_zero_fold(before_node: Mapping[str, object], after_node: Map
     )
 
 
+def _live_observations(module: Mapping[str, object]) -> list[tuple[str, str, str]]:
+    """Preserve ordered, potentially trapping reads and effects even when parent sites disappear."""
+    observations: list[tuple[str, str, str]] = []
+
+    def condition(expr: object) -> bool | None:
+        if not isinstance(expr, dict):
+            return None
+        if expr.get("op") in {"scalar_binary", "scalar_unary"}:
+            expr = _optimize_node(expr, dict.fromkeys(PASS_NAMES, 0))
+        value = _parse_int_const(expr)
+        return bool(value) if value is not None else _parse_bool_const(expr)
+
+    def visit(node: object) -> bool:
+        if not isinstance(node, dict):
+            return False
+        op = node.get("op")
+        if op == "seq":
+            return any(visit(child) for child in cast("list[object]", node["stmts"]))
+        if op == "branch" and (guard := condition(node.get("cond"))) is not None:
+            return visit(node["then" if guard else "else"])
+        if op == "loop_bounded" and (node.get("bound") == 0 or condition(node.get("cond")) is False):
+            return False
+        if op in {"var", "cap_narrow", "mem_read", "mem_write", "loan_acquire", "loan_restore", "fail_exit"}:
+            observations.append((str(op), str(node.get("site_id", "")), str(node.get("name", node.get("loan", "")))))
+        for key in native_stage0_ir._CHILD_KEYS:
+            visit(node.get(key))
+        for key in native_stage0_ir._CHILD_LIST_KEYS:
+            for child in cast("list[object]", node.get(key, [])):
+                visit(child)
+        return op == "fail_exit"
+
+    for function in cast("list[dict[str, object]]", module["functions"]):
+        observations.append(("function", str(function.get("name")), ""))
+        visit(function["frame"])
+    return observations
+
+
 def verify_optimization_step(before_ir: Mapping[str, object], after_ir: Mapping[str, object]) -> None:
     """Reject unsound optimization steps that drop capability traps, bounds, or loan restoration."""
     native_stage0_ir._validate_stage0_ir(after_ir)
@@ -397,6 +436,12 @@ def verify_optimization_step(before_ir: Mapping[str, object], after_ir: Mapping[
                 site_id,
                 "optimization dropped loan restoration guarantee on an exit",
             )
+    if _live_observations(before_ir) != _live_observations(after_ir):
+        raise Stage0OptRefusalError(
+            "unsound_observation_drop_refused",
+            str(before_ir.get("module", "<module>")),
+            "optimization changed reachable register reads, capability accesses or loan effects",
+        )
 
 
 def optimize_stage0_ir(ir_doc: Mapping[str, object]) -> dict[str, object]:

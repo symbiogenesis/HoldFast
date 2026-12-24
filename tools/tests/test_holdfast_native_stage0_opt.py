@@ -124,6 +124,35 @@ def _zero_operands_case() -> None:
                            f"expected a zero constant for {expr}")
 
 
+def _ir_validation_and_site_changes() -> None:
+    replay = native_stage0_opt_replay
+    program = replay._program([replay._node(
+        "cap_attenuate", "capability", dst="x", cap=replay._value("buf"), keep_read=True, keep_write=True,
+    )])
+    output = cast("dict[str, Any]", native_stage0_opt.optimize_stage0_ir(program)["optimized_ir"])
+    ensure("IRCap 0 1 CapMove" in replay._stmt(output["functions"][0]["frame"]), "lost destination")
+
+    program = replay._program([replay._node("val_assign", dst="x", expr=replay._binary("*", "buf", 0))])
+    output = cast("dict[str, Any]", native_stage0_opt.optimize_stage0_ir(program)["optimized_ir"])
+    assignment = output["functions"][0]["frame"]["body"]["stmts"][0]
+    assignment["expr"] = assignment["expr"]["right"]
+    with TestCase().assertRaises(native_stage0_opt.Stage0OptRefusalError):
+        native_stage0_opt.verify_optimization_step(program, output)
+
+    acquire = replay._node("loan_acquire", "capability", loan=7)
+    for stmt in (
+        {"op": "unknown", "rule_family": "sequence"},
+        {"op": "seq", "stmts": [acquire]},
+        replay._node("cap_spill", "capability", slot=999, slot_kind="cap"),
+        replay._node("fail_exit", "branch", pending_loans=[7], loans_restored=True),
+        replay._node("seq", "sequence", stmts=[acquire, replay._node("fail_exit", "branch", loans_restored=True)]),
+        replay._node("branch", "branch", cond=replay._value(1), then=acquire,
+                     loans_balanced=True, all_exits_restore_loans=True, **{"else": acquire}),
+    ):
+        with TestCase().assertRaises(native_stage0_ir.Stage0IRRefusalError):
+            native_stage0_ir._validate_stage0_ir(replay._program([stmt]))
+
+
 def _negative_controls_case() -> None:
     controls = native_stage0_opt._exercise_opt_negative_controls()
     expected = [
@@ -224,6 +253,7 @@ def cases() -> list[Case]:
         Case("NativeStage0Opt Rocq proofs (8 theorems, 0 axioms under rocqchk)", _rocq_proofs_case, lane="toolchain"),
         Case("NativeStage0Opt synthetic fixture fires all 8 passes idempotently", _synthetic_passes_and_idempotence_case),
         Case("NativeStage0Opt distinguishes literal zero folds from lost traps", _zero_operands_case),
+        Case("Stage-0 checks live sites, frame declarations and loan paths", _ir_validation_and_site_changes),
         Case("NativeStage0Opt unsound-rewrite negative controls", _negative_controls_case),
         Case("NativeStage0Opt projects the generated differential corpus", _differential_projection_case),
         Case("NativeStage0Opt rejects a wrong Python fold through Rocq", _wrong_fold_case, lane="toolchain"),
