@@ -20,6 +20,7 @@ import tests.test_holdfast_packet_clight_write as write
 import toolchain.packet_clight_representation as representation
 from tests.harness import TOOLS, Case, ensure, raises
 from toolchain import (
+    packet_clight,
     packet_clight_caller,
     packet_clight_copy,
     packet_clight_coverage,
@@ -29,6 +30,7 @@ from toolchain import (
     packet_clight_fill,
     packet_clight_guards,
     packet_clight_header,
+    packet_clight_instance,
     packet_clight_loop,
     packet_clight_program,
     packet_clight_publish,
@@ -210,10 +212,56 @@ def _program() -> None:
         packet_clight_fill.statement(iter(["other 357 __vos_typed_81_1 u8(u8) #78:u8"]))
 
 
+def _instance() -> None:
+    manifest, internal, reports = _fixture()
+    coverage, _ = packet_clight_coverage.observed_coverage(manifest, internal, reports)
+    rows = packet_clight_dump._records(coverage, "rows")
+    raw = "".join(f"builtin - {row['token']} {row['clight_signature']}\n" for row in reversed(rows)).encode()
+    source = (TOOLS / "toolchain/PacketClightInstance.v").read_bytes()
+    model = (TOOLS / "toolchain/PacketClightOperations.v").read_bytes()
+    with tempfile.TemporaryDirectory() as temp, patch.object(packet_clight_program, "_PROGRAM", sha256_bytes(raw)):
+        work = Path(temp)
+        (work / "observed").mkdir()
+        (work / "observed/packet-program.txt").write_bytes(raw)
+        instance = packet_clight_instance.prepare(work, source, model, manifest)
+        ensure(len(instance.instructions) == 314 and instance.instructions["__vos_typed_55_11"] == "Write Mint8unsigned"
+               and instance.instructions["__vos_typed_94_45"] == "Word32 true"
+               and instance.instructions["__vos_typed_94_47"] == "Word32 false"
+               and b"Module PacketPrimitive." not in instance.model and b"Export PacketPrimitive." in instance.model,
+               "instance lost a signature or duplicated the modeled instruction semantics")
+        with raises(ValueError, msg="stale projection"):
+            packet_clight_instance._instructions(raw + b"skip\n", manifest)
+        with raises(ValueError, msg="omitted site"):
+            packet_clight_instance._instructions(raw, {"operations": packet_clight_dump._records(manifest, "operations")[1:]})
+        with raises(ValueError, msg="substituted instruction table"):
+            packet_clight_instance.realize(work, b"", instance, {"instructions": {}})
+    stub = (b"Parameter external_functions_sem: ext.\nAxiom external_functions_properties:\n  call_laws.\n"
+            b"Parameter inline_assembly_sem: ext.\nAxiom inline_assembly_properties: inline_laws.\n")
+    with patch.object(packet_clight_instance, "_EVENTS", sha256_bytes(stub)):
+        staged = instance.stage(stub)
+        ensure(staged.startswith(instance.definitions) and b"Parameter " not in staged and b"Axiom " not in staged
+               and b"Theorem external_functions_properties:\n  call_laws." in staged
+               and b"Theorem inline_assembly_properties: inline_laws." in staged,
+               "instance must preserve both compiler property statements")
+        with raises(ValueError, msg="changed semantics input"):
+            instance.stage(stub + b"extra")
+    with packet_clight_instance.active.set(instance):
+        ensure(packet_clight_instance.assumptions(representation._CALL_ASSUMPTIONS) == packet_clight._USED
+               and len(packet_clight_instance.assumptions(packet_clight._LOADED)) == 11,
+               "specialized replay must discharge both semantic parameters and property axioms")
+        header: Record = {}
+        with patch.object(packet_clight, "_context", return_value=[]) as audit:
+            representation._audit(Path(), {}, {}, {}, header)
+            ensure(audit.call_args.args[1][-1] == "PacketClightRealization", "realization missing from kernel check")
+    ensure(packet_clight_instance.assumptions(packet_clight._LOADED) == packet_clight._LOADED,
+           "specialized audit policy leaked into the unmodified compiler replay")
+
+
 def cases() -> list[Case]:
     return [
         Case("Clight packet operation laws cover the exact observed fragment", _coverage),
         Case("Clight operation model binds every token without claiming installation", _dispatch),
         Case("Clight complete program binding preserves calls and returns", _program),
+        Case("Clight packet instance specializes only the sealed interfaces and reduces the exact audit", _instance),
         Case("Clight packet cross-unit coverage fails closed on missing, stale and promoted laws", _refusals),
     ]
