@@ -23,22 +23,22 @@ def _require(condition: bool, message: str) -> None:
 
 
 def _frame(ir: Row, name: str, width: int, bindings: dict[str, tuple[int, str]]) -> tuple[list[Row], str]:
-    fn, = [f for f in ir["functions"] if f["name"] == name]
-    frame = fn["frame"]
+    function, = [candidate for candidate in ir["functions"] if candidate["name"] == name]
+    frame = function["frame"]
     slots = frame["spill_slots"]
     _require(frame["op"] == "frame" and frame["function"] == name and frame["body"]["op"] == "seq"
-             and len(slots) == width and all(s["slot"] == i for i, s in enumerate(slots))
-             and len({s["name"] for s in slots}) == width, f"wrong {name} frame")
+             and len(slots) == width and all(slot["slot"] == slot_index for slot_index, slot in enumerate(slots))
+             and len({slot["name"] for slot in slots}) == width, f"wrong {name} frame")
     for key, (index, mode) in bindings.items():
         slot = slots[index]
-        cap = key not in ("stageOff", "length", "count", "stagedLen")
-        _require(slot == {"name": key, "slot": index, "type": "Span" if cap else "usize",
-                          "slot_kind": "cap" if cap else "int"}, f"wrong {key} slot")
+        is_capability = key not in ("stageOff", "length", "count", "stagedLen")
+        _require(slot == {"name": key, "slot": index, "type": "Span" if is_capability else "usize",
+                          "slot_kind": "cap" if is_capability else "int"}, f"wrong {key} slot")
         if mode:
-            _require(fn["parameters"][index] == {**slot, "mode": mode}, f"wrong {key} mode")
+            _require(function["parameters"][index] == {**slot, "mode": mode}, f"wrong {key} mode")
     if name == "CopyStagedPrefix":
-        _require(len(fn["parameters"]) == 4 and fn["result_type"] == "Unit", "wrong prefix signature")
-    kinds = "; ".join("SlotCap" if s["slot_kind"] == "cap" else "SlotInt" for s in slots)
+        _require(len(function["parameters"]) == 4 and function["result_type"] == "Unit", "wrong prefix signature")
+    kinds = "; ".join("SlotCap" if slot["slot_kind"] == "cap" else "SlotInt" for slot in slots)
     return frame["body"]["stmts"], kinds
 
 
@@ -48,9 +48,9 @@ def _var(node: Row) -> str:
 
 
 def _transfer(rows: list[Row], slots: dict[str, tuple[int, str]], count: str, frame: str) -> str:
-    first, second, third, fourth, copy = rows
+    destination_move, destination_spill, source_move, source_spill, copy = rows
     instructions = []
-    for move, spill in ((first, second), (third, fourth)):
+    for move, spill in ((destination_move, destination_spill), (source_move, source_spill)):
         narrow = move["expr"]
         _require(move["op"] == "cap_move" and spill["op"] == "cap_spill"
                  and move["dst"] == spill["src"] and move["slot"] == spill["slot"] == slots[move["dst"]][0]
@@ -60,12 +60,12 @@ def _transfer(rows: list[Row], slots: dict[str, tuple[int, str]], count: str, fr
         _require(_var(width) == count, "wrong slice width")
         if offset["op"] == "const_nat":
             _require("constant" not in offset and offset["literal"] == "0", "nonzero local offset")
-            off = "0"
+            offset_term = "0"
         else:
             _require(_var(offset) == "stageOff", "wrong staging offset")
-            off = "off"
+            offset_term = "off"
         dst, src = slots[move["dst"]][0], slots[_var(narrow["cap"])][0]
-        instructions.extend((f"(IRCap {dst} {src} (CapNarrow {off} n))", f"(IRSpillCap {dst} {dst})"))
+        instructions.extend((f"(IRCap {dst} {src} (CapNarrow {offset_term} n))", f"(IRSpillCap {dst} {dst})"))
     expr = copy["expr"]
     source, width = expr["args"]
     _require(copy["op"] == "eval_stmt" and expr["op"] == "mem_copyprefix" and _var(width) == count, "wrong copy")

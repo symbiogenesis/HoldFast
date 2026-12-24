@@ -147,7 +147,7 @@ def _dotted_path(node: dict[str, object]) -> str | None:
 
 def _type_contains_capability(
     type_node: object,
-    cap_records: set[str],
+    capability_records: set[str],
     records_by_name: Mapping[str, dict[str, object]],
     seen: set[str] | None = None,
 ) -> bool:
@@ -162,7 +162,7 @@ def _type_contains_capability(
         kind = str(type_node.get("kind", ""))
     if kind == "tuple_type":
         return any(
-            _type_contains_capability(item, cap_records, records_by_name, seen)
+            _type_contains_capability(item, capability_records, records_by_name, seen)
             for item in cast("list[object]", type_node.get("types", []))
         )
     if kind != "type":
@@ -170,27 +170,31 @@ def _type_contains_capability(
     name = _node_text(type_node.get("name"))
     if name in {"Span", "Slots"}:
         return True
-    if name in cap_records:
+    if name in capability_records:
         return True
     visited = set() if seen is None else set(seen)
     if name in visited:
         return False
     visited.add(name)
     for arg in cast("list[object]", type_node.get("arguments", [])):
-        if _type_contains_capability(arg, cap_records, records_by_name, visited):
+        if _type_contains_capability(arg, capability_records, records_by_name, visited):
             return True
-    rec = records_by_name.get(name)
-    if rec is not None:
-        for fld in cast("list[dict[str, object]]", rec.get("fields", [])):
-            if _type_contains_capability(fld.get("type"), cap_records, records_by_name, visited):
+    record_node = records_by_name.get(name)
+    if record_node is not None:
+        for field_node in cast("list[dict[str, object]]", record_node.get("fields", [])):
+            if _type_contains_capability(field_node.get("type"), capability_records, records_by_name, visited):
                 return True
     return False
 
 
-def _rep_is_capability(rep: str | None, cap_records: set[str]) -> bool:
-    if rep is None:
+def _is_capability_type(runtime_type: str | None, capability_records: set[str]) -> bool:
+    if runtime_type is None:
         return False
-    return rep in {"Span", "Slots"} or rep in cap_records or rep.startswith(("Span<", "Slots<"))
+    return (
+        runtime_type in {"Span", "Slots"}
+        or runtime_type in capability_records
+        or runtime_type.startswith(("Span<", "Slots<"))
+    )
 
 
 class _Stage0FunctionLowerer:
@@ -200,12 +204,12 @@ class _Stage0FunctionLowerer:
         self,
         module_name: str,
         decl: dict[str, object],
-        sig: RuntimeSignature,
+        signature: RuntimeSignature,
         checked: CheckedElaboration,
-        cap_records: set[str],
+        capability_records: set[str],
         records_by_name: Mapping[str, dict[str, object]],
-        union_ctors: set[str],
-        fn_names_by_site: Mapping[int, str],
+        union_constructors: set[str],
+        function_names_by_site: Mapping[int, str],
         *,
         schema: int,
         constants: _Constants,
@@ -213,16 +217,16 @@ class _Stage0FunctionLowerer:
     ) -> None:
         self.module_name = module_name
         self.decl = decl
-        self.sig = sig
+        self.signature = signature
         self.checked = checked
-        self.cap_records = cap_records
+        self.capability_records = capability_records
         self.records_by_name = records_by_name
-        self.union_ctors = union_ctors
-        self.fn_names_by_site = fn_names_by_site
+        self.union_constructors = union_constructors
+        self.function_names_by_site = function_names_by_site
         self.schema = schema
         self.constants = constants
         self.emit_proof_ghosts = emit_proof_ghosts
-        self.fn_name = _node_text(decl["name"])
+        self.function_name = _node_text(decl["name"])
         self._site_counter = 0
         self._ghost_counter = 0
         self.spill_slots: list[dict[str, object]] = []
@@ -238,22 +242,22 @@ class _Stage0FunctionLowerer:
             seq = str(self._site_counter)
         span = ast_node.get("span") if ast_node is not None else None
         if isinstance(span, list) and len(span) == 2:
-            return f"{self.module_name}.{self.fn_name}@{span[0]}:{span[1]}#{tag}:{seq}"
-        return f"{self.module_name}.{self.fn_name}#{tag}:{seq}"
+            return f"{self.module_name}.{self.function_name}@{span[0]}:{span[1]}#{tag}:{seq}"
+        return f"{self.module_name}.{self.function_name}#{tag}:{seq}"
 
-    def _allocate_slot(self, name: str, slot_kind: str, rep: str) -> dict[str, object]:
+    def _allocate_slot(self, name: str, slot_kind: str, runtime_type: str) -> dict[str, object]:
         if name in self.constants:
-            raise Stage0IRRefusalError("ambiguous_constant", self.fn_name, f"slot shadows module constant {name}")
+            raise Stage0IRRefusalError("ambiguous_constant", self.function_name, f"slot shadows module constant {name}")
         existing = self._slot_by_name.get(name)
         if existing is not None:
             if self.schema == 2:
-                raise Stage0IRRefusalError("ambiguous_binding", self.fn_name, f"binding reuses slot {name}")
+                raise Stage0IRRefusalError("ambiguous_binding", self.function_name, f"binding reuses slot {name}")
             return existing
         slot = {
             "slot": len(self.spill_slots),
             "name": name,
             "slot_kind": slot_kind,
-            "type": rep,
+            "type": runtime_type,
         }
         self.spill_slots.append(slot)
         self._slot_by_name[name] = slot
@@ -265,7 +269,7 @@ class _Stage0FunctionLowerer:
             return [int(raw[0]), int(raw[1])]
         return [0, 0]
 
-    def _node_rep(self, node: dict[str, object]) -> str | None:
+    def _runtime_type(self, node: dict[str, object]) -> str | None:
         span = node.get("span")
         if isinstance(span, list) and len(span) == 2:
             key = (str(node.get("kind", "")), int(span[0]), int(span[1]))
@@ -273,37 +277,41 @@ class _Stage0FunctionLowerer:
         return None
 
     def lower_function(self) -> dict[str, object]:
-        params_meta: list[dict[str, object]] = []
+        parameter_metadata: list[dict[str, object]] = []
         for param in cast("list[dict[str, object]]", self.decl.get("parameters", [])):
-            t_node = param.get("type")
-            mod = self._param_modifier(t_node)
-            if mod == "ghost" or param.get("name") is None:
+            type_node = param.get("type")
+            modifier = self._param_modifier(type_node)
+            if modifier == "ghost" or param.get("name") is None:
                 continue
-            pname = _node_text(param["name"])
-            is_cap = _type_contains_capability(t_node, self.cap_records, self.records_by_name)
-            rep = next((r for n, r in self.sig.parameters if n == pname and r is not None), "unknown")
-            if _rep_is_capability(rep, self.cap_records):
-                is_cap = True
-            slot_kind = "cap" if is_cap else "int"
-            slot = self._allocate_slot(pname, slot_kind, rep)
-            params_meta.append({
-                "name": pname,
-                "mode": mod or "byval",
+            parameter_name = _node_text(param["name"])
+            needs_capability_slot = _type_contains_capability(type_node, self.capability_records, self.records_by_name)
+            runtime_type = next(
+                (param_type for name, param_type in self.signature.parameters
+                 if name == parameter_name and param_type is not None),
+                "unknown",
+            )
+            if _is_capability_type(runtime_type, self.capability_records):
+                needs_capability_slot = True
+            slot_kind = "cap" if needs_capability_slot else "int"
+            slot = self._allocate_slot(parameter_name, slot_kind, runtime_type)
+            parameter_metadata.append({
+                "name": parameter_name,
+                "mode": modifier or "byval",
                 "slot": slot["slot"],
                 "slot_kind": slot_kind,
-                "type": rep,
+                "type": runtime_type,
             })
 
         body_node = cast("dict[str, object]", self.decl["body"])
         body_ir = self._lower_block(body_node, active_loans=[])
 
-        fn_span = self._span_of(self.decl)
+        function_span = self._span_of(self.decl)
         frame_node: dict[str, object] = {
             "op": "frame",
             "rule_family": "frame",
             "site_id": self._next_site_id(self.decl, "frame"),
-            "span": fn_span,
-            "function": self.fn_name,
+            "span": function_span,
+            "function": self.function_name,
             "dynamic_allocation": False,
             "spill_slots": list(self.spill_slots),
             "integer_capability_spills": 0,
@@ -311,10 +319,10 @@ class _Stage0FunctionLowerer:
             "body": body_ir,
         }
         return {
-            "name": self.fn_name,
-            "span": fn_span,
-            "parameters": params_meta,
-            "result_type": self.sig.result or "Unit",
+            "name": self.function_name,
+            "span": function_span,
+            "parameters": parameter_metadata,
+            "result_type": self.signature.result or "Unit",
             "frame": frame_node,
         }
 
@@ -327,17 +335,17 @@ class _Stage0FunctionLowerer:
         return None
 
     def _lower_block(self, block_node: dict[str, object], active_loans: list[str]) -> dict[str, object]:
-        stmts_raw = cast("list[dict[str, object]]", block_node.get("statements", []))
-        return self._lower_stmt_list(stmts_raw, block_node, active_loans)
+        statements = cast("list[dict[str, object]]", block_node.get("statements", []))
+        return self._lower_statements(statements, block_node, active_loans)
 
-    def _pattern(self, pattern: dict[str, object], scrutinee: dict[str, object] | None = None) -> dict[str, object]:
+    def _lower_pattern(self, pattern: dict[str, object], scrutinee: dict[str, object] | None = None) -> dict[str, object]:
         """Preserve the constructor and positional payload slots for the checked client patterns."""
         kind = pattern["kind"]
         if self.schema == 1:
             return {"pattern_kind": kind}
         if kind != "constructor_pattern":
-            raise Stage0IRRefusalError("unsupported_pattern", self.fn_name, f"unsupported pattern {kind}")
-        ctor = _node_text(pattern["name"])
+            raise Stage0IRRefusalError("unsupported_pattern", self.function_name, f"unsupported pattern {kind}")
+        constructor = _node_text(pattern["name"])
         bindings: list[dict[str, object] | None] = []
         for arg in cast("list[dict[str, object]]", pattern["arguments"]):
             if arg["kind"] == "wildcard_pattern":
@@ -345,26 +353,26 @@ class _Stage0FunctionLowerer:
                 continue
             # A successful integer conversion binds its target width. Other
             # payloads need their own checked representation before allocation.
-            if (arg["kind"] != "binding_pattern" or ctor != "Ok" or scrutinee is None
+            if (arg["kind"] != "binding_pattern" or constructor != "Ok" or scrutinee is None
                     or scrutinee.get("op") != "scalar_intrinsic" or scrutinee.get("intrinsic") != "TryFrom"):
-                raise Stage0IRRefusalError("unsupported_payload", self.fn_name, f"unsupported {ctor} payload")
+                raise Stage0IRRefusalError("unsupported_payload", self.function_name, f"unsupported {constructor} payload")
             target = cast("dict[str, object]", scrutinee["target"])
-            rep = str(target.get("name"))
-            if target["op"] != "var" or rep not in _UNSIGNED:
-                raise Stage0IRRefusalError("unsupported_conversion", self.fn_name, "expected unsigned TryFrom")
-            bindings.append(self._allocate_slot(_node_text(arg["name"]), "int", rep))
-        return {"pattern_kind": kind, "ctor": ctor, "bindings": bindings}
+            runtime_type = str(target.get("name"))
+            if target["op"] != "var" or runtime_type not in _UNSIGNED:
+                raise Stage0IRRefusalError("unsupported_conversion", self.function_name, "expected unsigned TryFrom")
+            bindings.append(self._allocate_slot(_node_text(arg["name"]), "int", runtime_type))
+        return {"pattern_kind": kind, "ctor": constructor, "bindings": bindings}
 
-    def _lower_stmt_list(
+    def _lower_statements(
         self,
-        stmts_raw: Sequence[dict[str, object]],
+        statements: Sequence[dict[str, object]],
         owner_node: dict[str, object],
         active_loans: list[str],
     ) -> dict[str, object]:
         emitted: list[dict[str, object]] = []
         block_loans = list(active_loans)
-        for st in stmts_raw:
-            emitted.extend(self._lower_stmt(st, block_loans))
+        for statement in statements:
+            emitted.extend(self._lower_statement(statement, block_loans))
         return {
             "op": "seq",
             "rule_family": "sequence",
@@ -373,14 +381,14 @@ class _Stage0FunctionLowerer:
             "stmts": emitted,
         }
 
-    def _lower_stmt(self, st: dict[str, object], active_loans: list[str]) -> list[dict[str, object]]:
-        skind = str(st.get("kind", ""))
-        span = self._span_of(st)
+    def _lower_statement(self, statement: dict[str, object], active_loans: list[str]) -> list[dict[str, object]]:
+        statement_kind = str(statement.get("kind", ""))
+        span = self._span_of(statement)
 
-        if skind in {"assert", "proof"}:
+        if statement_kind in {"assert", "proof"}:
             self.erased_proof_sites.append({
-                "declaration": self.fn_name,
-                "kind": skind,
+                "declaration": self.function_name,
+                "kind": statement_kind,
                 "span": span,
             })
             if not self.emit_proof_ghosts:
@@ -388,40 +396,40 @@ class _Stage0FunctionLowerer:
             return [{
                 "op": "proof_ghost",
                 "rule_family": "sequence",
-                "site_id": self._next_site_id(st, f"ghost_{skind}", ghost=True),
+                "site_id": self._next_site_id(statement, f"ghost_{statement_kind}", ghost=True),
                 "span": span,
-                "ghost_kind": skind,
+                "ghost_kind": statement_kind,
             }]
 
-        if skind in {"let", "var", "typed_local"}:
-            vname = _node_text(st["name"])
-            val_node = _unwrap_arg(st["value"])
-            val_ir = self._lower_expr(val_node)
-            rep = self._node_rep(val_node) or self._node_rep(st) or "scalar"
-            is_cap = (
-                _rep_is_capability(rep, self.cap_records)
-                or val_ir.get("rule_family") == "capability"
-                or _type_contains_capability(st.get("type"), self.cap_records, self.records_by_name)
+        if statement_kind in {"let", "var", "typed_local"}:
+            variable_name = _node_text(statement["name"])
+            value_node = _unwrap_arg(statement["value"])
+            value_ir = self._lower_expr(value_node)
+            runtime_type = self._runtime_type(value_node) or self._runtime_type(statement) or "scalar"
+            needs_capability_slot = (
+                _is_capability_type(runtime_type, self.capability_records)
+                or value_ir.get("rule_family") == "capability"
+                or _type_contains_capability(statement.get("type"), self.capability_records, self.records_by_name)
             )
-            slot_kind = "cap" if is_cap else "int"
-            slot = self._allocate_slot(vname, slot_kind, rep)
-            if is_cap:
+            slot_kind = "cap" if needs_capability_slot else "int"
+            slot = self._allocate_slot(variable_name, slot_kind, runtime_type)
+            if needs_capability_slot:
                 assign_node: dict[str, object] = {
                     "op": "cap_move",
                     "rule_family": "capability",
-                    "site_id": self._next_site_id(st, "cap_bind"),
+                    "site_id": self._next_site_id(statement, "cap_bind"),
                     "span": span,
-                    "dst": vname,
+                    "dst": variable_name,
                     "slot": slot["slot"],
                     "slot_kind": "cap",
-                    "expr": val_ir,
+                    "expr": value_ir,
                 }
                 spill_node: dict[str, object] = {
                     "op": "cap_spill",
                     "rule_family": "capability",
-                    "site_id": self._next_site_id(st, "cap_spill"),
+                    "site_id": self._next_site_id(statement, "cap_spill"),
                     "span": span,
-                    "src": vname,
+                    "src": variable_name,
                     "slot": slot["slot"],
                     "slot_kind": "cap",
                 }
@@ -429,97 +437,97 @@ class _Stage0FunctionLowerer:
             return [{
                 "op": "val_assign",
                 "rule_family": "value",
-                "site_id": self._next_site_id(st, "val_bind"),
+                "site_id": self._next_site_id(statement, "val_bind"),
                 "span": span,
-                "dst": vname,
+                "dst": variable_name,
                 "slot": slot["slot"],
                 "slot_kind": "int",
-                "expr": val_ir,
+                "expr": value_ir,
             }]
 
-        if skind == "assignment":
-            target = _unwrap_group(cast("dict[str, object]", st["target"]))
-            operator = _node_text(st["operator"])
+        if statement_kind == "assignment":
+            target = _unwrap_group(cast("dict[str, object]", statement["target"]))
+            operator = _node_text(statement["operator"])
             if target.get("kind") == "index" and operator != "=":
                 raise Stage0IRRefusalError(
-                    "indexed_compound_assignment", self._next_site_id(st, "mem_write"),
+                    "indexed_compound_assignment", self._next_site_id(statement, "mem_write"),
                     f"mem_write cannot represent the indexed read required by '{operator}'",
                 )
-            val_node = _unwrap_arg(st["value"])
-            val_ir = self._lower_expr(val_node)
+            value_node = _unwrap_arg(statement["value"])
+            value_ir = self._lower_expr(value_node)
             if target.get("kind") == "index":
-                cap_ir = self._lower_expr(_unwrap_arg(target["value"]))
-                idx_ir = self._lower_expr(_unwrap_arg(target["index"]))
+                capability_ir = self._lower_expr(_unwrap_arg(target["value"]))
+                index_ir = self._lower_expr(_unwrap_arg(target["index"]))
                 return [{
                     "op": "mem_write",
                     "rule_family": "write",
-                    "site_id": self._next_site_id(st, "mem_write"),
+                    "site_id": self._next_site_id(statement, "mem_write"),
                     "span": span,
-                    "cap": cap_ir,
-                    "index": idx_ir,
-                    "value": val_ir,
+                    "cap": capability_ir,
+                    "index": index_ir,
+                    "value": value_ir,
                 }]
             target_path = _dotted_path(target) or str(target.get("kind", "place"))
             return [{
                 "op": "place_write",
                 "rule_family": "write",
-                "site_id": self._next_site_id(st, "place_write"),
+                "site_id": self._next_site_id(statement, "place_write"),
                 "span": span,
                 "place": target_path,
                 "operator": operator,
-                "value": val_ir,
+                "value": value_ir,
             }]
 
-        if skind == "expression_statement":
-            val_node = _unwrap_group(_unwrap_arg(st["value"]))
-            expr_ir = self._lower_expr(val_node)
+        if statement_kind == "expression_statement":
+            value_node = _unwrap_group(_unwrap_arg(statement["value"]))
+            expr_ir = self._lower_expr(value_node)
             return [{
                 "op": "eval_stmt",
                 "rule_family": "sequence",
-                "site_id": self._next_site_id(st, "eval_stmt"),
+                "site_id": self._next_site_id(statement, "eval_stmt"),
                 "span": span,
                 "expr": expr_ir,
             }]
 
-        if skind == "if":
-            cond_ir = self._lower_expr(_unwrap_group(cast("dict[str, object]", st["condition"])))
-            then_raw = cast("dict[str, object]", st["then"])
+        if statement_kind == "if":
+            condition_ir = self._lower_expr(_unwrap_group(cast("dict[str, object]", statement["condition"])))
+            then_raw = cast("dict[str, object]", statement["then"])
             then_ir = (
                 self._lower_block(then_raw, active_loans)
                 if then_raw.get("kind") == "block"
-                else self._lower_stmt_list([then_raw], then_raw, active_loans)
+                else self._lower_statements([then_raw], then_raw, active_loans)
             )
-            else_raw = st.get("else")
+            else_raw = statement.get("else")
             if isinstance(else_raw, dict):
                 else_ir = (
                     self._lower_block(else_raw, active_loans)
                     if else_raw.get("kind") == "block"
-                    else self._lower_stmt_list([else_raw], else_raw, active_loans)
+                    else self._lower_statements([else_raw], else_raw, active_loans)
                 )
             else:
                 else_ir = {
                     "op": "nop",
                     "rule_family": "sequence",
-                    "site_id": self._next_site_id(st, "else_nop"),
+                    "site_id": self._next_site_id(statement, "else_nop"),
                     "span": span,
                 }
             return [{
                 "op": "branch",
                 "rule_family": "branch",
-                "site_id": self._next_site_id(st, "branch"),
+                "site_id": self._next_site_id(statement, "branch"),
                 "span": span,
-                "cond": cond_ir,
+                "cond": condition_ir,
                 "then": then_ir,
                 "else": else_ir,
                 "loans_balanced": True,
                 "all_exits_restore_loans": True,
             }]
 
-        if skind == "match":
-            scrut_ir = self._lower_expr(_unwrap_arg(st["value"]))
+        if statement_kind == "match":
+            scrutinee_ir = self._lower_expr(_unwrap_arg(statement["value"]))
             arms_ir: list[dict[str, object]] = []
-            for case_node in cast("list[dict[str, object]]", st.get("cases", [])):
-                pattern = self._pattern(cast("dict[str, object]", case_node["pattern"]), scrut_ir)
+            for case_node in cast("list[dict[str, object]]", statement.get("cases", [])):
+                pattern = self._lower_pattern(cast("dict[str, object]", case_node["pattern"]), scrutinee_ir)
                 if self.schema == 1:
                     # The reviewed v1 receipt records an opaque arm here.
                     arm_body = {
@@ -530,12 +538,12 @@ class _Stage0FunctionLowerer:
                     }
                 else:
                     if case_node.get("guard") is not None:
-                        raise Stage0IRRefusalError("guarded_arm", self.fn_name, "guarded arms require predicate lowering")
-                    statement, = cast("list[dict[str, object]]", case_node["statements"])
+                        raise Stage0IRRefusalError("guarded_arm", self.function_name, "guarded arms require predicate lowering")
+                    arm_statement, = cast("list[dict[str, object]]", case_node["statements"])
                     arm_body = (
-                        self._lower_block(statement, active_loans)
-                        if statement["kind"] == "block"
-                        else self._lower_stmt_list([statement], case_node, active_loans)
+                        self._lower_block(arm_statement, active_loans)
+                        if arm_statement["kind"] == "block"
+                        else self._lower_statements([arm_statement], case_node, active_loans)
                     )
                 arms_ir.append({
                     "op": "branch_arm",
@@ -549,44 +557,44 @@ class _Stage0FunctionLowerer:
             return [{
                 "op": "branch_match",
                 "rule_family": "branch",
-                "site_id": self._next_site_id(st, "match"),
+                "site_id": self._next_site_id(statement, "match"),
                 "span": span,
-                "scrutinee": scrut_ir,
+                "scrutinee": scrutinee_ir,
                 "arms": arms_ir,
                 "loans_balanced": True,
                 "all_exits_restore_loans": True,
             }]
 
-        if skind == "foreach":
-            iname = _node_text(st["name"])
-            self._allocate_slot(iname, "int", "usize")
-            rng = cast("dict[str, object]", st["range"])
-            start_ir = self._lower_expr(_unwrap_arg(rng["start"]))
-            end_ir = self._lower_expr(_unwrap_arg(rng["end"]))
+        if statement_kind == "foreach":
+            index_name = _node_text(statement["name"])
+            self._allocate_slot(index_name, "int", "usize")
+            range_node = cast("dict[str, object]", statement["range"])
+            start_ir = self._lower_expr(_unwrap_arg(range_node["start"]))
+            end_ir = self._lower_expr(_unwrap_arg(range_node["end"]))
             ghost_nodes: list[dict[str, object]] = []
-            for contract in cast("list[dict[str, object]]", st.get("contracts", [])):
-                c_span = self._span_of(contract)
+            for contract in cast("list[dict[str, object]]", statement.get("contracts", [])):
+                contract_span = self._span_of(contract)
                 role = str(contract.get("role", "invariant"))
                 self.erased_proof_sites.append({
-                    "declaration": self.fn_name,
+                    "declaration": self.function_name,
                     "kind": role,
-                    "span": c_span,
+                    "span": contract_span,
                 })
                 if self.emit_proof_ghosts:
                     ghost_nodes.append({
                         "op": "proof_ghost",
                         "rule_family": "sequence",
                         "site_id": self._next_site_id(contract, f"ghost_{role}", ghost=True),
-                        "span": c_span,
+                        "span": contract_span,
                         "ghost_kind": role,
                     })
-            body_ir = self._lower_block(cast("dict[str, object]", st["body"]), active_loans)
+            body_ir = self._lower_block(cast("dict[str, object]", statement["body"]), active_loans)
             loop_node: dict[str, object] = {
                 "op": "loop_bounded",
                 "rule_family": "loop",
-                "site_id": self._next_site_id(st, "foreach"),
+                "site_id": self._next_site_id(statement, "foreach"),
                 "span": span,
-                "iter": iname,
+                "iter": index_name,
                 "start": start_ir,
                 "end": end_ir,
                 "bounded": True,
@@ -596,34 +604,34 @@ class _Stage0FunctionLowerer:
             }
             return [*ghost_nodes, loop_node]
 
-        if skind == "while":
-            contracts = cast("list[dict[str, object]]", st.get("contracts", []))
-            has_decreases = any(c.get("role") == "decreases" for c in contracts)
+        if statement_kind == "while":
+            contracts = cast("list[dict[str, object]]", statement.get("contracts", []))
+            has_decreases = any(clause.get("role") == "decreases" for clause in contracts)
             while_ghosts: list[dict[str, object]] = []
             for contract in contracts:
-                c_span = self._span_of(contract)
+                contract_span = self._span_of(contract)
                 role = str(contract.get("role", "invariant"))
                 self.erased_proof_sites.append({
-                    "declaration": self.fn_name,
+                    "declaration": self.function_name,
                     "kind": role,
-                    "span": c_span,
+                    "span": contract_span,
                 })
                 if self.emit_proof_ghosts:
                     while_ghosts.append({
                         "op": "proof_ghost",
                         "rule_family": "sequence",
                         "site_id": self._next_site_id(contract, f"ghost_{role}", ghost=True),
-                        "span": c_span,
+                        "span": contract_span,
                         "ghost_kind": role,
                     })
-            cond_ir = self._lower_expr(_unwrap_arg(st["condition"]))
-            body_ir = self._lower_block(cast("dict[str, object]", st["body"]), active_loans)
+            condition_ir = self._lower_expr(_unwrap_arg(statement["condition"]))
+            body_ir = self._lower_block(cast("dict[str, object]", statement["body"]), active_loans)
             while_loop: dict[str, object] = {
                 "op": "loop_bounded",
                 "rule_family": "loop",
-                "site_id": self._next_site_id(st, "while"),
+                "site_id": self._next_site_id(statement, "while"),
                 "span": span,
-                "cond": cond_ir,
+                "cond": condition_ir,
                 "bounded": has_decreases,
                 "bound_kind": "decreases_measure" if has_decreases else "unbounded",
                 "loans_restored_per_iter": True,
@@ -631,20 +639,20 @@ class _Stage0FunctionLowerer:
             }
             return [*while_ghosts, while_loop]
 
-        if skind == "return":
-            raw_val = st.get("value")
-            val_ir: dict[str, object]
+        if statement_kind == "return":
+            return_value = statement.get("value")
+            value_ir: dict[str, object]
             is_error_exit = False
-            if raw_val is None:
-                val_ir = {
+            if return_value is None:
+                value_ir = {
                     "op": "const_unit",
                     "rule_family": "value",
-                    "site_id": self._next_site_id(st, "unit"),
+                    "site_id": self._next_site_id(statement, "unit"),
                     "span": span,
                 }
             else:
-                unwrapped = _unwrap_group(_unwrap_arg(raw_val))
-                val_ir = self._lower_expr(unwrapped)
+                unwrapped = _unwrap_group(_unwrap_arg(return_value))
+                value_ir = self._lower_expr(unwrapped)
                 if (
                     unwrapped.get("kind") == "call"
                     and _dotted_path(cast("dict[str, object]", unwrapped.get("callee", {}))) == "Err"
@@ -654,54 +662,54 @@ class _Stage0FunctionLowerer:
                 return [{
                     "op": "fail_exit",
                     "rule_family": "branch",
-                    "site_id": self._next_site_id(st, "fail_exit"),
+                    "site_id": self._next_site_id(statement, "fail_exit"),
                     "span": span,
-                    "value": val_ir,
+                    "value": value_ir,
                     "loans_restored": True,
                     "pending_loans": list(active_loans),
                 }]
             return [{
                 "op": "ret",
                 "rule_family": "value",
-                "site_id": self._next_site_id(st, "ret"),
+                "site_id": self._next_site_id(statement, "ret"),
                 "span": span,
-                "value": val_ir,
+                "value": value_ir,
                 "loans_restored": True,
             }]
 
-        if skind == "block":
-            return [self._lower_block(st, active_loans)]
+        if statement_kind == "block":
+            return [self._lower_block(statement, active_loans)]
 
-        if skind in {"break", "continue"}:
+        if statement_kind in {"break", "continue"}:
             return [{
-                "op": f"loop_{skind}",
+                "op": f"loop_{statement_kind}",
                 "rule_family": "loop",
-                "site_id": self._next_site_id(st, skind),
+                "site_id": self._next_site_id(statement, statement_kind),
                 "span": span,
             }]
 
         return [{
-            "op": f"unknown_stmt:{skind}",
+            "op": f"unknown_stmt:{statement_kind}",
             "rule_family": "unknown",
-            "site_id": self._next_site_id(st, "unknown_stmt"),
+            "site_id": self._next_site_id(statement, "unknown_stmt"),
             "span": span,
         }]
 
     def _lower_expr(self, expr: object) -> dict[str, object]:
         node = _unwrap_group(_unwrap_arg(expr))
-        ekind = str(node.get("kind", ""))
+        expression_kind = str(node.get("kind", ""))
         span = self._span_of(node)
 
-        if ekind in {"nat", "bool", "character", "unit"}:
+        if expression_kind in {"nat", "bool", "character", "unit"}:
             return {
-                "op": f"const_{ekind}",
+                "op": f"const_{expression_kind}",
                 "rule_family": "value",
-                "site_id": self._next_site_id(node, f"const_{ekind}"),
+                "site_id": self._next_site_id(node, f"const_{expression_kind}"),
                 "span": span,
                 "literal": node.get("value"),
             }
 
-        if ekind == "name":
+        if expression_kind == "name":
             name = _node_text(node)
             if name in self.constants:
                 constant = self.constants[name]
@@ -714,7 +722,7 @@ class _Stage0FunctionLowerer:
                     "type": constant["type"],
                     "literal": constant["literal"],
                 }
-            if name in self.union_ctors:
+            if name in self.union_constructors:
                 return {
                     "op": "construct_union",
                     "rule_family": "value",
@@ -723,7 +731,7 @@ class _Stage0FunctionLowerer:
                     "ctor": name,
                 }
             if self.schema == 2 and name not in self._slot_by_name and name not in _INT_SPECS:
-                raise Stage0IRRefusalError("unbound_name", self.fn_name, f"no runtime slot or constant for {name}")
+                raise Stage0IRRefusalError("unbound_name", self.function_name, f"no runtime slot or constant for {name}")
             return {
                 "op": "var",
                 "rule_family": "value",
@@ -732,16 +740,16 @@ class _Stage0FunctionLowerer:
                 "name": name,
             }
 
-        if ekind == "unary":
-            op_txt = _node_text(node.get("operator"))
+        if expression_kind == "unary":
+            operator = _node_text(node.get("operator"))
             inner = self._lower_expr(_unwrap_arg(node["value"]))
-            if op_txt in {"in", "ref", "out", "move"}:
+            if operator in {"in", "ref", "out", "move"}:
                 return {
                     "op": "cap_borrow",
                     "rule_family": "capability",
-                    "site_id": self._next_site_id(node, f"borrow_{op_txt}"),
+                    "site_id": self._next_site_id(node, f"borrow_{operator}"),
                     "span": span,
-                    "mode": op_txt,
+                    "mode": operator,
                     "expr": inner,
                 }
             return {
@@ -749,21 +757,21 @@ class _Stage0FunctionLowerer:
                 "rule_family": "value",
                 "site_id": self._next_site_id(node, "unary"),
                 "span": span,
-                "operator": op_txt,
+                "operator": operator,
                 "expr": inner,
             }
 
-        if ekind == "binary":
-            op_txt = _node_text(node.get("operator"))
+        if expression_kind == "binary":
+            operator = _node_text(node.get("operator"))
             left_ir = self._lower_expr(_unwrap_arg(node["left"]))
             right_ir = self._lower_expr(_unwrap_arg(node["right"]))
-            if op_txt in {"&&", "||"}:
+            if operator in {"&&", "||"}:
                 return {
                     "op": "short_circuit_branch",
                     "rule_family": "branch",
                     "site_id": self._next_site_id(node, "short_circuit"),
                     "span": span,
-                    "operator": op_txt,
+                    "operator": operator,
                     "left": left_ir,
                     "right": right_ir,
                     "loans_balanced": True,
@@ -774,27 +782,27 @@ class _Stage0FunctionLowerer:
                 "rule_family": "value",
                 "site_id": self._next_site_id(node, "binary"),
                 "span": span,
-                "operator": op_txt,
+                "operator": operator,
                 "left": left_ir,
                 "right": right_ir,
             }
 
-        if ekind == "index":
-            cap_ir = self._lower_expr(_unwrap_arg(node["value"]))
-            idx_ir = self._lower_expr(_unwrap_arg(node["index"]))
+        if expression_kind == "index":
+            capability_ir = self._lower_expr(_unwrap_arg(node["value"]))
+            index_ir = self._lower_expr(_unwrap_arg(node["index"]))
             return {
                 "op": "mem_read",
                 "rule_family": "read",
                 "site_id": self._next_site_id(node, "mem_read"),
                 "span": span,
-                "cap": cap_ir,
-                "index": idx_ir,
+                "cap": capability_ir,
+                "index": index_ir,
             }
 
-        if ekind == "member":
-            mname = _node_text(node["name"])
+        if expression_kind == "member":
+            member_name = _node_text(node["name"])
             path = _dotted_path(node)
-            if path is not None and path in self.union_ctors:
+            if path is not None and path in self.union_constructors:
                 return {
                     "op": "construct_union",
                     "rule_family": "value",
@@ -802,35 +810,35 @@ class _Stage0FunctionLowerer:
                     "span": span,
                     "ctor": path,
                 }
-            recv_ir = self._lower_expr(_unwrap_arg(node["value"]))
+            receiver_ir = self._lower_expr(_unwrap_arg(node["value"]))
             return {
                 "op": "read_field",
                 "rule_family": "read",
-                "site_id": self._next_site_id(node, f"member_{mname}"),
+                "site_id": self._next_site_id(node, f"member_{member_name}"),
                 "span": span,
-                "field": mname,
-                "target": recv_ir,
+                "field": member_name,
+                "target": receiver_ir,
             }
 
-        if ekind == "is":
-            val_ir = self._lower_expr(_unwrap_arg(node["value"]))
-            pat = cast("dict[str, object]", node.get("pattern", {}))
+        if expression_kind == "is":
+            value_ir = self._lower_expr(_unwrap_arg(node["value"]))
+            pattern_node = cast("dict[str, object]", node.get("pattern", {}))
             return {
                 "op": "pattern_test",
                 "rule_family": "branch",
                 "site_id": self._next_site_id(node, "is"),
                 "span": span,
-                "value": val_ir,
-                **self._pattern(pat),
+                "value": value_ir,
+                **self._lower_pattern(pattern_node),
                 "loans_balanced": True,
                 "all_exits_restore_loans": True,
             }
 
-        if ekind == "call":
+        if expression_kind == "call":
             return self._lower_call(node)
 
         return {
-            "op": f"unknown_expr:{ekind}",
+            "op": f"unknown_expr:{expression_kind}",
             "rule_family": "unknown",
             "site_id": self._next_site_id(node, "unknown_expr"),
             "span": span,
@@ -839,86 +847,89 @@ class _Stage0FunctionLowerer:
     def _lower_call(self, call_node: dict[str, object]) -> dict[str, object]:
         span = self._span_of(call_node)
         callee = _unwrap_group(cast("dict[str, object]", call_node.get("callee", {})))
-        raw_args = [_unwrap_arg(a) for a in cast("list[object]", call_node.get("arguments", []))]
-        args_ir = [self._lower_expr(a) for a in raw_args]
+        raw_args = [_unwrap_arg(argument) for argument in cast("list[object]", call_node.get("arguments", []))]
+        args_ir = [self._lower_expr(argument) for argument in raw_args]
 
         if callee.get("kind") == "member":
-            mname = _node_text(callee["name"])
-            recv_ir = self._lower_expr(_unwrap_arg(callee["value"]))
-            if mname == "Slice":
+            method_name = _node_text(callee["name"])
+            receiver_ir = self._lower_expr(_unwrap_arg(callee["value"]))
+            if method_name == "Slice":
                 return {
                     "op": "cap_narrow",
                     "rule_family": "capability",
                     "site_id": self._next_site_id(call_node, "cap_slice"),
                     "span": span,
-                    "cap": recv_ir,
+                    "cap": receiver_ir,
                     "args": args_ir,
                     "bounds_checked": True,
                     "widens_bounds": False,
                 }
-            if mname == "ReadOnly":
+            if method_name == "ReadOnly":
                 return {
                     "op": "cap_attenuate",
                     "rule_family": "capability",
                     "site_id": self._next_site_id(call_node, "cap_readonly"),
                     "span": span,
-                    "cap": recv_ir,
+                    "cap": receiver_ir,
                     "keep_read": True,
                     "keep_write": False,
                     "raises_perms": False,
                 }
-            if mname == "Invalidate":
+            if method_name == "Invalidate":
                 return {
                     "op": "cap_invalidate",
                     "rule_family": "capability",
                     "site_id": self._next_site_id(call_node, "cap_invalidate"),
                     "span": span,
-                    "cap": recv_ir,
+                    "cap": receiver_ir,
                     "raises_perms": False,
                 }
-            if mname == "Disjoint":
+            if method_name == "Disjoint":
                 return {
                     "op": "cap_disjoint",
                     "rule_family": "read",
                     "site_id": self._next_site_id(call_node, "cap_disjoint"),
                     "span": span,
-                    "cap": recv_ir,
+                    "cap": receiver_ir,
                     "args": args_ir,
                 }
-            if mname in {"Fill", "CopyPrefix", "Write"}:
+            if method_name in {"Fill", "CopyPrefix", "Write"}:
                 return {
-                    "op": f"mem_{mname.lower()}",
+                    "op": f"mem_{method_name.lower()}",
                     "rule_family": "write",
-                    "site_id": self._next_site_id(call_node, f"span_{mname.lower()}"),
+                    "site_id": self._next_site_id(call_node, f"span_{method_name.lower()}"),
                     "span": span,
-                    "cap": recv_ir,
+                    "cap": receiver_ir,
                     "args": args_ir,
                 }
-            if mname in _NUMERIC_VALUE_INTRINSICS:
+            if method_name in _NUMERIC_VALUE_INTRINSICS:
                 return {
                     "op": "scalar_intrinsic",
                     "rule_family": "value",
-                    "site_id": self._next_site_id(call_node, f"intrinsic_{mname}"),
+                    "site_id": self._next_site_id(call_node, f"intrinsic_{method_name}"),
                     "span": span,
-                    "intrinsic": mname,
-                    "target": recv_ir,
+                    "intrinsic": method_name,
+                    "target": receiver_ir,
                     "args": args_ir,
                 }
 
-        cname = _dotted_path(callee)
-        if cname in {"Ok", "Err"} or cname in self.records_by_name or cname in self.union_ctors:
+        callee_name = _dotted_path(callee)
+        if callee_name in {"Ok", "Err"} or callee_name in self.records_by_name or callee_name in self.union_constructors:
             return {
                 "op": "construct_value",
                 "rule_family": "value",
-                "site_id": self._next_site_id(call_node, f"ctor_{cname}"),
+                "site_id": self._next_site_id(call_node, f"ctor_{callee_name}"),
                 "span": span,
-                "ctor": cname,
+                "ctor": callee_name,
                 "args": args_ir,
             }
 
         call_site = span[0]
         target_site = self.checked.call_declarations.get(call_site)
-        resolved_name = self.fn_names_by_site.get(target_site, cname or "<static>") if target_site is not None else (cname or "<static>")
+        resolved_name = (
+            self.function_names_by_site.get(target_site, callee_name or "<static>")
+            if target_site is not None else (callee_name or "<static>")
+        )
         return {
             "op": "call_static",
             "rule_family": "call",
@@ -930,24 +941,24 @@ class _Stage0FunctionLowerer:
         }
 
 
-def _iter_ir_nodes(node: object) -> list[dict[str, object]]:
+def _collect_ir_nodes(node: object) -> list[dict[str, object]]:
     """Collect every IR node dict in deterministic pre-order traversal."""
-    out: list[dict[str, object]] = []
+    nodes: list[dict[str, object]] = []
     if isinstance(node, dict) and "op" in node and "rule_family" in node:
-        out.append(node)
+        nodes.append(node)
         for key in _CHILD_KEYS:
             child = node.get(key)
             if child is not None:
-                out.extend(_iter_ir_nodes(child))
+                nodes.extend(_collect_ir_nodes(child))
         for list_key in _CHILD_LIST_KEYS:
             children = node.get(list_key)
             if isinstance(children, list):
                 for item in children:
-                    out.extend(_iter_ir_nodes(item))
+                    nodes.extend(_collect_ir_nodes(item))
     elif isinstance(node, list):
         for item in node:
-            out.extend(_iter_ir_nodes(item))
-    return out
+            nodes.extend(_collect_ir_nodes(item))
+    return nodes
 
 
 def erase_ir_proofs(ir_doc: Mapping[str, object]) -> tuple[dict[str, object], int]:
@@ -957,29 +968,29 @@ def erase_ir_proofs(ir_doc: Mapping[str, object]) -> tuple[dict[str, object], in
     def _erase_node(node: dict[str, object]) -> dict[str, object]:
         nonlocal removed
         cloned: dict[str, object] = {}
-        for k, v in node.items():
-            if k in _CHILD_KEYS and isinstance(v, dict) and "op" in v:
-                cloned[k] = _erase_node(v)
-            elif k in _CHILD_LIST_KEYS and isinstance(v, list):
+        for key, value in node.items():
+            if key in _CHILD_KEYS and isinstance(value, dict) and "op" in value:
+                cloned[key] = _erase_node(value)
+            elif key in _CHILD_LIST_KEYS and isinstance(value, list):
                 kept: list[object] = []
-                for item in v:
+                for item in value:
                     if isinstance(item, dict) and item.get("op") == "proof_ghost":
                         removed += 1
                         continue
                     kept.append(_erase_node(item) if isinstance(item, dict) and "op" in item else copy.deepcopy(item))
-                cloned[k] = kept
+                cloned[key] = kept
             else:
-                cloned[k] = copy.deepcopy(v)
+                cloned[key] = copy.deepcopy(value)
         return cloned
 
-    erased_funcs: list[dict[str, object]] = []
-    for fn in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
-        erased_frame = _erase_node(cast("dict[str, object]", fn["frame"]))
-        erased_funcs.append({
-            "name": fn["name"],
-            "span": list(cast("list[int]", fn["span"])),
-            "parameters": copy.deepcopy(fn["parameters"]),
-            "result_type": fn["result_type"],
+    erased_functions: list[dict[str, object]] = []
+    for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
+        erased_frame = _erase_node(cast("dict[str, object]", function["frame"]))
+        erased_functions.append({
+            "name": function["name"],
+            "span": list(cast("list[int]", function["span"])),
+            "parameters": copy.deepcopy(function["parameters"]),
+            "result_type": function["result_type"],
             "frame": erased_frame,
         })
 
@@ -989,7 +1000,7 @@ def erase_ir_proofs(ir_doc: Mapping[str, object]) -> tuple[dict[str, object], in
         "module": ir_doc["module"],
         "source_path": ir_doc["source_path"],
         "source_sha256": ir_doc["source_sha256"],
-        "functions": erased_funcs,
+        "functions": erased_functions,
     }
     if ir_doc["schema"] == 2:
         erased_doc["constants"] = copy.deepcopy(ir_doc["constants"])
@@ -1002,16 +1013,16 @@ def run_closed_census(ir_doc: Mapping[str, object]) -> dict[str, object]:
     unknown_sites: list[dict[str, str]] = []
     total_nodes = 0
 
-    for fn in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
-        for node in _iter_ir_nodes(fn.get("frame")):
+    for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
+        for node in _collect_ir_nodes(function.get("frame")):
             total_nodes += 1
-            fam = str(node.get("rule_family", "unknown"))
+            rule_family = str(node.get("rule_family", "unknown"))
             site_id = str(node.get("site_id", "<unknown-site>"))
             op = str(node.get("op", "<unknown-op>"))
-            if fam not in _CLOSED_FAMILY_SET:
-                unknown_sites.append({"site_id": site_id, "op": op, "rule_family": fam})
+            if rule_family not in _CLOSED_FAMILY_SET:
+                unknown_sites.append({"site_id": site_id, "op": op, "rule_family": rule_family})
             else:
-                counts[fam] += 1
+                counts[rule_family] += 1
 
     if unknown_sites:
         first = unknown_sites[0]
@@ -1035,10 +1046,10 @@ def verify_purecap_frames(ir_doc: Mapping[str, object]) -> dict[str, object]:
     total_int_slots = 0
     functions_checked = 0
 
-    for fn in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
+    for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
         functions_checked += 1
-        frame = cast("dict[str, object]", fn["frame"])
-        frame_site = str(frame.get("site_id", fn.get("name", "<frame>")))
+        frame = cast("dict[str, object]", function["frame"])
+        frame_site = str(frame.get("site_id", function.get("name", "<frame>")))
         if frame.get("dynamic_allocation") is not False:
             raise Stage0IRRefusalError(
                 "dynamic_frame_alloc_refused",
@@ -1047,26 +1058,26 @@ def verify_purecap_frames(ir_doc: Mapping[str, object]) -> dict[str, object]:
             )
         slot_kinds: dict[int, str] = {}
         for slot in cast("list[dict[str, object]]", frame.get("spill_slots", [])):
-            idx = int(cast("int", slot["slot"]))
-            sk = str(slot["slot_kind"])
-            slot_kinds[idx] = sk
-            if sk == "cap":
+            slot_index = int(cast("int", slot["slot"]))
+            slot_kind = str(slot["slot_kind"])
+            slot_kinds[slot_index] = slot_kind
+            if slot_kind == "cap":
                 total_cap_slots += 1
             else:
                 total_int_slots += 1
 
-        for node in _iter_ir_nodes(frame):
+        for node in _collect_ir_nodes(frame):
             op = str(node.get("op", ""))
             site_id = str(node.get("site_id", frame_site))
             if op in {"cap_spill", "cap_reload", "cap_move"} and "slot" in node:
-                idx = int(cast("int", node["slot"]))
-                declared_kind = slot_kinds.get(idx, str(node.get("slot_kind", "")))
+                slot_index = int(cast("int", node["slot"]))
+                declared_kind = slot_kinds.get(slot_index, str(node.get("slot_kind", "")))
                 node_kind = str(node.get("slot_kind", declared_kind))
                 if declared_kind != "cap" or node_kind != "cap":
                     raise Stage0IRRefusalError(
                         "integer_capability_spill_refused",
                         site_id,
-                        f"{op} targets slot {idx} with slot_kind={declared_kind!r}, breaking CHERI capability tag",
+                        f"{op} targets slot {slot_index} with slot_kind={declared_kind!r}, breaking CHERI capability tag",
                     )
 
     return {
@@ -1081,8 +1092,8 @@ def verify_purecap_frames(ir_doc: Mapping[str, object]) -> dict[str, object]:
 
 def verify_capability_discipline(ir_doc: Mapping[str, object]) -> None:
     """Verify no Stage-0 capability node widens bounds, raises permissions, or forges tags."""
-    for fn in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
-        for node in _iter_ir_nodes(fn.get("frame")):
+    for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
+        for node in _collect_ir_nodes(function.get("frame")):
             if node.get("rule_family") != "capability":
                 continue
             site_id = str(node.get("site_id", "<cap-site>"))
@@ -1109,8 +1120,8 @@ def verify_capability_discipline(ir_doc: Mapping[str, object]) -> None:
 
 def verify_bounded_loops(ir_doc: Mapping[str, object]) -> None:
     """Verify every loop node carries finite range or ranking/decreases bound evidence."""
-    for fn in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
-        for node in _iter_ir_nodes(fn.get("frame")):
+    for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
+        for node in _collect_ir_nodes(function.get("frame")):
             if node.get("rule_family") != "loop":
                 continue
             op = str(node.get("op", ""))
@@ -1127,8 +1138,8 @@ def verify_bounded_loops(ir_doc: Mapping[str, object]) -> None:
 
 def verify_branch_loan_restoration(ir_doc: Mapping[str, object]) -> None:
     """Verify every branch and error/failure exit restores borrowed loans."""
-    for fn in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
-        for node in _iter_ir_nodes(fn.get("frame")):
+    for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
+        for node in _collect_ir_nodes(function.get("frame")):
             if node.get("rule_family") != "branch":
                 continue
             site_id = str(node.get("site_id", "<branch-site>"))
@@ -1177,48 +1188,48 @@ def _build_ir_module(
     decls = cast("list[dict[str, object]]", ast_root.get("declarations", []))
 
     records_by_name: dict[str, dict[str, object]] = {}
-    union_ctors: set[str] = set()
+    union_constructors: set[str] = set()
     erased_proof_decls: list[dict[str, object]] = []
-    fn_names_by_site: dict[int, str] = {}
+    function_names_by_site: dict[int, str] = {}
     constants: _Constants = {}
 
     for decl in decls:
-        dkind = str(decl.get("kind", ""))
-        if dkind == "constant" and schema == 2:
+        declaration_kind = str(decl.get("kind", ""))
+        if declaration_kind == "constant" and schema == 2:
             name = _node_text(decl["name"])
             value = _unwrap_group(cast("dict[str, object]", decl["value"]))
-            rep = _node_text(decl["type"])
-            if value["kind"] != "nat" or rep not in _UNSIGNED:
+            runtime_type = _node_text(decl["type"])
+            if value["kind"] != "nat" or runtime_type not in _UNSIGNED:
                 raise Stage0IRRefusalError("unsupported_constant", name, "expected an unsigned integer literal")
-            constants[name] = {"type": rep, "literal": value["value"], "span": decl["span"]}
-        elif dkind == "record":
+            constants[name] = {"type": runtime_type, "literal": value["value"], "span": decl["span"]}
+        elif declaration_kind == "record":
             records_by_name[_node_text(decl["name"])] = decl
-        elif dkind == "union":
-            uname = _node_text(decl["name"])
+        elif declaration_kind == "union":
+            union_name = _node_text(decl["name"])
             for ctor in cast("list[dict[str, object]]", decl.get("constructors", [])):
-                cname = _node_text(ctor["name"])
-                union_ctors.add(cname)
-                union_ctors.add(f"{uname}.{cname}")
-        elif dkind in {"theorem", "lemma", "definition"}:
+                constructor_name = _node_text(ctor["name"])
+                union_constructors.add(constructor_name)
+                union_constructors.add(f"{union_name}.{constructor_name}")
+        elif declaration_kind in {"theorem", "lemma", "definition"}:
             erased_proof_decls.append({
                 "name": _node_text(decl["name"]),
-                "kind": dkind,
+                "kind": declaration_kind,
                 "span": list(cast("list[int]", decl["span"])),
             })
-        elif dkind == "function":
+        elif declaration_kind == "function":
             site = cast("list[int]", decl["span"])[0]
-            fn_names_by_site[site] = _node_text(decl["name"])
+            function_names_by_site[site] = _node_text(decl["name"])
 
-    cap_records: set[str] = set()
+    capability_records: set[str] = set()
     changed = True
     while changed:
         changed = False
-        for rname, rdecl in records_by_name.items():
-            if rname in cap_records:
+        for record_name, record_node in records_by_name.items():
+            if record_name in capability_records:
                 continue
-            for fld in cast("list[dict[str, object]]", rdecl.get("fields", [])):
-                if _type_contains_capability(fld.get("type"), cap_records, records_by_name):
-                    cap_records.add(rname)
+            for field_node in cast("list[dict[str, object]]", record_node.get("fields", [])):
+                if _type_contains_capability(field_node.get("type"), capability_records, records_by_name):
+                    capability_records.add(record_name)
                     changed = True
                     break
 
@@ -1228,19 +1239,19 @@ def _build_ir_module(
         if decl.get("kind") != "function" or decl.get("body") is None:
             continue
         site = cast("list[int]", decl["span"])[0]
-        fname = _node_text(decl["name"])
-        sig = checked.runtime.signatures.get(site)
-        if sig is None:
-            raise ValueError(f"function {fname!r} in {source_rel} lacks a checked runtime signature")
+        function_name = _node_text(decl["name"])
+        signature = checked.runtime.signatures.get(site)
+        if signature is None:
+            raise ValueError(f"function {function_name!r} in {source_rel} lacks a checked runtime signature")
         lowerer = _Stage0FunctionLowerer(
             module_name,
             decl,
-            sig,
+            signature,
             checked,
-            cap_records,
+            capability_records,
             records_by_name,
-            union_ctors,
-            fn_names_by_site,
+            union_constructors,
+            function_names_by_site,
             schema=schema,
             constants=constants,
             emit_proof_ghosts=emit_proof_ghosts,
@@ -1328,12 +1339,12 @@ def _exercise_negative_controls(base_ir: Mapping[str, object]) -> list[dict[str,
     """Mutate a valid Stage-0 IR module in 5 independent ways and verify every refusal."""
     results: list[dict[str, object]] = []
 
-    def _first_seq_stmts(doc: dict[str, object]) -> tuple[str, list[dict[str, object]]]:
-        fn = cast("list[dict[str, object]]", doc["functions"])[0]
-        frame = cast("dict[str, object]", fn["frame"])
+    def _first_function_statements(doc: dict[str, object]) -> tuple[str, list[dict[str, object]]]:
+        function = cast("list[dict[str, object]]", doc["functions"])[0]
+        frame = cast("dict[str, object]", function["frame"])
         body = cast("dict[str, object]", frame["body"])
         stmts = cast("list[dict[str, object]]", body["stmts"])
-        return str(fn["name"]), stmts
+        return str(function["name"]), stmts
 
     def _expect_refusal(control_name: str, mutated: dict[str, object]) -> None:
         try:
@@ -1353,96 +1364,96 @@ def _exercise_negative_controls(base_ir: Mapping[str, object]) -> list[dict[str,
             raise AssertionError(f"negative control {control_name!r} unexpectedly passed Stage-0 validation")
 
     # 1. Unknown IR constructor outside the 9 closed rule families
-    m_unknown = copy.deepcopy(dict(base_ir))
-    fn_name, stmts = _first_seq_stmts(m_unknown)
+    unknown_op_ir = copy.deepcopy(dict(base_ir))
+    function_name, stmts = _first_function_statements(unknown_op_ir)
     stmts.insert(0, {
         "op": "vector_shuffle_lane",
         "rule_family": "unknown",
-        "site_id": f"{fn_name}@neg:unknown_op",
+        "site_id": f"{function_name}@neg:unknown_op",
         "span": [0, 0],
     })
-    _expect_refusal("unknown_ir_op_refused", m_unknown)
+    _expect_refusal("unknown_ir_op_refused", unknown_op_ir)
 
     # 2. Capability bound widening / permission escalation
-    m_widen = copy.deepcopy(dict(base_ir))
-    fn_name, stmts = _first_seq_stmts(m_widen)
+    widened_bounds_ir = copy.deepcopy(dict(base_ir))
+    function_name, stmts = _first_function_statements(widened_bounds_ir)
     stmts.insert(0, {
         "op": "cap_narrow",
         "rule_family": "capability",
-        "site_id": f"{fn_name}@neg:cap_bound_widen",
+        "site_id": f"{function_name}@neg:cap_bound_widen",
         "span": [0, 0],
         "bounds_checked": False,
         "widens_bounds": True,
     })
-    _expect_refusal("capability_bound_widening_refused", m_widen)
+    _expect_refusal("capability_bound_widening_refused", widened_bounds_ir)
 
     # 3. Spilling a capability into an integer slot
-    m_spill = copy.deepcopy(dict(base_ir))
-    fn = cast("list[dict[str, object]]", m_spill["functions"])[0]
-    frame = cast("dict[str, object]", fn["frame"])
+    integer_spill_ir = copy.deepcopy(dict(base_ir))
+    function = cast("list[dict[str, object]]", integer_spill_ir["functions"])[0]
+    frame = cast("dict[str, object]", function["frame"])
     slots = cast("list[dict[str, object]]", frame["spill_slots"])
-    int_slot_idx = next(
-        (int(cast("int", s["slot"])) for s in slots if s.get("slot_kind") == "int"),
+    integer_slot = next(
+        (int(cast("int", slot["slot"])) for slot in slots if slot.get("slot_kind") == "int"),
         len(slots),
     )
-    if int_slot_idx == len(slots):
-        slots.append({"slot": int_slot_idx, "name": "_neg_int_slot", "slot_kind": "int", "type": "usize"})
-    _, stmts = _first_seq_stmts(m_spill)
+    if integer_slot == len(slots):
+        slots.append({"slot": integer_slot, "name": "_neg_int_slot", "slot_kind": "int", "type": "usize"})
+    _, stmts = _first_function_statements(integer_spill_ir)
     stmts.insert(0, {
         "op": "cap_spill",
         "rule_family": "capability",
-        "site_id": f"{fn['name']}@neg:int_cap_spill",
+        "site_id": f"{function['name']}@neg:int_cap_spill",
         "span": [0, 0],
         "src": "pkt",
-        "slot": int_slot_idx,
+        "slot": integer_slot,
         "slot_kind": "int",
     })
-    _expect_refusal("integer_capability_spill_refused", m_spill)
+    _expect_refusal("integer_capability_spill_refused", integer_spill_ir)
 
     # 4. Data-dependent unbounded loop without decreases/finite-range evidence
-    m_loop = copy.deepcopy(dict(base_ir))
-    fn_name, stmts = _first_seq_stmts(m_loop)
+    unbounded_loop_ir = copy.deepcopy(dict(base_ir))
+    function_name, stmts = _first_function_statements(unbounded_loop_ir)
     stmts.insert(0, {
         "op": "loop_bounded",
         "rule_family": "loop",
-        "site_id": f"{fn_name}@neg:unbounded_loop",
+        "site_id": f"{function_name}@neg:unbounded_loop",
         "span": [0, 0],
         "bounded": False,
         "bound_kind": "unbounded",
         "body": {
             "op": "nop",
             "rule_family": "sequence",
-            "site_id": f"{fn_name}@neg:loop_body",
+            "site_id": f"{function_name}@neg:loop_body",
             "span": [0, 0],
         },
     })
-    _expect_refusal("unbounded_loop_refused", m_loop)
+    _expect_refusal("unbounded_loop_refused", unbounded_loop_ir)
 
     # 5. Missing loan restoration on error/failure exit
-    m_loan = copy.deepcopy(dict(base_ir))
-    fn_name, stmts = _first_seq_stmts(m_loan)
+    unrestored_loan_ir = copy.deepcopy(dict(base_ir))
+    function_name, stmts = _first_function_statements(unrestored_loan_ir)
     stmts.insert(0, {
         "op": "branch",
         "rule_family": "branch",
-        "site_id": f"{fn_name}@neg:missing_err_restore",
+        "site_id": f"{function_name}@neg:missing_err_restore",
         "span": [0, 0],
         "loans_balanced": False,
         "all_exits_restore_loans": False,
         "then": {
             "op": "fail_exit",
             "rule_family": "branch",
-            "site_id": f"{fn_name}@neg:fail_exit_unrestored",
+            "site_id": f"{function_name}@neg:fail_exit_unrestored",
             "span": [0, 0],
             "loans_restored": False,
         },
         "else": {
             "op": "nop",
             "rule_family": "sequence",
-            "site_id": f"{fn_name}@neg:else_nop",
+            "site_id": f"{function_name}@neg:else_nop",
             "span": [0, 0],
         },
     })
-    _expect_refusal("missing_error_exit_restoration_refused", m_loan)
+    _expect_refusal("missing_error_exit_restoration_refused", unrestored_loan_ir)
 
     return results
 
@@ -1476,19 +1487,19 @@ def qualify_native_stage0_ir(root: Path, *, replay_rocq: bool = True) -> dict[st
         cast("dict[str, object]", first_slice_rep["erased_ir"]),
     )
 
-    def _client_summary(rep: Mapping[str, object]) -> dict[str, object]:
+    def _client_summary(report: Mapping[str, object]) -> dict[str, object]:
         return {
-            "module": rep["module"],
-            "source_path": rep["source_path"],
-            "source_sha256": rep["source_sha256"],
-            "function_count": len(cast("list[object]", rep["functions"])),
-            "function_names": [fn["name"] for fn in cast("list[dict[str, object]]", rep["functions"])],
-            "erased_proof_declaration_count": len(cast("list[object]", rep["erased_proof_declarations"])),
-            "erased_proof_site_count": len(cast("list[object]", rep["erased_proof_sites"])),
-            "census": rep["census"],
-            "pre_erasure_census": rep["pre_erasure_census"],
-            "purecap_frame_check": rep["purecap_frame_check"],
-            "proof_erasure": rep["proof_erasure"],
+            "module": report["module"],
+            "source_path": report["source_path"],
+            "source_sha256": report["source_sha256"],
+            "function_count": len(cast("list[object]", report["functions"])),
+            "function_names": [function["name"] for function in cast("list[dict[str, object]]", report["functions"])],
+            "erased_proof_declaration_count": len(cast("list[object]", report["erased_proof_declarations"])),
+            "erased_proof_site_count": len(cast("list[object]", report["erased_proof_sites"])),
+            "census": report["census"],
+            "pre_erasure_census": report["pre_erasure_census"],
+            "purecap_frame_check": report["purecap_frame_check"],
+            "proof_erasure": report["proof_erasure"],
         }
 
     return {

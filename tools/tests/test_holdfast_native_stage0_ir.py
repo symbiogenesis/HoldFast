@@ -84,15 +84,15 @@ def _clients_lowering_and_erasure_case() -> None:
         f"unexpected RULE_FAMILIES: {native_stage0_ir.RULE_FAMILIES!r}",
     )
     for rel in (Path("examples/first_slice.hf"), Path("examples/copy_service.hf")):
-        rep = native_stage0_ir.lower_source_to_stage0_ir(ROOT, rel)
-        ensure(sha256_bytes(canonical_bytes(rep) + b"\n") == _V1_EXPORTS[rel.name], f"reviewed v1 export changed for {rel}")
-        ensure(rep.get("schema") == 1, f"unexpected schema for {rel}: {rep.get('schema')!r}")
+        report = native_stage0_ir.lower_source_to_stage0_ir(ROOT, rel)
+        ensure(sha256_bytes(canonical_bytes(report) + b"\n") == _V1_EXPORTS[rel.name], f"reviewed v1 export changed for {rel}")
+        ensure(report.get("schema") == 1, f"unexpected schema for {rel}: {report.get('schema')!r}")
         ensure(
-            rep.get("scope") == "holdfast-native-stage0-ir-v1",
-            f"unexpected scope for {rel}: {rep.get('scope')!r}",
+            report.get("scope") == "holdfast-native-stage0-ir-v1",
+            f"unexpected scope for {rel}: {report.get('scope')!r}",
         )
 
-        census = cast("dict[str, object]", rep["census"])
+        census = cast("dict[str, object]", report["census"])
         ensure(census.get("unknown_sites") == [], f"unexpected unknown_sites for {rel}: {census!r}")
         ensure(
             census.get("closed_families") == list(EXPECTED_RULE_FAMILIES),
@@ -100,10 +100,10 @@ def _clients_lowering_and_erasure_case() -> None:
         )
         counts = cast("dict[str, int]", census["family_counts"])
         ensure(set(counts) == set(EXPECTED_RULE_FAMILIES), f"missing families in {rel}: {counts!r}")
-        for fam, count in counts.items():
-            ensure(count > 0, f"expected positive node count for family {fam!r} in {rel}, got {count}")
+        for rule_family, count in counts.items():
+            ensure(count > 0, f"expected positive node count for family {rule_family!r} in {rel}, got {count}")
 
-        frame_check = cast("dict[str, object]", rep["purecap_frame_check"])
+        frame_check = cast("dict[str, object]", report["purecap_frame_check"])
         ensure(frame_check.get("passed") is True, f"purecap frame check failed for {rel}: {frame_check!r}")
         ensure(
             frame_check.get("dynamic_allocation_sites") == [],
@@ -114,11 +114,11 @@ def _clients_lowering_and_erasure_case() -> None:
             f"integer capability spill detected in {rel}: {frame_check!r}",
         )
 
-        erasure = cast("dict[str, object]", rep["proof_erasure"])
+        erasure = cast("dict[str, object]", report["proof_erasure"])
         ensure(erasure.get("byte_identical") is True, f"proof erasure not byte-identical for {rel}: {erasure!r}")
 
-        pre_ir = cast("dict[str, object]", rep["pre_erasure_ir"])
-        erased_ir = cast("dict[str, object]", rep["erased_ir"])
+        pre_ir = cast("dict[str, object]", report["pre_erasure_ir"])
+        erased_ir = cast("dict[str, object]", report["erased_ir"])
         re_erased, _ = native_stage0_ir.erase_ir_proofs(pre_ir)
         ensure(
             canonical_bytes(re_erased) == canonical_bytes(erased_ir),
@@ -156,10 +156,10 @@ def _copy_export_case() -> None:
     service = _export("copy_service.hf")
     constants = service["constants"]
     ensure(len(constants) == 14, "incomplete copy-service constant inventory")
-    frames = {fn["name"]: fn["frame"] for fn in service["functions"]}
+    frames = {function["name"]: function["frame"] for function in service["functions"]}
     for name, frame in frames.items():
         slots = {slot["name"] for slot in frame["spill_slots"]}
-        for node in native_stage0_ir._iter_ir_nodes(frame):
+        for node in native_stage0_ir._collect_ir_nodes(frame):
             if node["op"] == "var":
                 ensure(node["name"] in slots | {"u8", "u32", "usize"}, f"unresolved variable in {name}")
             if "constant" in node:
@@ -168,10 +168,10 @@ def _copy_export_case() -> None:
                        f"stale constant in {name}")
     for name, ctor in (("Submit", "Writing"), ("Take", "Reclaimed"), ("CanSubmit", "Free"),
                        ("CanTake", "Accepted"), ("HasLiveRequestId", "Free")):
-        nodes = cast("list[Row]", native_stage0_ir._iter_ir_nodes(frames[name]))
-        ensure([n["ctor"] for n in nodes if n["op"] == "pattern_test"] == [ctor], f"wrong test in {name}")
+        nodes = cast("list[Row]", native_stage0_ir._collect_ir_nodes(frames[name]))
+        ensure([node["ctor"] for node in nodes if node["op"] == "pattern_test"] == [ctor], f"wrong test in {name}")
         if name in {"Submit", "Take"}:
-            uses = {n["constant"]: int(n["literal"]) for n in nodes if "constant" in n}
+            uses = {node["constant"]: int(node["literal"]) for node in nodes if "constant" in node}
             ensure(uses["META_BYTES"] == 1024 and uses["STAGING_BYTES"] == 262144, f"wrong {name} guards")
 
     def arms(name: str) -> dict[str, Row]:
@@ -196,13 +196,13 @@ def _copy_export_case() -> None:
             test = test["left"]
         ensure(test["op"] == "pattern_test" and test["value"]["name"] == "next"
                and test["ctor"] == states[(index + 1) % len(states)], f"wrong transition from {state}")
-    for name, rep in (("LowByte", "u8"), ("UsizeToU32", "u32")):
+    for name, target_type in (("LowByte", "u8"), ("UsizeToU32", "u32")):
         conversion = arms(name)
         scrutinee = frames[name]["body"]["stmts"][0]["scrutinee"]
-        ensure(scrutinee["intrinsic"] == "TryFrom" and scrutinee["target"]["name"] == rep, f"wrong {name} conversion")
+        ensure(scrutinee["intrinsic"] == "TryFrom" and scrutinee["target"]["name"] == target_type, f"wrong {name} conversion")
         ok, err = conversion["Ok"], conversion["Err"]
         slot, = ok["bindings"]
-        ensure(slot == frames[name]["spill_slots"][slot["slot"]] and slot["type"] == rep
+        ensure(slot == frames[name]["spill_slots"][slot["slot"]] and slot["type"] == target_type
                and slot["slot_kind"] == "int" and returned(ok)["name"] == slot["name"], f"lost {name} payload")
         ensure(err["bindings"] == [None] and returned(err)["literal"] == "0", f"wrong {name} fallback")
 
@@ -228,7 +228,7 @@ def _projected_packet_case() -> None:
     )
     for control in ("source mode", "borrow mode", "width", "wrong checksum", "aliased copy", "writable view"):
         mutant = copy.deepcopy(packet)
-        functions = {fn["name"]: fn for fn in mutant["functions"]}
+        functions = {function["name"]: function for function in mutant["functions"]}
         body = functions["PrepareAndValidatePacket"]["frame"]["body"]["stmts"]
         copy_body = functions["CopyPacketToDst"]["frame"]["body"]["stmts"]
         if control == "source mode":
@@ -276,7 +276,7 @@ def _payload_case() -> None:
     )
     for control in ("width", "mode", "arguments", "alias", "stage"):
         mutant = copy.deepcopy(service)
-        frames = {fn["name"]: fn["frame"]["body"]["stmts"] for fn in mutant["functions"]}
+        frames = {function["name"]: function["frame"]["body"]["stmts"] for function in mutant["functions"]}
         if control == "width":
             frames["Submit"][13]["expr"]["args"][1]["name"] = "extent"
         elif control == "mode":
@@ -334,14 +334,14 @@ def _projected_slot_case() -> None:
         native_slot_replay.project(stale)
     ensure("stale constant" in str(refused.exception), "changed capacity missed its binding")
     moved = copy.deepcopy(service)
-    submit, = [fn for fn in moved["functions"] if fn["name"] == "Submit"]
+    submit, = [function for function in moved["functions"] if function["name"] == "Submit"]
     submit["frame"]["body"]["stmts"][24]["place"] = "ring.Consumed"
     with raises(ValueError) as boundary:
         native_slot_replay.project(moved)
     ensure("wrong metadata commit boundary" in str(boundary.exception), "lost the Submit fragment boundary")
     for alias in ("spill", "destination"):
         changed_frame = copy.deepcopy(service)
-        frame, = [fn["frame"] for fn in changed_frame["functions"] if fn["name"] == "Submit"]
+        frame, = [function["frame"] for function in changed_frame["functions"] if function["name"] == "Submit"]
         transition = frame["body"]["stmts"][22]
         transition["slot"] = 11
         if alias == "spill":
@@ -356,7 +356,7 @@ def _projected_slot_case() -> None:
         ensure(expected in str(collision.exception), f"metadata offset collision: {collision.exception}")
     for control in ("wrong ReadU32 parameter modes", "unsupported u32 byte shift"):
         bad_word = copy.deepcopy(service)
-        reader, = [fn for fn in bad_word["functions"] if fn["name"] == "ReadU32"]
+        reader, = [function for function in bad_word["functions"] if function["name"] == "ReadU32"]
         if control == "wrong ReadU32 parameter modes":
             reader["parameters"][0]["mode"] = "ref"
         else:
@@ -369,7 +369,7 @@ def _projected_slot_case() -> None:
         "word load shift", "word store shift", "aliased length", "cleared operation", "publication state",
     ):
         mutant = copy.deepcopy(service)
-        frames = {fn["name"]: fn["frame"]["body"]["stmts"] for fn in mutant["functions"]}
+        frames = {function["name"]: function["frame"]["body"]["stmts"] for function in mutant["functions"]}
         if control == "reader guard":
             arms = frames["CanTransitionSlot"][0]["arms"]
             terminal, = (arm for arm in arms if arm["ctor"] == "Terminal")
@@ -453,7 +453,7 @@ public Unit Halve(ref Span<byte> data)
             path.write_text(source.replace("(data[0]) /= 2;", local), encoding="utf-8")
             report = native_stage0_ir.lower_source_to_stage0_ir(ROOT, path, schema=schema)
             frame = cast("list[Row]", report["functions"])[0]["frame"]
-            writes = [node for node in native_stage0_ir._iter_ir_nodes(frame) if node["rule_family"] == "write"]
+            writes = [node for node in native_stage0_ir._collect_ir_nodes(frame) if node["rule_family"] == "write"]
             ensure([(write["op"], write.get("operator")) for write in writes] == [("place_write", "/="), ("mem_write", None)],
                    f"schema {schema} changed the local compound or plain indexed store: {writes}")
 
@@ -463,8 +463,8 @@ def _negative_controls_case() -> None:
     base_ir = cast("dict[str, object]", first_rep["erased_ir"])
 
     def _first_seq(doc: dict[str, object]) -> list[dict[str, object]]:
-        fn = cast("list[dict[str, object]]", doc["functions"])[0]
-        frame = cast("dict[str, object]", fn["frame"])
+        function = cast("list[dict[str, object]]", doc["functions"])[0]
+        frame = cast("dict[str, object]", function["frame"])
         body = cast("dict[str, object]", frame["body"])
         return cast("list[dict[str, object]]", body["stmts"])
 

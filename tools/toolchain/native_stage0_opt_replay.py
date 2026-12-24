@@ -157,7 +157,7 @@ def _cases() -> Iterator[list[Node]]:
 def _program(stmts: list[Node]) -> Node:
     body = _node("seq", "sequence", stmts=stmts)
     frame = _node("frame", "frame", spill_slots=[], dynamic_allocation=False, body=body)
-    for i, site in enumerate(native_stage0_ir._iter_ir_nodes(frame)):
+    for i, site in enumerate(native_stage0_ir._collect_ir_nodes(frame)):
         site["site_id"] = f"Replay.Run#{i}"
     return {"schema": 2, "module": "Replay", "functions": [{"name": "Run", "frame": frame}]}
 

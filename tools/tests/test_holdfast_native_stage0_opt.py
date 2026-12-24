@@ -171,7 +171,7 @@ def _wrong_fold_case() -> None:
 
 
 def _wrong_destination_case() -> None:
-    original = native_stage0_opt._opt_node
+    original = native_stage0_opt._optimize_node
 
     def redirect_move(node: dict[str, object], counts: dict[str, int]) -> dict[str, object]:
         optimized = original(node, counts)
@@ -179,7 +179,7 @@ def _wrong_destination_case() -> None:
             optimized["dst"] = "x"
         return optimized
 
-    with patch.object(native_stage0_opt, "_opt_node", redirect_move), TestCase().assertRaises(RuntimeError) as refused:
+    with patch.object(native_stage0_opt, "_optimize_node", redirect_move), TestCase().assertRaises(RuntimeError) as refused:
         native_stage0_opt.qualify_native_stage0_opt(ROOT)
     detail = str(refused.exception)
     ensure("native_stage0_opt_cases.v" in detail and "Unable to unify" in detail,

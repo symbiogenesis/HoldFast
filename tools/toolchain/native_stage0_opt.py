@@ -167,12 +167,12 @@ def _eval_nat_binop(op: str, left: int, right: int) -> int | bool | None:
 
 def _count_nodes(ir_doc: Mapping[str, object]) -> int:
     total = 0
-    for fn in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
-        total += len(native_stage0_ir._iter_ir_nodes(fn.get("frame")))
+    for function in cast("list[dict[str, object]]", ir_doc.get("functions", [])):
+        total += len(native_stage0_ir._collect_ir_nodes(function.get("frame")))
     return total
 
 
-def _opt_node(node: dict[str, object], counts: dict[str, int]) -> dict[str, object]:
+def _optimize_node(node: dict[str, object], counts: dict[str, int]) -> dict[str, object]:
     op = str(node.get("op", ""))
 
     if op == "proof_ghost":
@@ -180,7 +180,7 @@ def _opt_node(node: dict[str, object], counts: dict[str, int]) -> dict[str, obje
         return _make_nop(node)
 
     if op == "cap_attenuate":
-        cap_child = _opt_node(cast("dict[str, object]", node["cap"]), counts) if isinstance(node.get("cap"), dict) else None
+        cap_child = _optimize_node(cast("dict[str, object]", node["cap"]), counts) if isinstance(node.get("cap"), dict) else None
         if node.get("keep_read") is True and node.get("keep_write") is True:
             counts["cap_attenuate_identity"] += 1
             moved: dict[str, object] = {
@@ -199,12 +199,12 @@ def _opt_node(node: dict[str, object], counts: dict[str, int]) -> dict[str, obje
 
     if op == "scalar_unary":
         operator = str(node.get("operator", ""))
-        inner = _opt_node(cast("dict[str, object]", node["expr"]), counts)
+        inner = _optimize_node(cast("dict[str, object]", node["expr"]), counts)
         if operator == "!":
-            bval = _parse_bool_const(inner)
-            if bval is not None:
+            bool_value = _parse_bool_const(inner)
+            if bool_value is not None:
                 counts["const_fold"] += 1
-                return _make_bool_const(node, not bval)
+                return _make_bool_const(node, not bool_value)
         elif operator == "+":
             counts["algebraic_identity"] += 1
             return inner
@@ -214,12 +214,12 @@ def _opt_node(node: dict[str, object], counts: dict[str, int]) -> dict[str, obje
 
     if op == "scalar_binary":
         operator = str(node.get("operator", ""))
-        left = _opt_node(cast("dict[str, object]", node["left"]), counts)
-        right = _opt_node(cast("dict[str, object]", node["right"]), counts)
-        l_int = _parse_int_const(left)
-        r_int = _parse_int_const(right)
-        if operator in _FOLDABLE_BINOPS and l_int is not None and r_int is not None:
-            folded = _eval_nat_binop(operator, l_int, r_int)
+        left = _optimize_node(cast("dict[str, object]", node["left"]), counts)
+        right = _optimize_node(cast("dict[str, object]", node["right"]), counts)
+        left_integer = _parse_int_const(left)
+        right_integer = _parse_int_const(right)
+        if operator in _FOLDABLE_BINOPS and left_integer is not None and right_integer is not None:
+            folded = _eval_nat_binop(operator, left_integer, right_integer)
             if isinstance(folded, bool):
                 counts["const_fold"] += 1
                 return _make_bool_const(node, folded)
@@ -229,16 +229,16 @@ def _opt_node(node: dict[str, object], counts: dict[str, int]) -> dict[str, obje
         # Definedness-preserving algebraic identities ONLY.
         # x * 0 -> 0 and x & 0 -> 0 are intentionally EXCLUDED because reading a
         # capability register in an arithmetic expression traps (eval_expr = None).
-        if l_int == 0 and operator in _LEFT_ZERO_IDENTITIES:
+        if left_integer == 0 and operator in _LEFT_ZERO_IDENTITIES:
             counts["algebraic_identity"] += 1
             return right
-        if r_int == 0 and operator in _RIGHT_ZERO_IDENTITIES:
+        if right_integer == 0 and operator in _RIGHT_ZERO_IDENTITIES:
             counts["algebraic_identity"] += 1
             return left
-        if l_int == 1 and operator == "*":
+        if left_integer == 1 and operator == "*":
             counts["algebraic_identity"] += 1
             return right
-        if r_int == 1 and operator == "*":
+        if right_integer == 1 and operator == "*":
             counts["algebraic_identity"] += 1
             return left
         cloned = copy.deepcopy(node)
@@ -247,26 +247,26 @@ def _opt_node(node: dict[str, object], counts: dict[str, int]) -> dict[str, obje
         return cloned
 
     if op == "branch":
-        cond = _opt_node(cast("dict[str, object]", node["cond"]), counts)
-        then_b = _opt_node(cast("dict[str, object]", node["then"]), counts)
-        else_b = _opt_node(cast("dict[str, object]", node["else"]), counts)
-        bval = _parse_bool_const(cond)
-        if bval is not None:
+        cond = _optimize_node(cast("dict[str, object]", node["cond"]), counts)
+        then_branch = _optimize_node(cast("dict[str, object]", node["then"]), counts)
+        else_branch = _optimize_node(cast("dict[str, object]", node["else"]), counts)
+        bool_value = _parse_bool_const(cond)
+        if bool_value is not None:
             counts["dead_branch_elim"] += 1
-            return then_b if bval else else_b
-        ival = _parse_int_const(cond)
-        if ival is not None:
+            return then_branch if bool_value else else_branch
+        int_value = _parse_int_const(cond)
+        if int_value is not None:
             counts["dead_branch_elim"] += 1
-            return else_b if ival == 0 else then_b
+            return else_branch if int_value == 0 else then_branch
         cloned = copy.deepcopy(node)
         cloned["cond"] = cond
-        cloned["then"] = then_b
-        cloned["else"] = else_b
+        cloned["then"] = then_branch
+        cloned["else"] = else_branch
         return cloned
 
     if op == "loop_bounded":
-        cond = _opt_node(cast("dict[str, object]", node["cond"]), counts) if isinstance(node.get("cond"), dict) else None
-        body = _opt_node(cast("dict[str, object]", node["body"]), counts) if isinstance(node.get("body"), dict) else None
+        cond = _optimize_node(cast("dict[str, object]", node["cond"]), counts) if isinstance(node.get("cond"), dict) else None
+        body = _optimize_node(cast("dict[str, object]", node["body"]), counts) if isinstance(node.get("body"), dict) else None
         if node.get("bound") == 0:
             counts["zero_loop_elim"] += 1
             return _make_nop(node)
@@ -289,12 +289,12 @@ def _opt_node(node: dict[str, object], counts: dict[str, int]) -> dict[str, obje
                 counts["dead_after_fail_exit"] += 1
                 continue
             if isinstance(item, dict) and "op" in item:
-                opt_item = _opt_node(item, counts)
-                if opt_item.get("op") == "nop":
+                optimized_item = _optimize_node(item, counts)
+                if optimized_item.get("op") == "nop":
                     counts["nop_seq_elim"] += 1
                     continue
-                kept.append(opt_item)
-                if opt_item.get("op") == "fail_exit":
+                kept.append(optimized_item)
+                if optimized_item.get("op") == "fail_exit":
                     terminated = True
             else:
                 kept.append(copy.deepcopy(item))
@@ -303,28 +303,28 @@ def _opt_node(node: dict[str, object], counts: dict[str, int]) -> dict[str, obje
         return cloned
 
     cloned = {}
-    for k, v in node.items():
-        if k in native_stage0_ir._CHILD_KEYS and isinstance(v, dict) and "op" in v:
-            cloned[k] = _opt_node(v, counts)
-        elif k in native_stage0_ir._CHILD_LIST_KEYS and isinstance(v, list):
-            cloned[k] = [
-                _opt_node(item, counts) if isinstance(item, dict) and "op" in item else copy.deepcopy(item)
-                for item in v
+    for key, value in node.items():
+        if key in native_stage0_ir._CHILD_KEYS and isinstance(value, dict) and "op" in value:
+            cloned[key] = _optimize_node(value, counts)
+        elif key in native_stage0_ir._CHILD_LIST_KEYS and isinstance(value, list):
+            cloned[key] = [
+                _optimize_node(item, counts) if isinstance(item, dict) and "op" in item else copy.deepcopy(item)
+                for item in value
             ]
         else:
-            cloned[k] = copy.deepcopy(v)
+            cloned[key] = copy.deepcopy(value)
     return cloned
 
 
 def _rewrite_once(ir_doc: Mapping[str, object]) -> tuple[dict[str, object], dict[str, int]]:
     counts = dict.fromkeys(PASS_NAMES, 0)
     out = copy.deepcopy(dict(ir_doc))
-    new_funcs: list[dict[str, object]] = []
-    for fn in cast("list[dict[str, object]]", out.get("functions", [])):
-        fn_copy = copy.deepcopy(fn)
-        fn_copy["frame"] = _opt_node(cast("dict[str, object]", fn["frame"]), counts)
-        new_funcs.append(fn_copy)
-    out["functions"] = new_funcs
+    optimized_functions: list[dict[str, object]] = []
+    for function in cast("list[dict[str, object]]", out.get("functions", [])):
+        function_copy = copy.deepcopy(function)
+        function_copy["frame"] = _optimize_node(cast("dict[str, object]", function["frame"]), counts)
+        optimized_functions.append(function_copy)
+    out["functions"] = optimized_functions
     return out, counts
 
 
@@ -353,16 +353,16 @@ def verify_optimization_step(before_ir: Mapping[str, object], after_ir: Mapping[
     native_stage0_ir._validate_stage0_ir(after_ir)
 
     before_by_site = {
-        str(n.get("site_id", "")): n
-        for fn in cast("list[dict[str, object]]", before_ir.get("functions", []))
-        for n in native_stage0_ir._iter_ir_nodes(fn.get("frame"))
-        if n.get("site_id")
+        str(node.get("site_id", "")): node
+        for function in cast("list[dict[str, object]]", before_ir.get("functions", []))
+        for node in native_stage0_ir._collect_ir_nodes(function.get("frame"))
+        if node.get("site_id")
     }
     after_by_site = {
-        str(n.get("site_id", "")): n
-        for fn in cast("list[dict[str, object]]", after_ir.get("functions", []))
-        for n in native_stage0_ir._iter_ir_nodes(fn.get("frame"))
-        if n.get("site_id")
+        str(node.get("site_id", "")): node
+        for function in cast("list[dict[str, object]]", after_ir.get("functions", []))
+        for node in native_stage0_ir._collect_ir_nodes(function.get("frame"))
+        if node.get("site_id")
     }
     for site_id, before_node in before_by_site.items():
         after_node = after_by_site.get(site_id)
@@ -721,16 +721,16 @@ def qualify_native_stage0_opt(root: Path, *, replay_rocq: bool = True) -> dict[s
     copy_service_report = optimize_source(root, _COPY_SERVICE_PATH, schema=2)
     negative_controls = _exercise_opt_negative_controls()
 
-    def _summary(rep: Mapping[str, object]) -> dict[str, object]:
+    def _summary(report: Mapping[str, object]) -> dict[str, object]:
         return {
-            "module": rep["module"],
-            "input_ir_sha256": rep["input_ir_sha256"],
-            "optimized_ir_sha256": rep["optimized_ir_sha256"],
-            "nodes_before": rep["nodes_before"],
-            "nodes_after": rep["nodes_after"],
-            "rewrites_by_pass": rep["rewrites_by_pass"],
-            "total_rewrites": rep["total_rewrites"],
-            "idempotent": rep["idempotent"],
+            "module": report["module"],
+            "input_ir_sha256": report["input_ir_sha256"],
+            "optimized_ir_sha256": report["optimized_ir_sha256"],
+            "nodes_before": report["nodes_before"],
+            "nodes_after": report["nodes_after"],
+            "rewrites_by_pass": report["rewrites_by_pass"],
+            "total_rewrites": report["total_rewrites"],
+            "idempotent": report["idempotent"],
         }
 
     return {
