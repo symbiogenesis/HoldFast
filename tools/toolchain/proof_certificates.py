@@ -78,11 +78,11 @@ class VersionedEGraph:
         self.elab = elaborator
         self.nodes: list[_Term] = []
         self.term_to_id: dict[_Term, int] = {}
-        self.parent: list[int] = []
-        self.classes: dict[int, list[int]] = {}
+        self.union_parent: list[int] = []
+        self.class_members: dict[int, list[int]] = {}
         self.parents_of_class: dict[int, list[int]] = {}
-        self.sig_table: dict[tuple[object, ...], int] = {}
-        self.adj: dict[int, list[_ProofEdge]] = defaultdict(list)
+        self.signature_table: dict[tuple[object, ...], int] = {}
+        self.proof_edges: dict[int, list[_ProofEdge]] = defaultdict(list)
         self.merge_count = 0
 
         self._undo_trail: list[tuple[object, ...]] = []
@@ -97,49 +97,49 @@ class VersionedEGraph:
         """Roll back every node, union, signature entry, and proof edge in the top version."""
         if not self._versions:
             raise ValueError("cannot pop from empty VersionedEGraph version stack")
-        n_nodes, n_undo, old_merges = self._versions.pop()
-        self.merge_count = old_merges
-        while len(self._undo_trail) > n_undo:
+        node_count, trail_length, previous_merge_count = self._versions.pop()
+        self.merge_count = previous_merge_count
+        while len(self._undo_trail) > trail_length:
             entry = self._undo_trail.pop()
             kind = entry[0]
-            if kind == "adj":
-                _, u, v = cast("tuple[str, int, int]", entry)
-                self.adj[u].pop()
-                self.adj[v].pop()
-            elif kind == "sig":
-                _, key, old_val = cast("tuple[str, tuple[object, ...], int | None]", entry)
-                if old_val is None:
-                    self.sig_table.pop(key, None)
+            if kind == "proof_edge":
+                _, lhs_id, rhs_id = cast("tuple[str, int, int]", entry)
+                self.proof_edges[lhs_id].pop()
+                self.proof_edges[rhs_id].pop()
+            elif kind == "signature":
+                _, key, previous_id = cast("tuple[str, tuple[object, ...], int | None]", entry)
+                if previous_id is None:
+                    self.signature_table.pop(key, None)
                 else:
-                    self.sig_table[key] = old_val
-            elif kind == "pnode":
-                _, cls_root = cast("tuple[str, int]", entry)
-                self.parents_of_class[cls_root].pop()
-            elif kind == "pclass":
-                _, kept, merged, old_list = cast("tuple[str, int, int, list[int]]", entry)
-                if old_list:
-                    del self.parents_of_class[kept][-len(old_list) :]
-                self.parents_of_class[merged] = old_list
-            elif kind == "class":
-                _, kept, merged, old_list = cast("tuple[str, int, int, list[int]]", entry)
-                if old_list:
-                    del self.classes[kept][-len(old_list) :]
-                self.classes[merged] = old_list
-            elif kind == "parent":
-                _, idx, old_p = cast("tuple[str, int, int]", entry)
-                self.parent[idx] = old_p
-        while len(self.nodes) > n_nodes:
-            nid = len(self.nodes) - 1
+                    self.signature_table[key] = previous_id
+            elif kind == "parent_node":
+                _, class_root = cast("tuple[str, int]", entry)
+                self.parents_of_class[class_root].pop()
+            elif kind == "class_parents":
+                _, kept_root, merged_root, merged_parents = cast("tuple[str, int, int, list[int]]", entry)
+                if merged_parents:
+                    del self.parents_of_class[kept_root][-len(merged_parents) :]
+                self.parents_of_class[merged_root] = merged_parents
+            elif kind == "class_members":
+                _, kept_root, merged_root, merged_members = cast("tuple[str, int, int, list[int]]", entry)
+                if merged_members:
+                    del self.class_members[kept_root][-len(merged_members) :]
+                self.class_members[merged_root] = merged_members
+            elif kind == "union_parent":
+                _, merged_root, previous_parent = cast("tuple[str, int, int]", entry)
+                self.union_parent[merged_root] = previous_parent
+        while len(self.nodes) > node_count:
+            node_id = len(self.nodes) - 1
             term = self.nodes.pop()
             self.term_to_id.pop(term, None)
-            self.parent.pop()
-            self.classes.pop(nid, None)
-            self.parents_of_class.pop(nid, None)
-            self.adj.pop(nid, None)
+            self.union_parent.pop()
+            self.class_members.pop(node_id, None)
+            self.parents_of_class.pop(node_id, None)
+            self.proof_edges.pop(node_id, None)
 
-    def find(self, nid: int) -> int:
-        p = self.parent[nid]
-        return nid if p == nid else self.find(p)
+    def find(self, node_id: int) -> int:
+        parent_id = self.union_parent[node_id]
+        return node_id if parent_id == node_id else self.find(parent_id)
 
     def _decompose_slotted(
         self, term: _Term,
@@ -286,19 +286,19 @@ class VersionedEGraph:
             return (term.kind, term.value), term.args
         return None
 
-    def _set_sig(self, key: tuple[object, ...], nid: int) -> None:
-        old = self.sig_table.get(key)
-        if old == nid:
+    def _record_signature(self, key: tuple[object, ...], node_id: int) -> None:
+        previous_id = self.signature_table.get(key)
+        if previous_id == node_id:
             return
-        self._undo_trail.append(("sig", key, old))
-        self.sig_table[key] = nid
+        self._undo_trail.append(("signature", key, previous_id))
+        self.signature_table[key] = node_id
 
-    def _add_edge(
-        self, u: int, v: int, eq_type: _Term | None, proof: _Term | None,
+    def _add_proof_edge(
+        self, lhs_id: int, rhs_id: int, eq_type: _Term | None, proof: _Term | None,
     ) -> None:
-        self.adj[u].append(_ProofEdge(v, eq_type, proof, False))
-        self.adj[v].append(_ProofEdge(u, eq_type, proof, True))
-        self._undo_trail.append(("adj", u, v))
+        self.proof_edges[lhs_id].append(_ProofEdge(rhs_id, eq_type, proof, False))
+        self.proof_edges[rhs_id].append(_ProofEdge(lhs_id, eq_type, proof, True))
+        self._undo_trail.append(("proof_edge", lhs_id, rhs_id))
 
     def intern(self, term: _Term) -> int | None:
         """Intern ``term`` (and first-order subterms), discovering congruences."""
@@ -308,106 +308,106 @@ class VersionedEGraph:
         if len(self.nodes) >= MAX_EGRAPH_NODES:
             return None
 
-        decomp = self._decompose(resolved)
+        decomposition = self._decompose(resolved)
         child_ids: list[int] = []
-        if decomp is not None:
-            op_key, children = decomp
+        if decomposition is not None:
+            op_key, children = decomposition
             if isinstance(op_key, tuple) and op_key[0] == "app":
                 head_term = cast("_Term", op_key[1])
                 if self.intern(head_term) is None:
                     return None
             for child in children:
-                cid = self.intern(child)
-                if cid is None:
+                child_id = self.intern(child)
+                if child_id is None:
                     return None
-                child_ids.append(cid)
+                child_ids.append(child_id)
         if resolved in self.term_to_id:
             return self.term_to_id[resolved]
         if len(self.nodes) >= MAX_EGRAPH_NODES:
             return None
 
-        nid = len(self.nodes)
+        node_id = len(self.nodes)
         self.nodes.append(resolved)
-        self.term_to_id[resolved] = nid
-        self.parent.append(nid)
-        self.classes[nid] = [nid]
-        self.parents_of_class[nid] = []
+        self.term_to_id[resolved] = node_id
+        self.union_parent.append(node_id)
+        self.class_members[node_id] = [node_id]
+        self.parents_of_class[node_id] = []
 
-        if decomp is not None:
-            op_key, _ = decomp
+        if decomposition is not None:
+            op_key, _ = decomposition
             seen_roots: set[int] = set()
-            canon_children: list[int] = []
-            for cid in child_ids:
-                croot = self.find(cid)
-                canon_children.append(croot)
-                if croot not in seen_roots:
-                    seen_roots.add(croot)
-                    self.parents_of_class[croot].append(nid)
-                    self._undo_trail.append(("pnode", croot))
-            sig_key = (op_key, tuple(canon_children))
-            existing = self.sig_table.get(sig_key)
-            if existing is not None:
-                self._merge_worklist([(nid, existing, None, None)])
+            child_roots: list[int] = []
+            for child_id in child_ids:
+                child_root = self.find(child_id)
+                child_roots.append(child_root)
+                if child_root not in seen_roots:
+                    seen_roots.add(child_root)
+                    self.parents_of_class[child_root].append(node_id)
+                    self._undo_trail.append(("parent_node", child_root))
+            signature = (op_key, tuple(child_roots))
+            existing_id = self.signature_table.get(signature)
+            if existing_id is not None:
+                self._merge_worklist([(node_id, existing_id, None, None)])
             else:
-                self._set_sig(sig_key, nid)
-        return nid
+                self._record_signature(signature, node_id)
+        return node_id
 
     def assert_equality(self, eq_type: _Term, lhs: _Term, rhs: _Term, proof: _Term) -> bool:
         """Record ``proof : Eq eq_type lhs rhs`` and close under congruence."""
-        lid = self.intern(lhs)
-        rid = self.intern(rhs)
-        if lid is None or rid is None:
+        lhs_id = self.intern(lhs)
+        rhs_id = self.intern(rhs)
+        if lhs_id is None or rhs_id is None:
             return False
-        if self.find(lid) == self.find(rid):
+        if self.find(lhs_id) == self.find(rhs_id):
             return True
-        return self._merge_worklist([(lid, rid, eq_type, proof)])
+        return self._merge_worklist([(lhs_id, rhs_id, eq_type, proof)])
 
     def _merge_worklist(
         self, initial: list[tuple[int, int, _Term | None, _Term | None]],
     ) -> bool:
         pending = deque(initial)
         while pending:
-            u, v, eq_type, proof = pending.popleft()
-            ru = self.find(u)
-            rv = self.find(v)
-            if ru == rv:
+            lhs_id, rhs_id, eq_type, proof = pending.popleft()
+            kept_root = self.find(lhs_id)
+            merged_root = self.find(rhs_id)
+            if kept_root == merged_root:
                 continue
             if self.merge_count >= MAX_EGRAPH_MERGES:
                 return False
             self.merge_count += 1
-            self._add_edge(u, v, eq_type, proof)
-            if len(self.classes[ru]) < len(self.classes[rv]):
-                ru, rv = rv, ru
-            self._undo_trail.append(("parent", rv, self.parent[rv]))
-            self.parent[rv] = ru
-            merged_members = self.classes.pop(rv)
-            self.classes[ru].extend(merged_members)
-            self._undo_trail.append(("class", ru, rv, merged_members))
+            self._add_proof_edge(lhs_id, rhs_id, eq_type, proof)
+            if len(self.class_members[kept_root]) < len(self.class_members[merged_root]):
+                kept_root, merged_root = merged_root, kept_root
+            self._undo_trail.append(("union_parent", merged_root, self.union_parent[merged_root]))
+            self.union_parent[merged_root] = kept_root
+            merged_members = self.class_members.pop(merged_root)
+            self.class_members[kept_root].extend(merged_members)
+            self._undo_trail.append(("class_members", kept_root, merged_root, merged_members))
 
-            merged_parents = self.parents_of_class.pop(rv, [])
-            self.parents_of_class[ru].extend(merged_parents)
-            self._undo_trail.append(("pclass", ru, rv, merged_parents))
+            merged_parents = self.parents_of_class.pop(merged_root, [])
+            self.parents_of_class[kept_root].extend(merged_parents)
+            self._undo_trail.append(("class_parents", kept_root, merged_root, merged_parents))
 
-            for pnode in merged_parents:
-                decomp = self._decompose(self.nodes[pnode])
-                if decomp is None:
+            for parent_id in merged_parents:
+                decomposition = self._decompose(self.nodes[parent_id])
+                if decomposition is None:
                     continue
-                op_key, children = decomp
-                sig_key = (op_key, tuple(self.find(self.term_to_id[self.elab.resolve(c)]) for c in children))
-                existing = self.sig_table.get(sig_key)
-                if existing is not None and self.find(existing) != self.find(pnode):
-                    pending.append((pnode, existing, None, None))
+                op_key, children = decomposition
+                signature = (op_key, tuple(self.find(self.term_to_id[self.elab.resolve(c)]) for c in children))
+                existing_id = self.signature_table.get(signature)
+                if existing_id is not None and self.find(existing_id) != self.find(parent_id):
+                    pending.append((parent_id, existing_id, None, None))
                 else:
-                    self._set_sig(sig_key, pnode)
+                    self._record_signature(signature, parent_id)
         return True
 
     def equivalent(self, lhs: _Term, rhs: _Term) -> bool:
         """Return whether ``lhs`` and ``rhs`` sit in the same e-class."""
         self.push_version()
         try:
-            lid = self.intern(lhs)
-            rid = self.intern(rhs)
-            return lid is not None and rid is not None and self.find(lid) == self.find(rid)
+            lhs_id = self.intern(lhs)
+            rhs_id = self.intern(rhs)
+            return lhs_id is not None and rhs_id is not None and self.find(lhs_id) == self.find(rhs_id)
         finally:
             self.pop_version()
 
@@ -436,40 +436,40 @@ class VersionedEGraph:
         rhs: _Term,
         visited_pairs: set[tuple[int, int]],
     ) -> _Term | None:
-        lhs_r = self.elab.resolve(lhs)
-        rhs_r = self.elab.resolve(rhs)
-        if lhs_r == rhs_r:
-            return _apps(_constant("Refl"), goal_type, lhs_r)
-        lid = self.intern(lhs_r)
-        rid = self.intern(rhs_r)
-        if lid is None or rid is None or self.find(lid) != self.find(rid):
+        resolved_lhs = self.elab.resolve(lhs)
+        resolved_rhs = self.elab.resolve(rhs)
+        if resolved_lhs == resolved_rhs:
+            return _apps(_constant("Refl"), goal_type, resolved_lhs)
+        lhs_id = self.intern(resolved_lhs)
+        rhs_id = self.intern(resolved_rhs)
+        if lhs_id is None or rhs_id is None or self.find(lhs_id) != self.find(rhs_id):
             return None
-        pair_key = (min(lid, rid), max(lid, rid))
+        pair_key = (min(lhs_id, rhs_id), max(lhs_id, rhs_id))
         if pair_key in visited_pairs:
             return None
         visited_pairs.add(pair_key)
         try:
             # BFS counts edges. A congruence edge may require several subproofs.
-            queue = deque([lid])
-            prev: dict[int, tuple[int, _ProofEdge] | None] = {lid: None}
-            steps_budget = MAX_EXPLAIN_STEPS
-            while queue and rid not in prev:
-                cur = queue.popleft()
-                for edge in self.adj[cur]:
-                    steps_budget -= 1
-                    if steps_budget < 0:
+            queue = deque([lhs_id])
+            predecessors: dict[int, tuple[int, _ProofEdge] | None] = {lhs_id: None}
+            remaining_steps = MAX_EXPLAIN_STEPS
+            while queue and rhs_id not in predecessors:
+                current_id = queue.popleft()
+                for edge in self.proof_edges[current_id]:
+                    remaining_steps -= 1
+                    if remaining_steps < 0:
                         return None
-                    if edge.dst not in prev:
-                        prev[edge.dst] = (cur, edge)
+                    if edge.dst not in predecessors:
+                        predecessors[edge.dst] = (current_id, edge)
                         queue.append(edge.dst)
-                        if edge.dst == rid:
+                        if edge.dst == rhs_id:
                             break
-            if rid not in prev:
+            if rhs_id not in predecessors:
                 return None
             path: list[tuple[int, _ProofEdge]] = []
-            cursor = rid
-            while cursor != lid:
-                entry = prev[cursor]
+            cursor = rhs_id
+            while cursor != lhs_id:
+                entry = predecessors[cursor]
                 if entry is None:
                     return None
                 parent_id, edge = entry
@@ -479,43 +479,45 @@ class VersionedEGraph:
 
             step_terms: list[tuple[_Term, _Term, _Term]] = []
             for src_id, edge in path:
-                u_node = self.nodes[src_id]
-                v_node = self.nodes[edge.dst]
+                source_term = self.nodes[src_id]
+                target_term = self.nodes[edge.dst]
                 if edge.proof is not None and edge.eq_type is not None:
                     saved = self.elab.snapshot_metas()
                     if not self.elab._try_unify(edge.eq_type, goal_type):
                         self.elab.restore_metas(saved)
                         return None
-                    step_p = (
-                        _apps(_constant("Symm"), goal_type, v_node, u_node, edge.proof)
+                    step_proof = (
+                        _apps(_constant("Symm"), goal_type, target_term, source_term, edge.proof)
                         if edge.reverse
                         else edge.proof
                     )
                 else:
-                    step_p = self._explain_congruence(goal_type, u_node, v_node, visited_pairs)
-                    if step_p is None:
+                    step_proof = self._explain_congruence(goal_type, source_term, target_term, visited_pairs)
+                    if step_proof is None:
                         return None
-                step_terms.append((u_node, v_node, step_p))
+                step_terms.append((source_term, target_term, step_proof))
 
             if not step_terms:
-                return _apps(_constant("Refl"), goal_type, lhs_r)
-            acc_u, acc_v, acc_p = step_terms[0]
-            for _, next_v, next_p in step_terms[1:]:
-                acc_p = _apps(_constant("Trans"), goal_type, acc_u, acc_v, next_v, acc_p, next_p)
-                acc_v = next_v
+                return _apps(_constant("Refl"), goal_type, resolved_lhs)
+            start_term, end_term, chain_proof = step_terms[0]
+            for _, next_term, next_proof in step_terms[1:]:
+                chain_proof = _apps(
+                    _constant("Trans"), goal_type, start_term, end_term, next_term, chain_proof, next_proof,
+                )
+                end_term = next_term
 
-            if not self._uses_prelude_lemma(acc_p):
-                saved_chk = self.elab.snapshot_metas()
+            if not self._uses_prelude_lemma(chain_proof):
+                saved_metas = self.elab.snapshot_metas()
                 try:
-                    inferred = self.elab.infer(acc_p)
-                    expected = _apps(_constant("Eq"), goal_type, lhs_r, rhs_r)
+                    inferred = self.elab.infer(chain_proof)
+                    expected = _apps(_constant("Eq"), goal_type, resolved_lhs, resolved_rhs)
                     if not self.elab.convertible(inferred, expected):
-                        self.elab.restore_metas(saved_chk)
+                        self.elab.restore_metas(saved_metas)
                         return None
                 except HoldFastError:
-                    self.elab.restore_metas(saved_chk)
+                    self.elab.restore_metas(saved_metas)
                     return None
-            return acc_p
+            return chain_proof
         finally:
             visited_pairs.discard(pair_key)
 
@@ -661,12 +663,12 @@ class VersionedEGraph:
             ac_buckets: dict[tuple[str, tuple[int, ...]], list[int]] = defaultdict(list)
             nat_candidates: list[int] = []
 
-            for nid in range(snapshot_count):
+            for node_id in range(snapshot_count):
                 if self.merge_count >= MAX_EGRAPH_MERGES or len(self.nodes) >= MAX_EGRAPH_NODES:
                     break
-                node = self.nodes[nid]
+                node = self.nodes[node_id]
                 if node.kind == "nat":
-                    nat_candidates.append(nid)
+                    nat_candidates.append(node_id)
                     continue
                 head, args = self.elab.spine(node)
                 if head.kind != "const" or not isinstance(head.value, str):
@@ -676,49 +678,66 @@ class VersionedEGraph:
                 # 1. Involutiveness: !!b == b and ~~x == x
                 if cname == "!" and len(args) == 1:
                     inner = self.elab.resolve(args[0])
-                    ih, ia = self.elab.spine(inner)
-                    if ih == _constant("!") and len(ia) == 1:
-                        self.assert_equality(_BOOL, node, ia[0], _app(_constant("holdfast_not_involutive"), ia[0]))
+                    inner_head, inner_args = self.elab.spine(inner)
+                    if inner_head == _constant("!") and len(inner_args) == 1:
+                        self.assert_equality(
+                            _BOOL, node, inner_args[0],
+                            _app(_constant("holdfast_not_involutive"), inner_args[0]),
+                        )
                     continue
                 if cname.startswith("int_not_") and len(args) == 1:
                     spec = _INT_SPECS.get(cname[len("int_not_") :])
                     if spec is not None:
                         inner = self.elab.resolve(args[0])
-                        ih, ia = self.elab.spine(inner)
-                        if ih == head and len(ia) == 1:
+                        inner_head, inner_args = self.elab.spine(inner)
+                        if inner_head == head and len(inner_args) == 1:
                             self.assert_equality(
                                 spec.const,
                                 node,
-                                ia[0],
-                                _apps(_constant("holdfast_int_not_involutive"), _term("nat", value=spec.tag), ia[0]),
+                                inner_args[0],
+                                _apps(
+                                    _constant("holdfast_int_not_involutive"), _term("nat", value=spec.tag), inner_args[0],
+                                ),
                             )
                     continue
 
                 if cname == "Seq_Take" and len(args) == 3:
                     inner = self.elab.resolve(args[1])
-                    ih, ia = self.elab.spine(inner)
-                    if ih == head and len(ia) == 3:
-                        n1_id = self.term_to_id.get(self.elab.resolve(args[2]))
-                        n2_id = self.term_to_id.get(self.elab.resolve(ia[2]))
-                        if n1_id is not None and n2_id is not None and self.find(n1_id) == self.find(n2_id):
-                            p_base = _apps(_constant("holdfast_Seq_take_idempotent"), ia[0], ia[2], ia[1])
-                            if args[2] == ia[2]:
-                                self.assert_equality(_apps(_constant("Seq"), args[0]), node, inner, p_base)
-                            elif (pn := self.explain(_NAT, args[2], ia[2])) is not None:
-                                seq_ty = _apps(_constant("Seq"), args[0])
+                    inner_head, inner_args = self.elab.spine(inner)
+                    if inner_head == head and len(inner_args) == 3:
+                        outer_count_id = self.term_to_id.get(self.elab.resolve(args[2]))
+                        inner_count_id = self.term_to_id.get(self.elab.resolve(inner_args[2]))
+                        if (outer_count_id is not None and inner_count_id is not None
+                                and self.find(outer_count_id) == self.find(inner_count_id)):
+                            idempotence_proof = _apps(
+                                _constant("holdfast_Seq_take_idempotent"),
+                                inner_args[0], inner_args[2], inner_args[1],
+                            )
+                            if args[2] == inner_args[2]:
+                                self.assert_equality(
+                                    _apps(_constant("Seq"), args[0]), node, inner, idempotence_proof,
+                                )
+                            elif (count_proof := self.explain(_NAT, args[2], inner_args[2])) is not None:
+                                sequence_type = _apps(_constant("Seq"), args[0])
                                 z = self.elab.fresh(_NAT)
                                 lam = _term("lam", _NAT, _apps(head, args[0], inner, z), value=cast("int", z.value))
-                                p_step = _apps(_constant("Congr"), _NAT, seq_ty, args[2], ia[2], lam, pn)
+                                congruence_proof = _apps(
+                                    _constant("Congr"), _NAT, sequence_type, args[2], inner_args[2], lam, count_proof,
+                                )
                                 self.assert_equality(
-                                    seq_ty,
+                                    sequence_type,
                                     node,
                                     inner,
-                                    _apps(_constant("Trans"), seq_ty, node, _apps(head, args[0], inner, ia[2]), inner, p_step, p_base),
+                                    _apps(
+                                        _constant("Trans"), sequence_type, node,
+                                        _apps(head, args[0], inner, inner_args[2]),
+                                        inner, congruence_proof, idempotence_proof,
+                                    ),
                                 )
                     continue
 
                 if cname == "Succ" and len(args) == 1:
-                    nat_candidates.append(nid)
+                    nat_candidates.append(node_id)
                     if (arg_id := self.term_to_id.get(self.elab.resolve(args[0]))) is not None:
                         nat_candidates.append(arg_id)
                     continue
@@ -727,7 +746,7 @@ class VersionedEGraph:
                     continue
 
                 if cname in {"+", "*"}:
-                    nat_candidates.append(nid)
+                    nat_candidates.append(node_id)
                     nat_candidates.extend(
                         arg_id for arg in args
                         if (arg_id := self.term_to_id.get(self.elab.resolve(arg))) is not None
@@ -738,83 +757,83 @@ class VersionedEGraph:
                         if (arg_id := self.term_to_id.get(self.elab.resolve(arg))) is not None
                     )
 
-                a_res = self.elab.resolve(args[0])
-                b_res = self.elab.resolve(args[1])
-                aid = self.term_to_id.get(a_res)
-                bid = self.term_to_id.get(b_res)
-                if aid is None or bid is None:
+                lhs = self.elab.resolve(args[0])
+                rhs = self.elab.resolve(args[1])
+                lhs_id = self.term_to_id.get(lhs)
+                rhs_id = self.term_to_id.get(rhs)
+                if lhs_id is None or rhs_id is None:
                     continue
-                ra = self.find(aid)
-                rb = self.find(bid)
+                lhs_root = self.find(lhs_id)
+                rhs_root = self.find(rhs_id)
 
                 # 2. Boolean reductions & idempotence
                 if cname == "&&":
-                    self._saturate_bool_and(node, a_res, b_res, ra, rb, truth, false_t)
+                    self._saturate_bool_and(node, lhs, rhs, lhs_root, rhs_root, truth, false_t)
                 elif cname == "||":
-                    self._saturate_bool_or(node, a_res, b_res, ra, rb, truth, false_t)
+                    self._saturate_bool_or(node, lhs, rhs, lhs_root, rhs_root, truth, false_t)
 
                 # 3. Fixed-width integer reductions & idempotence
                 if cname.startswith("int_"):
-                    self._saturate_int_binary(node, head, cname, a_res, b_res, ra, rb, refl_true)
+                    self._saturate_int_binary(node, head, cname, lhs, rhs, lhs_root, rhs_root, refl_true)
 
                 # 4. Commutativity (zero speculative nodes: only merge when swapped partner exists)
-                if (cspec := comm_specs.get(cname)) is not None:
-                    eq_ty, comm_lemma, int_spec = cspec
-                    canon_key = (cname, min(ra, rb), max(ra, rb))
-                    prev = comm_seen.get(canon_key)
-                    if prev is None:
-                        comm_seen[canon_key] = (nid, head, a_res, b_res)
+                if (comm_spec := comm_specs.get(cname)) is not None:
+                    eq_type, comm_lemma, int_spec = comm_spec
+                    canonical_key = (cname, min(lhs_root, rhs_root), max(lhs_root, rhs_root))
+                    previous = comm_seen.get(canonical_key)
+                    if previous is None:
+                        comm_seen[canonical_key] = (node_id, head, lhs, rhs)
                     else:
-                        prev_nid, _, pa_res, pb_res = prev
-                        if self.find(prev_nid) != self.find(nid):
-                            paid = self.find(self.term_to_id[pa_res])
-                            pbid = self.find(self.term_to_id[pb_res])
-                            if ra == pbid and rb == paid:
-                                swapped = _apps(head, b_res, a_res)
-                                comm_p = (
-                                    _apps(_constant(comm_lemma), _term("nat", value=int_spec.tag), a_res, b_res)
+                        previous_id, _, previous_lhs, previous_rhs = previous
+                        if self.find(previous_id) != self.find(node_id):
+                            previous_lhs_root = self.find(self.term_to_id[previous_lhs])
+                            previous_rhs_root = self.find(self.term_to_id[previous_rhs])
+                            if lhs_root == previous_rhs_root and rhs_root == previous_lhs_root:
+                                swapped = _apps(head, rhs, lhs)
+                                comm_proof = (
+                                    _apps(_constant(comm_lemma), _term("nat", value=int_spec.tag), lhs, rhs)
                                     if int_spec is not None
-                                    else _apps(_constant(comm_lemma), a_res, b_res)
+                                    else _apps(_constant(comm_lemma), lhs, rhs)
                                 )
-                                self.assert_equality(eq_ty, node, swapped, comm_p)
+                                self.assert_equality(eq_type, node, swapped, comm_proof)
 
                 # 5. AC grouping for associative-commutative integer operators
                 if cname in ac_specs:
                     leaves = self._flatten_ac(head, node)
                     if 3 <= len(leaves) <= MAX_AC_LEAVES:
                         leaf_roots: list[int] = []
-                        ok = True
+                        all_interned = True
                         for leaf in leaves:
-                            lid = self.term_to_id.get(self.elab.resolve(leaf))
-                            if lid is None:
-                                ok = False
+                            leaf_id = self.term_to_id.get(self.elab.resolve(leaf))
+                            if leaf_id is None:
+                                all_interned = False
                                 break
-                            leaf_roots.append(self.find(lid))
-                        if ok:
-                            ac_buckets[(cname, tuple(sorted(leaf_roots)))].append(nid)
+                            leaf_roots.append(self.find(leaf_id))
+                        if all_interned:
+                            ac_buckets[(cname, tuple(sorted(leaf_roots)))].append(node_id)
 
             # Merge AC buckets that share the same sorted multiset of argument e-class roots
             for (cname, _), group in ac_buckets.items():
                 if len(group) < 2 or self.merge_count >= MAX_EGRAPH_MERGES:
                     continue
                 int_spec, comm_lemma, assoc_lemma = ac_specs[cname]
-                rep_nid = group[0]
-                rep_node = self.nodes[rep_nid]
+                representative_id = group[0]
+                rep_node = self.nodes[representative_id]
                 rep_canon, rep_proof = self._ac_canonicalize(
                     _constant(cname), int_spec, comm_lemma, assoc_lemma, rep_node,
                 )
                 if rep_proof is None:
                     continue
-                for other_nid in group[1:]:
-                    if self.find(other_nid) == self.find(rep_nid):
+                for other_id in group[1:]:
+                    if self.find(other_id) == self.find(representative_id):
                         continue
-                    other_node = self.nodes[other_nid]
+                    other_node = self.nodes[other_id]
                     other_canon, other_proof = self._ac_canonicalize(
                         _constant(cname), int_spec, comm_lemma, assoc_lemma, other_node,
                     )
                     if other_proof is None or rep_canon != other_canon:
                         continue
-                    eq_p = _apps(
+                    equality_proof = _apps(
                         _constant("Trans"),
                         int_spec.const,
                         rep_node,
@@ -823,42 +842,44 @@ class VersionedEGraph:
                         rep_proof,
                         _apps(_constant("Symm"), int_spec.const, other_node, other_canon, other_proof),
                     )
-                    self.assert_equality(int_spec.const, rep_node, other_node, eq_p)
+                    self.assert_equality(int_spec.const, rep_node, other_node, equality_proof)
 
             # 6. Reflective Nat polynomial equivalence modulo e-graph classes
             if nat_candidates and self.merge_count < MAX_EGRAPH_MERGES:
                 poly_buckets: dict[tuple[tuple[tuple[int, ...], int], ...], list[int]] = defaultdict(list)
                 seen_nat: set[int] = set()
-                for nid in nat_candidates:
-                    if nid in seen_nat:
+                for node_id in nat_candidates:
+                    if node_id in seen_nat:
                         continue
-                    seen_nat.add(nid)
-                    sig = polynomial_prover.polynomial_key(self, self.nodes[nid])
-                    if sig is not None:
-                        poly_buckets[sig].append(nid)
+                    seen_nat.add(node_id)
+                    polynomial_key = polynomial_prover.polynomial_key(self, self.nodes[node_id])
+                    if polynomial_key is not None:
+                        poly_buckets[polynomial_key].append(node_id)
                 for group in poly_buckets.values():
                     if len(group) < 2 or self.merge_count >= MAX_EGRAPH_MERGES:
                         continue
-                    rep_nid = group[0]
-                    rep_node = self.nodes[rep_nid]
-                    for other_nid in group[1:]:
-                        if self.find(other_nid) == self.find(rep_nid):
+                    representative_id = group[0]
+                    rep_node = self.nodes[representative_id]
+                    for other_id in group[1:]:
+                        if self.find(other_id) == self.find(representative_id):
                             continue
-                        other_node = self.nodes[other_nid]
-                        if (poly_p := polynomial_prover.prove_equal_mod_egraph(self, rep_node, other_node)) is not None:
-                            self.assert_equality(_NAT, rep_node, other_node, poly_p)
+                        other_node = self.nodes[other_id]
+                        if (polynomial_proof := polynomial_prover.prove_equal_mod_egraph(
+                            self, rep_node, other_node,
+                        )) is not None:
+                            self.assert_equality(_NAT, rep_node, other_node, polynomial_proof)
 
             if self.merge_count == before_merges:
                 break
 
     def _saturate_bool_and(
-        self, node: _Term, a: _Term, b: _Term, ra: int, rb: int, truth: _Term, false_t: _Term,
+        self, node: _Term, a: _Term, b: _Term, lhs_root: int, rhs_root: int, truth: _Term, false_t: _Term,
     ) -> None:
         tid_true = self.term_to_id.get(truth)
         tid_false = self.term_to_id.get(false_t)
-        r_true = self.find(tid_true) if tid_true is not None else -1
-        r_false = self.find(tid_false) if tid_false is not None else -1
-        if ra == rb:
+        true_root = self.find(tid_true) if tid_true is not None else -1
+        false_root = self.find(tid_false) if tid_false is not None else -1
+        if lhs_root == rhs_root:
             if a == b:
                 self.assert_equality(_BOOL, node, a, _app(_constant("holdfast_and_idem"), a))
             elif (p_ab := self.explain(_BOOL, a, b)) is not None:
@@ -872,7 +893,7 @@ class VersionedEGraph:
                     a,
                     _apps(_constant("Trans"), _BOOL, node, _apps(_constant("&&"), a, a), a, _apps(_constant("Symm"), _BOOL, _apps(_constant("&&"), a, a), node, step), p_idem),
                 )
-        elif b == truth or rb == r_true:
+        elif b == truth or rhs_root == true_root:
             if b == truth:
                 self.assert_equality(_BOOL, node, a, _app(_constant("holdfast_bool_and_true_r"), a))
             elif (p_bt := self.explain(_BOOL, b, truth)) is not None:
@@ -885,7 +906,7 @@ class VersionedEGraph:
                     a,
                     _apps(_constant("Trans"), _BOOL, node, _apps(_constant("&&"), a, truth), a, step, _app(_constant("holdfast_bool_and_true_r"), a)),
                 )
-        elif a == truth or ra == r_true:
+        elif a == truth or lhs_root == true_root:
             if a == truth:
                 self.assert_equality(
                     _BOOL,
@@ -893,10 +914,10 @@ class VersionedEGraph:
                     b,
                     _apps(_constant("Trans"), _BOOL, node, _apps(_constant("&&"), b, truth), b, _apps(_constant("holdfast_and_comm"), a, b), _app(_constant("holdfast_bool_and_true_r"), b)),
                 )
-        elif b == false_t or rb == r_false:
+        elif b == false_t or rhs_root == false_root:
             if b == false_t:
                 self.assert_equality(_BOOL, node, false_t, _app(_constant("holdfast_bool_and_false_r"), a))
-        elif a == false_t or ra == r_false:
+        elif a == false_t or lhs_root == false_root:
             if a == false_t:
                 self.assert_equality(
                     _BOOL,
@@ -908,12 +929,12 @@ class VersionedEGraph:
             bh, ba = self.elab.spine(b)
             if bh == _constant("!") and len(ba) == 1:
                 neg_id = self.term_to_id.get(self.elab.resolve(ba[0]))
-                if neg_id is not None and self.find(neg_id) == ra and a == ba[0]:
+                if neg_id is not None and self.find(neg_id) == lhs_root and a == ba[0]:
                     self.assert_equality(_BOOL, node, false_t, _app(_constant("holdfast_bool_and_not_r"), a))
             ah, aa = self.elab.spine(a)
             if ah == _constant("!") and len(aa) == 1:
                 neg_id = self.term_to_id.get(self.elab.resolve(aa[0]))
-                if neg_id is not None and self.find(neg_id) == rb and b == aa[0]:
+                if neg_id is not None and self.find(neg_id) == rhs_root and b == aa[0]:
                     self.assert_equality(
                         _BOOL,
                         node,
@@ -922,13 +943,13 @@ class VersionedEGraph:
                     )
 
     def _saturate_bool_or(
-        self, node: _Term, a: _Term, b: _Term, ra: int, rb: int, truth: _Term, false_t: _Term,
+        self, node: _Term, a: _Term, b: _Term, lhs_root: int, rhs_root: int, truth: _Term, false_t: _Term,
     ) -> None:
         tid_true = self.term_to_id.get(truth)
         tid_false = self.term_to_id.get(false_t)
-        r_true = self.find(tid_true) if tid_true is not None else -1
-        r_false = self.find(tid_false) if tid_false is not None else -1
-        if ra == rb:
+        true_root = self.find(tid_true) if tid_true is not None else -1
+        false_root = self.find(tid_false) if tid_false is not None else -1
+        if lhs_root == rhs_root:
             if a == b:
                 self.assert_equality(_BOOL, node, a, _app(_constant("holdfast_or_idem"), a))
             elif (p_ab := self.explain(_BOOL, a, b)) is not None:
@@ -942,7 +963,7 @@ class VersionedEGraph:
                     a,
                     _apps(_constant("Trans"), _BOOL, node, _apps(_constant("||"), a, a), a, _apps(_constant("Symm"), _BOOL, _apps(_constant("||"), a, a), node, step), p_idem),
                 )
-        elif b == false_t or rb == r_false:
+        elif b == false_t or rhs_root == false_root:
             if b == false_t:
                 self.assert_equality(_BOOL, node, a, _app(_constant("holdfast_bool_or_false_r"), a))
             elif (p_bf := self.explain(_BOOL, b, false_t)) is not None:
@@ -955,7 +976,7 @@ class VersionedEGraph:
                     a,
                     _apps(_constant("Trans"), _BOOL, node, _apps(_constant("||"), a, false_t), a, step, _app(_constant("holdfast_bool_or_false_r"), a)),
                 )
-        elif a == false_t or ra == r_false:
+        elif a == false_t or lhs_root == false_root:
             if a == false_t:
                 self.assert_equality(
                     _BOOL,
@@ -963,10 +984,10 @@ class VersionedEGraph:
                     b,
                     _apps(_constant("Trans"), _BOOL, node, _apps(_constant("||"), b, false_t), b, _apps(_constant("holdfast_or_comm"), a, b), _app(_constant("holdfast_bool_or_false_r"), b)),
                 )
-        elif b == truth or rb == r_true:
+        elif b == truth or rhs_root == true_root:
             if b == truth:
                 self.assert_equality(_BOOL, node, truth, _app(_constant("holdfast_bool_or_true_r"), a))
-        elif a == truth or ra == r_true:
+        elif a == truth or lhs_root == true_root:
             if a == truth:
                 self.assert_equality(
                     _BOOL,
@@ -978,12 +999,12 @@ class VersionedEGraph:
             bh, ba = self.elab.spine(b)
             if bh == _constant("!") and len(ba) == 1:
                 neg_id = self.term_to_id.get(self.elab.resolve(ba[0]))
-                if neg_id is not None and self.find(neg_id) == ra and a == ba[0]:
+                if neg_id is not None and self.find(neg_id) == lhs_root and a == ba[0]:
                     self.assert_equality(_BOOL, node, truth, _app(_constant("holdfast_bool_or_not_r"), a))
             ah, aa = self.elab.spine(a)
             if ah == _constant("!") and len(aa) == 1:
                 neg_id = self.term_to_id.get(self.elab.resolve(aa[0]))
-                if neg_id is not None and self.find(neg_id) == rb and b == aa[0]:
+                if neg_id is not None and self.find(neg_id) == rhs_root and b == aa[0]:
                     self.assert_equality(
                         _BOOL,
                         node,
@@ -992,7 +1013,8 @@ class VersionedEGraph:
                     )
 
     def _saturate_int_binary(
-        self, node: _Term, head: _Term, cname: str, a: _Term, b: _Term, ra: int, rb: int, refl_true: _Term,
+        self, node: _Term, head: _Term, cname: str, a: _Term, b: _Term,
+        lhs_root: int, rhs_root: int, refl_true: _Term,
     ) -> None:
         if "_" not in cname[4:]:
             return
@@ -1004,7 +1026,7 @@ class VersionedEGraph:
         tag = _term("nat", value=spec.tag)
         zero_t = _int_term(spec, 0)
 
-        if ra == rb:
+        if lhs_root == rhs_root:
             if op in {"and", "or"}:
                 lemma = f"holdfast_int_{op}_idem"
                 if a == b:
@@ -1054,11 +1076,11 @@ class VersionedEGraph:
         if op not in {"add", "xor", "and", "or"}:
             return
         zero_id = self.term_to_id.get(zero_t)
-        r_zero = self.find(zero_id) if zero_id is not None else -1
+        zero_root = self.find(zero_id) if zero_id is not None else -1
         if b.kind == "int" and b.value == 0:
             res = zero_t if op == "and" else a
             self.assert_equality(spec.const, node, res, _apps(_constant(f"holdfast_int_{op}_zero_r"), tag, a, b, refl_true))
-        elif rb == r_zero and (p_bz := self.explain(spec.const, b, zero_t)) is not None:
+        elif rhs_root == zero_root and (p_bz := self.explain(spec.const, b, zero_t)) is not None:
             res = zero_t if op == "and" else a
             z = self.elab.fresh(spec.const)
             lam = _term("lam", spec.const, _apps(head, a, z), value=cast("int", z.value))
@@ -1080,7 +1102,7 @@ class VersionedEGraph:
         elif a.kind == "int" and a.value == 0:
             res = zero_t if op == "and" else b
             self.assert_equality(spec.const, node, res, _apps(_constant(f"holdfast_int_{op}_zero_l"), tag, a, b, refl_true))
-        elif ra == r_zero and (p_az := self.explain(spec.const, a, zero_t)) is not None:
+        elif lhs_root == zero_root and (p_az := self.explain(spec.const, a, zero_t)) is not None:
             res = zero_t if op == "and" else b
             z = self.elab.fresh(spec.const)
             lam = _term("lam", spec.const, _apps(head, z, b), value=cast("int", z.value))
@@ -1144,10 +1166,10 @@ class VersionedEGraph:
 
         def canon_leaf(leaf: _Term) -> tuple[_Term, _Term | None]:
             res = self.elab.resolve(leaf)
-            nid = self.term_to_id.get(res)
-            if nid is None:
+            node_id = self.term_to_id.get(res)
+            if node_id is None:
                 return res, None
-            root = self.find(nid)
+            root = self.find(node_id)
             rep = self.nodes[root]
             if res == rep:
                 return res, None
@@ -1189,8 +1211,8 @@ class VersionedEGraph:
             return mid_term, p_acc
 
         def leaf_key(leaf: _Term) -> tuple[int, str]:
-            nid = self.term_to_id.get(leaf)
-            return (self.find(nid) if nid is not None else -1, repr(leaf))
+            node_id = self.term_to_id.get(leaf)
+            return (self.find(node_id) if node_id is not None else -1, repr(leaf))
 
         def insert_sorted(x: _Term, chain: _Term) -> tuple[_Term, _Term | None]:
             ch, ca = self.elab.spine(chain)
@@ -1242,46 +1264,46 @@ class _OrderGraphSearch:
     """Shared bounded BFS graph composer for natural-difference and fixed-int order provers."""
 
     @staticmethod
-    def build_adj[E](edges: list[E], src_of: Callable[[E], _Term]) -> defaultdict[_Term, list[E]]:
-        adj: defaultdict[_Term, list[E]] = defaultdict(list)
+    def index_by_source[E](edges: list[E], source_of: Callable[[E], _Term]) -> defaultdict[_Term, list[E]]:
+        outgoing_edges: defaultdict[_Term, list[E]] = defaultdict(list)
         for edge in edges:
-            adj[src_of(edge)].append(edge)
-        return adj
+            outgoing_edges[source_of(edge)].append(edge)
+        return outgoing_edges
 
     @staticmethod
     def search[E](
-        adj: defaultdict[_Term, list[E]],
+        outgoing_edges: defaultdict[_Term, list[E]],
         starts: tuple[_Term, ...] | list[_Term],
         budget: list[int],
         *,
         max_hops: int | None,
         compose: Callable[[E, E], E | None],
-        dst_of: Callable[[E], _Term],
+        target_of: Callable[[E], _Term],
         record_better: Callable[[dict[_Term, object], E], bool],
         check: Callable[[E], _Term | None],
     ) -> _Term | None:
         for start in starts:
-            state: dict[_Term, object] = {}
+            best_by_target: dict[_Term, object] = {}
             queue: deque[tuple[E, int]] = deque()
-            for edge in adj.get(start, ()):
-                if (done := check(edge)) is not None:
-                    return done
-                if record_better(state, edge):
+            for edge in outgoing_edges.get(start, ()):
+                if (proof := check(edge)) is not None:
+                    return proof
+                if record_better(best_by_target, edge):
                     queue.append((edge, 1))
             while queue:
-                cur, hops = queue.popleft()
+                current, hops = queue.popleft()
                 if max_hops is not None and hops >= max_hops:
                     continue
-                for nxt in adj.get(dst_of(cur), ()):
+                for next_edge in outgoing_edges.get(target_of(current), ()):
                     budget[0] -= 1
                     if budget[0] < 0:
                         return None
-                    composed = compose(cur, nxt)
+                    composed = compose(current, next_edge)
                     if composed is None:
                         continue
-                    if (done := check(composed)) is not None:
-                        return done
-                    if record_better(state, composed):
+                    if (proof := check(composed)) is not None:
+                        return proof
+                    if record_better(best_by_target, composed):
                         queue.append((composed, hops + 1))
         return None
 
@@ -1645,10 +1667,10 @@ class NatDifferenceLogicProver:
             return None
         truth = _term("bool", value=1)
         refl = _apps(_constant("Refl"), _BOOL, truth)
-        adj = _OrderGraphSearch.build_adj(edges, lambda e: e.src)
+        outgoing_edges = _OrderGraphSearch.index_by_source(edges, lambda e: e.src)
         zero = _term("nat", value=0)
-        starts = sorted((n for n in adj if n != zero), key=repr)
-        if zero in adj:
+        starts = sorted((n for n in outgoing_edges if n != zero), key=repr)
+        if zero in outgoing_edges:
             starts.append(zero)
 
         def _check(edge: _NatDifferenceEdge) -> _Term | None:
@@ -1664,12 +1686,12 @@ class NatDifferenceLogicProver:
             return None
 
         return _OrderGraphSearch.search(
-            adj,
+            outgoing_edges,
             starts,
             [max_joins],
-            max_hops=len(adj),
+            max_hops=len(outgoing_edges),
             compose=self._compose_edges,
-            dst_of=lambda e: e.dst,
+            target_of=lambda e: e.dst,
             record_better=self._record_better,
             check=_check,
         )
@@ -1700,14 +1722,14 @@ class NatDifferenceLogicProver:
         refl_u = _NatDifferenceEdge(u, u, 0, _app(_constant("holdfast_nat_leb_refl"), u))
         if (direct := self._finish_goal(refl_u, raw_lhs, raw_rhs, strict, is_ltb)) is not None:
             return direct
-        adj = _OrderGraphSearch.build_adj(edges, lambda e: e.src)
+        outgoing_edges = _OrderGraphSearch.index_by_source(edges, lambda e: e.src)
         return _OrderGraphSearch.search(
-            adj,
+            outgoing_edges,
             [u],
             [max_joins],
-            max_hops=len(adj),
+            max_hops=len(outgoing_edges),
             compose=self._compose_edges,
-            dst_of=lambda e: e.dst,
+            target_of=lambda e: e.dst,
             record_better=self._record_better,
             check=lambda edge: self._finish_goal(edge, raw_lhs, raw_rhs, strict, is_ltb),
         )
@@ -2444,7 +2466,7 @@ class FixedWidthIntOrderProver:
 
     def _reach_le(
         self,
-        adj: defaultdict[_Term, list[_IntOrderEdge]],
+        outgoing_edges: defaultdict[_Term, list[_IntOrderEdge]],
         src: _Term,
         dst: _Term,
         budget: list[int],
@@ -2465,12 +2487,12 @@ class FixedWidthIntOrderProver:
             return None
 
         return _OrderGraphSearch.search(
-            adj,
+            outgoing_edges,
             [src],
             budget,
             max_hops=None,
             compose=lambda cur, nxt: self._compose(tag, cur, nxt),
-            dst_of=lambda e: e.dst,
+            target_of=lambda e: e.dst,
             record_better=self._record_better,
             check=_check,
         )
@@ -2511,7 +2533,7 @@ class FixedWidthIntOrderProver:
         edges = self._harvest(spec, environment, facts, extra_nodes=(lhs, rhs))
         if not edges:
             return None
-        adj = _OrderGraphSearch.build_adj(edges, lambda e: e.src)
+        outgoing_edges = _OrderGraphSearch.index_by_source(edges, lambda e: e.src)
 
         def _check(edge: _IntOrderEdge) -> _Term | None:
             if edge.dst == rhs and (edge.strict or not need_strict):
@@ -2523,12 +2545,12 @@ class FixedWidthIntOrderProver:
             return None
 
         return _OrderGraphSearch.search(
-            adj,
+            outgoing_edges,
             [lhs],
             [max_steps],
             max_hops=None,
             compose=lambda cur, nxt: self._compose(tag, cur, nxt),
-            dst_of=lambda e: e.dst,
+            target_of=lambda e: e.dst,
             record_better=self._record_better,
             check=_check,
         )
@@ -2559,9 +2581,9 @@ class FixedWidthIntOrderProver:
                         return _apps(_constant("holdfast_int_eq_contra"), goal, tag, u, v, sym, hne)
             if not edges:
                 continue
-            adj = _OrderGraphSearch.build_adj(edges, lambda e: e.src)
-            has_in = {e.dst for e in edges}
-            starts = sorted((node for node in adj if node in has_in), key=repr)
+            outgoing_edges = _OrderGraphSearch.index_by_source(edges, lambda e: e.src)
+            destinations = {e.dst for e in edges}
+            starts = sorted((node for node in outgoing_edges if node in destinations), key=repr)
             budget = [max_steps]
 
             def _check(edge: _IntOrderEdge, tag: _Term = tag) -> _Term | None:
@@ -2574,12 +2596,12 @@ class FixedWidthIntOrderProver:
                 return None
 
             res = _OrderGraphSearch.search(
-                adj,
+                outgoing_edges,
                 starts,
                 budget,
                 max_hops=None,
                 compose=lambda cur, nxt, tag=tag: self._compose(tag, cur, nxt),
-                dst_of=lambda e: e.dst,
+                target_of=lambda e: e.dst,
                 record_better=self._record_better,
                 check=_check,
             )
@@ -2587,10 +2609,10 @@ class FixedWidthIntOrderProver:
                 return res
             if diseqs and budget[0] > 0:
                 for u, v, hne in diseqs:
-                    p_uv = self._reach_le(adj, u, v, budget, tag)
+                    p_uv = self._reach_le(outgoing_edges, u, v, budget, tag)
                     if p_uv is None:
                         continue
-                    p_vu = self._reach_le(adj, v, u, budget, tag)
+                    p_vu = self._reach_le(outgoing_edges, v, u, budget, tag)
                     if p_vu is not None:
                         eq_uv = _apps(_constant("holdfast_int_le_antisym"), tag, u, v, p_uv, p_vu)
                         return _apps(_constant("holdfast_int_eq_contra"), goal, tag, u, v, eq_uv, hne)
@@ -2714,16 +2736,16 @@ class NatPolynomialEqualityProver:
                 visit(args[0], depth + 1)
                 visit(args[1], depth + 1)
                 return
-            nid = egraph.term_to_id.get(r)
-            if nid is None:
+            node_id = egraph.term_to_id.get(r)
+            if node_id is None:
                 return
-            root = egraph.find(nid)
+            root = egraph.find(node_id)
             if root in seen_roots:
                 return
             seen_roots.add(root)
             # Prefer small Nat literals for folding, e.g. a == 2 gives a + a == 4.
             chosen = r
-            for member_id in egraph.classes.get(root, ()):
+            for member_id in egraph.class_members.get(root, ()):
                 m_node = egraph.nodes[member_id]
                 if m_node.kind == "nat" and cast("int", m_node.value) <= MAX_POLY_CONST:
                     chosen = m_node
@@ -2784,9 +2806,9 @@ class NatPolynomialEqualityProver:
 
         key_term = r
         if egraph is not None and rep_map is not None:
-            nid = egraph.term_to_id.get(r)
-            if nid is not None:
-                key_term = rep_map.get(egraph.find(nid), r)
+            node_id = egraph.term_to_id.get(r)
+            if node_id is not None:
+                key_term = rep_map.get(egraph.find(node_id), r)
         if key_term.kind == "nat" and cast("int", key_term.value) <= MAX_POLY_CONST:
             val = cast("int", key_term.value)
             poly_lit: _Poly = {(): val} if val > 0 else {}
@@ -2817,8 +2839,8 @@ class NatPolynomialEqualityProver:
             mapped_mono: list[int] = []
             for var_idx in mono:
                 atom = atoms[var_idx]
-                nid = egraph.term_to_id.get(atom)
-                mapped_mono.append(egraph.find(nid) if nid is not None else -(var_idx + 1))
+                node_id = egraph.term_to_id.get(atom)
+                mapped_mono.append(egraph.find(node_id) if node_id is not None else -(var_idx + 1))
             key_m = tuple(sorted(mapped_mono))
             remapped[key_m] = remapped.get(key_m, 0) + coeff
         return tuple(sorted(remapped.items()))
@@ -2884,10 +2906,10 @@ class NatPolynomialEqualityProver:
                 step_r = _apps(_constant("Congr"), _NAT, _NAT, args[1], r_canon, lam, p_r)
                 p_acc = step_r if p_acc is None else _apps(_constant("Trans"), _NAT, r, mid, final_t, p_acc, step_r)
             return final_t, p_acc
-        nid = egraph.term_to_id.get(r)
-        if nid is None:
+        node_id = egraph.term_to_id.get(r)
+        if node_id is None:
             return r, None
-        rep = rep_map.get(egraph.find(nid))
+        rep = rep_map.get(egraph.find(node_id))
         if rep is None or rep == r:
             return r, None
         p = egraph.explain(_NAT, r, rep)
