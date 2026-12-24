@@ -594,7 +594,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         ])
         if realization is not None:
             result.update(scope="holdfast-packet-clight-instance", instance=realization, premises=[
-                *cast("list[str]", result["premises"])[:2],
+                *result["premises"][:2],
                 "The selected machine implements the specialized Clight operations and memory effects.",
             ])
     elif validator is not None:

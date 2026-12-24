@@ -65,10 +65,10 @@ def assumptions(original: tuple[str, ...]) -> tuple[str, ...]:
 
 
 def _declaration(source: bytes, keyword: bytes, name: bytes) -> bytes:
-    declarations = re.findall(rb"^" + keyword + b" " + name + rb":[^;]+?\.$", source, re.MULTILINE)
+    declarations = list(re.finditer(rb"^" + keyword + b" " + name + rb":[^;]+?\.$", source, re.MULTILINE))
     if len(declarations) != 1:
         raise ValueError(f"expected one Q39 declaration of {name!r}")
-    return declarations[0]
+    return declarations[0].group()
 
 
 def _instructions(raw: bytes, manifest: Record) -> dict[str, str]:
