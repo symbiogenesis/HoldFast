@@ -7337,21 +7337,21 @@ export async function browserApi(path, body) {
   throw new Error(`Unknown API endpoint: ${path}`);
 }
 
-export function createTicketTracker(isSnapshotCurrent = () => true) {
-  const counts = Object.create(null);
+export function createTicketTracker(isCurrentSnapshot = () => true) {
+  const latestTickets = Object.create(null);
   return {
-    next(name) {
-      counts[name] = (counts[name] || 0) + 1;
-      return counts[name];
+    next(operation) {
+      latestTickets[operation] = (latestTickets[operation] || 0) + 1;
+      return latestTickets[operation];
     },
-    invalidate(...names) {
-      for (const name of names) {
-        counts[name] = (counts[name] || 0) + 1;
+    invalidate(...operations) {
+      for (const operation of operations) {
+        latestTickets[operation] = (latestTickets[operation] || 0) + 1;
       }
     },
-    isCurrent(name, ticket, captured = null) {
-      if ((counts[name] || 0) !== ticket) return false;
-      return captured === null ? true : isSnapshotCurrent(captured);
+    isCurrent(operation, ticket, captured = null) {
+      if ((latestTickets[operation] || 0) !== ticket) return false;
+      return captured === null ? true : isCurrentSnapshot(captured);
     },
   };
 }
@@ -7373,10 +7373,10 @@ async function loadMonacoAssets() {
       return new Worker(new URL("./monaco/worker.js", import.meta.url), { type: "module", name: label });
     },
   };
-  let timer;
+  let loadTimeoutId;
   try {
     const timeout = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Monaco assets took too long to load.")), 15000);
+      loadTimeoutId = setTimeout(() => reject(new Error("Monaco assets took too long to load.")), 15000);
     });
     const [editor] = await Promise.race([
       Promise.all([import("./monaco/editor.js"), stylesReady]),
@@ -7387,7 +7387,7 @@ async function loadMonacoAssets() {
     stylesheet.remove();
     throw error;
   } finally {
-    clearTimeout(timer);
+    clearTimeout(loadTimeoutId);
   }
 }
 
@@ -7406,45 +7406,40 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   }
 
   const requestedExample = new URLSearchParams(location.search).get("example");
-  const initialName = Object.hasOwn(EXAMPLES, requestedExample) ? requestedExample : "squares";
-  const initialExample = EXAMPLES[initialName];
+  const initialExampleName = Object.hasOwn(EXAMPLES, requestedExample) ? requestedExample : "squares";
+  const initialExample = EXAMPLES[initialExampleName];
   const state = {
-    exampleName: initialName,
+    exampleName: initialExampleName,
     text: initialExample.source,
     version: 1,
     model: null,
     editor: null,
-    session: null,
+    sessionId: null,
     connected: false,
     connectionGeneration: 0,
     compilerGeneration: null,
     compilerWatchTimer: null,
     checkedAssertions: null,
-    opened: false,
-    syncedVersion: 0,
+    lspDocumentOpen: false,
+    syncedDocumentVersion: 0,
     connectionReady: null,
     lspQueue: Promise.resolve(),
-    requestId: 0,
-    checkTimer: null,
+    lspRequestId: 0,
+    sourceCheckTimer: null,
     gallina: "",
-    authoring: null,
+    bindingPreview: null,
     outlineSnapshot: null,
-    undoSource: null,
-    inspectPending: false,
-    inspectSelection: "",
+    lastBufferEdit: null,
+    inspectionPending: false,
+    inspectionSelectionKey: "",
     editorServices: null,
   };
-  const tickets = createTicketTracker(
-    (captured) =>
-      captured.version === state.version &&
-      captured.text === state.text &&
-      captured.connectionGeneration === state.connectionGeneration
-  );
+  const tickets = createTicketTracker(isCurrentSnapshot);
 
-  let token = new URLSearchParams(location.hash.slice(1)).get("token") || "";
+  let accessToken = new URLSearchParams(location.hash.slice(1)).get("token") || "";
   try {
-    if (token) sessionStorage.setItem("holdfast-playground-token", token);
-    else token = sessionStorage.getItem("holdfast-playground-token") || "";
+    if (accessToken) sessionStorage.setItem("holdfast-playground-token", accessToken);
+    else accessToken = sessionStorage.getItem("holdfast-playground-token") || "";
   } catch {
     /* Launch fragments work without tab storage. */
   }
@@ -7453,14 +7448,14 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   }
 
   if ($("workspace-mode")) {
-    $("workspace-mode").textContent = token ? "Local compiler" : "Browser";
+    $("workspace-mode").textContent = accessToken ? "Local compiler" : "Browser";
   }
   $("source-fallback").value = state.text;
-  $("examples").value = initialName;
+  $("examples").value = initialExampleName;
   $("expression").value = initialExample.expression;
   $("value-type").value = initialExample.valueType;
 
-  function status(message, failed = false) {
+  function setConnectionStatus(message, failed = false) {
     $("connection-label").textContent = message;
     const dotClass = `status-dot${failed ? " failed" : state.connected ? " connected" : ""}`;
     $("connection-dot").className = dotClass;
@@ -7470,7 +7465,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("reconnect-button").hidden = !failed;
   }
 
-  function activity(message) {
+  function setActivity(message) {
     $("activity-label").textContent = message;
   }
 
@@ -7493,7 +7488,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     });
   }
 
-  function invalidateServices() {
+  function invalidateEditorServices() {
     tickets.invalidate("analysis");
     state.editorServices = null;
     clearAuthoring("Checking whether style tools support the current source…");
@@ -7518,18 +7513,18 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     return node;
   }
 
-  async function api(path, body, { keepalive = false } = {}) {
-    if (!token) {
+  async function requestApi(path, body, { keepalive = false } = {}) {
+    if (!accessToken) {
       return browserApi(path, body);
     }
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const requestTimeoutId = setTimeout(() => controller.abort(), 15000);
     try {
       const response = await fetch(path, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify(body),
         credentials: "omit",
@@ -7559,7 +7554,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       }
       throw error;
     } finally {
-      clearTimeout(timer);
+      clearTimeout(requestTimeoutId);
     }
   }
 
@@ -7588,7 +7583,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     const preview = result?.sourceStatus === "evaluation-preview";
     const warningCount = diagnostics.filter((diagnostic) => diagnostic.severity === 2).length;
     const errorCount = diagnostics.length - warningCount;
-    $("diagnostic-source").textContent = preview ? "Browser preview" : token ? "Local compiler" : "Browser compiler";
+    $("diagnostic-source").textContent = preview ? "Browser preview" : accessToken ? "Local compiler" : "Browser compiler";
     $("problem-count").textContent = String(diagnostics.length);
     $("problem-count").hidden = diagnostics.length === 0;
     $("problem-count").classList.toggle("has-errors", errorCount > 0);
@@ -7626,7 +7621,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         )
       );
       $("diagnostics").replaceChildren(clean);
-      activity(preview ? "Browser evaluation preview ready" : "Source check passed");
+      setActivity(preview ? "Browser evaluation preview ready" : "Source check passed");
       return;
     }
     $("diagnostics").replaceChildren(
@@ -7656,7 +7651,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     const counts = [];
     if (errorCount) counts.push(`${errorCount} error${errorCount === 1 ? "" : "s"}`);
     if (warningCount) counts.push(`${warningCount} warning${warningCount === 1 ? "" : "s"}`);
-    activity(counts.join(", "));
+    setActivity(counts.join(", "));
   }
 
   function removedBranchFacts(goal, error, captured) {
@@ -7679,7 +7674,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     return assertion.branchFacts.filter((fact) => !current.has(fact));
   }
 
-  function compilerDiagnostics(result, captured) {
+  function showCompilerDiagnostics(result, captured) {
     if (!isCurrentSnapshot(captured)) return;
     if (result.ok) {
       state.checkedAssertions = result.checkedAssertions?.length
@@ -7701,9 +7696,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       if (result.assertionGoal) {
         const goal = result.assertionGoal;
         const line = captured.text.split(/\r\n|\n|\r/)[position.line];
-        const token = /^(?:assert|==|[<>]=?)/.exec(line.slice(position.character))?.[0];
+        const assertionToken = /^(?:assert|==|[<>]=?)/.exec(line.slice(position.character))?.[0];
         diagnostics.unshift({
-          range: { start: position, end: { ...position, character: position.character + (token?.length ?? 0) } },
+          range: { start: position, end: { ...position, character: position.character + (assertionToken?.length ?? 0) } },
           severity: 1,
           message: `Assertion (${goal.status}): ${goal.expected}. ${goal.context}\n${error.message}`,
           source: "HoldFast elaborator",
@@ -7744,8 +7739,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     );
   }
 
-  async function sendLspMessage(session, message) {
-    const response = await api("/api/lsp", { session, message });
+  async function sendLspMessage(sessionId, message) {
+    const response = await requestApi("/api/lsp", { session: sessionId, message });
     if (!Array.isArray(response.messages)) {
       throw new Error("The language server returned an invalid response.");
     }
@@ -7762,9 +7757,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     return reply.result;
   }
 
-  async function closeSession(session, options = {}) {
+  async function closeSession(sessionId, options = {}) {
     try {
-      await api("/api/close", { session }, options);
+      await requestApi("/api/close", { session: sessionId }, options);
     } catch {
       /* The server expires sessions after failed close requests. */
     }
@@ -7782,18 +7777,18 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     clearTimeout(state.compilerWatchTimer);
     state.connected = false;
     state.checkedAssertions = null;
-    invalidateServices();
+    invalidateEditorServices();
     const message = error.message || "The playground connection closed. Select Reconnect to retry.";
     clearCompilation(message);
     clearEvaluation(message);
-    status(message, true);
+    setConnectionStatus(message, true);
     clearDiagnostics(message, "Unavailable");
     clearAuthoring(message);
     clearInspection(message);
   }
 
   async function fetchCompilerGeneration() {
-    const result = await api("/api/compiler-generation", {});
+    const result = await requestApi("/api/compiler-generation", {});
     if (result.current !== true || !/^[a-f0-9]{64}$/.test(result.generation)) {
       throw new Error("Compiler dependencies changed. Restart the local playground.");
     }
@@ -7816,42 +7811,42 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   }
 
   async function connect() {
-    const oldSession = state.session;
+    const previousSessionId = state.sessionId;
     const connectionGeneration = ++state.connectionGeneration;
     state.connected = false;
     state.checkedAssertions = null;
-    clearTimeout(state.checkTimer);
+    clearTimeout(state.sourceCheckTimer);
     clearTimeout(state.compilerWatchTimer);
     if (connectionGeneration > 1) {
-      invalidateServices();
+      invalidateEditorServices();
       clearCompilation("Connection changed. Compile again for current output.");
       clearEvaluation("Connection changed. Run the expression again for a current result.");
       clearDiagnostics();
       clearAuthoring("Connection changed. Check style again for the current buffer.");
       clearInspection("Connecting to the language server\u2026");
     }
-    state.session = null;
-    state.opened = false;
-    state.syncedVersion = 0;
-    status(token ? "Connecting to the local language server\u2026" : "Starting in-browser engine\u2026");
-    if (oldSession) closeSession(oldSession);
-    const pending = (async () => {
-      if (token) {
+    state.sessionId = null;
+    state.lspDocumentOpen = false;
+    state.syncedDocumentVersion = 0;
+    setConnectionStatus(accessToken ? "Connecting to the local language server\u2026" : "Starting in-browser engine\u2026");
+    if (previousSessionId) closeSession(previousSessionId);
+    const connectionAttempt = (async () => {
+      if (accessToken) {
         const preparedGeneration = await fetchCompilerGeneration();
         if (connectionGeneration !== state.connectionGeneration) return;
         state.compilerGeneration = preparedGeneration;
         watchCompilerGeneration(connectionGeneration);
       }
-      const response = await api("/api/session", {});
-      const session = response.session;
-      let adopted = false;
+      const response = await requestApi("/api/session", {});
+      const sessionId = response.session;
+      let sessionActivated = false;
       try {
         if (connectionGeneration !== state.connectionGeneration) return;
         await sendLspMessage(
-          session,
+          sessionId,
           {
             jsonrpc: "2.0",
-            id: ++state.requestId,
+            id: ++state.lspRequestId,
             method: "initialize",
             params: {
               processId: null,
@@ -7861,21 +7856,21 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
           }
         );
         if (connectionGeneration !== state.connectionGeneration) return;
-        await sendLspMessage(session, { jsonrpc: "2.0", method: "initialized", params: {} });
+        await sendLspMessage(sessionId, { jsonrpc: "2.0", method: "initialized", params: {} });
         if (connectionGeneration !== state.connectionGeneration) return;
-        state.session = session;
-        adopted = true;
+        state.sessionId = sessionId;
+        sessionActivated = true;
         state.connected = true;
-        status(token ? "Language server connected" : "In-browser engine ready");
-        scheduleCheck(0);
+        setConnectionStatus(accessToken ? "Language server connected" : "In-browser engine ready");
+        scheduleSourceCheck(0);
         if (!$("inspect-panel").hidden) refreshOutline();
       } finally {
-        if (!adopted) await closeSession(session);
+        if (!sessionActivated) await closeSession(sessionId);
       }
     })();
-    state.connectionReady = pending;
+    state.connectionReady = connectionAttempt;
     try {
-      await pending;
+      await connectionAttempt;
     } catch (error) {
       markDisconnected(error, connectionGeneration);
     }
@@ -7883,8 +7878,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
 
   async function synchronizeDocument(captured) {
     if (state.editorServices !== true || !isCurrentSnapshot(captured) || !state.connected) return false;
-    if (state.syncedVersion === captured.version) return true;
-    const message = state.opened
+    if (state.syncedDocumentVersion === captured.version) return true;
+    const message = state.lspDocumentOpen
       ? {
           jsonrpc: "2.0",
           method: "textDocument/didChange",
@@ -7905,10 +7900,10 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
             },
           },
         };
-    await sendLspMessage(state.session, message);
+    await sendLspMessage(state.sessionId, message);
     if (captured.connectionGeneration !== state.connectionGeneration) return false;
-    state.opened = true;
-    state.syncedVersion = captured.version;
+    state.lspDocumentOpen = true;
+    state.syncedDocumentVersion = captured.version;
     return isCurrentSnapshot(captured);
   }
 
@@ -7927,10 +7922,10 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         }
         if (!(await synchronizeDocument(captured))) return undefined;
         const result = await sendLspMessage(
-          state.session,
+          state.sessionId,
           {
             jsonrpc: "2.0",
-            id: ++state.requestId,
+            id: ++state.lspRequestId,
             method,
             params: { textDocument: { uri: DOCUMENT_URI }, ...params },
           }
@@ -7939,7 +7934,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       });
     } catch (error) {
       if (error.lspCode !== undefined) {
-        if (isCurrentSnapshot(captured)) activity(`Language service refused: ${error.message}`);
+        if (isCurrentSnapshot(captured)) setActivity(`Language service refused: ${error.message}`);
       } else {
         markDisconnected(error, captured.connectionGeneration);
       }
@@ -7947,19 +7942,19 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     }
   }
 
-  async function acceptAnalysis(result, captured, ticket) {
+  async function applyAnalysisResult(result, captured, ticket) {
     if (!tickets.isCurrent("analysis", ticket, captured)) return;
     if (typeof result.editorServices !== "boolean") {
       throw new Error("The compiler returned incomplete editor-service availability.");
     }
-    const previousServices = state.editorServices;
+    const editorServicesWereAvailable = state.editorServices;
     state.editorServices = state.connected ? result.editorServices : null;
     updateEditorServiceControls();
-    compilerDiagnostics(result, captured);
+    showCompilerDiagnostics(result, captured);
     if (state.editorServices === false) {
       clearAuthoring("Style checks and binding previews are available for pure Nat and bool modules.");
       clearInspection("Symbol inspection is available for pure Nat and bool modules.");
-    } else if (state.editorServices === true && previousServices !== true) {
+    } else if (state.editorServices === true && editorServicesWereAvailable !== true) {
       clearAuthoring("Choose Check style to see findings for the current source.");
       if ($("inspect-panel").hidden) {
         clearInspection("Open Inspect to load the current outline.");
@@ -7979,33 +7974,33 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     }
   }
 
-  function scheduleCheck(delay = 280) {
-    clearTimeout(state.checkTimer);
+  function scheduleSourceCheck(delayMs = 280) {
+    clearTimeout(state.sourceCheckTimer);
     const ticket = tickets.next("analysis");
-    state.checkTimer = setTimeout(async () => {
+    state.sourceCheckTimer = setTimeout(async () => {
       const captured = captureSnapshot();
       try {
         await state.connectionReady;
         if (!tickets.isCurrent("analysis", ticket, captured) || !state.connected) return;
-        const [result, hash] = await Promise.all([
-          api("/api/compile", { source: captured.text }),
+        const [result, sourceHash] = await Promise.all([
+          requestApi("/api/compile", { source: captured.text }),
           sha256Hex(captured.text),
         ]);
         if (!tickets.isCurrent("analysis", ticket, captured)) return;
-        if (result.sourceHash !== hash) {
+        if (result.sourceHash !== sourceHash) {
           throw new Error("The compiler response does not match the requested source.");
         }
-        await acceptAnalysis(result, captured, ticket);
+        await applyAnalysisResult(result, captured, ticket);
       } catch (error) {
         if (!tickets.isCurrent("analysis", ticket, captured)) return;
-        invalidateServices();
+        invalidateEditorServices();
         const message = `Source check unavailable. ${error.message}`;
         clearDiagnostics(message, "Unavailable");
         clearAuthoring(message);
         clearInspection(message);
-        activity("Source check unavailable. Select Compile to retry.");
+        setActivity("Source check unavailable. Select Compile to retry.");
       }
-    }, delay);
+    }, delayMs);
   }
 
   function clearEvaluation(message = "Select Run or choose a suggestion to evaluate an expression.") {
@@ -8023,16 +8018,16 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     state.text = text;
     $("edited-source").hidden = text === EXAMPLES[state.exampleName].source;
     state.version++;
-    invalidateServices();
+    invalidateEditorServices();
     clearCompilation("Source changed. Compile again to check this version.");
     clearEvaluation();
-    if (state.undoSource && state.undoSource.after !== text) {
-      state.undoSource = null;
+    if (state.lastBufferEdit && state.lastBufferEdit.after !== text) {
+      state.lastBufferEdit = null;
       $("undo-buffer").disabled = true;
     }
     if (state.connected) clearDiagnostics();
-    activity("Source changed");
-    scheduleCheck();
+    setActivity("Source changed");
+    scheduleSourceCheck();
   }
 
   function setSource(text) {
@@ -8059,7 +8054,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     };
   }
 
-  function sourceOffset(text, position) {
+  function lspPositionToOffset(text, position) {
     const lines = text.split(/\r\n|\n|\r/);
     const separators = text.match(/\r\n|\n|\r/g) || [];
     let offset = 0;
@@ -8069,7 +8064,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     return offset + position.character;
   }
 
-  function sourcePosition(text, offset) {
+  function offsetToLspPosition(text, offset) {
     const lines = text.slice(0, offset).split(/\r\n|\n|\r/);
     return { line: lines.length - 1, character: lines.at(-1).length };
   }
@@ -8093,8 +8088,8 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       const textarea = $("source-fallback");
       textarea.focus();
       textarea.setSelectionRange(
-        sourceOffset(textarea.value, range.start),
-        sourceOffset(textarea.value, range.end)
+        lspPositionToOffset(textarea.value, range.start),
+        lspPositionToOffset(textarea.value, range.end)
       );
       const lineHeight = Number.parseFloat(getComputedStyle(textarea).lineHeight) || 22;
       textarea.scrollTop = Math.max(
@@ -8104,23 +8099,23 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     }
   }
 
-  function replaceBuffer(text, source) {
+  function replaceBuffer(text, editSource) {
     if (text === state.text) return;
     const before = state.text;
     if (state.editor) {
       state.editor.pushUndoStop();
-      state.editor.executeEdits(source, [{ range: state.model.getFullModelRange(), text }]);
+      state.editor.executeEdits(editSource, [{ range: state.model.getFullModelRange(), text }]);
       state.editor.pushUndoStop();
     } else {
       setSource(text);
     }
-    state.undoSource = { before, after: state.text };
+    state.lastBufferEdit = { before, after: state.text };
     $("undo-buffer").disabled = false;
   }
 
   function clearAuthoring(message) {
     tickets.invalidate("authoring");
-    state.authoring = null;
+    state.bindingPreview = null;
     $("check-authoring").disabled = state.editorServices !== true;
     $("apply-binding-preview").disabled = true;
     $("authoring-summary").textContent = message;
@@ -8133,19 +8128,19 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     const captured = captureSnapshot();
     const ticket = tickets.next("authoring");
     const stillCurrent = () => tickets.isCurrent("authoring", ticket, captured);
-    state.authoring = null;
+    state.bindingPreview = null;
     $("check-authoring").disabled = true;
     $("apply-binding-preview").disabled = true;
     $("authoring-summary").textContent = "Checking the complete source with the compiler\u2026";
     $("authoring-findings").replaceChildren();
     $("binding-preview").textContent = "Waiting for a checked candidate\u2026";
     try {
-      const [result, hash] = await Promise.all([
-        api("/api/authoring", { source: captured.text }),
+      const [result, sourceHash] = await Promise.all([
+        requestApi("/api/authoring", { source: captured.text }),
         sha256Hex(captured.text),
       ]);
       if (!stillCurrent()) return;
-      if (result.sourceHash !== hash) {
+      if (result.sourceHash !== sourceHash) {
         throw new Error("The authoring response does not match the requested source.");
       }
       if (!result.ok) throw new Error(errorText(result.error));
@@ -8153,9 +8148,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         throw new Error("The authoring service returned an incomplete result.");
       }
       const changed = result.bindingPreview !== captured.text;
-      state.authoring = { captured, candidate: result.bindingPreview };
+      state.bindingPreview = { captured, candidate: result.bindingPreview };
       $("authoring-summary").textContent =
-        `${result.findings.length} advisory finding${result.findings.length === 1 ? "" : "s"} \u00b7 source SHA-256 ${hash.slice(0, 12)} \u00b7 ${changed ? "binding preview available" : "no binding edits needed"}`;
+        `${result.findings.length} advisory finding${result.findings.length === 1 ? "" : "s"} \u00b7 source SHA-256 ${sourceHash.slice(0, 12)} \u00b7 ${changed ? "binding preview available" : "no binding edits needed"}`;
       $("authoring-findings").replaceChildren(
         ...result.findings.map((finding) => {
           const item = element("button", "diagnostic-item advisory-item");
@@ -8174,17 +8169,17 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       );
       $("binding-preview").textContent = result.bindingPreview;
       $("apply-binding-preview").disabled = !changed;
-      activity(
+      setActivity(
         changed
           ? "Authoring check ready; review the binding preview"
           : "Authoring check ready; no binding edits needed"
       );
     } catch (error) {
       if (!stillCurrent()) return;
-      state.authoring = null;
+      state.bindingPreview = null;
       $("authoring-summary").textContent = `Authoring check unavailable: ${error.message}`;
       $("binding-preview").textContent = "No checked preview available.";
-      activity("Authoring check unavailable");
+      setActivity("Authoring check unavailable");
     } finally {
       if (stillCurrent()) $("check-authoring").disabled = false;
     }
@@ -8193,7 +8188,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   function clearInspection(message) {
     tickets.invalidate("outline", "inspect");
     state.outlineSnapshot = null;
-    state.inspectPending = false;
+    state.inspectionPending = false;
     $("refresh-outline").disabled = state.editorServices !== true;
     $("inspect-symbol").disabled = state.editorServices !== true;
     $("outline").replaceChildren(element("p", "muted-message", message));
@@ -8256,11 +8251,11 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     if (!position) {
       position = state.editor
         ? monacoPositionToLsp(state.editor.getPosition())
-        : sourcePosition(state.text, $("source-fallback").selectionStart);
+        : offsetToLspPosition(state.text, $("source-fallback").selectionStart);
     }
     $("inspect-symbol").disabled = true;
-    state.inspectPending = true;
-    state.inspectSelection = sourceSelectionKey();
+    state.inspectionPending = true;
+    state.inspectionSelectionKey = sourceSelectionKey();
     $("symbol-details").textContent = "Inspecting the selected identifier\u2026";
     $("symbol-references").replaceChildren();
     try {
@@ -8312,7 +8307,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       }
     } finally {
       if (stillCurrent()) {
-        state.inspectPending = false;
+        state.inspectionPending = false;
         $("inspect-symbol").disabled = false;
       }
     }
@@ -8326,9 +8321,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
 
   function sourceSelectionChanged() {
     if (state.editorServices !== true) return;
-    if (!state.inspectPending || state.inspectSelection === sourceSelectionKey()) return;
+    if (!state.inspectionPending || state.inspectionSelectionKey === sourceSelectionKey()) return;
     tickets.invalidate("inspect");
-    state.inspectPending = false;
+    state.inspectionPending = false;
     $("inspect-symbol").disabled = false;
     $("symbol-details").textContent =
       "Source selection changed. Inspect the current identifier again.";
@@ -8400,7 +8395,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("edited-source").hidden = true;
     selectTab("console");
     state.editor?.setPosition({ lineNumber: 1, column: 1 });
-    activity("Example loaded");
+    setActivity("Example loaded");
     if (scrollIntoView) {
       $("examples").focus({ preventScroll: true });
       $("playground").scrollIntoView({ block: "start" });
@@ -8671,7 +8666,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       $("source-fallback").hidden = true;
       $("editor-notice").hidden = true;
       updateEditorServiceControls();
-      scheduleCheck(0);
+      scheduleSourceCheck(0);
     } catch {
       state.editor?.dispose();
       state.model?.dispose();
@@ -8711,7 +8706,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   async function compile() {
     const captured = captureSnapshot();
     const ticket = tickets.next("compile");
-    clearTimeout(state.checkTimer);
+    clearTimeout(state.sourceCheckTimer);
     const analysisTicket = tickets.next("analysis");
     const stillCurrent = () => tickets.isCurrent("compile", ticket, captured);
     selectTab("gallina");
@@ -8721,17 +8716,17 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("compile-button").disabled = true;
     $("compile-summary").textContent = "Compiling the current source\u2026";
     $("gallina-output").textContent = "";
-    activity("Compiling\u2026");
+    setActivity("Compiling\u2026");
     try {
-      const [result, hash] = await Promise.all([
-        api("/api/compile", { source: captured.text }),
+      const [result, sourceHash] = await Promise.all([
+        requestApi("/api/compile", { source: captured.text }),
         sha256Hex(captured.text),
       ]);
       if (!stillCurrent()) return;
-      if (result.sourceHash !== hash) {
+      if (result.sourceHash !== sourceHash) {
         throw new Error("The compiler response does not match the requested source.");
       }
-      await acceptAnalysis(result, captured, analysisTicket);
+      await applyAnalysisResult(result, captured, analysisTicket);
       if (!stillCurrent()) return;
       if (!result.ok) {
         $("compile-summary").textContent = "Check Problems for the errors that prevented compilation.";
@@ -8747,7 +8742,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         $("compile-summary").textContent = result.uncheckedClaims.length
           ? `${guidance} See Problems for unchecked proof obligations.`
           : guidance;
-        activity("Browser evaluation preview ready");
+        setActivity("Browser evaluation preview ready");
         return;
       }
       state.gallina = result.gallina;
@@ -8756,13 +8751,13 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         `${result.module} · Ready for Rocq replay`;
       $("copy-output").disabled = false;
       $("download-output").disabled = false;
-      activity("Gallina output ready");
+      setActivity("Gallina output ready");
     } catch (error) {
       if (!stillCurrent()) return;
-      if (tickets.isCurrent("analysis", analysisTicket)) invalidateServices();
+      if (tickets.isCurrent("analysis", analysisTicket)) invalidateEditorServices();
       $("compile-summary").textContent = "Compilation unavailable";
       $("gallina-output").textContent = error.message;
-      activity("Compilation unavailable");
+      setActivity("Compilation unavailable");
     } finally {
       if (stillCurrent()) $("compile-button").disabled = false;
     }
@@ -8788,14 +8783,14 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     $("console-result").replaceChildren(
       element("p", "muted-message", "Evaluating the expression against the current source\u2026")
     );
-    activity("Evaluating\u2026");
+    setActivity("Evaluating\u2026");
     try {
-      const [result, hash] = await Promise.all([
-        api("/api/evaluate", { source: captured.text, expression, valueType }),
+      const [result, sourceHash] = await Promise.all([
+        requestApi("/api/evaluate", { source: captured.text, expression, valueType }),
         sha256Hex(captured.text),
       ]);
       if (!stillCurrent()) return;
-      if (result.sourceHash !== hash) {
+      if (result.sourceHash !== sourceHash) {
         throw new Error("The evaluation response does not match the requested source.");
       }
       const card = element("div", `result-card${result.ok ? "" : " error"}`);
@@ -8806,7 +8801,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       card.append(element("p", "result-value", result.ok ? result.value : errorText(result.error)));
       if (result.ok) card.append(element("div", "result-type", `: ${result.valueType}`));
       $("console-result").replaceChildren(card);
-      activity(result.ok ? "Compile-time value ready" : "Compiler refused the expression");
+      setActivity(result.ok ? "Compile-time value ready" : "Compiler refused the expression");
     } catch (error) {
       if (!stillCurrent()) return;
       const card = element("div", "result-card error");
@@ -8815,7 +8810,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         element("p", "result-value", error.message)
       );
       $("console-result").replaceChildren(card);
-      activity("Evaluation unavailable");
+      setActivity("Evaluation unavailable");
     } finally {
       if (stillCurrent()) $("evaluate-button").disabled = false;
     }
@@ -8833,26 +8828,26 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       );
       if (!isCurrentSnapshot(captured)) return;
       if (!edits) {
-        activity("Formatting unavailable; check the connection");
+        setActivity("Formatting unavailable; check the connection");
         return;
       }
       if (!edits.length) {
-        activity("No formatting edit returned");
+        setActivity("No formatting edit returned");
         return;
       }
-      const ordered = edits
+      const editsFromEnd = edits
         .map((edit) => ({
-          start: sourceOffset(captured.text, edit.range.start),
-          end: sourceOffset(captured.text, edit.range.end),
+          start: lspPositionToOffset(captured.text, edit.range.start),
+          end: lspPositionToOffset(captured.text, edit.range.end),
           text: edit.newText,
         }))
         .sort((left, right) => right.start - left.start);
       let text = captured.text;
-      for (const edit of ordered) {
+      for (const edit of editsFromEnd) {
         text = text.slice(0, edit.start) + edit.text + text.slice(edit.end);
       }
       replaceBuffer(text, "holdfast-format");
-      activity("Canonical formatting applied");
+      setActivity("Canonical formatting applied");
     } finally {
       updateEditorServiceControls();
     }
@@ -8865,7 +8860,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     if (state.editor) return;
     const source = $("source-fallback");
     const offset = source.selectionDirection === "backward" ? source.selectionStart : source.selectionEnd;
-    const position = sourcePosition(source.value, offset);
+    const position = offsetToLspPosition(source.value, offset);
     $("cursor-position").textContent = `Ln ${position.line + 1}, Col ${position.character + 1}`;
     sourceSelectionChanged();
   });
@@ -8888,7 +8883,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     });
   }
   $("apply-binding-preview").addEventListener("click", () => {
-    const preview = state.authoring;
+    const preview = state.bindingPreview;
     if (
       state.editorServices !== true ||
       !preview ||
@@ -8899,17 +8894,17 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
       return;
     }
     replaceBuffer(preview.candidate, "holdfast-binding-preview");
-    activity("Explicit binding preview applied; undo is available");
+    setActivity("Explicit binding preview applied; undo is available");
   });
   $("undo-buffer").addEventListener("click", () => {
     if ($("source-advanced-menu")) $("source-advanced-menu").open = false;
-    const previous = state.undoSource;
+    const previous = state.lastBufferEdit;
     if (!previous || previous.after !== state.text) return;
     if (state.editor) state.editor.trigger("holdfast-buffer-undo", "undo", null);
     else setSource(previous.before);
-    state.undoSource = null;
+    state.lastBufferEdit = null;
     $("undo-buffer").disabled = true;
-    activity("Prior source buffer restored");
+    setActivity("Prior source buffer restored");
   });
   $("refresh-outline").addEventListener("click", refreshOutline);
   $("inspect-symbol").addEventListener("click", () => inspectSymbol());
@@ -8918,12 +8913,12 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   $("download-source").addEventListener("click", () => {
     if ($("source-advanced-menu")) $("source-advanced-menu").open = false;
     download(state.text, "playground.hf");
-    activity("Source download requested");
+    setActivity("Source download requested");
   });
   $("download-output").addEventListener("click", () => {
     if (!state.gallina) return;
     download(state.gallina, "playground.v");
-    activity("Gallina download requested");
+    setActivity("Gallina download requested");
   });
   $("examples").addEventListener("change", () => {
     loadExample($("examples").value);
@@ -8941,9 +8936,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         copyBtn.classList?.remove("is-copied");
         label.textContent = "Copy output";
       }, 1800);
-      activity("Gallina output copied");
+      setActivity("Gallina output copied");
     } catch {
-      activity("Clipboard unavailable; select the output to copy it");
+      setActivity("Clipboard unavailable; select the output to copy it");
     }
   });
   document.querySelectorAll("[data-load-example]").forEach((button) => {
@@ -8974,15 +8969,15 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     button.addEventListener("click", () => selectTab(button.dataset.tab));
     button.addEventListener("keydown", (event) => {
       const index = tabs.indexOf(button);
-      let next;
-      if (event.key === "ArrowRight") next = tabs[(index + 1) % tabs.length];
-      else if (event.key === "ArrowLeft") next = tabs[(index + tabs.length - 1) % tabs.length];
-      else if (event.key === "Home") next = tabs[0];
-      else if (event.key === "End") next = tabs[tabs.length - 1];
-      if (next) {
+      let nextTab;
+      if (event.key === "ArrowRight") nextTab = tabs[(index + 1) % tabs.length];
+      else if (event.key === "ArrowLeft") nextTab = tabs[(index + tabs.length - 1) % tabs.length];
+      else if (event.key === "Home") nextTab = tabs[0];
+      else if (event.key === "End") nextTab = tabs[tabs.length - 1];
+      if (nextTab) {
         event.preventDefault();
-        selectTab(next.dataset.tab);
-        next.focus();
+        selectTab(nextTab.dataset.tab);
+        nextTab.focus();
       }
     });
   });
@@ -9008,7 +9003,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   });
   window.addEventListener("pagehide", () => {
     clearTimeout(state.compilerWatchTimer);
-    if (state.session) closeSession(state.session, { keepalive: true });
+    if (state.sessionId) closeSession(state.sessionId, { keepalive: true });
   });
 
   if (topbar && typeof window !== "undefined" && typeof window.addEventListener === "function") {
@@ -9024,9 +9019,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
     const sectionsByLink = new Map(
       navLinks.map((link) => [link, $(link.hash.slice(1))?.closest("main > section[id]")])
     );
-    const spySections = new Set([...sectionsByLink.values()].filter(Boolean));
-    if (spySections.size) {
-      const spyObserver = new window.IntersectionObserver(
+    const navigationSections = new Set([...sectionsByLink.values()].filter(Boolean));
+    if (navigationSections.size) {
+      const sectionObserver = new window.IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
             if (!entry.isIntersecting) continue;
@@ -9037,7 +9032,7 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
         },
         { rootMargin: "-28% 0px -60% 0px" }
       );
-      spySections.forEach((section) => spyObserver.observe(section));
+      navigationSections.forEach((section) => sectionObserver.observe(section));
     }
   }
 
@@ -9046,9 +9041,9 @@ export function initPlaygroundUi(loadMonaco = loadMonacoAssets) {
   updateEditorServiceControls();
   void connect();
   void loadEditor();
-  document.querySelectorAll(".compact-code code").forEach((codeEl) => {
+  document.querySelectorAll(".compact-code code").forEach((codeElement) => {
     try {
-      codeEl.innerHTML = highlightHoldFastCodeHtml(codeEl.textContent || "");
+      codeElement.innerHTML = highlightHoldFastCodeHtml(codeElement.textContent || "");
     } catch {
       // Keep the raw code text if decorative card highlighting fails.
     }
