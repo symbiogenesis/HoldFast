@@ -7,7 +7,8 @@ Import ListNotations.
    lending-filtering loops across all four exits (hit, break, exhaustion,
    empty range), `out`-parameter initialization soundness, conditional
    `continue` writeback and strict measure progress, refusal of invalid
-   carried-loan transitions, and C11 lowering correspondence for Q25fa.
+   carried-loan transitions, and correspondence to a hand-written model
+   of the lowered C11 operations for Q25fa.
 
    Contract owners:
    - [Lending filtering loops](../../docs/language/loan-analysis.md#lending-filtering-loops-with-borrowed-returns)
@@ -40,6 +41,7 @@ Record PairBox : Type := mkPair {
 
 Record SpanState : Type := mkSpan {
   sp_bytes : nat -> N;
+  sp_cursor : nat;
   sp_base : nat;
   sp_len : nat;
   sp_tag : bool;
@@ -47,15 +49,16 @@ Record SpanState : Type := mkSpan {
   sp_write : bool;
 }.
 
-Definition span_descriptor (s : SpanState) : nat * nat * bool * bool * bool :=
-  (sp_base s, sp_len s, sp_tag s, sp_read s, sp_write s).
+Definition span_descriptor (s : SpanState) : nat * nat * nat * bool * bool * bool :=
+  (sp_cursor s, sp_base s, sp_len s, sp_tag s, sp_read s, sp_write s).
 
 Definition span_read (s : SpanState) (i : nat) : N :=
-  sp_bytes s (sp_base s + i)%nat.
+  sp_bytes s (sp_cursor s + i)%nat.
 
 Definition span_write (s : SpanState) (i : nat) (v : N) : SpanState :=
   mkSpan
-    (fun k => if Nat.eqb k (sp_base s + i)%nat then wrap8 v else sp_bytes s k)
+    (fun k => if Nat.eqb k (sp_cursor s + i)%nat then wrap8 v else sp_bytes s k)
+    (sp_cursor s)
     (sp_base s)
     (sp_len s)
     (sp_tag s)
@@ -65,6 +68,7 @@ Definition span_write (s : SpanState) (i : nat) (v : N) : SpanState :=
 Definition span_slice_ro (s : SpanState) (off len : nat) : SpanState :=
   mkSpan
     (sp_bytes s)
+    (sp_cursor s + off)%nat
     (sp_base s + off)%nat
     len
     (sp_tag s)
@@ -91,18 +95,18 @@ Lemma span_read_write_other : forall s i j v,
 Proof.
   intros s i j v Hneq.
   unfold span_read, span_write; simpl.
-  assert (Habs : Nat.eqb (sp_base s + j)%nat (sp_base s + i)%nat = false).
+  assert (Habs : Nat.eqb (sp_cursor s + j)%nat (sp_cursor s + i)%nat = false).
   { apply Nat.eqb_neq. lia. }
   rewrite Habs. reflexivity.
 Qed.
 
 Lemma span_write_preserves_outside : forall s i abs_k v,
-  abs_k <> (sp_base s + i)%nat ->
+  abs_k <> (sp_cursor s + i)%nat ->
   sp_bytes (span_write s i v) abs_k = sp_bytes s abs_k.
 Proof.
   intros s i abs_k v Hneq.
   unfold span_write; simpl.
-  assert (Habs : Nat.eqb abs_k (sp_base s + i)%nat = false) by (apply Nat.eqb_neq; exact Hneq).
+  assert (Habs : Nat.eqb abs_k (sp_cursor s + i)%nat = false) by (apply Nat.eqb_neq; exact Hneq).
   rewrite Habs. reflexivity.
 Qed.
 
@@ -219,7 +223,7 @@ Fixpoint lending_filter_loop
           (* `break` exit: preserve prior writeback, set out = i, restore owner *)
           mkFilterResult FErr s (OutInit i) true
         else
-          (* Hit exit: return read-only view [i, 1), set out = i, restore owner *)
+          (* Hit exit: return read-only view [i, i + 1), set out = i, restore owner *)
           let view := span_slice_ro s i 1%nat in
           mkFilterResult (FHit view) s (OutInit i) true
       else
@@ -231,35 +235,6 @@ Definition src_lending_filter
   (s : SpanState) (start : nat) (accept : bool) : FilterResult :=
   let len := sp_len s in
   lending_filter_loop (len - start) start len accept s len.
-
-(* Imperative C11 `for (i = start; i < len; i += 1)` simulation *)
-Definition c_lending_filter
-  (s : SpanState) (start : nat) (accept : bool) : FilterResult :=
-  let len := sp_len s in
-  lending_filter_loop (S (len - start)) start len accept s len.
-
-Lemma lending_filter_loop_fuel_irrel :
-  forall fuel1 fuel2 i len accept s exit_pos,
-    (len - i <= fuel1)%nat ->
-    (len - i <= fuel2)%nat ->
-    lending_filter_loop fuel1 i len accept s exit_pos =
-    lending_filter_loop fuel2 i len accept s exit_pos.
-Proof.
-  induction fuel1 as [| f1 IH]; intros fuel2 i len accept s exit_pos H1 H2.
-  - destruct fuel2 as [| f2].
-    + reflexivity.
-    + simpl.
-      assert (Hle : Nat.ltb i len = false) by (apply Nat.ltb_ge; lia).
-      rewrite Hle. reflexivity.
-  - destruct fuel2 as [| f2].
-    + simpl.
-      assert (Hle : Nat.ltb i len = false) by (apply Nat.ltb_ge; lia).
-      rewrite Hle. reflexivity.
-    + simpl. destruct (Nat.ltb i len) eqn:Hlt; [| reflexivity].
-      destruct (N.eqb (span_read s i) 0) eqn:Hz.
-      * apply IH; apply Nat.ltb_lt in Hlt; lia.
-      * destruct (negb accept); reflexivity.
-Qed.
 
 Lemma lending_filter_loop_preserves_descriptor :
   forall fuel i len accept s exit_pos,
@@ -276,7 +251,7 @@ Qed.
 
 Lemma lending_filter_loop_preserves_outside_range :
   forall fuel i len accept s exit_pos abs_k,
-    (abs_k < sp_base s + i \/ sp_base s + len <= abs_k)%nat ->
+    (abs_k < sp_cursor s + i \/ sp_cursor s + len <= abs_k)%nat ->
     sp_bytes (fr_post (lending_filter_loop fuel i len accept s exit_pos)) abs_k =
     sp_bytes s abs_k.
 Proof.
@@ -306,7 +281,7 @@ Lemma lending_filter_loop_step_zero_hit :
     span_descriptor (fr_post res) = span_descriptor s /\
     (forall j, (i <= j < k)%nat -> span_read (fr_post res) j = 9) /\
     (forall j, (j < i \/ k <= j)%nat -> span_read (fr_post res) j = span_read s j) /\
-    (forall abs_k, (abs_k < sp_base s + i \/ sp_base s + k <= abs_k)%nat ->
+    (forall abs_k, (abs_k < sp_cursor s + i \/ sp_cursor s + k <= abs_k)%nat ->
        sp_bytes (fr_post res) abs_k = sp_bytes s abs_k).
 Proof.
   induction fuel as [| f IH]; intros k i len accept s exit_pos Hik Hklen Hfuel Hz Hnz.
@@ -326,7 +301,7 @@ Proof.
       rewrite Hi0; simpl.
       set (s1 := span_write s i 9).
       assert (Hs1_desc : span_descriptor s1 = span_descriptor s) by apply span_write_descriptor.
-      assert (Hs1_base : sp_base s1 = sp_base s) by reflexivity.
+      assert (Hs1_cursor : sp_cursor s1 = sp_cursor s) by reflexivity.
       assert (Hs1_zero : forall j, (S i <= j < k)%nat -> span_read s1 j = 0).
       { intros j Hj. unfold s1. rewrite span_read_write_other by lia. apply Hz. lia. }
       assert (Hs1_nz : span_read s1 k <> 0).
@@ -348,7 +323,7 @@ Proof.
         rewrite Hframe_rel by lia.
         unfold s1. apply span_read_write_other. lia.
       * intros abs_k Habs.
-        rewrite Hframe_abs by (rewrite Hs1_base; lia).
+        rewrite Hframe_abs by (rewrite Hs1_cursor; lia).
         unfold s1. apply span_write_preserves_outside. lia.
 Qed.
 
@@ -363,7 +338,7 @@ Lemma lending_filter_loop_all_zero :
     fr_restored res = true /\
     span_descriptor (fr_post res) = span_descriptor s /\
     (forall j, (i <= j < len)%nat -> span_read (fr_post res) j = 9) /\
-    (forall abs_k, (abs_k < sp_base s + i \/ sp_base s + len <= abs_k)%nat ->
+    (forall abs_k, (abs_k < sp_cursor s + i \/ sp_cursor s + len <= abs_k)%nat ->
        sp_bytes (fr_post res) abs_k = sp_bytes s abs_k).
 Proof.
   induction fuel as [| f IH]; intros i len accept s exit_pos Hilen Hfuel Hz.
@@ -384,13 +359,13 @@ Proof.
       * exact Houti.
       * exact Hrest.
       * rewrite Hdesc. apply span_write_descriptor.
-      * assert (Hbase : sp_base (fr_post (lending_filter_loop f (S i) len accept s1 exit_pos)) = sp_base s).
+      * assert (Hcursor : sp_cursor (fr_post (lending_filter_loop f (S i) len accept s1 exit_pos)) = sp_cursor s).
         { pose proof Hdesc as Hd. unfold span_descriptor in Hd.
-          assert (Hb1 : sp_base s1 = sp_base s) by reflexivity. congruence. }
+          assert (Hb1 : sp_cursor s1 = sp_cursor s) by reflexivity. congruence. }
         intros j Hj.
         destruct (Nat.eq_dec j i) as [Hji | Hjne].
         -- subst j.
-           unfold span_read. rewrite Hbase.
+           unfold span_read. rewrite Hcursor.
            rewrite Hframe_abs by (unfold s1; simpl; lia).
            unfold s1. apply span_read_write_same.
         -- apply Hmarked. lia.
@@ -427,10 +402,6 @@ Definition src_write_after_walk
   let bx2 := mkOuter (mkInner (inner_leaf (outer_inner bx1)) 72) (outer_flag bx1) in
   (observed, bx2).
 
-Definition c_walk_cursor
-  (steps : nat) (stop : bool) (bx : OuterBox) : N * OuterBox * CarriedLoanState :=
-  walk_cursor_steps steps stop bx.
-
 Fixpoint shared_view_steps
   (rem : nat) (early : bool) (first : N) (st : PairBox) : N * PairBox :=
   match rem with
@@ -444,30 +415,6 @@ Fixpoint shared_view_steps
 Definition src_shared_view_loop
   (first _second : N) (st : PairBox) (steps : nat) (early : bool) : N * PairBox :=
   shared_view_steps steps early first st.
-
-Definition c_shared_view_loop
-  (first _second : N) (st : PairBox) (steps : nat) (early : bool) : N * PairBox :=
-  shared_view_steps steps early first st.
-
-Lemma walk_cursor_steps_closed : forall steps stop bx,
-  let '(obs, bx', cl) := walk_cursor_steps steps stop bx in
-  cl = CLRestored /\
-  inner_tag (outer_inner bx') = inner_tag (outer_inner bx) /\
-  outer_flag bx' = outer_flag bx /\
-  obs = inner_leaf (outer_inner bx') /\
-  inner_leaf (outer_inner bx') =
-    wrap8 (inner_leaf (outer_inner bx) +
-           N.of_nat (match steps with
-                     | 0%nat => 0%nat
-                     | S _ => if stop then 1%nat else steps
-                     end)).
-Proof.
-  induction steps as [| n IH]; intros stop bx; simpl.
-  - repeat split; try reflexivity.
-    rewrite N.add_0_r.
-    (* Note: wrap8 (x) = x mod 256, wait - at 0 steps leaf is unchanged without wrap8 if >255! *)
-    (* Wait: let's state the exact byte equality for 0 vs S steps cleanly below! *)
-Abort.
 
 Lemma walk_cursor_steps_invariants : forall steps stop bx,
   let '(obs, bx', cl) := walk_cursor_steps steps stop bx in
@@ -546,11 +493,11 @@ Theorem lending_filter_hit_exit_preserves_writeback_frame_and_restores :
     fr_restored res = true /\
     fr_out_idx res = OutInit k /\
     fr_outcome res =
-      FHit (mkSpan (sp_bytes (fr_post res)) (sp_base s + k)%nat 1%nat
+      FHit (mkSpan (sp_bytes (fr_post res)) (sp_cursor s + k)%nat (sp_base s + k)%nat 1%nat
                    (sp_tag s) (sp_read s) false) /\
     span_descriptor (fr_post res) = span_descriptor s /\
     (forall j, (start <= j < k)%nat -> span_read (fr_post res) j = 9) /\
-    (forall abs_k, (abs_k < sp_base s + start \/ sp_base s + k <= abs_k)%nat ->
+    (forall abs_k, (abs_k < sp_cursor s + start \/ sp_cursor s + k <= abs_k)%nat ->
        sp_bytes (fr_post res) abs_k = sp_bytes s abs_k).
 Proof.
   intros s start k Hsk Hklen Hz Hnz.
@@ -562,13 +509,15 @@ Proof.
   repeat split; try assumption.
   rewrite Houtcome.
   unfold span_slice_ro.
+  assert (Hcursor : sp_cursor (fr_post (lending_filter_loop (sp_len s - start) start (sp_len s) true s (sp_len s))) = sp_cursor s).
+  { pose proof Hdesc as Hd. unfold span_descriptor in Hd. congruence. }
   assert (Hbase : sp_base (fr_post (lending_filter_loop (sp_len s - start) start (sp_len s) true s (sp_len s))) = sp_base s).
   { pose proof Hdesc as Hd. unfold span_descriptor in Hd. congruence. }
   assert (Htag : sp_tag (fr_post (lending_filter_loop (sp_len s - start) start (sp_len s) true s (sp_len s))) = sp_tag s).
   { pose proof Hdesc as Hd. unfold span_descriptor in Hd. congruence. }
   assert (Hread : sp_read (fr_post (lending_filter_loop (sp_len s - start) start (sp_len s) true s (sp_len s))) = sp_read s).
   { pose proof Hdesc as Hd. unfold span_descriptor in Hd. congruence. }
-  rewrite Hbase, Htag, Hread. reflexivity.
+  rewrite Hcursor, Hbase, Htag, Hread. reflexivity.
 Qed.
 
 (* 2. Break exit: preserves prior writeback, initializes out to break index,
@@ -585,7 +534,7 @@ Theorem lending_filter_break_exit_preserves_writeback_and_restores :
     fr_restored res = true /\
     span_descriptor (fr_post res) = span_descriptor s /\
     (forall j, (start <= j < k)%nat -> span_read (fr_post res) j = 9) /\
-    (forall abs_k, (abs_k < sp_base s + start \/ sp_base s + k <= abs_k)%nat ->
+    (forall abs_k, (abs_k < sp_cursor s + start \/ sp_cursor s + k <= abs_k)%nat ->
        sp_bytes (fr_post res) abs_k = sp_bytes s abs_k).
 Proof.
   intros s start k Hsk Hklen Hz Hnz.
@@ -609,7 +558,7 @@ Theorem lending_filter_exhaustion_exit_preserves_writeback_and_restores :
     fr_restored res = true /\
     span_descriptor (fr_post res) = span_descriptor s /\
     (forall j, (start <= j < sp_len s)%nat -> span_read (fr_post res) j = 9) /\
-    (forall abs_k, (abs_k < sp_base s + start \/ sp_base s + sp_len s <= abs_k)%nat ->
+    (forall abs_k, (abs_k < sp_cursor s + start \/ sp_cursor s + sp_len s <= abs_k)%nat ->
        sp_bytes (fr_post res) abs_k = sp_bytes s abs_k).
 Proof.
   intros s start accept Hle Hz.
@@ -779,19 +728,200 @@ Proof.
   intros ow fp. reflexivity.
 Qed.
 
-(* 13. The C11 and source models agree for the lending filter, cursor walk,
-       and shared-view loop on every input to those models. *)
+(* Independent models of the operations emitted for the
+   [lending fixtures](../toolchain/lending_loop_lowering.py). These models
+   project records to their declared bytes in field order. They assume
+   represented bytes, valid spans and permissions, non-overflowing indices
+   and disjoint storage for the backing, owner and outputs. The comparison
+   covers those operations and their observable results. Ghost loan state
+   is checked separately by the source theorems above.
+   The [compiler boundary](../../docs/assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)
+   still requires a link to the compiled functions. *)
+
+Record CSpan := mkCSpan {
+  c_cursor : nat;
+  c_base : nat;
+  c_length : nat;
+  c_tag : bool;
+  c_read : bool;
+  c_write : bool
+}.
+
+Definition encode_span (s : SpanState) : CSpan :=
+  mkCSpan (sp_cursor s) (sp_base s) (sp_len s) (sp_tag s) (sp_read s) (sp_write s).
+
+Record CFilterResult := mkCFilterResult {
+  c_backing : nat -> N;
+  c_owner : CSpan;
+  c_selected_index : OutInitState;
+  c_is_ok : bool;
+  c_err : bool;
+  c_ok_bytes : CSpan
+}.
+
+Definition encode_filter_result (res : FilterResult) : CFilterResult :=
+  let post := fr_post res in
+  let '(ok, view) :=
+    match fr_outcome res with
+    | FHit v => (true, encode_span v)
+    | FErr => (false, mkCSpan 0 0 0 false false false)
+    end in
+  mkCFilterResult (sp_bytes post) (encode_span post) (fr_out_idx res) ok false view.
+
+Definition c_filter_error (backing : nat -> N) (buf : CSpan) (exit_pos : nat) :=
+  mkCFilterResult backing buf (OutInit exit_pos) false false (mkCSpan 0 0 0 false false false).
+
+(* The C loop tests the guard once more after the final continue. Running
+   out of fuel is distinct from publishing an error result. *)
+Fixpoint c_filter_for (fuel i : nat) (accept : bool) (buf : CSpan)
+    (backing : nat -> N) : option CFilterResult :=
+  match fuel with
+  | 0%nat => None
+  | S remaining =>
+      if Nat.ltb i (c_length buf) then
+        let slot := (c_cursor buf + i)%nat in
+        if N.eqb (backing slot) 0 then
+          let updated := fun k => if Nat.eqb k slot then 9 else backing k in
+          c_filter_for remaining (S i) accept buf updated
+        else if accept then
+          let selected := mkCSpan slot (c_base buf + i)%nat 1 (c_tag buf) (c_read buf) false in
+          Some (mkCFilterResult backing buf (OutInit i) true false selected)
+        else Some (c_filter_error backing buf i)
+      else Some (c_filter_error backing buf (c_length buf))
+  end.
+
+Definition c_lending_filter (s : SpanState) (start : nat) (accept : bool) :=
+  c_filter_for (S (sp_len s - start)) start accept (encode_span s) (sp_bytes s).
+
+Lemma c_filter_for_correct : forall n i accept s,
+  (sp_len s - i <= n)%nat ->
+  c_filter_for (S n) i accept (encode_span s) (sp_bytes s) =
+  Some (encode_filter_result (lending_filter_loop n i (sp_len s) accept s (sp_len s))).
+Proof.
+  induction n as [|n IH]; intros i accept s Hfuel.
+  - assert (Hdone : Nat.ltb i (sp_len s) = false) by (apply Nat.ltb_ge; lia).
+    cbn [c_filter_for encode_span c_length]. rewrite Hdone. reflexivity.
+  - cbn [c_filter_for encode_span c_length c_cursor lending_filter_loop].
+    destruct (Nat.ltb i (sp_len s)) eqn:Hmore; [|reflexivity].
+    unfold span_read. destruct (N.eqb (sp_bytes s (sp_cursor s + i)%nat) 0).
+    + apply Nat.ltb_lt in Hmore.
+      apply (IH (S i) accept (span_write s i 9)). cbn [span_write sp_len]. lia.
+    + destruct accept; reflexivity.
+Qed.
+
+(* Both C while loops update the first unsigned char of a record. The
+   remaining bytes hold the sibling fields. A cursor return reads the
+   updated byte, while a shared-view return reads an input parameter. *)
+Definition c_increment (byte : N) := N.land (byte + 1) 255.
+
+Lemma c_increment_wraps : forall byte, c_increment byte = wrap8 (byte + 1).
+Proof.
+  intro byte. unfold c_increment. change 255 with (N.ones 8).
+  rewrite N.land_ones. reflexivity.
+Qed.
+
+Fixpoint c_byte_while (fuel i bound : nat) (early : bool) (observe : N -> N)
+    (record_bytes : list N) : option (N * list N) :=
+  match fuel, record_bytes with
+  | S remaining, byte :: frame =>
+      if Nat.ltb i bound then
+        let next := c_increment byte in
+        let updated := next :: frame in
+        if early then Some (observe next, updated)
+        else c_byte_while remaining (S i) bound early observe updated
+      else Some (observe byte, record_bytes)
+  | _, _ => None
+  end.
+
+Definition outer_bytes (bx : OuterBox) :=
+  [inner_leaf (outer_inner bx); inner_tag (outer_inner bx); outer_flag bx].
+
+Definition c_walk_cursor (steps : nat) (stop : bool) (bx : OuterBox) :=
+  c_byte_while (S steps) 0 steps stop (fun leaf => leaf) (outer_bytes bx).
+
+Definition c_write_after_walk (steps : nat) (stop : bool) (bx : OuterBox) :=
+  match c_walk_cursor steps stop bx with
+  | Some (observed, leaf :: _ :: frame) => Some (observed, leaf :: 72 :: frame)
+  | _ => None
+  end.
+
+Definition c_shared_view_loop (first _second : N) (st : PairBox) (steps : nat) (early : bool) :=
+  c_byte_while (S steps) 0 steps early (fun _ => first) [pair_count st; pair_frame st].
+
+Definition encode_walk (result : N * OuterBox * CarriedLoanState) :=
+  let '(observed, bx, _) := result in (observed, outer_bytes bx).
+
+Definition encode_shared (result : N * PairBox) :=
+  let '(observed, st) := result in (observed, [pair_count st; pair_frame st]).
+
+Lemma c_walk_correct : forall n i bound stop bx,
+  (i + n = bound)%nat ->
+  c_byte_while (S n) i bound stop (fun leaf => leaf) (outer_bytes bx) =
+  Some (encode_walk (walk_cursor_steps n stop bx)).
+Proof.
+  induction n as [|n IH]; intros i bound stop bx Hbound.
+  - assert (Hdone : Nat.ltb i bound = false) by (apply Nat.ltb_ge; lia).
+    cbn [outer_bytes c_byte_while]. rewrite Hdone. reflexivity.
+  - assert (Hmore : Nat.ltb i bound = true) by (apply Nat.ltb_lt; lia).
+    cbn [outer_bytes c_byte_while walk_cursor_steps].
+    rewrite Hmore, c_increment_wraps. destruct stop; [reflexivity|].
+    apply (IH (S i) bound false (mkOuter
+      (mkInner (wrap8 (inner_leaf (outer_inner bx) + 1)) (inner_tag (outer_inner bx)))
+      (outer_flag bx))). lia.
+Qed.
+
+Lemma c_shared_correct : forall n i bound early first st,
+  (i + n = bound)%nat ->
+  c_byte_while (S n) i bound early (fun _ => first) [pair_count st; pair_frame st] =
+  Some (encode_shared (shared_view_steps n early first st)).
+Proof.
+  induction n as [|n IH]; intros i bound early first st Hbound.
+  - assert (Hdone : Nat.ltb i bound = false) by (apply Nat.ltb_ge; lia).
+    cbn [c_byte_while]. rewrite Hdone. reflexivity.
+  - assert (Hmore : Nat.ltb i bound = true) by (apply Nat.ltb_lt; lia).
+    cbn [c_byte_while shared_view_steps].
+    rewrite Hmore, c_increment_wraps. destruct early; [reflexivity|].
+    apply (IH (S i) bound false first (mkPair (wrap8 (pair_count st + 1)) (pair_frame st))).
+    lia.
+Qed.
+
+(* 13. The C operations terminate with the represented source outputs. *)
 Theorem lowered_c_lending_loops_agree_with_source :
   forall s start accept steps stop bx first second st early,
-    c_lending_filter s start accept = src_lending_filter s start accept /\
-    c_walk_cursor steps stop bx = src_walk_cursor steps stop bx /\
+    c_lending_filter s start accept = Some (encode_filter_result (src_lending_filter s start accept)) /\
+    c_walk_cursor steps stop bx = Some (encode_walk (src_walk_cursor steps stop bx)) /\
+    c_write_after_walk steps stop bx =
+      Some (let '(observed, after) := src_write_after_walk steps stop bx in (observed, outer_bytes after)) /\
     c_shared_view_loop first second st steps early =
-      src_shared_view_loop first second st steps early.
+      Some (encode_shared (src_shared_view_loop first second st steps early)).
 Proof.
   intros s start accept steps stop bx first second st early.
-  repeat split.
-  unfold c_lending_filter, src_lending_filter.
-  apply lending_filter_loop_fuel_irrel; lia.
+  assert (Hwalk : c_walk_cursor steps stop bx = Some (encode_walk (src_walk_cursor steps stop bx))).
+  { apply c_walk_correct. reflexivity. }
+  split; [apply c_filter_for_correct; lia|].
+  split; [exact Hwalk|]. split.
+  - unfold c_write_after_walk, src_write_after_walk. rewrite Hwalk.
+    destruct (src_walk_cursor steps stop bx) as [[obs mid] restored]. reflexivity.
+  - apply c_shared_correct. reflexivity.
 Qed.
+
+Example c_filter_checks_cursor_and_base :
+  let input := mkSpan (fun k => if Nat.eqb k 5 then 7 else 0) 2 100 4 true true true in
+  match c_lending_filter input 1 true with
+  | Some out =>
+      c_selected_index out = OutInit 3 /\
+      c_ok_bytes out = mkCSpan 5 103 1 true true false /\
+      c_backing out 2%nat = 0 /\ c_backing out 3%nat = 9 /\
+      c_backing out 4%nat = 9 /\ c_backing out 5%nat = 7
+  | None => False
+  end.
+Proof. repeat split; reflexivity. Qed.
+
+Example c_while_wraps_and_reuses_fields :
+  let bx := mkOuter (mkInner 254 61) 42 in
+  c_write_after_walk 3 false bx = Some (1, [1; 72; 42]) /\
+  c_write_after_walk 3 true bx = Some (255, [255; 72; 42]) /\
+  c_shared_view_loop 5 9 (mkPair 254 61) 3 false = Some (5, [1; 61]).
+Proof. repeat split; reflexivity. Qed.
 
 End LendingLoopLowering.
