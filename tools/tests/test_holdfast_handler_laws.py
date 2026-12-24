@@ -68,6 +68,7 @@ def _emitted_handler_async_rocq_replay() -> None:
     checker = HandlerAsyncChecker()
     verdicts = checker.run_qualification_suite()
     ensure(len(verdicts) == 3, f"expected 3 qualification specs, got {len(verdicts)}")
+    verdicts += (checker.run_spec(_interleaved_continuations()),)
     for verdict in verdicts:
         ensure(verdict.accepted, f"qualification spec {verdict.name} failed: {verdict.errors}")
         solver_ledger.check_kernel_profile(verdict.emitted_gallina)
@@ -83,6 +84,7 @@ def _emitted_handler_async_rocq_replay() -> None:
         ("HandlerAsyncSpec_ZeroShotDispose", ("spec_computed_matches", "spec_bound_sound", "spec_cont_disposed")),
         ("HandlerAsyncSpec_OneShotLoanAndDelayWitness", ("spec_computed_matches", "spec_bound_sound", "spec_cont_linear")),
         ("HandlerAsyncSpec_IncarnationAndCancelArbitration", ("spec_computed_matches", "spec_bound_sound", "spec_incarnation_retired", "spec_spawn_after_latch")),
+        ("HandlerAsyncSpec_Interleaved", ("spec_resources_separated", "spec_cont_linear", "spec_cont_disposed_1")),
     )
     reported_axioms, _, _ = rocq_cache.verify_gallina_units(
         [
@@ -394,6 +396,49 @@ def _adversarial_negative_neighbors() -> None:
     ensure(computed.b_terminal_min == 16, f"expected 16, got {computed.b_terminal_min}")
 
 
+def _interleaved_continuations() -> HandlerAsyncSpec:
+    return HandlerAsyncSpec("Interleaved", cont_events=(
+        ContEventSpec("capture", "a", (ResourceSpec("unique_token", 1),), inv_slot=4),
+        ContEventSpec("capture", "b", (ResourceSpec("unique_token", 2),), inv_slot=5, arg_loans_active=True),
+        ContEventSpec("end_arg_loans", "b"),
+        ContEventSpec("resume", "b", (ResourceSpec("unique_token", 3),)),
+        ContEventSpec("dispose", "a"),
+    ))
+
+
+def _continuation_replay_and_separation() -> None:
+    checker = HandlerAsyncChecker()
+    verdict = checker.run_spec(_interleaved_continuations())
+    ensure(verdict.accepted, f"interleaved actions rejected: {verdict.errors}")
+    for fragment in (
+        "Definition spec_cont : HandlerAsyncLaws.ContState :=\n"
+        "  HandlerAsyncLaws.end_arg_loans (HandlerAsyncLaws.capture_cont "
+        "[(HandlerAsyncLaws.RKUniqueToken 2)] (HandlerAsyncLaws.mkHandle 5 0) true)",
+        "Definition spec_reply : list HandlerAsyncLaws.ResItem :=\n  [(HandlerAsyncLaws.RKUniqueToken 3)]",
+        "HandlerAsyncLaws.resume_cont spec_cont spec_reply = Some",
+        "Definition spec_cont_1 : HandlerAsyncLaws.ContState :=\n"
+        "  HandlerAsyncLaws.capture_cont [(HandlerAsyncLaws.RKUniqueToken 1)] (HandlerAsyncLaws.mkHandle 4 0) false",
+        "HandlerAsyncLaws.dispose_cont spec_cont_1 = Some",
+    ):
+        ensure(fragment in verdict.emitted_gallina, f"missing matching action: {fragment}")
+
+    token = ResourceSpec("unique_token", 7)
+    shared = ResourceSpec("shared_cap", 8)
+    capture = ContEventSpec("capture", "k", (token, shared))
+    spare = ContEventSpec("capture", "other", (ResourceSpec("unique_token", 9),))
+    for resources in ((token,), (ResourceSpec("pinned_loan", 9),), (ResourceSpec("unique_token", 10),) * 2):
+        events = (capture, spare, ContEventSpec("resume", "k", resources))
+        refused = checker.run_spec(HandlerAsyncSpec("AliasedReply", cont_events=events))
+        ensure(
+            not refused.accepted and not refused.emitted_gallina
+            and any("separation violation" in error for error in refused.errors),
+            f"accepted overlapping exclusive resources: {resources}",
+        )
+    events_shared = (capture, ContEventSpec("resume", "k", (shared, shared)))
+    accepted = checker.run_spec(HandlerAsyncSpec("SharedReply", cont_events=events_shared))
+    ensure(accepted.accepted, f"repeated shared capabilities should remain valid: {accepted.errors}")
+
+
 def _terminal_outcomes() -> None:
     checker = HandlerAsyncChecker()
     spawn = ScopeEventSpec("spawn", "t")
@@ -562,6 +607,7 @@ def cases() -> list[Case]:
             _adversarial_negative_neighbors,
         ),
         Case("cancellation and terminal outcomes cannot be overwritten", _terminal_outcomes),
+        Case("continuation replay pairs captures with separated replies", _continuation_replay_and_separation),
         Case(
             "handler_laws --spec JSON roundtrip",
             _spec_json_roundtrip,

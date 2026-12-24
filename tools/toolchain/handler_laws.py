@@ -516,18 +516,22 @@ class HandlerAsyncChecker:
         conts: dict[str, _RuntimeCont] = {}
         seen_exclusive_ids: set[int] = set()
 
+        def check_separation(event: ContEventSpec) -> None:
+            for res in event.resources:
+                if res.kind == "shared_cap":
+                    continue
+                if res.res_id in seen_exclusive_ids:
+                    errors.append(
+                        f"{event.cont_id}: separation violation: duplicate exclusive resource id {res.res_id}"
+                    )
+                seen_exclusive_ids.add(res.res_id)
+
         for ev in spec.cont_events:
             if ev.kind == "capture":
                 if ev.cont_id in conts:
                     errors.append(f"{ev.cont_id}: duplicate continuation capture identifier")
                     continue
-                for res in ev.resources:
-                    if res.kind != "shared_cap":
-                        if res.res_id in seen_exclusive_ids:
-                            errors.append(
-                                f"{ev.cont_id}: separation violation: duplicate exclusive resource id {res.res_id}"
-                            )
-                        seen_exclusive_ids.add(res.res_id)
+                check_separation(ev)
                 conts[ev.cont_id] = _RuntimeCont(
                     consumed=False,
                     resources=ev.resources,
@@ -556,6 +560,7 @@ class HandlerAsyncChecker:
                         f"{ev.cont_id}: argument-loan violation: cannot resume while clause arg loan is active"
                     )
                     continue
+                check_separation(ev)
                 rt.consumed = True
             elif ev.kind == "dispose":
                 rt = conts.get(ev.cont_id)
@@ -845,68 +850,56 @@ class HandlerAsyncChecker:
         ]
         stack_lit = "; ".join(stack_items)
 
-        res_items: list[str] = []
-        for ev in spec.cont_events:
-            for r in ev.resources:
-                if r.kind == "shared_cap":
-                    res_items.append(f"(HandlerAsyncLaws.RKSharedCap {r.res_id})")
-                elif r.kind == "pinned_loan":
-                    res_items.append(f"(HandlerAsyncLaws.RKPinnedLoan {r.res_id})")
-                elif r.kind == "owned_packet":
-                    erase_str = "true" if r.must_erase else "false"
-                    res_items.append(f"(HandlerAsyncLaws.RKOwnedPacket {r.res_id} {erase_str})")
-                elif r.kind == "unique_token":
-                    res_items.append(f"(HandlerAsyncLaws.RKUniqueToken {r.res_id})")
-                else:
-                    res_items.append(f"(HandlerAsyncLaws.RKMandatoryVerdict {r.res_id})")
-        res_lit = "; ".join(res_items)
-
-        extra_theorems: list[str] = []
-
-        # Emit continuation linearity / disposal theorem if present
-        first_cont_cap = next((ev for ev in spec.cont_events if ev.kind == "capture"), None)
-        first_cont_act = next(
-            (ev for ev in spec.cont_events if ev.kind in ("resume", "dispose")),
-            None,
+        res_lit = "; ".join(
+            self._render_resource(res)
+            for event in spec.cont_events if event.kind in ("capture", "resume")
+            for res in event.resources
         )
-        if first_cont_cap is not None and first_cont_act is not None:
-            cap_res_lit = "; ".join(
-                self._render_resource(r) for r in first_cont_cap.resources
-            )
-            inv_lit = f"(HandlerAsyncLaws.mkHandle {first_cont_cap.inv_slot} {first_cont_cap.inv_incarnation})"
-            if first_cont_act.kind == "resume":
-                reply_lit = "; ".join(self._render_resource(r) for r in first_cont_act.resources)
+        captures = {ev.cont_id: ev for ev in spec.cont_events if ev.kind == "capture"}
+        actions = (ev for ev in spec.cont_events if ev.kind in ("resume", "dispose"))
+        extra_theorems: list[str] = []
+        for index, action in enumerate(actions):
+            capture = captures[action.cont_id]
+            suffix = f"_{index}" if index else ""
+            cont = f"spec_cont{suffix}"
+            reply = f"spec_reply{suffix}"
+            cap_res_lit = "; ".join(self._render_resource(r) for r in capture.resources)
+            inv_lit = f"(HandlerAsyncLaws.mkHandle {capture.inv_slot} {capture.inv_incarnation})"
+            state = f"HandlerAsyncLaws.capture_cont [{cap_res_lit}] {inv_lit}"
+            if capture.arg_loans_active:
+                state = f"HandlerAsyncLaws.end_arg_loans ({state} true)"
+            else:
+                state += " false"
+            extra_theorems.append(f"Definition {cont} : HandlerAsyncLaws.ContState :=\n  {state}.")
+            if action.kind == "resume":
+                reply_lit = "; ".join(self._render_resource(r) for r in action.resources)
                 extra_theorems.append(
-                    "Definition spec_cont : HandlerAsyncLaws.ContState :=\n"
-                    f"  HandlerAsyncLaws.capture_cont [{cap_res_lit}] {inv_lit} false.\n"
-                    "Definition spec_reply : list HandlerAsyncLaws.ResItem :=\n"
+                    f"Definition {reply} : list HandlerAsyncLaws.ResItem :=\n"
                     f"  [{reply_lit}].\n"
-                    "Theorem spec_cont_linear :\n"
+                    f"Theorem spec_cont_linear{suffix} :\n"
                     "  exists k' out,\n"
-                    "    HandlerAsyncLaws.resume_cont spec_cont spec_reply = Some (k', out) /\\\n"
-                    "    out = HandlerAsyncLaws.k_delta spec_cont ++ spec_reply /\\\n"
+                    f"    HandlerAsyncLaws.resume_cont {cont} {reply} = Some (k', out) /\\\n"
+                    f"    out = HandlerAsyncLaws.k_delta {cont} ++ {reply} /\\\n"
                     "    HandlerAsyncLaws.k_consumed k' = true /\\\n"
                     "    HandlerAsyncLaws.resume_cont k' [] = None.\n"
                     "Proof.\n"
-                    "  destruct (HandlerAsyncLaws.resume_cont spec_cont spec_reply) as [[k' out] |] eqn:Hres; [| discriminate].\n"
+                    f"  destruct (HandlerAsyncLaws.resume_cont {cont} {reply}) as [[k' out] |] eqn:Hres; [| discriminate].\n"
                     "  exists k', out. split; [reflexivity |].\n"
-                    "  destruct (HandlerAsyncLaws.ha_oneshot_consumes_once spec_cont spec_reply k' out [] Hres) as [_ [_ [Hc [Hout [Hr _]]]]].\n"
+                    f"  destruct (HandlerAsyncLaws.ha_oneshot_consumes_once {cont} {reply} k' out [] Hres) as [_ [_ [Hc [Hout [Hr _]]]]].\n"
                     "  split; [exact Hout |]. split; [exact Hc | exact Hr].\n"
                     "Qed."
                 )
             else:
                 extra_theorems.append(
-                    "Definition spec_cont : HandlerAsyncLaws.ContState :=\n"
-                    f"  HandlerAsyncLaws.capture_cont [{cap_res_lit}] {inv_lit} false.\n"
-                    "Theorem spec_cont_disposed :\n"
+                    f"Theorem spec_cont_disposed{suffix} :\n"
                     "  exists k' disp,\n"
-                    "    HandlerAsyncLaws.dispose_cont spec_cont = Some (k', disp) /\\\n"
+                    f"    HandlerAsyncLaws.dispose_cont {cont} = Some (k', disp) /\\\n"
                     "    HandlerAsyncLaws.has_pending_erasure disp = false /\\\n"
                     "    HandlerAsyncLaws.has_pending_verdicts disp = false.\n"
                     "Proof.\n"
-                    "  destruct (HandlerAsyncLaws.dispose_cont spec_cont) as [[k' disp] |] eqn:Hdisp; [| discriminate].\n"
+                    f"  destruct (HandlerAsyncLaws.dispose_cont {cont}) as [[k' disp] |] eqn:Hdisp; [| discriminate].\n"
                     "  exists k', disp. split; [reflexivity |].\n"
-                    "  destruct (HandlerAsyncLaws.ha_zero_shot_dispose_clears_duties spec_cont k' disp [] Hdisp) as [_ [He [Hv _]]].\n"
+                    f"  destruct (HandlerAsyncLaws.ha_zero_shot_dispose_clears_duties {cont} k' disp [] Hdisp) as [_ [He [Hv _]]].\n"
                     "  split; [exact He | exact Hv].\n"
                     "Qed."
                 )
@@ -962,6 +955,8 @@ class HandlerAsyncChecker:
             f"Definition spec_resources : list HandlerAsyncLaws.ResItem := [{res_lit}].\n"
             f"Definition spec_slot_max_inc : nat := {spec.slot_max_incarnation}.\n"
             f"Definition spec_cancel_reply_count : nat := {replies_count}.\n"
+            "Theorem spec_resources_separated : HandlerAsyncLaws.wf_delta spec_resources.\n"
+            "Proof. unfold HandlerAsyncLaws.wf_delta, spec_resources. cbn. repeat constructor; cbn; intuition discriminate. Qed.\n"
             "Theorem spec_computed_matches :\n"
             f"  HandlerAsyncLaws.b_decide spec_bounds = {computed.b_decide} /\\\n"
             f"  HandlerAsyncLaws.b_tail spec_bounds = {computed.b_tail} /\\\n"
