@@ -10855,8 +10855,9 @@ The [operation model](../../tools/README.md#packet-external-operations)
 implements 283 memory-preserving operations and 31 stores. Rocq checks
 CompCert's external call properties, the exact signatures, evaluation
 and the laws required for all five exits. Replacing a local address with
-a pointer move or widening a store fails the binding. The [link](../../tools/toolchain/PacketClightOperations.v#installed_operations)
-to Q39's abstract semantics remains a premise for all 314 operations.
+a pointer move or widening a store fails the binding. Agreement with
+[Q39's abstract semantics](../../tools/toolchain/PacketClightOperations.v#installed_operations)
+remains a premise for all 314 operations.
 The [core](../../PLAN.md#q25as) and [frontend](../../PLAN.md#q25at)
 still need the installed caller and qualified compiler correspondence.
 
@@ -10888,7 +10889,7 @@ keeps the original arguments and checks each visible candidate against the
 goal. Neovim and Emacs/Eglot exercise versioned edits and the stale lock
 boundary. The [proof tests](../../tools/tests/test_holdfast_lsp_package_proof.py)
 also replay applied local and imported alternatives through Rocq.
-[Wider editor qualification](../../PLAN.md#q25dv) remains open beyond
+[Wider editor qualification](../../PLAN.md#q25ci) remains open beyond
 one edited site and the supported proof forms.
 
 ## Explaining a locked lookup failure
