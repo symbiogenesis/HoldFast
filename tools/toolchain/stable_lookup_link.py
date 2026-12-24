@@ -8,7 +8,7 @@ from typing import cast
 
 from toolchain import host_link
 from toolchain.hashing import file_sha256, sha256_bytes
-from toolchain.stable_lookup_native import _END_HELPERS
+from toolchain.stable_lookup_native import _END_HELPERS, EXPECTED
 from toolchain.sync_lowering import LoweredModule
 
 _CLIENT = "Client.Resolve"
@@ -33,7 +33,7 @@ def _translation(unit: LoweredModule, driver: str) -> str:
 class Trial:
     """Compile the client, lookup wrapper and binary search once. Replace only the private network."""
 
-    def __init__(self, directory: Path, fixtures: Path) -> None:
+    def __init__(self, directory: Path, fixtures: Path, driver: str) -> None:
         cc, objdump = shutil.which("cc"), shutil.which("objdump")
         if cc is None or objdump is None:
             raise RuntimeError("the settings object trial requires cc and GNU objdump")
@@ -41,7 +41,7 @@ class Trial:
         self.directory = directory
         self.abi = directory / "settings_abi.h"
         self.abi.write_bytes((fixtures / self.abi.name).read_bytes())
-        self.driver = (fixtures / "settings_backing.c").read_text(encoding="utf-8")
+        self.driver = driver
         self.pins = {self.abi: file_sha256(self.abi)}
         self.objects: dict[str, Path] = {}
         self.images: dict[str, Path] = {}
@@ -73,7 +73,7 @@ class Trial:
         host_link.output(self.directory, self.cc, "-fno-lto", *objects, "-o", str(image))
         self.pins[image] = file_sha256(image)
         result = host_link.output(self.directory, str(image))
-        if result != "87040 accepted, 32768 refused\n":
+        if result != EXPECTED:
             raise ValueError("incomplete linked settings replay")
         return result
 

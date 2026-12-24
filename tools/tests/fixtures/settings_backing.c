@@ -14,18 +14,29 @@ static int restored(struct holdfast_span_byte s, unsigned long base, unsigned lo
            s.tag == 1 && s.perm_read == 1 && s.perm_write == 1;
 }
 
+struct example {
+    unsigned long length;
+    unsigned char keys[3], values[3], sorted_keys[3], sorted_values[3], query;
+    unsigned long cut;
+    int first;
+};
+
+static const struct example frozen[] = {
+    /* FROZEN_CASES */
+};
+
 static int check(unsigned long k, unsigned long v, unsigned long n, unsigned long m,
-                 unsigned int pattern, unsigned char query) {
+                 unsigned int pattern, unsigned char query, const struct example *fixture) {
     static const unsigned char alphabet[] = {0, 3, 8, 255};
     static const unsigned char payload[] = {21, 5, 34, 0, 255};
     unsigned char bank[14], expected[14];
     struct holdfast_span_byte keys = span(k, n), values = span(v, m);
     for (unsigned long i = 0; i < sizeof(bank); ++i) bank[i] = (unsigned char)(100 + i);
     for (unsigned long i = 0; i < n; ++i) {
-        bank[k + i] = alphabet[pattern % 4];
+        bank[k + i] = fixture ? fixture->keys[i] : alphabet[pattern % 4];
         pattern /= 4;
     }
-    for (unsigned long i = 0; i < m; ++i) bank[v + i] = payload[i];
+    for (unsigned long i = 0; i < m; ++i) bank[v + i] = fixture ? fixture->values[i] : payload[i];
     memcpy(expected, bank, sizeof(bank));
     const int accepted = n == m && n <= 3;
     unsigned long cut = accepted ? 0 : 4;
@@ -43,6 +54,9 @@ static int check(unsigned long k, unsigned long v, unsigned long n, unsigned lon
             if (bank[k + i] == query && first < 0) first = bank[v + i];
         }
     }
+    if (fixture && (cut != fixture->cut || first != fixture->first ||
+                    memcmp(expected + k, fixture->sorted_keys, n) ||
+                    memcmp(expected + v, fixture->sorted_values, m))) return 9;
 #ifdef OBSERVE_SETTINGS
     observed = (struct observations){.keys = keys, .values = values};
 #endif
@@ -79,6 +93,15 @@ static int check(unsigned long k, unsigned long v, unsigned long n, unsigned lon
 
 int main(void) {
     unsigned long accepted = 0, refused = 0;
+    const unsigned long examples = sizeof(frozen) / sizeof(frozen[0]);
+    for (unsigned long i = 0; i < examples; ++i) {
+        const struct example *row = &frozen[i];
+        int failure = check(1, 8, row->length, row->length, 0, row->query, row);
+        if (failure) {
+            fprintf(stderr, "frozen case %lu\n", i);
+            return failure;
+        }
+    }
     for (unsigned long n = 0; n <= 5; ++n) {
         for (unsigned long m = 0; m <= 5; ++m) {
             unsigned long offsets[][2] = {{1, 8}, {8, 1}, {0, n}, {m, 0}};
@@ -87,7 +110,7 @@ int main(void) {
             for (unsigned int layout = 0; layout < 4; ++layout) {
                 for (unsigned int p = 0; p < patterns; ++p) {
                     for (unsigned int q = 0; q < 256; ++q) {
-                        int failure = check(offsets[layout][0], offsets[layout][1], n, m, p, (unsigned char)q);
+                        int failure = check(offsets[layout][0], offsets[layout][1], n, m, p, (unsigned char)q, NULL);
                         if (failure) {
                             fprintf(stderr, "layout %u, lengths %lu/%lu, pattern %u, query %u\n", layout, n, m, p, q);
                             return failure;
@@ -99,6 +122,6 @@ int main(void) {
             }
         }
     }
-    printf("%lu accepted, %lu refused\n", accepted, refused);
+    printf("%lu frozen, %lu accepted, %lu refused\n", examples, accepted, refused);
     return 0;
 }

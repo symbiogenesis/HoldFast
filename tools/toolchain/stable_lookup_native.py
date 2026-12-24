@@ -3,6 +3,7 @@
 
 import json
 import re
+import tomllib
 from dataclasses import replace
 from pathlib import Path
 from typing import cast
@@ -16,6 +17,8 @@ from toolchain.parser import Json
 from toolchain.source import SourceIndex
 from toolchain.surface_syntax import nodes, scoped_using_projection
 
+FROZEN = "examples/math-packages/settings/v1/lookup.toml"
+EXPECTED = "17 frozen, 87040 accepted, 32768 refused\n"
 _ORDER = ("Sequences.Search", "Settings.PairedSort", "Settings.Lookup", "Client.Resolve")
 _EDGES = {
     ("Settings.Lookup", "Settings.PairedSort", "Sort"),
@@ -166,7 +169,32 @@ def _instrument(code: str, observer: str) -> str:
     return code
 
 
-def program(fixtures: Path, units: list[sync_lowering.LoweredModule]) -> tuple[str, str, str]:
+def driver(fixtures: Path, frozen: bytes) -> str:
+    """Replay the [frozen lookup exercise](../../examples/math-packages/settings/v1/lookup.toml) with the same oracle."""
+    def column(rows: list[list[int]], index: int) -> str:
+        return "{" + (", ".join(str(row[index]) for row in rows) or "0") + "}"
+
+    examples = []
+    for table in tomllib.loads(frozen.decode())["table"]:
+        rows, ordered = table["rows"], table["ordered"]
+        if len(rows) != len(ordered) or len(rows) > 3 or any(
+            len(pair) != 2 or any(type(x) is not int or not 0 <= x <= 255 for x in pair)
+            for pair in (*rows, *ordered)
+        ):
+            raise ValueError("invalid frozen settings rows")
+        columns = ", ".join(column(pairs, index) for pairs in (rows, ordered) for index in (0, 1))
+        for query, cut, first in table["queries"]:
+            if (any(type(x) is not int for x in (query, cut, first))
+                    or not (0 <= query <= 255 and 0 <= cut <= len(rows) and -1 <= first <= 255)):
+                raise ValueError("invalid frozen settings query")
+            examples.append(f"{{{len(rows)}, {columns}, {query}, {cut}, {first}}},")
+    template = (fixtures / "settings_backing.c").read_text(encoding="utf-8")
+    if len(examples) != 17 or template.count("/* FROZEN_CASES */") != 1:
+        raise ValueError("incomplete frozen settings exercise")
+    return template.replace("/* FROZEN_CASES */", "\n    ".join(examples))
+
+
+def program(fixtures: Path, units: list[sync_lowering.LoweredModule]) -> tuple[str, str]:
     """Share one copy of the byte-span runtime between the four emitted modules."""
     shared = units[0].c_source.split(_END_HELPERS, 1)[0].split("\n", 2)[2]
     bodies = [units[0].c_source]
@@ -177,24 +205,24 @@ def program(fixtures: Path, units: list[sync_lowering.LoweredModule]) -> tuple[s
         bodies.append(body)
     code = "\n".join(bodies)
     observed = _instrument(code, (fixtures / "settings_observe.c").read_text(encoding="utf-8"))
-    return code, observed, (fixtures / "settings_backing.c").read_text(encoding="utf-8")
+    return code, observed
 
 
-def replay(fixtures: Path, units: list[sync_lowering.LoweredModule]) -> dict[str, object]:
+def replay(fixtures: Path, units: list[sync_lowering.LoweredModule], oracle: str) -> dict[str, object]:
     sizes = _scratch(units)
     refusal = sum(sizes[name] for name in ("LookupCut", "Prepare", "Sort"))
     sorting = refusal + sizes["CompareAdjacent"] + sizes["SwapPairs"]
     searching = sizes["LookupCut"] + sizes["Locate"] + sizes["LowerBound"]
     if (refusal, sorting, searching) != (64, 149, 37):
         raise ValueError(f"settings scratch bounds changed: {sizes}")
-    code, observed, driver = program(fixtures, units)
-    native = sync_lowering.verify_lowered_c(replace(units[-1], c_source=code), driver, ccomp_driver_c=_ENTRY)
-    probes = sync_lowering.verify_lowered_c(replace(units[-1], c_source=observed), driver)
-    if native["stdout"] != "87040 accepted, 32768 refused\n" or probes["stdout"] != native["stdout"]:
+    code, observed = program(fixtures, units)
+    native = sync_lowering.verify_lowered_c(replace(units[-1], c_source=code), oracle, ccomp_driver_c=_ENTRY)
+    probes = sync_lowering.verify_lowered_c(replace(units[-1], c_source=observed), oracle)
+    if native["stdout"] != EXPECTED or probes["stdout"] != native["stdout"]:
         raise ValueError("incomplete represented settings observations")
     return {
         "endpoint": "host-c11", "linked_c_sha256": sha256_bytes(code.encode()),
-        "observer_c_sha256": sha256_bytes(observed.encode()), "driver_sha256": sha256_bytes(driver.encode()),
+        "observer_c_sha256": sha256_bytes(observed.encode()), "driver_sha256": sha256_bytes(oracle.encode()),
         "modules": {unit.module_name: {
             "source_sha256": unit.receipt["source_sha256"], "c_sha256": unit.receipt["lowered_c_sha256"],
             "receipt_sha256": json_digest(unit.receipt), "imports": unit.receipt["span_imports"],

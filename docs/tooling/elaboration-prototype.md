@@ -1323,11 +1323,14 @@ using the elaborator's resolved declaration sites for the four imported
 calls. Each provider's `runtime` block records those sites, C and receipt
 digests and host C11 executions at both optimization levels. The
 [driver](../../tools/tests/fixtures/settings_backing.c) ranks rows by key
-and original index. It checks all byte queries over tables of up to three
-rows drawn from keys 0, 3, 8 and 255. It also checks every refused length
-pair from zero through five. Both address orders use touching and separated
-ranges. After each call the driver compares the entire bank, checks all
-descriptor fields and writes through each nonempty span.
+and original index. It first checks the prepared rows, cut and first
+payload against the 17 [frozen queries](../../examples/math-packages/settings/v1/lookup.toml).
+The report includes the digest of these cases. It then checks all byte
+queries over tables of up to three rows drawn from keys 0, 3, 8 and 255.
+It also checks every refused length pair from zero through five. Both
+address orders use touching and separated ranges. After each call the
+driver compares the entire bank, checks all descriptor fields and writes
+through each nonempty span.
 
 The [observed execution](../../tools/tests/fixtures/settings_observe.c)
 counts comparisons and checks backing accesses. Preparation makes zero,

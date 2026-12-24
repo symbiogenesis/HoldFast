@@ -55,6 +55,8 @@ def _binding(modules: dict[str, CheckedElaboration]) -> bytes:
 def qualify(root: Path) -> dict[str, object]:
     """Cold-check both closures and specialize one abstract caller proof with the checked exports."""
     fixtures = root / "tools/tests/fixtures"
+    frozen = (root / stable_lookup_native.FROZEN).read_bytes()
+    driver = stable_lookup_native.driver(fixtures, frozen)
     support = (f"Require Export {elaborate_types.PROOF_PRELUDE}.\n" + elaborate_types._EXTENT_PRELUDE
                + elaborate_types._WORD_REPLAY_PRELUDE + elaborate_types._MIDPOINT_PRELUDE + pair_prelude()).encode()
     caller = (fixtures / "settings_caller_v2.v").read_bytes()
@@ -74,7 +76,7 @@ def qualify(root: Path) -> dict[str, object]:
         lock = Path(directory) / "client.lock"
         sort = workspace / "settings/v2/PairedSort.hf"
         fixed = (workspace / "settings-caller/v1/Resolve.hf").read_bytes()
-        trial = stable_lookup_link.Trial(Path(directory), fixtures)
+        trial = stable_lookup_link.Trial(Path(directory), fixtures, driver)
         for variant in ("Left", "Right"):
             if variant == "Right":
                 sort.write_bytes(other_network(sort.read_bytes()))
@@ -106,7 +108,7 @@ def qualify(root: Path) -> dict[str, object]:
                 "provider_proofs": {name: sha256_bytes(modules[name].gallina.encode())
                                     for name in ("Settings.PairedSort", "Settings.Lookup", "Sequences.Search")},
                 "binding_sha256": sha256_bytes(binding),
-                "runtime": stable_lookup_native.replay(fixtures, lowered),
+                "runtime": stable_lookup_native.replay(fixtures, lowered, driver),
                 "link": trial.link(lowered, variant),
                 "lock_and_elaborate_ns": elapsed,
             }
@@ -134,6 +136,7 @@ def qualify(root: Path) -> dict[str, object]:
             "caller_sha256": sha256_bytes(fixed), "caller_proof_sha256": sha256_bytes(caller),
             "backing_proof_sha256": sha256_bytes(units["settings_backing.v"]),
             "host_links": links,
+            "frozen_cases_sha256": sha256_bytes(frozen),
             "contract_sha256": sha256_bytes(contract), "support_sha256": sha256_bytes(support),
             "providers": evidence, "theorems_per_binding": list(_PROOFS),
             "compile_ns": compile_ns, "rocqchk_ns": check_ns,
