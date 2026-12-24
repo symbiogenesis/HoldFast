@@ -6,70 +6,71 @@
 #include <time.h>
 #include "counter.h"
 
-enum { BATCH = 1024, SAMPLES = 7 };
+enum { CALLS_PER_BATCH = 1024, SAMPLES_PER_CASE = 7 };
+enum { INSERT, HIT_AT_CAPACITY, REFUSE_AT_CAPACITY, SCENARIO_COUNT };
 typedef struct holdfast_span_byte Span;
-typedef struct holdfast_WordTable Table;
-extern int count_word(unsigned char *, Table *, Span *, Span *);
+typedef struct holdfast_WordTable WordTable;
+extern int count_word(unsigned char *, WordTable *, Span *, Span *);
 #ifdef TRACK_STORES
 extern unsigned long copied;
 #endif
 
 struct Trial {
-    Table table;
+    WordTable table;
     unsigned char bytes[4];
     int result;
 };
 
-static struct Trial trials[BATCH];
+static struct Trial trials[CALLS_PER_BATCH];
 
-static int64_t now(void) {
+static int64_t monotonic_ns(void) {
     struct timespec stamp;
     if (clock_gettime(CLOCK_MONOTONIC, &stamp)) return -1;
     return stamp.tv_sec * INT64_C(1000000000) + stamp.tv_nsec;
 }
 
-static int sample(int scenario, int warmup) {
+static int run_batch(int scenario, int is_warmup) {
     Span keys = {0, 0, 3, 1, 1, 1}, word = {3, 3, 1, 1, 1, 0};
-    const Table full = {3, {0, 2, 1}, {2, 1, 1}};
-    const Table empty = {0};
-    for (int i = 0; i < BATCH; ++i) {
-        trials[i].table = scenario ? full : empty;
-        memcpy(trials[i].bytes, scenario == 0 ? "---a" : scenario == 1 ? "abcc" : "abcd", 4);
+    const WordTable full = {3, {0, 2, 1}, {2, 1, 1}};
+    const WordTable empty = {0};
+    for (int i = 0; i < CALLS_PER_BATCH; ++i) {
+        trials[i].table = scenario != INSERT ? full : empty;
+        memcpy(trials[i].bytes, scenario == INSERT ? "---a" : scenario == HIT_AT_CAPACITY ? "abcc" : "abcd", 4);
     }
 #ifdef TRACK_STORES
     copied = 0;
 #endif
-    int64_t start = now();
-    for (int i = 0; i < BATCH; ++i) {
-        struct Trial *t = &trials[i];
-        t->result = count_word(t->bytes, &t->table, &keys, &word);
+    int64_t start_ns = monotonic_ns();
+    for (int i = 0; i < CALLS_PER_BATCH; ++i) {
+        struct Trial *trial = &trials[i];
+        trial->result = count_word(trial->bytes, &trial->table, &keys, &word);
     }
-    int64_t end = now();
-    if (start < 0 || end < start) return 1;
-    for (int i = 0; i < BATCH; ++i) {
-        struct Trial *t = &trials[i];
-        Table v = t->table;
-        if (t->result != (scenario == 2 ? HF_TAG_Update_EntriesFull : HF_TAG_Update_Counted) ||
-            memcmp(t->bytes, scenario == 0 ? "a--a" : scenario == 1 ? "abcc" : "abcd", 4) ||
-            v.Written != (scenario ? 3UL : 1UL) || v.First.Offset || v.First.Count != 1 ||
-            v.First.Length != (scenario ? 2UL : 1UL) || v.Second.Offset != (scenario ? 2UL : 0UL) ||
-            v.Second.Length != (scenario ? 1UL : 0UL) ||
-            v.Second.Count != (scenario == 0 ? 0UL : scenario == 1 ? 2UL : 1UL)) return 2;
+    int64_t end_ns = monotonic_ns();
+    if (start_ns < 0 || end_ns < start_ns) return 1;
+    for (int i = 0; i < CALLS_PER_BATCH; ++i) {
+        struct Trial *trial = &trials[i];
+        WordTable updated = trial->table;
+        if (trial->result != (scenario == REFUSE_AT_CAPACITY ? HF_TAG_Update_EntriesFull : HF_TAG_Update_Counted) ||
+            memcmp(trial->bytes, scenario == INSERT ? "a--a" : scenario == HIT_AT_CAPACITY ? "abcc" : "abcd", 4) ||
+            updated.Written != (scenario != INSERT ? 3UL : 1UL) || updated.First.Offset || updated.First.Count != 1 ||
+            updated.First.Length != (scenario != INSERT ? 2UL : 1UL) || updated.Second.Offset != (scenario != INSERT ? 2UL : 0UL) ||
+            updated.Second.Length != (scenario != INSERT ? 1UL : 0UL) ||
+            updated.Second.Count != (scenario == INSERT ? 0UL : scenario == HIT_AT_CAPACITY ? 2UL : 1UL)) return 2;
     }
 #ifdef TRACK_STORES
-    if (copied != (scenario ? 0UL : BATCH)) return 3;
-    if (!warmup) printf("%d %lu\n", scenario, copied);
+    if (copied != (scenario != INSERT ? 0UL : CALLS_PER_BATCH)) return 3;
+    if (!is_warmup) printf("%d %lu\n", scenario, copied);
 #else
-    if (!warmup) printf("%d %lld\n", scenario, (long long)(end - start));
+    if (!is_warmup) printf("%d %lld\n", scenario, (long long)(end_ns - start_ns));
 #endif
     return 0;
 }
 
 int main(void) {
-    printf("%d %d %zu %zu\n", BATCH, SAMPLES, sizeof(Table), sizeof(Span));
-    for (int round = 0; round <= SAMPLES; ++round) {
-        for (int i = 0; i < 3; ++i) {
-            int status = sample((i + round) % 3, round == 0);
+    printf("%d %d %zu %zu\n", CALLS_PER_BATCH, SAMPLES_PER_CASE, sizeof(WordTable), sizeof(Span));
+    for (int round = 0; round <= SAMPLES_PER_CASE; ++round) {
+        for (int i = 0; i < SCENARIO_COUNT; ++i) {
+            int status = run_batch((i + round) % SCENARIO_COUNT, round == 0);
             if (status) return status;
         }
     }

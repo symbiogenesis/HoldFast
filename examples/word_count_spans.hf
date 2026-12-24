@@ -24,10 +24,10 @@ private bool Matches(in Span<byte> keys, Entry entry, in Span<byte> word)
     {
         return false;
     }
-    foreach (let i in 0usize .. word.Length)
+    foreach (let wordIndex in 0usize .. word.Length)
     {
-        let pos = entry.Offset.WrappingAdd(i);
-        if (pos >= keys.Length || keys[pos] != word[i])
+        let keyIndex = entry.Offset.WrappingAdd(wordIndex);
+        if (keyIndex >= keys.Length || keys[keyIndex] != word[wordIndex])
         {
             return false;
         }
@@ -40,49 +40,49 @@ private Unit SaveWord(ref Span<byte> keys, usize offset, in Span<byte> word)
     requires keys.Disjoint(word)
     requires offset <= keys.Length && word.Length <= keys.Length - offset
 {
-    var dst = keys.Slice(offset, word.Length);
-    let src = word.Slice(0usize, word.Length);
-    dst.CopyPrefix(src, word.Length);
+    var keyStorage = keys.Slice(offset, word.Length);
+    let wordBytes = word.Slice(0usize, word.Length);
+    keyStorage.CopyPrefix(wordBytes, word.Length);
 }
 
-private Update UpdateEntries(ref WordTable tbl, in Span<byte> keys, in Span<byte> word)
-    requires keys.CanRead && word.CanRead && tbl.Written <= keys.Length
+private Update UpdateEntries(ref WordTable table, in Span<byte> keys, in Span<byte> word)
+    requires keys.CanRead && word.CanRead && table.Written <= keys.Length
 {
-    if (Matches(in keys, tbl.First, in word))
+    if (Matches(in keys, table.First, in word))
     {
-        if (tbl.First.Count == usize.Max)
+        if (table.First.Count == usize.Max)
         {
             return CountOverflow;
         }
-        tbl.First = tbl.First with { Count = tbl.First.Count.WrappingAdd(1usize) };
+        table.First = table.First with { Count = table.First.Count.WrappingAdd(1usize) };
         return Counted;
     }
-    if (Matches(in keys, tbl.Second, in word))
+    if (Matches(in keys, table.Second, in word))
     {
-        if (tbl.Second.Count == usize.Max)
+        if (table.Second.Count == usize.Max)
         {
             return CountOverflow;
         }
-        tbl.Second = tbl.Second with { Count = tbl.Second.Count.WrappingAdd(1usize) };
+        table.Second = table.Second with { Count = table.Second.Count.WrappingAdd(1usize) };
         return Counted;
     }
-    if (tbl.First.Count != 0usize && tbl.Second.Count != 0usize)
+    if (table.First.Count != 0usize && table.Second.Count != 0usize)
     {
         return EntriesFull;
     }
-    if (word.Length > keys.Length - tbl.Written)
+    if (word.Length > keys.Length - table.Written)
     {
         return KeyBytesFull;
     }
-    let added = Entry(tbl.Written, word.Length, 1usize);
-    tbl.Written = tbl.Written.WrappingAdd(word.Length);
-    if (tbl.First.Count == 0usize)
+    let newEntry = Entry(table.Written, word.Length, 1usize);
+    table.Written = table.Written.WrappingAdd(word.Length);
+    if (table.First.Count == 0usize)
     {
-        tbl.First = added;
+        table.First = newEntry;
     }
     else
     {
-        tbl.Second = added;
+        table.Second = newEntry;
     }
     return Counted;
 }
@@ -92,11 +92,11 @@ public Update CountWord(ref WordTable tbl, ref Span<byte> keys, in Span<byte> wo
     requires keys.CanRead && keys.CanWrite && word.CanRead
     requires keys.Disjoint(word) && keys.Length == 3usize && tbl.Written <= keys.Length
 {
-    let start = tbl.Written;
+    let keyOffset = tbl.Written;
     let outcome = UpdateEntries(ref tbl, in keys, in word);
-    if (start < tbl.Written && word.Length <= keys.Length - start)
+    if (keyOffset < tbl.Written && word.Length <= keys.Length - keyOffset)
     {
-        SaveWord(ref keys, start, in word);
+        SaveWord(ref keys, keyOffset, in word);
     }
     return outcome;
 }

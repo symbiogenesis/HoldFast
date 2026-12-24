@@ -16,10 +16,10 @@ from toolchain.hashing import file_sha256, sha256_bytes
 from toolchain.ownership_trial import measure_functions, run_native
 from toolchain.source_file import ensure_unchanged, read_source
 
-_CASES = ("insert", "hit_at_capacity", "refuse_at_capacity")
-_FLAGS = ("-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fstack-usage")
-_STORE = "backing[dst->cursor + i] = backing[src->cursor + i];"
-_WRAPPER = """
+_SCENARIOS = ("insert", "hit_at_capacity", "refuse_at_capacity")
+_COMPILER_FLAGS = ("-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-fstack-usage")
+_KEY_BYTE_STORE = "backing[dst->cursor + i] = backing[src->cursor + i];"
+_COUNTER_WRAPPER = """
 #include "counter.h"
 int count_word(unsigned char *arena, struct holdfast_WordTable *table,
                struct holdfast_span_byte *keys, struct holdfast_span_byte *word) {
@@ -28,40 +28,44 @@ int count_word(unsigned char *arena, struct holdfast_WordTable *table,
 """
 
 
-def _samples(output: str) -> tuple[dict[str, int], dict[str, list[int]]]:
+def _parse_samples(output: str) -> tuple[dict[str, int], dict[str, list[int]]]:
     header, *rows = output.splitlines()
-    batch, samples, table, span = map(int, header.split())
-    if (batch, samples) != (1024, 7) or min(table, span) <= 0 or len(rows) != samples * len(_CASES):
+    calls_per_batch, samples_per_case, table_bytes, span_bytes = map(int, header.split())
+    if (
+        (calls_per_batch, samples_per_case) != (1024, 7)
+        or min(table_bytes, span_bytes) <= 0
+        or len(rows) != samples_per_case * len(_SCENARIOS)
+    ):
         raise ValueError("incomplete word benchmark")
-    values: dict[str, list[int]] = {name: [] for name in _CASES}
+    measurements: dict[str, list[int]] = {name: [] for name in _SCENARIOS}
     for index, row in enumerate(rows):
-        tag, count = map(int, row.split())
-        round_index, offset = divmod(index, len(_CASES))
-        if tag != (round_index + 1 + offset) % len(_CASES) or count < 0:
+        scenario_index, measurement = map(int, row.split())
+        round_index, case_offset = divmod(index, len(_SCENARIOS))
+        if scenario_index != (round_index + 1 + case_offset) % len(_SCENARIOS) or measurement < 0:
             raise ValueError("invalid word benchmark sample")
-        values[_CASES[tag]].append(count)
-    return {"calls_per_batch": batch, "table_bytes": table, "span_bytes": span}, values
+        measurements[_SCENARIOS[scenario_index]].append(measurement)
+    return {"calls_per_batch": calls_per_batch, "table_bytes": table_bytes, "span_bytes": span_bytes}, measurements
 
 
-def _native(code: str, driver: bytes) -> dict[str, object]:
-    if code.count(_STORE) != 1:
+def _measure_native(code: str, driver: bytes) -> dict[str, object]:
+    if code.count(_KEY_BYTE_STORE) != 1:
         raise ValueError("cannot identify the key copy store")
     with TemporaryDirectory(prefix="holdfast-words-") as tmp:
         directory = Path(tmp)
         (directory / "driver.c").write_bytes(driver)
-        (directory / "counter.c").write_text(_WRAPPER, encoding="utf-8")
+        (directory / "counter.c").write_text(_COUNTER_WRAPPER, encoding="utf-8")
         header = directory / "counter.h"
         header.write_text(code, encoding="utf-8")
-        run_native(directory, "cc", *_FLAGS, "-c", "counter.c")
-        run_native(directory, "cc", *_FLAGS, "counter.o", "driver.c", "-o", "plain")
-        layout, timings = _samples(run_native(directory, "./plain"))
+        run_native(directory, "cc", *_COMPILER_FLAGS, "-c", "counter.c")
+        run_native(directory, "cc", *_COMPILER_FLAGS, "counter.o", "driver.c", "-o", "plain")
+        layout, timings = _parse_samples(run_native(directory, "./plain"))
         function = measure_functions(directory, "counter", ("count_word",))["count_word"]
         # Only the counter translation unit owns the store counter.
-        header.write_text("extern unsigned long copied;\n" + code.replace(_STORE, "++copied; " + _STORE),
+        header.write_text("extern unsigned long copied;\n" + code.replace(_KEY_BYTE_STORE, "++copied; " + _KEY_BYTE_STORE),
                           encoding="utf-8")
-        (directory / "counter.c").write_text("unsigned long copied;\n" + _WRAPPER, encoding="utf-8")
-        run_native(directory, "cc", *_FLAGS, "-DTRACK_STORES", "counter.c", "driver.c", "-o", "counted")
-        counted_layout, stores = _samples(run_native(directory, "./counted"))
+        (directory / "counter.c").write_text("unsigned long copied;\n" + _COUNTER_WRAPPER, encoding="utf-8")
+        run_native(directory, "cc", *_COMPILER_FLAGS, "-DTRACK_STORES", "counter.c", "driver.c", "-o", "counted")
+        counted_layout, stores = _parse_samples(run_native(directory, "./counted"))
         if counted_layout != layout or any(
             value != (layout["calls_per_batch"] if name == "insert" else 0)
             for name, counts in stores.items() for value in counts
@@ -69,11 +73,11 @@ def _native(code: str, driver: bytes) -> dict[str, object]:
             raise ValueError("inconsistent key copy counts or layout")
         return {
             "compiler": run_native(directory, "cc", "--version").splitlines()[0],
-            "flags": list(_FLAGS), "clock": "CLOCK_MONOTONIC", "warmup_batches_per_case": 1,
+            "flags": list(_COMPILER_FLAGS), "clock": "CLOCK_MONOTONIC", "warmup_batches_per_case": 1,
             "executable_bytes": (directory / "plain").stat().st_size,
             "executable_sha256": file_sha256(directory / "plain"),
             "entry_wrapper": function, **layout, "key_capacity_bytes": 3, "entry_capacity": 2,
-            "cases": {name: {"batch_ns": timings[name], "copied_bytes_per_batch": stores[name]} for name in _CASES},
+            "cases": {name: {"batch_ns": timings[name], "copied_bytes_per_batch": stores[name]} for name in _SCENARIOS},
         }
 
 
@@ -100,7 +104,7 @@ def measure(root: Path, *, replay: bool = False) -> dict[str, object]:
         if axioms:
             raise ValueError(f"unexpected counter assumptions: {axioms}")
         proof = {"compile_and_audit_ns": compile_ns, "rocqchk_ns": check_ns, "exports": len(exports)}
-    native = _native(lowered.c_source, driver.data)
+    native = _measure_native(lowered.c_source, driver.data)
     ensure_unchanged(source)
     ensure_unchanged(driver)
     return {

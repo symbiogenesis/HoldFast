@@ -712,24 +712,24 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
     }
     if mutate_fault in width_fault_map:
         selected_widths: tuple[WidthSpec, ...] = width_fault_map[mutate_fault]
-        do_char_utf8 = False
-        fmt_widths: tuple[str, ...] = ()
-        do_tb_wc = False
+        check_char_and_utf8 = False
+        format_widths: tuple[str, ...] = ()
+        check_builder_and_word_count = False
     elif mutate_fault == "format_wrong_digit":
         selected_widths = ()
-        do_char_utf8 = False
-        fmt_widths = ("u8",)
-        do_tb_wc = False
+        check_char_and_utf8 = False
+        format_widths = ("u8",)
+        check_builder_and_word_count = False
     elif mutate_fault in {"tb_no_rollback", "tb_skip_utf8_validation"}:
         selected_widths = ()
-        do_char_utf8 = False
-        fmt_widths = ()
-        do_tb_wc = True
+        check_char_and_utf8 = False
+        format_widths = ()
+        check_builder_and_word_count = True
     else:
         selected_widths = INT_WIDTHS
-        do_char_utf8 = True
-        fmt_widths = ("u8", "i32", "usize")
-        do_tb_wc = True
+        check_char_and_utf8 = True
+        format_widths = ("u8", "i32", "usize")
+        check_builder_and_word_count = True
 
     driver_lines: list[str] = [
         "#include <stdio.h>",
@@ -844,7 +844,7 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
                 case_count += 1
         driver_lines.extend(["}", ""])
 
-    if do_char_utf8:
+    if check_char_and_utf8:
         driver_lines.append("static void check_char_utf8(void) {")
         call_order.append("check_char_utf8")
         # char scalar checks
@@ -885,10 +885,10 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
             case_count += 1
         driver_lines.extend(["}", ""])
 
-    if fmt_widths:
+    if format_widths:
         driver_lines.append("static void check_decimal_fmt(void) {")
         call_order.append("check_decimal_fmt")
-        for name in fmt_widths:
+        for name in format_widths:
             spec = WIDTH_BY_NAME[name]
             values = _decimal_format_values(spec)
             driver_lines.extend([
@@ -932,31 +932,31 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
             case_count += 2 * len(values)
         driver_lines.extend(["}", ""])
 
-    if do_tb_wc:
+    if check_builder_and_word_count:
         driver_lines.extend([
-            "struct wc_entry { unsigned long off; unsigned long len; unsigned long cnt; };",
+            "struct wc_entry { unsigned long offset; unsigned long length; unsigned long count; };",
             "struct wc_table { struct holdfast_text_builder keys; struct wc_entry first; struct wc_entry second; };",
-            "static int wc_matches(const struct holdfast_text_builder *keys, struct wc_entry e, const unsigned char *w, unsigned long wlen) {",
+            "static int wc_matches(const struct holdfast_text_builder *keys, struct wc_entry entry, const unsigned char *word, unsigned long word_length) {",
             "    unsigned long i;",
-            "    if (e.cnt == 0UL || e.len != wlen || e.off + e.len > keys->written) return 0;",
-            "    for (i = 0UL; i < wlen; i += 1UL) if (keys->bytes[e.off + i] != w[i]) return 0;",
+            "    if (entry.count == 0UL || entry.length != word_length || entry.offset + entry.length > keys->written) return 0;",
+            "    for (i = 0UL; i < word_length; i += 1UL) if (keys->bytes[entry.offset + i] != word[i]) return 0;",
             "    return 1;",
             "}",
-            "static int wc_count_word(struct wc_table *tbl, const unsigned char *w, unsigned long wlen) {",
-            "    if (wc_matches(&tbl->keys, tbl->first, w, wlen)) { tbl->first.cnt += 1UL; return 0; }",
-            "    if (wc_matches(&tbl->keys, tbl->second, w, wlen)) { tbl->second.cnt += 1UL; return 0; }",
-            "    if (tbl->first.cnt != 0UL && tbl->second.cnt != 0UL) return 2;",
+            "static int wc_count_word(struct wc_table *table, const unsigned char *word, unsigned long word_length) {",
+            "    if (wc_matches(&table->keys, table->first, word, word_length)) { table->first.count += 1UL; return 0; }",
+            "    if (wc_matches(&table->keys, table->second, word, word_length)) { table->second.count += 1UL; return 0; }",
+            "    if (table->first.count != 0UL && table->second.count != 0UL) return 2;",
             "    {",
-            "        unsigned long off = tbl->keys.written;",
-            "        struct holdfast_result_usize_cap wr = holdfast_tb_write_bytes(&tbl->keys, w, wlen);",
-            "        if (!wr.is_ok) return 1;",
-            "        if (tbl->first.cnt == 0UL) { tbl->first.off = off; tbl->first.len = wlen; tbl->first.cnt = 1UL; }",
-            "        else { tbl->second.off = off; tbl->second.len = wlen; tbl->second.cnt = 1UL; }",
+            "        unsigned long offset = table->keys.written;",
+            "        struct holdfast_result_usize_cap write_result = holdfast_tb_write_bytes(&table->keys, word, word_length);",
+            "        if (!write_result.is_ok) return 1;",
+            "        if (table->first.count == 0UL) { table->first.offset = offset; table->first.length = word_length; table->first.count = 1UL; }",
+            "        else { table->second.offset = offset; table->second.length = word_length; table->second.count = 1UL; }",
             "        return 0;",
             "    }",
             "}",
             "",
-            "static void check_tb_wc(void) {",
+            "static void check_builder_and_word_count(void) {",
             "    {",
             "        struct holdfast_text_builder tb = holdfast_tb_init(4UL);",
             "        const unsigned char ab[2] = {'a', 'b'};",
@@ -1001,34 +1001,34 @@ def _run_c11_oracle_and_wordcount(*, mutate_fault: str | None = None) -> dict[st
             "               (int)fmt_tb.written, (const char *)fmt_tb.bytes);",
             "    }",
             "    {",
-            "        struct wc_table wt = { holdfast_tb_init(3UL), {0UL, 0UL, 0UL}, {0UL, 0UL, 0UL} };",
+            "        struct wc_table table = { holdfast_tb_init(3UL), {0UL, 0UL, 0UL}, {0UL, 0UL, 0UL} };",
             "        unsigned char scratch[4] = {'a', 0U, 0U, 0U};",
-            "        int s1 = wc_count_word(&wt, scratch, 1UL);",
+            "        int insert_a = wc_count_word(&table, scratch, 1UL);",
             "        scratch[0] = 'b';",
-            "        int s2 = wc_count_word(&wt, scratch, 1UL);",
+            "        int insert_b = wc_count_word(&table, scratch, 1UL);",
             "        scratch[0] = 'a';",
-            "        int s3 = wc_count_word(&wt, scratch, 1UL);",
+            "        int repeat_a = wc_count_word(&table, scratch, 1UL);",
             "        scratch[0] = 'c';",
-            "        int s4 = wc_count_word(&wt, scratch, 1UL);",
+            "        int insert_c = wc_count_word(&table, scratch, 1UL);",
             '        printf("wc.scratch %d %d %d %d %lu %c%c %lu %lu\\n",',
-            "               s1, s2, s3, s4, wt.keys.written, wt.keys.bytes[0], wt.keys.bytes[1],",
-            "               wt.first.cnt, wt.second.cnt);",
+            "               insert_a, insert_b, repeat_a, insert_c, table.keys.written, table.keys.bytes[0], table.keys.bytes[1],",
+            "               table.first.count, table.second.count);",
             "    }",
             "    {",
-            "        struct wc_table wt = { holdfast_tb_init(3UL), {0UL, 0UL, 0UL}, {0UL, 0UL, 0UL} };",
+            "        struct wc_table table = { holdfast_tb_init(3UL), {0UL, 0UL, 0UL}, {0UL, 0UL, 0UL} };",
             "        const unsigned char red[3] = {'r', 'e', 'd'};",
             "        const unsigned char blue[4] = {'b', 'l', 'u', 'e'};",
-            "        int s1 = wc_count_word(&wt, red, 3UL);",
-            "        int s2 = wc_count_word(&wt, red, 3UL);",
-            "        int s3 = wc_count_word(&wt, blue, 4UL);",
+            "        int insert_red = wc_count_word(&table, red, 3UL);",
+            "        int repeat_red = wc_count_word(&table, red, 3UL);",
+            "        int insert_blue = wc_count_word(&table, blue, 4UL);",
             '        printf("wc.full_hit %d %d %d %lu %c%c%c %lu %lu\\n",',
-            "               s1, s2, s3, wt.keys.written, wt.keys.bytes[0], wt.keys.bytes[1], wt.keys.bytes[2],",
-            "               wt.first.cnt, wt.second.cnt);",
+            "               insert_red, repeat_red, insert_blue, table.keys.written, table.keys.bytes[0], table.keys.bytes[1], table.keys.bytes[2],",
+            "               table.first.count, table.second.count);",
             "    }",
             "}",
             "",
         ])
-        call_order.append("check_tb_wc")
+        call_order.append("check_builder_and_word_count")
         expected_lines.extend([
             "tb.fit 1 0 4 1 4 abcd",
             "tb.utf8.prefix 1 0 3 3",

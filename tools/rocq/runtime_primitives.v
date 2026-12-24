@@ -560,9 +560,9 @@ Qed.
 
 (* WordCount model matching examples/word_count.hf *)
 Record WCEntry : Type := mkWCEntry {
-  wc_off : N;
-  wc_len : N;
-  wc_cnt : N;
+  wc_offset : N;
+  wc_length : N;
+  wc_count : N;
 }.
 
 Record WCTable : Type := mkWCTable {
@@ -572,9 +572,9 @@ Record WCTable : Type := mkWCTable {
 }.
 
 Inductive WCOutcome : Type :=
-| WCCounted (tbl : WCTable)
-| WCKeyBytesFull (tbl : WCTable)
-| WCEntriesFull (tbl : WCTable).
+| WCCounted (table : WCTable)
+| WCKeyBytesFull (table : WCTable)
+| WCEntriesFull (table : WCTable).
 
 Fixpoint list_n_eqb (xs ys : list N) : bool :=
   match xs, ys with
@@ -586,41 +586,41 @@ Fixpoint list_n_eqb (xs ys : list N) : bool :=
 Definition list_slice (xs : list N) (off len : N) : list N :=
   firstn (N.to_nat len) (skipn (N.to_nat off) xs).
 
-Definition wc_matches (keys : TextBuilderState) (e : WCEntry) (word : list N) : bool :=
-  if (wc_cnt e =? 0) || (tb_len keys <? wc_off e + wc_len e) then false
-  else list_n_eqb (list_slice (tb_bytes keys) (wc_off e) (wc_len e)) word.
+Definition wc_matches (keys : TextBuilderState) (entry : WCEntry) (word : list N) : bool :=
+  if (wc_count entry =? 0) || (tb_len keys <? wc_offset entry + wc_length entry) then false
+  else list_n_eqb (list_slice (tb_bytes keys) (wc_offset entry) (wc_length entry)) word.
 
-Definition wc_count_word (tbl : WCTable) (word : list N) : WCOutcome :=
-  if wc_matches (wc_keys tbl) (wc_first tbl) word then
-    let f := wc_first tbl in
-    WCCounted (mkWCTable (wc_keys tbl) (mkWCEntry (wc_off f) (wc_len f) (wc_cnt f + 1)) (wc_second tbl))
-  else if wc_matches (wc_keys tbl) (wc_second tbl) word then
-    let s := wc_second tbl in
-    WCCounted (mkWCTable (wc_keys tbl) (wc_first tbl) (mkWCEntry (wc_off s) (wc_len s) (wc_cnt s + 1)))
-  else if negb (wc_cnt (wc_first tbl) =? 0) && negb (wc_cnt (wc_second tbl) =? 0) then
-    WCEntriesFull tbl
+Definition wc_count_word (table : WCTable) (word : list N) : WCOutcome :=
+  if wc_matches (wc_keys table) (wc_first table) word then
+    let first_entry := wc_first table in
+    WCCounted (mkWCTable (wc_keys table) (mkWCEntry (wc_offset first_entry) (wc_length first_entry) (wc_count first_entry + 1)) (wc_second table))
+  else if wc_matches (wc_keys table) (wc_second table) word then
+    let second_entry := wc_second table in
+    WCCounted (mkWCTable (wc_keys table) (wc_first table) (mkWCEntry (wc_offset second_entry) (wc_length second_entry) (wc_count second_entry + 1)))
+  else if negb (wc_count (wc_first table) =? 0) && negb (wc_count (wc_second table) =? 0) then
+    WCEntriesFull table
   else
-    match tb_write (wc_keys tbl) word with
-    | ResErr _ => WCKeyBytesFull tbl
+    match tb_write (wc_keys table) word with
+    | ResErr _ => WCKeyBytesFull table
     | ResOk next_keys =>
-        let entry := mkWCEntry (tb_len (wc_keys tbl)) (N.of_nat (length word)) 1 in
-        if wc_cnt (wc_first tbl) =? 0
-        then WCCounted (mkWCTable next_keys entry (wc_second tbl))
-        else WCCounted (mkWCTable next_keys (wc_first tbl) entry)
+        let entry := mkWCEntry (tb_len (wc_keys table)) (N.of_nat (length word)) 1 in
+        if wc_count (wc_first table) =? 0
+        then WCCounted (mkWCTable next_keys entry (wc_second table))
+        else WCCounted (mkWCTable next_keys (wc_first table) entry)
     end.
 
 Theorem word_count_full_buffer_hit_and_failed_insert_frame :
-  let tbl_empty := mkWCTable (tb_empty 3) (mkWCEntry 0 0 0) (mkWCEntry 0 0 0) in
+  let empty_table := mkWCTable (tb_empty 3) (mkWCEntry 0 0 0) (mkWCEntry 0 0 0) in
   let red := [114; 101; 100] in
   let blue := [98; 108; 117; 101] in
-  match wc_count_word tbl_empty red with
-  | WCCounted tbl1 =>
-      match wc_count_word tbl1 red with
-      | WCCounted tbl2 =>
-          tb_bytes (wc_keys tbl2) = red /\
-          tb_len (wc_keys tbl2) = 3 /\
-          wc_first tbl2 = mkWCEntry 0 3 2 /\
-          wc_count_word tbl2 blue = WCKeyBytesFull tbl2
+  match wc_count_word empty_table red with
+  | WCCounted after_insert =>
+      match wc_count_word after_insert red with
+      | WCCounted after_hit =>
+          tb_bytes (wc_keys after_hit) = red /\
+          tb_len (wc_keys after_hit) = 3 /\
+          wc_first after_hit = mkWCEntry 0 3 2 /\
+          wc_count_word after_hit blue = WCKeyBytesFull after_hit
       | _ => False
       end
   | _ => False
