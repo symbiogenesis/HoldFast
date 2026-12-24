@@ -53,10 +53,10 @@ def _assertion_goal(error: AssertionGoalError) -> dict[str, object]:
 
 def handle_compiler_request(request: dict[str, object], *, mathematical_parser: Path) -> dict[str, object]:
     source = cast("str", request["source"]).encode("utf-8")
-    digest = sha256_bytes(source)
+    source_sha256 = sha256_bytes(source)
     if "mode" in request:
         raise ValueError("The playground does not accept a language mode")
-    observed: list[FailedClause] = []
+    failed_clauses: list[FailedClause] = []
     try:
         if request["action"] == "probe":
             from toolchain.proof_probe import (
@@ -79,17 +79,17 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
         if request["action"] == "authoring":
             preview = preview_bindings(source)
             findings = lint_source(preview)
-            return {"ok": True, "sourceHash": digest,
+            return {"ok": True, "sourceHash": source_sha256,
                     "findings": [{"code": finding.code, "message": finding.message,
                                   "line": finding.line, "column": finding.column}
                                  for finding in findings],
                     "bindingPreview": preview.decode("utf-8")}
         if request["action"] == "compile":
-            with clause_observer.set(observed):
+            with clause_observer.set(failed_clauses):
                 compiled = holdfast_mathematical.compile_source(source, mathematical_parser, inspect_assertions=True)
             pure_result = _translate_pure_source(source)
             result: dict[str, object] = {
-                "ok": True, "sourceHash": digest, "module": compiled.module,
+                "ok": True, "sourceHash": source_sha256, "module": compiled.module,
                 "gallina": pure_result.gallina if isinstance(pure_result, Translation) else compiled.gallina,
                 "editorServices": isinstance(pure_result, Translation),
                 "findings": [{"code": finding.code, "message": finding.message,
@@ -108,25 +108,25 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
         value = ("true" if evaluated.value else "false") if evaluated.value_type == "bool" else str(evaluated.value)
     except HoldFastError as error:
         message = error.message
-        if observed and observed[0].error is error and error.kind == "type":
+        if failed_clauses and failed_clauses[0].error is error and error.kind == "type":
             from toolchain.clause_diagnostics import diagnose_clause
 
-            finding = diagnose_clause(observed[0], max_models=128, smt=False)
+            finding = diagnose_clause(failed_clauses[0], max_models=128, smt=False)
             if finding.witness is not None:
                 message += "\n" + finding.message()
         response: dict[str, object] = {
-            "ok": False, "sourceHash": digest,
+            "ok": False, "sourceHash": source_sha256,
             "error": {"kind": error.kind, "message": message,
                       "line": error.line, "column": error.column}}
         if request["action"] == "compile":
             if isinstance(error, OpenGoalsError):
                 response["goals"] = [asdict(goal) for goal in error.goals]
-                primary = error.stopped
-                response["error"] = {"kind": primary.kind if primary else "open-goals",
-                                     "message": primary.message if primary else "Provide a term at each named hole",
+                primary_error = error.stopped
+                response["error"] = {"kind": primary_error.kind if primary_error else "open-goals",
+                                     "message": primary_error.message if primary_error else "Provide a term at each named hole",
                                      "line": error.line, "column": error.column}
-                if isinstance(primary, AssertionGoalError):
-                    response["assertionGoal"] = _assertion_goal(primary)
+                if isinstance(primary_error, AssertionGoalError):
+                    response["assertionGoal"] = _assertion_goal(primary_error)
                 response["editorServices"] = False
                 return response
             if isinstance(error, AssertionGoalError):
@@ -134,17 +134,19 @@ def handle_compiler_request(request: dict[str, object], *, mathematical_parser: 
                 response["editorServices"] = False
                 return response
             pure_result = _translate_pure_source(source)
-            editor_services = (isinstance(pure_result, HoldFastError)
-                               and pure_result.kind == error.kind and error.kind in {"name", "type"})
-            if not editor_services:
+            editor_services_available = (
+                isinstance(pure_result, HoldFastError)
+                and pure_result.kind == error.kind and error.kind in {"name", "type"}
+            )
+            if not editor_services_available:
                 loan_conflict = diagnostic_session.extract_loan_conflict(
                     source, error, mathematical_parser=mathematical_parser,
                 )
                 if loan_conflict is not None:
                     response["loanConflict"] = loan_conflict
-            response["editorServices"] = editor_services
+            response["editorServices"] = editor_services_available
         return response
-    return {"ok": True, "sourceHash": digest, "valueType": evaluated.value_type, "value": value}
+    return {"ok": True, "sourceHash": source_sha256, "valueType": evaluated.value_type, "value": value}
 
 
 def _encode_reply(response: dict[str, object]) -> bytes:
@@ -172,28 +174,28 @@ def serve_batch(*, mathematical_parser: Path, parser_sha256: str) -> int:
     """Process length-framed playground requests sequentially in an isolated worker."""
     stdin = sys.stdin.buffer
     stdout = sys.stdout.buffer
-    while line := stdin.readline(64):
-        parsed = decode_header_pair(line)
-        if parsed is None:
+    while header_line := stdin.readline(64):
+        header = decode_header_pair(header_line)
+        if header is None:
             return 1
-        length, budget_text = parsed
-        if length > MAX_BODY_BYTES + 1:
+        payload_size, budget_text = header
+        if payload_size > MAX_BODY_BYTES + 1:
             return 1
-        payload = read_exact(stdin, length)
+        payload = read_exact(stdin, payload_size)
         if payload is None:
             return 1
         try:
-            budget = float(budget_text)
+            timeout_seconds = float(budget_text)
             request = decode_message(payload)
             if request["action"] != "authoring":
                 verify_parser_digest(mathematical_parser, parser_sha256)
-            with REPLAY_DEADLINE.set(time.monotonic() + budget):
+            with REPLAY_DEADLINE.set(time.monotonic() + timeout_seconds):
                 response = handle_compiler_request(request, mathematical_parser=mathematical_parser)
-            raw = _encode_reply(response)
+            reply_bytes = _encode_reply(response)
         except subprocess.TimeoutExpired:
             return TIMEOUT_EXIT
         except (KeyError, TypeError, ValueError, UnicodeError, OSError, RuntimeError):
             write_batch_reply(stdout, 1, b"")
             continue
-        write_batch_reply(stdout, 0, raw)
+        write_batch_reply(stdout, 0, reply_bytes)
     return 0

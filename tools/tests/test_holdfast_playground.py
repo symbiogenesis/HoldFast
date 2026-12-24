@@ -144,21 +144,21 @@ def _post(server: playground.PlaygroundServer, path: str, payload: object) -> di
     return cast("dict[str, object]", json.loads(raw))
 
 
-def _rpc(server: playground.PlaygroundServer, session: str, method: str,
-         params: object = None, identity: int | None = None) -> list[dict[str, object]]:
+def _rpc(server: playground.PlaygroundServer, session_id: str, method: str,
+         params: object = None, request_id: int | None = None) -> list[dict[str, object]]:
     message: dict[str, object] = {"jsonrpc": "2.0", "method": method,
                                  "params": {} if params is None else params}
-    if identity is not None:
-        message["id"] = identity
-    response = _post(server, "/api/lsp", {"session": session, "message": message})
+    if request_id is not None:
+        message["id"] = request_id
+    response = _post(server, "/api/lsp", {"session": session_id, "message": message})
     return cast("list[dict[str, object]]", response["messages"])
 
 
 def _http_compiler() -> None:
     with _native_running() as server:
-        digest = hashlib.sha256(_SOURCE.encode()).hexdigest()
+        source_sha256 = hashlib.sha256(_SOURCE.encode()).hexdigest()
         compiled = _post(server, "/api/compile", {"source": _SOURCE})
-        ensure(compiled["ok"] is True and compiled["sourceHash"] == digest and compiled["module"] == "Demo",
+        ensure(compiled["ok"] is True and compiled["sourceHash"] == source_sha256 and compiled["module"] == "Demo",
                "HTTP compile lost original source identity")
         ensure(compiled["gallina"] == holdfast.translate(_SOURCE.encode()).gallina,
                "HTTP compile did not expose actual compiler emission")
@@ -166,11 +166,11 @@ def _http_compiler() -> None:
                "pure source lost editor services or acquired mathematical findings")
         dependent = _post(server, "/api/evaluate", {
             "source": _SOURCE, "expression": "At(VCons(Square(7), VNil<Nat>()), FZero<0>())", "valueType": "Nat"})
-        ensure(dependent == {"ok": True, "sourceHash": digest, "valueType": "Nat", "value": "49"},
+        ensure(dependent == {"ok": True, "sourceHash": source_sha256, "valueType": "Nat", "value": "49"},
                "dependent console expression was unavailable in a module of ordinary functions")
         evaluated = _post(server, "/api/evaluate",
                           {"source": _SOURCE, "expression": "Square(7)", "valueType": "Nat"})
-        ensure(evaluated == {"ok": True, "sourceHash": digest, "valueType": "Nat", "value": "49"},
+        ensure(evaluated == {"ok": True, "sourceHash": source_sha256, "valueType": "Nat", "value": "49"},
                "isolated worker returned a fabricated expression value")
         boolean = _post(server, "/api/evaluate",
                         {"source": _SOURCE, "expression": "Small(2)", "valueType": "bool"})
@@ -197,10 +197,10 @@ def _http_compiler() -> None:
         ensure(timeout["ok"] is False and timeout["editorServices"] is False
                and cast("dict[str, object]", timeout["error"])["kind"] == "timeout",
                "worker timeout masqueraded as completed compilation")
-        malformed = {"ok": False, "sourceHash": digest,
+        malformed = {"ok": False, "sourceHash": source_sha256,
                      "error": {"kind": [], "message": "bad", "line": 1, "column": 1}}
-        process = (0, json.dumps(malformed).encode())
-        with patch.object(playground._BATCH_WORKER, "request", return_value=process):
+        worker_reply = (0, json.dumps(malformed).encode())
+        with patch.object(playground._BATCH_WORKER, "request", return_value=worker_reply):
             refused = _post(server, "/api/compile", {"source": _SOURCE})
         ensure(refused["ok"] is False and cast("dict[str, object]", refused["error"])["kind"] == "internal",
                "malformed worker result escaped schema checking")
@@ -267,9 +267,9 @@ def _authoring_worker_refusals() -> None:
         ensure(refused["ok"] is False and cast("dict[str, object]", refused["error"])["kind"] == kind
                and "findings" not in refused and "bindingPreview" not in refused,
                "failed preview producer published partial authoring success")
-    digest = hashlib.sha256(source.encode()).hexdigest()
+    source_sha256 = hashlib.sha256(source.encode()).hexdigest()
     finding: dict[str, object] = {"code": "HOLDFAST102", "message": "document public member", "line": 3, "column": 12}
-    valid: dict[str, object] = {"ok": True, "sourceHash": digest, "findings": [finding],
+    valid: dict[str, object] = {"ok": True, "sourceHash": source_sha256, "findings": [finding],
                                "bindingPreview": source}
     malformed = [
         {**valid, "sourceHash": "0" * 64}, {**valid, "extra": True},
@@ -287,8 +287,8 @@ def _authoring_worker_refusals() -> None:
     malformed.append({**valid, "findings": [{**finding, "line": 1, "column": 6}]})
     with _running() as server:
         for response in malformed:
-            process = (0, json.dumps(response).encode())
-            with patch.object(playground._BATCH_WORKER, "request", return_value=process):
+            worker_reply = (0, json.dumps(response).encode())
+            with patch.object(playground._BATCH_WORKER, "request", return_value=worker_reply):
                 refused = _post(server, "/api/authoring", {"source": source})
             ensure(refused["ok"] is False and cast("dict[str, object]", refused["error"])["kind"] == "internal"
                    and "findings" not in refused and "bindingPreview" not in refused,
@@ -334,63 +334,63 @@ def _http_authority_and_bounds() -> None:
         ensure(_http(server, "/api/lsp", {"session": "missing", "message": {}})[0] == 410,
                "unknown session created an implicit LSP server")
         with patch.object(playground, "MAX_SESSIONS", 1):
-            identity = cast("str", _post(server, "/api/session", {})["session"])
+            session_id = cast("str", _post(server, "/api/session", {})["session"])
             ensure(_http(server, "/api/session", {})[0] == 400, "HTTP admitted excess sessions")
-            server.sessions[identity].last_activity -= playground.SESSION_IDLE_SECONDS + 1
-            ensure(_http(server, "/api/lsp", {"session": identity, "message": {}})[0] == 410,
+            server.sessions[session_id].last_activity -= playground.SESSION_IDLE_SECONDS + 1
+            ensure(_http(server, "/api/lsp", {"session": session_id, "message": {}})[0] == 410,
                    "expired session remained usable")
             ensure(isinstance(_post(server, "/api/session", {})["session"], str), "expiry did not release a slot")
-        identity = cast("str", _post(server, "/api/session", {})["session"])
-        ensure(_post(server, "/api/close", {"session": identity}) == {"closed": True},
+        session_id = cast("str", _post(server, "/api/session", {})["session"])
+        ensure(_post(server, "/api/close", {"session": session_id}) == {"closed": True},
                "explicit tab close did not release its session")
-        ensure(_post(server, "/api/close", {"session": identity}) == {"closed": True},
+        ensure(_post(server, "/api/close", {"session": session_id}) == {"closed": True},
                "duplicate tab close is not idempotent")
-        ensure(_http(server, "/api/lsp", {"session": identity, "message": {}})[0] == 410,
+        ensure(_http(server, "/api/lsp", {"session": session_id, "message": {}})[0] == 410,
                "closed tab retained language-server state")
 
 
 def _http_lsp() -> None:
     with _running() as server:
-        session = cast("str", _post(server, "/api/session", {})["session"])
-        other = cast("str", _post(server, "/api/session", {})["session"])
-        initialized = _rpc(server, session, "initialize", {"capabilities": {}}, 1)
+        session_id = cast("str", _post(server, "/api/session", {})["session"])
+        other_session_id = cast("str", _post(server, "/api/session", {})["session"])
+        initialized = _rpc(server, session_id, "initialize", {"capabilities": {}}, 1)
         ensure(initialized[0]["id"] == 1 and "result" in initialized[0], "HTTP LSP initialize failed")
-        _rpc(server, session, "initialized")
-        messages = _rpc(server, session, "textDocument/didOpen", {
+        _rpc(server, session_id, "initialized")
+        messages = _rpc(server, session_id, "textDocument/didOpen", {
             "textDocument": {"uri": _URI, "languageId": "holdfast", "version": 1, "text": _SOURCE}})
         params = cast("dict[str, object]", messages[0]["params"])
         ensure(params["version"] == 1 and params["diagnostics"] == [], "valid unsaved source has wrong diagnostics")
-        result = _rpc(server, session, "textDocument/hover", {
+        result = _rpc(server, session_id, "textDocument/hover", {
             "textDocument": {"uri": _URI}, "position": {"line": 2, "character": 12}}, 2)
         ensure("Square" in str(result[0].get("result")), "real hover lost compiler signature")
-        defined = _rpc(server, session, "textDocument/definition", {
+        defined = _rpc(server, session_id, "textDocument/definition", {
             "textDocument": {"uri": _URI}, "position": {"line": 2, "character": 54}}, 3)
         ensure(defined[0].get("result") == {"uri": _URI, "range": {
             "start": {"line": 2, "character": 31}, "end": {"line": 2, "character": 37}}},
             "definition did not return the independently expected local declaration")
-        formatted = _rpc(server, session, "textDocument/formatting", {
+        formatted = _rpc(server, session_id, "textDocument/formatting", {
             "textDocument": {"uri": _URI}, "options": {"tabSize": 2, "insertSpaces": True}}, 4)
         ensure(isinstance(formatted[0].get("result"), list), "formatting did not return an editor edit")
-        _rpc(server, other, "initialize", {"capabilities": {}}, 10)
-        _rpc(server, other, "initialized")
-        missing = _rpc(server, other, "textDocument/hover", {
+        _rpc(server, other_session_id, "initialize", {"capabilities": {}}, 10)
+        _rpc(server, other_session_id, "initialized")
+        missing = _rpc(server, other_session_id, "textDocument/hover", {
             "textDocument": {"uri": _URI}, "position": {"line": 2, "character": 12}}, 11)
         ensure("error" in missing[0], "LSP session leaked another tab's open document")
         broken = _SOURCE.replace("x * x", "true")
-        changed = _rpc(server, session, "textDocument/didChange", {
+        changed = _rpc(server, session_id, "textDocument/didChange", {
             "textDocument": {"uri": _URI, "version": 2}, "contentChanges": [{"text": broken}]})
         params = cast("dict[str, object]", changed[0]["params"])
         ensure(params["version"] == 2 and bool(params["diagnostics"]), "changed unsaved source lost its error/version")
-        _rpc(server, session, "textDocument/didChange", {
+        _rpc(server, session_id, "textDocument/didChange", {
             "textDocument": {"uri": _URI, "version": 1}, "contentChanges": [{"text": _SOURCE}]})
-        refused = _rpc(server, session, "textDocument/hover", {
+        refused = _rpc(server, session_id, "textDocument/hover", {
             "textDocument": {"uri": _URI}, "position": {"line": 2, "character": 12}}, 12)
         ensure(refused[0].get("result") is None, "older update restored successful semantic facts")
-        recovered = _rpc(server, session, "textDocument/didChange", {
+        recovered = _rpc(server, session_id, "textDocument/didChange", {
             "textDocument": {"uri": _URI, "version": 3}, "contentChanges": [{"text": _SOURCE}]})
         ensure(cast("dict[str, object]", recovered[0]["params"])["diagnostics"] == [], "full replacement failed recovery")
-        _rpc(server, session, "shutdown", identity=20)
-        _rpc(server, session, "exit")
+        _rpc(server, session_id, "shutdown", request_id=20)
+        _rpc(server, session_id, "exit")
 
 
 def _absolute_read_deadline() -> None:
@@ -424,10 +424,10 @@ def _http_extended_expressions() -> None:
               "public Nat Remaining(Nat total,Nat used)=>Nat.SaturatingSub(total,used);\n"
               "public bool Allowed(Nat value,bool paused)=>!paused&&(value>=3&&value<10||value==20);\n"
               "public bool Changed(bool before,bool after)=>before!=after;\n")
-    digest = hashlib.sha256(source.encode()).hexdigest()
+    source_sha256 = hashlib.sha256(source.encode()).hexdigest()
     with _native_running() as server:
         compiled = _post(server, "/api/compile", {"source": source})
-        ensure(compiled["ok"] is True and compiled["sourceHash"] == digest,
+        ensure(compiled["ok"] is True and compiled["sourceHash"] == source_sha256,
                "extended compilation lost source identity")
         ensure("Corelib.Init.Nat.sub v_total v_used" in str(compiled["gallina"])
                and "if v_paused then" in str(compiled["gallina"]),
@@ -446,13 +446,13 @@ def _http_extended_expressions() -> None:
                 ("4 > 3 && 4 >= 4 && 1 != 2", "bool", "true")):
             response = _post(server, "/api/evaluate", {
                 "source": source, "expression": expression, "valueType": value_type})
-            ensure(response == {"ok": True, "sourceHash": digest, "valueType": value_type, "value": expected},
+            ensure(response == {"ok": True, "sourceHash": source_sha256, "valueType": value_type, "value": expected},
                    f"wrong isolated expression result for {expression}: {response}")
         for expression, kind in (("!1", "type"), ("1 && true", "type"),
                                  ("false || missing", "name"), ("1 < 2 > 0", "syntax")):
             refused = _post(server, "/api/evaluate", {
                 "source": source, "expression": expression, "valueType": "bool"})
-            ensure(refused["ok"] is False and refused["sourceHash"] == digest
+            ensure(refused["ok"] is False and refused["sourceHash"] == source_sha256
                    and cast("dict[str, object]", refused["error"])["kind"] == kind,
                    f"wrong refusal for {expression}: {refused}")
         refused = _post(server, "/api/evaluate", {"source": source, "expression": "5 - 8", "valueType": "Nat"})
@@ -483,10 +483,10 @@ def _http_division_and_remainder() -> None:
               "public Nat Groups(Nat count,Nat size){if(size!=0){return count/size;}else{return 0;}}\r\n"
               "public Nat Leftover(Nat count,Nat size){if(size!=0){return count%size;}else{return count;}}\r\n"
               "public Nat Regroup(Nat count,Nat size){if(size!=0){return count/size*2;}else{return 0;}}\r\n")
-    digest = hashlib.sha256(source.encode()).hexdigest()
+    source_sha256 = hashlib.sha256(source.encode()).hexdigest()
     with _native_running() as server:
         compiled = _post(server, "/api/compile", {"source": source})
-        ensure(compiled["ok"] is True and compiled["sourceHash"] == digest,
+        ensure(compiled["ok"] is True and compiled["sourceHash"] == source_sha256,
                "division compilation lost original Unicode/CRLF source identity")
         emitted = str(compiled["gallina"])
         ensure("(Corelib.Init.Nat.div v_count v_size)" in emitted
@@ -497,18 +497,18 @@ def _http_division_and_remainder() -> None:
                                      ("20 / (3 * 2)", "3"), ("20 % 6 * 2", "4")):
             response = _post(server, "/api/evaluate", {
                 "source": source, "expression": expression, "valueType": "Nat"})
-            ensure(response == {"ok": True, "sourceHash": digest, "valueType": "Nat", "value": expected},
+            ensure(response == {"ok": True, "sourceHash": source_sha256, "valueType": "Nat", "value": expected},
                    f"wrong isolated quotient/remainder value for {expression}: {response}")
         for expression in ("17 / false", "true % 5", "17 / 0", "17 % 0"):
             refused = _post(server, "/api/evaluate", {
                 "source": source, "expression": expression, "valueType": "Nat"})
-            ensure(refused["ok"] is False and refused["sourceHash"] == digest
+            ensure(refused["ok"] is False and refused["sourceHash"] == source_sha256
                    and cast("dict[str, object]", refused["error"])["kind"] == "type"
                    and "value" not in refused and "gallina" not in refused,
                    "invalid operands retained a successful playground result")
         recovered = _post(server, "/api/evaluate", {
             "source": source, "expression": "Leftover(17, 0)", "valueType": "Nat"})
-        ensure(recovered == {"ok": True, "sourceHash": digest, "valueType": "Nat", "value": "17"},
+        ensure(recovered == {"ok": True, "sourceHash": source_sha256, "valueType": "Nat", "value": "17"},
                "quotient/remainder worker failed recovery after a semantic refusal")
         authoring = _post(server, "/api/authoring", {"source": source})
         ensure(authoring["ok"] is True and authoring["bindingPreview"] == source,
