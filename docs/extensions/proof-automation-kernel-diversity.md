@@ -294,7 +294,7 @@ reports `qualified_for_acceptance=false`. No external verdict supplies
 | `MC-universes` | Prove `no_type_in_type`, `prod_sort_predicative`, and `large_inductive_rejected`; reject `Type : Type`, impredicative large inductives, `SProp`, and `Polymorphic`. |
 | `MC-positivity` | Prove strict-positivity refusal of negative recursive inductives (`strict_positivity_rejects_negative_rec`, `strict_positivity_rejects_nested_negative`) even behind delta definitions, plus `prop_or_elim_to_type_rejected`. |
 | `MC-guard` | Enforce `fix_call_guarded` (`fix_wrong_arg_rejected`) rejecting unguarded or wrong-argument recursive `Fix` definitions while accepting structurally decreasing functions (`myadd`). |
-| `MC-dual-check` | Cross-verify identical minimal-CIC Gallina modules in both Rocq 9.3.0 (`rocqchk`) and `minicic_checker` with empty assumption sets. |
+| `MC-dual-check` | Cross-verify identical minimal-CIC Gallina modules in both Rocq (`rocqchk`) and `minicic_checker` with empty assumption sets. |
 
 ## Qualification and implementation artifacts
 

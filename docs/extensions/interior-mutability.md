@@ -347,7 +347,7 @@ Applies to the selected elaboration image and exact source correspondence ([Exte
 
 ### Local qualification evidence (`Q25bi` and `Q25bl`)
 
-Local qualification for `Q25bi` (`MUT-CLIENT`) and `Q25bl` (`cell-frontend`) is provided by [`ExtensionClients`](../../tools/rocq/extension_clients.v) (14 zero-axiom theorems under Rocq 9.3.0 and `rocqchk`, without importing `graded_cbv_span_carrier`), [`extension_clients.py`](../../tools/toolchain/extension_clients.py), and [extension-client tests](../../tools/tests/test_holdfast_extension_clients.py):
+Local qualification for `Q25bi` (`MUT-CLIENT`) and `Q25bl` (`cell-frontend`) is provided by [`ExtensionClients`](../../tools/rocq/extension_clients.v) (14 zero-axiom theorems under Rocq and `rocqchk`, without importing `graded_cbv_span_carrier`), [`extension_clients.py`](../../tools/toolchain/extension_clients.py), and [extension-client tests](../../tools/tests/test_holdfast_extension_clients.py):
 
 - `Q25bi` (`MUT-CLIENT`): proves `mut_client_linearization_sound`, `mut_client_double_add_refused`, and `mut_client_pre_join_reuse_refused` in Rocq, and runs a freestanding C11 (`-O0`/`-O2`) and FreeHold CompCert 3.17 scalar-counter oracle covering `AddOnce` linear conservation, both linearization orders (`3 + 2 = 5` and `2 + 3 = 5`), precommit cancellation, postcommit `too_late`, and stale-generation `not_live`.
   C11 controls exercise double commit, unbudgeted increment, and pre-join reuse.

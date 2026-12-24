@@ -40,13 +40,13 @@ for both endpoints and support static checks for deadlock freedom.
   declarations drive polarity analysis (`PolarityAnalyzer`, `flip_class` across arrows)
   to request the weakest sufficient witness class, refuse insufficient witnesses (e.g., `R1`
   for `R2a`/`R2b`/`R4`), and emit closed-context CIC transfer terms (`transfer_prop_r2a`,
-  `transfer_prop_r2b`, `transfer_equiv_r4`) checked under Rocq 9.3.0 and `rocqchk` with zero axioms.
+  `transfer_prop_r2b`, `transfer_equiv_r4`) checked under Rocq and `rocqchk` with zero axioms.
 - **Surface `.hf` lowering contract:** `lower_surface_quotient_module` and
   `check_quotient_surface` in [quotient_transfer.py](../../tools/toolchain/quotient_transfer.py)
   parse real `.hf` modules via the Menhir `--surface` parser without modifying the core
   grammar, lower `Quotient*`, lifted `definition`, `RepCast*`, and `TrocqTransfer*` items into
   checked `QuotientElaborator` obligations, and replay the emitted Gallina against
-  [quotient_transfer.v](../../tools/rocq/quotient_transfer.v) in Rocq 9.3.0 + `rocqchk`,
+  [quotient_transfer.v](../../tools/rocq/quotient_transfer.v) in Rocq + `rocqchk`,
   closing `QT-per`, `QT-trocq`, and `QT-cast`. [Quotient transfer tests](../../tools/tests/test_holdfast_quotient_transfer.py)
 
 ### Packed representations
