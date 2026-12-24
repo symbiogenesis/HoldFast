@@ -200,6 +200,7 @@ class _Elaborator(
         self.runtime_signatures: dict[int, RuntimeSignature] = {}
         self.runtime_value_types: dict[RuntimeSite, str | None] = {}
         self.runtime_text_constant_sites: set[RuntimeSite] = set()
+        self.runtime_local_name_sites: set[RuntimeSite] = set()
         self.runtime_text_builder_capacities: dict[RuntimeSite, int | None] = {}
         self.pending_text_builder_capacities: list[tuple[RuntimeSite, _Term]] = []
         self.serial = 0 if builtins is None else builtins.serial
@@ -3937,7 +3938,8 @@ def _elaborate_module(
                                   runtime=RuntimeTyping(MappingProxyType(elaborator.runtime_signatures.copy()),
                                                         MappingProxyType(elaborator.runtime_value_types.copy()),
                                                         frozenset(elaborator.runtime_text_constant_sites),
-                                                        MappingProxyType(elaborator.runtime_text_builder_capacities.copy())),
+                                                        MappingProxyType(elaborator.runtime_text_builder_capacities.copy()),
+                                                        frozenset(elaborator.runtime_local_name_sites)),
                                   borrow_origins=tuple(elaborator.borrow_origin_observations or ()),
                                   proof_unit=proof_unit)
     except RecursionError as error:

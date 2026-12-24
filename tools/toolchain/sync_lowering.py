@@ -2088,6 +2088,8 @@ class _FunctionLowerer:
             return _TypeRef("Unit")
         if kind == "name":
             vname = _node_text(node)
+            if site in self.owner.checked.runtime.local_name_sites:
+                return self._lookup_type(vname, node)
             if vname in self.owner.union_ctors:
                 uname, _ = self.owner.union_ctors[vname]
                 if rt is not None and rt in self.owner.unions:
@@ -2097,7 +2099,9 @@ class _FunctionLowerer:
                 return _TypeRef("ArithmeticError")
             if vname == "OutOfRange":
                 return _TypeRef("ConversionError")
-            if vname in self.local_types or vname in self.param_types or vname in self.owner.constants:
+            if vname in self.owner.constants:
+                return self.owner.constants[vname][0]
+            if vname in self.local_types or vname in self.param_types:
                 return self._lookup_type(vname, node)
         if kind == "tuple":
             vals = cast("list[dict[str, object]]", node.get("values", []))
@@ -2776,24 +2780,22 @@ class _FunctionLowerer:
 
         if ekind == "name":
             vname = _node_text(node)
-            if vname in {"Overflow", "ZeroDivisor", "InvalidShift"}:
-                return self._tag_c(_TypeRef("ArithmeticError"), vname)
-            if vname == "OutOfRange":
-                return self._tag_c(_TypeRef("ConversionError"), vname)
-            if vname in self.owner.union_ctors:
-                _, ctor = self.owner.union_ctors[vname]
-                if ctor.fields:
-                    raise self._refuse(f"payload union constructor '{vname}' requires arguments", node)
-                return self._construct_nullary_union(self._expr_type(node), ctor.name, prefix)
-            if vname in self.owner.constants:
-                _, c_val = self.owner.constants[vname]
-                return self._lower_expr(c_val, prefix)
-            if self._is_pointer_var(vname):
-                pt = self._lookup_type(vname, node)
-                if pt.canonical in {"Span", "Slots"}:
-                    return vname
-                return f"(*{vname})"
-            return vname
+            if runtime_site(node) not in self.owner.checked.runtime.local_name_sites:
+                if vname in {"Overflow", "ZeroDivisor", "InvalidShift"}:
+                    return self._tag_c(_TypeRef("ArithmeticError"), vname)
+                if vname == "OutOfRange":
+                    return self._tag_c(_TypeRef("ConversionError"), vname)
+                if vname in self.owner.union_ctors:
+                    _, ctor = self.owner.union_ctors[vname]
+                    if ctor.fields:
+                        raise self._refuse(f"payload union constructor '{vname}' requires arguments", node)
+                    return self._construct_nullary_union(self._expr_type(node), ctor.name, prefix)
+                if vname in self.owner.constants:
+                    _, c_val = self.owner.constants[vname]
+                    return self._lower_expr(c_val, prefix)
+            if self._is_pointer_var(vname) and self._lookup_type(vname, node).canonical in {"Span", "Slots"}:
+                return vname
+            return self._lvalue_expr(node)
 
         if ekind == "unary":
             op = _node_text(node.get("operator"))

@@ -4069,6 +4069,8 @@ class _IntrinsicsMixin:
             return self._project_member(receiver, member_name, node, environment)
         if kind in {"name", "operator"}:
             name = self.operator(node["name"]) if kind == "operator" else self.name(node["name"])
+            if kind == "name" and self.in_executable_function and not self.in_inline_proof and name in environment:
+                self.runtime_local_name_sites.add(runtime_site(node))
             if kind == "name" and name in self.uninitialized_out_params:
                 raise self.fail("type", f"cannot read uninitialized 'out' parameter '{name}'", node)
             if kind == "name" and name != self._suppress_moved_owner_check:

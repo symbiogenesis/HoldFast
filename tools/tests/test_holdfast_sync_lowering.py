@@ -223,6 +223,26 @@ int main(void) {
     ensure(0 < idx_norm_h2 < idx_norm_h1, "Dispose must be emitted in reverse declaration order (h2 before h1)")
 
 
+def _shadowed_names() -> None:
+    source = b"""module Shadow;
+public const bool x = false;
+public const bool saved = x;
+public union State { Ready; Busy; }
+public bool Identity(bool x) => x;
+public bool Constructor(bool Ready) => Ready;
+public bool Builtin(bool Overflow) => Overflow;
+public bool Local() { let x = !x; return x && !saved; }
+"""
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    sync_lowering.verify_lowered_c(lowered, """
+int main(void) {
+    return Identity(0) || !Identity(1) || Constructor(0) || !Constructor(1)
+        || Builtin(0) || !Builtin(1) || !Local();
+}
+""")
+
+
 def _signed_remainder() -> None:
     source = b"""module Remainder;
 public i32 Rem32(i32 x, i32 y) requires y != 0i32 => x % y;
@@ -1634,6 +1654,7 @@ def cases() -> list[Case]:
         Case("closed patterns and immutable output lower with explicit behavior", _closed_pattern_conveniences, lane="toolchain"),
         Case("pattern expressions bind before guards and short-circuit operands", _pattern_expression_bindings, lane="toolchain"),
         Case("signed remainder handles minimum values and negative divisors", _signed_remainder, lane="toolchain"),
+        Case("C name resolution preserves local shadowing of constants and constructors", _shadowed_names, lane="toolchain"),
         Case("Q25az proof erasure byte-identity and erased_proof source_map", _proof_erasure_byte_identity_case, lane="toolchain"),
         Case("lowered text interpolation preserves the backing on exhaustion", _text_builder_interpolation_rollback, lane="toolchain"),
         Case("TextBuilder preserves checked inline capacity and refuses larger builders", _text_builder_capacity, lane="toolchain"),
