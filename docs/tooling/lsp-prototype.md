@@ -345,10 +345,11 @@ module with proofs. Other hover and signature queries return null outside
 covered sites or when scalar coverage is incomplete.
 
 If you shorten `P.Count(n, 1)` to `P.Co(n, 1)`, request completion after
-`Co` to restore the imported name. The edit replaces just `Co`. You can also
-remove the whole name and request completion after the dot. The worker checks
-the cursor against a resolved call and compares the current overlay digest
-with the locked bytes minus exactly the missing suffix. It offers the checked
+`Co` to restore the imported name. The edit replaces just `Co`. This also
+works for a local call. You can remove the whole imported name and request
+completion after the dot. The worker checks the cursor against a resolved
+call and compares the open buffer with the locked bytes minus exactly
+the missing suffix. It offers the checked
 name only when applying that one edit would restore the entire locked source.
 The same check can restore a missing argument or its missing suffix in a
 local or imported call. For example, after deleting `1` from `P.Count(n, 1)`,
@@ -358,12 +359,28 @@ for nested calls.
 
 For a missing `(`, `,` or `)`, request completion where the delimiter
 belonged. The worker uses the delimiters of resolved calls, including nested
-calls, and checks that the insertion restores the entire locked source.
+calls, and checks that the insertion restores the entire locked source. You
+can also stop after the opening parenthesis or a comma, or at the start of
+an argument. Completion restores the remaining arguments and any missing
+closing parenthesis. Signature help at the gap shows the active parameter.
+
+To pass a different value, replace one entire argument with the start of a
+parameter name. For example, if the caller takes `Nat limit` and `bool live`,
+change `P.Count(n, 1)` to `P.Count(n, li)`. With the cursor after `li`, request
+signature help or completion. If the second argument needs a `Nat`, the
+worker offers `limit` and rules out `live`. A repair that restores the
+original argument takes priority. Otherwise, the worker tries up to eight
+longer parameter names matching the prefix. It rechecks each candidate in
+the locked package scopes, verifies the new binding and checks that all
+uses outside that argument still resolve to their original declarations.
+More than eight matches returns `RequestFailed`. Applying a different
+argument changes the module. Restore it or save and refresh the lock
+before requesting navigation.
 
 Clients supporting literal `quickfix` actions and versioned document changes
 can also request a quick fix at the same cursor, with an empty selection.
-The action includes the current document version. Another unsaved change,
-a different prefix or a changed dependency prevents the repair. An unchanged
+Each action includes the current document version. Another unsaved change,
+an ambiguous overlay or a changed dependency prevents the repair. An unchanged
 locked module needs no repair and gets an empty list.
 
 Workspace symbol search covers top-level functions, definitions, constants,
@@ -384,7 +401,7 @@ worker rechecks the exact lock bytes, parser, compiler, manifests and all
 declared files against the lock. A new lock requires a successful package
 build before it can replace the snapshot. Worker exit releases the snapshot.
 
-Except for a single checked repair or [reopened proof](#locked-package-proof-attempts), every open member of the closure
+Except for a single checked call edit or [reopened proof](#locked-package-proof-attempts), every open member of the closure
 must match its locked bytes on each query.
 A changed overlay, out-of-sync dependency, stale lock, failed build or worker
 timeout returns `RequestFailed`. An out-of-sync requested document returns
@@ -436,12 +453,43 @@ A stale version returns `ContentModified`. A changed provider, another edit
 in the caller, an ambiguous overlay or an unsupported site returns
 `RequestFailed`. A probe supplies no kernel verdict.
 
+#### Completing a proof name
+
+When the locked justification is a direct call, use the hole name as a
+case-sensitive prefix to find other lemmas and theorems that prove the same
+goal. For instance, replace `P.Four(n)` with `?Fo` and request completion
+after the `o`. An alternative such as `P.FourBound(n)` keeps the original
+arguments. A quick fix on the hole also offers these alternatives after
+the action that restores the original proof.
+
+The worker searches earlier local declarations and visible imports,
+including renamed imports. It compares the prefix with the visible name
+after any module qualifier. It tries at most eight alternatives of up to
+4,096 UTF-8 bytes each. If more than eight names match, completion returns
+`RequestFailed` and the quick fix still offers restoration. Type a longer
+prefix to narrow the search.
+
+For each candidate the worker rechecks the package, including the exact
+goal and its hypotheses. It verifies the selected declaration, checks
+that the other recorded bindings survived and excludes packages with
+[solver-trusted obligations](tooling-protocols.md#mathematical-solver-assumptions).
+The worker reports elaboration only. After applying an alternative,
+save the file, [refresh the lock](elaboration-prototype.md#locked-mathematical-packages)
+and replay the proof before relying on it.
+
+#### Qualifying proof attempts
+
 Run `python tools/run.py holdfast-lsp --qualify-package-proof --output FILE`
 to exercise hover, comparison and recovery in pinned Neovim and Emacs Eglot.
 Both editors distinguish an imported lemma from a local one with the same
-name. The [qualifier](../../tools/toolchain/lsp_package_proof_clients.py)
+name. They inspect two alternative proofs, apply the second and check that
+the new buffer cannot be used for navigation with the old lock.
+The [qualifier](../../tools/toolchain/lsp_package_proof_clients.py)
 checks the UTF-16 positions, stale version and changed provider refusals,
-the restored observations and the exact edit against both transcripts.
+the restored observations and the exact edits against both transcripts.
+The native slow test applies a local and an imported proof to a
+`proof by` declaration in separate locked builds. Rocq checks the original
+claim against both builds in one batch.
 [Proof attempt controls](../../tools/tests/test_holdfast_lsp_package_proof.py)
 
 ### Locked package rename
@@ -473,8 +521,10 @@ see refusals after an unsaved edit and recover after restoring the source.
 They apply the completion edit and navigate to the imported declaration again.
 Both clients also request completion for a missing argument, apply its
 versioned quick fix and check that the repaired call needs no further edit.
-They restore a missing closing parenthesis with a versioned quick fix before
-requesting rename.
+They restore a missing closing parenthesis. Both editors then inspect
+the second parameter with an unfinished argument, check the completion
+list, apply a versioned fix and verify that navigation refuses the new
+argument until they restore the locked source.
 They check refusal when the provider is closed or the new name conflicts,
 apply a rename to both open files and check refusal against the stale lock. The
 report binds the observations to both client identities, the advertised
