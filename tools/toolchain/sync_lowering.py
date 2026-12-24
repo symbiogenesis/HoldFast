@@ -41,6 +41,7 @@ from toolchain.elaborate_types import (
     MAX_STRING_BYTES,
     CheckedElaboration,
     RuntimeSignature,
+    RuntimeSite,
     _parse_numeric_magnitude,
     runtime_site,
 )
@@ -1002,6 +1003,7 @@ class _ModuleLowerer:
         self.functions: list[tuple[dict[str, object], RuntimeSignature]] = []
         self.functions_by_site: dict[int, tuple[dict[str, object], RuntimeSignature]] = {}
         self.functions_by_name: dict[str, tuple[dict[str, object], RuntimeSignature]] = {}
+        self.span_imports: dict[RuntimeSite, tuple[dict[str, object], RuntimeSignature]] = {}
         self.erased_proof_sites: list[dict[str, object]] = []
         self.emitted_types: dict[str, str] = {}
         self.type_defs: list[str] = []
@@ -1685,6 +1687,12 @@ class _ModuleLowerer:
     def lower(self) -> LoweredModule:
         self._collect_declarations()
         self._compute_backing_needs()
+        for target in self.span_imports.values():
+            name = target[1].name
+            if name in self.functions_by_name and self.functions_by_name[name] != target:
+                raise self._refuse(f"colliding span import {name!r}")
+            self.functions_by_name[name] = target
+            self.fn_needs_backing[name] = True
 
         fn_emitters: list[_FunctionLowerer] = []
         # Lower IDispose methods first so they are available before functions
@@ -2221,6 +2229,8 @@ class _FunctionLowerer:
         raise self._refuse(f"cannot determine runtime type for expression {kind!r}", node)
 
     def _call_result_type(self, node: dict[str, object]) -> _TypeRef:
+        if imported := self.owner.span_imports.get(runtime_site(node)):
+            return self.owner._parse_type_node(imported[0]["result"])
         capacities = self.owner.checked.runtime.text_builder_capacities
         if runtime_site(node) in capacities:
             return _TypeRef("TextBuilder", capacity=capacities[runtime_site(node)])
@@ -3188,6 +3198,11 @@ class _FunctionLowerer:
         raw_args = cast("list[dict[str, object]]", node.get("arguments", []))
         args = [_unwrap_arg(a) for a in raw_args]
 
+        if imported := self.owner.span_imports.get(runtime_site(node)):
+            if not self.needs_backing:
+                raise self._refuse("span import requires caller backing", node)
+            return self._direct_call(*imported, raw_args, prefix, pending_ops)
+
         if callee.get("kind") == "member":
             mname = _node_text(callee["name"])
             recv = _unwrap_group(cast("dict[str, object]", callee["value"]))
@@ -3339,7 +3354,16 @@ class _FunctionLowerer:
         target_site = self.owner.checked.call_declarations.get(site)
         if target_site is None or target_site not in self.owner.functions_by_site:
             raise self._refuse(f"unresolved function call at byte {site}", node)
-        target_decl, target_sig = self.owner.functions_by_site[target_site]
+        return self._direct_call(*self.owner.functions_by_site[target_site], raw_args, prefix, pending_ops)
+
+    def _direct_call(
+        self,
+        target_decl: dict[str, object],
+        target_sig: RuntimeSignature,
+        raw_args: list[dict[str, object]],
+        prefix: list[str],
+        pending_ops: list[tuple[dict[str, object], str, str | None]] | None,
+    ) -> str:
         callee_fl = _FunctionLowerer(self.owner, target_decl, target_sig)
         ordered = self._ordered_call_args(raw_args, [p[0] for p in callee_fl.param_order])
         c_args: list[str] = []

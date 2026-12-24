@@ -1309,6 +1309,62 @@ identifies the common source, proof and contract, each provider's lock and
 proofs, elapsed times and kernel assumptions. This checks the
 [source endpoint](../assurance/workflow-contract.md#reusing-a-retained-caller-proof).
 
+The [backing proof](../../tools/tests/fixtures/settings_backing.v) uses the
+same public interface and the generated restoration laws. Suppose both
+input spans describe bytes in one bank at their logical bases. The caller
+recovers two disjoint, writable spans with the original descriptors. On
+success the bank contains the prepared rows and every byte outside the
+two ranges is unchanged. Reading the key and payload at the cut suffices
+to identify the first original payload on a hit. A miss proves absence in
+the original rows. On refusal the entire bank is unchanged.
+
+The same command also [lowers the four modules](../../tools/toolchain/stable_lookup_native.py)
+using the elaborator's resolved declaration sites for the four imported
+calls. Each provider's `runtime` block records those sites, C and receipt
+digests and host C11 executions at both optimization levels. The
+[driver](../../tools/tests/fixtures/settings_backing.c) ranks rows by key
+and original index. It first checks the prepared rows, cut and first
+payload against the 17 [frozen queries](../../examples/math-packages/settings/v1/lookup.toml).
+The report includes the digest of these cases. It then checks all byte
+queries over tables of up to three rows drawn from keys 0, 3, 8 and 255.
+It also checks every refused length pair from zero through five. Both
+address orders use touching and separated ranges. After each call the
+driver compares the entire bank, checks all descriptor fields and writes
+through each nonempty span.
+
+The [observed execution](../../tools/tests/fixtures/settings_observe.c)
+counts comparisons and checks backing accesses. Preparation makes zero,
+zero, one or three comparisons at lengths zero through three. Lookup
+uses at most zero, one, two or two key comparisons respectively. Refusal
+performs no lookup or backing access. On LP64 the emitted functions
+declare at most 149 bytes of simultaneous named locals during sorting,
+37 during lookup and 64 on refusal. These bounds exclude parameters,
+probes and compiler stack layout. Where available, CompCert also compiles
+the uninstrumented caller through a public entry. The
+[release proof](../../PLAN.md#q25ay) still requires the machine's memory
+laws and correspondence to the deployed code.
+
+For the [compiled caller trial](../assurance/workflow-contract.md#reusing-a-compiled-caller),
+run the command on LP64 Linux or in WSL with a C11 compiler and GNU
+`objdump`. The [host linker trial](../../tools/toolchain/stable_lookup_link.py)
+checks the [public ABI](../../tools/tests/fixtures/settings_abi.h) in each
+translation unit. It compiles the caller, lookup wrapper and binary search
+once with link-time optimization disabled. It links and executes those same
+objects with each private sort implementation. Each provider's `link`
+block records the objects, ABI and resulting image. For each imported call,
+`call_sites` identifies the authored span, the statement in the emitted C
+module, the line in the compiled translation unit and the linked destination.
+Byte ranges are half-open and lines start at one.
+
+The [direct call check](../../tools/toolchain/host_link.py) compares the
+function-relative instruction offset and callee symbol with the object
+relocation and checks the destination address in the image. It recognizes
+AArch64 and x86-64 direct calls. A control replaces the call to `Locate`
+with a direct call to `LowerBound`. Every result still matches the oracle,
+but the destination check rejects that link. The other controls change the
+query width and present the other image's digest. The host results supply
+no purecap ABI or installed-image verdict.
+
 ### Retained caller proof trial
 
 ```console

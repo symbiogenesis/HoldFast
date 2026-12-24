@@ -56,6 +56,14 @@ Record Contract := bind {
     holdfast_Span_Tag byte (provide_Prepare_post_values k v) = holdfast_Span_Tag byte v;
   provide_Prepare_restores_1_PermRead : forall k v, writable k v -> separate k v ->
     holdfast_Span_PermRead byte (provide_Prepare_post_values k v) = holdfast_Span_PermRead byte v;
+  provide_Prepare_restores_0_Base : forall k v, writable k v -> separate k v ->
+    holdfast_Span_Base byte (provide_Prepare_post_keys k v) = holdfast_Span_Base byte k;
+  provide_Prepare_restores_0_PermWrite : forall k v, writable k v -> separate k v ->
+    holdfast_Span_PermWrite byte (provide_Prepare_post_keys k v) = holdfast_Span_PermWrite byte k;
+  provide_Prepare_restores_1_Base : forall k v, writable k v -> separate k v ->
+    holdfast_Span_Base byte (provide_Prepare_post_values k v) = holdfast_Span_Base byte v;
+  provide_Prepare_restores_1_PermWrite : forall k v, writable k v -> separate k v ->
+    holdfast_Span_PermWrite byte (provide_Prepare_post_values k v) = holdfast_Span_PermWrite byte v;
   provide_wiring : forall k v q, provide_LookupCut k v q =
     (if provide_Prepare k v then provide_Locate (provide_Prepare_post_keys k v) q else ix 4) /\
     provide_LookupCut_post_keys k v q = provide_Prepare_post_keys k v /\
