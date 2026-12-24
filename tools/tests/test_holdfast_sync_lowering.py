@@ -232,13 +232,18 @@ public bool Identity(bool x) => x;
 public bool Constructor(bool Ready) => Ready;
 public bool Builtin(bool Overflow) => Overflow;
 public bool Local() { let x = !x; return x && !saved; }
+public bool Keywords(bool switch, bool switch_) {
+    var volatile = switch;
+    volatile = volatile && !switch_;
+    return volatile;
+}
 """
     parsed, checked = _parse_and_elaborate(source)
     lowered = sync_lowering.lower_module(source, parsed, checked=checked)
     sync_lowering.verify_lowered_c(lowered, """
 int main(void) {
     return Identity(0) || !Identity(1) || Constructor(0) || !Constructor(1)
-        || Builtin(0) || !Builtin(1) || !Local();
+        || Builtin(0) || !Builtin(1) || !Local() || !Keywords(1, 0) || Keywords(1, 1);
 }
 """)
 

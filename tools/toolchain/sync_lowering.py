@@ -52,6 +52,12 @@ from toolchain.surface_syntax import nodes, scoped_using_projection
 _INT_WIDTH_NAMES: Final[frozenset[str]] = frozenset(_INT_SPECS.keys())
 _FLOAT_TYPE_NAMES: Final[frozenset[str]] = frozenset({"f32", "f64", "float", "double"})
 _PURE_UNARY_MODES: Final[frozenset[str]] = frozenset({"in", "ref", "out", "move"})
+_C_KEYWORDS: Final = frozenset("""
+    auto break case char const continue default do double else enum extern float for goto if inline
+    int long register restrict return short signed sizeof static struct switch typedef union unsigned
+    void volatile while _Alignas _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn
+    _Static_assert _Thread_local
+""".split())
 _CHECKED_BIN_OPS: Final[frozenset[str]] = frozenset({
     "+", "-", "*", "/", "%", "&", "|", "^", "<", "<=", ">", ">=",
 })
@@ -1874,8 +1880,10 @@ class _FunctionLowerer:
         self.local_types: dict[str, _TypeRef] = {}
         self.local_decls: list[tuple[str, str]] = []
         self.slots_buffers: list[tuple[str, str, int]] = []
-        self.binding_names: set[str] = set()
-        self.used_c_names: set[str] = {self.fn_name, "out"}
+        self.binding_names: dict[str, str] = {}
+        self.used_c_names: set[str] = {self.fn_name, "out", *_C_KEYWORDS, *owner.functions_by_name}
+        self.used_c_names.update(owner.impl_methods_by_name)
+        self.used_c_names.update(d.fn_name for d in owner.dispose_impls.values())
         self.temp_counter = 0
         self.recv_temp_counter = 0
         self.body_lines: list[str] = []
@@ -1912,8 +1920,7 @@ class _FunctionLowerer:
                     pt = owner._parse_type_node(p["type"], self.type_subst)
             self.param_order.append((pname, pt, pmod))
             self.param_types[pname] = pt
-            self.binding_names.add(pname)
-            self.used_c_names.add(pname)
+            self._reserve_binding(pname, p)
             if impl_self_param is not None and pname == impl_self_param and pmod in {"in", "ref", "out"}:
                 self.ptr_params.add(pname)
                 if pmod == "in":
@@ -1929,41 +1936,43 @@ class _FunctionLowerer:
                 self.backing_name += "_"
             self.used_c_names.add(self.backing_name)
 
-        self.used_c_names.update(owner.functions_by_name.keys())
-        self.used_c_names.update(owner.impl_methods_by_name.keys())
-        self.used_c_names.update(d.fn_name for d in owner.dispose_impls.values())
-
     def _refuse(self, message: str, node: dict[str, object] | None = None) -> ValueError:
         return self.owner._refuse(f"in '{self.fn_name}': {message}", node)
+
+    def _reserve_binding(self, name: str, node: dict[str, object], *, slots: bool = False) -> str:
+        if name in self.binding_names:
+            raise self._refuse(f"reuses runtime local binding name '{name}'", node)
+        c_name = name
+        while c_name in self.used_c_names or (slots and {f"{c_name}_data", f"{c_name}_rep"} & self.used_c_names):
+            c_name += "_"
+        self.binding_names[name] = c_name
+        self.used_c_names.add(c_name)
+        if slots:
+            self.used_c_names.update((f"{c_name}_data", f"{c_name}_rep"))
+        return c_name
 
     def _claim_local(self, name: str, tref: _TypeRef, node: dict[str, object]) -> None:
         if tref.canonical == "Nat":
             raise self._refuse(f"local '{name}' has unconstrained Nat type", node)
-        if name in self.binding_names:
-            raise self._refuse(f"reuses runtime local binding name '{name}'", node)
-        self.binding_names.add(name)
-        self.used_c_names.add(name)
+        c_name = self._reserve_binding(name, node, slots=tref.canonical == "Slots")
         self.local_types[name] = tref
         c_ty = self.owner._c_field_type(tref)
-        self.local_decls.append((c_ty, name))
+        self.local_decls.append((c_ty, c_name))
         if tref.canonical == "Slots":
             cap = tref.capacity if tref.capacity is not None and tref.capacity > 0 else 1
             elem_ref = tref.args[0] if tref.args else _TypeRef("u32")
             c_elem = self.owner._c_field_type(elem_ref)
-            self.slots_buffers.append((c_elem, name, cap))
+            self.slots_buffers.append((c_elem, c_name, cap))
 
     def _claim_ref_local(self, name: str, tref: _TypeRef, node: dict[str, object]) -> None:
         if tref.canonical == "Nat":
             raise self._refuse(f"local '{name}' has unconstrained Nat type", node)
-        if name in self.binding_names:
-            raise self._refuse(f"reuses runtime local binding name '{name}'", node)
-        self.binding_names.add(name)
-        self.used_c_names.add(name)
+        c_name = self._reserve_binding(name, node)
         self.ptr_params.add(name)
         self.ref_locals.add(name)
         self.local_types[name] = tref
         c_ty = self.owner._c_type(tref)
-        self.local_decls.append((f"{c_ty} *", name))
+        self.local_decls.append((f"{c_ty} *", c_name))
 
     def _new_temp(self, tref: _TypeRef) -> str:
         c_ty = self.owner._c_field_type(tref)
@@ -2672,14 +2681,15 @@ class _FunctionLowerer:
         kind = str(node.get("kind", ""))
         if kind == "name":
             vname = _node_text(node)
-            return f"(*{vname})" if self._is_pointer_var(vname) else vname
+            c_name = self.binding_names[vname]
+            return f"(*{c_name})" if self._is_pointer_var(vname) else c_name
         if kind == "member":
             recv = _unwrap_group(cast("dict[str, object]", node["value"]))
             mname = _node_text(node["name"])
             if mname == "Value" and self._expr_type(recv).distinct_width is not None:
                 return self._lvalue_expr(recv)
             if recv.get("kind") == "name" and self._is_pointer_var(_node_text(recv)):
-                return f"{_node_text(recv)}->{mname}"
+                return f"{self.binding_names[_node_text(recv)]}->{mname}"
             return f"{self._lvalue_expr(recv)}.{mname}"
         raise self._refuse(f"unsupported lvalue target {kind!r}", node)
 
@@ -2690,7 +2700,8 @@ class _FunctionLowerer:
             node = _unwrap_group(_unwrap_arg(node["value"]))
         if node.get("kind") == "name":
             vname = _node_text(node)
-            return vname if self._is_pointer_var(vname) else f"&{vname}"
+            c_name = self.binding_names[vname]
+            return c_name if self._is_pointer_var(vname) else f"&{c_name}"
         if node.get("kind") == "member":
             return f"(&({self._lvalue_expr(node)}))"
         raise self._refuse(f"expected addressable place, got {node.get('kind')!r}", node)
@@ -2794,7 +2805,7 @@ class _FunctionLowerer:
                     _, c_val = self.owner.constants[vname]
                     return self._lower_expr(c_val, prefix)
             if self._is_pointer_var(vname) and self._lookup_type(vname, node).canonical in {"Span", "Slots"}:
-                return vname
+                return self.binding_names[vname]
             return self._lvalue_expr(node)
 
         if ekind == "unary":
@@ -2958,10 +2969,7 @@ class _FunctionLowerer:
                 return f"({recv_c}).{mname}"
             if rc in self.owner.records:
                 if recv_n.get("kind") == "name":
-                    rn = _node_text(recv_n)
-                    if self._is_pointer_var(rn):
-                        return f"{rn}->{mname}"
-                    return f"{rn}.{mname}"
+                    return self._lvalue_expr(node)
                 recv_c = self._lower_expr(recv_n, prefix, pending_ops=pending_ops)
                 recv_tmp = self._hoist_eval(recv_c, recv_t, prefix)
                 return f"{recv_tmp}.{mname}"
@@ -3039,7 +3047,7 @@ class _FunctionLowerer:
 
         if ekind == "let_expression":
             bnode = cast("dict[str, object]", node["binding"])
-            bname = _node_text(bnode["name"])
+            bname = self.binding_names[_node_text(bnode["name"])]
             val_c = self._lower_expr(bnode["value"], prefix, pending_ops=pending_ops)
             prefix.append(f"{bname} = {val_c};")
             return self._lower_expr(node["body"], prefix, pending_ops=pending_ops)
@@ -3341,7 +3349,7 @@ class _FunctionLowerer:
         writes = any(mode in {"ref", "out"} for _, _, mode in callee_fl.param_order)
         for idx, (arg_node, (pname, pt, pmod)) in enumerate(zip(ordered, callee_fl.param_order, strict=True)):
             if arg_node.get("kind") == "out_variable":
-                c_args.append(f"&{_node_text(arg_node['name'])}")
+                c_args.append(f"&{self.binding_names[_node_text(arg_node['name'])]}")
             elif pname in callee_fl.ptr_params:
                 if self._is_addressable_place(arg_node):
                     ptr = self._ptr_expr(arg_node)
@@ -3418,7 +3426,7 @@ class _FunctionLowerer:
 
         for arg_node, (_pname, pt, pmod) in zip(ordered, rem_params, strict=True):
             if arg_node.get("kind") == "out_variable":
-                c_args.append(f"&{_node_text(arg_node['name'])}")
+                c_args.append(f"&{self.binding_names[_node_text(arg_node['name'])]}")
             elif pmod in {"ref", "out"} or pt.canonical in {"Span", "Slots", "TextBuilder"}:
                 arg_c_ty = self.owner._c_type(pt)
                 arg_ptr = self._new_raw_temp(f"{arg_c_ty} *")
@@ -3848,11 +3856,11 @@ class _FunctionLowerer:
             self._compile_pattern(cast("dict[str, object]", pat["pattern"]), scrut_c, expected, conds, binds)
             return
         if pk == "binding_pattern":
-            bname = _node_text(pat["name"])
+            bname = self.binding_names[_node_text(pat["name"])]
             binds.append(f"{bname} = {scrut_c};")
             return
         if pk == "as_pattern":
-            bname = _node_text(pat["name"])
+            bname = self.binding_names[_node_text(pat["name"])]
             self._compile_pattern(cast("dict[str, object]", pat["pattern"]), scrut_c, expected, conds, binds)
             binds.append(f"{bname} = {scrut_c};")
             return
@@ -4027,12 +4035,14 @@ class _FunctionLowerer:
                 first_line = len(out)
 
                 if skind in {"var", "let", "typed_local"}:
-                    vname = _node_text(st["name"])
-                    vtype = self.local_types[vname]
+                    source_name = _node_text(st["name"])
+                    vname = self.binding_names[source_name]
+                    vtype = self.local_types[source_name]
                     val = _unwrap_arg(st["value"])
-                    if vname in self.shared_aliases:
-                        out.append(f"{indent}{vname} = {self.shared_aliases[vname]};")
-                    elif vname in self.ref_locals:
+                    if source_name in self.shared_aliases:
+                        alias = self.binding_names[self.shared_aliases[source_name]]
+                        out.append(f"{indent}{vname} = {alias};")
+                    elif source_name in self.ref_locals:
                         out.append(f"{indent}{vname} = {self._ptr_expr(val)};")
                     elif vtype.canonical == "Span":
                         self._emit_span_init(f"&{vname}", val, prefix, pending_ops=pending_ops)
@@ -4064,8 +4074,9 @@ class _FunctionLowerer:
 
                 elif skind == "using":
                     bnode = cast("dict[str, object]", st["binding"])
-                    vname = _node_text(bnode["name"])
-                    vtype = self.local_types[vname]
+                    source_name = _node_text(bnode["name"])
+                    vname = self.binding_names[source_name]
+                    vtype = self.local_types[source_name]
                     dimpl = self.owner.dispose_impls.get(vtype.mangle)
                     if dimpl is None:
                         raise self._refuse(f"using binding '{vname}' of type {vtype.canonical} has no IDispose impl", st)
@@ -4199,12 +4210,13 @@ class _FunctionLowerer:
 
                 elif skind in {"foreach", "foreach_collection"}:
                     bind_element = None
+                    source_name = _node_text(st["name"])
+                    item = self.binding_names[source_name]
                     if skind == "foreach_collection":
-                        item = _node_text(st["name"])
                         collection = _unwrap_group(_unwrap_arg(st["collection"]))
                         ptr = self._ptr_expr(collection)
                         iter_t = _TypeRef("usize")
-                        iname = _node_text(st["index"]) if "index" in st else self._new_temp(iter_t)
+                        iname = self.binding_names[_node_text(st["index"])] if "index" in st else self._new_temp(iter_t)
                         start_c = "0UL"
                         end_c = self._hoist_eval(f"({ptr})->length", iter_t, prefix)
                         if st["mode"] == "ref":
@@ -4216,11 +4228,11 @@ class _FunctionLowerer:
                             symbol = "holdfast_span_read"
                         pending_ops.append((collection, "PacketSpanLayout.represented_backing_byte", symbol))
                     else:
-                        iname = _node_text(st["name"])
+                        iname = item
                         rng = cast("dict[str, object]", st["range"])
                         first = _unwrap_arg(rng["start"])
                         last = _unwrap_arg(rng["end"])
-                        iter_t = self.local_types[iname]
+                        iter_t = self.local_types[source_name]
                         start_c = self._lower_expr(first, prefix, pending_ops=pending_ops)
                         if first.get("kind") != "nat":
                             start_c = self._hoist_eval(start_c, iter_t, prefix)
@@ -4231,7 +4243,7 @@ class _FunctionLowerer:
                     out.append(f"{indent}for ({iname} = {start_c}; {iname} < {end_c}; {iname} += 1) {{")
                     if bind_element is not None:
                         out.append(f"{indent}    {bind_element}")
-                        out.append(f"{indent}    (void){_node_text(st['name'])};")
+                        out.append(f"{indent}    (void){item};")
                     self.loop_using_depths.append(len(self.active_usings))
                     try:
                         self._lower_block_stmts(cast("list[dict[str, object]]", cast("dict[str, object]", st["body"]).get("statements", [])), out, indent + "    ")
@@ -4592,11 +4604,12 @@ class _FunctionLowerer:
 
         for pname, pt, _pmod in self.param_order:
             c_ty = self.owner._c_field_type(pt)
+            c_name = self.binding_names[pname]
             if pname in self.ptr_params:
                 const_prefix = "const " if pname in self.const_ptr_params else ""
-                c_params.append(f"{const_prefix}{c_ty} *{pname}")
+                c_params.append(f"{const_prefix}{c_ty} *{c_name}")
             else:
-                c_params.append(f"{c_ty} {pname}")
+                c_params.append(f"{c_ty} {c_name}")
 
         param_sig = ", ".join(c_params) if c_params else "void"
         self.prototype = f"static inline {c_ret} {self.fn_name}({param_sig})"
