@@ -114,6 +114,7 @@ def realize(work: Path, source: bytes, instance: Instance, model: Record) -> Rec
     if instance.instructions != model["instructions"]:
         raise ValueError("packet instance differs from the independently checked execution inventory")
     audit = replay._unit(work, "PacketClightRealization.v", source, {
+        "exact_lookup": (), "exact_dispatch": packet_clight._USED, "exact_execution": packet_clight._USED,
         "realized_sites": (), "realized_dispatch": packet_clight._USED, "realized_operations": packet_clight._USED,
         "recorded_store": (), "instance_controls": packet_clight._USED, "instance_validator": packet_clight._USED,
     }, ("Some (Write Mint8unsigned)", "Some (Write Mint32)", "Some (Write Mint32)"))
