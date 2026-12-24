@@ -146,6 +146,10 @@ class _Client:
                         return "conflict"
                     case "CapacityExhausted", []:
                         return "capacity"
+                    case _:
+                        pass
+            case _:
+                pass
         raise self.error(stmt, f"expected an immediate outcome assertion for '{name}'")
 
     def bracket(self, stmt: Node, claim: Node, result: str, cells: set[str], names: set[str]) -> Trace:
