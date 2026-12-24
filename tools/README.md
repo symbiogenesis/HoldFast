@@ -58,8 +58,8 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-lsp --qualify-proof-hover` | Ubuntu ARM64 / WSL | Check [proof-hover observations](../docs/tooling/lsp-prototype.md#mathematical-proof-hover) in pinned Neovim and Emacs Eglot |
 | `python tools/run.py holdfast-lsp --verification-hover` | guest | Show [mask and guard evidence](../docs/tooling/tooling-protocols.md#verification-at-a-source-site) for the current copy-service buffer |
 | `python tools/run.py holdfast-lsp --qualify-verification-hover` | Ubuntu ARM64 / WSL | Check the verification hover in pinned Neovim and Emacs Eglot |
-| `python3 tools/run.py holdfast-lsp --package-definition WORKSPACE LOCK` | guest | Serve [locked navigation, symbols, hover, signature help and imported call completion](../docs/tooling/lsp-prototype.md#locked-mathematical-package-navigation) over stdio |
-| `python tools/run.py holdfast-lsp --qualify-package-proof` | Ubuntu ARM64 / WSL | Inspect and restore [imported proof attempts](../docs/tooling/lsp-prototype.md#locked-package-proof-attempts) in pinned Neovim and Emacs Eglot |
+| `python3 tools/run.py holdfast-lsp --package-definition WORKSPACE LOCK` | guest | Serve [locked navigation, symbols, hover, signature help and call completion](../docs/tooling/lsp-prototype.md#locked-mathematical-package-navigation) over stdio |
+| `python tools/run.py holdfast-lsp --qualify-package-proof` | Ubuntu ARM64 / WSL | Inspect [imported proof attempts](../docs/tooling/lsp-prototype.md#locked-package-proof-attempts) and apply [checked alternatives](../docs/tooling/lsp-prototype.md#completing-a-proof-name) in pinned Neovim and Emacs Eglot |
 | `python tools/run.py holdfast-lsp --qualify-package-definition` | Ubuntu ARM64 / WSL | Check [locked workspace services and overlay freshness](../docs/tooling/lsp-prototype.md#locked-mathematical-package-navigation) in pinned Neovim and Emacs Eglot |
 | `python tools/run.py holdfast-lsp --qualify-clients` | host / guest | Check [editor interoperability](../docs/tooling/lsp-prototype.md#acceptance-and-remaining-qualification) with pinned Neovim and Vim clients |
 | `python tools/run.py holdfast-lsp --qualify-rename` | Ubuntu ARM64 / WSL | Check versioned rename application and stale refusal in pinned Neovim and Emacs Eglot with [retained editor and wire evidence](../docs/tooling/lsp-prototype.md#local-rename-previews) |
@@ -76,7 +76,7 @@ dispatches guest commands to WSL, so pass paths the guest can read.
 | `python tools/run.py holdfast-parser lint FILE` | guest | Inspect mathematical source for declaration, binding, documentation, pattern, expression and contract warnings |
 | `python tools/run.py holdfast-parser lock-package WORKSPACE NAME REVISION --output LOCK` | guest | Resolve and bind the explicit local dependency closure for the [mathematical batch target](../docs/tooling/elaboration-prototype.md#locked-mathematical-packages) |
 | `python tools/run.py holdfast-parser check-freehold-interfaces WORKSPACE LOCK` | guest | Replay the [FreeHold interface comparison](../docs/tooling/elaboration-prototype.md#checking-a-freehold-export) against a standalone `freehold@v1` lock |
-| `python tools/run.py holdfast-parser build-package WORKSPACE LOCK [--output BUNDLE] [--borrow-origins]` | guest | Check the locked module graph, elaborate in dependency order and optionally publish the bound Gallina bundle or report [observed return origins](../docs/language/loan-analysis.md#borrow-research-trials) |
+| `python tools/run.py holdfast-parser build-package WORKSPACE LOCK [--output BUNDLE] [--borrow-origins] [--explain]` | guest | Elaborate the locked graph, publish a Gallina bundle, report [observed return origins](../docs/language/loan-analysis.md#borrow-research-trials) or [locate an unproved requirement](../examples/lookup.md) |
 | `python tools/run.py holdfast-parser diff-contract BASELINE CANDIDATE [--semantic] [--human]` | guest | Compare [public contracts](../docs/language/first-release.md#public-api-evolution) and optionally replay both directions in Rocq or render a plain-text summary |
 | `python tools/run.py holdfast-parser check-assurance WORKSPACE LOCK [--preset safe\|contracted\|complete\|--policy FILE] [--replay-rocq [--show MODULE.NAME]\|--verify-report FILE]` | guest | Check [root grants](../docs/extensions/assurance-profiles.md#root-approval-for-foreign-dependencies) and publish or cold-verify the locked [proof inventory](../docs/extensions/assurance-profiles.md#evidence-beside-the-declaration) |
 | `python tools/run.py holdfast-parser compare-package-evidence BASELINE_WORKSPACE BASELINE_LOCK CANDIDATE_WORKSPACE CANDIDATE_LOCK [--no-rocq] [--human] [--client-module MODULE\|--client-source FILE] [--publish-upgrade DIR\|--verify-upgrade DIR]` | guest | Compare locked package guarantees, transitive assumptions and opaque client Rocq replay. Publish or verify an [offline upgrade review](../docs/language/first-release.md#offline-upgrade-reviews) with a frozen caller. |
@@ -963,7 +963,7 @@ The [observer](toolchain/PacketHeader.ml) selects the four consecutive
 calls immediately before length widening. The [reader](toolchain/packet_clight_header.py)
 checks their indices, argument types, result casts and twelve typed moves.
 Changing the checksum index from 2 to 3 must also break the generated
-Rocq equality. The command checks sixteen units together and keeps the
+Rocq equality. The command checks nineteen units together and keeps the
 earlier decision report format available through `check-packet-decision`.
 
 The [guard reader](toolchain/packet_clight_guards.py) records the framing
@@ -1097,6 +1097,52 @@ must preserve memory and emit no events. The coverage audit
 records its own theorem assumptions and binding digest. Match the producer
 revision, source closure, compiler and packet receipt to the decision
 report before using it.
+
+#### Packet entry and complete functions
+
+The same command checks the [entry construction](toolchain/PacketClightEntry.v#guarded_validator).
+From a successful [preparation](rocq/packet_guarded_resources.v#prepare)
+it allocates four fresh blocks in CompCert memory. It populates the
+backing store, including coherent overlaps, and the two 40-byte span
+descriptors. The packet keeps its recorded write bit. The 56-byte result
+has room and write permission for all nine fields. Earlier blocks retain
+their contents. See `entry` for the proof and controls that change a
+shared byte or permission.
+
+The [observer](toolchain/PacketProgram.ml) records all ten internal
+functions and the span declaration. The [reader](toolchain/packet_clight_program.py)
+checks the entire bodies, temporary declarations and inventory of builtin
+tokens. The generated Rocq equality covers statements between the
+previously checked fragments, including unreachable code. Inserting
+a skip or redirecting the checksum call breaks the equality.
+The [program proof](toolchain/PacketClightProgram.v#program_validator)
+derives symbol resolution and the span layout from the program projection
+and type declaration. A shadowing definition or a changed permission
+member fails the check.
+
+The `program` report includes the generated `observed_validator`.
+For a 64-bit program with those definitions and span declaration, a
+successful preparation and the external semantics link below, the proof
+runs the internal validator to return on every exit. The observation
+comes from an instrumented rebuild. The installed caller and correspondence
+to the qualified compiler remain open.
+
+#### Packet external operations
+
+The [dispatcher](toolchain/PacketClightOperations.v#dispatch_properties)
+satisfies CompCert's external call properties. The [evaluator](toolchain/PacketClightOperations.v#run)
+looks up the token and exact signature, then checks operands and performs
+the operation. Rocq proves [agreement](toolchain/PacketClightOperations.v#dispatch_execution)
+on the result, memory and empty trace. The checks distinguish constructing
+a pointer from moving one and a byte store from a word store.
+
+The `operation_model` report covers [all 314 rows](toolchain/PacketClightOperations.v#modeled_operations)
+under this dispatcher. To use them with the compiler's abstract external
+semantics, [the link](toolchain/PacketClightOperations.v#installed_operations)
+requires that those semantics admit each dispatched behavior at the
+observed compartment. The model leaves that obligation open. The command
+batches assumption queries by module, retains each theorem's digest and
+assumptions, and runs one recursive kernel check over the combined roots.
 
 ### Copy-service trial replay
 

@@ -60,15 +60,24 @@ def _unit(work: Path, name: str, source: bytes, expected: dict[str, tuple[str, .
         (work / "ChangedUnit.v").write_bytes(text.replace(original, replacement).encode())
         packet_clight._run(work, [*rocq, "ChangedUnit.v"], refusal=refusal)
     module = Path(name).stem
+    # Load the linked compiler context once per unit. Keep a separate assumption
+    # policy and the identical printed statement bytes for each theorem.
+    audits = []
+    if expected:
+        script = f"Require Import {module}.\nSet Printing All.\n" + "".join(
+            f'Goal True. Proof. idtac "HoldFastAudit {theorem}". exact I. Qed.\n'
+            f"Print Assumptions {theorem}.\nCheck @{theorem}.\n" for theorem in expected
+        )
+        (work / "UnitAudit.v").write_bytes(script.encode())
+        prefix, *audits = packet_clight._run(work, [*rocq, "UnitAudit.v"]).split("HoldFastAudit ")
+        if prefix or len(audits) != len(expected):
+            raise ValueError(f"incomplete {module} assumption audit")
     assumptions = {}
     statements = {}
-    for theorem, axioms in expected.items():
-        script = (f"Require Import {module}.\nSet Printing All.\n"
-                  f"Print Assumptions {theorem}.\nCheck @{theorem}.\n")
-        (work / "UnitAudit.v").write_bytes(script.encode())
-        audit = packet_clight._run(work, [*rocq, "UnitAudit.v"])
+    for (theorem, axioms), block in zip(expected.items(), audits, strict=True):
+        label, _, audit = block.partition("\n")
         reading, sep, statement = audit.partition(f"\n{theorem}\n")
-        if not sep or not statement.strip().startswith(":"):
+        if label != theorem or not sep or not statement.strip().startswith(":"):
             raise ValueError(f"missing {module} statement for {theorem}")
         assumptions[theorem] = solver_ledger.audit_linked([(reading, 1)], axioms)
         statements[theorem] = sha256_bytes(statement.encode())
@@ -380,7 +389,7 @@ def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decisio
     if header is not None:
         roots.extend(("PacketClightGuards", "PacketClightHeader", "PacketClightDisjoint", "PacketClightFill",
                       "PacketClightReject", "PacketClightWrite", "PacketClightCopy", "PacketClightPublish",
-                      "PacketClightCoverage"))
+                      "PacketClightCoverage", "PacketClightOperations", "PacketClightEntry", "PacketClightProgram"))
         whole = header
     whole["checked_modules"] = roots
     whole["context_axioms"] = packet_clight._context(work, roots)
@@ -423,6 +432,10 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         observer += b"\n" + _committed(root, closure, "PacketFill.ml")
         observer += b"\n" + _committed(root, closure, "PacketDisjoint.ml")
         observer += b"\n" + _committed(root, closure, "PacketReject.ml")
+        observer += b"\n" + _committed(root, closure, "PacketProgram.ml")
+    model = None
+    entry = None
+    program = None
     coverage = None
     publication = None
     copy = None
@@ -493,6 +506,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
                 packet_clight_fill,
                 packet_clight_guards,
                 packet_clight_header,
+                packet_clight_program,
                 packet_clight_publish,
                 packet_clight_reject,
                 packet_clight_write,
@@ -528,6 +542,9 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
                 "disjoint": disjoint, "fill": fill, "rejections": rejections, "writer": writer,
                 "copy": copy, "publication": publication,
             })
+            model = packet_clight_program.operations(work, _committed(root, closure, "PacketClightOperations.v"), coverage)
+            entry = packet_clight_program.entry(work, _committed(root, closure, "PacketClightEntry.v"))
+            program = packet_clight_program.program(work, _committed(root, closure, "PacketClightProgram.v"), coverage)
         _audit(work, reports, whole, validator, prefix)
     if (file_sha256(compiler) != packet_clight._CCOMP or file_sha256(path) != digest
             or packet_clight._retained_dump(directory, target) != dump
@@ -552,22 +569,11 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         result.update(scope="holdfast-packet-clight-header", execution=execution, linkage=linkage, caller=branch,
                       loop=whole, decision=validator, guards=guards, header=prefix, disjoint=disjoint, fill=fill,
                       rejections=rejections, writer=writer, copy=copy, publication=publication,
-                      operation_coverage=coverage, premises=[
-            "The private rebuild faithfully observes the Q39 validator, disjointness, fill, reader, checksum, "
-            "writer, copy, slice and invalidation definitions. The 64-bit program resolves the helpers in the validator compartment.",
-            "The initialized spans fit the bounded arena and all six packet descriptor stores succeed separately.",
-            "Framing starts with the backing and descriptor pointers in the validator registers. "
-            "When both lengths suffice the destination's logical base field is readable.",
-            "On successful framing the destination cursor is readable and the packet prefix covers its extent.",
-            "The destination length field is readable outside the arena. Neither descriptor offset wraps at +16.",
-            "The rejection proof starts at the internal call with four distinct blocks and the result and "
-            "destination descriptor at offset zero. The result fields are writable and all three destination "
-            "coordinates are readable. The input spans represent the erased run's arguments.",
-            "Successful copy and publication require a 40-byte span type, all six readable destination fields "
-            "with write permission set, and no packet descriptor offset wrap at +32. The writable result "
-            "block is separate from the arena and destination descriptor.",
-            "Q39 external functions implement 283 operations silently without changing memory. Three tokens store "
-            "unsigned bytes and the other 28 store tokens write descriptor or result fields silently.",
+                      operation_coverage=coverage, operation_model=model, entry=entry, program=program, premises=[
+            "The 64-bit program has the ten complete definitions and span declaration observed by the private rebuild.",
+            "The installed caller supplies the checked argument and byte history, and realizes the fresh CompCert "
+            "blocks for the backing, both descriptors and the result.",
+            "Q39 external functions realize the proved operation model for all 314 typed sites in compartment 48.",
         ])
     elif validator is not None:
         result.update(scope="holdfast-packet-clight-decision", execution=execution, linkage=linkage, caller=branch,

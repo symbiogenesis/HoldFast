@@ -1306,10 +1306,18 @@ It requires distinct blocks for backing storage, both descriptors and
 the result. Under the stated layout, readability and write permissions,
 it checks the error code, invalidated view and byte observations against
 the erased validator. On success, the [writer proof](../../tools/toolchain/PacketClightWrite.v#framing_to_payload)
-executes the four header writes and preserves the packet. It relates
-the remaining modeled payload stores to the erased result and the
-read-only view. Clight execution of those stores and the successful
-return, external operation laws and correspondence to the deployed
+executes the four header writes and preserves the packet. The
+[copy proof](../../tools/toolchain/PacketClightCopy.v#framing_to_publication)
+follows both temporary descriptors through the copy and their release.
+The [successful return](../../tools/toolchain/PacketClightPublish.v#framing_to_success)
+publishes the exact payload extent and removes write permission.
+
+The [entry proof](../../tools/README.md#packet-entry-and-complete-functions)
+constructs the four blocks from a checked write history and uses the
+observed ten functions and span layout to connect the five exits.
+The [operation model](../../tools/README.md#packet-external-operations)
+satisfies the required laws. The installed caller, the qualified compiler's
+definitions and external semantics, and correspondence to the deployed
 image remain open.
 
 The checksum helper projection checks the `0x5A ^ rawLen` seed, the

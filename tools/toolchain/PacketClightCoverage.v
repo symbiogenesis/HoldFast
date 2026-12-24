@@ -44,25 +44,26 @@ Proof.
   rewrite <- checked. apply NoDup_nodup.
 Qed.
 
-Section Coverage.
-Context (ge : genv) (cp : compartment).
-
-Definition satisfies row :=
+Definition row_law (effects : string -> signature -> extcall_sem) (ge : Senv.t) cp row :=
   match row with
   | Preserve ef kind => forall name sg m args v,
       ef = EF_builtin name sg -> interpret cp m kind args = Some v ->
-      external_functions_sem name sg ge cp args m E0 v m
+      effects name sg ge cp args m E0 v m
   | StoreByte (EF_builtin name sg) => forall m ptr x after,
       Int.zero_ext 8 x = x -> Mem.storev Mint8unsigned m ptr (Vint x) cp = Some after ->
-      external_functions_sem name sg ge cp [ptr; Vint x] m E0 Vundef after
+      effects name sg ge cp [ptr; Vint x] m E0 Vundef after
   | RejectOp (EF_builtin name sg) kind => forall m args v after,
       reject_effect cp m kind args v after ->
-      external_functions_sem name sg ge cp args m E0 v after
+      effects name sg ge cp args m E0 v after
   | PublishOp (EF_builtin name sg) kind => forall m args v after,
       action cp m kind args v after ->
-      external_functions_sem name sg ge cp args m E0 v after
+      effects name sg ge cp args m E0 v after
   | _ => False
   end.
+
+Section Coverage.
+Context (ge : genv) (cp : compartment).
+Definition satisfies := row_law external_functions_sem ge cp.
 
 Lemma preserving_laws rows :
   Forall satisfies (preserving rows) <->

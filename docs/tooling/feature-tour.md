@@ -186,8 +186,9 @@ python tools/run.py holdfast-parser packet-example "56 02 6B 01 11 22"
 
 Both runs preserve the ninth byte, `A5`. The commands run generated C.
 A separate [Clight proof](../../tools/README.md#packet-clight-header)
-follows all four error paths through return in the compiler's intermediate
-language. It assumes the stated memory layout and external operation laws.
-The proof report lists those laws under `operation_coverage.rows`. On
-success the proof stops before the copy.
+follows all four errors and the successful copy through return in the
+compiler's intermediate language. It derives entry memory from a checked
+write history. The report lists the required operations under
+`operation_coverage.rows` and their executable model under `operation_model`.
+The installed caller and the link to the qualified compiler remain open.
 [What the deployed executable still needs to establish](../assurance/compiler-route-contract.md#evidence-for-each-deployed-claim)

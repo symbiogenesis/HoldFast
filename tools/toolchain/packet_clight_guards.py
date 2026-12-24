@@ -196,7 +196,7 @@ def _expression(token: str) -> str:
         return f"(Eunop Onotbool {_expression(args)} {result})"
     left, right = args.split(",", 1)
     operator = {"ne": "One", "lt": "Olt", "gt": "Ogt", "add": "Oadd",
-                "eq": "Oeq", "le": "Ole", "sub": "Osub"}[op]
+                "eq": "Oeq", "le": "Ole", "sub": "Osub", "xor": "Oxor"}[op]
     return f"(Ebinop {operator} {_expression(left)} {_expression(right)} {result})"
 
 
