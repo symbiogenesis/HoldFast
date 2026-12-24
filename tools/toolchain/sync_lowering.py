@@ -3238,7 +3238,7 @@ class _FunctionLowerer:
                     return f"(unsigned int)({src_c})"
                 if mname == "TryFrom":
                     if pending_ops is not None:
-                        pending_ops.append((node, "char.TryFrom(u32)", None))
+                        pending_ops.append((node, "char.TryFrom(u32)", "holdfast_sync_char_try_from_u32"))
                     tmp = self._new_temp(_TypeRef("Result", (_TypeRef("char"), _TypeRef("ConversionError"))))
                     prefix.append(f"holdfast_sync_char_try_from_u32(&{tmp}, {src_c});")
                     return tmp
@@ -3515,42 +3515,39 @@ class _FunctionLowerer:
             else:
                 src_w = self._expr_type(arg0).canonical
                 src_c = self._lower_expr(arg0, prefix, pending_ops=pending_ops)
+            symbol = f"holdfast_sync_try_from_{src_w}_to_{width}"
             if pending_ops is not None:
-                pending_ops.append((node, f"{width}.TryFrom({src_w})", None))
+                pending_ops.append((node, f"{width}.TryFrom({src_w})", symbol))
             tmp = self._new_temp(_TypeRef("Result", (_TypeRef(width), _TypeRef("ConversionError"))))
-            prefix.append(f"holdfast_sync_try_from_{src_w}_to_{width}(&{tmp}, {src_c});")
+            prefix.append(f"{symbol}(&{tmp}, {src_c});")
             return tmp
+        family = "holdfast" if method.startswith("Wrapping") else "holdfast_sync"
+        symbol = f"{family}_{method.lower()}_{width}"
         if method in {"WrappingNeg", "SaturatingNeg", "CheckedNeg"}:
             val = self._lower_expr(args[0], prefix, pending_ops=pending_ops)
             if pending_ops is not None:
-                pending_ops.append((node, f"{width}.{method}", None))
+                pending_ops.append((node, f"{width}.{method}", symbol))
             if method == "CheckedNeg":
                 tmp = self._new_temp(_TypeRef("Result", (_TypeRef(width), _TypeRef("ArithmeticError"))))
-                prefix.append(f"holdfast_sync_checkedneg_{width}(&{tmp}, {val});")
+                prefix.append(f"{symbol}(&{tmp}, {val});")
                 return tmp
-            if method == "SaturatingNeg":
-                return f"holdfast_sync_saturatingneg_{width}({val})"
-            return f"holdfast_{method.lower()}_{width}({val})"
+            return f"{symbol}({val})"
         # Binary Checked*/Wrapping*/Saturating*
         lhs = self._lower_prior_value(args[0], _TypeRef(width), prefix, pending_ops, before_call=_contains_call(args[1]))
         rhs = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
-        if method in {"ShiftLeft", "ShiftRight"}:
-            if method == "ShiftLeft":
-                if pending_ops is not None:
-                    pending_ops.append((node, f"{width}.WrappingShiftLeft", None))
-                return f"holdfast_wrappingshiftleft_{width}({lhs}, {rhs})"
-            if pending_ops is not None:
-                pending_ops.append((node, f"{width}.CheckedShiftRight", None))
-            return f"holdfast_sync_shiftright_{width}({lhs}, {rhs})"
+        law_method = method
+        if method == "ShiftLeft":
+            symbol = f"holdfast_wrappingshiftleft_{width}"
+            law_method = "WrappingShiftLeft"
+        elif method == "ShiftRight":
+            law_method = "CheckedShiftRight"
         if pending_ops is not None:
-            pending_ops.append((node, f"{width}.{method}", None))
+            pending_ops.append((node, f"{width}.{law_method}", symbol))
         if method.startswith("Checked"):
             tmp = self._new_temp(_TypeRef("Result", (_TypeRef(width), _TypeRef("ArithmeticError"))))
-            prefix.append(f"holdfast_sync_{method.lower()}_{width}(&{tmp}, {lhs}, {rhs});")
+            prefix.append(f"{symbol}(&{tmp}, {lhs}, {rhs});")
             return tmp
-        if method.startswith("Saturating"):
-            return f"holdfast_sync_{method.lower()}_{width}({lhs}, {rhs})"
-        return f"holdfast_{method.lower()}_{width}({lhs}, {rhs})"
+        return f"{symbol}({lhs}, {rhs})"
 
     def _lower_record_ctor(
         self,
@@ -3679,7 +3676,7 @@ class _FunctionLowerer:
         if t_node.get("kind") != "interpolated_string":
             raise self._refuse('TextBuilder.Write requires an interpolated $"..." template', template_arg)
         if pending_ops is not None:
-            pending_ops.append((call_node, "TextBuilder.Write", None))
+            pending_ops.append((call_node, "TextBuilder.Write", "holdfast_sync_tb_write_bytes"))
         spelling = cast("str", t_node["value"])
         holes = iter(cast("list[dict[str, object]]", t_node.get("holes", [])))
         body = spelling[2:-1]
@@ -3788,7 +3785,7 @@ class _FunctionLowerer:
         val_c = self._hoist_eval(val_c, ht, evaluation)
         if hc == "bool":
             if pending_ops is not None:
-                pending_ops.append((hole, "IFormat<bool>", None))
+                pending_ops.append((hole, "IFormat<bool>", "holdfast_sync_tb_write_bool"))
             prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_bool({tb_ptr}, {val_c}); }}")
         elif hc == "char":
             prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_char({tb_ptr}, {val_c}); }}")
@@ -3801,15 +3798,15 @@ class _FunctionLowerer:
                 prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_bin({tb_ptr}, (unsigned long)({val_c})); }}")
             elif hc == "u8":
                 if pending_ops is not None:
-                    pending_ops.append((hole, "IFormat<u8>", None))
+                    pending_ops.append((hole, "IFormat<u8>", "holdfast_sync_tb_write_u8"))
                 prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_u8({tb_ptr}, {val_c}); }}")
             elif hc == "i32":
                 if pending_ops is not None:
-                    pending_ops.append((hole, "IFormat<i32>", None))
+                    pending_ops.append((hole, "IFormat<i32>", "holdfast_sync_tb_write_i32"))
                 prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_i32({tb_ptr}, {val_c}); }}")
             elif hc == "usize":
                 if pending_ops is not None:
-                    pending_ops.append((hole, "IFormat<usize>", None))
+                    pending_ops.append((hole, "IFormat<usize>", "holdfast_sync_tb_write_usize"))
                 prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_usize({tb_ptr}, {val_c}); }}")
             elif runtime_primitives.WIDTH_BY_NAME[hc].signed:
                 prefix.append(f"if ({fit_flag}) {{ {fit_flag} = holdfast_sync_tb_write_i64({tb_ptr}, (long)({val_c})); }}")
