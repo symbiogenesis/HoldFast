@@ -171,6 +171,13 @@ report binds the objects and images and checks the direct calls against the
 object relocations. The deployed proof and purecap ABI are obligations of the
 target trial.
 
+The [settings trial](../tooling/elaboration-prototype.md#settings-table)
+uses the same host call checks for an independently authored HoldFast caller
+and its lookup wrapper. It retains the caller proof and three host objects
+while changing the private sorting network. Both links must resolve all
+four imported calls at the original offsets and pass the same byte, access
+and lookup observations.
+
 ### Cost of the verified abstraction
 
 Match the handwritten baseline's behavior, guarantees, resource bounds, target, ABI and backend. Trace surviving checks, failure branches, copies and

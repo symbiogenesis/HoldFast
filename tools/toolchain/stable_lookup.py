@@ -7,7 +7,14 @@ import tempfile
 from pathlib import Path
 from time import perf_counter_ns
 
-from toolchain import elaborate_types, packages, rocq_cache, solver_ledger, stable_lookup_native
+from toolchain import (
+    elaborate_types,
+    packages,
+    rocq_cache,
+    solver_ledger,
+    stable_lookup_link,
+    stable_lookup_native,
+)
 from toolchain.elaborate_pairs import pair_prelude
 from toolchain.elaborate_types import CheckedElaboration
 from toolchain.hashing import sha256_bytes
@@ -67,7 +74,7 @@ def qualify(root: Path) -> dict[str, object]:
         lock = Path(directory) / "client.lock"
         sort = workspace / "settings/v2/PairedSort.hf"
         fixed = (workspace / "settings-caller/v1/Resolve.hf").read_bytes()
-        fixed_runtime: dict[str, str] = {}
+        trial = stable_lookup_link.Trial(Path(directory), fixtures)
         for variant in ("Left", "Right"):
             if variant == "Right":
                 sort.write_bytes(other_network(sort.read_bytes()))
@@ -86,10 +93,6 @@ def qualify(root: Path) -> dict[str, object]:
             lowered = stable_lookup_native.lower(closure.sources, modules, nav)
             if closure.sources["Client.Resolve"] != fixed:
                 raise ValueError("caller changed across providers")
-            for unit in lowered:
-                name = unit.module_name
-                if (name != "Settings.PairedSort" and fixed_runtime.setdefault(name, unit.c_source) != unit.c_source):
-                    raise ValueError(f"changed settings runtime for {name}")
             for name, code in packages.proof_sources(modules).items():
                 data = code.encode()
                 if units.setdefault(name, data) != data:
@@ -104,8 +107,11 @@ def qualify(root: Path) -> dict[str, object]:
                                     for name in ("Settings.PairedSort", "Settings.Lookup", "Sequences.Search")},
                 "binding_sha256": sha256_bytes(binding),
                 "runtime": stable_lookup_native.replay(fixtures, lowered),
+                "link": trial.link(lowered, variant),
                 "lock_and_elaborate_ns": elapsed,
             }
+            packages.recheck_locked_inputs(root, workspace, lock, raw)
+        links = trial.finish()
         for key in ("instance", "sort_sha256", "lock_sha256", "provider_proofs", "binding_sha256"):
             if evidence["Left"][key] == evidence["Right"][key]:
                 raise ValueError(f"unchanged {key} across different providers")
@@ -127,6 +133,7 @@ def qualify(root: Path) -> dict[str, object]:
             "schema": 1, "endpoint": "source-verified", "kernel_assumptions": axioms,
             "caller_sha256": sha256_bytes(fixed), "caller_proof_sha256": sha256_bytes(caller),
             "backing_proof_sha256": sha256_bytes(units["settings_backing.v"]),
+            "host_links": links,
             "contract_sha256": sha256_bytes(contract), "support_sha256": sha256_bytes(support),
             "providers": evidence, "theorems_per_binding": list(_PROOFS),
             "compile_ns": compile_ns, "rocqchk_ns": check_ns,

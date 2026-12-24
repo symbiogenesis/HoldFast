@@ -1341,6 +1341,27 @@ the uninstrumented caller through a public entry. The
 [release proof](../../PLAN.md#q25ay) still requires the machine's memory
 laws and correspondence to the deployed code.
 
+For the [compiled caller trial](../assurance/workflow-contract.md#reusing-a-compiled-caller),
+run the command on LP64 Linux or in WSL with a C11 compiler and GNU
+`objdump`. The [host linker trial](../../tools/toolchain/stable_lookup_link.py)
+checks the [public ABI](../../tools/tests/fixtures/settings_abi.h) in each
+translation unit. It compiles the caller, lookup wrapper and binary search
+once with link-time optimization disabled. It links and executes those same
+objects with each private sort implementation. Each provider's `link`
+block records the objects, ABI and resulting image. For each imported call,
+`call_sites` identifies the authored span, the statement in the emitted C
+module, the line in the compiled translation unit and the linked destination.
+Byte ranges are half-open and lines start at one.
+
+The [direct call check](../../tools/toolchain/host_link.py) compares the
+function-relative instruction offset and callee symbol with the object
+relocation and checks the destination address in the image. It recognizes
+AArch64 and x86-64 direct calls. A control replaces the call to `Locate`
+with a direct call to `LowerBound`. Every result still matches the oracle,
+but the destination check rejects that link. The other controls change the
+query width and present the other image's digest. The host results supply
+no purecap ABI or installed-image verdict.
+
 ### Retained caller proof trial
 
 ```console

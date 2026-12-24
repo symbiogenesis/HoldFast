@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
-from toolchain import sync_lowering
+from toolchain import lowering_inspection, sync_lowering
 from toolchain.elaborate_types import CheckedElaboration, Node, RuntimeSignature, runtime_site
 from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import json_digest
@@ -22,6 +22,12 @@ _EDGES = {
     ("Settings.Lookup", "Sequences.Search", "LowerBound"),
     ("Client.Resolve", "Settings.Lookup", "Prepare"),
     ("Client.Resolve", "Settings.Lookup", "Locate"),
+}
+_STATEMENTS = {
+    "Sort": "return Sort(backing, keys, values);",
+    "LowerBound": "return LowerBound(backing, keys, query);",
+    "Prepare": "accepted = Prepare(backing, keys, values);",
+    "Locate": "return Locate(backing, keys, query);",
 }
 _SIZES = {"unsigned long": 8, "unsigned char": 1, "int": 4, "struct holdfast_span_byte": 40}
 _CALLS = {
@@ -41,6 +47,29 @@ _ENTRY = """unsigned long settings_lookup(unsigned char *bank, struct holdfast_s
 """
 
 
+def _map_imports(unit: sync_lowering.LoweredModule, imports: list[Node]) -> None:
+    """Require the exact emitted arguments in each imported call's owning statement."""
+    if not imports:
+        return
+    lines = unit.c_source.splitlines()
+    signatures = cast("list[Node]", unit.receipt["executable_signatures"])
+    lowering_inspection._c_function_origins(signatures, unit.source_map, lines)
+    for site in imports:
+        start, end = cast("list[int]", site["span"])
+        statements = [
+            item for item in unit.source_map
+            if item["rule_family"] == "value" and item["declaration"] == site["caller"]
+            for lo, hi in (cast("list[int]", item["source_span"]),) if lo <= start < end <= hi
+        ]
+        if len(statements) != 1:
+            raise ValueError(f"expected one statement for imported {site['callee']}")
+        statement = statements[0]
+        line = cast("int", statement["c_start_line"])
+        if line != statement["c_end_line"] or lines[line - 1].strip() != _STATEMENTS[cast("str", site["callee"])]:
+            raise ValueError(f"wrong emitted statement for imported {site['callee']}")
+        site.update({"source_line": statement["source_line"], "c_line": line})
+
+
 def lower(sources: dict[str, bytes], modules: dict[str, CheckedElaboration], nav: Navigation) -> list[sync_lowering.LoweredModule]:
     """Use the locked declaration identities for each cross-module call in this byte-span closure."""
     exports: dict[Site, tuple[Node, RuntimeSignature]] = {}
@@ -57,7 +86,7 @@ def lower(sources: dict[str, bytes], modules: dict[str, CheckedElaboration], nav
             raise ValueError(f"stale settings module {module}")
         ast = scoped_using_projection(json.loads(checked.syntax)["ast"])
         emitter = sync_lowering._ModuleLowerer(SourceIndex(source), ast, checked)
-        imports = []
+        imports: list[Node] = []
         for decl in cast("list[Node]", ast["declarations"]):
             if decl["kind"] != "function":
                 continue
@@ -79,11 +108,13 @@ def lower(sources: dict[str, bytes], modules: dict[str, CheckedElaboration], nav
                     raise ValueError(f"unexpected imported call {edge}")
                 edges.add(edge)
                 emitter.span_imports[runtime_site(call)] = function, signature
-                imports.append({"span": call["span"], "callee": signature.name, "callee_module": target.module,
+                caller = checked.runtime.signatures[runtime_site(decl)[1]].name
+                imports.append({"caller": caller, "span": call["span"], "callee": signature.name, "callee_module": target.module,
                                 "callee_span": function["span"], "callee_sha256": modules[target.module].source_sha256})
         if any(edge[0] == module and edge not in edges for edge in _EDGES):
             raise ValueError(f"incomplete settings call graph in {module}")
         unit = emitter.lower()
+        _map_imports(unit, imports)
         unit.receipt["span_imports"] = imports
         units.append(unit)
         for declaration, signature in emitter.functions:

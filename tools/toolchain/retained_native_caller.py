@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import re
 import shutil
 import subprocess
 import tempfile
@@ -16,6 +15,7 @@ from toolchain import (
     copy_service_trial,
     elaborate,
     gallina_module_name,
+    host_link,
     packages,
     parser,
     rocq_cache,
@@ -60,59 +60,8 @@ _ABI_SYMBOLS = frozenset({
     "vos_copy_payload_limit", "vos_copy_init_generation", "vos_copy_submit", "vos_copy_take",
     "holdfast_copy_trial_storage",
 })
-_LABEL = re.compile(r"^\s*([0-9a-f]+) <([^>]+)>:$")
-_RELOCATION = re.compile(r"\bR_\w+\s+(\w+)(?:[+-]0x[0-9a-f]+)?$")
-_CALL = re.compile(r"\b(?:bl|callq?)\s+([0-9a-f]+) <([^>]+)>$")
-_COMPILE = ("-std=c11", "-O0", "-Wall", "-Wextra", "-Werror", "-fno-lto")
 _PACKAGE = "copy-service"
 _MODULE = "Examples.CopyService"
-
-
-def _execute(directory: Path, *command: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(command, cwd=directory, capture_output=True, text=True, check=False, timeout=60)
-
-
-def _output(directory: Path, *command: str) -> str:
-    result = _execute(directory, *command)
-    if result.returncode:
-        raise RuntimeError(f"{command[0]} failed ({result.returncode}): {result.stderr.strip()}")
-    return result.stdout
-
-
-def _checked_calls(directory: Path, objdump: str, caller: Path, image: Path) -> dict[str, list[int]]:
-    relocations: dict[str, list[str]] = {}
-    function = ""
-    for line in _output(directory, objdump, "-dr", str(caller)).splitlines():
-        if label := _LABEL.fullmatch(line):
-            function = label[2]
-        if function and (relocation := _RELOCATION.search(line)) and relocation[1] in _ABI_SYMBOLS:
-            relocations.setdefault(function, []).append(relocation[1])
-    if {name for calls in relocations.values() for name in calls} != _ABI_SYMBOLS:
-        raise ValueError("the retained caller object does not reference the full trial ABI")
-
-    addresses: dict[str, int] = {}
-    observed: dict[str, list[str]] = {}
-    targets: dict[str, list[int]] = {name: [] for name in sorted(_ABI_SYMBOLS)}
-    function = ""
-    for line in _output(directory, objdump, "-d", str(image)).splitlines():
-        if label := _LABEL.fullmatch(line):
-            function = label[2]
-            if function in _ABI_SYMBOLS:
-                addresses[function] = int(label[1], 16)
-        if function in relocations and (call := _CALL.search(line)) and call[2] in targets:
-            observed.setdefault(function, []).append(call[2])
-            targets[call[2]].append(int(call[1], 16))
-    if observed != relocations:
-        raise ValueError("linked caller destinations differ from the retained object relocations")
-    for name, sites in targets.items():
-        if any(address != addresses.get(name) for address in sites):
-            raise ValueError(f"linked caller destinations differ from the trial ABI for {name}")
-    return targets
-
-
-def _check_image_pin(image: Path, expected: str) -> None:
-    if file_sha256(image) != expected:
-        raise ValueError("linked image differs from the receipt subject")
 
 
 def qualify(root: Path) -> dict[str, object]:
@@ -137,7 +86,7 @@ def qualify(root: Path) -> dict[str, object]:
             (directory / name).write_bytes(data)
         caller_input_pins = {name: sha256_bytes(data) for name, data in caller_inputs.items()}
         caller = directory / "caller.o"
-        _output(directory, cc, *_COMPILE, "-c", "caller.c", "-o", str(caller))
+        host_link.output(directory, cc, *host_link.COMPILE, "-c", "caller.c", "-o", str(caller))
         caller_pin = file_sha256(caller)
 
         workspace = directory / "packages"
@@ -183,15 +132,15 @@ def qualify(root: Path) -> dict[str, object]:
                 provider_c_pin = file_sha256(provider_c)
                 provider = directory / f"{name}.o"
                 image = directory / f"{name}.elf"
-                _output(directory, cc, *_COMPILE, "-c", f"{name}.c", "-o", str(provider))
+                host_link.output(directory, cc, *host_link.COMPILE, "-c", f"{name}.c", "-o", str(provider))
                 provider_pin = file_sha256(provider)
-                _output(directory, cc, "-fno-lto", str(caller), str(provider), "-o", str(image))
-                linked_calls = _checked_calls(directory, objdump, caller, image)
+                host_link.output(directory, cc, "-fno-lto", str(caller), str(provider), "-o", str(image))
+                linked_calls = host_link.checked_calls(directory, objdump, caller, image, _ABI_SYMBOLS)
                 image_pin = file_sha256(image)
-                run = _execute(directory, str(image))
+                run = host_link.execute(directory, str(image))
                 if run.returncode:
                     raise ValueError(f"the frozen caller failed against {name} with exit {run.returncode}")
-                _check_image_pin(image, image_pin)
+                host_link.check_image_pin(image, image_pin)
                 if file_sha256(caller) != caller_pin:
                     raise ValueError("the retained caller object changed during the trial")
                 if file_sha256(provider_c) != provider_c_pin or file_sha256(provider) != provider_pin:
@@ -231,7 +180,7 @@ def qualify(root: Path) -> dict[str, object]:
             "vos_copy_payload_limit(uint32_t op)", "vos_copy_payload_limit(uint64_t op)",
         )
         (directory / "wrong-abi.c").write_text(wrong_abi, encoding="utf-8")
-        mismatch = _execute(directory, cc, *_COMPILE, "-c", "wrong-abi.c", "-o", "wrong-abi.o")
+        mismatch = host_link.execute(directory, cc, *host_link.COMPILE, "-c", "wrong-abi.c", "-o", "wrong-abi.o")
         if not mismatch.returncode or "conflicting types" not in mismatch.stderr or "vos_copy_payload_limit" not in mismatch.stderr:
             raise ValueError("the incompatible provider did not fail at its ABI declaration")
 
@@ -241,9 +190,9 @@ def qualify(root: Path) -> dict[str, object]:
             "static vos_copy_ring *redirected_storage(void) { return holdfast_copy_trial_storage(); }\n\nint main(void)",
         )
         (directory / "redirected.c").write_text(redirected, encoding="utf-8")
-        _output(directory, cc, *_COMPILE, "redirected.c", "original.o", "-o", "redirected.elf")
+        host_link.output(directory, cc, *host_link.COMPILE, "redirected.c", "original.o", "-o", "redirected.elf")
         try:
-            _checked_calls(directory, objdump, caller, directory / "redirected.elf")
+            host_link.checked_calls(directory, objdump, caller, directory / "redirected.elf", _ABI_SYMBOLS)
         except ValueError as error:
             if str(error) != "linked caller destinations differ from the retained object relocations":
                 raise
@@ -252,7 +201,7 @@ def qualify(root: Path) -> dict[str, object]:
             raise ValueError("the linked caller check accepted a redirected call")
 
         try:
-            _check_image_pin(images["reordered"][0], images["original"][1])
+            host_link.check_image_pin(images["reordered"][0], images["original"][1])
         except ValueError as error:
             stale_refusal = str(error)
         else:
@@ -268,7 +217,7 @@ def qualify(root: Path) -> dict[str, object]:
             "caller_object_sha256": caller_pin,
             "abi_sha256": caller_input_pins["vos_copy_service.h"],
             "compiler_sha256": file_sha256(Path(cc)),
-            "compiler_target": _output(directory, cc, "-dumpmachine").strip(),
+            "compiler_target": host_link.output(directory, cc, "-dumpmachine").strip(),
             "objdump_sha256": file_sha256(Path(objdump)),
             "providers": providers,
             "refusals": {
