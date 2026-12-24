@@ -271,7 +271,10 @@ error code, registers, memory and loan flags.
 
 The cases distinguish folding `7 * 0` from dropping a trapping capability
 read. They exercise writes at and beyond a two-byte buffer, permission
-changes, dead branches, zero iterations and loan restoration before failure.
+changes, explicit and implicit capability destinations, dead branches, zero
+iterations and loan restoration before failure. The Python verifier compares
+reachable register reads, memory accesses and loan operations even if an
+optimization removes the original expression's site identifier.
 Four controls distinguish a wrong value, lost trap, displaced store and
 missing restoration. A [test](../../tools/tests/test_holdfast_native_stage0_opt.py)
 also changes a Python fold and requires Rocq to reject the comparison.
