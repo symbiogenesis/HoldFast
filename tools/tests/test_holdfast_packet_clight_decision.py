@@ -103,7 +103,8 @@ def _binding() -> None:
                                                  "PacketClightGuards", "PacketClightHeader",
                                                  "PacketClightDisjoint", "PacketClightFill", "PacketClightReject",
                                                  "PacketClightWrite", "PacketClightCopy", "PacketClightPublish",
-                                                 "PacketClightCoverage"])
+                                                 "PacketClightCoverage", "PacketClightOperations",
+                                                 "PacketClightEntry", "PacketClightProgram"])
         ensure(header["context_axioms"] == ["b"] and not decision, "header replay altered the decision audit")
 
 

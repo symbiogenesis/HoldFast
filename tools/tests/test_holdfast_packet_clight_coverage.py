@@ -30,6 +30,7 @@ from toolchain import (
     packet_clight_guards,
     packet_clight_header,
     packet_clight_loop,
+    packet_clight_program,
     packet_clight_publish,
     packet_clight_reader,
     packet_clight_reject,
@@ -157,8 +158,62 @@ def _refusals() -> None:
             packet_clight_coverage.observed_coverage(sources, nodes, proofs)
 
 
+def _dispatch() -> None:
+    coverage, _ = packet_clight_coverage.observed_coverage(*_fixture())
+    source = (TOOLS / "toolchain/PacketClightOperations.v").read_bytes()
+    with patch.object(representation, "_unit", return_value={}) as replay:
+        report = packet_clight_program.operations(Path(), source, coverage)
+    _, name, text, assumptions, address, store = replay.call_args.args
+    ensure(name == "PacketClightOperations.v" and text.startswith(source)
+           and report["binding_sha256"] == sha256_bytes(text[len(source):])
+           and report["rows_sha256"] == coverage["rows_sha256"]
+           and report["modeled"] == 314 and report["external_call_laws_proved"] is False,
+           "modeled operations must not acquire a machine verdict")
+    model = cast("Record", report["instructions"])
+    ensure(len(model) == 314 and {key: model[key] for key in (
+        "__vos_typed_50_1", "__vos_typed_50_3", "__vos_typed_50_4", "__vos_typed_50_7", "__vos_typed_77_1",
+        "__vos_typed_94_45", "__vos_typed_94_47", "__vos_typed_55_11", "__vos_typed_94_154", "__vos_typed_56_7",
+    )} == {
+        "__vos_typed_50_1": "Pointer false", "__vos_typed_50_3": "Adjust", "__vos_typed_50_4": "Read Mint64",
+        "__vos_typed_50_7": "Read Mint8unsigned", "__vos_typed_77_1": "Pointer true",
+        "__vos_typed_94_45": "Word32 true", "__vos_typed_94_47": "Word32 false",
+        "__vos_typed_55_11": "Write Mint8unsigned", "__vos_typed_94_154": "Write Mint32",
+        "__vos_typed_56_7": "Write Mint64",
+    }, "lost an address operation, signature or memory width")
+    ensure({key: len(value) for key, value in assumptions.items()} == {
+        "typed": 5, "operation_properties": 5, "exact_signatures": 0, "dispatch_properties": 5,
+        "dispatch_site": 5, "dispatch_domain": 5, "dispatch_execution": 5, "operation_controls": 5,
+        "observed_instructions": 0, "modeled_operations": 5, "installed_operations": 6,
+    }, "the model must be checked independently of the external function parameter")
+    for original, replacement, token in (address, store):
+        ensure(text.count(original.encode()) == 1 and replacement.encode() not in text
+               and token in original and token in replacement, "mutation must keep the token")
+    with raises(ValueError, msg="stale operations"):
+        packet_clight_program.operations(Path(), source, {**coverage, "rows_sha256": "0" * 64})
+    with raises(ValueError, msg="empty projection"):
+        packet_clight_program.observed_program(b"", coverage)
+
+
+def _program() -> None:
+    # Small independent trees cover value returns, nested arithmetic and both call forms.
+    statements = iter([
+        "seq", "invoke 128 #81 u8(*u8,*struct#1,u8,u64) #454:*u8 #455:*struct#1 #456:u8 #457:u64",
+        "seq", "invoke - #57 void(*struct#1,*struct#1) #393:*struct#1 #394:*struct#1",
+        "return cast:u8(xor:u32(cast:u32(90:u32),cast:u32(#357:u8)))",
+    ])
+    body = packet_clight_fill.statement(statements)
+    ensure("(Scall (Some 128%positive) (Evar 81%positive" in body
+           and "(Scall None (Evar 57%positive" in body
+           and "(Sreturn (Some (Ecast (Ebinop Oxor" in body and next(statements, None) is None,
+           "lost a call result, statement boundary or nested operator")
+    with raises(ValueError, msg="unexpected node treated as a builtin"):
+        packet_clight_fill.statement(iter(["other 357 __vos_typed_81_1 u8(u8) #78:u8"]))
+
+
 def cases() -> list[Case]:
     return [
         Case("Clight packet operation laws cover the exact observed fragment", _coverage),
+        Case("Clight operation model binds every token without claiming installation", _dispatch),
+        Case("Clight complete program binding preserves calls and returns", _program),
         Case("Clight packet cross-unit coverage fails closed on missing, stale and promoted laws", _refusals),
     ]

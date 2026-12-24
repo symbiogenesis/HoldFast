@@ -132,7 +132,7 @@ def statement(rows: Iterator[str]) -> str:
         constructor = "Ssequence" if op == "seq" else "Sloop"
         return f"({constructor} {statement(rows)} {statement(rows)})"
     if op == "return":
-        return "(Sreturn None)"
+        return f"(Sreturn (Some {_expression(args[0])}))" if args else "(Sreturn None)"
     if op == "payload":
         return "tail"
     if op == "if":
@@ -141,11 +141,14 @@ def statement(rows: Iterator[str]) -> str:
         return f"(Sset {packet_clight_binding._variable(args[0])[0]} {_expression(args[1])})"
     if op in ("skip", "break"):
         return "Sskip" if op == "skip" else "Sbreak"
-    if op == "call":
-        target, sig, *operands = args
+    if op in ("call", "invoke"):
+        dest, target, sig, *operands = ["-", *args] if op == "call" else args
         result, types = packet_clight_binding._signature(sig)
         function = f"(Evar {int(target.split('#')[1])}%positive (Tfunction {types} {result} cc_default))"
-        return f"(Scall None {function} [{'; '.join(map(_expression, operands))}])"
+        output = "None" if dest == "-" else f"(Some {int(dest)}%positive)"
+        return f"(Scall {output} {function} [{'; '.join(map(_expression, operands))}])"
+    if op != "builtin":
+        raise ValueError(f"unexpected packet statement {op}")
     dest, name, sig, *operands = args
     result, types = packet_clight_binding._signature(sig)
     ef = f'(EF_builtin "{name}" (signature_of_type {types} {result} cc_default))'
