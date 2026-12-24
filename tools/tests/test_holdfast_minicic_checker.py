@@ -452,6 +452,26 @@ def _kernel_ast_and_soundness_refusals() -> None:
         ensure(not verdict.accepted, f"adversarial exploit must be refused ({label})")
 
 
+def _parsed_match_and_fix_binders() -> None:
+    declarations = """
+Inductive B : Type := yes : B | no : B.
+Inductive Box : Type := mk (v : B) : Box.
+Inductive Wrap (A : Type) : Type := wrap (v : A) : Wrap A.
+"""
+    for invalid in (
+        "Definition bad (b : Box) : B := match b return B with | mk yes => yes end.",
+        "Definition bad : B := match yes return (fun (x : B) => B) with | yes => no | no => yes end.",
+        "Definition bad (b : Wrap B) : B := match b return B with | wrap B x => x end.",
+    ):
+        ensure(parse_and_check_gallina(declarations + invalid).status != "accepted", invalid)
+    valid = """
+Definition un (b : Wrap B) : B := match b as z return B with | wrap _ x => x end.
+Fixpoint ok (n : B) (P : Prop) (x : P) {struct n} : P := x.
+"""
+    verdict = parse_and_check_gallina(declarations + valid)
+    ensure(verdict.status == "accepted", verdict.error)
+
+
 def _conversion_scope() -> None:
     env = MiniCicEnv()
     target = PropSort()
@@ -647,6 +667,7 @@ def _cli_extension_subcommands() -> None:
 
 def cases() -> list[Case]:
     return [
+        Case("MiniCIC match patterns, return annotations and dependent fix binders", _parsed_match_and_fix_binders),
         Case("Rocq MiniCicSpec proofs under minimal CIC and rocqchk", _rocq_minicic_spec_proofs, lane="toolchain"),
         Case("dual-kernel agreement between independent minicic_checker and Rocq", _dual_kernel_rocq_and_minicic_agreement, lane="toolchain"),
         Case("independent minimal-CIC package scope and input identity", _package_scope_and_identity),
