@@ -223,6 +223,25 @@ int main(void) {
     ensure(0 < idx_norm_h2 < idx_norm_h1, "Dispose must be emitted in reverse declaration order (h2 before h1)")
 
 
+def _pattern_expression_bindings() -> None:
+    source = b"""module Bindings;
+public bool Guard(bool x) => match (x) {
+    y when y => true,
+    z when (if (z) false else true) => false,
+    _ => true,
+};
+public bool Test(bool x) => x is y && y;
+public bool Branch(bool x) => if (x is y) y else false;
+"""
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    sync_lowering.verify_lowered_c(lowered, """
+int main(void) {
+    return Guard(0) || !Guard(1) || Test(0) || !Test(1) || Branch(0) || !Branch(1);
+}
+""")
+
+
 def _closed_pattern_conveniences() -> None:
     source = b"""module ClosedPatterns;
 public union Status { Ready; Complete; Failed; }
@@ -1598,6 +1617,7 @@ def cases() -> list[Case]:
     return [
         Case("Q25az multi-feature synchronous C11 client (-O0 and -O2)", _multi_feature_client_case, lane="toolchain"),
         Case("closed patterns and immutable output lower with explicit behavior", _closed_pattern_conveniences, lane="toolchain"),
+        Case("pattern expressions bind before guards and short-circuit operands", _pattern_expression_bindings, lane="toolchain"),
         Case("Q25az proof erasure byte-identity and erased_proof source_map", _proof_erasure_byte_identity_case, lane="toolchain"),
         Case("lowered text interpolation preserves the backing on exhaustion", _text_builder_interpolation_rollback, lane="toolchain"),
         Case("TextBuilder preserves checked inline capacity and refuses larger builders", _text_builder_capacity, lane="toolchain"),

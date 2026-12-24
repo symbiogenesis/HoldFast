@@ -2448,10 +2448,6 @@ class _FunctionLowerer:
                 self._collect_locals(cast("list[dict[str, object]]", cast("dict[str, object]", st["body"]).get("statements", [])))
             elif skind == "if":
                 self._scan_expr_locals(st.get("condition"))
-                cond = _unwrap_group(cast("dict[str, object]", st["condition"]))
-                if cond.get("kind") == "is":
-                    scrut_t = self._expr_type(_unwrap_arg(cond["value"]))
-                    self._collect_pattern_locals(cast("dict[str, object]", cond["pattern"]), scrut_t)
                 then_b = cast("dict[str, object]", st["then"])
                 self._collect_locals(
                     cast("list[dict[str, object]]", then_b.get("statements", []))
@@ -2525,6 +2521,11 @@ class _FunctionLowerer:
             self._claim_local(bname, bref, bnode)
             self._scan_expr_locals(bnode.get("value"))
             self._scan_expr_locals(node.get("body"))
+            return
+        if kind == "is":
+            self._scan_expr_locals(node["value"])
+            scrut_t = self._expr_type(_unwrap_arg(node["value"]))
+            self._collect_pattern_locals(cast("dict[str, object]", node["pattern"]), scrut_t)
             return
         if kind == "match_expression":
             scrut_t = self._expr_type(_unwrap_arg(node["value"]))
@@ -3035,8 +3036,14 @@ class _FunctionLowerer:
             return self._lower_expr(node["body"], prefix, pending_ops=pending_ops)
 
         if ekind == "is":
-            cond_c, _ = self._lower_is_pattern(node, prefix)
-            return cond_c
+            cond_c, binds = self._lower_is_pattern(node, prefix)
+            if not binds:
+                return cond_c
+            matched = self._hoist_eval(cond_c, _TypeRef("bool"), prefix)
+            prefix.append(f"if ({matched}) {{")
+            prefix.extend(f"    {line}" for line in binds)
+            prefix.append("}")
+            return matched
 
         if ekind == "match_expression":
             res_t = self._expr_type(node)
@@ -3853,7 +3860,10 @@ class _FunctionLowerer:
             conds.append(f"({scrut_c} == {_c_int_literal(expected.canonical, mag)})")
             return
         if pk == "pin_pattern":
-            target_c = self._lower_expr(pat["value"], binds)
+            target_prefix: list[str] = []
+            target_c = self._lower_expr(pat["value"], target_prefix)
+            if target_prefix:
+                raise self._refuse("pinned pattern requires an inline comparison value", pat)
             conds.append(self.owner._eq_expr(expected, scrut_c, target_c))
             return
         if pk == "tuple_pattern":
@@ -3938,19 +3948,32 @@ class _FunctionLowerer:
             scrut_c = self._hoist_eval(scrut_c, scrut_t, out)
         cases = cast("list[dict[str, object]]", node["cases"])
         all_terminated = bool(cases)
+        outer_indents: list[str] = []
         for idx, arm in enumerate(cases):
             conds: list[str] = []
             binds: list[str] = []
             self._compile_pattern(cast("dict[str, object]", arm["pattern"]), scrut_c, scrut_t, conds, binds)
             guard_node = arm.get("guard")
-            if isinstance(guard_node, dict):
-                guard_p: list[str] = []
-                guard_c = self._lower_expr(guard_node, guard_p, pending_ops=pending_ops)
-                if guard_p:
-                    binds.extend(guard_p)
-                conds.append(f"({guard_c})")
             cond_str = " && ".join(conds) if conds else "1"
             kw = "if" if idx == 0 else "} else if"
+            if isinstance(guard_node, dict):
+                # Guard evaluation belongs to the matched arm, after its payload is bound.
+                if idx:
+                    out.append(f"{indent}}} else {{")
+                    outer_indents.append(indent)
+                    indent += "    "
+                    kw = "if"
+                matched = self._new_temp(_TypeRef("bool"))
+                out.append(f"{indent}{matched} = {cond_str};")
+                out.append(f"{indent}if ({matched}) {{")
+                out.extend(f"{indent}    {line}" for line in binds)
+                binds.clear()
+                guard_p: list[str] = []
+                guard_c = self._lower_expr(guard_node, guard_p, pending_ops=pending_ops)
+                self._emit_control_prefix(out, guard_p, indent + "    ")
+                out.append(f"{indent}    {matched} = {guard_c};")
+                out.append(f"{indent}}}")
+                cond_str = matched
             if idx == len(cases) - 1 and idx > 0 and not isinstance(guard_node, dict):
                 out.append(f"{indent}}} else {{ /* {cond_str} */")
             else:
@@ -3959,7 +3982,7 @@ class _FunctionLowerer:
             if expression_arms:
                 arm_p: list[str] = []
                 arm_c = self._lower_expr(arm["value"], arm_p, pending_ops=pending_ops)
-                out.extend(f"{indent}    {ln}" for ln in arm_p)
+                self._emit_control_prefix(out, arm_p, indent + "    ")
                 out.append(f"{indent}    {result_target} = {arm_c};")
                 all_terminated = False
             else:
@@ -3967,6 +3990,7 @@ class _FunctionLowerer:
                 all_terminated = all_terminated and arm_term
         if cases:
             out.append(f"{indent}}}")
+            out.extend(f"{outer}}}" for outer in reversed(outer_indents))
         return all_terminated
 
     def _lower_block_stmts(self, stmts: list[dict[str, object]], out: list[str], indent: str) -> bool:
