@@ -222,12 +222,14 @@ class _Compiler:
         if kind == "if_expression":
             condition_node = self.node(node.get("condition"), node)
             condition = self.require(self.expression(condition_node, fields), "bool", condition_node)
-            yes = self.expression(self.node(node.get("then"), node), fields)
-            no_node = self.node(node.get("else"), node)
-            no = self.require(self.expression(no_node, fields), yes.type_name, no_node)
-            return _Expression(yes.type_name,
-                               lambda state: (yes if condition.evaluate(state) else no).evaluate(state),
-                               condition.work + yes.work + no.work + 1)
+            then_branch = self.expression(self.node(node.get("then"), node), fields)
+            else_node = self.node(node.get("else"), node)
+            else_branch = self.require(self.expression(else_node, fields), then_branch.type_name, else_node)
+            return _Expression(then_branch.type_name,
+                               lambda state: (
+                                   then_branch if condition.evaluate(state) else else_branch
+                               ).evaluate(state),
+                               condition.work + then_branch.work + else_branch.work + 1)
         raise self.error(f"unsupported machine expression '{kind}'", node)
 
     def binary(self, node: Node, fields: dict[str, _Field]) -> _Expression:

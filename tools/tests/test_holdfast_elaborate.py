@@ -534,7 +534,7 @@ def _local_constant(name: str, value_type: Form, value: Form, body: Form) -> For
     return form
 
 
-def _choice(condition: Form, yes: Form, no: Form) -> Form:
+def _choice(condition: Form, then_branch: Form, else_branch: Form) -> Form:
     def branch(fixture: _Fixture, value: Form) -> Node:
         start = fixture.offset
         fixture.write("{ return ")
@@ -552,11 +552,11 @@ def _choice(condition: Form, yes: Form, no: Form) -> Form:
         fixture.write("if (")
         selected = condition(fixture)
         fixture.write(") ")
-        accepted = branch(fixture, yes)
+        then_node = branch(fixture, then_branch)
         fixture.write(" else ")
-        rejected = branch(fixture, no)
+        else_node = branch(fixture, else_branch)
         conditional = fixture.node("if", if_start, condition=selected,
-                                   **{"then": accepted, "else": rejected})
+                                   **{"then": then_node, "else": else_node})
         fixture.write(" }")
         return fixture.node("block", start, statements=[conditional])
     return form
@@ -2366,16 +2366,16 @@ def _raw_strings_and_checked_formatting() -> None:
     _refuses(bad_hole_syntax, "protocol", "hole")
 
 
-def _if_expr(condition: Form, yes: Form, no: Form) -> Form:
+def _if_expr(condition: Form, then_branch: Form, else_branch: Form) -> Form:
     def form(fixture: _Fixture) -> Node:
         start = fixture.offset
         fixture.write("if (")
         cond_node = condition(fixture)
         fixture.write(") ")
-        yes_node = yes(fixture)
+        then_node = then_branch(fixture)
         fixture.write(" else ")
-        no_node = no(fixture)
-        return fixture.node("if_expression", start, condition=cond_node, **{"then": yes_node, "else": no_node})
+        else_node = else_branch(fixture)
+        return fixture.node("if_expression", start, condition=cond_node, **{"then": then_node, "else": else_node})
     return form
 
 

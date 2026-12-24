@@ -4797,14 +4797,14 @@ class _DeclarationsMixin:
             elif kind in {"inl", "inr"}:
                 out = f"(@Corelib.Init.Datatypes.{kind} " + " ".join(go(value) for value in resolved.args) + ")"
             elif kind == "if":
-                _, condition, yes, no = resolved.args
-                out = f"(if {go(condition)} then {go(yes)} else {go(no)})"
+                _, condition, then_branch, else_branch = resolved.args
+                out = f"(if {go(condition)} then {go(then_branch)} else {go(else_branch)})"
             elif kind == "bool_match":
-                motive, scrutinee, yes, no = resolved.args
+                motive, scrutinee, true_branch, false_branch = resolved.args
                 binder = f"holdfast_v{motive.value}"
                 out = (f"(match {go(scrutinee)} as {binder} return {go(motive.args[1])} with "
-                       f"| Corelib.Init.Datatypes.true => {go(yes)} "
-                       f"| Corelib.Init.Datatypes.false => {go(no)} end)")
+                       f"| Corelib.Init.Datatypes.true => {go(true_branch)} "
+                       f"| Corelib.Init.Datatypes.false => {go(false_branch)} end)")
             elif kind == "unit_match":
                 motive, scrutinee, body = resolved.args
                 binder = f"holdfast_v{motive.value}"

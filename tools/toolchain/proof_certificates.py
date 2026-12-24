@@ -3357,21 +3357,27 @@ class PropositionalPrechecker:
                     next_hyps.append((new_skeleton, p_new, hexp))
                 return next_hyps
 
-            yes_proof = solve(idx + 1, {**assign, atom: True}, {**subst, atom: true_t}, specialize_hyps(true_t, h_true))
-            if yes_proof is None:
+            true_proof = solve(
+                idx + 1, {**assign, atom: True}, {**subst, atom: true_t},
+                specialize_hyps(true_t, h_true),
+            )
+            if true_proof is None:
                 return None
-            no_proof = solve(idx + 1, {**assign, atom: False}, {**subst, atom: false_t}, specialize_hyps(false_t, h_false))
-            if no_proof is None:
+            false_proof = solve(
+                idx + 1, {**assign, atom: False}, {**subst, atom: false_t},
+                specialize_hyps(false_t, h_false),
+            )
+            if false_proof is None:
                 return None
 
-            if h_true_id not in self.elab.free(yes_proof) and h_false_id not in self.elab.free(no_proof):
+            if h_true_id not in self.elab.free(true_proof) and h_false_id not in self.elab.free(false_proof):
                 motive_lam = _term("lam", _BOOL, goal_b, value=b_id)
-                return _term("bool_match", motive_lam, atom, yes_proof, no_proof)
+                return _term("bool_match", motive_lam, atom, true_proof, false_proof)
             eq_b_t = _apps(_constant("Eq"), _BOOL, atom, b_var)
             motive_lam = _term("lam", _BOOL, self.elab.pi(eq_b_t, goal_b), value=b_id)
-            yes_lam = _term("lam", eq_true_t, yes_proof, value=h_true_id)
-            no_lam = _term("lam", eq_false_t, no_proof, value=h_false_id)
-            match_t = _term("bool_match", motive_lam, atom, yes_lam, no_lam)
+            true_lambda = _term("lam", eq_true_t, true_proof, value=h_true_id)
+            false_lambda = _term("lam", eq_false_t, false_proof, value=h_false_id)
+            match_t = _term("bool_match", motive_lam, atom, true_lambda, false_lambda)
             return _app(match_t, _apps(_constant("Refl"), _BOOL, atom))
 
         return solve(0, {}, {}, selected)
@@ -4046,32 +4052,32 @@ class FiniteDomainCaseProver:
             h_t_id = cast("int", h_t.value)
             h_f_id = cast("int", h_f.value)
 
-            yes_proof = self._solve(
+            true_proof = self._solve(
                 candidates,
                 idx + 1,
                 self.elab.substitute(cur_goal, vid, truth),
                 self._specialize_facts(vid, vterm, _BOOL, truth, h_t, cur_facts),
             )
-            if yes_proof is None:
+            if true_proof is None:
                 return None
-            no_proof = self._solve(
+            false_proof = self._solve(
                 candidates,
                 idx + 1,
                 self.elab.substitute(cur_goal, vid, false_t),
                 self._specialize_facts(vid, vterm, _BOOL, false_t, h_f, cur_facts),
             )
-            if no_proof is None:
+            if false_proof is None:
                 return None
 
             goal_b = self.elab.substitute(cur_goal, vid, b_var)
-            if h_t_id not in self.elab.free(yes_proof) and h_f_id not in self.elab.free(no_proof):
+            if h_t_id not in self.elab.free(true_proof) and h_f_id not in self.elab.free(false_proof):
                 motive_lam = _term("lam", _BOOL, goal_b, value=b_var.value)
-                return _term("bool_match", motive_lam, vterm, yes_proof, no_proof)
+                return _term("bool_match", motive_lam, vterm, true_proof, false_proof)
             eq_b = _apps(_constant("Eq"), _BOOL, vterm, b_var)
             motive_lam = _term("lam", _BOOL, self.elab.pi(eq_b, goal_b), value=b_var.value)
-            yes_lam = _term("lam", eq_t, yes_proof, value=h_t_id)
-            no_lam = _term("lam", eq_f, no_proof, value=h_f_id)
-            match_t = _term("bool_match", motive_lam, vterm, yes_lam, no_lam)
+            true_lambda = _term("lam", eq_t, true_proof, value=h_t_id)
+            false_lambda = _term("lam", eq_f, false_proof, value=h_f_id)
+            match_t = _term("bool_match", motive_lam, vterm, true_lambda, false_lambda)
             return _app(match_t, _apps(_constant("Refl"), _BOOL, vterm))
 
         if uinfo is None:

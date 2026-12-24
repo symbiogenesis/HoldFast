@@ -903,19 +903,19 @@ class IndependentPureAstOracle:
             self._expect("LPAREN")
             cond = self._parse_expression()
             self._expect("RPAREN")
-            yes_blk = self._parse_block()
+            then_block = self._parse_block()
             self._expect("ELSE")
-            no_blk = self._parse_block()
+            else_block = self._parse_block()
             return self._make(
                 "if",
                 if_tok,
-                no_blk.end_byte,
+                else_block.end_byte,
                 [
                     ("condition", cond.syntax),
-                    ("then", yes_blk.syntax),
-                    ("else", no_blk.syntax),
+                    ("then", then_block.syntax),
+                    ("else", else_block.syntax),
                 ],
-                [cond, yes_blk, no_blk],
+                [cond, then_block, else_block],
             )
         raise self._syntax_error()
 

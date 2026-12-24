@@ -1758,8 +1758,8 @@ class _IntrinsicsMixin:
                 if len(self.last_call_updates) > prior_writes:
                     writes = self.last_call_updates[prior_writes:]
                     del self.last_call_updates[prior_writes:]
-                    yes, no = ([], writes) if operator == "||" else (writes, [])
-                    self._join_operand_updates(environment, right_node, left_b.term, yes, no)
+                    then_updates, else_updates = ([], writes) if operator == "||" else (writes, [])
+                    self._join_operand_updates(environment, right_node, left_b.term, then_updates, else_updates)
             else:
                 right_b = _Binding(self.check(right_node, _BOOL, environment), _BOOL)
             return _Binding(_apps(_constant(operator), left_b.term, right_b.term), _BOOL)
@@ -2324,9 +2324,12 @@ class _IntrinsicsMixin:
                 self.active_facts[saved_facts:] = guards
                 span = self.whnf(span)
                 if span.kind == "if":
-                    _, condition, yes, no = span.args
+                    _, condition, then_branch, else_branch = span.args
                     negative = self._negate_bool_term(condition)
-                    for guard, opposite, branch in ((condition, negative, yes), (negative, condition, no)):
+                    for guard, opposite, branch in (
+                        (condition, negative, then_branch),
+                        (negative, condition, else_branch),
+                    ):
                         if not self._prove_bool_precondition(opposite, environment):
                             pending.append((branch, (*guards, guard)))
                 elif not check(span):
@@ -2632,9 +2635,12 @@ class _IntrinsicsMixin:
                 elif head in {_constant("Span_Write"), _constant("Span_Fill"), _constant("Span_CopyPrefix"), _constant("Span_Restore")} and len(args) >= 2:
                     children = (args[1],)
                 elif term.kind == "if":
-                    _, condition, yes, no = term.args
+                    _, condition, then_branch, else_branch = term.args
                     negative = self._negate_bool_term(condition)
-                    for guard, opposite, branch in ((condition, negative, yes), (negative, condition, no)):
+                    for guard, opposite, branch in (
+                        (condition, negative, then_branch),
+                        (negative, condition, else_branch),
+                    ):
                         if not self._prove_bool_precondition(opposite, environment):
                             pending.append((branch, (*guards, guard), readonly))
                     continue
@@ -2715,9 +2721,12 @@ class _IntrinsicsMixin:
                 while current != base:
                     self.tick()
                     if current.kind == "if":
-                        _, condition, yes, no = current.args
+                        _, condition, then_branch, else_branch = current.args
                         negative = self._negate_bool_term(condition)
-                        for guard, opposite, branch in ((condition, negative, yes), (negative, condition, no)):
+                        for guard, opposite, branch in (
+                            (condition, negative, then_branch),
+                            (negative, condition, else_branch),
+                        ):
                             if not self._prove_bool_precondition(opposite, environment):
                                 pending.append((self.whnf(branch), (*guards, guard)))
                         break
@@ -2942,9 +2951,12 @@ class _IntrinsicsMixin:
                                 pending.append((self.whnf(cur_b), self.whnf(base_b), (*guards, guard)))
                         break
                     if cur.kind == "if":
-                        _, condition, yes, no = cur.args
+                        _, condition, then_branch, else_branch = cur.args
                         negative = self._negate_bool_term(condition)
-                        for guard, opposite, branch in ((condition, negative, yes), (negative, condition, no)):
+                        for guard, opposite, branch in (
+                            (condition, negative, then_branch),
+                            (negative, condition, else_branch),
+                        ):
                             if not self._prove_bool_precondition(opposite, environment):
                                 pending.append((self.whnf(branch), base_term, (*guards, guard)))
                         break

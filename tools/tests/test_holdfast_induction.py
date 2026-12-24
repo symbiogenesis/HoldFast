@@ -30,8 +30,8 @@ def _guarded(step: Form, *, reverse: bool = False) -> _Fixture:
     goal = _binary("==", zero, zero)
     recursive = _block_stmts(_assert(goal, by=_call("CountDown", step)))
     base = _block_stmts(_assert(goal))
-    yes, no = (base, recursive) if reverse else (recursive, base)
-    fixture.theorem("CountDown", (("n", _NAT),), goal, _if_stmt(_binary("<=", one, n), yes, no),
+    then_branch, else_branch = (base, recursive) if reverse else (recursive, base)
+    fixture.theorem("CountDown", (("n", _NAT),), goal, _if_stmt(_binary("<=", one, n), then_branch, else_branch),
                     contracts=(_contract("decreases", n),))
     return fixture
 

@@ -123,9 +123,9 @@ def _partition(elab: _Elaborator, target: _Range, index: _Term, cut: _Term,
                rules: list[tuple[_Range, _Term]], facts: tuple[_Binding, ...]) -> _Term | None:
     """Join adjacent segments or transport a separately proved final point."""
     cond = _apps(target.lt, index, cut)
-    yes = _truth(cond)
-    no = _apps(_constant("Eq"), _BOOL, cond, _FALSE)
-    hyp, neg = elab.fresh(yes), elab.fresh(no)
+    before_cut = _truth(cond)
+    at_or_after_cut = _apps(_constant("Eq"), _BOOL, cond, _FALSE)
+    before_proof, at_or_after_proof = elab.fresh(before_cut), elab.fresh(at_or_after_cut)
 
     def branch(assumption: _Binding) -> _Term | None:
         for rule, proof in rules:
@@ -135,10 +135,10 @@ def _partition(elab: _Elaborator, target: _Range, index: _Term, cut: _Term,
                     return point.term
         return None
 
-    left = branch(_Binding(hyp, yes))
+    left = branch(_Binding(before_proof, before_cut))
     if left is None:
         return None
-    right = branch(_Binding(neg, no))
+    right = branch(_Binding(at_or_after_proof, at_or_after_cut))
     if right is None:
         spec = elab._int_spec(target.domain)
         if spec is None:
@@ -149,15 +149,15 @@ def _partition(elab: _Elaborator, target: _Range, index: _Term, cut: _Term,
         if evidence is None or bound is None:
             return None
         tag = _term("nat", value=spec.tag)
-        ge = _apps(_constant("holdfast_int_le_of_lt_false"), tag, index, cut, neg)
+        ge = _apps(_constant("holdfast_int_le_of_lt_false"), tag, index, cut, at_or_after_proof)
         eq = _apps(_constant("holdfast_int_le_antisym"), tag, cut, index, ge, bound)
         predicate = _term("lam", target.domain, target.body, value=index.value)
         right = _apps(_constant("holdfast_range_transport"), target.domain, cut, predicate, evidence, index, eq)
     test = elab.fresh(_BOOL)
     case = _apps(_constant("Eq"), _BOOL, cond, test)
     motive = _term("lam", _BOOL, elab.pi(case, target.body), value=test.value)
-    branches = _term("bool_match", motive, cond, _term("lam", yes, left, value=hyp.value),
-                     _term("lam", no, right, value=neg.value))
+    branches = _term("bool_match", motive, cond, _term("lam", before_cut, left, value=before_proof.value),
+                     _term("lam", at_or_after_cut, right, value=at_or_after_proof.value))
     return _app(branches, _apps(_constant("Refl"), _BOOL, cond))
 
 

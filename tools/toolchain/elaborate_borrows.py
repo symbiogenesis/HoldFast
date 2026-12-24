@@ -1368,76 +1368,83 @@ class _BorrowMixin:
                         else:
                             then_stmts = [then_node, *tail]
                         tail_in_arm = True
-                yes_guard = self._branch_guard(cond_t, True)
-                no_guard = self._branch_guard(cond_t, False)
+                then_guard = self._branch_guard(cond_t, True)
+                else_guard = self._branch_guard(cond_t, False)
                 saved_uninit = set(self.uninitialized_out_params)
                 self.active_facts.append(cond_t)
                 try:
-                    t_acc, t_env, t_ctrl = self._elaborate_returning_block(
+                    then_acc, then_env, then_ctrl = self._elaborate_returning_block(
                         then_stmts,
                         dict(cur_env),
                         ret_type,
-                        (*facts, *cur_facts, *yes_guard),
+                        (*facts, *cur_facts, *then_guard),
                         allow_break=allow_break,
                         snap_names=snap_names,
                         state_names=state_names,
                         using_scope=using_scope,
                     )
-                    t_uninit = set(self.uninitialized_out_params)
+                    then_uninit = set(self.uninitialized_out_params)
                 finally:
                     self.active_facts.pop()
                 self.uninitialized_out_params = set(saved_uninit)
                 self.active_facts.append(self._negate_bool_term(cond_t))
                 try:
-                    if not else_stmts and (t_ctrl is not None or then_exits):
+                    if not else_stmts and (then_ctrl is not None or then_exits):
                         # Only the guard's false path can run the remaining statements.
                         # [Loop exits](../../docs/language/core-design.md#loans-and-control-flow)
                         rest_acc, _, _ = self._elaborate_returning_block(
                             statements[idx + 1:],
                             cur_env,
                             ret_type,
-                            (*facts, *cur_facts, *no_guard),
+                            (*facts, *cur_facts, *else_guard),
                             allow_break=allow_break,
                             snap_names=snap_names,
                             state_names=state_names,
                             using_scope=using_scope,
                         )
-                        return self._branch_value(acc_type, cond_t, t_acc, rest_acc, yes_guard, no_guard), cur_env, None
-                    e_acc, e_env, e_ctrl = self._elaborate_returning_block(
+                        return self._branch_value(
+                            acc_type, cond_t, then_acc, rest_acc, then_guard, else_guard,
+                        ), cur_env, None
+                    else_acc, else_env, else_ctrl = self._elaborate_returning_block(
                         else_stmts,
                         dict(cur_env),
                         ret_type,
-                        (*facts, *cur_facts, *no_guard),
+                        (*facts, *cur_facts, *else_guard),
                         allow_break=allow_break,
                         snap_names=snap_names,
                         state_names=state_names,
                         using_scope=using_scope,
                     )
-                    e_uninit = set(self.uninitialized_out_params)
+                    else_uninit = set(self.uninitialized_out_params)
                 finally:
                     self.active_facts.pop()
-                if t_ctrl == "return" and e_ctrl == "return":
-                    self.uninitialized_out_params = t_uninit | e_uninit
-                    return self._branch_value(acc_type, cond_t, t_acc, e_acc, yes_guard, no_guard), cur_env, "return"
-                if t_ctrl == "return":
-                    self.uninitialized_out_params = e_uninit
-                elif e_ctrl == "return":
-                    self.uninitialized_out_params = t_uninit
+                if then_ctrl == "return" and else_ctrl == "return":
+                    self.uninitialized_out_params = then_uninit | else_uninit
+                    return self._branch_value(
+                        acc_type, cond_t, then_acc, else_acc, then_guard, else_guard,
+                    ), cur_env, "return"
+                if then_ctrl == "return":
+                    self.uninitialized_out_params = else_uninit
+                elif else_ctrl == "return":
+                    self.uninitialized_out_params = then_uninit
                 else:
-                    self.uninitialized_out_params = t_uninit | e_uninit
-                merged_acc = self._branch_value(acc_type, cond_t, t_acc, e_acc, yes_guard, no_guard)
+                    self.uninitialized_out_params = then_uninit | else_uninit
+                merged_acc = self._branch_value(acc_type, cond_t, then_acc, else_acc, then_guard, else_guard)
                 if tail_in_arm or idx + 1 >= len(statements):
                     merged_env = dict(cur_env)
-                    for k in state_names:
-                        tb = t_env.get(k, cur_env[k])
-                        eb = e_env.get(k, cur_env[k])
-                        if tb.term != eb.term:
-                            merged_env[k] = _Binding(
-                                self._branch_value(cur_env[k].type, cond_t, tb.term, eb.term, yes_guard, no_guard),
-                                cur_env[k].type,
+                    for state_name in state_names:
+                        then_binding = then_env.get(state_name, cur_env[state_name])
+                        else_binding = else_env.get(state_name, cur_env[state_name])
+                        if then_binding.term != else_binding.term:
+                            merged_env[state_name] = _Binding(
+                                self._branch_value(
+                                    cur_env[state_name].type, cond_t,
+                                    then_binding.term, else_binding.term, then_guard, else_guard,
+                                ),
+                                cur_env[state_name].type,
                             )
                         else:
-                            merged_env[k] = tb
+                            merged_env[state_name] = then_binding
                     return merged_acc, merged_env, None
                 rest_acc = self._chain_acc_continuation(
                     merged_acc,
@@ -1625,9 +1632,9 @@ class _BorrowMixin:
             value = self.whnf(value)
             head, args = self.spine(value)
             if value.kind == "if" or head.kind == "bool_match":
-                _, test, yes, no = (value if value.kind == "if" else head).args
+                _, test, then_branch, else_branch = (value if value.kind == "if" else head).args
                 negative = self._negate_bool_term(test)
-                for guard, opposite, branch in ((test, negative, yes), (negative, test, no)):
+                for guard, opposite, branch in ((test, negative, then_branch), (negative, test, else_branch)):
                     if self._prove_bool_precondition(opposite, entry):
                         continue
                     saved_facts = len(self.active_facts)

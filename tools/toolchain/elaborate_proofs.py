@@ -1685,7 +1685,7 @@ class _ProofsMixin:
         true_bool_facts = self._fact_bool_terms((_Binding(h_true, eq_true_type),), environment)
         self.active_facts.extend(true_bool_facts)
         try:
-            yes_proof = self._prove_proposition(
+            true_proof = self._prove_proposition(
                 goal_true,
                 environment,
                 (*facts, _Binding(h_true, eq_true_type)),
@@ -1703,7 +1703,7 @@ class _ProofsMixin:
         false_bool_facts = self._fact_bool_terms((_Binding(h_false, eq_false_type),), environment)
         self.active_facts.extend(false_bool_facts)
         try:
-            no_proof = self._prove_proposition(
+            false_proof = self._prove_proposition(
                 goal_false,
                 environment,
                 (*facts, _Binding(h_false, eq_false_type)),
@@ -1720,14 +1720,14 @@ class _ProofsMixin:
                 self.active_facts.pop()
         h_true_id = cast("int", h_true.value)
         h_false_id = cast("int", h_false.value)
-        if h_true_id not in self.free(yes_proof) and h_false_id not in self.free(no_proof):
+        if h_true_id not in self.free(true_proof) and h_false_id not in self.free(false_proof):
             motive_lam = _term("lam", _BOOL, goal_b, value=b_id)
-            return _term("bool_match", motive_lam, cond, yes_proof, no_proof)
+            return _term("bool_match", motive_lam, cond, true_proof, false_proof)
         eq_b_type = _apps(_constant("Eq"), _BOOL, cond, b_var)
         motive_lam = _term("lam", _BOOL, self.pi(eq_b_type, goal_b), value=b_id)
-        yes_lam = _term("lam", eq_true_type, yes_proof, value=h_true_id)
-        no_lam = _term("lam", eq_false_type, no_proof, value=h_false_id)
-        match_term = _term("bool_match", motive_lam, cond, yes_lam, no_lam)
+        true_lambda = _term("lam", eq_true_type, true_proof, value=h_true_id)
+        false_lambda = _term("lam", eq_false_type, false_proof, value=h_false_id)
+        match_term = _term("bool_match", motive_lam, cond, true_lambda, false_lambda)
         return _app(match_term, _apps(_constant("Refl"), _BOOL, cond))
 
     def _try_if_split_equality(
@@ -1762,15 +1762,15 @@ class _ProofsMixin:
         motive_lam = _term("lam", _BOOL, motive_body, value=b_id)
         lhs_true = self.substitute(lhs_b, b_id, _term("bool", value=1))
         rhs_true = self.substitute(rhs_b, b_id, _term("bool", value=1))
-        yes_proof = self._try_if_split_equality(goal_type, lhs_true, rhs_true, depth + 1)
-        if yes_proof is None:
+        true_proof = self._try_if_split_equality(goal_type, lhs_true, rhs_true, depth + 1)
+        if true_proof is None:
             return None
         lhs_false = self.substitute(lhs_b, b_id, _term("bool", value=0))
         rhs_false = self.substitute(rhs_b, b_id, _term("bool", value=0))
-        no_proof = self._try_if_split_equality(goal_type, lhs_false, rhs_false, depth + 1)
-        if no_proof is None:
+        false_proof = self._try_if_split_equality(goal_type, lhs_false, rhs_false, depth + 1)
+        if false_proof is None:
             return None
-        return _term("bool_match", motive_lam, cond, yes_proof, no_proof)
+        return _term("bool_match", motive_lam, cond, true_proof, false_proof)
 
     def asserted_proposition(self: _Elaborator, node: Node, environment: dict[str, _Binding]) -> _Term:
         return self._elaborate_proposition(node, environment, promote_bool=True)

@@ -24,10 +24,10 @@ def observe(compiler: _Elaborator, code: str, node: Node, message: str | None) -
 
 def _truth(compiler: _Elaborator, condition: _Term, environment: dict[str, _Binding]) -> bool | None:
     with lint_probe(compiler, work_limit=3000, reduction_limit=1000, cap_to_remaining=True):
-        yes = compiler._prove_bool_precondition(condition, environment)
-        no = compiler._prove_bool_precondition(compiler._negate_bool_term(condition), environment)
-        if yes != no:
-            return yes
+        proven_true = compiler._prove_bool_precondition(condition, environment)
+        proven_false = compiler._prove_bool_precondition(compiler._negate_bool_term(condition), environment)
+        if proven_true != proven_false:
+            return proven_true
     return None
 
 
