@@ -14,7 +14,7 @@ from toolchain import parser as hf_parser
 from toolchain import proofenv, rocq_cache, solver_ledger
 from toolchain.ast import HoldFastError
 from toolchain.proof_certificates import VersionedEGraph
-from toolchain.slotted_egraph import SlottedEGraph, SlottedExpr, SlottedRewriteRule
+from toolchain.slotted_egraph import MAX_SLOTTED_NODES, SlottedEGraph, SlottedExpr, SlottedRewriteRule
 
 INDEPENDENT_CASES = True
 
@@ -161,6 +161,36 @@ def _version_rollback_and_budget() -> None:
     ensure(eg.find(ic) == ic, "unrelated class must remain intact")
 
 
+def _nested_beta_and_endpoints() -> None:
+    def lam(name: str, body: SlottedExpr) -> SlottedExpr:
+        return SlottedExpr("lam", binder=name, children=(body,))
+
+    def app(f: SlottedExpr, a: SlottedExpr) -> SlottedExpr:
+        return SlottedExpr("app", children=(f, a))
+
+    x, y, h, a, w = (SlottedExpr("var", name=n) for n in "xyhaw")
+    lhs = lam("x", app(app(lam("y", lam("z", app(app(h, x), y))), w), a))
+    rhs = lam("x", app(app(h, x), w))
+    graph = SlottedEGraph()
+    ensure(not graph.saturate_and_explain(lhs, lam("x", app(app(h, a), w))).equivalent, "captured outer x")
+    first = graph.saturate_and_explain(lhs, rhs)
+    ensure(first.equivalent and "CBeta" in first.emitted_gallina, "missing nested beta proof")
+    ensure("CRule" not in first.emitted_gallina, "congruence assumed an equation")
+    ensure(graph.saturate_and_explain(lhs, rhs) == first, "repeated query lost its endpoints")
+    graph = SlottedEGraph()
+    graph.push_version()
+    for i in range(MAX_SLOTTED_NODES):
+        graph.add(SlottedExpr("const", name=str(i)))
+    exhausted = graph.saturate_and_explain(x, y)
+    ensure(exhausted.budget_exhausted and not exhausted.equivalent, "overflow aliased fresh nodes")
+    graph.pop_version()
+    ensure(graph.saturate_and_explain(lhs, rhs).equivalent, "budget not restored on rollback")
+    graph = SlottedEGraph()
+    rule = SlottedRewriteRule("known", x, y, "fact")
+    ensure(graph.saturate_and_explain(x, y, (rule,)).equivalent, "explicit assumption lost")
+    ensure(not graph.saturate_and_explain(x, y).equivalent, "out-of-scope assumption reused")
+
+
 def _slotted_scaling_and_perf() -> None:
     rule = SlottedRewriteRule(
         name="plus_zero",
@@ -286,6 +316,7 @@ def cases() -> list[Case]:
         Case("Rocq SlottedEGraphSoundness proofs under minimal CIC and rocqchk", _rocq_slotted_egraph_proofs, lane="toolchain"),
         Case("slotted alpha/beta/binder saturation and emitted Rocq replay", _slotted_saturation_and_rocq_replay, lane="toolchain"),
         Case("trail-backed push_version/pop_version rollback", _version_rollback_and_budget),
+        Case("nested beta scopes, proof endpoints and graph budgets", _nested_beta_and_endpoints),
         Case("slotted e-graph O(N) scaling at depth=80", _slotted_scaling_and_perf),
         Case("default elaborator slotted alpha/beta wiring and Rocq audit", _default_elaborator_slotted_wiring, lane="toolchain"),
     ]
