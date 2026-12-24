@@ -394,6 +394,34 @@ def _adversarial_negative_neighbors() -> None:
     ensure(computed.b_terminal_min == 16, f"expected 16, got {computed.b_terminal_min}")
 
 
+def _terminal_outcomes() -> None:
+    checker = HandlerAsyncChecker()
+    spawn = ScopeEventSpec("spawn", "t")
+    cancel = ScopeEventSpec("cancel_request", "t")
+    done = ScopeEventSpec("complete", "t", outcome="ok")
+    failed = ScopeEventSpec("complete", "t", outcome="failed")
+    cancelled = ScopeEventSpec("complete", "t", outcome="cancelled")
+    accepted = checker.run_spec(HandlerAsyncSpec("Cancelled", scope_events=(spawn, cancel, cancelled, cancel)))
+    ensure(
+        accepted.accepted and accepted.cancel_replies == (("t", "cancel_cancelled"), ("t", "not_live")),
+        f"pre-commit cancellation should produce a unique terminal record: {accepted.errors}",
+    )
+    for events, diagnostic in (
+        ((spawn, cancel, done), "pre-commit cancellation"),
+        ((spawn, cancel, failed), "pre-commit cancellation"),
+        ((spawn, cancel, ScopeEventSpec("complete", "t", outcome="completed_err")), "pre-commit cancellation"),
+        ((spawn, cancel, ScopeEventSpec("spawn", "child", outcome="failed")), "spawn-after-latch"),
+        ((spawn, done, failed), "already terminal"),
+        ((spawn, cancel, cancelled, cancelled), "already terminal"),
+    ):
+        verdict = checker.run_spec(HandlerAsyncSpec("InvalidCompletion", scope_events=events))
+        ensure(
+            not verdict.accepted and not verdict.emitted_gallina and not verdict.sibling_latch_triggered
+            and any(diagnostic in error for error in verdict.errors),
+            f"unexpected terminal transition for {events}: {verdict.errors}",
+        )
+
+
 def _spec_json_roundtrip() -> None:
     checker = HandlerAsyncChecker()
     with tempfile.TemporaryDirectory(prefix="holdfast-handler-json-") as tmp:
@@ -533,6 +561,7 @@ def cases() -> list[Case]:
             "adversarial negative neighbors for handler and async laws",
             _adversarial_negative_neighbors,
         ),
+        Case("cancellation and terminal outcomes cannot be overwritten", _terminal_outcomes),
         Case(
             "handler_laws --spec JSON roundtrip",
             _spec_json_roundtrip,

@@ -693,7 +693,7 @@ class HandlerAsyncChecker:
                     errors.append(f"{ev.task_id}: duplicate task registration")
                     continue
                 if cancel_latched:
-                    if ev.body_events > 0 or ev.outcome == "ok":
+                    if ev.body_events != 0 or ev.outcome != "cancelled":
                         errors.append(
                             f"{ev.task_id}: spawn-after-latch violation: marked child must take "
                             f"UnstartedCancelled path with 0 body events (got body_events={ev.body_events}, outcome={ev.outcome})"
@@ -772,6 +772,12 @@ class HandlerAsyncChecker:
                 task = tasks.get(ev.task_id)
                 if task is None:
                     errors.append(f"{ev.task_id}: unknown task for completion")
+                    continue
+                if not task.live:
+                    errors.append(f"{ev.task_id}: cannot complete an already terminal task")
+                    continue
+                if task.phase == "pre_commit" and task.cancel_latched and ev.outcome != "cancelled":
+                    errors.append(f"{ev.task_id}: pre-commit cancellation requires a cancelled outcome")
                     continue
                 if ev.outcome == "completed_err" and ev.promote_err_to_failed:
                     errors.append(
