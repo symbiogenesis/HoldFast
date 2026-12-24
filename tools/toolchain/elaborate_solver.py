@@ -634,14 +634,15 @@ class _SolverMixin:
                 dst_s, src_s, count = c_args[1], c_args[2], c_args[3]
                 lo = cur_off
                 hi = self._add_usize_offset(lo, count)
-                if self._prove_comparison(
-                    "ge", usize_spec, read_off, lo, facts, simplify_reads=False
-                ) and self._prove_comparison("lt", usize_spec, read_off, hi, facts, simplify_reads=False):
-                    if read_off.kind == "int" and lo.kind == "int":
-                        delta = cast("int", read_off.value) - cast("int", lo.value)
-                        return self._simplify_span_read_with_facts(
-                            _apps(_constant("Span_Read"), elem, src_s, _int_term(usize_spec, delta)), facts
-                        )
+                if (
+                    read_off.kind == "int" and lo.kind == "int"
+                    and self._prove_comparison("ge", usize_spec, read_off, lo, facts, simplify_reads=False)
+                    and self._prove_comparison("lt", usize_spec, read_off, hi, facts, simplify_reads=False)
+                ):
+                    delta = cast("int", read_off.value) - cast("int", lo.value)
+                    return self._simplify_span_read_with_facts(
+                        _apps(_constant("Span_Read"), elem, src_s, _int_term(usize_spec, delta)), facts
+                    )
                 if self._prove_comparison(
                     "lt", usize_spec, read_off, lo, facts, simplify_reads=False
                 ) or self._prove_comparison("ge", usize_spec, read_off, hi, facts, simplify_reads=False):
