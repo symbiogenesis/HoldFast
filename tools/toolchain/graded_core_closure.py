@@ -36,7 +36,10 @@ from toolchain import (
     lower_bound,
     native_packet_replay,
     native_payload_replay,
+    native_service_replay,
     native_slot_replay,
+    native_stage0_opt,
+    native_stage0_opt_replay,
     proofenv,
     rocq_audit_shadow,
     rocq_cache,
@@ -212,7 +215,9 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
     rain_src = rain_gallina(root)
     words_src = bounded_words_gallina()
     service, slots_src = native_slot_replay.project_source(root)
-    payload_src = native_payload_replay.project(cast("native_payload_replay.Row", service["erased_ir"]))
+    service_ir = cast("native_service_replay.Row", service["erased_ir"])
+    payload_src = native_payload_replay.project(service_ir)
+    service_src = native_service_replay.project(service_ir)
     _, validator_src = native_packet_replay.project_source(root)
     generated = {
         f"{CARRIER_UNIT}.v": carrier_src,
@@ -226,7 +231,13 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
         "emitted_slots.v": slots_src,
         "emitted_packet.v": validator_src,
         "emitted_payload.v": payload_src,
+        "emitted_service.v": service_src,
     }
+    for path in (native_stage0_opt._FIRST_SLICE_PATH, native_stage0_opt._COPY_SERVICE_PATH):
+        _, units, _ = native_stage0_opt_replay.project_client(root, path, native_stage0_opt.optimize_stage0_ir)
+        for name, data in units:
+            if generated.setdefault(name, data) != data:
+                raise ValueError(f"optimizer target differs from the standalone projection for {name}")
     for name, data in generated.items():
         if solver_ledger.ledger(data.decode()):
             raise ValueError(f"{name} introduces solver assumptions")
@@ -275,6 +286,9 @@ def replay_full_rocq_tree(root: Path) -> dict[str, object]:
         "emitted_slots_sha256": sha256_bytes(slots_src),
         "emitted_packet_sha256": sha256_bytes(validator_src),
         "emitted_payload_sha256": sha256_bytes(payload_src),
+        "emitted_service_sha256": sha256_bytes(service_src),
+        "packet_probe_sha256": sha256_bytes(generated["packet_probe.v"]),
+        "slots_probe_sha256": sha256_bytes(generated["slots_probe.v"]),
         "rocqchk_axioms": rocqchk_axioms,
         "elapsed_s": elapsed_s,
     }
@@ -306,6 +320,9 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
     slot_importers: list[str] = []
     validator_importers: list[str] = []
     payload_importers: list[str] = []
+    service_importers: list[str] = []
+    packet_probe_importers: list[str] = []
+    slots_probe_importers: list[str] = []
     for rel, data in sources.items():
         text = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
         entries = solver_ledger.ledger(text)
@@ -334,9 +351,16 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
             validator_importers.append(rel)
         if "emitted_payload" in imports:
             payload_importers.append(rel)
+        if "emitted_service" in imports:
+            service_importers.append(rel)
+        if "packet_probe" in imports:
+            packet_probe_importers.append(rel)
+        if "slots_probe" in imports:
+            slots_probe_importers.append(rel)
     importers = set(carrier_importers).union(
         packet_importers, rain_importers, search_importers, collection_importers, fifo_importers, slot_importers,
-        validator_importers, payload_importers, arena_importers, job_importers,
+        validator_importers, payload_importers, service_importers, arena_importers, job_importers,
+        packet_probe_importers, slots_probe_importers,
     )
     return {
         "tracked_count": len(sources),
@@ -352,6 +376,9 @@ def _audit_sources(sources: dict[str, bytes]) -> dict[str, object]:
         "emitted_slots_importers": slot_importers,
         "emitted_packet_importers": validator_importers,
         "emitted_payload_importers": payload_importers,
+        "emitted_service_importers": service_importers,
+        "packet_probe_importers": packet_probe_importers,
+        "slots_probe_importers": slots_probe_importers,
         "self_contained_count": len(sources) - len(importers),
         "kernel_profile": "minimal-cic-clean",
         "solver_trust_axioms": 0,

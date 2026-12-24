@@ -19,7 +19,10 @@ from toolchain import (
     lower_bound,
     native_packet_replay,
     native_payload_replay,
+    native_service_replay,
     native_slot_replay,
+    native_stage0_opt,
+    native_stage0_opt_replay,
 )
 from toolchain import graded_core_closure as gcc
 from toolchain.hashing import sha256_bytes
@@ -62,6 +65,11 @@ def _static_audit_and_carrier_digest() -> None:
            f"unexpected packet dependencies: {tree_audit['emitted_packet_importers']!r}")
     ensure(tree_audit["emitted_payload_importers"] == ["tools/rocq/native_payload.v"],
            f"unexpected payload dependencies: {tree_audit['emitted_payload_importers']!r}")
+    ensure(tree_audit["emitted_service_importers"] == ["tools/rocq/native_service.v"],
+           f"unexpected service dependencies: {tree_audit['emitted_service_importers']!r}")
+    for probe in ("packet_probe", "slots_probe"):
+        ensure(tree_audit[f"{probe}_importers"] == ["tools/rocq/native_stage0_opt_clients.v"],
+               f"unexpected {probe} dependencies")
     ensure(tree_audit["rain_importers"] == ["tools/rocq/rain_binding.v", "tools/rocq/rain_classification.v"],
            f"unexpected rain dependencies: {tree_audit['rain_importers']!r}")
     ensure(tree_audit["arena_source_importers"] == ["tools/rocq/arena_placement.v"],
@@ -186,7 +194,7 @@ def _native_rocq_closure_replay() -> None:
     unit_names = cast("list[str]", full_tree["unit_names"])
     expected_units = {Path(rel).stem for rel in tracked_files} | {
         gcc.CARRIER_UNIT, "FirstSlice", "Rain", "WordSearchPrelude", "bounded_bytes", "bounded_words", "emitted_slots",
-        "emitted_packet", "emitted_payload", "ArenaSource", "fifo_jobs",
+        "emitted_packet", "emitted_payload", "emitted_service", "packet_probe", "slots_probe", "ArenaSource", "fifo_jobs",
     }
     ensure(set(unit_names) == expected_units, f"unexpected full-tree unit set: {unit_names!r}")
     ensure(full_tree["arena_source_sha256"] == sha256_bytes(arena_placement.Checker(root).gallina.encode()),
@@ -209,8 +217,17 @@ def _native_rocq_closure_replay() -> None:
     payload = native_payload_replay.project(cast("native_payload_replay.Row", service["erased_ir"]))
     ensure(full_tree["emitted_payload_sha256"] == sha256_bytes(payload),
            "full-tree replay checked different transfers from the copy service")
+    projection = native_service_replay.project(cast("native_service_replay.Row", service["erased_ir"]))
+    ensure(full_tree["emitted_service_sha256"] == sha256_bytes(projection),
+           "full-tree replay checked different copy service frames")
     ensure(full_tree["emitted_packet_sha256"] == sha256_bytes(native_packet_replay.project_source(root)[1]),
            "full-tree replay checked a different packet validator")
+    for label, source in (("packet", "first_slice.hf"), ("slots", "copy_service.hf")):
+        _, _, probe = native_stage0_opt_replay.project_client(
+            root, Path("examples") / source, native_stage0_opt.optimize_stage0_ir,
+        )
+        ensure(full_tree[f"{label}_probe_sha256"] == probe["before_projection_sha256"],
+               f"full-tree replay checked a different {label} optimizer input")
     ensure(full_tree["unit_count"] == len(unit_names), f"unit_count mismatch: {full_tree!r}")
     ensure(full_tree["tracked_count"] == len(tracked_files), f"tracked_count mismatch: {full_tree!r}")
     elapsed_s = full_tree["elapsed_s"]
