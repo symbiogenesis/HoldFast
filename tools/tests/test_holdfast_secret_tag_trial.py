@@ -203,7 +203,7 @@ def cases() -> list[Case]:
             lane="toolchain",
         ),
         Case(
-            "Q25ek SecretTagVerify 7 Rocq 9.3.0 theorems under Print Assumptions and rocqchk",
+            "Q25ek SecretTagVerify 7 Rocq theorems under Print Assumptions and rocqchk",
             _rocq_secret_tag_verify_zero_axioms,
             lane="toolchain",
         ),

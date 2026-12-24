@@ -241,7 +241,7 @@ def _dual_kernel_rocq_and_minicic_agreement() -> None:
     ensure(not verdict.assumptions, "independent kernel must report zero assumptions")
     ensure("Definition:id_poly" in verdict.checked_declarations, "missing id_poly verdict")
 
-    # 2. Check the EXACT byte-for-byte same file in Rocq 9.3.0 + Print Assumptions + rocqchk
+    # 2. Check the EXACT byte-for-byte same file in Rocq + Print Assumptions + rocqchk
     solver_ledger.check_kernel_profile(_DUAL_CHECK_GALLINA)
     compiler = [*proofenv.rocq_command(), "-q"]
     with tempfile.TemporaryDirectory(prefix="holdfast-dual-check-") as tmp:

@@ -386,7 +386,7 @@ public u32 Ordinary(u32 x)
         ensure(complete_bad.status == "refused", "complete accepted missing functional coverage")
         ensure(bool(complete_bad.coverage["missing_coverage"]), "complete report omitted missing coverage")
 
-        # Upgrading Core.Math.Helper and App.Ordinary to proved contracts passes Complete + Rocq 9.3.0 + rocqchk.
+        # Upgrading Core.Math.Helper and App.Ordinary to proved contracts passes Complete + Rocq + rocqchk.
         _write_pkg(
             ws,
             "verified-core",

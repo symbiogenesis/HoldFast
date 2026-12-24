@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Behavioral and Rocq 9.3.0 / rocqchk tests for the Q25fp proof harness and MCP server."""
+"""Behavioral and Rocq / rocqchk tests for the Q25fp proof harness and MCP server."""
 
 import contextlib
 import io
@@ -21,7 +21,7 @@ _ROOT = TOOLS.parent
 def _qualify_proof_harness_rocq() -> None:
     report = proof_harness.qualify_proof_harness(_ROOT, replay_rocq=True)
     ensure(report["accepted"] is True, f"qualification failed: {report!r}")
-    ensure(report["rocq_replayed"] is True, "expected live Rocq 9.3.0 replay")
+    ensure(report["rocq_replayed"] is True, "expected live Rocq replay")
     ensure(report["search_disabled"] is True, "expected search_disabled=True")
     ensure(report["attended_human_hours"] is None, f"expected attended_human_hours=None, got {report['attended_human_hours']!r}")
     agent_sec = cast("float", report["agent_loop_seconds"])

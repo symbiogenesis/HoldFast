@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Parser, protocol, elaborator, ownership, borrow, formatter, and Rocq 9.3.0 replay tests for 'Pattern as name'."""
+"""Parser, protocol, elaborator, ownership, borrow, formatter, and Rocq replay tests for 'Pattern as name'."""
 
 from functools import partial
 

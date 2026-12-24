@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
-from toolchain import proof_transfer_trial, rocq_cache, solver_ledger
+from toolchain import proof_transfer_trial, proofenv, rocq_cache, solver_ledger
 
 INDEPENDENT_CASES = True
 ROOT = TOOLS.parent
@@ -29,7 +29,8 @@ def _host_lock_comparison_and_metrics() -> None:
     ensure(meas["theorem_count"] == 13, f"expected 13 audited theorems: {meas}")
 
     lock_audit = cast("dict[str, object]", report["lock_audit"])
-    ensure(lock_audit["rocq_core"] == "rocq-core.9.3.0", f"unexpected rocq-core pin: {lock_audit}")
+    core = f"rocq-core.{proofenv.ROCQ_VERSION}"
+    ensure(lock_audit["rocq_core"] == core, f"unexpected rocq-core pin: {lock_audit}")
     ensure(lock_audit["rocq_stdlib"] == "rocq-stdlib.9.2.0", f"unexpected rocq-stdlib pin: {lock_audit}")
     ensure(lock_audit["minimal_cic_closure_clean"] is True, f"lock closure not clean: {lock_audit}")
 
@@ -51,9 +52,13 @@ def _host_lock_comparison_and_metrics() -> None:
         f"unexpected disposition: {disposition}",
     )
 
-    bad_lock = 'roots: ["rocq-core.9.3.0"]\ninstalled: ["rocq-core.9.3.0" "coq-elpi.2.3.0"]'
+    bad_lock = f'roots: ["{core}"]\ninstalled: ["{core}" "coq-elpi.2.3.0"]'
     bad_audit = proof_transfer_trial.audit_rocq_lock(bad_lock)
+    ensure(bad_audit["package_count"] == 2, "opam roots were counted twice")
     ensure(bad_audit["minimal_cic_closure_clean"] is False, "plugin in lock must fail clean-closure check")
+    stale = f'roots: ["{core}"]\ninstalled: ["rocq-core.9.3.0"]'
+    ensure(not proof_transfer_trial.audit_rocq_lock(stale)["minimal_cic_closure_clean"],
+           "a current root masked an outdated installed prover")
 
     with raises(ValueError):
         proof_transfer_trial._extract_marked_section("(* empty *)", "missing_tag")
@@ -92,7 +97,7 @@ def cases() -> list[Case]:
             _host_lock_comparison_and_metrics,
         ),
         Case(
-            "Q25cg Rocq 9.3.0 + rocqchk replay of baseline, Trocq transfer, and negative controls",
+            "Q25cg Rocq + rocqchk replay of baseline, Trocq transfer, and negative controls",
             _rocq_proof_transfer_replay_and_controls,
             lane="toolchain",
         ),

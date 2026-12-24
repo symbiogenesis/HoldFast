@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Frozen comparison inputs. The fixed-mode fixture is the baseline.
 endpoint = "locked math-2 Gallina"
-locked_prover = "9.3.0"
+locked_prover = "9.3.1"
 domains = ["NatExact", "NatBound"]
 
 # The plate charge is 3 × marks for every natural mark count. The preview

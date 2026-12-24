@@ -5,7 +5,7 @@ Freezes representative quantifier-free obligations from committed HoldFast
 sources, synthesizes untrusted certificates (Farkas LIA, EUF congruence, and
 LRAT-style RUP clausal refutations), binds each obligation in a schema-1 JSON
 record, and replays all discharged theorems offline with search disabled under
-Rocq 9.3.0 (`Print Assumptions` + `rocqchk`).
+Rocq (`Print Assumptions` + `rocqchk`).
 
 Contract owners:
 - [Certificate-producing SMT](../../docs/assurance/verification-strategy.md#certificate-producing-smt)
@@ -2255,7 +2255,7 @@ def audit_solver_license_metadata(metadata: Mapping[str, object]) -> list[str]:
 
 
 # =====================================================================
-# Standalone Rocq 9.3.0 Search-Off Replay & Cold/Warm Timing
+# Standalone Rocq Search-Off Replay & Cold/Warm Timing
 # =====================================================================
 
 
@@ -3173,7 +3173,7 @@ def qualify_smt_trial(
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for Q25fe reflective SMT trial qualification and bundle replay."""
     ap = argparse.ArgumentParser(description="Q25fe reflective SMT certificate trial and offline replay")
-    ap.add_argument("--no-rocq", dest="replay_rocq", action="store_false", help="Skip live Rocq 9.3.0 / rocqchk replay")
+    ap.add_argument("--no-rocq", dest="replay_rocq", action="store_false", help="Skip live Rocq / rocqchk replay")
     ap.add_argument("--output", type=Path, default=None, help="Write JSON trial report / retained bundle to PATH")
     ap.add_argument("--verify-bundle", type=Path, default=None, help="Offline-replay a retained schema-1 JSON bundle")
     ap.add_argument(

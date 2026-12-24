@@ -122,7 +122,7 @@ GUARANTEE_ENDPOINTS: Final[dict[str, dict[str, object]]] = {
         "admitted_locally": True,
         "claim": (
             "HoldFast parsing, dependent elaboration, empty solver-trust ledger, "
-            "minimal CIC profile, and Rocq 9.3.0 / rocqchk replay"
+            f"minimal CIC profile, and Rocq {proofenv.ROCQ_VERSION} / rocqchk replay"
         ),
     },
     "first-slice-c11-compcert-lowered": {

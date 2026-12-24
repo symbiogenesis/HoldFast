@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Bounded engines build axiom-free Gallina for independent Rocq 9.3.0 replay.
+"""Bounded engines build axiom-free Gallina for independent Rocq replay.
 
 - VersionedEGraph tracks branch versions and reconstructs shortest paths by edge count.
 - NatDifferenceLogicProver handles Peano comparisons, guarded offsets and unreachable branches.

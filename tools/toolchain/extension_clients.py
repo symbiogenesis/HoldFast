@@ -2219,7 +2219,7 @@ def qualify_extension_clients(
     ccomp_path: Path | None = None,
     replay_rocq: bool = True,
 ) -> dict[str, object]:
-    """Qualify Q25bg, Q25bi, and Q25bl extension clients against Rocq 9.3.0, C11, and CompCert."""
+    """Qualify Q25bg, Q25bi, and Q25bl extension clients against Rocq, C11, and CompCert."""
     ext_text = EXTENSION_CLIENTS_V.read_text(encoding="utf-8")
     if "graded_cbv_span_carrier" in ext_text:
         raise ValueError("extension_clients.v must not import graded_cbv_span_carrier")

@@ -137,14 +137,15 @@ def _ledger_refuses_kernel_and_proof_bypasses() -> None:
 
 def _prover_version_guard() -> None:
     ensure(
-        solver_ledger.check_prover_version("The Rocq Prover, version 9.3.0") == (9, 3, 0),
-        "patched 9.3.0 prover rejected",
+        solver_ledger.check_prover_version("The Rocq Prover, version 9.3.1") == (9, 3, 1),
+        "patched 9.3.1 prover rejected",
     )
     ensure(
         solver_ledger.check_prover_version("The Rocq Prover, version 9.4.1") == (9, 4, 1),
         "newer 9.4.1 prover rejected",
     )
     for bad in (
+        "The Rocq Prover, version 9.3.0",
         "The Rocq Prover, version 9.2.0",
         "The Coq Proof Assistant, version 8.20.1",
         "unknown output",
@@ -304,8 +305,10 @@ def _runtime_tcb_and_bug_register() -> None:
            "critical-bug register reported unexpected findings on tools/opam/rocq.lock")
     with raises(ValueError, msg="lock missing zarith was accepted"):
         solver_ledger.locked_runtime_tcb(lock_text.replace('"zarith.', '"other.'))
-    findings = solver_ledger.verify_critical_bug_register(lock_text.replace('"rocq-core.9.3.0"', '"rocq-core.9.2.0"'))
-    ensure(bool(findings), "mismatched rocq-core version passed critical-bug register")
+    for package in ("rocq-core", "rocq-runtime"):
+        stale = lock_text.replace(f'"{package}.{tcb[package]}"', f'"{package}.9.3.0"')
+        findings = solver_ledger.verify_critical_bug_register(stale)
+        ensure(any(package in finding for finding in findings), f"stale {package} passed critical-bug register")
 
 
 def _rocqchk_isolation_and_context_refusal() -> None:

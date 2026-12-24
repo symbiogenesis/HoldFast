@@ -227,9 +227,9 @@ def check_kernel_profile(gallina: str, *, allow_cofixpoint: bool = False) -> Non
 
 
 def check_prover_version(
-    version_output: str, minimum: tuple[int, int, int] = (9, 3, 0),
+    version_output: str, minimum: tuple[int, int, int] = (9, 3, 1),
 ) -> tuple[int, int, int]:
-    """Verify the Rocq prover meets the minimum patched kernel version (9.3.0+ fixes #22382)."""
+    """Require a kernel with the guard-checker fixes in the advisory register."""
     match = _VERSION_RE.search(version_output)
     if match is None:
         raise ValueError(f"could not parse Rocq prover version from {version_output!r}")
@@ -480,8 +480,9 @@ def locked_runtime_tcb(lock_text: str) -> dict[str, str]:
         if len(versions) != 1:
             raise ValueError(f"rocq.lock must pin one {package} version, found {sorted(versions)!r}")
         tcb[package] = versions.pop()
-    if tcb["rocq-core"] != proofenv.ROCQ_VERSION:
-        raise ValueError(f"rocq.lock pins rocq-core {tcb['rocq-core']}, expected {proofenv.ROCQ_VERSION}")
+    for package in ("rocq-core", "rocq-runtime"):
+        if tcb[package] != proofenv.ROCQ_VERSION:
+            raise ValueError(f"rocq.lock pins {package} {tcb[package]}, expected {proofenv.ROCQ_VERSION}")
     if tcb["ocaml-base-compiler"] != proofenv.ROCQ_OCAML_VERSION:
         raise ValueError(
             f"rocq.lock pins ocaml-base-compiler {tcb['ocaml-base-compiler']}, expected {proofenv.ROCQ_OCAML_VERSION}"
@@ -506,6 +507,14 @@ ROCQ_CRITICAL_BUG_REGISTER: tuple[ProverAdvisory, ...] = (
         advisory_id="rocq-22382",
         source="https://github.com/rocq-prover/rocq/issues/22382",
         summary="CVE-2026-72705 guard-checker bug accepting False in Rocq 9.2.0",
+        affected_feature="Fixpoint guard checker",
+        mitigation="check_prover_version",
+        lock_rocq_version=proofenv.ROCQ_VERSION,
+    ),
+    ProverAdvisory(
+        advisory_id="rocq-9.3.1-guard",
+        source="https://github.com/rocq-prover/rocq/blob/master/dev/doc/critical-bugs.md#guard-condition",
+        summary="Rocq 9.3.0 guard checks used incorrect environments (#22645, #22762, #22763)",
         affected_feature="Fixpoint guard checker",
         mitigation="check_prover_version",
         lock_rocq_version=proofenv.ROCQ_VERSION,

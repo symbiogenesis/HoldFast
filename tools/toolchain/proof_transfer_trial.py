@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import Final
 
-from toolchain import quotient_transfer, rocq_cache, solver_ledger
+from toolchain import proofenv, quotient_transfer, rocq_cache, solver_ledger
 
 PROOF_TRANSFER_TRIAL_V: Final = Path("tools/rocq/proof_transfer_trial.v")
 QUOTIENT_TRANSFER_V: Final = Path("tools/rocq/quotient_transfer.v")
@@ -41,7 +41,7 @@ UPSTREAM_COMPARISON: Final[tuple[dict[str, object], ...]] = (
         "license": "CeCILL-B / MIT",
         "required_closure": "MathComp + Hierarchy-Builder + ParamCoq",
         "external_plugins": True,
-        "locked_rocq_9_3_0_compatible": False,
+        "locked_rocq_compatible": False,
         "disposition": "declined",
     },
     {
@@ -50,16 +50,16 @@ UPSTREAM_COMPARISON: Final[tuple[dict[str, object], ...]] = (
         "license": "MIT",
         "required_closure": "Coq-Elpi + Hierarchy-Builder plugin",
         "external_plugins": True,
-        "locked_rocq_9_3_0_compatible": False,
+        "locked_rocq_compatible": False,
         "disposition": "declined",
     },
     {
         "candidate": "HoldFast QuotientTransfer",
         "version": "in-tree (Q25cg/Q25ep)",
         "license": "Apache-2.0",
-        "required_closure": "Rocq 9.3.0 + rocq-stdlib 9.2.0 (minimal CIC, zero plugins/axioms)",
+        "required_closure": f"Rocq {proofenv.ROCQ_VERSION} + rocq-stdlib 9.2.0 (minimal CIC, zero plugins/axioms)",
         "external_plugins": False,
-        "locked_rocq_9_3_0_compatible": True,
+        "locked_rocq_compatible": True,
         "disposition": "adopted",
     },
 )
@@ -69,7 +69,7 @@ TRIAL_DISPOSITION: Final[dict[str, str]] = {
     "summary": (
         "Keep the native explicit-relation baseline in the package trial and adopt "
         "HoldFast's zero-axiom in-tree QuotientTransfer (R0-R4) for parametric transfer; "
-        "decline pulling CoqEAL or Trocq-Elpi plugins into the locked Rocq 9.3.0 TCB."
+        "decline pulling CoqEAL or Trocq-Elpi plugins into the locked Rocq TCB."
     ),
 }
 
@@ -122,13 +122,16 @@ def _extract_marked_section(text: str, tag: str) -> str:
 
 
 def audit_rocq_lock(lock_text: str) -> dict[str, object]:
-    """Verify the locked Rocq 9.3.0 minimal CIC opam closure contains zero transfer plugins."""
-    packages = _QUOTED_PKG_RE.findall(lock_text)
+    """Verify the locked Rocq minimal CIC opam closure contains zero transfer plugins."""
+    installed = re.search(r"^installed:\s*\[([^]]*)\]", lock_text, re.MULTILINE)
+    if installed is None:
+        raise ValueError("Rocq lock is missing its installed package list")
+    packages = _QUOTED_PKG_RE.findall(installed[1])
     rocq_core = next((pkg for pkg in packages if pkg.startswith("rocq-core.")), "")
     rocq_stdlib = next((pkg for pkg in packages if pkg.startswith("rocq-stdlib.")), "")
     plugin_hits = [
         pkg
-        for pkg in packages
+        for pkg in _QUOTED_PKG_RE.findall(lock_text)
         if any(tok in pkg.lower() for tok in _EXCLUDED_PLUGIN_TOKENS)
     ]
     return {
@@ -136,7 +139,7 @@ def audit_rocq_lock(lock_text: str) -> dict[str, object]:
         "rocq_stdlib": rocq_stdlib,
         "package_count": len(packages),
         "external_transfer_plugins": plugin_hits,
-        "minimal_cic_closure_clean": bool(rocq_core == "rocq-core.9.3.0" and not plugin_hits),
+        "minimal_cic_closure_clean": rocq_core == f"rocq-core.{proofenv.ROCQ_VERSION}" and not plugin_hits,
     }
 
 

@@ -2108,7 +2108,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     assurance_policy = assurance.add_mutually_exclusive_group()
     assurance_policy.add_argument("--preset", choices=("safe", "contracted", "complete"), default="complete")
     assurance_policy.add_argument("--policy", type=Path, help="root TOML or JSON policy with preset and foreign grants")
-    assurance.add_argument("--replay-rocq", "--replay", action="store_true", help="replay emitted Gallina in Rocq 9.3.0 with rocqchk")
+    assurance.add_argument("--replay-rocq", "--replay", action="store_true", help="replay emitted Gallina in Rocq with rocqchk")
     assurance_reports = assurance.add_mutually_exclusive_group()
     assurance_reports.add_argument("--show", metavar="MODULE.NAME", help="review a checked statement with --replay-rocq")
     assurance_reports.add_argument("--previous-report", type=Path, help="prior report JSON to check against flag-only downgrades")
@@ -2172,7 +2172,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     codec.add_argument("--emit-source", action="store_true", help="include generated HoldFast source in JSON output")
     codec.add_argument("--qualify", action="store_true", help="run the Q25cx frozen description protocol and C11/CompCert codec qualification")
     codec.add_argument("--ccomp", type=Path, help="optional FreeHold ccomp executable (used with --qualify)")
-    _add_rocq_opt_out(codec, help_text="skip Rocq 9.3.0 / rocqchk theorem replay (used with --qualify)")
+    _add_rocq_opt_out(codec, help_text="skip Rocq / rocqchk theorem replay (used with --qualify)")
     math_inspection = commands.add_parser(
         "inspect-math", help="export or offline-verify versioned mathematical compiler inspection snapshots",
     )
@@ -2238,7 +2238,7 @@ def _argument_parser() -> argparse.ArgumentParser:
                           help="omit the proof that the operation respects the equivalence relation")
     quotient.add_argument("--spec", type=Path, help="optional JSON input specification")
     quotient.add_argument("--source", type=Path, help="optional HoldFast surface .hf quotient module to lower and replay")
-    _add_rocq_opt_out(quotient, help_text="skip Rocq 9.3.0 / rocqchk theorem replay (used with --source)")
+    _add_rocq_opt_out(quotient, help_text="skip Rocq / rocqchk theorem replay (used with --source)")
     information_flow = commands.add_parser("check-ifc", help="check noninterference and constant-time leakage contracts")
     information_flow.set_defaults(report_handler=_run_check_ifc)
     information_flow.add_argument("--secret-branch", action="store_true",
@@ -2638,7 +2638,7 @@ def _argument_parser() -> argparse.ArgumentParser:
     optimize_native_ir.add_argument("source", type=Path)
     native_optimization = commands.add_parser(
         "check-native-opt",
-        help="qualify verified NativeStage0Opt IR passes with Rocq 9.3.0 / rocqchk proofs and controls",
+        help="qualify verified NativeStage0Opt IR passes with Rocq / rocqchk proofs and controls",
     )
     native_optimization.set_defaults(report_handler=_run_check_native_opt)
     _add_rocq_opt_out(native_optimization)

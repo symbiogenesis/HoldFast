@@ -932,7 +932,7 @@ def _compare_six_scenarios(
 
 
 def _replay_rocq_trial(root: Path) -> dict[str, object]:
-    """Verify `tools/rocq/opaque_loan_trial.v` under Rocq 9.3.0 + `Print Assumptions` + `rocqchk`."""
+    """Verify `tools/rocq/opaque_loan_trial.v` under Rocq + `Print Assumptions` + `rocqchk`."""
     v_path = root / OPAQUE_LOAN_TRIAL_V
     source_text = v_path.read_text(encoding="utf-8")
     solver_ledger.check_kernel_profile(source_text)
@@ -1030,7 +1030,7 @@ def qualify_opaque_loan_trial(root: Path, *, replay_rocq: bool = True) -> dict[s
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point for the Q25fg opaque loan interface trial."""
     argp = argparse.ArgumentParser(description="Run the Q25fg separate-package opaque loan interface trial.")
-    argp.add_argument("--no-rocq", dest="replay_rocq", action="store_false", help="Skip Rocq 9.3.0 + rocqchk replay.")
+    argp.add_argument("--no-rocq", dest="replay_rocq", action="store_false", help="Skip Rocq + rocqchk replay.")
     argp.add_argument("--output", type=Path, help="Optional JSON output file path.")
     args = argp.parse_args(argv)
 
