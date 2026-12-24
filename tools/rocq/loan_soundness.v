@@ -616,7 +616,7 @@ Proof.
                                  | None => None
                                  end
                    end) as [root_id |] eqn:Hpar; [| discriminate].
-    all: destruct (forallb (borrow_compatible _ parent p) (st_loans st0)); [| discriminate].
+    all: destruct (grants_allow (st_loans st0) _ parent p); [| discriminate].
     all: inversion Hexec; subst; clear Hexec.
     all: cbn [st_loans st_mem st_refs].
     all: split; [constructor; [destruct parent; rewrite ?set_loan_suspended_ids; now apply has_loan_false_notin |
@@ -647,7 +647,7 @@ Proof.
                             | None => None
                             end
               end); [| discriminate].
-    destruct (forallb (borrow_compatible LReserved parent p) (st_loans st0)); [| discriminate].
+    destruct (grants_allow (st_loans st0) LReserved parent p); [| discriminate].
     inversion Hexec; subst; clear Hexec; split; [| split]; cbn.
     + constructor; [now apply has_loan_false_notin | exact Hnd].
     + intros le [<- | Hin]; split; cbn.
@@ -659,7 +659,7 @@ Proof.
   - (* OpActivate *)
     destruct (lookup_loan (st_loans st0) l) as [le |] eqn:Hlk; [| discriminate].
     destruct (loan_active le && loan_mode_beq (ln_mode le) LReserved && addr_valid_b (st_mem st0) (ln_addr le)); [| discriminate].
-    destruct (forallb _ (st_loans st0)); [| discriminate].
+    destruct (grants_allow (st_loans st0) LExclusive (Some l) (ln_place le)); [| discriminate].
     inversion Hexec; subst; clear Hexec; split; [| split]; cbn.
     + destruct (ln_parent le); [rewrite set_loan_suspended_ids |];
         rewrite set_loan_mode_ids; exact Hnd.
@@ -697,13 +697,7 @@ Proof.
       destruct (read_scalar_mem (st_mem st0) p); inversion Hexec; subst;
         split; [exact Hnd | split; [exact Hloans | exact Hrefs]].
   - (* OpStableWrite *)
-    destruct (match via with
-              | Some l => match lookup_loan (st_loans st0) l with
-                          | Some le => loan_active le && (loan_mode_beq (ln_mode le) LExclusive || loan_mode_beq (ln_mode le) LSharedMut) && within_b p (ln_place le) && addr_valid_b (st_mem st0) (ln_addr le)
-                          | None => false
-                          end
-              | None => direct_write_ok p (st_loans st0)
-              end); [| discriminate].
+    destruct (write_ok st0 p via LExclusive); [| discriminate].
     destruct (write_stable_mem (st_mem st0) p v) as [m' |] eqn:Hw; [| discriminate].
     inversion Hexec; subst; clear Hexec; split; [| split]; cbn.
     + exact Hnd.
@@ -720,7 +714,7 @@ Proof.
     + intros le Hin; split; [exact (proj1 (Hloans le Hin)) |].
       intro Hlive.
       unfold no_overlapping_loan_at in Hno. rewrite forallb_forall in Hno.
-      specialize (Hno le Hin). rewrite Hlive in Hno; cbn in Hno.
+      specialize (Hno le Hin).
       destruct (Hloans le Hin) as [Hmatch Hvalid].
       eapply write_unstable_mem_preserves_disjoint_addr;
         [exact Hno | exact Hmatch | exact Hw | exact (Hvalid Hlive)].
@@ -728,13 +722,7 @@ Proof.
       eapply invalidate_refs_preserves_facts; [| exact Hrefs | exact Hin].
       intros rp0 Hdisj. eapply write_unstable_mem_frame; [exact Hdisj | exact Hw].
   - (* OpTagPreservingUnionWrite *)
-    destruct (match via with
-              | Some l => match lookup_loan (st_loans st0) l with
-                          | Some le => loan_active le && (loan_mode_beq (ln_mode le) LExclusive || loan_mode_beq (ln_mode le) LSharedMut) && within_b pu (ln_place le) && addr_valid_b (st_mem st0) (ln_addr le)
-                          | None => false
-                          end
-              | None => no_overlapping_exclusive_or_reserved pu None (st_loans st0)
-              end); [| discriminate].
+    destruct (write_ok st0 pu via LSharedMut); [| discriminate].
     destruct (write_tag_preserving_mem (st_mem st0) pu expected_tag new_payload) as [m' |] eqn:Hw;
       [| discriminate].
     inversion Hexec; subst; clear Hexec; split; [| split]; cbn.
@@ -746,16 +734,10 @@ Proof.
       eapply invalidate_refs_preserves_facts; [| exact Hrefs | exact Hin].
       intros rp0 Hdisj. eapply write_tag_preserving_mem_frame; [exact Hdisj | exact Hw].
   - (* OpCapPreservingPush *)
-    destruct (match via with
-              | Some l => match lookup_loan (st_loans st0) l with
-                          | Some le => loan_active le && (loan_mode_beq (ln_mode le) LExclusive || loan_mode_beq (ln_mode le) LSharedMut) && within_b pc (ln_place le) && addr_valid_b (st_mem st0) (ln_addr le) && no_overlapping_exclusive_or_reserved pc (Some l) (st_loans st0)
-                          | None => false
-                          end
-              | None => no_overlapping_exclusive_or_reserved pc None (st_loans st0)
-              end); [| discriminate].
+    destruct (write_ok st0 pc via LSharedMut); [| discriminate].
     destruct (push_cap_preserving_mem (st_mem st0) pc new_elem) as [[m' old_len] |] eqn:Hw;
       [| discriminate].
-    destruct (forallb _ (st_loans st0)); [| discriminate].
+    destruct (grants_allow (st_loans st0) LExclusive via (PElem pc old_len)); [| discriminate].
     inversion Hexec; subst; clear Hexec; split; [| split]; cbn.
     + exact Hnd.
     + intros le Hin; split; [exact (proj1 (Hloans le Hin)) |].
@@ -1245,10 +1227,8 @@ Theorem two_phase_borrow_sound :
     (forall v, exec_step st_res (OpStableWrite p None v) = None) /\
     (exec_step st_res (OpUnstableWrite p UDrop) = None) /\
     (forall l2 orig2, exec_step st_res (OpBorrow l2 orig2 None p LExclusive) = None) /\
-    (* 3. Activate succeeds cleanly when no overlapping active loan conflicts *)
-    (forallb (fun other =>
-      if Nat.eqb (ln_id other) l then true
-      else borrow_compatible LExclusive parent p other) (st_loans st_res) = true ->
+    (* 3. Activation requires separation from every grant outside this chain. *)
+    (grants_allow (st_loans st_res) LExclusive (Some l) p = true ->
       exists st_act,
         Step st_res (OpActivate l) st_act /\
         exists le_act,
@@ -1273,7 +1253,7 @@ Proof.
                           | None => None
                           end
             end) as [root_id |] eqn:Hpar; [| discriminate].
-  destruct (forallb (borrow_compatible LReserved parent p) (st_loans st)) eqn:Hcompat;
+  destruct (grants_allow (st_loans st) LReserved parent p) eqn:Hcompat;
     [| discriminate].
   inversion Hexec; subst; clear Hexec.
   set (le_res := {|
@@ -1294,7 +1274,8 @@ Proof.
     rewrite Hdrok', Hread; reflexivity.
   - (* 2a. Reserve rejects StableWrite *)
     intro v. cbn [exec_step st_loans].
-    unfold direct_write_ok; cbn. rewrite Hself; cbn. reflexivity.
+    unfold write_ok, grants_allow; cbn.
+    rewrite Hself; reflexivity.
   - (* 2b. Reserve rejects UnstableWrite UDrop *)
     cbn [exec_step st_loans].
     unfold no_overlapping_loan_at; cbn. rewrite Hself; cbn. reflexivity.
@@ -1302,22 +1283,23 @@ Proof.
     intros l2 orig2. cbn [exec_step st_loans st_mem].
     destruct (has_loan (le_res :: st_loans st) l2); [reflexivity |].
     rewrite Hres.
-    unfold borrow_compatible at 1; cbn. rewrite Hself; cbn. reflexivity.
+    unfold grants_allow; cbn.
+    rewrite Hself; reflexivity.
   - (* 3. Activate succeeds cleanly *)
     intro Hact_compat.
-    cbn [st_loans forallb] in Hact_compat. unfold le_res at 1 in Hact_compat.
-    cbn [ln_id] in Hact_compat. rewrite Nat.eqb_refl in Hact_compat.
-    cbn [andb] in Hact_compat. cbv iota in Hact_compat.
+    cbn [st_loans] in Hact_compat.
     assert (Had : addr_valid_b (st_mem st) addr = true) by (eapply resolve_addr_valid; eauto).
     assert (Hex_act : exists st_act, exec_step {| st_mem := st_mem st; st_loans := le_res :: st_loans st; st_refs := st_refs st; st_next_bid := st_next_bid st |} (OpActivate l) = Some st_act).
-    { cbn [exec_step st_loans st_mem]. rewrite Hfind_l; cbn.
-      rewrite Had; cbn. rewrite Hact_compat, Nat.eqb_refl. eexists; reflexivity. }
+    { cbn [exec_step st_loans st_mem]. rewrite Hfind_l.
+      cbn [le_res loan_active loan_mode_beq ln_suspended ln_returned ln_mode ln_addr ln_place negb andb].
+      rewrite Had, Hact_compat. eexists; reflexivity. }
     destruct Hex_act as [st_act Hact_exec].
     exists st_act; split; [constructor; exact Hact_exec |].
     cbn [exec_step st_loans st_mem] in Hact_exec.
-    rewrite Hfind_l in Hact_exec; cbn in Hact_exec.
-    rewrite Had in Hact_exec; cbn in Hact_exec.
-    rewrite Hact_compat, Nat.eqb_refl in Hact_exec.
+    rewrite Hfind_l in Hact_exec.
+    cbn [le_res loan_active loan_mode_beq ln_suspended ln_returned ln_mode ln_addr ln_place negb andb] in Hact_exec.
+    rewrite Had, Hact_compat in Hact_exec; cbn in Hact_exec.
+    rewrite Nat.eqb_refl in Hact_exec.
     inversion Hact_exec; subst; clear Hact_exec.
     set (le_act := {|
       ln_id := l; ln_origin := orig; ln_parent := parent; ln_root_loan := root_id;
@@ -1610,12 +1592,9 @@ Proof.
       assert (Hwf2 : state_wf st2)
         by (eapply step_preserves_state_wf; [exact Hwf1 | constructor; exact Hstep2]).
       cbn [exec_step] in Hstep2.
+      destruct (write_ok _ sub_p (Some next_id) LExclusive) eqn:Hperm; [| discriminate].
       rewrite Hst1_loans in *.
       cbn [st_mem] in Hstep2.
-      rewrite Hcur1 in Hstep2. unfold ce1 in Hstep2.
-      cbn [loan_active loan_mode_beq ln_mode ln_suspended ln_returned ln_place ln_addr orb andb] in Hstep2.
-      rewrite within_refl in Hstep2; cbn [negb andb] in Hstep2; cbv iota in Hstep2.
-      destruct (addr_valid_b (st_mem st0) addr1) eqn:Hva1; cbv iota in Hstep2; [| discriminate].
       destruct (write_stable_mem (st_mem st0) sub_p v) as [m2 |] eqn:Hwm2; cbv iota in Hstep2; [| discriminate].
       inversion Hstep2; subst; clear Hstep2.
       specialize (IH _ root_le next_id ce1 st_k cid_k
@@ -1638,6 +1617,29 @@ Qed.
 (* ================================================================= *)
 (* 6. Theorem 5: Symbolic Disjoint Write Frame                       *)
 (* ================================================================= *)
+
+Lemma exclusive_write_checks_other_grants : forall st wp id writer v st' other,
+  lookup_loan (st_loans st) id = Some writer ->
+  ln_mode writer = LExclusive ->
+  Step st (OpStableWrite wp (Some id) v) st' ->
+  In other (st_loans st) ->
+  ~ In (ln_id other) (grant_chain (st_loans st) (Some id)) ->
+  places_disjoint wp (ln_place other).
+Proof.
+  intros st wp id writer v st' other Hw Hmode Hstep Hin Hoff.
+  inversion Hstep as [? ? ? Hexec]; subst.
+  cbn [exec_step] in Hexec.
+  destruct (write_ok st wp (Some id) LExclusive) eqn:Hok; [| discriminate].
+  unfold write_ok in Hok. rewrite Hw, Hmode in Hok.
+  apply andb_true_iff in Hok as [_ Hcheck].
+  unfold grants_allow in Hcheck. apply forallb_forall with (x := other) in Hcheck; [| exact Hin].
+  unfold borrow_compatible in Hcheck.
+  destruct (existsb _ _) eqn:Hchain.
+  - apply existsb_exists in Hchain as [ancestor [Ha Heq]].
+    apply Nat.eqb_eq in Heq. subst ancestor. contradiction.
+  - unfold places_disjoint.
+    destruct (places_disjoint_b wp (ln_place other)); [reflexivity | discriminate].
+Qed.
 
 Theorem symbolic_disjoint_write_frame :
   forall st wp via val st' le,
@@ -1673,18 +1675,7 @@ Proof.
     - apply places_disjoint_sym. now apply places_disjoint_elem_slice. }
   inversion Hstep as [? ? ? Hexec]; subst.
   cbn [exec_step] in Hexec.
-  destruct (match via with
-            | Some l =>
-                match lookup_loan (st_loans st) l with
-                | Some le0 =>
-                    loan_active le0 &&
-                    (loan_mode_beq (ln_mode le0) LExclusive || loan_mode_beq (ln_mode le0) LSharedMut) &&
-                    within_b wp (ln_place le0) &&
-                    addr_valid_b (st_mem st) (ln_addr le0)
-                | None => false
-                end
-            | None => direct_write_ok wp (st_loans st)
-            end) eqn:Hperm; [| discriminate].
+  destruct (write_ok st wp via LExclusive); [| discriminate].
   destruct (write_stable_mem (st_mem st) wp val) as [m' |] eqn:Hwm; [| discriminate].
   inversion Hexec; subst; clear Hexec.
   pose proof Hwf' as [_ [Hloans' _]].
@@ -1716,11 +1707,8 @@ Proof.
   intros st wp w_id w_le val st' Hwf Hw Hmode Hstep.
   assert (Hwf' : state_wf st') by (eapply step_preserves_state_wf; eassumption).
   inversion Hstep as [? ? ? Hexec]; subst.
-  cbn [exec_step] in Hexec. rewrite Hw in Hexec.
-  destruct (loan_active w_le &&
-            (loan_mode_beq (ln_mode w_le) LExclusive || loan_mode_beq (ln_mode w_le) LSharedMut) &&
-            within_b wp (ln_place w_le) &&
-            addr_valid_b (st_mem st) (ln_addr w_le)); [| discriminate].
+  cbn [exec_step] in Hexec.
+  destruct (write_ok st wp (Some w_id) LExclusive); [| discriminate].
   destruct (write_stable_mem (st_mem st) wp val) as [m' |] eqn:Hwm; [| discriminate].
   inversion Hexec; subst; clear Hexec.
   pose proof Hwf' as [_ [Hloans' _]].
@@ -1777,11 +1765,8 @@ Proof.
   intros st wp w_id w_le val st' Hwf Hw Hmode Hstep.
   assert (Hwf' : state_wf st') by (eapply step_preserves_state_wf; eassumption).
   inversion Hstep as [? ? ? Hexec]; subst.
-  cbn [exec_step] in Hexec. rewrite Hw in Hexec.
-  destruct (loan_active w_le &&
-            (loan_mode_beq (ln_mode w_le) LExclusive || loan_mode_beq (ln_mode w_le) LSharedMut) &&
-            within_b wp (ln_place w_le) &&
-            addr_valid_b (st_mem st) (ln_addr w_le)); [| discriminate].
+  cbn [exec_step] in Hexec.
+  destruct (write_ok st wp (Some w_id) LExclusive); [| discriminate].
   destruct (write_stable_mem (st_mem st) wp val) as [m' |] eqn:Hwm; [| discriminate].
   inversion Hexec; subst; clear Hexec.
   pose proof Hwf' as [_ [_ Hrefs']].
@@ -1833,18 +1818,7 @@ Proof.
   assert (Hwf' : state_wf st') by (eapply step_preserves_state_wf; eassumption).
   inversion Hstep as [? ? ? Hexec]; subst.
   cbn [exec_step] in Hexec.
-  destruct (match via with
-            | Some l =>
-                match lookup_loan (st_loans st) l with
-                | Some le =>
-                    loan_active le &&
-                    (loan_mode_beq (ln_mode le) LExclusive || loan_mode_beq (ln_mode le) LSharedMut) &&
-                    within_b pu (ln_place le) &&
-                    addr_valid_b (st_mem st) (ln_addr le)
-                | None => false
-                end
-            | None => no_overlapping_exclusive_or_reserved pu None (st_loans st)
-            end); [| discriminate].
+  destruct (write_ok st pu via LSharedMut); [| discriminate].
   destruct (write_tag_preserving_mem (st_mem st) pu expected_tag new_payload) as [m' |] eqn:Hwt;
     [| discriminate].
   inversion Hexec; subst; clear Hexec.
@@ -1894,25 +1868,10 @@ Proof.
   assert (Hwf' : state_wf st') by (eapply step_preserves_state_wf; eassumption).
   inversion Hstep as [? ? ? Hexec]; subst.
   cbn [exec_step] in Hexec.
-  destruct (match via with
-            | Some l =>
-                match lookup_loan (st_loans st) l with
-                | Some le =>
-                    loan_active le &&
-                    (loan_mode_beq (ln_mode le) LExclusive || loan_mode_beq (ln_mode le) LSharedMut) &&
-                    within_b pc (ln_place le) &&
-                    addr_valid_b (st_mem st) (ln_addr le) &&
-                    no_overlapping_exclusive_or_reserved pc (Some l) (st_loans st)
-                | None => false
-                end
-            | None => no_overlapping_exclusive_or_reserved pc None (st_loans st)
-            end); [| discriminate].
+  destruct (write_ok st pc via LSharedMut); [| discriminate].
   destruct (push_cap_preserving_mem (st_mem st) pc new_elem) as [[m' old_len] |] eqn:Hp;
     [| discriminate].
-  destruct (forallb (fun le =>
-    if option_nat_eqb via (Some (ln_id le)) then true
-    else if negb (loan_active le) then true
-    else places_disjoint_b (PElem pc old_len) (ln_place le)) (st_loans st)); [| discriminate].
+  destruct (grants_allow (st_loans st) LExclusive via (PElem pc old_len)); [| discriminate].
   inversion Hexec; subst; clear Hexec.
   pose proof Hwf' as [_ [Hloans' Hrefs']].
   cbn [st_loans st_mem st_refs] in Hloans', Hrefs'.
@@ -2071,6 +2030,76 @@ Definition ex_vec_init_mem : memory :=
 Definition ex_shared_mut_init_mem : memory :=
   [(1, {| oe_borrowed := false;
           oe_val := VContainer 30 4 [VScalar 5; VScalar 9] |})].
+
+Module GrantTraces.
+
+Definition root := PRoot 1.
+Definition a := PElem root 0.
+Definition b := PElem root 1.
+
+Fixpoint run (st : machine_state) (ops : list step_op) : option machine_state :=
+  match ops with
+  | [] => Some st
+  | op :: rest =>
+      match exec_step st op with
+      | Some next => run next rest
+      | None => None
+      end
+  end.
+
+Definition initial : machine_state :=
+  {| st_mem := ex_vec_init_mem; st_loans := []; st_refs := []; st_next_bid := 50 |}.
+
+Definition writes (st : machine_state) (ops : list step_op) (p : place) (v : nat) : Prop :=
+  match run st ops with
+  | Some out => read_scalar_mem (st_mem out) p = Some v
+  | None => False
+  end.
+
+Example shared_child_protects_its_footprint :
+  match run initial [OpBorrow 1 1 None root LExclusive; OpBorrow 2 2 (Some 1) b LShared] with
+  | Some st =>
+      exec_step st (OpStableWrite b (Some 1) 30) = None /\
+      writes st [OpStableWrite a (Some 1) 31; OpRead b (Some 2)] a 31 /\
+      writes st [OpEndLoan 2; OpStableWrite b (Some 1) 30] b 30
+  | None => False
+  end.
+Proof. vm_compute. repeat split; reflexivity. Qed.
+
+Example reservation_protects_against_parent :
+  match run initial [OpBorrow 1 1 None root LExclusive; OpReserve 2 2 (Some 1) b] with
+  | Some st =>
+      exec_step st (OpStableWrite b (Some 1) 30) = None /\
+      exec_step st (OpRead b (Some 1)) = Some st /\
+      writes st [OpStableWrite a (Some 1) 31; OpActivate 2; OpStableWrite b (Some 2) 32] b 32 /\
+      writes st [OpCancelReservation 2; OpStableWrite b (Some 1) 33] b 33
+  | None => False
+  end.
+Proof. vm_compute. repeat split; reflexivity. Qed.
+
+Example reservation_blocks_existing_shared_mutator :
+  match run initial [OpBorrow 1 1 None root LSharedMut; OpReserve 2 2 None b] with
+  | Some st =>
+      exec_step st (OpStableWrite b (Some 1) 30) = None /\
+      exec_step st (OpActivate 2) = None /\
+      writes st [OpEndLoan 1; OpActivate 2; OpStableWrite b (Some 2) 32] b 32
+  | None => False
+  end.
+Proof. vm_compute. repeat split; reflexivity. Qed.
+
+Example suspended_ancestor_still_excludes_outsiders :
+  match run initial [OpBorrow 1 1 None root LExclusive; OpBorrow 2 2 (Some 1) a LExclusive] with
+  | Some st =>
+      exec_step st (OpBorrow 3 3 None b LExclusive) = None /\
+      exec_step st (OpReserve 3 3 None b) = None /\
+      exec_step st (OpRead b None) = None /\
+      writes st [OpBorrow 3 3 (Some 2) a LExclusive; OpStableWrite a (Some 3) 35;
+                 OpEndLoan 3; OpEndLoan 2; OpStableWrite b (Some 1) 36] b 36
+  | None => False
+  end.
+Proof. vm_compute. repeat split; reflexivity. Qed.
+
+End GrantTraces.
 
 Example cert_pos_tag_preserving_union :
   check_loan_certificate

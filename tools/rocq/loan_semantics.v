@@ -2171,17 +2171,27 @@ Definition set_loan_returned (loans : list loan_entry) (l : loan_id) : list loan
 Definition remove_loan (loans : list loan_entry) (l : loan_id) : list loan_entry :=
   filter (fun le => negb (Nat.eqb (ln_id le) l)) loans.
 
-Definition option_nat_eqb (a b : option nat) : bool :=
-  match a, b with
-  | None, None => true
-  | Some x, Some y => Nat.eqb x y
-  | _, _ => false
+(* A suspended grant still protects its footprint against other routes.
+   Only a reborrow through that grant can use it as authority. The loan
+   count bounds ancestry traversal even on malformed certificate inputs.
+   [Loan rules](../../docs/language/core-design.md#loans-and-control-flow) *)
+Fixpoint grant_chain_aux (loans : list loan_entry) (fuel : nat)
+    (via : option loan_id) : list loan_id :=
+  match via, fuel with
+  | Some id, S n =>
+      match lookup_loan loans id with
+      | Some le => id :: grant_chain_aux loans n (ln_parent le)
+      | None => []
+      end
+  | _, _ => []
   end.
 
-Definition borrow_compatible (new_mode : loan_mode) (parent : option loan_id)
+Definition grant_chain (loans : list loan_entry) (via : option loan_id) : list loan_id :=
+  grant_chain_aux loans (length loans) via.
+
+Definition borrow_compatible (new_mode : loan_mode) (chain : list loan_id)
     (p : place) (other : loan_entry) : bool :=
-  if option_nat_eqb parent (Some (ln_id other)) then true
-  else if negb (loan_active other) then true
+  if existsb (Nat.eqb (ln_id other)) chain then true
   else if places_disjoint_b p (ln_place other) then true
   else match new_mode, ln_mode other with
        | LShared, LShared => true
@@ -2193,6 +2203,10 @@ Definition borrow_compatible (new_mode : loan_mode) (parent : option loan_id)
        | LReserved, LSharedMut => true
        | _, _ => false
        end.
+
+Definition grants_allow (loans : list loan_entry) (mode : loan_mode)
+    (via : option loan_id) (p : place) : bool :=
+  forallb (borrow_compatible mode (grant_chain loans via) p) loans.
 
 Definition can_borrow_from_parent (new_mode : loan_mode) (parent_mode : loan_mode) : bool :=
   match new_mode, parent_mode with
@@ -2208,33 +2222,30 @@ Definition can_borrow_from_parent (new_mode : loan_mode) (parent_mode : loan_mod
 
 Definition direct_read_ok (p : place) (loans : list loan_entry) : bool :=
   forallb (fun le =>
-    if negb (loan_active le) then true
-    else if places_disjoint_b p (ln_place le) then true
+    if places_disjoint_b p (ln_place le) then true
     else match ln_mode le with
          | LShared | LSharedMut | LReserved => true
          | LExclusive => false
          end) loans.
 
-Definition direct_write_ok (p : place) (loans : list loan_entry) : bool :=
-  forallb (fun le =>
-    if negb (loan_live le) then true
-    else places_disjoint_b p (ln_place le)) loans.
-
-Definition no_overlapping_exclusive_or_reserved (p : place) (except_id : option loan_id)
-    (loans : list loan_entry) : bool :=
-  forallb (fun le =>
-    if option_nat_eqb except_id (Some (ln_id le)) then true
-    else if negb (loan_active le) then true
-    else if places_disjoint_b p (ln_place le) then true
-    else match ln_mode le with
-         | LShared | LSharedMut => true
-         | LExclusive | LReserved => false
-         end) loans.
-
 Definition no_overlapping_loan_at (p : place) (loans : list loan_entry) : bool :=
-  forallb (fun le =>
-    if negb (loan_live le) then true
-    else places_disjoint_b p (ln_place le)) loans.
+  forallb (fun le => places_disjoint_b p (ln_place le)) loans.
+
+Definition write_ok (st : machine_state) (p : place) (via : option loan_id)
+    (direct_mode : loan_mode) : bool :=
+  match via with
+  | Some l =>
+      match lookup_loan (st_loans st) l with
+      | Some le =>
+          loan_active le &&
+          (loan_mode_beq (ln_mode le) LExclusive || loan_mode_beq (ln_mode le) LSharedMut) &&
+          within_b p (ln_place le) &&
+          addr_valid_b (st_mem st) (ln_addr le) &&
+          grants_allow (st_loans st) (ln_mode le) via p
+      | None => false
+      end
+  | None => grants_allow (st_loans st) direct_mode None p
+  end.
 
 (* ================================================================= *)
 (* 7. Step Operations and Small-Step Semantics                       *)
@@ -2314,7 +2325,7 @@ Definition exec_step (st : machine_state) (op : step_op) : option machine_state 
                    match parent_ok with
                    | None => None
                    | Some root_id =>
-                       if forallb (borrow_compatible mode parent p) (st_loans st) then
+                       if grants_allow (st_loans st) mode parent p then
                          let loans1 :=
                            match parent, mode with
                            | Some pid, LExclusive => set_loan_suspended (st_loans st) pid true
@@ -2363,7 +2374,7 @@ Definition exec_step (st : machine_state) (op : step_op) : option machine_state 
                match parent_ok with
                | None => None
                | Some root_id =>
-                   if forallb (borrow_compatible LReserved parent p) (st_loans st) then
+                   if grants_allow (st_loans st) LReserved parent p then
                      let entry := {|
                        ln_id := l;
                        ln_origin := orig;
@@ -2389,10 +2400,7 @@ Definition exec_step (st : machine_state) (op : step_op) : option machine_state 
       | Some le =>
           if loan_active le && loan_mode_beq (ln_mode le) LReserved &&
              addr_valid_b (st_mem st) (ln_addr le) then
-            let compat := forallb (fun other =>
-              if Nat.eqb (ln_id other) l then true
-              else borrow_compatible LExclusive (ln_parent le) (ln_place le) other) (st_loans st) in
-            if compat then
+            if grants_allow (st_loans st) LExclusive (Some l) (ln_place le) then
               let loans1 := set_loan_mode (st_loans st) l LExclusive in
               let loans2 :=
                 match ln_parent le with
@@ -2446,20 +2454,7 @@ Definition exec_step (st : machine_state) (op : step_op) : option machine_state 
       end
 
   | OpStableWrite p via v =>
-      let perm_ok :=
-        match via with
-        | Some l =>
-            match lookup_loan (st_loans st) l with
-            | None => false
-            | Some le =>
-                loan_active le &&
-                (loan_mode_beq (ln_mode le) LExclusive || loan_mode_beq (ln_mode le) LSharedMut) &&
-                within_b p (ln_place le) &&
-                addr_valid_b (st_mem st) (ln_addr le)
-            end
-        | None => direct_write_ok p (st_loans st)
-        end in
-      if perm_ok then
+      if write_ok st p via LExclusive then
         match write_stable_mem (st_mem st) p v with
         | None => None
         | Some m' =>
@@ -2483,20 +2478,7 @@ Definition exec_step (st : machine_state) (op : step_op) : option machine_state 
       else None
 
   | OpTagPreservingUnionWrite pu via expected_tag new_payload =>
-      let perm_ok :=
-        match via with
-        | Some l =>
-            match lookup_loan (st_loans st) l with
-            | None => false
-            | Some le =>
-                loan_active le &&
-                (loan_mode_beq (ln_mode le) LExclusive || loan_mode_beq (ln_mode le) LSharedMut) &&
-                within_b pu (ln_place le) &&
-                addr_valid_b (st_mem st) (ln_addr le)
-            end
-        | None => no_overlapping_exclusive_or_reserved pu None (st_loans st)
-        end in
-      if perm_ok then
+      if write_ok st pu via LSharedMut then
         match write_tag_preserving_mem (st_mem st) pu expected_tag new_payload with
         | None => None
         | Some m' =>
@@ -2508,31 +2490,12 @@ Definition exec_step (st : machine_state) (op : step_op) : option machine_state 
       else None
 
   | OpCapPreservingPush pc via new_elem =>
-      let base_ok :=
-        match via with
-        | Some l =>
-            match lookup_loan (st_loans st) l with
-            | None => false
-            | Some le =>
-                loan_active le &&
-                (loan_mode_beq (ln_mode le) LExclusive || loan_mode_beq (ln_mode le) LSharedMut) &&
-                within_b pc (ln_place le) &&
-                addr_valid_b (st_mem st) (ln_addr le) &&
-                no_overlapping_exclusive_or_reserved pc (Some l) (st_loans st)
-            end
-        | None => no_overlapping_exclusive_or_reserved pc None (st_loans st)
-        end in
-      if base_ok then
+      if write_ok st pc via LSharedMut then
         match push_cap_preserving_mem (st_mem st) pc new_elem with
         | None => None
         | Some (m', old_len) =>
             let pushed_slot := PElem pc old_len in
-            let slot_ok :=
-              forallb (fun le =>
-                if option_nat_eqb via (Some (ln_id le)) then true
-                else if negb (loan_active le) then true
-                else places_disjoint_b pushed_slot (ln_place le)) (st_loans st) in
-            if slot_ok then
+            if grants_allow (st_loans st) LExclusive via pushed_slot then
               Some {| st_mem := m';
                       st_loans := st_loans st;
                       st_refs := invalidate_overlapping_refs pushed_slot (st_refs st);
