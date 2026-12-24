@@ -8,6 +8,11 @@ Require Import PacketClightRead PacketClightCaller PacketClightReject PacketClig
 Import ListNotations.
 Local Open Scope Z_scope.
 
+Module PacketPrimitive.
+Local Unset Implicit Arguments.
+Import ListNotations.
+Local Open Scope Z_scope.
+
 (* A single semantics for the [typed sites](packet_clight_sites.py).
    Address materialization and pointer moves have distinct codes. A byte
    register and a full int also have distinct argument and result types. *)
@@ -210,6 +215,9 @@ Proof.
     destruct (footprint _ _ _ _ _ _ e) as [<-|(ch & dst & a & x & store)]; [reflexivity|].
     split; intros p; [eapply Mem.perm_store_1|eapply Mem.perm_store_2]; eassumption.
 Qed.
+
+End PacketPrimitive.
+Export PacketPrimitive.
 
 Definition builtin row :=
   match row with

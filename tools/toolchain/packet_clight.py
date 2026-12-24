@@ -521,12 +521,21 @@ def _check_refusals(work: Path, rocq: list[str], proof: str) -> None:
 
 def _context(work: Path, modules: list[str]) -> list[str]:
     """Recursively check every named root and its imports in a single kernel run."""
+    from toolchain import packet_clight_instance
+
     context = _run(work, [*proofenv.rocqchk_command(), "-silent", "-o", *_ROOTS, *modules])
-    return solver_ledger.audit_rocqchk_context(context, allowed_axioms=_LOADED)
+    return solver_ledger.audit_rocqchk_context(context, allowed_axioms=packet_clight_instance.assumptions(_LOADED))
 
 
 def _compile(work: Path, compiler: Path, units: list[tuple[str, bytes]], proof: str) -> Record:
+    from toolchain import packet_clight_instance
+
     sources = _stage_sources(compiler, work)
+    if (instance := packet_clight_instance.active.get()) is not None:
+        events = work / "common/Events.v"
+        staged = instance.stage(events.read_bytes())
+        events.write_bytes(staged)
+        sources["common/Events.v"] = sha256_bytes(staged)
     rocq = proofenv.rocq_command()
     checker = proofenv.rocqchk_command()
     version = _run(work, [rocq[0], "-v"])

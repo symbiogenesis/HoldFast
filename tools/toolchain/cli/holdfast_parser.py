@@ -1803,7 +1803,8 @@ def _run_check_packet_representation(root: Path, args: argparse.Namespace) -> di
                                                  caller=args.command == "check-packet-caller",
                                                  loop=args.command == "check-packet-loop",
                                                  decision=args.command == "check-packet-decision",
-                                                 header=args.command == "check-packet-header")
+                                                 header=args.command == "check-packet-header",
+                                                 instantiate=args.command == "check-packet-instance")
 
 
 def _run_audit_packet_entry(root: Path, args: argparse.Namespace) -> dict[str, object]:
@@ -2575,6 +2576,8 @@ def _argument_parser() -> argparse.ArgumentParser:
          "replay the validator's Q39 checksum arguments, call and rejection decision against the source exit"),
         ("check-packet-header", _run_check_packet_representation,
          "replay all five conditional Q39 validator returns, destination bytes and returned view"),
+        ("check-packet-instance", _run_check_packet_representation,
+         "replay all five returns with the typed packet operations instantiated in Q39 Clight"),
     ):
         packet_clight = commands.add_parser(name, help=description)
         packet_clight.set_defaults(report_handler=handler)

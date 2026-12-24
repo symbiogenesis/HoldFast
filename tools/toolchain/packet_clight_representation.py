@@ -2,6 +2,7 @@
 """Supplement the [packet replay](packet_clight.py) with internal node and CompCert memory checks."""
 
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Final, cast
 
@@ -12,6 +13,7 @@ from toolchain import (
     packet_clight,
     packet_clight_binding,
     packet_clight_dump,
+    packet_clight_instance,
     packet_clight_nodes,
     packet_clight_sites,
     packet_source_core,
@@ -79,7 +81,7 @@ def _unit(work: Path, name: str, source: bytes, expected: dict[str, tuple[str, .
         reading, sep, statement = audit.partition(f"\n{theorem}\n")
         if label != theorem or not sep or not statement.strip().startswith(":"):
             raise ValueError(f"missing {module} statement for {theorem}")
-        assumptions[theorem] = solver_ledger.audit_linked([(reading, 1)], axioms)
+        assumptions[theorem] = solver_ledger.audit_linked([(reading, 1)], packet_clight_instance.assumptions(axioms))
         statements[theorem] = sha256_bytes(statement.encode())
     return {
         "unit_sha256": {name: sha256_bytes(source)}, "statement_sha256": statements,
@@ -390,13 +392,16 @@ def _audit(work: Path, reports: dict[str, Record], whole: Record | None, decisio
         roots.extend(("PacketClightGuards", "PacketClightHeader", "PacketClightDisjoint", "PacketClightFill",
                       "PacketClightReject", "PacketClightWrite", "PacketClightCopy", "PacketClightPublish",
                       "PacketClightCoverage", "PacketClightOperations", "PacketClightEntry", "PacketClightProgram"))
+        if packet_clight_instance.active.get() is not None:
+            roots.append("PacketClightRealization")
         whole = header
     whole["checked_modules"] = roots
     whole["context_axioms"] = packet_clight._context(work, roots)
 
 
 def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
-            caller: bool = False, loop: bool = False, decision: bool = False, header: bool = False) -> Record:
+            caller: bool = False, loop: bool = False, decision: bool = False, header: bool = False,
+            instantiate: bool = False) -> Record:
     """Keep the existing observer and report formats for each earlier consumer."""
     compiler = ccomp.resolve(strict=True)
     if file_sha256(compiler) != packet_clight._CCOMP:
@@ -416,6 +421,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         raise ValueError("packet representation receipt has uncommitted inputs")
     observer = _committed(root, closure, _OBSERVER)
     memory = _committed(root, closure, _MEMORY)
+    header = header or instantiate
     decision = decision or header
     loop = loop or decision
     caller = caller or loop
@@ -433,6 +439,7 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
         observer += b"\n" + _committed(root, closure, "PacketDisjoint.ml")
         observer += b"\n" + _committed(root, closure, "PacketReject.ml")
         observer += b"\n" + _committed(root, closure, "PacketProgram.ml")
+    realization = None
     model = None
     entry = None
     program = None
@@ -457,7 +464,8 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
     for name, data in units:
         if name in packet_source_core.PACKET_PROOF_UNITS and closure.get(f"tools/rocq/{name}") != sha256_bytes(data):
             raise ValueError(f"packet proof {name} differs from the committed source")
-    with tempfile.TemporaryDirectory(dir=first_slice._work_root(root), prefix="representation-") as tmp:
+    with (tempfile.TemporaryDirectory(dir=first_slice._work_root(root), prefix="representation-") as tmp,
+          ExitStack() as scope):
         work = Path(tmp)
         preprocessed = packet_clight._recompile(work, compiler, core, target, dump)
         manifest, evidence = packet_clight_sites.replay(
@@ -476,6 +484,11 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
                                                      manifest=manifest)
         else:
             internal = packet_clight_nodes.observe(work, compiler, observer, sites, dump, temps, evidence)
+        instance = None
+        if instantiate:
+            instance = packet_clight_instance.prepare(work, _committed(root, closure, "PacketClightInstance.v"),
+                                                       _committed(root, closure, "PacketClightOperations.v"), manifest)
+        scope.enter_context(packet_clight_instance.active.set(instance))
         replay = packet_clight._compile(work, compiler.parent, units, proof)
         memory_replay = _memory(work, memory)
         reports = {"PacketClight": replay, "PacketClightMemory": memory_replay}
@@ -542,9 +555,13 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
                 "disjoint": disjoint, "fill": fill, "rejections": rejections, "writer": writer,
                 "copy": copy, "publication": publication,
             })
-            model = packet_clight_program.operations(work, _committed(root, closure, "PacketClightOperations.v"), coverage)
+            operations = _committed(root, closure, "PacketClightOperations.v") if instance is None else instance.model
+            model = packet_clight_program.operations(work, operations, coverage)
             entry = packet_clight_program.entry(work, _committed(root, closure, "PacketClightEntry.v"))
             program = packet_clight_program.program(work, _committed(root, closure, "PacketClightProgram.v"), coverage)
+            if instance is not None:
+                realization = packet_clight_instance.realize(
+                    work, _committed(root, closure, "PacketClightRealization.v"), instance, model)
         _audit(work, reports, whole, validator, prefix)
     if (file_sha256(compiler) != packet_clight._CCOMP or file_sha256(path) != digest
             or packet_clight._retained_dump(directory, target) != dump
@@ -575,6 +592,11 @@ def qualify(root: Path, receipt: Path, ccomp: Path, *, read: bool = False,
             "blocks for the backing, both descriptors and the result.",
             "Q39 external functions realize the proved operation model for all 314 typed sites in compartment 48.",
         ])
+        if realization is not None:
+            result.update(scope="holdfast-packet-clight-instance", instance=realization, premises=[
+                *cast("list[str]", result["premises"])[:2],
+                "The selected machine implements the specialized Clight operations and memory effects.",
+            ])
     elif validator is not None:
         result.update(scope="holdfast-packet-clight-decision", execution=execution, linkage=linkage, caller=branch,
                       loop=whole, decision=validator, premises=[
