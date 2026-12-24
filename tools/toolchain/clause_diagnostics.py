@@ -8,11 +8,63 @@ from typing import cast
 from toolchain import clause_models, elaborate, lower_bound, parser, sarif, sarif_reader
 from toolchain.ast import HoldFastError, SourceSites
 from toolchain.elaborate_holes import FailedClause, OpenGoalsError, clause_observer
+from toolchain.hashing import sha256_bytes
 from toolchain.jsonutil import canonical_bytes, json_digest
 from toolchain.source import SourceSnapshot
 
 type Object = dict[str, object]
 type Span = tuple[int, int]
+
+
+@dataclass(frozen=True)
+class Requirement:
+    module: str
+    source_sha256: str
+    line: int
+    column: int
+    span: Span
+    statement: str
+
+
+def provider_requirement(clause: FailedClause) -> Requirement | None:
+    site = clause.provider_requirement()
+    if site is None:
+        return None
+    module, source, start, end = site
+    location = SourceSites(source).at(start)
+    return Requirement(module, sha256_bytes(source), location.line, location.column, (start, end),
+                       source[start:end].decode("utf-8"))
+
+
+def explain_package(error: HoldFastError, observed: list[FailedClause]) -> str:
+    """Use the failing module snapshot and only the clause that caused this refusal."""
+    source = error.source_bytes
+    module = error.source_module
+    if source is None or module is None:
+        return ""
+    lines = source.decode("utf-8").splitlines()
+    if not 1 <= error.line <= len(lines):
+        return ""
+    notes = [f"{module}:{error.line}:{error.column}  {lines[error.line - 1].strip()[:512]}"]
+    if not observed or observed[0].error is not error.__cause__:
+        return notes[0]
+    clause = observed[0]
+    if clause.checker.module_name != module or clause.checker.protocol.source != source:
+        return notes[0]
+    status = "Incomplete" if clause.error.budget_exhausted else "Unproved"
+    notes.append(f"{status} {clause.role}")
+    provider = provider_requirement(clause)
+    if provider is not None:
+        notes.append(f"{provider.module}:{provider.line}:{provider.column}  {provider.statement[:1024]}")
+        notes.append("Prove this requirement at the call using the arguments supplied here.")
+    elif clause.role == "postcondition":
+        notes.append("Check which guarantees the called functions provide for this return value.")
+    else:
+        start, end = clause.span
+        obligation = source[start:end].decode("utf-8").strip()
+        if obligation and obligation != lines[error.line - 1].strip():
+            notes.append(obligation[:1024])
+    return "\n".join(notes)
 
 
 def _operands(observed: Object) -> str:

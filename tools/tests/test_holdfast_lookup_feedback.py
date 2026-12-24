@@ -1,10 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Freeze the lookup mutations, case inventory, sampling and late-reply controls."""
 
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
+from tests.test_holdfast_graded_client import _parser_command
 from toolchain import lookup_feedback as trial
+from toolchain import packages
 from toolchain.hashing import sha256_bytes
 
 
@@ -72,9 +76,56 @@ def _comparison() -> None:
         trial._compare(trial.SORT, baseline, unchanged, unchanged)
 
 
+def _explain() -> None:
+    with TemporaryDirectory() as directory:
+        folder = Path(directory)
+        trial._stage(TOOLS.parent, folder)
+        workspace = folder / "math-packages"
+        edits = trial._edits(workspace)
+        caller, provider = workspace / trial.CALLER, workspace / trial.SEARCH
+        client, search = caller.read_bytes(), provider.read_bytes()
+        lock, output = folder / "edited.lock.json", folder / "bundle.json"
+        output.write_bytes(b"previous build")
+        build = ["build-package", str(workspace), str(lock), "--output", str(output)]
+
+        def refusal() -> str:
+            packages.lock_package(TOOLS.parent, workspace, "settings", "v1", lock)
+            frozen = lock.read_bytes()
+            status, stdout, error = _parser_command([*build, "--explain"])
+            ensure(status == 1 and not stdout and output.read_bytes() == b"previous build"
+                   and lock.read_bytes() == frozen, f"explanation published an output or changed the lock: {error}")
+            return error
+
+        caller.write_bytes(edits[trial.CALLER])
+        error = refusal()
+        order = "requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])"
+        ensure("Settings.Lookup:71:12  return Search.LowerBound(in keys, query);" in error
+               and "Unproved precondition" in error and f"Sequences.Search:9:5  {order}" in error, error)
+        status, _, plain = _parser_command(build)
+        ensure(status == 1 and error.startswith(plain) and order not in plain, plain)
+
+        # The same clause occurs on two declarations. Only the resolved one moves.
+        provider.write_bytes(search.replace(b"    requires keys.CanRead", b"    // order\n    requires keys.CanRead", 1))
+        status, _, stale = _parser_command([*build, "--explain"])
+        ensure(status == 1 and "stale package lock" in stale and order not in stale, stale)
+        moved = refusal()
+        ensure(f"Sequences.Search:10:5  {order}" in moved and "Sequences.Search:9:5" not in moved, moved)
+
+        caller.write_bytes(client)
+        provider.write_bytes(edits[trial.SEARCH])
+        missing = refusal()
+        ensure("Settings.Lookup:29:" in missing and "keys[i] < query" in missing
+               and "Unproved postcondition" in missing and order not in missing, missing)
+
+        provider.write_bytes(search.replace(b"LowerBound", b"NewCut"))
+        renamed = refusal()
+        ensure("Search.LowerBound" in renamed and "Unproved" not in renamed and order not in renamed, renamed)
+
+
 def cases() -> list[Case]:
     return [
         Case("lookup feedback freezes edits and retires baseline successes", _edits),
         Case("lookup feedback refuses missing samples and skipped cases", _statistics),
         Case("lookup feedback rejects changed diagnostics and stale replays", _comparison),
+        Case("explain the locked lookup call and its provider obligation", _explain, lane="toolchain"),
     ]

@@ -10,7 +10,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
@@ -162,7 +162,7 @@ class _Trace:
             yield
 
 
-def _diagnostic(error: ValueError, edit: str, source: bytes, clauses: list[FailedClause]) -> Object:
+def _diagnostic(error: ValueError, edit: str, source: bytes, search: bytes, clauses: list[FailedClause]) -> Object:
     chain: list[BaseException] = []
     cause: BaseException | None = error
     while cause is not None:
@@ -173,6 +173,15 @@ def _diagnostic(error: ValueError, edit: str, source: bytes, clauses: list[Faile
             or located.source_bytes != source or not clauses or clauses[0].error not in chain):
         raise ValueError(f"unexpected lookup refusal: {error}, observed roles {[item.role for item in clauses]}") from error
     finding = clause_diagnostics.diagnose_clause(clauses[0], max_models=0, smt=False)
+    requirement = clause_diagnostics.provider_requirement(clauses[0])
+    if edit == CALLER:
+        _require(requirement is not None and requirement.module == "Sequences.Search"
+                 and requirement.source_sha256 == sha256_bytes(search)
+                 and requirement.statement == "requires (forall (usize i, usize j) when i <= j < keys.Length => keys[i] <= keys[j])"
+                 and requirement.span[0] == search.index(requirement.statement.encode()),
+                 f"expected the first sortedness requirement in the locked search provider, got {requirement}")
+    else:
+        _require(requirement is None, "postcondition attributed to a provider requirement")
     line = source.splitlines()[located.line - 1].strip()
     owner, role, statement = {
         CALLER: (b"Locate", "precondition", b"return Search.LowerBound(in keys, query);"),
@@ -186,6 +195,8 @@ def _diagnostic(error: ValueError, edit: str, source: bytes, clauses: list[Faile
              f"wrong lookup obligation at {located.line}: {line!r}, {finding}")
     return {"module": located.source_module, "source_sha256": sha256_bytes(source), "line": located.line,
             "column": located.column, "statement": line.decode(), "role": role, "status": finding.status,
+            "provider_requirement": asdict(requirement) if requirement is not None else None,
+            "explanation": clause_diagnostics.explain_package(located, clauses),
             "goal": finding.goal, "hypotheses": finding.hypotheses, "message": located.message}
 
 
@@ -244,7 +255,8 @@ def _sample(root: Path, folder: Path, baseline: Path, *, mode: str, edit: str = 
             if edit not in (CALLER, SEARCH) or trace.case != PROOF:
                 raise
             trace.switch("diagnostic")
-            trace.outcomes[PROOF] = _diagnostic(error, edit, (workspace / CALLER).read_bytes(), observed)
+            trace.outcomes[PROOF] = _diagnostic(error, edit, (workspace / CALLER).read_bytes(),
+                                                (workspace / SEARCH).read_bytes(), observed)
             packages.recheck_locked_inputs(root, workspace, lock, raw)
         trace.switch("done")
         finish = trace.tick
