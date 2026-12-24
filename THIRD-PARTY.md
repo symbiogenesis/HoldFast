@@ -321,16 +321,20 @@ The [Menhir switch](tools/opam/menhir.lock) supplies Dune and OCaml to build the
 [Menhir fork at `3f178a1fe1fb22edde7fc8333864d1dcf4997256`](https://github.com/symbiogenesis/Menhir/tree/3f178a1fe1fb22edde7fc8333864d1dcf4997256).
 The [source pin](tools/toolchain/menhir_fork.py) binds its filtered Git archive
 by SHA-512. HoldFast builds the generator privately in native build directories.
-The independent [proof switch](tools/opam/rocq.lock) installs Rocq 9.3.0
+The independent [proof switch](tools/opam/rocq.lock) installs Rocq 9.3.1
 and Stdlib 9.2.0. OCaml uses LGPL-2.1-or-later with the OCaml linking exception.
 Rocq core and Stdlib use LGPL-2.1-only. The installed toolchains stay in local
 opam prefixes.
 [Menhir OCaml 5.5.2 license](https://github.com/ocaml/ocaml/blob/5.5.2/LICENSE)
-· [Rocq OCaml 5.4.1 license](https://github.com/ocaml/ocaml/blob/5.4.1/LICENSE)
-· [Rocq license](https://github.com/rocq-prover/rocq/blob/V9.3.0/LICENSE)
+· [Rocq OCaml 5.5.2 license](https://github.com/ocaml/ocaml/blob/5.5.2/LICENSE)
+· [Rocq license](https://github.com/rocq-prover/rocq/blob/V9.3.1/LICENSE)
 · [Stdlib license](https://github.com/rocq-prover/stdlib/blob/V9.2.0/LICENSE)
 
-The Menhir switch uses the `compiler-cloning.enabled` virtual build package
+The proof switch uses [ocamlfind 1.9.9~preview](https://opam.ocaml.org/packages/ocamlfind/ocamlfind.1.9.9~preview/)
+for OCaml 5.5 support. This [MIT-licensed revision](https://github.com/ocaml/ocamlfind/blob/1faecd4016c615e1d8806643c8e4eb3d08dcdf97/LICENSE)
+stays in the local build environment.
+
+Both switches use the `compiler-cloning.enabled` virtual build package
 to select how opam constructs OCaml. Its opam metadata is CC0-1.0+ and stays
 in the local switch. [Package definition](https://opam.ocaml.org/packages/compiler-cloning/compiler-cloning.enabled/opam)
 

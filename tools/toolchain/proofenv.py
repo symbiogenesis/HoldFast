@@ -25,10 +25,10 @@ VOLATILE_FILESYSTEMS: frozenset[str] = frozenset({"tmpfs", "ramfs"})
 MOUNTINFO = Path("/proc/self/mountinfo")
 
 MENHIR_OCAML_VERSION = "5.5.2"
-ROCQ_OCAML_VERSION = "5.4.1"
+ROCQ_OCAML_VERSION = "5.5.2"
 OPAM_LOCKS = Path(__file__).resolve().parents[1] / "opam"
 
-ROCQ_VERSION = "9.3.0"
+ROCQ_VERSION = "9.3.1"
 PATH_TIMEOUT = 10
 MENHIR_SWITCH = f"holdfast-menhir-ocaml-{MENHIR_OCAML_VERSION}"
 ROCQ_SWITCH = f"holdfast-rocq-{ROCQ_VERSION}-ocaml-{ROCQ_OCAML_VERSION}"

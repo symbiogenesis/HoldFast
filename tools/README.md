@@ -1387,14 +1387,18 @@ From the HoldFast checkout, create and import the switches using the default rep
 ```sh
 opam switch create holdfast-menhir-ocaml-5.5.2 --repos=default --empty --no-switch
 opam switch import tools/opam/menhir.lock --switch=holdfast-menhir-ocaml-5.5.2
-opam switch create holdfast-rocq-9.3.0-ocaml-5.4.1 --repos=default --empty --no-switch
-opam switch import tools/opam/rocq.lock --switch=holdfast-rocq-9.3.0-ocaml-5.4.1
+opam switch create holdfast-rocq-9.3.1-ocaml-5.5.2 --repos=default --empty --no-switch
+opam switch import tools/opam/rocq.lock --switch=holdfast-rocq-9.3.1-ocaml-5.5.2
 ```
 
 The development and checked parsers build the pinned Menhir fork with the
 Menhir switch's Dune and OCaml. The checked parser uses the Rocq switch for
 proof replay and extraction. Separate prefixes keep the proof runtime
 inventory scoped to the proof switch. Each switch pins its own OCaml compiler.
+The [proof lock](opam/rocq.lock) uses `ocamlfind.1.9.9~preview` because
+[1.9.8](https://opam.ocaml.org/packages/ocamlfind/ocamlfind.1.9.8/) requires
+OCaml below 5.5. Rebuild [parser support](../docs/tooling/parser.md#rocq-support-prerequisite)
+after changing the proof switch.
 [Parser qualification](../docs/tooling/parser.md) · [Packet replay](../docs/language/first-release.md#first-slice-qualification)
 
 On a cold build, Git in the native guest needs read access to the Menhir fork.
