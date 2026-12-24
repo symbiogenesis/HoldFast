@@ -3774,6 +3774,23 @@ def _invariant_contract(value: Form, clause_name: str | None = None) -> Form:
     return form
 
 
+def _signed_offset_cancellation() -> None:
+    x = _variable("x")
+    for amount in (30, 100):
+        step = _int_lit(str(amount), "i8")
+        shifted = _group(_binary("+", _binary("+", x, step), step))
+        for lhs, rhs in ((shifted, x), (x, shifted)):
+            case = _Fixture("SignedOffset")
+            case.function(
+                "Diff", _type("i8"), (("x", _type("i8")),), _binary("-", lhs, rhs),
+                contracts=(_contract("requires", _binary("<=", x, _unary_op("-", _int_lit("73", "i8")))),),
+            )
+            if amount == 100:
+                _refuses(case, "type", "subtraction on 'i8' may overflow")
+            else:
+                elaborate(*case.response())
+
+
 def _block_stmts(*statements: Form) -> Form:
     def form(fixture: _Fixture) -> Node:
         start = fixture.offset
@@ -7702,6 +7719,7 @@ def cases() -> list[Case]:
             Case("unbounded-mathematical-natural-parameters", _unbounded_naturals),
             Case("natural-arithmetic-safety-preconditions-and-saturation", _partial_natural_arithmetic),
             Case("represented-integers-preconditions-and-conversions", _represented_integers_and_conversions),
+            Case("signed-offset-cancellation-preserves-ordinary-overflow", _signed_offset_cancellation),
             Case("pure-sequences-and-model-reasoning", _pure_sequences_and_model_reasoning),
             Case("mutable-locals-assignments-and-bounded-loops", _mutable_locals_assignments_and_bounded_loops),
             Case("record-invariants-and-selective-lifting", _record_invariants_and_selective_lifting),

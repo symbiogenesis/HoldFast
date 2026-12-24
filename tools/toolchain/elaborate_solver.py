@@ -527,6 +527,10 @@ class _SolverMixin:
                 and len(args) == 2
                 and (head.value == "+" or head.value.startswith("int_add_"))
             ):
+                # A signed sum may fit only because its base offsets the addends.
+                # Cancel the immediate left operand without regrouping the rest.
+                if head.value != "+" and _INT_SPECS[head.value.removeprefix("int_add_")].signed:
+                    return args[0], args[1]
                 base_a, rem_a = self._extract_base_and_offset_term(args[0])
                 if rem_a is None:
                     return base_a, args[1]
