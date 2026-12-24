@@ -452,6 +452,7 @@ def _stale_content_fact_after_write_refusal() -> None:
         initial_store={1: 10, 2: 20},
         initial_init={1: "Init", 2: "Init"},
         held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_reads=(1, 2),
         declared_writes=(1,),
         steps=(
             CoreStep(label="snap_entry", kind="snapshot", snap_id=1, loc=1),
@@ -469,6 +470,7 @@ def _stale_content_fact_after_write_refusal() -> None:
         initial_store={1: 10},
         initial_init={1: "Init"},
         held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_reads=(1,),
         declared_writes=(1,),
         steps=(
             CoreStep(label="snap_entry", kind="snapshot", snap_id=1, loc=1),
@@ -481,6 +483,59 @@ def _stale_content_fact_after_write_refusal() -> None:
         not v_bad.accepted and any("stale" in err for err in v_bad.errors),
         f"stale current-content fact after write must be refused: {v_bad}",
     )
+
+
+def _phase_and_content_controls() -> None:
+    checker = CoreSoundnessChecker()
+    program = replace(
+        _owner_read_program(), held_auths=("AuthMemoryLoan", "AuthEffect"),
+        declared_calls=(7,), declared_writes=(1,),
+    )
+    exclusive, _, close, read, *_ = program.steps
+    write = CoreStep("initialize", "write", loc=1, value=42)
+    call = CoreStep("update", "call", op_id=7, op_writes=(1,))
+    snapshot = CoreStep("before", "snapshot", loc=1, snap_id=4, phase="PhaseProof")
+    historical = CoreStep("entry", "assert_snapshot_fact", loc=1, snap_id=4, expected_value=9)
+    current = CoreStep("now", "assert_current_fact", loc=1, expected_value=9)
+    good = replace(program, steps=(
+        snapshot, exclusive, historical, close, call, historical, replace(current, loc=2, expected_value=8),
+        write, replace(current, expected_value=42),
+    ))
+    accepted = checker.verify_program(good)
+    ensure(accepted.accepted and not accepted.actual_reads and accepted.actual_writes == (1, 1),
+           f"erased facts changed runtime effects or lost the entry snapshot: {accepted.errors}")
+    for neighbor, diagnostic in (
+        (replace(program, steps=(replace(call, phase="PhaseProof"),)), "runtime call"),
+        (replace(program, steps=(replace(write, phase="PhaseSpec"),),
+                 initial_init={1: "Uninit"}, required_init_locs=(1,)), "runtime write"),
+        (replace(program, steps=(exclusive, replace(close, phase="PhaseProof"))), "runtime close_loan"),
+        (replace(program, steps=(read,), initial_store={}), "no stored value"),
+        (replace(program, steps=(snapshot,), held_auths=()), "AuthMemoryLoan"),
+        (replace(program, steps=(snapshot,), declared_reads=()), "undeclared read"),
+        (replace(program, steps=(snapshot,), initial_init={1: "Uninit"}), "Uninit"),
+        (replace(program, steps=(exclusive, snapshot, close)), "owner cannot read"),
+        (replace(program, steps=(snapshot, replace(historical, loc=2, expected_value=8))), "invalid historical"),
+        (replace(program, steps=(call, current)), "stale"),
+        (replace(program, steps=(call, snapshot)), "unknown current content"),
+        (replace(program, steps=(call, replace(call, op_writes=()))), "inconsistent signature"),
+    ):
+        refused = checker.verify_program(neighbor)
+        ensure(not refused.accepted and not refused.emitted_gallina
+               and any(diagnostic in error for error in refused.errors), f"{diagnostic}: {refused.errors}")
+
+
+def _malformed_specs() -> None:
+    payloads: tuple[dict[str, object], ...] = (
+        {"programs": [42]}, {"programs": []}, {"programs": {}}, {"steps": [1]}, {"steps": [{}]},
+        {"steps": [{"kind": "typo"}, {"kind": "write", "loc": 1}]},
+        {"steps": [{"kind": "branch", "else_steps": [False]}]},
+        {"steps": [{"kind": "branch", "cond": "false"}]},
+        {"steps": [{"kind": "read", "loc": -1}]},
+        {"initial_owners": {"1": "missing"}}, {"initial_init": {"1": "typo"}},
+    )
+    for payload in payloads:
+        result = run_spec(payload)
+        ensure(result["accepted"] is False and bool(result.get("errors")), f"invalid input accepted: {payload}")
 
 
 def _spec_json_roundtrip() -> None:
@@ -698,5 +753,7 @@ def cases() -> list[Case]:
         Case("leaked loan on Result error exit refusal", _leaked_loan_on_result_err_refusal),
         Case("undeclared write effect refusal", _undeclared_write_effect_refusal),
         Case("stale content fact after write refusal", _stale_content_fact_after_write_refusal),
+        Case("runtime phases, snapshots and transitive writes", _phase_and_content_controls),
+        Case("malformed core specs cannot omit steps", _malformed_specs),
         Case("JSON --spec load_spec and run_spec roundtrip", _spec_json_roundtrip),
     ]

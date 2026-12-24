@@ -44,6 +44,8 @@ type StepKind = Literal[
 ]
 
 _VALID_PHASES: frozenset[str] = frozenset({"PhaseRuntime", "PhaseSpec", "PhaseProof"})
+_ERASED_STEPS = frozenset({"inline_proof", "snapshot", "assert_current_fact", "assert_snapshot_fact"})
+_VALID_STEPS = _ERASED_STEPS | {"write", "read", "call", "acquire_loan", "close_loan", "exit", "branch"}
 _VALID_AUTHS: frozenset[str] = frozenset({
     "AuthMemoryLoan",
     "AuthCapability",
@@ -286,8 +288,12 @@ class CoreSoundnessChecker:
         )
         loans: list[_LoanState] = []
         duties: list[int] = []
-        current_facts: dict[int, int] = dict(store)
-        snapshots: dict[int, dict[int, int]] = {}
+        errors.extend(
+            f"initialized location {loc} has no stored value"
+            for loc, state in init_map.items() if state == "Init" and loc not in store
+        )
+        current_facts = {loc: value for loc, value in store.items() if init_map.get(loc) == "Init"}
+        snapshots: dict[int, tuple[int, int]] = {}
         actual_reads: list[int] = []
         actual_writes: list[int] = []
         actual_calls: list[int] = []
@@ -307,6 +313,25 @@ class CoreSoundnessChecker:
             active = [ln for ln in loans if ln.active and ln.parent == parent]
             return bool(active) and all(ln.shared for ln in active)
 
+        def readable(step: CoreStep) -> bool:
+            loc = step.loc
+            owner = owners.get(loc)
+            if "AuthMemoryLoan" not in held:
+                errors.append(f"{step.label}: missing AuthMemoryLoan authority for read of location {loc}")
+            elif owner not in ("OwnerOwned", "OwnerShared") and not (
+                owner == "OwnerSuspended" and has_only_shared_loans(loc)
+            ):
+                errors.append(f"{step.label}: owner cannot read location {loc}")
+            elif init_map.get(loc) != "Init":
+                errors.append(f"{step.label}: cannot read Uninit location {loc}")
+            elif loc not in store:
+                errors.append(f"{step.label}: cannot read unallocated location {loc}")
+            elif loc not in decl_reads:
+                errors.append(f"{step.label}: undeclared read effect on location {loc}")
+            else:
+                return True
+            return False
+
         def close_local_loans_and_duties() -> None:
             nonlocal loans
             for ln in loans:
@@ -324,6 +349,12 @@ class CoreSoundnessChecker:
                     continue
                 if step.phase not in _VALID_PHASES:
                     errors.append(f"{step.label}: unknown phase {step.phase}")
+                    continue
+                if step.kind not in _VALID_STEPS:
+                    errors.append(f"{step.label}: unknown step kind {step.kind}")
+                    continue
+                if step.phase != "PhaseRuntime" and step.kind not in _ERASED_STEPS:
+                    errors.append(f"{step.label}: {step.phase} block cannot execute runtime {step.kind}")
                     continue
 
                 if step.kind == "branch":
@@ -345,13 +376,19 @@ class CoreSoundnessChecker:
                     continue
 
                 if step.kind == "snapshot":
-                    if step.loc not in store:
-                        errors.append(f"{step.label}: cannot snapshot unallocated location {step.loc}")
+                    if not readable(step):
+                        continue
+                    if step.snap_id in snapshots:
+                        errors.append(f"{step.label}: duplicate snapshot {step.snap_id}")
+                    elif step.loc not in current_facts:
+                        errors.append(f"{step.label}: unknown current content at location {step.loc}")
                     else:
-                        snapshots[step.snap_id] = dict(store)
+                        snapshots[step.snap_id] = (step.loc, current_facts[step.loc])
                     continue
 
                 if step.kind == "assert_current_fact":
+                    if not readable(step):
+                        continue
                     actual = current_facts.get(step.loc)
                     if actual is None or actual != step.expected_value:
                         errors.append(
@@ -362,18 +399,13 @@ class CoreSoundnessChecker:
 
                 if step.kind == "assert_snapshot_fact":
                     snap = snapshots.get(step.snap_id)
-                    if snap is None or snap.get(step.loc) != step.expected_value:
+                    if snap != (step.loc, step.expected_value):
                         errors.append(
                             f"{step.label}: invalid historical snapshot {step.snap_id} for location {step.loc}"
                         )
                     continue
 
                 if step.kind == "write":
-                    if step.phase == "PhaseProof":
-                        errors.append(
-                            f"{step.label}: PhaseProof block cannot execute runtime write on location {step.loc}"
-                        )
-                        continue
                     if "AuthMemoryLoan" not in held:
                         errors.append(
                             f"{step.label}: missing AuthMemoryLoan authority for write to location {step.loc} "
@@ -419,27 +451,7 @@ class CoreSoundnessChecker:
                     continue
 
                 if step.kind == "read":
-                    if step.phase == "PhaseProof":
-                        errors.append(
-                            f"{step.label}: PhaseProof block cannot execute runtime read on location {step.loc}"
-                        )
-                        continue
-                    if "AuthMemoryLoan" not in held:
-                        errors.append(
-                            f"{step.label}: missing AuthMemoryLoan authority for read of location {step.loc}"
-                        )
-                        continue
-                    owner = owners.get(step.loc)
-                    if owner not in ("OwnerOwned", "OwnerShared") and not (
-                        owner == "OwnerSuspended" and has_only_shared_loans(step.loc)
-                    ):
-                        errors.append(f"{step.label}: owner cannot read location {step.loc}")
-                        continue
-                    if init_map.get(step.loc, "Uninit") != "Init":
-                        errors.append(f"{step.label}: cannot read Uninit location {step.loc}")
-                        continue
-                    if step.loc not in decl_reads:
-                        errors.append(f"{step.label}: undeclared read effect on location {step.loc}")
+                    if not readable(step):
                         continue
                     actual_reads.append(step.loc)
                     d_term = _render_delta(init_map, owners, loans, duties)
@@ -478,6 +490,10 @@ class CoreSoundnessChecker:
                     if step.op_id not in decl_calls:
                         errors.append(f"{step.label}: undeclared call effect on op {step.op_id}")
                         continue
+                    signature = (step.required_auth, step.op_reads, step.op_writes)
+                    if sig_ops.setdefault(step.op_id, signature) != signature:
+                        errors.append(f"{step.label}: inconsistent signature for call {step.op_id}")
+                        continue
                     for r in step.op_reads:
                         if r not in decl_reads:
                             errors.append(f"{step.label}: undeclared read effect {r} from call {step.op_id}")
@@ -488,8 +504,8 @@ class CoreSoundnessChecker:
                             errors.append(f"{step.label}: undeclared write effect {w} from call {step.op_id}")
                         else:
                             actual_writes.append(w)
+                            current_facts.pop(w, None)
                     actual_calls.append(step.op_id)
-                    sig_ops[step.op_id] = (step.required_auth, step.op_reads, step.op_writes)
                     d_term = _render_delta(init_map, owners, loans, duties)
                     op_eff_expr = (
                         f"(SyncCore.mkEffects {_render_nat_list(step.op_reads)} "
@@ -739,7 +755,7 @@ class CoreSoundnessChecker:
                     step, label="", then_steps=runtime_steps(step.then_steps), else_steps=runtime_steps(step.else_steps),
                 )
                 for step in steps
-                if step.kind not in {"inline_proof", "snapshot", "assert_current_fact", "assert_snapshot_fact"}
+                if step.kind not in _ERASED_STEPS
             )
 
         verdict_a = self.verify_program(prog_a)
@@ -977,8 +993,16 @@ class CoreSoundnessChecker:
         ])
 
 
+def _objects(raw: object, field: str) -> list[dict[str, object]]:
+    if not isinstance(raw, list) or any(not isinstance(entry, dict) for entry in raw):
+        raise ValueError(f"{field} must be a list of objects")
+    return cast("list[dict[str, object]]", raw)
+
+
 def _parse_step(raw: dict[str, object]) -> CoreStep:
-    kind_raw = str(raw.get("kind", "inline_proof"))
+    kind_raw = str(raw.get("kind", ""))
+    if kind_raw not in _VALID_STEPS:
+        raise ValueError(f"missing or unknown step kind {kind_raw!r}")
     kind = cast("StepKind", kind_raw)
     phase_raw = str(raw.get("phase", "PhaseRuntime"))
     phase = cast("Phase", phase_raw)
@@ -987,22 +1011,17 @@ def _parse_step(raw: dict[str, object]) -> CoreStep:
     exit_raw = str(raw.get("exit_kind", "ExitNormal"))
     exit_kind = cast("ExitKind", exit_raw)
     claims_raw = raw.get("claims_init_loc")
-    claims_loc = int(claims_raw) if isinstance(claims_raw, int) else None
+    claims_loc = _as_int(claims_raw) if claims_raw is not None else None
     ret_loan_raw = raw.get("returned_loan_id")
-    ret_loan_id = int(ret_loan_raw) if isinstance(ret_loan_raw, int) else None
+    ret_loan_id = _as_int(ret_loan_raw) if ret_loan_raw is not None else None
     loan_id_val = _as_int(raw.get("loan_id", 0))
-    then_raw = raw.get("then_steps")
-    else_raw = raw.get("else_steps")
-    then_steps = (
-        tuple(_parse_step(s) for s in then_raw if isinstance(s, dict))
-        if isinstance(then_raw, list)
-        else ()
-    )
-    else_steps = (
-        tuple(_parse_step(s) for s in else_raw if isinstance(s, dict))
-        if isinstance(else_raw, list)
-        else ()
-    )
+    then_steps = tuple(_parse_step(s) for s in _objects(raw.get("then_steps", []), "then_steps"))
+    else_steps = tuple(_parse_step(s) for s in _objects(raw.get("else_steps", []), "else_steps"))
+    if (then_steps or else_steps) and kind != "branch":
+        raise ValueError("only branch steps can contain then_steps or else_steps")
+    for flag in ("post_ok", "shared", "local", "skip_cleanup", "cond"):
+        if flag in raw and not isinstance(raw[flag], bool):
+            raise ValueError(f"{flag} must be a Boolean")
     return CoreStep(
         label=str(raw.get("label", kind_raw)),
         kind=kind,
@@ -1033,57 +1052,47 @@ def _parse_step(raw: dict[str, object]) -> CoreStep:
     )
 
 
-def _as_int(value: object, default: int = 0) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
+def _as_int(value: object) -> int:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
         return value
-    if isinstance(value, str):
+    if isinstance(value, str) and value.isdecimal():
         return int(value)
-    return default
+    raise ValueError(f"expected a natural number, got {value!r}")
 
 
 def _as_int_tuple(raw: object) -> tuple[int, ...]:
-    if not isinstance(raw, list):
+    if raw is None:
         return ()
+    if not isinstance(raw, list):
+        raise TypeError("expected a list of natural numbers")
     return tuple(_as_int(x) for x in raw)
 
 
 def _parse_program(raw: dict[str, object]) -> CoreProgram:
-    raw_store = raw.get("initial_store")
-    store = (
-        {_as_int(k): _as_int(v) for k, v in raw_store.items()}
-        if isinstance(raw_store, dict)
-        else {}
-    )
-    raw_init = raw.get("initial_init")
-    init_map: dict[int, InitState] = (
-        {
-            _as_int(k): ("Init" if str(v) == "Init" else "Uninit")
-            for k, v in raw_init.items()
-        }
-        if isinstance(raw_init, dict)
-        else {}
-    )
+    raw_store = raw.get("initial_store", {})
+    raw_init = raw.get("initial_init", {})
+    if not isinstance(raw_store, dict) or not isinstance(raw_init, dict):
+        raise TypeError("initial_store and initial_init must be objects")
+    store = {_as_int(k): _as_int(v) for k, v in raw_store.items()}
+    if any(state not in ("Init", "Uninit") for state in raw_init.values()):
+        raise ValueError("unknown initialization state")
+    init_map = {_as_int(k): cast("InitState", v) for k, v in raw_init.items()}
     raw_owners = raw.get("initial_owners")
     owners: dict[int, OwnerMode] | None = None
-    if isinstance(raw_owners, dict):
+    if raw_owners is not None:
+        if not isinstance(raw_owners, dict) or any(
+            mode not in ("OwnerOwned", "OwnerShared", "OwnerSuspended") for mode in raw_owners.values()
+        ):
+            raise ValueError("initial_owners must map locations to owner modes")
         owners = {
             _as_int(k): cast("OwnerMode", str(v))
             for k, v in raw_owners.items()
         }
-    raw_auths = raw.get("held_auths")
-    held_auths = (
-        tuple(cast("AuthKind", str(a)) for a in raw_auths)
-        if isinstance(raw_auths, list)
-        else ()
-    )
-    raw_steps = raw.get("steps")
-    steps = (
-        tuple(_parse_step(s) for s in raw_steps if isinstance(s, dict))
-        if isinstance(raw_steps, list)
-        else ()
-    )
+    raw_auths = raw.get("held_auths", [])
+    if not isinstance(raw_auths, list):
+        raise TypeError("held_auths must be a list")
+    held_auths = tuple(cast("AuthKind", str(a)) for a in raw_auths)
+    steps = tuple(_parse_step(s) for s in _objects(raw.get("steps", []), "steps"))
     return CoreProgram(
         name=str(raw.get("name", "SpecProgram")),
         initial_store=store,
@@ -1399,20 +1408,19 @@ def run_spec(spec: dict[str, object] | None = None) -> dict[str, object]:
             "results": [v.as_dict() for v in verdicts],
         }
 
-    raw_programs = spec.get("programs")
-    if isinstance(raw_programs, list):
-        verdicts = [
-            checker.verify_program(_parse_program(item))
-            for item in raw_programs
-            if isinstance(item, dict)
-        ]
-        return {
-            "accepted": all(v.accepted for v in verdicts),
-            "results": [v.as_dict() for v in verdicts],
-        }
-
-    verdict = checker.verify_program(_parse_program(spec))
-    return verdict.as_dict()
+    try:
+        if "programs" not in spec:
+            return checker.verify_program(_parse_program(spec)).as_dict()
+        programs = _objects(spec["programs"], "programs")
+        if not programs:
+            return {"accepted": False, "errors": ["programs must be nonempty"]}
+        verdicts = [checker.verify_program(_parse_program(item)) for item in programs]
+    except (TypeError, ValueError) as exc:
+        return {"accepted": False, "errors": [str(exc)]}
+    return {
+        "accepted": all(v.accepted for v in verdicts),
+        "results": [v.as_dict() for v in verdicts],
+    }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
