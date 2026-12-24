@@ -9,9 +9,8 @@ on:
   workflow_dispatch:
     inputs:
       baseline_ref:
-        description: "Git ref to benchmark against HEAD"
+        description: "Git ref with the same toolchain as HEAD (leave blank for the pinned baseline)"
         required: false
-        default: "5c64d0b"
         type: string
 
 permissions: {}
@@ -46,15 +45,17 @@ jobs:
           opam init --bare --disable-sandboxing -y
           export OPAMYES=1
           export OPAMJOBS="$(nproc)"
-          opam switch create holdfast-menhir-ocaml-5.5.2 --repos=default --empty --no-switch -y
-          opam switch import tools/opam/menhir.lock --switch=holdfast-menhir-ocaml-5.5.2 -y
-          opam switch create holdfast-rocq-9.3.0-ocaml-5.4.1 --repos=default --empty --no-switch -y
-          opam switch import tools/opam/rocq.lock --switch=holdfast-rocq-9.3.0-ocaml-5.4.1 -y
+          menhir_switch="$(PYTHONPATH=tools python -c 'from toolchain.proofenv import MENHIR_SWITCH; print(MENHIR_SWITCH)')"
+          rocq_switch="$(PYTHONPATH=tools python -c 'from toolchain.proofenv import ROCQ_SWITCH; print(ROCQ_SWITCH)')"
+          opam switch create "$menhir_switch" --repos=default --empty --no-switch -y
+          opam switch import tools/opam/menhir.lock --switch="$menhir_switch" -y
+          opam switch create "$rocq_switch" --repos=default --empty --no-switch -y
+          opam switch import tools/opam/rocq.lock --switch="$rocq_switch" -y
 
       - name: Benchmark baseline vs optimized HEAD
         shell: bash
         env:
-          BASELINE_REF: ${{ inputs.baseline_ref || '5c64d0b' }}
+          BASELINE_REF: ${{ inputs.baseline_ref || '63ecc76e24700ab3a858a10e09554bdb428c1544' }}
         run: |
           set -euo pipefail
           HEAD_SHA="$(git rev-parse HEAD)"
