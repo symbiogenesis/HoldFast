@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+from collections.abc import Callable
 from contextlib import redirect_stdout
 from typing import Any, Final, cast
 from unittest import TestCase
@@ -32,6 +33,8 @@ EXPECTED_THEOREMS: Final[tuple[str, ...]] = (
     "opt_stmt_preserves_semantics_forward",
     "opt_stmt_preserves_semantics_backward",
     "opt_stmt_preserves_loans_and_refuses_cap_fold",
+    "validate_translation",
+    "validate_statement",
 )
 
 EXPECTED_PASSES: Final[tuple[str, ...]] = (
@@ -175,6 +178,7 @@ def _differential_projection_case() -> None:
            "lost a differential control")
     ensure(0 < cast("int", summary["changed_cases"]) < 110, "need rewrites and retained expressions")
     ensure(projection.count(b"Example ") == len(refs), "missing differential proof")
+    ensure(projection.count(b"apply validate_statement") == 110, "each pair needs all-state replay")
     ensure(all(f"Example {name} :".encode() in projection for name in refs), "unaudited differential proof")
     buf = {"op": "var", "name": "buf"}
     for node in ({"op": "cap_attenuate", "cap": buf, "keep_read": True, "keep_write": False},
@@ -182,6 +186,23 @@ def _differential_projection_case() -> None:
         ensure(native_stage0_opt_replay._stmt(node).startswith("(IRCap 1 1 "), "wrong implicit destination")
         ensure(native_stage0_opt_replay._stmt({**node, "dst": "x"}).startswith("(IRCap 0 1 "),
                "projection ignored the capability destination")
+
+
+def _rejected_pair(optimize: Callable[[dict[str, Any]], dict[str, Any]]) -> str:
+    projection, refs, _ = native_stage0_opt_replay.generate(optimize)
+    with TestCase().assertRaises(RuntimeError) as refused:
+        rocq_cache.verify_gallina_units(
+            [
+                ("native_stage0_ir.v", native_stage0_ir.NATIVE_STAGE0_IR_V.read_bytes()),
+                ("native_stage0_opt.v", native_stage0_opt.NATIVE_STAGE0_OPT_V.read_bytes()),
+                ("native_stage0_opt_cases.v", projection),
+            ],
+            audit_imports=("native_stage0_opt_cases",), theorem_refs=refs, module_name="NativeStage0Opt",
+        )
+    detail = str(refused.exception)
+    ensure("native_stage0_opt_cases.v" in detail and "Unable to unify" in detail,
+           f"wrong optimizer failure: {detail[:700]}")
+    return detail
 
 
 def _wrong_fold_case() -> None:
@@ -192,11 +213,8 @@ def _wrong_fold_case() -> None:
             return 8
         return original(op, left, right)
 
-    with patch.object(native_stage0_opt, "_eval_nat_binop", wrong_sum), TestCase().assertRaises(RuntimeError) as refused:
-        native_stage0_opt.qualify_native_stage0_opt(ROOT)
-    detail = str(refused.exception)
-    ensure("native_stage0_opt_cases.v" in detail and "Unable to unify" in detail,
-           f"wrong fold missed the evaluator comparison: {detail[:700]}")
+    with patch.object(native_stage0_opt, "_eval_nat_binop", wrong_sum):
+        _rejected_pair(native_stage0_opt.optimize_stage0_ir)
 
 
 def _wrong_destination_case() -> None:
@@ -208,11 +226,45 @@ def _wrong_destination_case() -> None:
             optimized["dst"] = "x"
         return optimized
 
-    with patch.object(native_stage0_opt, "_optimize_node", redirect_move), TestCase().assertRaises(RuntimeError) as refused:
-        native_stage0_opt.qualify_native_stage0_opt(ROOT)
-    detail = str(refused.exception)
-    ensure("native_stage0_opt_cases.v" in detail and "Unable to unify" in detail,
-           f"misdirected capability move missed the evaluator comparison: {detail[:700]}")
+    with patch.object(native_stage0_opt, "_optimize_node", redirect_move):
+        _rejected_pair(native_stage0_opt.optimize_stage0_ir)
+
+
+def _masked_arithmetic_case() -> None:
+    """Both expressions give eight in the differential run with x = 7."""
+    replay = native_stage0_opt_replay
+    stmt = replay._node("val_assign", dst="x", expr=replay._binary("+", "x", 1))
+
+    def wrong_operator(program: dict[str, Any]) -> dict[str, Any]:
+        result: dict[str, Any] = native_stage0_opt.optimize_stage0_ir(program)
+        assignment, = result["optimized_ir"]["functions"][0]["frame"]["body"]["stmts"]
+        assignment["expr"]["operator"] = "^"
+        assignment["expr"]["right"]["literal"] = "15"
+        native_stage0_opt.verify_optimization_step(program, result["optimized_ir"])
+        return result
+
+    with patch.object(replay, "_cases", return_value=iter([[stmt]])):
+        detail = _rejected_pair(wrong_operator)
+    ensure("opt_stmt" in detail,
+           f"expected the common-term check to reject the masked fault: {detail[:700]}")
+
+
+def _probe_sites_case() -> None:
+    replay = native_stage0_opt_replay
+    program = replay._program([
+        replay._node("val_assign", dst="x", expr=replay._binary("+", "x", 0)),
+        replay._node("val_assign", dst="x", expr=replay._binary("|", 31, 32)),
+    ])
+    result = cast("dict[str, Any]", native_stage0_opt.optimize_stage0_ir(program)["optimized_ir"])
+    edits = {"Run": ("old", "new")}
+    identity, fold = replay._sites(program, result, edits)
+    ensure(identity["output_site_id"] != identity["site_id"] and fold["output_site_id"] == fold["site_id"],
+           "the identity must forward its operand and the fold must retain its own site")
+    assignment, folded = result["functions"][0]["frame"]["body"]["stmts"]
+    for changed, key, value in ((assignment, "dst", "buf"), (folded["expr"], "span", [20, 30]),
+                                (result, "module", "Other")):
+        with patch.dict(changed, {key: value}), TestCase().assertRaisesRegex(ValueError, "outside the recorded"):
+            replay._sites(program, result, edits)
 
 
 def _clients_and_cli_case() -> None:
@@ -246,18 +298,48 @@ def _clients_and_cli_case() -> None:
     unchecked = native_stage0_opt.qualify_native_stage0_opt(ROOT, replay_rocq=False)
     ensure(unchecked["differential"] == {**check_report["differential"], "rocq_verified": False},
            "skipped replay must retain the same projection without a kernel verdict")
+    checked = check_report["translation_validation"]
+    ensure(checked["rocq_verified"] and not checked["production_admission"]
+           and checked["generated_cases"] == 110
+           and checked["projection_sha256"] == check_report["differential"]["projection_sha256"],
+           "all-states proof must cover the differential inputs at the IR endpoint")
+    ensure(unchecked["translation_validation"] == {**checked, "rocq_verified": False},
+           "replay mode changed the client projections or overclaimed proof")
+    ensure(set(checked["theorems"]) == {
+        "packet_translation", "view_translation", "slot_translation", "occupancy_translation",
+        "checksum_translation", "validator_translation", "packet_execution", "view_execution", "slot_execution",
+    }, "missing local or static-call preservation proof")
+    ensure(len(checked["reference_theorems"]) == 40
+           and {"NativePacket.authored_execution", "NativeSlots.view_valid_total", "NativeSlots.slot_index_total"}
+           <= set(checked["reference_theorems"]), "missing independent observations")
+    for key, functions in (("first_slice", {"ComputePacketChecksum", "PrepareAndValidatePacket"}),
+                           ("copy_service", {"RingOccupancy", "SlotIndex"})):
+        probe = checked["probes"][key]
+        ensure(probe["input_ir_sha256"] != probe["optimized_ir_sha256"]
+               and probe["before_projection_sha256"] != probe["after_projection_sha256"],
+               f"expected executed rewrites in {key}")
+        rows = probe["sites"]
+        ensure({row["function"] for row in rows} == functions, f"wrong {key} probe")
+        ensure({row["decision"] for row in rows} == {"algebraic_identity", "const_fold", "retained"},
+               f"lost applied or retained operations in {key}")
+        for decision in ("const_fold", "algebraic_identity"):
+            ensure(sum(row["decision"] == decision for row in rows) == probe["rewrites_by_pass"][decision],
+                   f"unaccounted {decision} site in {key}")
 
 
 def cases() -> list[Case]:
     return [
-        Case("NativeStage0Opt Rocq proofs (8 theorems, 0 axioms under rocqchk)", _rocq_proofs_case, lane="toolchain"),
+        Case("NativeStage0Opt Rocq proofs (10 theorems, 0 axioms under rocqchk)", _rocq_proofs_case, lane="toolchain"),
         Case("NativeStage0Opt synthetic fixture fires all 8 passes idempotently", _synthetic_passes_and_idempotence_case),
         Case("NativeStage0Opt distinguishes literal zero folds from lost traps", _zero_operands_case),
         Case("Stage-0 checks live sites, frame declarations and loan paths", _ir_validation_and_site_changes),
         Case("NativeStage0Opt unsound-rewrite negative controls", _negative_controls_case),
         Case("NativeStage0Opt projects the generated differential corpus", _differential_projection_case),
+        Case("NativeStage0Opt rejects changes beyond recorded probe sites", _probe_sites_case),
         Case("NativeStage0Opt rejects a wrong Python fold through Rocq", _wrong_fold_case, lane="toolchain"),
         Case("NativeStage0Opt rejects a changed capability destination through Rocq",
              _wrong_destination_case, lane="toolchain"),
+        Case("NativeStage0Opt rejects a rewrite masked by the initial register", _masked_arithmetic_case,
+             lane="toolchain"),
         Case("NativeStage0Opt real clients and CLI subcommands", _clients_and_cli_case, lane="toolchain"),
     ]

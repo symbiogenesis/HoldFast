@@ -1,15 +1,37 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Generate paired [Stage 0 evaluator](../rocq/native_stage0_ir.v) runs for the Python optimizer."""
+"""Validate projected Python rewrites against the [Stage 0 optimizer](../rocq/native_stage0_opt.v)."""
 
 from __future__ import annotations
 
+import copy
+import tempfile
 from collections.abc import Callable, Iterator
-from typing import Any
+from pathlib import Path
+from typing import Any, cast
 
-from toolchain import native_stage0_ir
+from toolchain import native_packet_replay, native_slot_replay, native_stage0_ir
 from toolchain.hashing import sha256_bytes
+from toolchain.jsonutil import canonical_bytes
 
 type Node = dict[str, Any]
+
+CLIENT_THEOREMS = (
+    "packet_translation", "view_translation", "slot_translation", "occupancy_translation",
+    "checksum_translation", "validator_translation", "packet_execution", "view_execution", "slot_execution",
+)
+REFERENCE_THEOREMS = (
+    *(f"NativePacket.{name}" for name in native_packet_replay.THEOREMS),
+    *(f"NativeSlots.{name}" for name in native_slot_replay.THEOREMS),
+)
+_PACKET_EDITS = {
+    "ComputePacketChecksum": ("acc ^ pkt[4 + i]", "acc ^ pkt[(2usize + 2usize) + (i + 0usize)]"),
+    "PrepareAndValidatePacket": ("let expectedChecksum = pkt[2];", "let expectedChecksum = pkt[1usize + 1usize];"),
+}
+_SLOT_EDITS = {
+    "RingOccupancy": ("(produced.WrappingSub(consumed)) & 0xFFu32",
+                      "(produced.WrappingSub(consumed) | 0u32) & (0xF0u32 | 0x0Fu32)"),
+    "SlotIndex": ("index & 63u32", "(index | 0u32) & (31u32 | 32u32)"),
+}
 
 _BINOPS = {
     "+": "BAdd", "-": "BSub", "*": "BMul", "==": "BEq", "<": "BLt", "<=": "BLe",
@@ -18,8 +40,8 @@ _BINOPS = {
 _REGS = {"x": 0, "buf": 1}
 _HEADER = """(* SPDX-License-Identifier: Apache-2.0 *)
 From Stdlib Require Import Lists.List NArith.NArith.
-Require Import native_stage0_ir.
-Import NativeStage0IR ListNotations.
+Require Import native_stage0_ir native_stage0_opt.
+Import NativeStage0IR NativeStage0Opt ListNotations.
 Open Scope N_scope.
 
 Definition initial := mkState (fun _ => 99)
@@ -188,7 +210,10 @@ def generate(optimize: Callable[[Node], Node]) -> tuple[bytes, list[str], dict[s
         after = _stmt(function["frame"])
         name = f"rewrite_{i}"
         refs.append(name)
-        lines.extend((f"Example {name} : agrees {before} {after}.", "Proof. vm_compute. reflexivity. Qed."))
+        lines.extend((
+            f"Example {name} : agrees {before} {after} /\\ checked_translation {before} {after}.",
+            "Proof. split. - vm_compute. reflexivity. - apply validate_statement; reflexivity. Qed.",
+        ))
         changed += before != after
     count = len(refs)
     controls = _mutants()
@@ -200,4 +225,100 @@ def generate(optimize: Callable[[Node], Node]) -> tuple[bytes, list[str], dict[s
     return source, refs, {
         "generated_cases": count, "changed_cases": changed, "controls": list(controls),
         "projection_sha256": sha256_bytes(source),
+    }
+
+
+def _probe(root: Path, path: Path, edits: dict[str, tuple[str, str]]) -> Node:
+    """Lower a source variant using the ordinary parser, elaborator and proof-erasure check."""
+    source = (root / path).read_bytes()
+    for original, replacement in edits.values():
+        if source.count(original.encode()) != 1:
+            raise ValueError(f"stale Stage 0 optimizer probe in {path}: {original}")
+        source = source.replace(original.encode(), replacement.encode())
+    with tempfile.TemporaryDirectory() as tmp:
+        variant = Path(tmp) / path.name
+        variant.write_bytes(source)
+        lowered = native_stage0_ir.lower_source_to_stage0_ir(root, variant, schema=2)
+    # Keep the temporary directory out of the replay identity.
+    return {**cast("Node", lowered["erased_ir"]), "source_path": f"optimizer-probe/{path.name}"}
+
+
+def _sites(before: Node, after: Node, edits: dict[str, tuple[str, str]]) -> list[Node]:
+    """Rebuild the module from just the reported rewrites, including every retained site."""
+    rows: list[Node] = []
+    changed = set()
+    rebuilt = copy.deepcopy(before)
+    for left, right in zip(rebuilt["functions"], after["functions"], strict=True):
+        if canonical_bytes(left) == canonical_bytes(right):
+            continue
+        name = left["name"]
+        if name != right["name"] or name not in edits or name in changed:
+            raise ValueError(f"unexpected optimizer probe function change in {name}")
+        changed.add(name)
+        outputs = {n["site_id"]: n for n in native_stage0_ir._collect_ir_nodes(right["frame"])}
+        for node in cast("list[Node]", native_stage0_ir._collect_ir_nodes(left["frame"])):
+            if node["op"] != "scalar_binary":
+                continue
+            output = outputs.get(node["site_id"])
+            if output is None:
+                output = node["left"]
+                if (node["operator"] not in ("+", "^", "|") or node["right"]["op"] != "const_nat"
+                        or int(node["right"]["literal"], 0) != 0):
+                    raise ValueError(f"unexpected dropped operator at {node['site_id']}")
+                decision = "algebraic_identity"
+            elif output["op"] == "const_nat":
+                if node["left"]["op"] != "const_nat" or node["right"]["op"] != "const_nat":
+                    raise ValueError(f"unexpected nonliteral fold at {node['site_id']}")
+                output = {key: node[key] for key in ("site_id", "span", "rule_family")} | {
+                    "op": "const_nat", "literal": output["literal"],
+                }
+                decision = "const_fold"
+            else:
+                decision = "retained"
+            rows.append({
+                "function": name, "site_id": node["site_id"], "span": node["span"],
+                "operator": node["operator"], "decision": decision, "output_site_id": output["site_id"],
+            })
+            if decision != "retained":
+                node.clear()
+                node.update(output)
+    if changed != edits.keys():
+        raise ValueError(f"missing optimizer probe rewrites: {edits.keys() - changed}")
+    if canonical_bytes(rebuilt) != canonical_bytes(after):
+        raise ValueError("optimizer changed the probe outside the recorded scalar rewrites")
+    return rows
+
+
+def project_client(
+    root: Path,
+    path: Path,
+    optimize: Callable[[Node], Node],
+) -> tuple[Node, list[tuple[str, bytes]], Node]:
+    """Bind the two projected sides to the variant and the frozen client's actual optimized IR."""
+    if path.name == "first_slice.hf":
+        label, edits, project = "packet", _PACKET_EDITS, native_packet_replay.project
+    elif path.name == "copy_service.hf":
+        label, edits, project = "slots", _SLOT_EDITS, native_slot_replay.project
+    else:
+        raise ValueError(f"unknown optimizer client: {path}")
+    lowered = native_stage0_ir.lower_source_to_stage0_ir(root, path, schema=2)
+    report = optimize(cast("Node", lowered["pre_erasure_ir"]))
+    if canonical_bytes(report["optimized_ir"]) != canonical_bytes(lowered["erased_ir"]):
+        raise ValueError(f"frozen {label} output differs from independent proof erasure")
+    before = _probe(root, path, edits)
+    source = project(before)
+    probe = optimize(before)
+    after = probe["optimized_ir"]
+    target = project(after)
+    if source == target or target != project(report["optimized_ir"]):
+        raise ValueError(f"{label} probe must reduce to the frozen client projection")
+    sites = _sites(before, after, edits)
+    counts = probe["rewrites_by_pass"]
+    if any(sum(row["decision"] == key for row in sites) != count for key, count in counts.items()):
+        raise ValueError(f"{label} probe rewrite counts disagree with sites")
+    return report, [(f"{label}_probe.v", source), (f"emitted_{label}.v", target)], {
+        "source_sha256": before["source_sha256"],
+        "input_ir_sha256": probe["input_ir_sha256"], "optimized_ir_sha256": probe["optimized_ir_sha256"],
+        "before_projection_sha256": sha256_bytes(source), "after_projection_sha256": sha256_bytes(target),
+        "rewrites_by_pass": probe["rewrites_by_pass"], "sites": sites,
     }
