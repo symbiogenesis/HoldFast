@@ -3,12 +3,15 @@
 
 import shutil
 import tempfile
+from dataclasses import replace
 from pathlib import Path
+from typing import cast
 
 from tests.harness import TOOLS, Case, ensure, raises
 from tests.test_holdfast_settings_lookup import _workspace
-from toolchain import packages, stable_lookup
+from toolchain import packages, stable_lookup, stable_lookup_native, sync_lowering
 from toolchain.ast import HoldFastError
+from toolchain.package_navigation import Navigation
 
 _SORT = Path("settings/v2/PairedSort.hf")
 _LOOKUP = Path("settings/v2/Lookup.hf")
@@ -27,8 +30,61 @@ def _composition() -> None:
            "unexpected trust at the source endpoint")
     ensure(evidence["theorems_per_binding"] == [
         "lookup_cut_status", "lookup_cut_hit", "lookup_cut_miss", "lookup_cut_refusal",
-        "lookup_cut_example", "lookup_cut_readable",
+        "lookup_cut_example", "lookup_cut_readable", "lookup_cut_access", "lookup_cut_backing",
+        "lookup_cut_backed_hit", "lookup_cut_backed_miss",
     ], "missing public lookup proof")
+    providers = cast("dict[str, dict[str, object]]", evidence["providers"])
+    runtime = [cast("dict[str, object]", provider["runtime"]) for provider in providers.values()]
+    ensure(len({report["linked_c_sha256"] for report in runtime}) == 2, "sort revision lost during lowering")
+    for report in runtime:
+        ensure(report["endpoint"] == "host-c11", "wrong execution endpoint")
+        ensure(report["path_bounds"] == {"refusal": 64, "sort": 149, "lookup": 37}, "scratch budget drift")
+        for key in ("optimizations", "observations"):
+            runs = cast("dict[str, dict[str, object]]", report[key])
+            ensure(set(runs) == {"-O0", "-O2"} and all(
+                result["stdout"] == "87040 accepted, 32768 refused\n" for result in runs.values()
+            ), "missing represented settings probes")
+
+
+def _represented_controls() -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        workspace = _client(directory)
+        lock = Path(directory) / "test.lock"
+        packages.lock_package(TOOLS.parent, workspace, "settings-caller", "v1", lock)
+        nav = Navigation()
+        _, closure, modules = packages.checked_modules(TOOLS.parent, workspace, lock, linked_proofs=True, navigation=nav)
+        units = stable_lookup_native.lower(closure.sources, modules, nav)
+        with raises(ValueError) as unresolved:
+            stable_lookup_native.lower(closure.sources, modules, Navigation())
+        ensure("incomplete settings call graph" in str(unresolved.exception),
+               f"missing declaration binding went unreported: {unresolved.exception}")
+        changed = dict(closure.sources)
+        changed["Settings.PairedSort"] += b"\n"
+        with raises(ValueError) as stale:
+            stable_lookup_native.lower(changed, modules, nav)
+        ensure("stale settings module" in str(stale.exception), str(stale.exception))
+
+    fixtures = TOOLS / "tests/fixtures"
+    _, observed, driver = stable_lookup_native.program(fixtures, units)
+    extra = units[-1].c_source.replace("int accepted;", "int accepted;\n    unsigned long extra;")
+    with raises(ValueError) as storage:
+        stable_lookup_native.replay(fixtures, [*units[:-1], replace(units[-1], c_source=extra)])
+    ensure("scratch bounds changed" in str(storage.exception), str(storage.exception))
+    for anchor, fault, status in (
+        ("return 4UL;", "return 0UL;", 1),
+        ("return 4UL;", "values->perm_write = 0; return 4UL;", 2),
+        ("return Locate(backing, keys, query);", "keys->tag = 0; return Locate(backing, keys, query);", 2),
+        ("(hf_tmp_0) > (holdfast_span_read", "(hf_tmp_0) >= (holdfast_span_read", 3),
+        ("return 4UL;", "backing[13] = 0; return 4UL;", 3),
+        ("return 4UL;", "(void)Locate(backing, keys, query); return 4UL;", 4),
+        ("return 4UL;", "if (keys->length) { (void)holdfast_span_read(backing, keys, 0); } return 4UL;", 5),
+        ("return lo;", "if (keys->length) { (void)holdfast_span_read(backing, keys, 0); } return lo;", 6),
+    ):
+        ensure(observed.count(anchor) == 1, f"missing fault site {anchor}")
+        mutant = replace(units[-1], c_source=observed.replace(anchor, fault))
+        with raises(RuntimeError) as failure:
+            sync_lowering.verify_lowered_c(mutant, driver)
+        ensure(f"C11 execution exited {status} at -O0" in str(failure.exception), str(failure.exception))
 
 
 def _controls() -> None:
@@ -96,5 +152,6 @@ def _controls() -> None:
 def cases() -> list[Case]:
     return [
         Case("stability and order invalidation", _controls, lane="toolchain"),
+        Case("represented settings ownership, refusal and cost controls", _represented_controls, lane="toolchain"),
         Case("stable first payload through both opaque providers", _composition, lane="toolchain"),
     ]
