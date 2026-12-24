@@ -1338,6 +1338,49 @@ int main(void) {
     ensure(exec_report["stdout"] == expected, f"WordCount mismatch: {exec_report['stdout']!r}")
 
 
+def _slot_lifetimes_and_local_members() -> None:
+    source = b"""module DescriptorFields;
+public usize Count() {
+    var s = Slots.AllocVacant<byte, 4>(0usize);
+    s.Write(0usize, 7u8);
+    return s.LiveCount;
+}
+public bool Fits() {
+    var TextBuilder<4> tb = TextBuilder.Empty();
+    tb.Write($"ok");
+    return tb.Fits && tb.Written == 2;
+}
+public usize Length(in Span<byte> data) {
+    let ro = data.ReadOnly();
+    return ro.Length;
+}
+"""
+    parsed, checked = _parse_and_elaborate(source)
+    lowered = sync_lowering.lower_module(source, parsed, checked=checked)
+    ops = cast("list[dict[str, object]]", lowered.receipt["operation_receipts"])
+    ensure(any(op["holdfast_op"] == "Slots.Write" and op["c_symbol"] == "holdfast_slots_u8_push" for op in ops),
+           "slot append lost its Write operation receipt")
+    sync_lowering.verify_lowered_c(lowered, """
+int main(void) {
+    unsigned char backing[3] = {0};
+    struct holdfast_span_byte s = {0UL, 0UL, 3UL, 1, 1, 1};
+    return Count() != 1UL || !Fits() || Length(backing, &s) != 3UL;
+}
+""")
+    for result, value in (("Slots<byte, 4>", "s"), ("(Slots<byte, 4>, bool)", "(s, true)")):
+        escaping = f"""module Escape;
+public {result} EscapeSlots() {{
+    var s = Slots.AllocVacant<byte, 4>(0usize);
+    s.Push(7u8);
+    return {value};
+}}
+""".encode()
+        parsed, checked = _parse_and_elaborate(escaping)
+        with raises(ValueError, msg="returned pointers to local slot storage") as refused:
+            sync_lowering.lower_module(escaping, parsed, checked=checked)
+        ensure("caller-owned backing" in str(refused.exception), str(refused.exception))
+
+
 def _slots_relocation_client_case() -> None:
     source = b"""module SlotsRelocationClient;
 
@@ -1673,6 +1716,7 @@ def cases() -> list[Case]:
         Case("lowered interpolation preserves checked bindings around shadowing", _text_builder_interpolation_shadowing, lane="toolchain"),
         Case("Q25az represented WordCount TextBuilder<3> client", _wordcount_client_case, lane="toolchain"),
         Case("Q25az represented Slots<u32, 4> relocation client", _slots_relocation_client_case, lane="toolchain"),
+        Case("descriptor member access and Slots storage lifetime", _slot_lifetimes_and_local_members, lane="toolchain"),
         Case("Q25az examples/first_slice.hf parity and lower_to_c preservation", _first_slice_parity_case, lane="toolchain"),
         Case("Q25az source_map lookup, schema-1 receipt, and lower_file", _source_map_receipt_and_lower_file_case, lane="toolchain"),
         Case("Q25az explicit located refusals", _refusal_cases, lane="toolchain"),

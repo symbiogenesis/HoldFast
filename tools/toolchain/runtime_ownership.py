@@ -88,6 +88,12 @@ OWNERSHIP_REPRESENTATIONS: Final[dict[str, OwnershipLaw]] = {
         "holdfast_slots_u32_push",
         "RuntimeOwnership.slots_write_vacant_extends_live",
     ),
+    "Slots.Write": OwnershipLaw(
+        "Slots.Write",
+        "int",
+        "holdfast_slots_u32_push",
+        "RuntimeOwnership.slots_write_vacant_extends_live",
+    ),
     "Slots.Disjoint": OwnershipLaw(
         "Slots.Disjoint",
         "int",

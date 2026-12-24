@@ -1576,21 +1576,24 @@ class _ModuleLowerer:
                 self.impl_method_names.add(mname)
                 self.all_impl_list.append(im)
 
-    def _type_contains_span(self, tref: _TypeRef, seen: set[str] | None = None) -> bool:
+    def _type_contains(self, tref: _TypeRef, kind: str, seen: set[str] | None = None) -> bool:
         c = tref.canonical
-        if c == "Span":
+        if c == kind:
             return True
-        if any(self._type_contains_span(a, seen) for a in tref.args):
+        if any(self._type_contains(a, kind, seen) for a in tref.args):
             return True
         visited = set() if seen is None else seen
         if c in visited:
             return False
         visited.add(c)
         if c in self.records:
-            return any(self._type_contains_span(ft, visited) for _, ft in self._record_fields(tref))
+            return any(self._type_contains(ft, kind, visited) for _, ft in self._record_fields(tref))
         if c in self.unions:
-            return any(self._type_contains_span(ft, visited) for ctor in self._union_ctors(tref) for _, ft in ctor.fields)
+            return any(self._type_contains(ft, kind, visited) for ctor in self._union_ctors(tref) for _, ft in ctor.fields)
         return False
+
+    def _type_contains_span(self, tref: _TypeRef) -> bool:
+        return self._type_contains(tref, "Span")
 
     def _compute_backing_needs(self) -> None:
         direct: dict[str, bool] = {}
@@ -1901,6 +1904,8 @@ class _FunctionLowerer:
         self.backing_name = "backing"
 
         self.result_type = override_result or owner._parse_type_node(decl["result"], self.type_subst)
+        if owner._type_contains(self.result_type, "Slots"):
+            raise self._refuse("a Slots result requires caller-owned backing storage", decl)
         self.param_order: list[tuple[str, _TypeRef, str | None]] = []
         for p_idx, p in enumerate(cast("list[dict[str, object]]", decl.get("parameters", []))):
             pmod = owner._param_modifier(p.get("type"))
@@ -2706,6 +2711,10 @@ class _FunctionLowerer:
             return f"(&({self._lvalue_expr(node)}))"
         raise self._refuse(f"expected addressable place, got {node.get('kind')!r}", node)
 
+    def _member_ptr(self, node: dict[str, object]) -> str:
+        ptr = self._ptr_expr(node)
+        return f"({ptr})" if ptr.startswith("&") else ptr
+
     def _check_integer_op(self, node: dict[str, object], expected_op: str) -> tuple[str, str]:
         op_node = cast("dict[str, object]", node["operator"])
         start = cast("list[int]", op_node["span"])[0]
@@ -2761,6 +2770,7 @@ class _FunctionLowerer:
             "AllocVacant": "init_out",
             "Read": "read_out" if elem.is_composite_return(self.owner.unions) else "read",
             "Push": "push",
+            "Write": "push",
             "Disjoint": "disjoint",
             "CopyRepresentation": "copy_representation",
             "TransferType": "transfer_type",
@@ -2925,7 +2935,7 @@ class _FunctionLowerer:
             if recv_t.distinct_width is not None and mname == "Value":
                 return self._lower_expr(recv_n, prefix, pending_ops=pending_ops)
             if rc == "Span":
-                s_ptr = self._ptr_expr(recv_n)
+                s_ptr = self._member_ptr(recv_n)
                 if mname == "Length":
                     return f"{s_ptr}->length"
                 if mname == "Base":
@@ -2941,7 +2951,7 @@ class _FunctionLowerer:
                 if mname == "CanWrite":
                     return f"({s_ptr}->tag && {s_ptr}->perm_write)"
             if rc == "Slots":
-                s_ptr = self._ptr_expr(recv_n)
+                s_ptr = self._member_ptr(recv_n)
                 if mname in {"LiveCount", "Length"}:
                     return f"{s_ptr}->live_count"
                 if mname == "Capacity":
@@ -2959,7 +2969,7 @@ class _FunctionLowerer:
                 if mname == "CanWrite":
                     return f"({s_ptr}->tag && {s_ptr}->perm_write)"
             if rc == "TextBuilder":
-                tb_ptr = self._ptr_expr(recv_n)
+                tb_ptr = self._member_ptr(recv_n)
                 if mname == "Fits":
                     return f"{tb_ptr}->fits"
                 if mname == "Written":
@@ -3116,7 +3126,7 @@ class _FunctionLowerer:
                 if rtext in _INT_WIDTH_NAMES:
                     return f"{runtime_primitives.WIDTH_BY_NAME[rtext].bits}UL"
             if mname == "Written":
-                tb_ptr = self._ptr_expr(recv)
+                tb_ptr = self._member_ptr(recv)
                 return f"{tb_ptr}->written"
         return self._lower_expr(n, prefix)
 
@@ -4138,6 +4148,8 @@ class _FunctionLowerer:
                         pending_ops.append((st, "PacketSpanLayout.represented_backing_byte", "holdfast_span_write"))
                         out.append(f"{indent}holdfast_span_write({self.backing_name}, {s_ptr}, {idx_c}, {val_c});")
                     else:
+                        if self.owner._type_contains(self._expr_type(target), "Slots"):
+                            raise self._refuse("assigning a Slots descriptor can escape its backing storage", st)
                         lhs = self._lvalue_expr(target)
                         if compound:
                             bin_op, width = self._check_integer_op(st, op_text[:-1])
@@ -4456,11 +4468,11 @@ class _FunctionLowerer:
                     if _contains_call(args[1]):
                         prefix.append(f"(void)({pos});")
                     vc = self._lower_expr(args[2], prefix, pending_ops=pending_ops)
-                    symbol = self._slot_symbol(val, elem, "Push", pending_ops)
+                    symbol = self._slot_symbol(val, elem, "Write", pending_ops)
                     out.append(f"{indent}(void){symbol}({s_ptr}, {vc});")
                     return True
                 if mname == "Clear":
-                    s_ptr = self._ptr_expr(args[0])
+                    s_ptr = self._member_ptr(args[0])
                     out.append(f"{indent}{s_ptr}->live_count = 0UL; {s_ptr}->has_rep_copy = 0;")
                     return True
             recv_t = self._expr_type(recv)
@@ -4507,10 +4519,11 @@ class _FunctionLowerer:
                     if _contains_call(args[0]):
                         prefix.append(f"(void)({pos});")
                     vc = self._lower_expr(args[1], prefix, pending_ops=pending_ops)
-                    symbol = self._slot_symbol(val, elem, "Push", pending_ops)
+                    symbol = self._slot_symbol(val, elem, "Write", pending_ops)
                     out.append(f"{indent}(void){symbol}({s_ptr}, {vc});")
                     return True
                 if mname == "Clear":
+                    s_ptr = self._member_ptr(recv)
                     out.append(f"{indent}{s_ptr}->live_count = 0UL; {s_ptr}->has_rep_copy = 0;")
                     return True
             im = self._resolve_impl_method_for_call(recv_t, mname, len(args))
