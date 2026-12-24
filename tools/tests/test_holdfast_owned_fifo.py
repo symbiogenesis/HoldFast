@@ -48,7 +48,7 @@ def _controls() -> None:
             (b" && Slots.Disjoint(wrap, second)", "Slots.Disjoint"),
             (b"LivePrefix(wrap, afterWrap) && ", "CopyRepresentation source has LivePrefix"),
             (b" && VacantRange(second, 0usize, Low)", "CopyRepresentation destination has VacantRange"),
-            (b"    CopyRepresentation(wrap, ref second, afterWrap);", "representation equality"),
+            (b"    CopyRepresentation(wrap, ref second, afterWrap);", "CopyRepresentation from the current source"),
         ):
             ensure(source.count(remove) == 1, f"missing job control: {remove}")
             bad = source.replace(remove, b"")
